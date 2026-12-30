@@ -353,39 +353,45 @@ pub fn when(a: std.mem.Allocator, b: *const W.Breakpoint) []const u8 {
     };
 }
 
-test "why a thread stopped, and when a breakpoint does" {
-    const eq = std.testing.expectEqualStrings;
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var t = std.mem.zeroes(W.StoppedThread);
-    t.reason, t.breakpoint = .{ .breakpoint, 3 };
-    try eq("breakpoint 3", why(a, &t));
-    t.reason, t.code, t.fault = .{ .crash, 0xC0000005, .from(0x10) };
-    try eq("access violation at 0x10", why(a, &t));
-    t.code, t.fault = .{ 0x80000003, .none };
-    try eq("0x80000003", why(a, &t));
-    var b: W.Breakpoint = .{ .id = 1, .address = 0, .options = .{}, .hits = 0, .plugin = .empty };
-    try eq("always", when(a, &b));
-    b.options.every = 4;
-    try eq("every 4th", when(a, &b));
-    b.options.stop = .all;
-    try eq("every 4th, stops all", when(a, &b));
-    b.options.on = false;
-    try eq("off", when(a, &b));
-}
+const tests = struct {
+    test "why a thread stopped, and when a breakpoint does" {
+        const eq = std.testing.expectEqualStrings;
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var t = std.mem.zeroes(W.StoppedThread);
+        t.reason, t.breakpoint = .{ .breakpoint, 3 };
+        try eq("breakpoint 3", why(a, &t));
+        t.reason, t.code, t.fault = .{ .crash, 0xC0000005, .from(0x10) };
+        try eq("access violation at 0x10", why(a, &t));
+        t.code, t.fault = .{ 0x80000003, .none };
+        try eq("0x80000003", why(a, &t));
+        var b: W.Breakpoint = .{ .id = 1, .address = 0, .options = .{}, .hits = 0, .plugin = .empty };
+        try eq("always", when(a, &b));
+        b.options.every = 4;
+        try eq("every 4th", when(a, &b));
+        b.options.stop = .all;
+        try eq("every 4th, stops all", when(a, &b));
+        b.options.on = false;
+        try eq("off", when(a, &b));
+    }
 
-test "the newest stop's picked till another is, or it goes on" {
-    var d: Debugging = .init(std.testing.allocator, undefined);
-    defer d.deinit();
-    var all: [2]W.StoppedThread = @splat(std.mem.zeroes(W.StoppedThread));
-    all[0].id, all[0].thread = .{ 1, 10 };
-    all[1].id, all[1].thread = .{ 2, 20 };
-    try std.testing.expectEqual(null, d.current());
-    d.stopped = &all;
-    try std.testing.expectEqual(20, d.current().?.thread);
-    d.pick(10);
-    try std.testing.expectEqual(10, d.current().?.thread);
-    d.stopped = all[1..];
-    try std.testing.expectEqual(20, d.current().?.thread);
+    test "the newest stop's picked till another is, or it goes on" {
+        var d: Debugging = .init(std.testing.allocator, undefined);
+        defer d.deinit();
+        var all: [2]W.StoppedThread = @splat(std.mem.zeroes(W.StoppedThread));
+        all[0].id, all[0].thread = .{ 1, 10 };
+        all[1].id, all[1].thread = .{ 2, 20 };
+        try std.testing.expectEqual(null, d.current());
+        d.stopped = &all;
+        try std.testing.expectEqual(20, d.current().?.thread);
+        d.pick(10);
+        try std.testing.expectEqual(10, d.current().?.thread);
+        d.stopped = all[1..];
+        try std.testing.expectEqual(20, d.current().?.thread);
+    }
+};
+
+test {
+    _ = tests;
 }

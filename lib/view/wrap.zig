@@ -29,8 +29,14 @@ pub fn count(text: []const u8) usize {
     return n;
 }
 
-test "as wide as it has letters, not bytes" {
-    const testing = std.testing;
-    try testing.expectEqual("öäüß".len, next("öäüß ö", 4).len);
-    try testing.expectEqual(4, count("öäüß"));
+const tests = struct {
+    test "as wide as it has letters, not bytes" {
+        const testing = std.testing;
+        try testing.expectEqual("öäüß".len, next("öäüß ö", 4).len);
+        try testing.expectEqual(4, count("öäüß"));
+    }
+};
+
+test {
+    _ = tests;
 }

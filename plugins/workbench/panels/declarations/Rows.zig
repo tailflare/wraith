@@ -508,9 +508,15 @@ pub fn types(row: Row) bool {
     return row.at != null and row.value == null and row.what != .function and row.slot.types();
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "many items are in ranges, and each has their type" {
-    for ([_]u64{ 1, 1000, 1001, 1_000_000, 1_000_001, std.math.maxInt(u64) }, [_]u64{ 1, 1, 1000, 1000, 1_000_000, 1_000_000_000_000_000_000 }) |count, step| try testing.expectEqual(step, stepOf(count));
-    for ([_][2][]const u8{ .{ "Enemy[]", "Enemy" }, .{ "[4]f32", "f32" }, .{ "[]const *Enemy", "*Enemy" }, .{ "int[][]", "int[]" }, .{ "string", "string" } }) |x| try testing.expectEqualStrings(x[1], itemType(x[0]));
+    test "many items are in ranges, and each has their type" {
+        for ([_]u64{ 1, 1000, 1001, 1_000_000, 1_000_001, std.math.maxInt(u64) }, [_]u64{ 1, 1, 1000, 1000, 1_000_000, 1_000_000_000_000_000_000 }) |count, step| try testing.expectEqual(step, stepOf(count));
+        for ([_][2][]const u8{ .{ "Enemy[]", "Enemy" }, .{ "[4]f32", "f32" }, .{ "[]const *Enemy", "*Enemy" }, .{ "int[][]", "int[]" }, .{ "string", "string" } }) |x| try testing.expectEqualStrings(x[1], itemType(x[0]));
+    }
+};
+
+test {
+    _ = tests;
 }

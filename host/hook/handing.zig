@@ -1,6 +1,4 @@
 //! Marks threads handing a call to a task, so hooks they hit run directly. No thread-locals, as those can hit hooks too.
-
-const std = @import("std");
 const os = @import("lib_os");
 
 const Slot = os.atomic.Value(u32);
@@ -28,20 +26,28 @@ fn nearOf(id: u32) *[reach]Slot {
     return slots[(id >> 2) % (slots.len - reach) ..][0..reach];
 }
 
-test "once per thread at a time" {
-    const s = enter().?;
-    try std.testing.expectEqual(null, enter());
-    const Other = struct {
-        fn run(ok: *bool) void {
-            const mine = enter() orelse return;
-            ok.* = true;
-            leave(mine);
-        }
-    };
-    var ok = false;
-    const t = try os.thread.spawn("test", &ok, Other.run);
-    t.join();
-    try std.testing.expect(ok);
-    leave(s);
-    leave(enter().?);
+const tests = struct {
+    const std = @import("std");
+
+    test "once per thread at a time" {
+        const s = enter().?;
+        try std.testing.expectEqual(null, enter());
+        const Other = struct {
+            fn run(ok: *bool) void {
+                const mine = enter() orelse return;
+                ok.* = true;
+                leave(mine);
+            }
+        };
+        var ok = false;
+        const t = try os.thread.spawn("test", &ok, Other.run);
+        t.join();
+        try std.testing.expect(ok);
+        leave(s);
+        leave(enter().?);
+    }
+};
+
+test {
+    _ = tests;
 }

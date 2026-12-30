@@ -139,27 +139,33 @@ fn readAssembly(line: []const u8) ?Sampler {
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test ofAssembly {
-    const all = try ofAssembly(testing.allocator,
-        \\!!ARBfp1.0
-        \\# TEX a, b, texture[7], 2D;
-        \\TEX color, fragment.texcoord[0], texture[1], 2D;
-        \\TXP again, fragment.texcoord[0], texture [ 1 ] , 2D;
-        \\TEX sky, fragment.texcoord[1], texture, CUBE;
-        \\MUL result.color, color, sky;
-        \\END
-    );
-    defer testing.allocator.free(all);
-    try testing.expectEqualSlices(Sampler, &.{
-        .{ .from = .{ .unit = 1 }, .target = Gl.GL_TEXTURE_2D, .stage = .pixel },
-        .{ .from = .{ .unit = 0 }, .target = Gl.GL_TEXTURE_CUBE_MAP, .stage = .pixel },
-    }, all);
-}
+    test ofAssembly {
+        const all = try ofAssembly(testing.allocator,
+            \\!!ARBfp1.0
+            \\# TEX a, b, texture[7], 2D;
+            \\TEX color, fragment.texcoord[0], texture[1], 2D;
+            \\TXP again, fragment.texcoord[0], texture [ 1 ] , 2D;
+            \\TEX sky, fragment.texcoord[1], texture, CUBE;
+            \\MUL result.color, color, sky;
+            \\END
+        );
+        defer testing.allocator.free(all);
+        try testing.expectEqualSlices(Sampler, &.{
+            .{ .from = .{ .unit = 1 }, .target = Gl.GL_TEXTURE_2D, .stage = .pixel },
+            .{ .from = .{ .unit = 0 }, .target = Gl.GL_TEXTURE_CUBE_MAP, .stage = .pixel },
+        }, all);
+    }
 
-test read {
-    try testing.expectEqual(Gl.GL_TEXTURE_2D, read(Gl.GL_SAMPLER_2D_SHADOW).?.target);
-    try testing.expect(read(Gl.GL_IMAGE_2D).?.is_image);
-    try testing.expectEqual(null, read(Gl.GL_FLOAT));
+    test read {
+        try testing.expectEqual(Gl.GL_TEXTURE_2D, read(Gl.GL_SAMPLER_2D_SHADOW).?.target);
+        try testing.expect(read(Gl.GL_IMAGE_2D).?.is_image);
+        try testing.expectEqual(null, read(Gl.GL_FLOAT));
+    }
+};
+
+test {
+    _ = tests;
 }

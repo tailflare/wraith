@@ -224,22 +224,25 @@ fn take(p: *Memory) !void {
     p.rows.all.items[2].is = whole;
 }
 
+const tests = struct {
+    test "each owner's heaps stay under it" {
+        const owner = struct {
+            fn row(name: []const u8, group: []const u8, sum: u64, what: @FieldType(Row, "what"), now: u64) Row {
+                return .{ .key = 0, .what = what, .name = name, .is = .{ .now = now }, .group = .{ .name = group, .is = .{ .now = sum } } };
+            }
+        }.row;
+        var all = [_]Row{ owner("small", "A", 30, .heap, 10), owner("B", "B", 50, .owner, 50), owner("big", "A", 30, .heap, 20), owner("A", "A", 30, .owner, 30), owner("game", "", 0, .process, 1) };
+        std.mem.sort(Row, &all, Ui.Sort{ .column = 1, .down = true }, struct {
+            fn less(by: Ui.Sort, a: Row, b: Row) bool {
+                return a.before(b, by);
+            }
+        }.less);
+        for (all, [_][]const u8{ "game", "B", "A", "big", "small" }) |r, name| try std.testing.expectEqualStrings(name, r.name);
+    }
+};
+
 test {
+    _ = tests;
     _ = Rates;
     _ = Traces;
-}
-
-test "each owner's heaps stay under it" {
-    const owner = struct {
-        fn row(name: []const u8, group: []const u8, sum: u64, what: @FieldType(Row, "what"), now: u64) Row {
-            return .{ .key = 0, .what = what, .name = name, .is = .{ .now = now }, .group = .{ .name = group, .is = .{ .now = sum } } };
-        }
-    }.row;
-    var all = [_]Row{ owner("small", "A", 30, .heap, 10), owner("B", "B", 50, .owner, 50), owner("big", "A", 30, .heap, 20), owner("A", "A", 30, .owner, 30), owner("game", "", 0, .process, 1) };
-    std.mem.sort(Row, &all, Ui.Sort{ .column = 1, .down = true }, struct {
-        fn less(by: Ui.Sort, a: Row, b: Row) bool {
-            return a.before(b, by);
-        }
-    }.less);
-    for (all, [_][]const u8{ "game", "B", "A", "big", "small" }) |r, name| try std.testing.expectEqualStrings(name, r.name);
 }

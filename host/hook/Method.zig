@@ -204,62 +204,68 @@ fn Detours(comptime Context: type, comptime F: type, comptime call: fn (Context,
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Sum = fn (a: u32, b: u32) callconv(.c) u32;
+    const Sum = fn (a: u32, b: u32) callconv(.c) u32;
 
-// `noinline`, or optimized builds skip the hook
-noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
-}
+    // `noinline`, or optimized builds skip the hook
+    noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
+    }
 
-noinline fn product(a: u32, b: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
-}
+    noinline fn product(a: u32, b: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
+    }
 
-const Counter = struct {
-    calls: u32 = 0,
+    const Counter = struct {
+        calls: u32 = 0,
 
-    fn called(c: *Counter, original: *const Sum, a: u32, b: u32) u32 {
-        c.calls += 1;
-        return original(a, b) + 100;
+        fn called(c: *Counter, original: *const Sum, a: u32, b: u32) u32 {
+            c.calls += 1;
+            return original(a, b) + 100;
+        }
+    };
+
+    const Listener = struct {
+        last: u32 = 0,
+
+        fn heard(l: *Listener, args: anytype, result: u32) void {
+            l.last = args[0] * 1000 + result;
+        }
+    };
+
+    test "one that only hears of calls leaves them as they are" {
+        const M = Heard("sum", *Listener, Sum, Listener.heard);
+        const f: *const volatile Sum = &sum;
+        var l: Listener = .{};
+        try testing.expect(try M.add(&l, @intFromPtr(&sum), .{}));
+        try testing.expectEqual(7, f(3, 4));
+        try testing.expectEqual(3007, l.last);
+        try testing.expect(M.remove());
+        try testing.expectEqual(9, f(4, 5));
+        try testing.expectEqual(3007, l.last);
+        try testing.expect(@import("registry.zig").deinit());
+    }
+
+    test "one callback on several addresses, each with its own original" {
+        const M = Method(Counter.called);
+        const fns: [2]*const volatile Sum = .{ &sum, &product };
+        var c: Counter = .{};
+        try testing.expect(try M.add(&c, @intFromPtr(&sum), .{}));
+        try testing.expect(try M.add(&c, @intFromPtr(&product), .{}));
+        try testing.expect(!try M.add(&c, @intFromPtr(&sum), .{}));
+        try testing.expectEqual(2, M.count());
+        try testing.expectEqual(107, fns[0](3, 4));
+        try testing.expectEqual(112, fns[1](3, 4));
+        try testing.expectEqual(2, c.calls);
+        try testing.expect(M.remove());
+        try testing.expectEqual(7, fns[0](3, 4));
+        try testing.expectEqual(2, c.calls);
+        try testing.expect(@import("registry.zig").deinit());
     }
 };
 
-const Listener = struct {
-    last: u32 = 0,
-
-    fn heard(l: *Listener, args: anytype, result: u32) void {
-        l.last = args[0] * 1000 + result;
-    }
-};
-
-test "one that only hears of calls leaves them as they are" {
-    const M = Heard("sum", *Listener, Sum, Listener.heard);
-    const f: *const volatile Sum = &sum;
-    var l: Listener = .{};
-    try testing.expect(try M.add(&l, @intFromPtr(&sum), .{}));
-    try testing.expectEqual(7, f(3, 4));
-    try testing.expectEqual(3007, l.last);
-    try testing.expect(M.remove());
-    try testing.expectEqual(9, f(4, 5));
-    try testing.expectEqual(3007, l.last);
-    try testing.expect(@import("registry.zig").deinit());
-}
-
-test "one callback on several addresses, each with its own original" {
-    const M = Method(Counter.called);
-    const fns: [2]*const volatile Sum = .{ &sum, &product };
-    var c: Counter = .{};
-    try testing.expect(try M.add(&c, @intFromPtr(&sum), .{}));
-    try testing.expect(try M.add(&c, @intFromPtr(&product), .{}));
-    try testing.expect(!try M.add(&c, @intFromPtr(&sum), .{}));
-    try testing.expectEqual(2, M.count());
-    try testing.expectEqual(107, fns[0](3, 4));
-    try testing.expectEqual(112, fns[1](3, 4));
-    try testing.expectEqual(2, c.calls);
-    try testing.expect(M.remove());
-    try testing.expectEqual(7, fns[0](3, 4));
-    try testing.expectEqual(2, c.calls);
-    try testing.expect(@import("registry.zig").deinit());
+test {
+    _ = tests;
 }

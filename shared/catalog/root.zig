@@ -227,123 +227,126 @@ fn sigOf(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "{s}.sig", .{path});
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
+
+    const plugins_json = std.fmt.comptimePrint(
+        \\{{"plugins":[{{"id":"tools","essential":false,"releases":[{{"manifest":{{"id":"tools","name":"Tools","apiLevel":{d},"plugin":{{"title":"Tools","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null}},"games":[],"files":[]}},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}}]}}],"disabled":[],"pulled":[]}}
+    , .{W.api_level});
+    const games_json =
+        \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
+        \\"ids":{"steam.1":"example-game","example-game":"example-game","old-example":"example-game"}}
+    ;
+
+    fn publish(io: std.Io, dir: std.Io.Dir, secret: []const u8, name: []const u8, text: []const u8) !void {
+        var sig_name: [64]u8 = undefined;
+        try dir.writeFile(io, .{ .sub_path = name, .data = text });
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&sig_name, "{s}.sig", .{name}), .data = &try install.keys.sign(text, secret) });
+    }
+
+    test "the site's is checked and saved, the saved copy used when the site can't be had, and nothing that isn't signed" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        try tmp.dir.createDirPath(io, "site");
+        var site = try tmp.dir.openDir(io, "site", .{});
+        defer site.close(io);
+        const pair = install.keys.generate(io);
+        try publish(io, site, &pair.secret, plugins_name, plugins_json);
+        try publish(io, site, &pair.secret, games_name, games_json);
+        try publish(io, site, &pair.secret, "engines.json", "{\"engines\":{}}");
+        const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = &pair.public };
+        const saved = try std.fs.path.join(a, &.{ top, "saved" });
+        var why: Why = .{ .a = a };
+        const api = try Api.init(a);
+
+        const c = try get(a, &api, io, source, saved, &why);
+        try testing.expectEqual(null, c.offline);
+        try testing.expectEqualStrings("1.0.0", plugins.Index.pick(plugins.Index.find(&c.plugins, "tools").?, null).?.manifest.plugin.version.slice());
+        const ids = try c.idsOf(a, "steam.1");
+        try testing.expectEqual(3, ids.len);
+        try testing.expectEqualStrings("{\"engines\":{}}", c.engines);
+        try testing.expectEqualStrings("", c.tags);
+
+        // One it can do without is wrong, so only that's as it was saved
+        try publish(io, site, &install.keys.generate(io).secret, "engines.json", "{}");
+        try publish(io, site, &pair.secret, "tags.json", "{\"tags\":{}}");
+        const some = try get(a, &api, io, source, saved, &why);
+        try testing.expectEqual(null, some.offline);
+        try testing.expectEqualStrings("{\"engines\":{}}", some.engines);
+        try testing.expectEqualStrings("{\"tags\":{}}", some.tags);
+
+        // The site's gone
+        const gone: Source = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = &pair.public };
+        const offline = try get(a, &api, io, gone, saved, &why);
+        try testing.expect(offline.offline != null);
+        try testing.expectEqualStrings(games_json, offline.games);
+        try testing.expectEqualStrings("{\"tags\":{}}", offline.tags);
+
+        // Signed by another key: the saved copy, which is still good, is used
+        const other = install.keys.generate(io);
+        try publish(io, site, &other.secret, games_name, "{}");
+        const forged = try get(a, &api, io, source, saved, &why);
+        try testing.expect(std.mem.indexOf(u8, forged.offline.?, "isn't signed") != null);
+        try testing.expectEqualStrings(games_json, forged.games);
+
+        // And with nothing good saved, it fails with why the site's wasn't used
+        try testing.expectError(error.Failed, get(a, &api, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
+        try testing.expect(std.mem.indexOf(u8, why.text, "isn't signed") != null);
+    }
+
+    test "a game's picture is checked and saved, then read from where it's saved" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = "" };
+        const c: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = games_json };
+        const path = (try c.pictureOf(a, "steam.1", .wide)).?;
+        try testing.expectEqual(null, try c.pictureOf(a, "steam.1", .tall));
+        // The SHA-256 of "picture"
+        try tmp.dir.createDirPath(io, "site/pictures");
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ "site", path }), .data = "picture" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "site/pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", .data = "other" });
+        const folder = try std.fs.path.join(a, &.{ top, "saved" });
+        var why: Why = .{ .a = a };
+
+        try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
+        try tmp.dir.deleteTree(io, "site");
+        try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
+        try testing.expectError(error.Failed, picture(a, io, source, folder, "pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", &why));
+    }
+
+    test "a store's picture is checked and saved, then read from where it's saved" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const url = try std.fs.path.join(a, &.{ top, "store.jpg" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "store.jpg", .data = "picture" });
+        var why: Why = .{ .a = a };
+        const md5 = "5456fc54c74a297ce994998c2873b370";
+
+        try testing.expectError(error.Failed, storePicture(a, io, top, url, "00000000000000000000000000000000", &why));
+        try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
+        try tmp.dir.deleteFile(io, "store.jpg");
+        try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
+    }
+};
 
 test {
+    _ = tests;
     _ = essentials;
     _ = installs;
     _ = Repository;
-}
-
-const plugins_json = std.fmt.comptimePrint(
-    \\{{"plugins":[{{"id":"tools","essential":false,"releases":[{{"manifest":{{"id":"tools","name":"Tools","apiLevel":{d},"plugin":{{"title":"Tools","version":"1.0.0","summary":null,"author":null,"native":null,"dotnet":null}},"games":[],"files":[]}},"file":"https://example.com/tools-1.0.0.wrp","size":3,"sha256":"aa","date":"2026-12-18T00:00:00Z"}}]}}],"disabled":[],"pulled":[]}}
-, .{W.api_level});
-const games_json =
-    \\{"games":{"example-game":{"wide":"pictures/2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97.jpg"}},
-    \\"ids":{"steam.1":"example-game","example-game":"example-game","old-example":"example-game"}}
-;
-
-fn publish(io: std.Io, dir: std.Io.Dir, secret: []const u8, name: []const u8, text: []const u8) !void {
-    var sig_name: [64]u8 = undefined;
-    try dir.writeFile(io, .{ .sub_path = name, .data = text });
-    try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&sig_name, "{s}.sig", .{name}), .data = &try install.keys.sign(text, secret) });
-}
-
-test "the site's is checked and saved, the saved copy used when the site can't be had, and nothing that isn't signed" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    try tmp.dir.createDirPath(io, "site");
-    var site = try tmp.dir.openDir(io, "site", .{});
-    defer site.close(io);
-    const pair = install.keys.generate(io);
-    try publish(io, site, &pair.secret, plugins_name, plugins_json);
-    try publish(io, site, &pair.secret, games_name, games_json);
-    try publish(io, site, &pair.secret, "engines.json", "{\"engines\":{}}");
-    const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = &pair.public };
-    const saved = try std.fs.path.join(a, &.{ top, "saved" });
-    var why: Why = .{ .a = a };
-    const api = try Api.init(a);
-
-    const c = try get(a, &api, io, source, saved, &why);
-    try testing.expectEqual(null, c.offline);
-    try testing.expectEqualStrings("1.0.0", plugins.Index.pick(plugins.Index.find(&c.plugins, "tools").?, null).?.manifest.plugin.version.slice());
-    const ids = try c.idsOf(a, "steam.1");
-    try testing.expectEqual(3, ids.len);
-    try testing.expectEqualStrings("{\"engines\":{}}", c.engines);
-    try testing.expectEqualStrings("", c.tags);
-
-    // One it can do without is wrong, so only that's as it was saved
-    try publish(io, site, &install.keys.generate(io).secret, "engines.json", "{}");
-    try publish(io, site, &pair.secret, "tags.json", "{\"tags\":{}}");
-    const some = try get(a, &api, io, source, saved, &why);
-    try testing.expectEqual(null, some.offline);
-    try testing.expectEqualStrings("{\"engines\":{}}", some.engines);
-    try testing.expectEqualStrings("{\"tags\":{}}", some.tags);
-
-    // The site's gone
-    const gone: Source = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = &pair.public };
-    const offline = try get(a, &api, io, gone, saved, &why);
-    try testing.expect(offline.offline != null);
-    try testing.expectEqualStrings(games_json, offline.games);
-    try testing.expectEqualStrings("{\"tags\":{}}", offline.tags);
-
-    // Signed by another key: the saved copy, which is still good, is used
-    const other = install.keys.generate(io);
-    try publish(io, site, &other.secret, games_name, "{}");
-    const forged = try get(a, &api, io, source, saved, &why);
-    try testing.expect(std.mem.indexOf(u8, forged.offline.?, "isn't signed") != null);
-    try testing.expectEqualStrings(games_json, forged.games);
-
-    // And with nothing good saved, it fails with why the site's wasn't used
-    try testing.expectError(error.Failed, get(a, &api, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
-    try testing.expect(std.mem.indexOf(u8, why.text, "isn't signed") != null);
-}
-
-test "a game's picture is checked and saved, then read from where it's saved" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const source: Source = .{ .url = try std.fs.path.join(a, &.{ top, "site" }), .key = "" };
-    const c: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = games_json };
-    const path = (try c.pictureOf(a, "steam.1", .wide)).?;
-    try testing.expectEqual(null, try c.pictureOf(a, "steam.1", .tall));
-    // The SHA-256 of "picture"
-    try tmp.dir.createDirPath(io, "site/pictures");
-    try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ "site", path }), .data = "picture" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "site/pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", .data = "other" });
-    const folder = try std.fs.path.join(a, &.{ top, "saved" });
-    var why: Why = .{ .a = a };
-
-    try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
-    try tmp.dir.deleteTree(io, "site");
-    try testing.expectEqualStrings("picture", try picture(a, io, source, folder, path, &why));
-    try testing.expectError(error.Failed, picture(a, io, source, folder, "pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", &why));
-}
-
-test "a store's picture is checked and saved, then read from where it's saved" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const url = try std.fs.path.join(a, &.{ top, "store.jpg" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "store.jpg", .data = "picture" });
-    var why: Why = .{ .a = a };
-    const md5 = "5456fc54c74a297ce994998c2873b370";
-
-    try testing.expectError(error.Failed, storePicture(a, io, top, url, "00000000000000000000000000000000", &why));
-    try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
-    try tmp.dir.deleteFile(io, "store.jpg");
-    try testing.expectEqualStrings("picture", try storePicture(a, io, top, url, md5, &why));
 }

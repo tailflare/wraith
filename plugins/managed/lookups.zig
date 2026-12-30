@@ -178,31 +178,37 @@ fn dotted(ch: u8) u8 {
     return if (ch == '/' or ch == '+') '.' else ch;
 }
 
-test "members as location text has them" {
-    const plain = Member.parse("Game.Player:Heal").?;
-    try std.testing.expectEqualStrings("Game.Player", plain.class);
-    try std.testing.expectEqualStrings("Heal", plain.name);
-    try std.testing.expectEqual(null, plain.params);
-    const one = Member.parse("Game.Player:.ctor(System.Int32)").?;
-    try std.testing.expectEqualStrings(".ctor", one.name);
-    try std.testing.expectEqualStrings("System.Int32", one.params.?);
-    const internal = Member.parse("UnityEngine.Time::get_deltaTime").?;
-    try std.testing.expect(internal.internal);
-    try std.testing.expectEqualStrings("get_deltaTime", internal.name);
-    for ([_][]const u8{ "Game.Player", ":Heal", "Player:", "Player:Heal(x" }) |bad| try std.testing.expectEqual(null, Member.parse(bad));
-}
+const tests = struct {
+    test "members as location text has them" {
+        const plain = Member.parse("Game.Player:Heal").?;
+        try std.testing.expectEqualStrings("Game.Player", plain.class);
+        try std.testing.expectEqualStrings("Heal", plain.name);
+        try std.testing.expectEqual(null, plain.params);
+        const one = Member.parse("Game.Player:.ctor(System.Int32)").?;
+        try std.testing.expectEqualStrings(".ctor", one.name);
+        try std.testing.expectEqualStrings("System.Int32", one.params.?);
+        const internal = Member.parse("UnityEngine.Time::get_deltaTime").?;
+        try std.testing.expect(internal.internal);
+        try std.testing.expectEqualStrings("get_deltaTime", internal.name);
+        for ([_][]const u8{ "Game.Player", ":Heal", "Player:", "Player:Heal(x" }) |bad| try std.testing.expectEqual(null, Member.parse(bad));
+    }
 
-test "types are the same however they're written" {
-    var types: Types = .{ .text = "System.Int32, Dictionary<A,B>, C[,]" };
-    try std.testing.expectEqualStrings("System.Int32", types.next().?);
-    try std.testing.expect(sameType("Dictionary<A, B>", types.next().?));
-    try std.testing.expectEqualStrings("C[,]", types.next().?);
-    try std.testing.expectEqual(null, types.next());
-    try std.testing.expect(sameType("Game.Player.Stats", "Game.Player/Stats"));
-    try std.testing.expect(!sameType("Game.Player", "Game.Players"));
-}
+    test "types are the same however they're written" {
+        var types: Types = .{ .text = "System.Int32, Dictionary<A,B>, C[,]" };
+        try std.testing.expectEqualStrings("System.Int32", types.next().?);
+        try std.testing.expect(sameType("Dictionary<A, B>", types.next().?));
+        try std.testing.expectEqualStrings("C[,]", types.next().?);
+        try std.testing.expectEqual(null, types.next());
+        try std.testing.expect(sameType("Game.Player.Stats", "Game.Player/Stats"));
+        try std.testing.expect(!sameType("Game.Player", "Game.Players"));
+    }
 
-test "image names match with or without .dll" {
-    try std.testing.expectEqualStrings("Assembly-CSharp", bare("Assembly-CSharp.dll"));
-    try std.testing.expectEqualStrings("Assembly-CSharp", bare("Assembly-CSharp"));
+    test "image names match with or without .dll" {
+        try std.testing.expectEqualStrings("Assembly-CSharp", bare("Assembly-CSharp.dll"));
+        try std.testing.expectEqualStrings("Assembly-CSharp", bare("Assembly-CSharp"));
+    }
+};
+
+test {
+    _ = tests;
 }

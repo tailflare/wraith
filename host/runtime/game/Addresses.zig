@@ -73,35 +73,41 @@ pub const Addresses = opaque {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a plugin names places, and asm uses them, till it unloads" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const x = h.game.addresses();
-    const before = x.changes();
-    x.add("Example.room", "kernel32.dll + 0x10");
-    try testing.expect(x.changes() != before);
-    const at = try h.get(x.get("Example.room"));
-    try testing.expectEqual(at + 8, try h.get(x.find("Example.room + it", &[_]W.AddressName{.{ .name = .from("it"), .address = 8 }})));
-    try testing.expectEqualStrings("Example.room", x.nameOf(at).?);
-    try testing.expectEqual(null, x.nameOf(0x10));
-    const named = x.list("ROOM");
-    try testing.expectEqual(1, named.len);
-    try testing.expectEqualStrings("example.game", named[0].plugin.slice());
-    try testing.expectEqual(at, named[0].address.get().?);
-    try testing.expect(!named[0].hidden);
-    x.add("Example.sleep", "kernel32.dll!Sleep");
-    try testing.expectEqual(.function, x.list("example.sleep")[0].kind.get().?);
-    x.remove("Example.sleep");
+    test "a plugin names places, and asm uses them, till it unloads" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const x = h.game.addresses();
+        const before = x.changes();
+        x.add("Example.room", "kernel32.dll + 0x10");
+        try testing.expect(x.changes() != before);
+        const at = try h.get(x.get("Example.room"));
+        try testing.expectEqual(at + 8, try h.get(x.find("Example.room + it", &[_]W.AddressName{.{ .name = .from("it"), .address = 8 }})));
+        try testing.expectEqualStrings("Example.room", x.nameOf(at).?);
+        try testing.expectEqual(null, x.nameOf(0x10));
+        const named = x.list("ROOM");
+        try testing.expectEqual(1, named.len);
+        try testing.expectEqualStrings("example.game", named[0].plugin.slice());
+        try testing.expectEqual(at, named[0].address.get().?);
+        try testing.expect(!named[0].hidden);
+        x.add("Example.sleep", "kernel32.dll!Sleep");
+        try testing.expectEqual(.function, x.list("example.sleep")[0].kind.get().?);
+        x.remove("Example.sleep");
 
-    const code = try h.get(h.game.code().assemble("mov eax, dword ptr [Example.room]", at));
-    const said = (try h.get(h.game.code().decode(code, at)))[0];
-    try testing.expectEqual(at, said.reference.get().?);
+        const code = try h.get(h.game.code().assemble("mov eax, dword ptr [Example.room]", at));
+        const said = (try h.get(h.game.code().decode(code, at)))[0];
+        try testing.expectEqual(at, said.reference.get().?);
 
-    try testing.expectError(error.InvalidAddress, x.find("", &.{}));
-    x.remove("Example.room");
-    try testing.expectError(error.UnknownName, x.get("Example.room"));
-    try testing.expectEqualStrings("can't find Example.room", rt.explanation(h.runtime, error.UnknownName));
+        try testing.expectError(error.InvalidAddress, x.find("", &.{}));
+        x.remove("Example.room");
+        try testing.expectError(error.UnknownName, x.get("Example.room"));
+        try testing.expectEqualStrings("can't find Example.room", rt.explanation(h.runtime, error.UnknownName));
+    }
+};
+
+test {
+    _ = tests;
 }

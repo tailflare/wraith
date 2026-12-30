@@ -163,25 +163,31 @@ pub fn commands(b: *AddressBar, ui: Ui.View) void {
     ui.with(.{ .enabled = b.canForward() }).command("Forward", b.shared.keys.panel.now.forward.slice(), .init(b, forward));
 }
 
-test bare {
-    const testing = std.testing;
-    try testing.expectEqual(0x7FF7CA, bare("7FF7CA"));
-    try testing.expectEqual(0x1000, bare("1000"));
-    for ([_][]const u8{ "0x1000", "add", "1000+8", "game.exe" }) |text| try testing.expectEqual(null, bare(text));
-}
+const tests = struct {
+    test bare {
+        const testing = std.testing;
+        try testing.expectEqual(0x7FF7CA, bare("7FF7CA"));
+        try testing.expectEqual(0x1000, bare("1000"));
+        for ([_][]const u8{ "0x1000", "add", "1000+8", "game.exe" }) |text| try testing.expectEqual(null, bare(text));
+    }
 
-test "Back and Forward go over what's been visited, and a visit forgets what was ahead" {
-    const testing = std.testing;
-    var shared: Shared = undefined;
-    shared.a = testing.allocator;
-    var b: AddressBar = .{ .shared = &shared };
-    defer b.deinit();
-    for ([_]usize{ 0x1000, 0x2000, 0x2000, 0x3000 }) |address| b.visit(address);
-    try testing.expectEqual(3, b.been.items.len);
-    try testing.expectEqual(0x2000, b.goBack(b.at - 1));
-    try testing.expect(b.canForward());
-    b.visit(0x4000);
-    try testing.expectEqualSlices(usize, &.{ 0x1000, 0x2000, 0x4000 }, b.been.items);
-    try testing.expectEqualStrings("0x4000", b.text.get());
-    try testing.expect(!b.canForward());
+    test "Back and Forward go over what's been visited, and a visit forgets what was ahead" {
+        const testing = std.testing;
+        var shared: Shared = undefined;
+        shared.a = testing.allocator;
+        var b: AddressBar = .{ .shared = &shared };
+        defer b.deinit();
+        for ([_]usize{ 0x1000, 0x2000, 0x2000, 0x3000 }) |address| b.visit(address);
+        try testing.expectEqual(3, b.been.items.len);
+        try testing.expectEqual(0x2000, b.goBack(b.at - 1));
+        try testing.expect(b.canForward());
+        b.visit(0x4000);
+        try testing.expectEqualSlices(usize, &.{ 0x1000, 0x2000, 0x4000 }, b.been.items);
+        try testing.expectEqualStrings("0x4000", b.text.get());
+        try testing.expect(!b.canForward());
+    }
+};
+
+test {
+    _ = tests;
 }

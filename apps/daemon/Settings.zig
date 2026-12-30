@@ -381,69 +381,75 @@ fn without(a: std.mem.Allocator, list: []const []const u8, i: usize) error{OutOf
     return std.mem.concat(a, []const u8, &.{ list[0..i], list[i + 1 ..] });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "kept between runs" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const roots: Roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a));
-    {
+    test "kept between runs" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const roots: Roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a));
+        {
+            var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
+            try testing.expectEqual(0, (try s.devFolders(a)).len);
+            try testing.expectEqual(null, try s.lastPlayed("steam.1"));
+            try testing.expectEqual(.neon, try s.theme());
+            try s.setTheme(.ember);
+            try testing.expectEqual(null, try s.reduceMotion());
+            try s.setReduceMotion(false);
+            try s.addDev("C:\\dev\\one");
+            try s.addDev("C:\\dev\\two");
+            try s.addDev("c:\\DEV\\one");
+            try s.removeDev("C:\\dev\\two");
+            try s.setOff("steam.1", "example.a", true);
+            try s.setOff("steam.1", "example.b", true);
+            try s.setOff("steam.1", "example.a", false);
+            try s.played("steam.1");
+            try s.setDev(.{ .plugin_reloads = .{ "example.a", false } });
+            try s.setDev(.{ .use_installed = .{ "example.b", true } });
+            try s.setDev(.{ .reloads = false });
+            try s.addDev("C:\\dev\\three");
+            try s.setDev(.{ .folder = .{ "c:\\dev\\Three", false } });
+        }
         var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
-        try testing.expectEqual(0, (try s.devFolders(a)).len);
-        try testing.expectEqual(null, try s.lastPlayed("steam.1"));
-        try testing.expectEqual(.neon, try s.theme());
-        try s.setTheme(.ember);
-        try testing.expectEqual(null, try s.reduceMotion());
-        try s.setReduceMotion(false);
-        try s.addDev("C:\\dev\\one");
-        try s.addDev("C:\\dev\\two");
-        try s.addDev("c:\\DEV\\one");
-        try s.removeDev("C:\\dev\\two");
-        try s.setOff("steam.1", "example.a", true);
-        try s.setOff("steam.1", "example.b", true);
-        try s.setOff("steam.1", "example.a", false);
-        try s.played("steam.1");
-        try s.setDev(.{ .plugin_reloads = .{ "example.a", false } });
-        try s.setDev(.{ .use_installed = .{ "example.b", true } });
-        try s.setDev(.{ .reloads = false });
+        try testing.expectEqual(.ember, try s.theme());
+        try testing.expectEqual(false, try s.reduceMotion());
+        const how = try s.dev(a);
+        try testing.expect(!how.reloads and !how.reloadsOf("example.c"));
+        try testing.expectEqualStrings("example.a", how.not_reloaded[0]);
+        try testing.expectEqualStrings("example.b", how.use_installed[0]);
+        const folders = try s.devFolders(a);
+        try testing.expectEqual(2, folders.len);
+        try testing.expectEqualStrings("C:\\dev\\one", folders[0]);
+        try testing.expectEqual(1, (try s.devFoldersOn(a)).len);
+        try s.removeDev("C:\\dev\\three");
         try s.addDev("C:\\dev\\three");
-        try s.setDev(.{ .folder = .{ "c:\\dev\\Three", false } });
+        try testing.expectEqual(2, (try s.devFoldersOn(a)).len);
+        const off = try s.offIn(a, "steam.1");
+        try testing.expectEqual(1, off.len);
+        try testing.expectEqualStrings("example.b", off[0]);
+        try testing.expectEqual(0, (try s.offIn(a, "steam.2")).len);
+        try testing.expect((try s.lastPlayed("steam.1")).? > 1_700_000_000);
+        try testing.expectEqual(null, try s.lastPlayed("steam.2"));
     }
-    var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = roots };
-    try testing.expectEqual(.ember, try s.theme());
-    try testing.expectEqual(false, try s.reduceMotion());
-    const how = try s.dev(a);
-    try testing.expect(!how.reloads and !how.reloadsOf("example.c"));
-    try testing.expectEqualStrings("example.a", how.not_reloaded[0]);
-    try testing.expectEqualStrings("example.b", how.use_installed[0]);
-    const folders = try s.devFolders(a);
-    try testing.expectEqual(2, folders.len);
-    try testing.expectEqualStrings("C:\\dev\\one", folders[0]);
-    try testing.expectEqual(1, (try s.devFoldersOn(a)).len);
-    try s.removeDev("C:\\dev\\three");
-    try s.addDev("C:\\dev\\three");
-    try testing.expectEqual(2, (try s.devFoldersOn(a)).len);
-    const off = try s.offIn(a, "steam.1");
-    try testing.expectEqual(1, off.len);
-    try testing.expectEqualStrings("example.b", off[0]);
-    try testing.expectEqual(0, (try s.offIn(a, "steam.2")).len);
-    try testing.expect((try s.lastPlayed("steam.1")).? > 1_700_000_000);
-    try testing.expectEqual(null, try s.lastPlayed("steam.2"));
-}
 
-test "a broken file is as good as none, and one that can't be written says so" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a)) };
-    try tmp.dir.createDirPath(testing.io, "machine");
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "machine/dev_plugins.zon", .data = ".{ half" });
-    try testing.expectEqual(0, (try s.devFolders(a)).len);
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "data", .data = "in the way" });
-    try testing.expectError(error.Unwritable, s.played("steam.1"));
+    test "a broken file is as good as none, and one that can't be written says so" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var s: Settings = .{ .gpa = testing.allocator, .io = testing.io, .roots = .in(try tmp.dir.realPathFileAlloc(testing.io, ".", a)) };
+        try tmp.dir.createDirPath(testing.io, "machine");
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "machine/dev_plugins.zon", .data = ".{ half" });
+        try testing.expectEqual(0, (try s.devFolders(a)).len);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "data", .data = "in the way" });
+        try testing.expectError(error.Unwritable, s.played("steam.1"));
+    }
+};
+
+test {
+    _ = tests;
 }

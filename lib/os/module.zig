@@ -218,22 +218,6 @@ pub fn codeAt(base: usize, address: usize) error{InvalidImage}!?Section {
     return code(base);
 }
 
-/// The headers of an image with `all`, for tests.
-pub fn fake(image: []align(8) u8, all: []const struct { name: []const u8, at: u32, len: u32, flags: u32 }) void {
-    std.mem.writeInt(u16, image[0..2], 0x5A4D, .little);
-    std.mem.writeInt(i32, image[0x3c..0x40], 0x40, .little);
-    std.mem.writeInt(u32, image[0x40..0x44], 0x4550, .little);
-    std.mem.writeInt(u16, image[0x46..0x48], @intCast(all.len), .little);
-    for (all, 0..) |s, i| {
-        const h = image[0x58 + i * 40 ..][0..40];
-        @memset(h, 0);
-        @memcpy(h[0..s.name.len], s.name);
-        std.mem.writeInt(u32, h[8..12], s.len, .little);
-        std.mem.writeInt(u32, h[12..16], s.at, .little);
-        std.mem.writeInt(u32, h[36..40], s.flags, .little);
-    }
-}
-
 /// The loader follows forwarders.
 pub fn findExport(base: usize, name: []const u8) ?usize {
     // MSVC's decorated names are at most this
@@ -366,114 +350,136 @@ pub const Watch = struct {
     }
 };
 
-const testing = std.testing;
-
-test "a driver's DLLs" {
-    try testing.expect(isDrivers("C:\\Windows\\System32\\DriverStore\\FileRepository\\card.inf_amd64_1\\overlay.dll"));
-    try testing.expect(!isDrivers("C:\\Windows\\System32\\d3d11.dll"));
-    try testing.expect(!isDrivers("D:\\Games\\Example\\overlay.dll"));
-}
-
-test "modules by name and address, their headers and exports" {
-    const k32 = findBase("kernel32.dll").?;
-    const name = (try nameOf(testing.allocator, k32)).?;
-    defer testing.allocator.free(name);
-    try testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll", name));
-    const path = (try pathOf(testing.allocator, k32)).?;
-    defer testing.allocator.free(path);
-    try testing.expect(std.ascii.endsWithIgnoreCase(path, "\\kernel32.dll"));
-    const sleep = findExport(k32, "Sleep").?;
-    try testing.expectEqual(k32, containingBase(sleep).?);
-    try testing.expect(sleep < k32 + try imageSize(k32));
-    try testing.expectEqual(null, findExport(k32, "NotARealExport"));
-    try testing.expectEqualStrings("Sleep", exportAt(k32, sleep).?);
-    try testing.expectEqual(null, exportAt(k32, sleep + 1));
-    try testing.expectEqual(null, findBase("not_loaded.dll"));
-    const entry = (try entryPoint(k32)).?;
-    try testing.expect(entry > k32 and entry < k32 + try imageSize(k32));
-
-    const text = (try section(k32, ".text")).?;
-    try testing.expect(text.executable and text.readable and !text.writable);
-    try testing.expect(text.start <= sleep and sleep < text.start + text.len);
-    try testing.expectEqual(null, try section(k32, ".nope"));
-    // Tests are linked into the exe
-    try testing.expectEqual(mainBase(), selfBase());
-    try testing.expectError(error.InvalidImage, imageSize(0x10));
-}
-
-test "code is found by whether it runs, when a packer's renamed it" {
-    var image: [0x200]u8 align(8) = @splat(0);
-    const base = @intFromPtr(&image);
-    // Named as in Tales of Berseria, whose code is in both that run
-    fake(&image, &.{ .{ .name = ".tls", .at = 0x1000, .len = 0x100, .flags = 0x4000_0000 }, .{ .name = ".rdata", .at = 0x2000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".xdata", .at = 0x3000, .len = 0x100, .flags = 0x6000_0060 } });
-    try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
-    try testing.expectEqual(base + 0x3000, (try codeAt(base, base + 0x3010)).?.start);
-    try testing.expectEqual(base + 0x2000, (try codeAt(base, base + 0x1010)).?.start);
-    // One that's named as usual is it, wherever it is
-    fake(&image, &.{ .{ .name = ".rdata", .at = 0x1000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".text", .at = 0x2000, .len = 0x100, .flags = 0x6000_0020 } });
-    try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
-    fake(&image, &.{.{ .name = ".data", .at = 0x1000, .len = 0x100, .flags = 0x4000_0040 }});
-    try testing.expectEqual(null, try code(base));
-}
-
-test "a function found when it's first wanted" {
-    const Tick = *const fn () callconv(.winapi) u64;
-    const tick = lazy("kernel32.dll", "GetTickCount64", Tick).?;
-    try testing.expect(tick() > 0);
-    try testing.expectEqual(tick, lazy("kernel32.dll", "GetTickCount64", Tick).?);
-    try testing.expectEqual(null, lazy("kernel32.dll", "NotARealExport", Tick));
-    try testing.expectEqual(findBase("kernel32.dll").?, try systemBase("kernel32.dll"));
-    try testing.expectError(error.LoadFailed, systemBase("not_there.dll"));
-    try testing.expectEqual(findBase("kernel32.dll").?, systemLoaded("kernel32.dll").?);
-    try testing.expectEqual(null, systemLoaded("not_there.dll"));
-}
-
-test "an export by number" {
-    const xinput = systemBase("xinput1_4.dll") catch return error.SkipZigTest;
-    try testing.expectEqual(findExport(xinput, "XInputGetState").?, findOrdinal(xinput, 2).?);
-    try testing.expectEqual(null, findOrdinal(xinput, 60000));
-}
-
-test "every module, the exe first" {
-    const a = std.testing.allocator;
-    const loaded = try list(a);
-    defer {
-        for (loaded) |one| a.free(one.path);
-        a.free(loaded);
-    }
-    try std.testing.expectEqual(mainBase(), loaded[0].base);
-    const kernel = findBase("kernel32.dll").?;
-    for (loaded) |one| {
-        if (one.base == kernel) break try std.testing.expect(inSystemTree(one.path) and one.size == try imageSize(kernel));
-    } else return error.NotThere;
-}
-
-test "DLLs loading and unloading are told" {
-    const Seen = struct {
-        /// It brings others with it.
-        loaded: [32]usize = @splat(0),
-
-        unloaded: [32]usize = @splat(0),
-
-        fn changed(ctx: ?*anyopaque, c: Watch.Change) void {
-            const s: *@This() = @ptrCast(@alignCast(ctx.?));
-            const to = if (c.loaded) &s.loaded else &s.unloaded;
-            if (std.mem.indexOfScalar(usize, to, 0)) |free| to[free] = c.base;
+pub const tests = struct {
+    /// The headers of an image with `all`, for tests.
+    pub fn fake(image: []align(8) u8, all: []const struct { name: []const u8, at: u32, len: u32, flags: u32 }) void {
+        std.mem.writeInt(u16, image[0..2], 0x5A4D, .little);
+        std.mem.writeInt(i32, image[0x3c..0x40], 0x40, .little);
+        std.mem.writeInt(u32, image[0x40..0x44], 0x4550, .little);
+        std.mem.writeInt(u16, image[0x46..0x48], @intCast(all.len), .little);
+        for (all, 0..) |s, i| {
+            const h = image[0x58 + i * 40 ..][0..40];
+            @memset(h, 0);
+            @memcpy(h[0..s.name.len], s.name);
+            std.mem.writeInt(u32, h[8..12], s.len, .little);
+            std.mem.writeInt(u32, h[12..16], s.at, .little);
+            std.mem.writeInt(u32, h[36..40], s.flags, .little);
         }
-    };
-    // One the tests haven't loaded
-    const name = for ([_][:0]const u16{ std.unicode.utf8ToUtf16LeStringLiteral("dinput8.dll"), std.unicode.utf8ToUtf16LeStringLiteral("xinput1_4.dll"), std.unicode.utf8ToUtf16LeStringLiteral("mscms.dll") }) |n| {
-        if (sys.isNull(L.GetModuleHandleW(n))) break n;
-    } else return error.SkipZigTest;
-    var seen: Seen = .{};
-    var w: Watch = .{ .ctx = &seen, .changed = Seen.changed };
-    try w.start();
-    defer w.stop();
-    const handle = L.LoadLibraryW(name);
-    if (sys.isNull(handle)) return error.SkipZigTest;
-    try testing.expect(std.mem.indexOfScalar(usize, &seen.loaded, baseOf(handle).?) != null);
-    _ = F.FreeLibrary(handle);
-    // Some pin themselves
-    if (!sys.isNull(L.GetModuleHandleW(name))) return;
-    try testing.expect(std.mem.indexOfScalar(usize, &seen.unloaded, baseOf(handle).?) != null);
+    }
+
+    const testing = std.testing;
+
+    test "a driver's DLLs" {
+        try testing.expect(isDrivers("C:\\Windows\\System32\\DriverStore\\FileRepository\\card.inf_amd64_1\\overlay.dll"));
+        try testing.expect(!isDrivers("C:\\Windows\\System32\\d3d11.dll"));
+        try testing.expect(!isDrivers("D:\\Games\\Example\\overlay.dll"));
+    }
+
+    test "modules by name and address, their headers and exports" {
+        const k32 = findBase("kernel32.dll").?;
+        const name = (try nameOf(testing.allocator, k32)).?;
+        defer testing.allocator.free(name);
+        try testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll", name));
+        const path = (try pathOf(testing.allocator, k32)).?;
+        defer testing.allocator.free(path);
+        try testing.expect(std.ascii.endsWithIgnoreCase(path, "\\kernel32.dll"));
+        const sleep = findExport(k32, "Sleep").?;
+        try testing.expectEqual(k32, containingBase(sleep).?);
+        try testing.expect(sleep < k32 + try imageSize(k32));
+        try testing.expectEqual(null, findExport(k32, "NotARealExport"));
+        try testing.expectEqualStrings("Sleep", exportAt(k32, sleep).?);
+        try testing.expectEqual(null, exportAt(k32, sleep + 1));
+        try testing.expectEqual(null, findBase("not_loaded.dll"));
+        const entry = (try entryPoint(k32)).?;
+        try testing.expect(entry > k32 and entry < k32 + try imageSize(k32));
+
+        const text = (try section(k32, ".text")).?;
+        try testing.expect(text.executable and text.readable and !text.writable);
+        try testing.expect(text.start <= sleep and sleep < text.start + text.len);
+        try testing.expectEqual(null, try section(k32, ".nope"));
+        // Tests are linked into the exe
+        try testing.expectEqual(mainBase(), selfBase());
+        try testing.expectError(error.InvalidImage, imageSize(0x10));
+    }
+
+    test "code is found by whether it runs, when a packer's renamed it" {
+        var image: [0x200]u8 align(8) = @splat(0);
+        const base = @intFromPtr(&image);
+        // Named as in Tales of Berseria, whose code is in both that run
+        fake(&image, &.{ .{ .name = ".tls", .at = 0x1000, .len = 0x100, .flags = 0x4000_0000 }, .{ .name = ".rdata", .at = 0x2000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".xdata", .at = 0x3000, .len = 0x100, .flags = 0x6000_0060 } });
+        try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
+        try testing.expectEqual(base + 0x3000, (try codeAt(base, base + 0x3010)).?.start);
+        try testing.expectEqual(base + 0x2000, (try codeAt(base, base + 0x1010)).?.start);
+        // One that's named as usual is it, wherever it is
+        fake(&image, &.{ .{ .name = ".rdata", .at = 0x1000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".text", .at = 0x2000, .len = 0x100, .flags = 0x6000_0020 } });
+        try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
+        fake(&image, &.{.{ .name = ".data", .at = 0x1000, .len = 0x100, .flags = 0x4000_0040 }});
+        try testing.expectEqual(null, try code(base));
+    }
+
+    test "a function found when it's first wanted" {
+        const Tick = *const fn () callconv(.winapi) u64;
+        const tick = lazy("kernel32.dll", "GetTickCount64", Tick).?;
+        try testing.expect(tick() > 0);
+        try testing.expectEqual(tick, lazy("kernel32.dll", "GetTickCount64", Tick).?);
+        try testing.expectEqual(null, lazy("kernel32.dll", "NotARealExport", Tick));
+        try testing.expectEqual(findBase("kernel32.dll").?, try systemBase("kernel32.dll"));
+        try testing.expectError(error.LoadFailed, systemBase("not_there.dll"));
+        try testing.expectEqual(findBase("kernel32.dll").?, systemLoaded("kernel32.dll").?);
+        try testing.expectEqual(null, systemLoaded("not_there.dll"));
+    }
+
+    test "an export by number" {
+        const xinput = systemBase("xinput1_4.dll") catch return error.SkipZigTest;
+        try testing.expectEqual(findExport(xinput, "XInputGetState").?, findOrdinal(xinput, 2).?);
+        try testing.expectEqual(null, findOrdinal(xinput, 60000));
+    }
+
+    test "every module, the exe first" {
+        const a = std.testing.allocator;
+        const loaded = try list(a);
+        defer {
+            for (loaded) |one| a.free(one.path);
+            a.free(loaded);
+        }
+        try std.testing.expectEqual(mainBase(), loaded[0].base);
+        const kernel = findBase("kernel32.dll").?;
+        for (loaded) |one| {
+            if (one.base == kernel) break try std.testing.expect(inSystemTree(one.path) and one.size == try imageSize(kernel));
+        } else return error.NotThere;
+    }
+
+    test "DLLs loading and unloading are told" {
+        const Seen = struct {
+            /// It brings others with it.
+            loaded: [32]usize = @splat(0),
+
+            unloaded: [32]usize = @splat(0),
+
+            fn changed(ctx: ?*anyopaque, c: Watch.Change) void {
+                const s: *@This() = @ptrCast(@alignCast(ctx.?));
+                const to = if (c.loaded) &s.loaded else &s.unloaded;
+                if (std.mem.indexOfScalar(usize, to, 0)) |free| to[free] = c.base;
+            }
+        };
+        // One the tests haven't loaded
+        const name = for ([_][:0]const u16{ std.unicode.utf8ToUtf16LeStringLiteral("dinput8.dll"), std.unicode.utf8ToUtf16LeStringLiteral("xinput1_4.dll"), std.unicode.utf8ToUtf16LeStringLiteral("mscms.dll") }) |n| {
+            if (sys.isNull(L.GetModuleHandleW(n))) break n;
+        } else return error.SkipZigTest;
+        var seen: Seen = .{};
+        var w: Watch = .{ .ctx = &seen, .changed = Seen.changed };
+        try w.start();
+        defer w.stop();
+        const handle = L.LoadLibraryW(name);
+        if (sys.isNull(handle)) return error.SkipZigTest;
+        try testing.expect(std.mem.indexOfScalar(usize, &seen.loaded, baseOf(handle).?) != null);
+        _ = F.FreeLibrary(handle);
+        // Some pin themselves
+        if (!sys.isNull(L.GetModuleHandleW(name))) return;
+        try testing.expect(std.mem.indexOfScalar(usize, &seen.unloaded, baseOf(handle).?) != null);
+    }
+};
+
+test {
+    _ = tests;
 }

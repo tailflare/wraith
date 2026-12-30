@@ -1,6 +1,4 @@
 //! A spot in the game's picture, and which pixel of each draw's target has it.
-
-const std = @import("std");
 const math = @import("lib_math");
 
 const Point = @This();
@@ -55,15 +53,23 @@ pub fn place(p: *const Point, view: Viewport, size: [2]u32, is_up: bool) Place {
     return .{ .at = .{ @trunc(x), @trunc(y) } };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
 
-test "which pixel of what's drawn has a point" {
-    const p: Point = .{ .x = 0.5, .y = 0.25, .aspect = 2 };
-    const size = [2]u32{ 16, 8 };
-    try testing.expectEqual([2]u32{ 8, 2 }, p.place(.{ .x = 0, .y = 0, .width = 16, .height = 8 }, size, false).at);
-    // From the bottom, and Vulkan's the other way up
-    try testing.expectEqual([2]u32{ 8, 6 }, p.place(.{ .x = 0, .y = 0, .width = 16, .height = 8 }, size, true).at);
-    try testing.expectEqual([2]u32{ 8, 2 }, p.place(.{ .x = 0, .y = 8, .width = 16, .height = -8 }, size, false).at);
-    try testing.expectEqual(.outside, p.place(.{ .x = 12, .y = 0, .width = 16, .height = 8 }, size, false));
-    try testing.expectEqual(.unknown, p.place(.{ .x = 0, .y = 0, .width = 8, .height = 8 }, size, false));
+    const testing = std.testing;
+
+    test "which pixel of what's drawn has a point" {
+        const p: Point = .{ .x = 0.5, .y = 0.25, .aspect = 2 };
+        const size = [2]u32{ 16, 8 };
+        try testing.expectEqual([2]u32{ 8, 2 }, p.place(.{ .x = 0, .y = 0, .width = 16, .height = 8 }, size, false).at);
+        // From the bottom, and Vulkan's the other way up
+        try testing.expectEqual([2]u32{ 8, 6 }, p.place(.{ .x = 0, .y = 0, .width = 16, .height = 8 }, size, true).at);
+        try testing.expectEqual([2]u32{ 8, 2 }, p.place(.{ .x = 0, .y = 8, .width = 16, .height = -8 }, size, false).at);
+        try testing.expectEqual(.outside, p.place(.{ .x = 12, .y = 0, .width = 16, .height = 8 }, size, false));
+        try testing.expectEqual(.unknown, p.place(.{ .x = 0, .y = 0, .width = 8, .height = 8 }, size, false));
+    }
+};
+
+test {
+    _ = tests;
 }

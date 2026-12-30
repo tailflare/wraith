@@ -198,16 +198,19 @@ pub fn listen(l: *Log, wake: ?*os.sync.Signal) void {
 pub const page = 512;
 const page_text = 64 << 10;
 
-test {
-    _ = File;
-}
+const tests = struct {
+    test "what isn't UTF-8 is read as it can be" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var l: Log = .init(std.testing.allocator);
+        defer l.deinit();
+        l.write(.info, "example", "caf\xe9");
+        const read = try l.since(arena.allocator(), 0);
+        try std.testing.expectEqualStrings("caf�", read.entries.slice()[0].message.slice());
+    }
+};
 
-test "what isn't UTF-8 is read as it can be" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var l: Log = .init(std.testing.allocator);
-    defer l.deinit();
-    l.write(.info, "example", "caf\xe9");
-    const read = try l.since(arena.allocator(), 0);
-    try std.testing.expectEqualStrings("caf�", read.entries.slice()[0].message.slice());
+test {
+    _ = tests;
+    _ = File;
 }

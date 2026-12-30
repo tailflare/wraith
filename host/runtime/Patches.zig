@@ -182,20 +182,26 @@ fn read(a: Allocator, text: []const u8, line: *usize, why: *[]const u8) Fail![]c
     return out.items;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test read {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var line: usize = 4;
-    var why: []const u8 = "";
-    try testing.expectEqualSlices(u8, &.{ 0x90, 0x0f, 0xab }, try read(arena.allocator(), "\n 90 0F // two\n\tab\n", &line, &why));
-    try testing.expectError(error.Failed, read(arena.allocator(), "\n90\n9 1", &line, &why));
-    try testing.expectEqual(6, line);
-    try testing.expectEqualStrings("9 isn't a byte, like 0F", why);
-    try testing.expectError(error.Failed, read(arena.allocator(), " // none", &line, &why));
-}
+    test read {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var line: usize = 4;
+        var why: []const u8 = "";
+        try testing.expectEqualSlices(u8, &.{ 0x90, 0x0f, 0xab }, try read(arena.allocator(), "\n 90 0F // two\n\tab\n", &line, &why));
+        try testing.expectError(error.Failed, read(arena.allocator(), "\n90\n9 1", &line, &why));
+        try testing.expectEqual(6, line);
+        try testing.expectEqualStrings("9 isn't a byte, like 0F", why);
+        try testing.expectError(error.Failed, read(arena.allocator(), " // none", &line, &why));
+    }
 
-test mentions {
-    try testing.expect(mentions("there's no hit", "hit") and !mentions("there's no hits", "hit") and !mentions("white", "hit"));
+    test mentions {
+        try testing.expect(mentions("there's no hit", "hit") and !mentions("there's no hits", "hit") and !mentions("white", "hit"));
+    }
+};
+
+test {
+    _ = tests;
 }

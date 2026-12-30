@@ -1,6 +1,4 @@
 //! How a whole cube texture is looked at, and what's under each pixel of that, as `psAround` draws it.
-
-const std = @import("std");
 const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 
 const Cube = @This();
@@ -151,41 +149,49 @@ fn spotOf(d: [3]f32) Spot {
     return .{ .side = side, .at = .{ (u / by + 1) / 2, (v / by + 1) / 2 } };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
 
-fn expectSpot(side: u32, at: [2]f32, is: ?Spot) !void {
-    try testing.expectEqual(side, is.?.side);
-    for (at, is.?.at) |want, got| try testing.expectApproxEqAbs(want, got, 0.001);
-}
+    const testing = std.testing;
 
-test "each side's where it should be from inside, on a ball and unfolded" {
-    const size: [2]f32 = .{ 200, 100 };
-    const quarter = std.math.pi / 2.0;
-    const z_up: [3]f32 = .{ 0, 0, 1 };
-    for ([_]Cube{ .{}, .{ .yaw = quarter }, .{ .yaw = 2 * quarter }, .{ .yaw = -quarter }, .{ .pitch = quarter }, .{ .pitch = -quarter }, .{ .pitch = quarter, .flip = true }, .{ .up = z_up }, .{ .up = z_up, .yaw = quarter }, .{ .up = z_up, .pitch = quarter } }, [_]u32{ 4, 0, 5, 1, 2, 3, 3, 0, 2, 4 }) |c, side| {
-        const a = c.around(size, 64);
-        try expectSpot(side, .{ 0.5, 0.5 }, spotAt(&a, .{ 100, 50 }));
+    fn expectSpot(side: u32, at: [2]f32, is: ?Spot) !void {
+        try testing.expectEqual(side, is.?.side);
+        for (at, is.?.at) |want, got| try testing.expectApproxEqAbs(want, got, 0.001);
     }
-    const ahead = (Cube{ .field = quarter }).around(size, 64);
-    // As far up as a side is, and past its right
-    try expectSpot(4, .{ 0.5, 0.005 }, spotAt(&ahead, .{ 100, 0.5 }));
-    try testing.expectEqual(0, spotAt(&ahead, .{ 199, 50 }).?.side);
 
-    const ball: Cube = .{ .shape = .ball, .at = fitted(.ball, size) };
-    const around_ball = ball.around(size, 64);
-    // Its middle has what's behind whoever looks
-    try expectSpot(5, .{ 0.5, 0.5 }, spotAt(&around_ball, .{ 100, 50 }));
-    try testing.expectEqual(0, spotAt(&around_ball, .{ 100 + 50 * @sin(0.25 * std.math.pi), 50 }).?.side);
-    try testing.expectEqual(2, spotAt(&around_ball, .{ 100, 50 - 50 * @sin(0.25 * std.math.pi) }).?.side);
-    try testing.expectEqual(null, spotAt(&around_ball, .{ 51, 1 }));
+    test "each side's where it should be from inside, on a ball and unfolded" {
+        const size: [2]f32 = .{ 200, 100 };
+        const quarter = std.math.pi / 2.0;
+        const z_up: [3]f32 = .{ 0, 0, 1 };
+        for ([_]Cube{ .{}, .{ .yaw = quarter }, .{ .yaw = 2 * quarter }, .{ .yaw = -quarter }, .{ .pitch = quarter }, .{ .pitch = -quarter }, .{ .pitch = quarter, .flip = true }, .{ .up = z_up }, .{ .up = z_up, .yaw = quarter }, .{ .up = z_up, .pitch = quarter } }, [_]u32{ 4, 0, 5, 1, 2, 3, 3, 0, 2, 4 }) |c, side| {
+            const a = c.around(size, 64);
+            try expectSpot(side, .{ 0.5, 0.5 }, spotAt(&a, .{ 100, 50 }));
+        }
+        const ahead = (Cube{ .field = quarter }).around(size, 64);
+        // As far up as a side is, and past its right
+        try expectSpot(4, .{ 0.5, 0.005 }, spotAt(&ahead, .{ 100, 0.5 }));
+        try testing.expectEqual(0, spotAt(&ahead, .{ 199, 50 }).?.side);
 
-    const flat: Cube = .{ .shape = .unfolded, .at = fitted(.unfolded, .{ 400, 300 }) };
-    const around_flat = flat.around(.{ 400, 300 }, 400);
-    try testing.expectEqual(2, around_flat.level);
-    for ([_][2]f32{ .{ 0, 1 }, .{ 1, 1 }, .{ 2, 1 }, .{ 3, 1 }, .{ 1, 0 }, .{ 1, 2 } }, [_]u32{ 1, 4, 0, 5, 2, 3 }) |cell, side|
-        try expectSpot(side, .{ 0.25, 0.75 }, spotAt(&around_flat, .{ cell[0] * 100 + 25, cell[1] * 100 + 75 }));
-    try testing.expectEqual(null, spotAt(&around_flat, .{ 50, 50 }));
-    const around_up = (Cube{ .shape = .unfolded, .at = flat.at, .up = z_up }).around(.{ 400, 300 }, 400);
-    for ([_][2]f32{ .{ 1, 1 }, .{ 1, 0 }, .{ 1, 2 } }, [_]u32{ 0, 4, 5 }) |cell, side|
-        try testing.expectEqual(side, spotAt(&around_up, .{ cell[0] * 100 + 25, cell[1] * 100 + 75 }).?.side);
+        const ball: Cube = .{ .shape = .ball, .at = fitted(.ball, size) };
+        const around_ball = ball.around(size, 64);
+        // Its middle has what's behind whoever looks
+        try expectSpot(5, .{ 0.5, 0.5 }, spotAt(&around_ball, .{ 100, 50 }));
+        try testing.expectEqual(0, spotAt(&around_ball, .{ 100 + 50 * @sin(0.25 * std.math.pi), 50 }).?.side);
+        try testing.expectEqual(2, spotAt(&around_ball, .{ 100, 50 - 50 * @sin(0.25 * std.math.pi) }).?.side);
+        try testing.expectEqual(null, spotAt(&around_ball, .{ 51, 1 }));
+
+        const flat: Cube = .{ .shape = .unfolded, .at = fitted(.unfolded, .{ 400, 300 }) };
+        const around_flat = flat.around(.{ 400, 300 }, 400);
+        try testing.expectEqual(2, around_flat.level);
+        for ([_][2]f32{ .{ 0, 1 }, .{ 1, 1 }, .{ 2, 1 }, .{ 3, 1 }, .{ 1, 0 }, .{ 1, 2 } }, [_]u32{ 1, 4, 0, 5, 2, 3 }) |cell, side|
+            try expectSpot(side, .{ 0.25, 0.75 }, spotAt(&around_flat, .{ cell[0] * 100 + 25, cell[1] * 100 + 75 }));
+        try testing.expectEqual(null, spotAt(&around_flat, .{ 50, 50 }));
+        const around_up = (Cube{ .shape = .unfolded, .at = flat.at, .up = z_up }).around(.{ 400, 300 }, 400);
+        for ([_][2]f32{ .{ 1, 1 }, .{ 1, 0 }, .{ 1, 2 } }, [_]u32{ 0, 4, 5 }) |cell, side|
+            try testing.expectEqual(side, spotAt(&around_up, .{ cell[0] * 100 + 25, cell[1] * 100 + 75 }).?.side);
+    }
+};
+
+test {
+    _ = tests;
 }

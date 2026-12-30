@@ -200,99 +200,105 @@ fn fps(frame_ms: f64) f64 {
     return if (frame_ms > 0) 1000 / frame_ms else 0;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Stats with one frame, then one for each of `times`.
-fn fed(times: []const f64) !*FrameStats {
-    const s = try testing.allocator.create(FrameStats);
-    s.* = .{};
-    _ = s.record(1_000_000);
-    s.feed(times);
-    return s;
-}
+    /// Stats with one frame, then one for each of `times`.
+    fn fed(times: []const f64) !*FrameStats {
+        const s = try testing.allocator.create(FrameStats);
+        s.* = .{};
+        _ = s.record(1_000_000);
+        feed(s, times);
+        return s;
+    }
 
-fn feed(s: *FrameStats, times: []const f64) void {
-    for (times) |t| _ = s.record(s.last_ns + @as(u64, @intFromFloat(t * std.time.ns_per_ms)));
-}
+    fn feed(s: *FrameStats, times: []const f64) void {
+        for (times) |t| _ = s.record(s.last_ns + @as(u64, @intFromFloat(t * std.time.ns_per_ms)));
+    }
 
-test "the window's average, percentiles, lows and hitches" {
-    var times: [100]f64 = @splat(10);
-    times[40] = 50;
-    times[70] = 30;
-    const s = try fed(&times);
-    defer testing.allocator.destroy(s);
-    const got = s.get(s.last_ns);
-    try testing.expectEqual(100, got.frames);
-    try testing.expectEqual(100, got.totalFrames);
-    try testing.expectApproxEqAbs(10.6, got.average, 0.001);
-    try testing.expectApproxEqAbs(1000.0 / 10.6, got.fps, 0.01);
-    try testing.expectEqual(10, got.shortest);
-    try testing.expectEqual(50, got.longest);
-    try testing.expectEqual(10, got.p50);
-    try testing.expectEqual(10, got.p95);
-    try testing.expectEqual(30, got.p99);
-    try testing.expectApproxEqAbs(1000.0 / 30.0, got.low1, 0.01);
-    try testing.expectEqual(20, got.low01);
-    try testing.expectEqual(2, got.hitches);
-    try testing.expectApproxEqAbs(1.06, got.window, 0.001);
+    test "the window's average, percentiles, lows and hitches" {
+        var times: [100]f64 = @splat(10);
+        times[40] = 50;
+        times[70] = 30;
+        const s = try fed(&times);
+        defer testing.allocator.destroy(s);
+        const got = s.get(s.last_ns);
+        try testing.expectEqual(100, got.frames);
+        try testing.expectEqual(100, got.totalFrames);
+        try testing.expectApproxEqAbs(10.6, got.average, 0.001);
+        try testing.expectApproxEqAbs(1000.0 / 10.6, got.fps, 0.01);
+        try testing.expectEqual(10, got.shortest);
+        try testing.expectEqual(50, got.longest);
+        try testing.expectEqual(10, got.p50);
+        try testing.expectEqual(10, got.p95);
+        try testing.expectEqual(30, got.p99);
+        try testing.expectApproxEqAbs(1000.0 / 30.0, got.low1, 0.01);
+        try testing.expectEqual(20, got.low01);
+        try testing.expectEqual(2, got.hitches);
+        try testing.expectApproxEqAbs(1.06, got.window, 0.001);
 
-    // Saved for a moment, or until they change
-    s.feed(&.{ 100, 100 });
-    try testing.expectEqual(100, s.get(s.last_ns - 200 * std.time.ns_per_ms).frames);
-    s.tune(5, 4);
-    try testing.expectEqual(102, s.get(s.last_ns).frames);
-    try testing.expectEqual(3, s.get(s.last_ns).hitches);
-}
+        // Saved for a moment, or until they change
+        feed(s, &.{ 100, 100 });
+        try testing.expectEqual(100, s.get(s.last_ns - 200 * std.time.ns_per_ms).frames);
+        s.tune(5, 4);
+        try testing.expectEqual(102, s.get(s.last_ns).frames);
+        try testing.expectEqual(3, s.get(s.last_ns).hitches);
+    }
 
-test "the window's only so long, and a reset starts over" {
-    const s = try fed(&@as([300]f64, @splat(10)));
-    defer testing.allocator.destroy(s);
-    s.tune(1, 2);
-    try testing.expectEqual(100, s.get(s.last_ns).frames);
-    try testing.expectEqual(300, s.get(s.last_ns).totalFrames);
-    s.reset();
-    s.feed(&.{ 20, 40 });
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualSlices(f64, &.{ 20, 40 }, try s.recent(arena.allocator()));
-    const got = s.get(s.last_ns);
-    try testing.expectEqual(2, got.frames);
-    try testing.expectEqual(2, got.totalFrames);
-    try testing.expectEqual(30, got.totalAverage);
-    try testing.expectEqual(20, got.totalShortest);
-    s.tune(1000, 1000);
-    try testing.expectEqual(most_window, s.get(s.last_ns).windowLimit);
-}
+    test "the window's only so long, and a reset starts over" {
+        const s = try fed(&@as([300]f64, @splat(10)));
+        defer testing.allocator.destroy(s);
+        s.tune(1, 2);
+        try testing.expectEqual(100, s.get(s.last_ns).frames);
+        try testing.expectEqual(300, s.get(s.last_ns).totalFrames);
+        s.reset();
+        feed(s, &.{ 20, 40 });
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualSlices(f64, &.{ 20, 40 }, try s.recent(arena.allocator()));
+        const got = s.get(s.last_ns);
+        try testing.expectEqual(2, got.frames);
+        try testing.expectEqual(2, got.totalFrames);
+        try testing.expectEqual(30, got.totalAverage);
+        try testing.expectEqual(20, got.totalShortest);
+        s.tune(1000, 1000);
+        try testing.expectEqual(most_window, s.get(s.last_ns).windowLimit);
+    }
 
-test "the oldest go once there's no room" {
-    const s = try fed(&@as([capacity + 10]f64, @splat(1)));
-    defer testing.allocator.destroy(s);
-    s.tune(most_window, 2);
-    try testing.expectEqual(capacity, s.get(s.last_ns).frames);
-    try testing.expectEqual(capacity + 10, s.get(s.last_ns).totalFrames);
-}
+    test "the oldest go once there's no room" {
+        const s = try fed(&@as([capacity + 10]f64, @splat(1)));
+        defer testing.allocator.destroy(s);
+        s.tune(most_window, 2);
+        try testing.expectEqual(capacity, s.get(s.last_ns).frames);
+        try testing.expectEqual(capacity + 10, s.get(s.last_ns).totalFrames);
+    }
 
-test "the next runtime goes on from the last, without the time between" {
-    const first = try fed(&.{ 10, 10, 30 });
-    defer testing.allocator.destroy(first);
-    first.tune(7, 3);
-    var w: Writer = .init(testing.allocator);
-    defer w.deinit();
-    try first.handOver(&w);
-    const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(@import("lib_handover").alignment), w.size());
-    defer testing.allocator.free(block);
-    w.write(block);
-    const next = try testing.allocator.create(FrameStats);
-    defer testing.allocator.destroy(next);
-    next.* = .{};
-    next.take(Reader.at(@intFromPtr(block.ptr)).?);
-    _ = next.record(first.last_ns + 500 * std.time.ns_per_ms);
-    next.feed(&.{10});
-    const got = next.get(next.last_ns);
-    try testing.expectEqual(4, got.totalFrames);
-    try testing.expectEqual(4, got.frames);
-    try testing.expectEqual(30, got.longest);
-    try testing.expectEqual(15, got.totalAverage);
-    try testing.expectEqual(7, got.windowLimit);
-    try testing.expectEqual(3, got.hitchFactor);
+    test "the next runtime goes on from the last, without the time between" {
+        const first = try fed(&.{ 10, 10, 30 });
+        defer testing.allocator.destroy(first);
+        first.tune(7, 3);
+        var w: Writer = .init(testing.allocator);
+        defer w.deinit();
+        try first.handOver(&w);
+        const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(@import("lib_handover").alignment), w.size());
+        defer testing.allocator.free(block);
+        w.write(block);
+        const next = try testing.allocator.create(FrameStats);
+        defer testing.allocator.destroy(next);
+        next.* = .{};
+        next.take(Reader.at(@intFromPtr(block.ptr)).?);
+        _ = next.record(first.last_ns + 500 * std.time.ns_per_ms);
+        feed(next, &.{10});
+        const got = next.get(next.last_ns);
+        try testing.expectEqual(4, got.totalFrames);
+        try testing.expectEqual(4, got.frames);
+        try testing.expectEqual(30, got.longest);
+        try testing.expectEqual(15, got.totalAverage);
+        try testing.expectEqual(7, got.windowLimit);
+        try testing.expectEqual(3, got.hitchFactor);
+    }
+};
+
+test {
+    _ = tests;
 }

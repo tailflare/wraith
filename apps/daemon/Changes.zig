@@ -135,11 +135,17 @@ fn since(c: *const Changes, part: Part, from: u64) bool {
     return c.at.get(part) > from;
 }
 
-test "each part changed since an answer, and all of them since 0" {
-    var c: Changes = .{ .gpa = std.testing.allocator };
-    defer c.deinit();
-    const before = c.change;
-    c.mark(.games);
-    try std.testing.expect(c.at.get(.games) > before and c.at.get(.account) <= before);
-    try std.testing.expect(c.at.get(.account) > 0);
+const tests = struct {
+    test "each part changed since an answer, and all of them since 0" {
+        var c: Changes = .{ .gpa = std.testing.allocator };
+        defer c.deinit();
+        const before = c.change;
+        c.mark(.games);
+        try std.testing.expect(c.at.get(.games) > before and c.at.get(.account) <= before);
+        try std.testing.expect(c.at.get(.account) > 0);
+    }
+};
+
+test {
+    _ = tests;
 }

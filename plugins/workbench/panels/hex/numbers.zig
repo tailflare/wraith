@@ -68,33 +68,39 @@ pub fn read(f: Field, text: []const u8) error{NotOne}![8]u8 {
     return out;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "as each number" {
-    const bytes = [_]u8{ 0xFE, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_][]const []const u8{ &.{ "254", "-2", "0xFE" }, &.{ "65534", "-2", "0xFFFE" }, &.{ "4294967294", "-2" }, &.{"0xFFFFFFFE"}, &.{"4294967294"}, &.{"4294967294"}, &.{"0xFFFFFFFE"} }, rows[0..7]) |wanted, row| {
-        for (wanted, row.fields) |one, f| try testing.expectEqualStrings(one, say(f, &bytes, a));
-    }
-    try testing.expectEqualStrings("87.5", say(.{ .as = .float, .size = 4 }, &.{ 0, 0, 0xAF, 0x42 }, a));
-    try testing.expectEqualStrings("", say(.{ .as = .float, .size = 8 }, bytes[0..4], a));
-}
-
-test "typed, in range or as their bits" {
-    const expect = struct {
-        fn expect(f: Field, text: []const u8, wanted: []const u8) !void {
-            const got = try read(f, text);
-            try testing.expectEqualSlices(u8, wanted, got[0..f.size]);
+    test "as each number" {
+        const bytes = [_]u8{ 0xFE, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_][]const []const u8{ &.{ "254", "-2", "0xFE" }, &.{ "65534", "-2", "0xFFFE" }, &.{ "4294967294", "-2" }, &.{"0xFFFFFFFE"}, &.{"4294967294"}, &.{"4294967294"}, &.{"0xFFFFFFFE"} }, rows[0..7]) |wanted, row| {
+            for (wanted, row.fields) |one, f| try testing.expectEqualStrings(one, say(f, &bytes, a));
         }
-    }.expect;
-    try expect(.{ .as = .unsigned, .size = 4 }, "0x10", &.{ 16, 0, 0, 0 });
-    try expect(.{ .as = .unsigned, .size = 1 }, "-1", &.{0xFF});
-    try expect(.{ .as = .signed, .size = 2 }, "-2", &.{ 0xFE, 0xFF });
-    try expect(.{ .as = .signed, .size = 1 }, "255", &.{0xFF});
-    try expect(.{ .as = .hex, .size = 2 }, "1Ah", &.{ 0x1A, 0 });
-    try expect(.{ .as = .hex, .size = 8 }, "FFFFFFFFFFFFFFFF", &@as([8]u8, @splat(0xFF)));
-    try expect(.{ .as = .float, .size = 4 }, "87.5", &.{ 0, 0, 0xAF, 0x42 });
-    for ([_][]const u8{ "256", "-129", "fast", "" }) |text| try testing.expectError(error.NotOne, read(.{ .as = .unsigned, .size = 1 }, text));
+        try testing.expectEqualStrings("87.5", say(.{ .as = .float, .size = 4 }, &.{ 0, 0, 0xAF, 0x42 }, a));
+        try testing.expectEqualStrings("", say(.{ .as = .float, .size = 8 }, bytes[0..4], a));
+    }
+
+    test "typed, in range or as their bits" {
+        const expect = struct {
+            fn expect(f: Field, text: []const u8, wanted: []const u8) !void {
+                const got = try read(f, text);
+                try testing.expectEqualSlices(u8, wanted, got[0..f.size]);
+            }
+        }.expect;
+        try expect(.{ .as = .unsigned, .size = 4 }, "0x10", &.{ 16, 0, 0, 0 });
+        try expect(.{ .as = .unsigned, .size = 1 }, "-1", &.{0xFF});
+        try expect(.{ .as = .signed, .size = 2 }, "-2", &.{ 0xFE, 0xFF });
+        try expect(.{ .as = .signed, .size = 1 }, "255", &.{0xFF});
+        try expect(.{ .as = .hex, .size = 2 }, "1Ah", &.{ 0x1A, 0 });
+        try expect(.{ .as = .hex, .size = 8 }, "FFFFFFFFFFFFFFFF", &@as([8]u8, @splat(0xFF)));
+        try expect(.{ .as = .float, .size = 4 }, "87.5", &.{ 0, 0, 0xAF, 0x42 });
+        for ([_][]const u8{ "256", "-129", "fast", "" }) |text| try testing.expectError(error.NotOne, read(.{ .as = .unsigned, .size = 1 }, text));
+    }
+};
+
+test {
+    _ = tests;
 }

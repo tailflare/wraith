@@ -93,65 +93,71 @@ fn sizes(m: Mat4d, s: Vec3d) Vec3d {
     return .init(@abs(turned.x), @abs(turned.y), @abs(turned.z));
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "Granblue's world, right-handed and looking down -Z, is Wraith's turned round, and comes back the same" {
-    const world: W.World = .{ .up = .y, .forward = .minusZ, .leftHanded = false, .unitsPerMetre = 100 };
-    const ahead: W.Transform = .{ .position = .init(0, 200, -300), .rotation = .identity, .scale = .init(1, 2, 3) };
-    const ours = toWraith(world, ahead);
-    try testing.expect(ours.position.approxEql(.init(0, 2, 3), 1e-5));
-    try testing.expect(ours.scale.approxEql(.init(1, 2, 3), 1e-5));
-    // Unturned in the game faces its ahead, which is Wraith's +Z
-    try testing.expect(ours.rotation.rotate(.init(0, 0, 1)).approxEql(.init(0, 0, 1), 1e-5));
+    test "Granblue's world, right-handed and looking down -Z, is Wraith's turned round, and comes back the same" {
+        const world: W.World = .{ .up = .y, .forward = .minusZ, .leftHanded = false, .unitsPerMetre = 100 };
+        const ahead: W.Transform = .{ .position = .init(0, 200, -300), .rotation = .identity, .scale = .init(1, 2, 3) };
+        const ours = toWraith(world, ahead);
+        try testing.expect(ours.position.approxEql(.init(0, 2, 3), 1e-5));
+        try testing.expect(ours.scale.approxEql(.init(1, 2, 3), 1e-5));
+        // Unturned in the game faces its ahead, which is Wraith's +Z
+        try testing.expect(ours.rotation.rotate(.init(0, 0, 1)).approxEql(.init(0, 0, 1), 1e-5));
 
-    const turned: W.Transform = .{ .position = .init(5, 6, 7), .rotation = math.Quatd.fromAxisAngle(.init(1, 2, 3), 0.7), .scale = .init(1, 2, 3) };
-    for ([_]W.World{ world, .{ .up = .z, .forward = .x, .leftHanded = true }, .{} }) |w| {
-        const there = fromWraith(w, toWraith(w, turned));
-        try testing.expect(there.position.approxEql(turned.position, 1e-4));
-        try testing.expect(there.scale.approxEql(turned.scale, 1e-4));
-        try testing.expect(@abs(there.rotation.dot(turned.rotation)) > 1 - 1e-4);
-    }
-}
-
-test "Z up and right-handed: Wraith's ahead is the world's ahead, and its up the world's up" {
-    const world: W.World = .{ .up = .z, .forward = .y, .leftHanded = false };
-    const b = axesOf(world);
-    try testing.expect(b.transformDir(.init(0, 1, 0)).approxEql(.init(0, 0, 1), 1e-6));
-    try testing.expect(b.transformDir(.init(0, 0, 1)).approxEql(.init(0, 1, 0), 1e-6));
-    // Right of looking down +Y with Z up is +X
-    try testing.expect(b.transformDir(.init(1, 0, 0)).approxEql(.init(1, 0, 0), 1e-6));
-}
-
-test "a camera's eye and target are its place, whatever the world's axes" {
-    const worlds = [_]W.World{
-        .{},
-        .{ .up = .y, .forward = .minusZ, .leftHanded = false },
-        .{ .up = .z, .forward = .y, .leftHanded = false },
-        .{ .up = .z, .forward = .x, .leftHanded = true },
-    };
-    const turns = [_]math.Quatd{
-        .identity,
-        .fromAxisAngle(.init(0, 1, 0), 2.5),
-        .fromAxisAngle(.init(0, 0, 1), 0.8),
-        .fromAxisAngle(.init(1, 0, 0), 2.6),
-        .fromAxisAngle(math.Vec3d.init(1, 2, -1).normalize(), 1.9),
-    };
-    for (worlds) |world| {
-        const ahead = axesOf(world).row(2).xyz();
-        for (turns) |turn| {
-            const aim = aimOf(world, .{ .position = .init(1, 2, 3), .rotation = turn }, 4);
-            try testing.expect(aim.target.approxEql(turn.rotate(ahead).scale(4).add(.init(1, 2, 3)), 0.01));
-            // By either
-            for ([_]W.Transform{ placeOf(world, aim.eye, aim.target, null, aim.roll), placeOf(world, aim.eye, aim.target, aim.up, 0) }) |same| {
-                try testing.expect(same.position.approxEql(.init(1, 2, 3), 1e-9));
-                try testing.expect(@abs(same.rotation.dot(turn)) > 1 - 1e-5);
-            }
+        const turned: W.Transform = .{ .position = .init(5, 6, 7), .rotation = math.Quatd.fromAxisAngle(.init(1, 2, 3), 0.7), .scale = .init(1, 2, 3) };
+        for ([_]W.World{ world, .{ .up = .z, .forward = .x, .leftHanded = true }, .{} }) |w| {
+            const there = fromWraith(w, toWraith(w, turned));
+            try testing.expect(there.position.approxEql(turned.position, 1e-4));
+            try testing.expect(there.scale.approxEql(turned.scale, 1e-4));
+            try testing.expect(@abs(there.rotation.dot(turned.rotation)) > 1 - 1e-4);
         }
-        // Level has none, and tipping its top to the right is above 0
-        const up = axesOf(world).row(1).xyz();
-        const right = axesOf(world).row(0).xyz();
-        try testing.expectApproxEqAbs(0, aimOf(world, .{ .rotation = .fromAxisAngle(up, 0.4) }, 1).roll, 1e-9);
-        const tipped = placeOf(world, .init(0, 0, 0), ahead, null, 0.3);
-        try testing.expect(tipped.rotation.rotate(up).dot(right) > 0.29);
     }
+
+    test "Z up and right-handed: Wraith's ahead is the world's ahead, and its up the world's up" {
+        const world: W.World = .{ .up = .z, .forward = .y, .leftHanded = false };
+        const b = axesOf(world);
+        try testing.expect(b.transformDir(.init(0, 1, 0)).approxEql(.init(0, 0, 1), 1e-6));
+        try testing.expect(b.transformDir(.init(0, 0, 1)).approxEql(.init(0, 1, 0), 1e-6));
+        // Right of looking down +Y with Z up is +X
+        try testing.expect(b.transformDir(.init(1, 0, 0)).approxEql(.init(1, 0, 0), 1e-6));
+    }
+
+    test "a camera's eye and target are its place, whatever the world's axes" {
+        const worlds = [_]W.World{
+            .{},
+            .{ .up = .y, .forward = .minusZ, .leftHanded = false },
+            .{ .up = .z, .forward = .y, .leftHanded = false },
+            .{ .up = .z, .forward = .x, .leftHanded = true },
+        };
+        const turns = [_]math.Quatd{
+            .identity,
+            .fromAxisAngle(.init(0, 1, 0), 2.5),
+            .fromAxisAngle(.init(0, 0, 1), 0.8),
+            .fromAxisAngle(.init(1, 0, 0), 2.6),
+            .fromAxisAngle(math.Vec3d.init(1, 2, -1).normalize(), 1.9),
+        };
+        for (worlds) |world| {
+            const ahead = axesOf(world).row(2).xyz();
+            for (turns) |turn| {
+                const aim = aimOf(world, .{ .position = .init(1, 2, 3), .rotation = turn }, 4);
+                try testing.expect(aim.target.approxEql(turn.rotate(ahead).scale(4).add(.init(1, 2, 3)), 0.01));
+                // By either
+                for ([_]W.Transform{ placeOf(world, aim.eye, aim.target, null, aim.roll), placeOf(world, aim.eye, aim.target, aim.up, 0) }) |same| {
+                    try testing.expect(same.position.approxEql(.init(1, 2, 3), 1e-9));
+                    try testing.expect(@abs(same.rotation.dot(turn)) > 1 - 1e-5);
+                }
+            }
+            // Level has none, and tipping its top to the right is above 0
+            const up = axesOf(world).row(1).xyz();
+            const right = axesOf(world).row(0).xyz();
+            try testing.expectApproxEqAbs(0, aimOf(world, .{ .rotation = .fromAxisAngle(up, 0.4) }, 1).roll, 1e-9);
+            const tipped = placeOf(world, .init(0, 0, 0), ahead, null, 0.3);
+            try testing.expect(tipped.rotation.rotate(up).dot(right) > 0.29);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

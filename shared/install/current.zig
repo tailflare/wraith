@@ -31,7 +31,13 @@ pub fn isVersion(text: []const u8) bool {
     return true;
 }
 
-test isVersion {
-    for ([_][]const u8{ "0.1.0", "1.2.3-alpha.1" }) |v| try std.testing.expect(isVersion(v));
-    for ([_][]const u8{ "", "..", "1.2", "1.2.3\\..", "1.2.3-a/b" }) |v| try std.testing.expect(!isVersion(v));
+const tests = struct {
+    test isVersion {
+        for ([_][]const u8{ "0.1.0", "1.2.3-alpha.1" }) |v| try std.testing.expect(isVersion(v));
+        for ([_][]const u8{ "", "..", "1.2", "1.2.3\\..", "1.2.3-a/b" }) |v| try std.testing.expect(!isVersion(v));
+    }
+};
+
+test {
+    _ = tests;
 }

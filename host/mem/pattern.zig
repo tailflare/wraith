@@ -89,18 +89,24 @@ pub fn matches(bytes: []const u8, p: Pattern) bool {
     return true;
 }
 
-test "parse" {
-    try std.testing.expectEqualSlices(?u8, &.{ 0x01, 0xFF, 0x0a }, parse("01 FF 0a"));
-    try std.testing.expectEqualSlices(?u8, &.{ 0x48, null, null, 0xC3 }, parse("48 ?? ? C3"));
-    try std.testing.expectEqualSlices(?u8, &.{ 0x0a, 0x0b, null }, parse("0a0b??"));
-}
+const tests = struct {
+    test "parse" {
+        try std.testing.expectEqualSlices(?u8, &.{ 0x01, 0xFF, 0x0a }, parse("01 FF 0a"));
+        try std.testing.expectEqualSlices(?u8, &.{ 0x48, null, null, 0xC3 }, parse("48 ?? ? C3"));
+        try std.testing.expectEqualSlices(?u8, &.{ 0x0a, 0x0b, null }, parse("0a0b??"));
+    }
 
-test "malformed signatures" {
-    var buf: [16]?u8 = undefined;
-    try std.testing.expectError(error.InvalidSignature, parseInto("01 02 0", &buf));
-    try std.testing.expectError(error.InvalidSignature, parseInto("01 GG", &buf));
-    try std.testing.expectError(error.InvalidSignature, parseInto("?1 02", &buf));
-    try std.testing.expectError(error.EmptySignature, parseInto("   ", &buf));
-    var tiny: [2]?u8 = undefined;
-    try std.testing.expectError(error.BufferTooSmall, parseInto("01 02 03", &tiny));
+    test "malformed signatures" {
+        var buf: [16]?u8 = undefined;
+        try std.testing.expectError(error.InvalidSignature, parseInto("01 02 0", &buf));
+        try std.testing.expectError(error.InvalidSignature, parseInto("01 GG", &buf));
+        try std.testing.expectError(error.InvalidSignature, parseInto("?1 02", &buf));
+        try std.testing.expectError(error.EmptySignature, parseInto("   ", &buf));
+        var tiny: [2]?u8 = undefined;
+        try std.testing.expectError(error.BufferTooSmall, parseInto("01 02 03", &tiny));
+    }
+};
+
+test {
+    _ = tests;
 }

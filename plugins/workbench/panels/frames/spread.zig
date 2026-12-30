@@ -62,11 +62,17 @@ pub fn draw(d: Ui.Draw, size: Vec2f, times: []const f64, stats: W.FrameStats) vo
     label.note(d, plot, @round(mouse.at.x), 0, (if (i == 0) std.fmt.bufPrint(&buf, "{d} under {s} ms", .{ n, end }) else if (i + 1 == bars) std.fmt.bufPrint(&buf, "{d} over {s} ms", .{ n, start }) else std.fmt.bufPrint(&buf, "{d} from {s} to {s} ms", .{ n, start, end })) catch "", "");
 }
 
-test "every time's in a bar" {
-    const b: Bins = .of(&.{ 6.9, 7, 7.1, 8, 21.7 }, 6.9, 8);
-    var sum: u32 = 0;
-    for (b.counts) |n| sum += n;
-    try std.testing.expectEqual(5, sum);
-    try std.testing.expectEqual(1, b.counts[bars - 1]);
-    try std.testing.expect(b.from <= 6.9 and b.from + b.by * (bars - 1) >= 8);
+const tests = struct {
+    test "every time's in a bar" {
+        const b: Bins = .of(&.{ 6.9, 7, 7.1, 8, 21.7 }, 6.9, 8);
+        var sum: u32 = 0;
+        for (b.counts) |n| sum += n;
+        try std.testing.expectEqual(5, sum);
+        try std.testing.expectEqual(1, b.counts[bars - 1]);
+        try std.testing.expect(b.from <= 6.9 and b.from + b.by * (bars - 1) >= 8);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -98,20 +98,26 @@ pub fn draw(p: *Peek, w: *Widgets, all: Rect) void {
     if (motion.isReduced()) w.p.dim(from, std.math.clamp(now, 0, 1));
 }
 
-test "it comes up, stays, and goes from where it is" {
-    var p: Peek = .{ .title = "", .text = "", .is_left = true };
-    try std.testing.expectApproxEqAbs(0, p.up(), 0.001);
-    p.step(in);
-    try std.testing.expectEqual(1, p.up());
-    p.step(stays - 0.1);
-    try std.testing.expectEqual(null, p.going);
-    p.step(0.2);
-    try std.testing.expect(p.going != null and !p.isGone());
-    p.step(out);
-    try std.testing.expect(p.isGone());
-    var early: Peek = .{ .title = "", .text = "", .is_left = true };
-    early.step(in * 0.3);
-    const was = early.up();
-    early.leave();
-    try std.testing.expectEqual(was, early.up());
+const tests = struct {
+    test "it comes up, stays, and goes from where it is" {
+        var p: Peek = .{ .title = "", .text = "", .is_left = true };
+        try std.testing.expectApproxEqAbs(0, p.up(), 0.001);
+        p.step(in);
+        try std.testing.expectEqual(1, p.up());
+        p.step(stays - 0.1);
+        try std.testing.expectEqual(null, p.going);
+        p.step(0.2);
+        try std.testing.expect(p.going != null and !p.isGone());
+        p.step(out);
+        try std.testing.expect(p.isGone());
+        var early: Peek = .{ .title = "", .text = "", .is_left = true };
+        early.step(in * 0.3);
+        const was = early.up();
+        early.leave();
+        try std.testing.expectEqual(was, early.up());
+    }
+};
+
+test {
+    _ = tests;
 }

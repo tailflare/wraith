@@ -58,23 +58,29 @@ pub fn moved(from: usize, by: isize, most: usize) usize {
     return @intCast(std.math.clamp(@as(i128, from) + by, 0, @as(i128, most)));
 }
 
-test "moved as far as there are addresses, and kept in sight" {
-    const testing = std.testing;
-    try testing.expectEqual(0, moved(0x10, -0x20, std.math.maxInt(usize)));
-    try testing.expectEqual(0x100, moved(0xF8, 0x10, 0x100));
-    try testing.expectEqual(0xE8, moved(0xF8, -0x10, 0x100));
-    const p: Picked = .{ .from = 0x45, .at = 0x45 };
-    for ([_]usize{ 0x40, 0x40, 0x20 }, [_]usize{ 0x40, 0x80, 0x00 }) |expected, top| try testing.expectEqual(expected, p.reveal(top, 16, 3));
-}
+const tests = struct {
+    test "moved as far as there are addresses, and kept in sight" {
+        const testing = std.testing;
+        try testing.expectEqual(0, moved(0x10, -0x20, std.math.maxInt(usize)));
+        try testing.expectEqual(0x100, moved(0xF8, 0x10, 0x100));
+        try testing.expectEqual(0xE8, moved(0xF8, -0x10, 0x100));
+        const p: Picked = .{ .from = 0x45, .at = 0x45 };
+        for ([_]usize{ 0x40, 0x40, 0x20 }, [_]usize{ 0x40, 0x80, 0x00 }) |expected, top| try testing.expectEqual(expected, p.reveal(top, 16, 3));
+    }
 
-test "from either end, and more or just one" {
-    const testing = std.testing;
-    var p: Picked = .{};
-    try testing.expect(p.first() == null and !p.has(0));
-    p.to(20, true);
-    p.to(10, true);
-    try testing.expectEqual(.{ 10, 20 }, .{ p.first().?, p.last().? });
-    try testing.expect(p.has(20) and !p.has(21));
-    p.to(15, false);
-    try testing.expectEqual(.{ 15, 15 }, .{ p.first().?, p.last().? });
+    test "from either end, and more or just one" {
+        const testing = std.testing;
+        var p: Picked = .{};
+        try testing.expect(p.first() == null and !p.has(0));
+        p.to(20, true);
+        p.to(10, true);
+        try testing.expectEqual(.{ 10, 20 }, .{ p.first().?, p.last().? });
+        try testing.expect(p.has(20) and !p.has(21));
+        p.to(15, false);
+        try testing.expectEqual(.{ 15, 15 }, .{ p.first().?, p.last().? });
+    }
+};
+
+test {
+    _ = tests;
 }

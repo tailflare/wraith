@@ -157,30 +157,36 @@ pub fn art(arena: std.mem.Allocator, io: std.Io, root: []const u8, appid: []cons
     return null;
 }
 
-test "pictures from either library cache layout, the shape asked for first" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, "appcache/librarycache/20");
-    try tmp.dir.createDirPath(io, "appcache/librarycache/30/ab12");
-    try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/10_header.jpg", .data = "old" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/20/header.jpg", .data = "new" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/30/library_hero.jpg", .data = "hero" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/30/ab12/library_600x900.jpg", .data = "hashed" });
-    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const cases = [_]struct { id: []const u8, shape: Shape, want: []const u8 }{
-        .{ .id = "10", .shape = .tall, .want = "10_header.jpg" },
-        .{ .id = "20", .shape = .wide, .want = "header.jpg" },
-        .{ .id = "30", .shape = .tall, .want = "library_600x900.jpg" },
-        .{ .id = "30", .shape = .wide, .want = "library_hero.jpg" },
-    };
-    for (cases) |c| {
-        const got = (try art(a, io, root, c.id, c.shape)).?;
-        try std.testing.expectEqualStrings(c.want, std.fs.path.basename(got));
+const tests = struct {
+    test "pictures from either library cache layout, the shape asked for first" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = std.testing.io;
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDirPath(io, "appcache/librarycache/20");
+        try tmp.dir.createDirPath(io, "appcache/librarycache/30/ab12");
+        try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/10_header.jpg", .data = "old" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/20/header.jpg", .data = "new" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/30/library_hero.jpg", .data = "hero" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "appcache/librarycache/30/ab12/library_600x900.jpg", .data = "hashed" });
+        const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const cases = [_]struct { id: []const u8, shape: Shape, want: []const u8 }{
+            .{ .id = "10", .shape = .tall, .want = "10_header.jpg" },
+            .{ .id = "20", .shape = .wide, .want = "header.jpg" },
+            .{ .id = "30", .shape = .tall, .want = "library_600x900.jpg" },
+            .{ .id = "30", .shape = .wide, .want = "library_hero.jpg" },
+        };
+        for (cases) |c| {
+            const got = (try art(a, io, root, c.id, c.shape)).?;
+            try std.testing.expectEqualStrings(c.want, std.fs.path.basename(got));
+        }
+        try std.testing.expectEqual(null, try art(a, io, root, "40", .wide));
+        try std.testing.expectEqual(null, try art(a, io, root, "..\\x", .tall));
     }
-    try std.testing.expectEqual(null, try art(a, io, root, "40", .wide));
-    try std.testing.expectEqual(null, try art(a, io, root, "..\\x", .tall));
+};
+
+test {
+    _ = tests;
 }

@@ -146,71 +146,77 @@ fn count(context: ?*anyopaque, _: Hook.InjectSite, out: []u8) anyerror!usize {
     return w.end;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// The game's export, even if the host's are redirected.
-fn exported(comptime T: type, dll: []const u8, name: []const u8) !T {
-    return @ptrFromInt(os.module.findExport(os.module.findBase(dll) orelse return error.NotLoaded, name) orelse return error.NoExport);
-}
+    /// The game's export, even if the host's are redirected.
+    fn exported(comptime T: type, dll: []const u8, name: []const u8) !T {
+        return @ptrFromInt(os.module.findExport(os.module.findBase(dll) orelse return error.NotLoaded, name) orelse return error.NoExport);
+    }
 
-fn readsOf(c: *const Clocks, clock: W.Clock) u64 {
-    for (&c.clocks) |*x| if (x.is == clock) return x.reads.load(.monotonic);
-    unreachable;
-}
+    fn readsOf(c: *const Clocks, clock: W.Clock) u64 {
+        for (&c.clocks) |*x| if (x.is == clock) return x.reads.load(.monotonic);
+        unreachable;
+    }
 
-test "the game's reads of each clock are counted and right, and the host's aren't" {
-    const held = try os.Library.open(testing.allocator, winmm);
-    defer held.close();
-    const c = try create(testing.allocator);
-    var done = false;
-    defer if (!done) {
-        _ = c.destroy();
-        _ = hook.deinit();
-    };
-    for (&c.clocks) |*clock| try testing.expect(clock.hooked.load(.acquire));
+    test "the game's reads of each clock are counted and right, and the host's aren't" {
+        const held = try os.Library.open(testing.allocator, winmm);
+        defer held.close();
+        const c = try create(testing.allocator);
+        var done = false;
+        defer if (!done) {
+            _ = c.destroy();
+            _ = hook.deinit();
+        };
+        for (&c.clocks) |*clock| try testing.expect(clock.hooked.load(.acquire));
 
-    const counter = try exported(*const fn (*i64) callconv(.winapi) i32, "kernel32.dll", "QueryPerformanceCounter");
-    const ticks = try exported(*const fn () callconv(.winapi) u32, "kernel32.dll", "GetTickCount");
-    const ticks64 = try exported(*const fn () callconv(.winapi) u64, "kernel32.dll", "GetTickCount64");
-    const sleep = try exported(*const fn (u32) callconv(.winapi) void, "kernel32.dll", "Sleep");
-    const multimedia = try exported(*const fn () callconv(.winapi) u32, winmm, "timeGetTime");
+        const counter = try exported(*const fn (*i64) callconv(.winapi) i32, "kernel32.dll", "QueryPerformanceCounter");
+        const ticks = try exported(*const fn () callconv(.winapi) u32, "kernel32.dll", "GetTickCount");
+        const ticks64 = try exported(*const fn () callconv(.winapi) u64, "kernel32.dll", "GetTickCount64");
+        const sleep = try exported(*const fn (u32) callconv(.winapi) void, "kernel32.dll", "Sleep");
+        const multimedia = try exported(*const fn () callconv(.winapi) u32, winmm, "timeGetTime");
 
-    // Other threads of the test's may read them too, so at least as many
-    const was = readsOf(c, .counter);
-    var first: i64 = 0;
-    var last: i64 = 0;
-    try testing.expect(counter(&first) != 0);
-    for (0..1000) |_| _ = counter(&last);
-    try testing.expect(last >= first);
-    const now = readsOf(c, .counter);
-    try testing.expect(now >= was + 1001 and now < was + 2002);
-    for (0..1000) |_| _ = os.time.nanos();
-    try testing.expect(readsOf(c, .counter) < now + 1000);
+        // Other threads of the test's may read them too, so at least as many
+        const was = readsOf(c, .counter);
+        var first: i64 = 0;
+        var last: i64 = 0;
+        try testing.expect(counter(&first) != 0);
+        for (0..1000) |_| _ = counter(&last);
+        try testing.expect(last >= first);
+        const now = readsOf(c, .counter);
+        try testing.expect(now >= was + 1001 and now < was + 2002);
+        for (0..1000) |_| _ = os.time.nanos();
+        try testing.expect(readsOf(c, .counter) < now + 1000);
 
-    const ticked = readsOf(c, .ticks);
-    const real = os.time.ticks();
-    try testing.expect(ticks64() - real < 5000);
-    try testing.expect(ticks() -% @as(u32, @truncate(real)) < 5000);
-    try testing.expectEqual(ticked + 2, readsOf(c, .ticks));
+        const ticked = readsOf(c, .ticks);
+        const real = os.time.ticks();
+        try testing.expect(ticks64() - real < 5000);
+        try testing.expect(ticks() -% @as(u32, @truncate(real)) < 5000);
+        try testing.expectEqual(ticked + 2, readsOf(c, .ticks));
 
-    const slept = readsOf(c, .sleep);
-    const before = os.time.nanos();
-    sleep(5);
-    try testing.expect(os.time.nanos() - before >= 4 * std.time.ns_per_ms);
-    try testing.expectEqual(slept + 1, readsOf(c, .sleep));
-    os.thread.sleepMs(1);
-    try testing.expectEqual(slept + 1, readsOf(c, .sleep));
+        const slept = readsOf(c, .sleep);
+        const before = os.time.nanos();
+        sleep(5);
+        try testing.expect(os.time.nanos() - before >= 4 * std.time.ns_per_ms);
+        try testing.expectEqual(slept + 1, readsOf(c, .sleep));
+        os.thread.sleepMs(1);
+        try testing.expectEqual(slept + 1, readsOf(c, .sleep));
 
-    const told = readsOf(c, .multimedia);
-    const a = multimedia();
-    try testing.expect(multimedia() -% a < 5000);
-    try testing.expectEqual(told + 2, readsOf(c, .multimedia));
+        const told = readsOf(c, .multimedia);
+        const a = multimedia();
+        try testing.expect(multimedia() -% a < 5000);
+        try testing.expectEqual(told + 2, readsOf(c, .multimedia));
 
-    done = true;
-    try testing.expect(c.destroy());
-    try testing.expect(hook.deinit());
-    try testing.expect(counter(&last) != 0 and last >= first);
-    try testing.expect(os.time.nanos() > before and ticks64() >= real);
-    sleep(0);
-    os.thread.sleepMs(0);
+        done = true;
+        try testing.expect(c.destroy());
+        try testing.expect(hook.deinit());
+        try testing.expect(counter(&last) != 0 and last >= first);
+        try testing.expect(os.time.nanos() > before and ticks64() >= real);
+        sleep(0);
+        os.thread.sleepMs(0);
+    }
+};
+
+test {
+    _ = tests;
 }

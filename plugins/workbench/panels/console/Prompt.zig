@@ -2,11 +2,9 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const wraith = @import("wraith");
 const Console = @import("Console.zig");
 const Words = @import("Words.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
-const skry = wraith.skry;
 const Text = lib_view.Text;
 
 const Prompt = @This();
@@ -108,50 +106,59 @@ pub fn set(p: *Prompt, code: []const u8) void {
     p.editor.select(.{ .start = end, .end = end });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const wraith = @import("wraith");
+    const skry = wraith.skry;
 
-/// An editor that just holds its text.
-const Fake = struct {
-    in: Text = .{},
+    const testing = std.testing;
 
-    pub fn text(f: *Fake) skry.String {
-        return .from(f.in.get());
+    /// An editor that just holds its text.
+    const Fake = struct {
+        in: Text = .{},
+
+        pub fn text(f: *Fake) skry.String {
+            return .from(f.in.get());
+        }
+
+        pub fn set(f: *Fake, to: []const u8) void {
+            f.in.set(testing.allocator, to) catch unreachable;
+        }
+
+        pub fn replace(_: *Fake, _: Ui.TextRange, _: []const u8) void {}
+
+        pub fn caret(_: *Fake) u32 {
+            return 0;
+        }
+
+        pub fn selection(_: *Fake) Ui.TextRange {
+            return .{ .start = 0, .end = 0 };
+        }
+
+        pub fn select(_: *Fake, _: Ui.TextRange) void {}
+        pub fn mark(_: *Fake, _: []const Ui.Mark) void {}
+        pub fn setLanguage(_: *Fake, _: []const u8) void {}
+        pub fn drop(_: *Fake) void {}
+    };
+
+    test "what was entered is gone through, and what was being typed is there after it" {
+        var fake: Fake = .{};
+        defer fake.in.deinit();
+        var p: Prompt = .{ .a = testing.allocator, .of = undefined, .editor = .from(&fake) };
+        defer {
+            for (p.history.items) |h| p.a.free(h);
+            p.history.deinit(p.a);
+            p.draft.deinit();
+        }
+        for ([_][]const u8{ "one", "two", "two", " " }) |code| p.remember(code);
+        try testing.expectEqual(2, p.history.items.len);
+        p.editor.set("typed");
+        for ([_]struct { i32, []const u8 }{ .{ 1, "typed" }, .{ -1, "two" }, .{ -1, "one" }, .{ -1, "one" }, .{ 1, "two" }, .{ 1, "typed" } }) |x| {
+            p.recall(x[0]);
+            try testing.expectEqualStrings(x[1], p.editor.text());
+        }
     }
-
-    pub fn set(f: *Fake, to: []const u8) void {
-        f.in.set(testing.allocator, to) catch unreachable;
-    }
-
-    pub fn replace(_: *Fake, _: Ui.TextRange, _: []const u8) void {}
-
-    pub fn caret(_: *Fake) u32 {
-        return 0;
-    }
-
-    pub fn selection(_: *Fake) Ui.TextRange {
-        return .{ .start = 0, .end = 0 };
-    }
-
-    pub fn select(_: *Fake, _: Ui.TextRange) void {}
-    pub fn mark(_: *Fake, _: []const Ui.Mark) void {}
-    pub fn setLanguage(_: *Fake, _: []const u8) void {}
-    pub fn drop(_: *Fake) void {}
 };
 
-test "what was entered is gone through, and what was being typed is there after it" {
-    var fake: Fake = .{};
-    defer fake.in.deinit();
-    var p: Prompt = .{ .a = testing.allocator, .of = undefined, .editor = .from(&fake) };
-    defer {
-        for (p.history.items) |h| p.a.free(h);
-        p.history.deinit(p.a);
-        p.draft.deinit();
-    }
-    for ([_][]const u8{ "one", "two", "two", " " }) |code| p.remember(code);
-    try testing.expectEqual(2, p.history.items.len);
-    p.editor.set("typed");
-    for ([_]struct { i32, []const u8 }{ .{ 1, "typed" }, .{ -1, "two" }, .{ -1, "one" }, .{ -1, "one" }, .{ 1, "two" }, .{ 1, "typed" } }) |x| {
-        p.recall(x[0]);
-        try testing.expectEqualStrings(x[1], p.editor.text());
-    }
+test {
+    _ = tests;
 }

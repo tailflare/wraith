@@ -99,50 +99,56 @@ pub fn system(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const
     return list.items.items;
 }
 
-const testing = std.testing;
-const Tree = @import("tests.zig").Tree;
+const tests = struct {
+    const testing = std.testing;
+    const Tree = @import("tests.zig").Tree;
 
-test "known by name" {
-    try testing.expectEqual(.battleye, of("BEClient_x64.dll"));
-    try testing.expectEqual(.battleye, of("BattlEye_Launcher.exe"));
-    try testing.expectEqual(.easy_anti_cheat, of("EasyAntiCheat_EOS.sys"));
-    try testing.expectEqual(.hoyoverse, of("mhyprot2.sys"));
-    try testing.expectEqual(.hoyoverse, of("HoYoKProtect.sys"));
-    try testing.expectEqual(.ea_anticheat, of("EAAntiCheat.GameServiceLauncher.dll"));
-    try testing.expectEqual(.vanguard, of("vgk.sys"));
-    try testing.expectEqual(null, of("d3d11.dll"));
-    try testing.expectEqual(null, of("BEClient_x64.dll.bak"));
-}
+    test "known by name" {
+        try testing.expectEqual(.battleye, of("BEClient_x64.dll"));
+        try testing.expectEqual(.battleye, of("BattlEye_Launcher.exe"));
+        try testing.expectEqual(.easy_anti_cheat, of("EasyAntiCheat_EOS.sys"));
+        try testing.expectEqual(.hoyoverse, of("mhyprot2.sys"));
+        try testing.expectEqual(.hoyoverse, of("HoYoKProtect.sys"));
+        try testing.expectEqual(.ea_anticheat, of("EAAntiCheat.GameServiceLauncher.dll"));
+        try testing.expectEqual(.vanguard, of("vgk.sys"));
+        try testing.expectEqual(null, of("d3d11.dll"));
+        try testing.expectEqual(null, of("BEClient_x64.dll.bak"));
+    }
 
-test "NetEase's driver" {
-    try testing.expectEqual(.netease_security, ofDriverPath("\\??\\C:\\Users\\kai\\AppData\\Local\\Temp\\NEP2A1F.sys"));
-    try testing.expectEqual(.netease_security, ofDriverPath("C:\\Windows\\TEMP\\nep3.sys"));
-    try testing.expectEqual(null, ofDriverPath("\\SystemRoot\\System32\\drivers\\NEP.sys"));
-    try testing.expectEqual(null, ofDriverPath("C:\\Temp\\other.sys"));
-    try testing.expectEqual(null, ofDriverPath("NEP.sys"));
-}
+    test "NetEase's driver" {
+        try testing.expectEqual(.netease_security, ofDriverPath("\\??\\C:\\Users\\kai\\AppData\\Local\\Temp\\NEP2A1F.sys"));
+        try testing.expectEqual(.netease_security, ofDriverPath("C:\\Windows\\TEMP\\nep3.sys"));
+        try testing.expectEqual(null, ofDriverPath("\\SystemRoot\\System32\\drivers\\NEP.sys"));
+        try testing.expectEqual(null, ofDriverPath("C:\\Temp\\other.sys"));
+        try testing.expectEqual(null, ofDriverPath("NEP.sys"));
+    }
 
-test "a game's folder, and its Unreal project's" {
-    var tree: Tree = try .init(&.{ "EasyAntiCheat\\", "Kai\\Binaries\\Win64\\HoYoKProtect.sys" });
-    defer tree.deinit();
-    var list: List = .{};
-    try ofGame(tree.arena(), testing.io, tree.path("Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"), &list);
-    try testing.expectEqual(2, list.items.items.len);
-    try testing.expectEqualStrings("hoyoverse", list.items.items[0].id.slice());
-    try testing.expectEqualStrings("easy_anti_cheat", list.items.items[1].id.slice());
-}
+    test "a game's folder, and its Unreal project's" {
+        var tree: Tree = try .init(&.{ "EasyAntiCheat\\", "Kai\\Binaries\\Win64\\HoYoKProtect.sys" });
+        defer tree.deinit();
+        var list: List = .{};
+        try ofGame(tree.arena(), testing.io, tree.path("Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"), &list);
+        try testing.expectEqual(2, list.items.items.len);
+        try testing.expectEqualStrings("hoyoverse", list.items.items[0].id.slice());
+        try testing.expectEqualStrings("easy_anti_cheat", list.items.items[1].id.slice());
+    }
 
-test "an install, not too deep or in redists" {
-    var tree: Tree = try .init(&.{ "Game\\EasyAntiCheat\\", "Proj\\Binaries\\Win64\\BattlEye\\", "a\\b\\c\\d\\EasyAntiCheat_EOS\\", "_CommonRedist\\vgc.exe" });
-    defer tree.deinit();
-    var list: List = .{};
-    try ofInstall(tree.arena(), testing.io, tree.root, &list);
-    try testing.expectEqual(2, list.items.items.len);
-    for (list.items.items) |d| try testing.expect(std.mem.eql(u8, d.id.slice(), "easy_anti_cheat") or std.mem.eql(u8, d.id.slice(), "battleye"));
-}
+    test "an install, not too deep or in redists" {
+        var tree: Tree = try .init(&.{ "Game\\EasyAntiCheat\\", "Proj\\Binaries\\Win64\\BattlEye\\", "a\\b\\c\\d\\EasyAntiCheat_EOS\\", "_CommonRedist\\vgc.exe" });
+        defer tree.deinit();
+        var list: List = .{};
+        try ofInstall(tree.arena(), testing.io, tree.root, &list);
+        try testing.expectEqual(2, list.items.items.len);
+        for (list.items.items) |d| try testing.expect(std.mem.eql(u8, d.id.slice(), "easy_anti_cheat") or std.mem.eql(u8, d.id.slice(), "battleye"));
+    }
 
-test "the system's" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    _ = try system(arena.allocator());
+    test "the system's" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        _ = try system(arena.allocator());
+    }
+};
+
+test {
+    _ = tests;
 }

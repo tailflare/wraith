@@ -220,145 +220,151 @@ fn findInPages(self: Range, buf: *[chunk_len]u8, at: usize, n: usize, p: Pattern
     return null;
 }
 
-test "chunked scans" {
-    const Remote = struct {
-        // Not our memory, only readable through `read`
-        const base: usize = 0x5000_0000;
-        var bytes: [chunk_len * 2 + 100]u8 = @splat(0);
+const tests = struct {
+    test "chunked scans" {
+        const Remote = struct {
+            // Not our memory, only readable through `read`
+            const base: usize = 0x5000_0000;
+            var bytes: [chunk_len * 2 + 100]u8 = @splat(0);
 
-        fn read(_: ?*anyopaque, at: usize, out: []u8) Memory.Error!void {
-            if (at < base or at + out.len > base + bytes.len) return error.Unreadable;
-            @memcpy(out, bytes[at - base ..][0..out.len]);
-        }
-    };
-    // One across the end of the first chunk, one in the last bytes
-    const straddle = chunk_len - 2;
-    @memcpy(Remote.bytes[straddle..][0..5], &[_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x42 });
-    @memcpy(Remote.bytes[Remote.bytes.len - 4 ..], &[_]u8{ 0xCA, 0xFE, 0xBA, 0xBE });
+            fn read(_: ?*anyopaque, at: usize, out: []u8) Memory.Error!void {
+                if (at < base or at + out.len > base + bytes.len) return error.Unreadable;
+                @memcpy(out, bytes[at - base ..][0..out.len]);
+            }
+        };
+        // One across the end of the first chunk, one in the last bytes
+        const straddle = chunk_len - 2;
+        @memcpy(Remote.bytes[straddle..][0..5], &[_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x42 });
+        @memcpy(Remote.bytes[Remote.bytes.len - 4 ..], &[_]u8{ 0xCA, 0xFE, 0xBA, 0xBE });
 
-    const memory: Memory = .{ .vtable = &.{ .read = Remote.read } };
-    const range: Range = .{ .start = Remote.base, .len = Remote.bytes.len, .memory = memory };
-    const found = range.scan("straddle", "DE AD ?? EF 42");
-    try std.testing.expectEqual(Remote.base + straddle, try found.unwrap());
-    // The found address reads the same memory
-    try std.testing.expectEqual(0xEFBEADDE, try found.load(u32));
-    try std.testing.expectEqual(Remote.base + Remote.bytes.len - 4, try range.scan("end", "CA FE BA BE").unwrap());
-    try std.testing.expectError(error.PatternNotFound, range.scan("none", "11 22 33").unwrap());
+        const memory: Memory = .{ .vtable = &.{ .read = Remote.read } };
+        const range: Range = .{ .start = Remote.base, .len = Remote.bytes.len, .memory = memory };
+        const found = range.scan("straddle", "DE AD ?? EF 42");
+        try std.testing.expectEqual(Remote.base + straddle, try found.unwrap());
+        // The found address reads the same memory
+        try std.testing.expectEqual(0xEFBEADDE, try found.load(u32));
+        try std.testing.expectEqual(Remote.base + Remote.bytes.len - 4, try range.scan("end", "CA FE BA BE").unwrap());
+        try std.testing.expectError(error.PatternNotFound, range.scan("none", "11 22 33").unwrap());
 
-    // A page that can't be read is skipped, so the rest is still searched
-    const past: Range = .{ .start = Remote.base, .len = Remote.bytes.len + 1, .memory = memory };
-    try std.testing.expectEqual(Remote.base + straddle, try past.scan("past", "DE AD ?? EF 42").unwrap());
-    try std.testing.expectError(error.PatternNotFound, past.scan("past", "11 22 33").unwrap());
-    // Nothing readable at all still says so
-    const gone: Range = .{ .start = Remote.base - 0x10000, .len = 0x100, .memory = memory };
-    try std.testing.expectError(error.Unreadable, gone.scan("gone", "CA FE").unwrap());
-}
+        // A page that can't be read is skipped, so the rest is still searched
+        const past: Range = .{ .start = Remote.base, .len = Remote.bytes.len + 1, .memory = memory };
+        try std.testing.expectEqual(Remote.base + straddle, try past.scan("past", "DE AD ?? EF 42").unwrap());
+        try std.testing.expectError(error.PatternNotFound, past.scan("past", "11 22 33").unwrap());
+        // Nothing readable at all still says so
+        const gone: Range = .{ .start = Remote.base - 0x10000, .len = 0x100, .memory = memory };
+        try std.testing.expectError(error.Unreadable, gone.scan("gone", "CA FE").unwrap());
+    }
 
-test "scan matching" {
-    const mem = [_]u8{ 0xD3, 0xEF, 0x44, 0x98, 0x99, 0x11, 0xFF, 0x0D, 0xC0, 0xEE, 0x36, 0xEE, 0x99, 0x22, 0xFF, 0x21 };
-    const range = Range.fromSlice(&mem);
-    const base = range.start;
+    test "scan matching" {
+        const mem = [_]u8{ 0xD3, 0xEF, 0x44, 0x98, 0x99, 0x11, 0xFF, 0x0D, 0xC0, 0xEE, 0x36, 0xEE, 0x99, 0x22, 0xFF, 0x21 };
+        const range = Range.fromSlice(&mem);
+        const base = range.start;
 
-    try std.testing.expectEqual(base + 8, try range.scan("a", "C0 EE 36 EE").unwrap());
-    try std.testing.expectEqual(base, try range.scan("b", "D3 EF").unwrap());
-    try std.testing.expectEqual(base + 14, try range.scan("c", "FF 21").unwrap());
-    try std.testing.expectEqual(base + 2, try range.scan("d", "?? 98").unwrap());
-    try std.testing.expectError(error.PatternNotFound, range.scan("e", "FF FF FF").unwrap());
-    try std.testing.expectError(error.PatternNotUnique, range.scan("f", "99 ?? FF").unwrap());
-    try std.testing.expectEqual(base + 4, try range.scanFirst("g", "99 ?? FF").unwrap());
-    try std.testing.expectError(error.PatternNotFound, Range.fromSlice(mem[0..2]).scan("h", "D3 EF 44").unwrap());
+        try std.testing.expectEqual(base + 8, try range.scan("a", "C0 EE 36 EE").unwrap());
+        try std.testing.expectEqual(base, try range.scan("b", "D3 EF").unwrap());
+        try std.testing.expectEqual(base + 14, try range.scan("c", "FF 21").unwrap());
+        try std.testing.expectEqual(base + 2, try range.scan("d", "?? 98").unwrap());
+        try std.testing.expectError(error.PatternNotFound, range.scan("e", "FF FF FF").unwrap());
+        try std.testing.expectError(error.PatternNotUnique, range.scan("f", "99 ?? FF").unwrap());
+        try std.testing.expectEqual(base + 4, try range.scanFirst("g", "99 ?? FF").unwrap());
+        try std.testing.expectError(error.PatternNotFound, Range.fromSlice(mem[0..2]).scan("h", "D3 EF 44").unwrap());
 
-    var all: [4]usize = undefined;
-    const n = try range.findAll(pattern.parse("99 ?? FF"), &all);
-    try std.testing.expectEqualSlices(usize, &.{ base + 4, base + 12 }, all[0..n]);
-}
+        var all: [4]usize = undefined;
+        const n = try range.findAll(pattern.parse("99 ?? FF"), &all);
+        try std.testing.expectEqualSlices(usize, &.{ base + 4, base + 12 }, all[0..n]);
+    }
 
-test "original scans" {
-    const Copies = struct {
-        // Live bytes got "hooked" after the copy was taken
-        var live = [_]u8{ 0xE9, 0x00, 0x00, 0x00, 0x00, 0xC3 };
-        const before = [_]u8{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0xC3 };
+    test "original scans" {
+        const Copies = struct {
+            // Live bytes got "hooked" after the copy was taken
+            var live = [_]u8{ 0xE9, 0x00, 0x00, 0x00, 0x00, 0xC3 };
+            const before = [_]u8{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0xC3 };
 
-        fn provide(start: usize, len: usize) ?[*]const u8 {
-            const live_start = @intFromPtr(&live);
-            if (start < live_start or start + len > live_start + live.len) return null;
-            return before[start - live_start ..].ptr;
-        }
-    };
-    const range = Range.fromSlice(&Copies.live);
-    try std.testing.expectError(error.NoOriginalCopy, range.original().scan("prologue", "48 89 5C 24").unwrap());
+            fn provide(start: usize, len: usize) ?[*]const u8 {
+                const live_start = @intFromPtr(&live);
+                if (start < live_start or start + len > live_start + live.len) return null;
+                return before[start - live_start ..].ptr;
+            }
+        };
+        const range = Range.fromSlice(&Copies.live);
+        try std.testing.expectError(error.NoOriginalCopy, range.original().scan("prologue", "48 89 5C 24").unwrap());
 
-    const previous = originals.setProvider(.snapshot, Copies.provide);
-    defer _ = originals.setProvider(.snapshot, previous);
-    try std.testing.expectError(error.PatternNotFound, range.scan("prologue", "48 89 5C 24").unwrap());
-    const found = range.original().scan("prologue", "48 89 5C 24");
-    try std.testing.expectEqual(range.start, try found.unwrap());
-    try std.testing.expectEqual(.snapshot, found.source);
-    // Steps read the copy it was found in, not the hooked live code
-    try std.testing.expectEqual(range.start +% 5 +% 0x08245C89, try found.offset(1).rel32().unwrap());
-}
+        const previous = originals.setProvider(.snapshot, Copies.provide);
+        defer _ = originals.setProvider(.snapshot, previous);
+        try std.testing.expectError(error.PatternNotFound, range.scan("prologue", "48 89 5C 24").unwrap());
+        const found = range.original().scan("prologue", "48 89 5C 24");
+        try std.testing.expectEqual(range.start, try found.unwrap());
+        try std.testing.expectEqual(.snapshot, found.source);
+        // Steps read the copy it was found in, not the hooked live code
+        try std.testing.expectEqual(range.start +% 5 +% 0x08245C89, try found.offset(1).rel32().unwrap());
+    }
 
-test "scans are reported" {
-    const Seen = struct {
-        var last: scans.Outcome = .found;
-        var found: usize = 0;
-        var name_buf: [16]u8 = undefined;
-        var name_len: usize = 0;
-        var pattern_buf: [32]u8 = undefined;
-        var pattern_len: usize = 0;
+    test "scans are reported" {
+        const Seen = struct {
+            var last: scans.Outcome = .found;
+            var found: usize = 0;
+            var name_buf: [16]u8 = undefined;
+            var name_len: usize = 0;
+            var pattern_buf: [32]u8 = undefined;
+            var pattern_len: usize = 0;
 
-        fn record(r: *const scans.Record) void {
-            last = r.outcome;
-            found = r.address;
-            @memcpy(name_buf[0..r.name.len], r.name);
-            name_len = r.name.len;
-            @memcpy(pattern_buf[0..r.pattern.len], r.pattern);
-            pattern_len = r.pattern.len;
-        }
-    };
-    const previous = scans.setRecorder(Seen.record);
-    defer _ = scans.setRecorder(previous);
+            fn record(r: *const scans.Record) void {
+                last = r.outcome;
+                found = r.address;
+                @memcpy(name_buf[0..r.name.len], r.name);
+                name_len = r.name.len;
+                @memcpy(pattern_buf[0..r.pattern.len], r.pattern);
+                pattern_len = r.pattern.len;
+            }
+        };
+        const previous = scans.setRecorder(Seen.record);
+        defer _ = scans.setRecorder(previous);
 
-    const mem = [_]u8{ 0x90, 0xC3, 0x90, 0xC3 };
-    const range = @This().fromSlice(&mem);
-    _ = range.scan("ret", "C3 90");
-    try std.testing.expectEqual(.found, Seen.last);
-    try std.testing.expectEqual(range.start + 1, Seen.found);
-    try std.testing.expectEqualStrings("ret", Seen.name_buf[0..Seen.name_len]);
-    try std.testing.expectEqualStrings("C3 90", Seen.pattern_buf[0..Seen.pattern_len]);
-    _ = range.scan("twice", "90 C3");
-    try std.testing.expectEqual(.not_unique, Seen.last);
-}
+        const mem = [_]u8{ 0x90, 0xC3, 0x90, 0xC3 };
+        const range = Range.fromSlice(&mem);
+        _ = range.scan("ret", "C3 90");
+        try std.testing.expectEqual(.found, Seen.last);
+        try std.testing.expectEqual(range.start + 1, Seen.found);
+        try std.testing.expectEqualStrings("ret", Seen.name_buf[0..Seen.name_len]);
+        try std.testing.expectEqualStrings("C3 90", Seen.pattern_buf[0..Seen.pattern_len]);
+        _ = range.scan("twice", "90 C3");
+        try std.testing.expectEqual(.not_unique, Seen.last);
+    }
 
-test "a cached spot is checked before scanning, and forgotten once it stops matching" {
-    const Fake = struct {
-        var hit: ?scans.Hit = null;
-        fn lookup(_: *anyopaque, _: usize, _: usize, _: []const u8, _: bool) ?scans.Hit {
-            return hit;
-        }
-        fn remember(_: *anyopaque, _: usize, _: usize, _: []const u8, _: bool, h: ?scans.Hit) void {
-            hit = h;
-        }
-        const cache: scans.Cache = .{ .context = @ptrCast(&hit), .lookup = lookup, .remember = remember };
-    };
-    const previous = scans.setCache(&Fake.cache);
-    defer _ = scans.setCache(previous);
-    const mem = [_]u8{ 0xC3, 0x00, 0x90, 0xC3, 0x01, 0x90 };
-    const base = @intFromPtr(&mem);
-    const range = @This().fromSlice(&mem);
-    // Too loose to scan for, but a spot it matched before that still matches is taken
-    try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
-    Fake.hit = .{ .at = base + 3 };
-    try std.testing.expectEqual(base + 3, try range.scan("loose", "C3 ?? 90").unwrap());
-    // One that doesn't match there now is dropped
-    Fake.hit = .{ .at = base + 1 };
-    try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
-    try std.testing.expectEqual(null, Fake.hit);
-    // A copy it wasn't found in isn't looked at
-    Fake.hit = .{ .at = base + 3, .source = .disk };
-    try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
-    // A match is remembered
-    Fake.hit = null;
-    try std.testing.expectEqual(base + 3, try range.scan("exact", "C3 01 90").unwrap());
-    try std.testing.expectEqual(base + 3, Fake.hit.?.at);
+    test "a cached spot is checked before scanning, and forgotten once it stops matching" {
+        const Fake = struct {
+            var hit: ?scans.Hit = null;
+            fn lookup(_: *anyopaque, _: usize, _: usize, _: []const u8, _: bool) ?scans.Hit {
+                return hit;
+            }
+            fn remember(_: *anyopaque, _: usize, _: usize, _: []const u8, _: bool, h: ?scans.Hit) void {
+                hit = h;
+            }
+            const cache: scans.Cache = .{ .context = @ptrCast(&hit), .lookup = lookup, .remember = remember };
+        };
+        const previous = scans.setCache(&Fake.cache);
+        defer _ = scans.setCache(previous);
+        const mem = [_]u8{ 0xC3, 0x00, 0x90, 0xC3, 0x01, 0x90 };
+        const base = @intFromPtr(&mem);
+        const range = Range.fromSlice(&mem);
+        // Too loose to scan for, but a spot it matched before that still matches is taken
+        try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
+        Fake.hit = .{ .at = base + 3 };
+        try std.testing.expectEqual(base + 3, try range.scan("loose", "C3 ?? 90").unwrap());
+        // One that doesn't match there now is dropped
+        Fake.hit = .{ .at = base + 1 };
+        try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
+        try std.testing.expectEqual(null, Fake.hit);
+        // A copy it wasn't found in isn't looked at
+        Fake.hit = .{ .at = base + 3, .source = .disk };
+        try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
+        // A match is remembered
+        Fake.hit = null;
+        try std.testing.expectEqual(base + 3, try range.scan("exact", "C3 01 90").unwrap());
+        try std.testing.expectEqual(base + 3, Fake.hit.?.at);
+    }
+};
+
+test {
+    _ = tests;
 }

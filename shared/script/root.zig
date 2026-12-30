@@ -1290,16 +1290,19 @@ pub fn withoutPosition(text: []const u8) []const u8 {
     return text;
 }
 
+const tests = struct {
+    test "an error names its set's, past a position" {
+        try std.testing.expectEqualStrings("Missing: gone", withoutPosition("main.lua:3: Missing: gone"));
+        try std.testing.expectEqualStrings("Missing: x:1", withoutPosition("Missing: x:1"));
+    }
+};
+
 test {
+    _ = tests;
     _ = params;
     _ = parts;
     _ = runner;
     _ = typed;
     _ = @import("names.zig");
     _ = @import("repl.zig");
-}
-
-test "an error names its set's, past a position" {
-    try std.testing.expectEqualStrings("Missing: gone", withoutPosition("main.lua:3: Missing: gone"));
-    try std.testing.expectEqualStrings("Missing: x:1", withoutPosition("Missing: x:1"));
 }

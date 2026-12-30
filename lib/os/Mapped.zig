@@ -70,24 +70,30 @@ pub const Window = struct {
     }
 };
 
-test "what's written is there, a window at a time" {
-    const testing = std.testing;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(dir);
-    const path = try std.fs.path.join(testing.allocator, &.{ dir, "mapped.bin" });
-    defer testing.allocator.free(path);
-    // Past a window, so the second write moves it
-    const len: u64 = window_len + 3 * granularity;
-    var m = try create(testing.allocator, path, len);
-    defer m.close();
-    var w: Window = .{ .of = &m };
-    defer w.close();
-    @memcpy(try w.at(10, 4), "abcd");
-    @memcpy(try w.at(len - 4, 4), "wxyz");
-    try testing.expectEqualStrings("abcd", try w.at(10, 4));
-    try testing.expectEqualStrings("wxyz", try w.at(len - 4, 4));
-    // Untouched, it reads zero
-    try testing.expectEqual(0, (try w.at(len / 2, 1))[0]);
+const tests = struct {
+    test "what's written is there, a window at a time" {
+        const testing = std.testing;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(dir);
+        const path = try std.fs.path.join(testing.allocator, &.{ dir, "mapped.bin" });
+        defer testing.allocator.free(path);
+        // Past a window, so the second write moves it
+        const len: u64 = window_len + 3 * granularity;
+        var m = try create(testing.allocator, path, len);
+        defer m.close();
+        var w: Window = .{ .of = &m };
+        defer w.close();
+        @memcpy(try w.at(10, 4), "abcd");
+        @memcpy(try w.at(len - 4, 4), "wxyz");
+        try testing.expectEqualStrings("abcd", try w.at(10, 4));
+        try testing.expectEqualStrings("wxyz", try w.at(len - 4, 4));
+        // Untouched, it reads zero
+        try testing.expectEqual(0, (try w.at(len / 2, 1))[0]);
+    }
+};
+
+test {
+    _ = tests;
 }

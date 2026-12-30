@@ -70,8 +70,14 @@ fn targetOf(monitor: Gdi.HMONITOR) ?Target {
     return null;
 }
 
-test "a window's display" {
-    const w = try window.createHidden();
-    defer window.destroy(w);
-    try std.testing.expect(of(w).sdr_white >= 80);
+const tests = struct {
+    test "a window's display" {
+        const w = try window.createHidden();
+        defer window.destroy(w);
+        try std.testing.expect(of(w).sdr_white >= 80);
+    }
+};
+
+test {
+    _ = tests;
 }

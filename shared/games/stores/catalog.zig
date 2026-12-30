@@ -121,81 +121,87 @@ fn string(v: ?std.json.Value) ?[]const u8 {
     return if (v) |x| (if (x == .string) x.string else null) else null;
 }
 
-test "an install's game, from any of its ids" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text =
-        \\{"games":{"far":{},"kai":{}},"ids":{"far":"far","steam.2":"far","kai":"kai","old-kai":"kai","gog.1":"kai","steam.1":"kai"}}
-    ;
-    try std.testing.expectEqualStrings("kai", (try slugOf(a, text, "gog.1")).?);
-    try std.testing.expectEqualStrings("kai", (try slugOf(a, text, "old-kai")).?);
-    try std.testing.expectEqual(null, try slugOf(a, text, "steam.9"));
-    try std.testing.expectEqual(null, try slugOf(a, "not json", "steam.1"));
-    const ids = try idsOf(a, text, "steam.1");
-    try std.testing.expectEqual(4, ids.len);
-    try std.testing.expectEqualStrings("steam.1", ids[0]);
-    for ([_][]const u8{ "kai", "old-kai", "gog.1" }) |want| {
-        for (ids) |got| {
-            if (std.mem.eql(u8, got, want)) break;
-        } else return error.TestUnexpectedResult;
+const tests = struct {
+    test "an install's game, from any of its ids" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text =
+            \\{"games":{"far":{},"kai":{}},"ids":{"far":"far","steam.2":"far","kai":"kai","old-kai":"kai","gog.1":"kai","steam.1":"kai"}}
+        ;
+        try std.testing.expectEqualStrings("kai", (try slugOf(a, text, "gog.1")).?);
+        try std.testing.expectEqualStrings("kai", (try slugOf(a, text, "old-kai")).?);
+        try std.testing.expectEqual(null, try slugOf(a, text, "steam.9"));
+        try std.testing.expectEqual(null, try slugOf(a, "not json", "steam.1"));
+        const ids = try idsOf(a, text, "steam.1");
+        try std.testing.expectEqual(4, ids.len);
+        try std.testing.expectEqualStrings("steam.1", ids[0]);
+        for ([_][]const u8{ "kai", "old-kai", "gog.1" }) |want| {
+            for (ids) |got| {
+                if (std.mem.eql(u8, got, want)) break;
+            } else return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(1, (try idsOf(a, null, "steam.2")).len);
+        try std.testing.expectEqual(1, (try idsOf(a, text, "steam.9")).len);
     }
-    try std.testing.expectEqual(1, (try idsOf(a, null, "steam.2")).len);
-    try std.testing.expectEqual(1, (try idsOf(a, text, "steam.9")).len);
-}
 
-test "ids with every other of their games, slugs first" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text =
-        \\{"games":{},"ids":{"kai":"kai","old-kai":"kai","steam.1":"kai","gog.7":"kai","far":"far","steam.2":"far"}}
-    ;
-    const got = try allIds(a, text, &.{ "steam.9", "old-kai", "steam.2", "steam.1" });
-    try std.testing.expectEqualStrings("far kai gog.7 steam.1 steam.2 steam.9", try std.mem.join(a, " ", got));
-    try std.testing.expectEqual(1, (try allIds(a, "", &.{"steam.1"})).len);
-}
-
-test "a game's engine, if the site knows it" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text =
-        \\{"games":{"kai":{"engine":"fdk"},"far":{}},"ids":{"far":"far","kai":"kai","gog.1":"kai"}}
-    ;
-    try std.testing.expectEqualStrings("fdk", (try engineOf(a, text, "gog.1")).?);
-    try std.testing.expectEqual(null, try engineOf(a, text, "far"));
-    try std.testing.expectEqual(null, try engineOf(a, text, "steam.9"));
-}
-
-test "every game, by name, and what one's called" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text =
-        \\{"games":{"kai":{"name":"Kai"},"far":{"name":"Far"},"nameless":{}},"ids":{"kai":"kai","gog.1":"kai","nameless":"nameless"}}
-    ;
-    const all = try games(a, text);
-    try std.testing.expectEqual(3, all.len);
-    for (all, [_][]const u8{ "far", "kai", "nameless" }, [_][]const u8{ "Far", "Kai", "nameless" }) |g, slug, name| {
-        try std.testing.expectEqualStrings(slug, g.slug);
-        try std.testing.expectEqualStrings(name, g.name);
+    test "ids with every other of their games, slugs first" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text =
+            \\{"games":{},"ids":{"kai":"kai","old-kai":"kai","steam.1":"kai","gog.7":"kai","far":"far","steam.2":"far"}}
+        ;
+        const got = try allIds(a, text, &.{ "steam.9", "old-kai", "steam.2", "steam.1" });
+        try std.testing.expectEqualStrings("far kai gog.7 steam.1 steam.2 steam.9", try std.mem.join(a, " ", got));
+        try std.testing.expectEqual(1, (try allIds(a, "", &.{"steam.1"})).len);
     }
-    try std.testing.expectEqualStrings("Kai", (try nameOf(a, text, "gog.1")).?);
-    try std.testing.expectEqual(null, try nameOf(a, text, "nameless"));
-    try std.testing.expectEqual(0, (try games(a, "not json")).len);
-}
 
-test "a game's pictures, only where pictures are" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text =
-        \\{"games":{"kai":{"wide":"pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg","tall":"../elsewhere.jpg"},"far":{}},
-        \\"ids":{"far":"far","kai":"kai","steam.1":"kai"}}
-    ;
-    try std.testing.expectEqualStrings("pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", (try pictureOf(a, text, "steam.1", .wide)).?);
-    try std.testing.expectEqual(null, try pictureOf(a, text, "steam.1", .tall));
-    try std.testing.expectEqual(null, try pictureOf(a, text, "far", .wide));
-    try std.testing.expectEqual(null, try pictureOf(a, text, "steam.9", .wide));
+    test "a game's engine, if the site knows it" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text =
+            \\{"games":{"kai":{"engine":"fdk"},"far":{}},"ids":{"far":"far","kai":"kai","gog.1":"kai"}}
+        ;
+        try std.testing.expectEqualStrings("fdk", (try engineOf(a, text, "gog.1")).?);
+        try std.testing.expectEqual(null, try engineOf(a, text, "far"));
+        try std.testing.expectEqual(null, try engineOf(a, text, "steam.9"));
+    }
+
+    test "every game, by name, and what one's called" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text =
+            \\{"games":{"kai":{"name":"Kai"},"far":{"name":"Far"},"nameless":{}},"ids":{"kai":"kai","gog.1":"kai","nameless":"nameless"}}
+        ;
+        const all = try games(a, text);
+        try std.testing.expectEqual(3, all.len);
+        for (all, [_][]const u8{ "far", "kai", "nameless" }, [_][]const u8{ "Far", "Kai", "nameless" }) |g, slug, name| {
+            try std.testing.expectEqualStrings(slug, g.slug);
+            try std.testing.expectEqualStrings(name, g.name);
+        }
+        try std.testing.expectEqualStrings("Kai", (try nameOf(a, text, "gog.1")).?);
+        try std.testing.expectEqual(null, try nameOf(a, text, "nameless"));
+        try std.testing.expectEqual(0, (try games(a, "not json")).len);
+    }
+
+    test "a game's pictures, only where pictures are" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text =
+            \\{"games":{"kai":{"wide":"pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg","tall":"../elsewhere.jpg"},"far":{}},
+            \\"ids":{"far":"far","kai":"kai","steam.1":"kai"}}
+        ;
+        try std.testing.expectEqualStrings("pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", (try pictureOf(a, text, "steam.1", .wide)).?);
+        try std.testing.expectEqual(null, try pictureOf(a, text, "steam.1", .tall));
+        try std.testing.expectEqual(null, try pictureOf(a, text, "far", .wide));
+        try std.testing.expectEqual(null, try pictureOf(a, text, "steam.9", .wide));
+    }
+};
+
+test {
+    _ = tests;
 }

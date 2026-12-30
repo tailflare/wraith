@@ -192,31 +192,37 @@ fn strip(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) error{
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "cells, rules and links" {
-    var it = cells("| [Lua](https://example.com/lua) | MIT | runs Lua plugins |");
-    const l = wholeLink(it.next().?).?;
-    try testing.expectEqualStrings("Lua", l.text);
-    try testing.expectEqualStrings("https://example.com/lua", l.url);
-    try testing.expectEqualStrings("MIT", it.next().?);
-    try testing.expectEqualStrings("runs Lua plugins", it.next().?);
-    try testing.expect(it.next() == null);
-    try testing.expect(wholeLink("MIT") == null);
-    try testing.expect(wholeLink("[a](b) and [c](d)") == null);
-    try testing.expect(isRule("|---|:--|"));
-    try testing.expect(!isRule("| a |"));
-    try testing.expect(isUrl("https://example.com/a"));
-    try testing.expect(!isUrl("see https://example.com for more"));
-    try testing.expectEqualStrings("b", bulletText("- b").?);
-    try testing.expectEqualStrings("Notes", headingText("### Notes").?.text);
-    try testing.expectEqual(3, headingText("### Notes").?.level);
-    try testing.expect(headingText("#hashtag") == null);
-}
+    test "cells, rules and links" {
+        var it = cells("| [Lua](https://example.com/lua) | MIT | runs Lua plugins |");
+        const l = wholeLink(it.next().?).?;
+        try testing.expectEqualStrings("Lua", l.text);
+        try testing.expectEqualStrings("https://example.com/lua", l.url);
+        try testing.expectEqualStrings("MIT", it.next().?);
+        try testing.expectEqualStrings("runs Lua plugins", it.next().?);
+        try testing.expect(it.next() == null);
+        try testing.expect(wholeLink("MIT") == null);
+        try testing.expect(wholeLink("[a](b) and [c](d)") == null);
+        try testing.expect(isRule("|---|:--|"));
+        try testing.expect(!isRule("| a |"));
+        try testing.expect(isUrl("https://example.com/a"));
+        try testing.expect(!isUrl("see https://example.com for more"));
+        try testing.expectEqualStrings("b", bulletText("- b").?);
+        try testing.expectEqualStrings("Notes", headingText("### Notes").?.text);
+        try testing.expectEqual(3, headingText("### Notes").?.level);
+        try testing.expect(headingText("#hashtag") == null);
+    }
 
-test "strip drops links' targets and emphasis" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualStrings("see docs, now", try stripped(arena.allocator(), "see [docs](https://example.com), **now**"));
-    try testing.expectEqualStrings("a b", try stripped(arena.allocator(), "`a` b"));
+    test "strip drops links' targets and emphasis" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualStrings("see docs, now", try stripped(arena.allocator(), "see [docs](https://example.com), **now**"));
+        try testing.expectEqualStrings("a b", try stripped(arena.allocator(), "`a` b"));
+    }
+};
+
+test {
+    _ = tests;
 }

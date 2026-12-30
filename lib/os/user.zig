@@ -24,8 +24,14 @@ pub fn sidAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(chars));
 }
 
-test "a SID" {
-    const sid = try sidAlloc(std.testing.allocator);
-    defer std.testing.allocator.free(sid);
-    try std.testing.expect(std.mem.startsWith(u8, sid, "S-1-"));
+const tests = struct {
+    test "a SID" {
+        const sid = try sidAlloc(std.testing.allocator);
+        defer std.testing.allocator.free(sid);
+        try std.testing.expect(std.mem.startsWith(u8, sid, "S-1-"));
+    }
+};
+
+test {
+    _ = tests;
 }

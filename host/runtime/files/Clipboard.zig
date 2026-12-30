@@ -76,23 +76,29 @@ fn explained(t: *Things, err: anyerror) Error {
     };
 }
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-test "text and a picture go on the clipboard and come back" {
-    const io = testing.io;
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const c: W.Clipboard = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
-    const said = "a\u{e9}\u{1F600}";
-    try c.setText(said);
-    try testing.expectEqualStrings(said, (try c.text()));
+    test "text and a picture go on the clipboard and come back" {
+        const io = testing.io;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const c: W.Clipboard = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
+        const said = "a\u{e9}\u{1F600}";
+        try c.setText(said);
+        try testing.expectEqualStrings(said, (try c.text()));
 
-    const pixels = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
-    try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, &pixels));
-    try testing.expectEqual(0, (try c.text()).len);
-    const image = try rt.await(io, c.image());
-    defer image.drop();
-    try testing.expectEqualSlices(u8, &pixels, image.pixels());
+        const pixels = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
+        try rt.await(io, c.setImage(.{ .size = .{ .width = 1, .height = 2 }, .format = .r8g8b8a8_unorm }, &pixels));
+        try testing.expectEqual(0, (try c.text()).len);
+        const image = try rt.await(io, c.image());
+        defer image.drop();
+        try testing.expectEqualSlices(u8, &pixels, image.pixels());
+    }
+};
+
+test {
+    _ = tests;
 }

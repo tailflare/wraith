@@ -24,14 +24,20 @@ pub fn fits(path: []const u8, folder: []const u8, types: []const skry.String) bo
     return false;
 }
 
-test fits {
-    const testing = std.testing;
-    try testing.expect(isSame("Asset\\Image/a.DDS", "asset/image/A.dds"));
-    try testing.expect(!isSame("asset/image/a.dds", "asset/image/b.dds"));
-    try testing.expectEqualStrings("DDS", endingOf("a/b.DDS"));
-    const types = [_]skry.String{.from("dds")};
-    try testing.expect(fits("C:\\Example\\a.DDS", "c:/example/", &types));
-    try testing.expect(!fits("C:\\Examples\\a.dds", "C:\\Example", &types));
-    try testing.expect(!fits("C:\\Example\\a.png", "", &types));
-    try testing.expect(fits("C:\\Example\\a.png", "", &.{}));
+const tests = struct {
+    test fits {
+        const testing = std.testing;
+        try testing.expect(isSame("Asset\\Image/a.DDS", "asset/image/A.dds"));
+        try testing.expect(!isSame("asset/image/a.dds", "asset/image/b.dds"));
+        try testing.expectEqualStrings("DDS", endingOf("a/b.DDS"));
+        const types = [_]skry.String{.from("dds")};
+        try testing.expect(fits("C:\\Example\\a.DDS", "c:/example/", &types));
+        try testing.expect(!fits("C:\\Examples\\a.dds", "C:\\Example", &types));
+        try testing.expect(!fits("C:\\Example\\a.png", "", &types));
+        try testing.expect(fits("C:\\Example\\a.png", "", &.{}));
+    }
+};
+
+test {
+    _ = tests;
 }

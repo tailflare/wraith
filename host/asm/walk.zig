@@ -96,104 +96,110 @@ fn follow(a: std.mem.Allocator, queue: anytype, seen: *std.AutoHashMapUnmanaged(
     try queue.append(a, .{ .at = at, .depth = depth, .function = at });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Code at `base`, as the tests lay it out.
-const Bytes = struct {
-    base: usize,
-    code: []const u8,
+    /// Code at `base`, as the tests lay it out.
+    const Bytes = struct {
+        base: usize,
+        code: []const u8,
 
-    pub fn read(b: Bytes, at: usize, buf: []u8) []const u8 {
-        if (at < b.base or at >= b.base + b.code.len) return buf[0..0];
-        const from = b.code[at - b.base ..];
-        const n = @min(buf.len, from.len);
-        @memcpy(buf[0..n], from[0..n]);
-        return buf[0..n];
+        pub fn read(b: Bytes, at: usize, buf: []u8) []const u8 {
+            if (at < b.base or at >= b.base + b.code.len) return buf[0..0];
+            const from = b.code[at - b.base ..];
+            const n = @min(buf.len, from.len);
+            @memcpy(buf[0..n], from[0..n]);
+            return buf[0..n];
+        }
+    };
+
+    test "a store two calls down" {
+        // 0x1000: call 0x1010; ret
+        // 0x1010: mov rax, [rcx+0x10]; call 0x1020; ret
+        // 0x1020: movss [rcx+0x2d8], xmm1; ret
+        var code: [0x30]u8 = @splat(0xCC);
+        code[0x00..6].* = .{ 0xE8, 0x0B, 0, 0, 0, 0xC3 };
+        code[0x10..0x1A].* = .{ 0x48, 0x8B, 0x41, 0x10, 0xE8, 0x07, 0, 0, 0, 0xC3 };
+        code[0x20..0x29].* = .{ 0xF3, 0x0F, 0x11, 0x89, 0xD8, 0x02, 0, 0, 0xC3 };
+        const b: Bytes = .{ .base = 0x1000, .code = &code };
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x2d8, .size = 4 }, .x64)).?;
+        try testing.expectEqual(0x1020, found.address);
+        try testing.expectEqual(0x1020, found.function);
+        try testing.expectEqual(2, found.depth);
+        // A read of it isn't a write, and another offset isn't it
+        try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10 }, .x64) == null);
+        try testing.expectEqual(0x1010, (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10, .reads = true, .writes = false }, .x64)).?.address);
+    }
+
+    test "past an early ret, and not on the stack" {
+        // 0x1000: test ecx, ecx; je 0x100b; mov [rsp+0x20], eax; ret
+        // 0x100b: mov [rdx+0x20], eax; ret
+        const code = [_]u8{ 0x85, 0xC9, 0x74, 0x07, 0x89, 0x44, 0x24, 0x20, 0xC3, 0xCC, 0xCC, 0x89, 0x42, 0x20, 0xC3 };
+        const b: Bytes = .{ .base = 0x1000, .code = &code };
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x20 }, .x64)).?;
+        try testing.expectEqual(0x100b, found.address);
+        try testing.expectEqual(0, found.depth);
+    }
+
+    test "a virtual call through the vtable given" {
+        // 0x1000: mov rax, [rcx]; call [rax+0x10]; ret
+        // 0x1010: mov [rcx+0x40], eax; ret
+        // 0x1020: the vtable, its slot 0x10 at 0x1030
+        var code: [0x38]u8 = @splat(0xCC);
+        code[0x00..7].* = .{ 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x10, 0xC3 };
+        code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
+        std.mem.writeInt(u64, code[0x30..0x38], 0x1010, .little);
+        const b: Bytes = .{ .base = 0x1000, .code = &code };
+        try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64) == null);
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40, .vtable = 0x1020 }, .x64)).?;
+        try testing.expectEqual(0x1010, found.function);
+        try testing.expectEqual(1, found.depth);
+    }
+
+    test "a virtual call through a register" {
+        // 0x1000: mov eax, [ecx]; mov eax, [eax+0x10]; call eax; ret
+        // 0x1010: mov [ecx+0x40], eax; ret
+        // 0x1020: the vtable, its slot 0x10 at 0x1030
+        var code: [0x34]u8 = @splat(0xCC);
+        code[0x00..8].* = .{ 0x8B, 0x01, 0x8B, 0x40, 0x10, 0xFF, 0xD0, 0xC3 };
+        code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
+        std.mem.writeInt(u32, code[0x30..0x34], 0x1010, .little);
+        const b: Bytes = .{ .base = 0x1000, .code = &code };
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40, .vtable = 0x1020 }, .x86)).?;
+        try testing.expectEqual(0x1010, found.function);
+        try testing.expectEqual(1, found.depth);
+    }
+
+    test "a tail jump keeps the depth" {
+        // 0x1000: jmp 0x1010
+        // 0x1010: mov [rcx+0x40], eax; ret
+        var code: [0x20]u8 = @splat(0xCC);
+        code[0x00..5].* = .{ 0xE9, 0x0B, 0, 0, 0 };
+        code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
+        const b: Bytes = .{ .base = 0x1000, .code = &code };
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64)).?;
+        try testing.expectEqual(0x1010, found.function);
+        try testing.expectEqual(0, found.depth);
+    }
+
+    test "a part put far away doesn't run into the functions between" {
+        // 0x1000: test ecx, ecx; je 0x21000; ret
+        // 0x1009: mov [rcx+0x40], eax; ret
+        // 0x21000: mov [rcx+0x50], eax; jmp 0x1008
+        const code = try testing.allocator.alloc(u8, 0x20010);
+        defer testing.allocator.free(code);
+        @memset(code, 0xCC);
+        code[0x00..9].* = .{ 0x85, 0xC9, 0x0F, 0x84, 0xF8, 0xFF, 0x01, 0, 0xC3 };
+        code[0x09..0x0D].* = .{ 0x89, 0x41, 0x40, 0xC3 };
+        code[0x20000..0x20008].* = .{ 0x89, 0x41, 0x50, 0xE9, 0x00, 0x00, 0xFE, 0xFF };
+        const b: Bytes = .{ .base = 0x1000, .code = code };
+        try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64) == null);
+        const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x50 }, .x64)).?;
+        try testing.expectEqual(0x21000, found.address);
+        try testing.expectEqual(0x1000, found.function);
     }
 };
 
-test "a store two calls down" {
-    // 0x1000: call 0x1010; ret
-    // 0x1010: mov rax, [rcx+0x10]; call 0x1020; ret
-    // 0x1020: movss [rcx+0x2d8], xmm1; ret
-    var code: [0x30]u8 = @splat(0xCC);
-    code[0x00..6].* = .{ 0xE8, 0x0B, 0, 0, 0, 0xC3 };
-    code[0x10..0x1A].* = .{ 0x48, 0x8B, 0x41, 0x10, 0xE8, 0x07, 0, 0, 0, 0xC3 };
-    code[0x20..0x29].* = .{ 0xF3, 0x0F, 0x11, 0x89, 0xD8, 0x02, 0, 0, 0xC3 };
-    const b: Bytes = .{ .base = 0x1000, .code = &code };
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x2d8, .size = 4 }, .x64)).?;
-    try testing.expectEqual(0x1020, found.address);
-    try testing.expectEqual(0x1020, found.function);
-    try testing.expectEqual(2, found.depth);
-    // A read of it isn't a write, and another offset isn't it
-    try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10 }, .x64) == null);
-    try testing.expectEqual(0x1010, (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10, .reads = true, .writes = false }, .x64)).?.address);
-}
-
-test "past an early ret, and not on the stack" {
-    // 0x1000: test ecx, ecx; je 0x100b; mov [rsp+0x20], eax; ret
-    // 0x100b: mov [rdx+0x20], eax; ret
-    const code = [_]u8{ 0x85, 0xC9, 0x74, 0x07, 0x89, 0x44, 0x24, 0x20, 0xC3, 0xCC, 0xCC, 0x89, 0x42, 0x20, 0xC3 };
-    const b: Bytes = .{ .base = 0x1000, .code = &code };
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x20 }, .x64)).?;
-    try testing.expectEqual(0x100b, found.address);
-    try testing.expectEqual(0, found.depth);
-}
-
-test "a virtual call through the vtable given" {
-    // 0x1000: mov rax, [rcx]; call [rax+0x10]; ret
-    // 0x1010: mov [rcx+0x40], eax; ret
-    // 0x1020: the vtable, its slot 0x10 at 0x1030
-    var code: [0x38]u8 = @splat(0xCC);
-    code[0x00..7].* = .{ 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x10, 0xC3 };
-    code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
-    std.mem.writeInt(u64, code[0x30..0x38], 0x1010, .little);
-    const b: Bytes = .{ .base = 0x1000, .code = &code };
-    try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64) == null);
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40, .vtable = 0x1020 }, .x64)).?;
-    try testing.expectEqual(0x1010, found.function);
-    try testing.expectEqual(1, found.depth);
-}
-
-test "a virtual call through a register" {
-    // 0x1000: mov eax, [ecx]; mov eax, [eax+0x10]; call eax; ret
-    // 0x1010: mov [ecx+0x40], eax; ret
-    // 0x1020: the vtable, its slot 0x10 at 0x1030
-    var code: [0x34]u8 = @splat(0xCC);
-    code[0x00..8].* = .{ 0x8B, 0x01, 0x8B, 0x40, 0x10, 0xFF, 0xD0, 0xC3 };
-    code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
-    std.mem.writeInt(u32, code[0x30..0x34], 0x1010, .little);
-    const b: Bytes = .{ .base = 0x1000, .code = &code };
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40, .vtable = 0x1020 }, .x86)).?;
-    try testing.expectEqual(0x1010, found.function);
-    try testing.expectEqual(1, found.depth);
-}
-
-test "a tail jump keeps the depth" {
-    // 0x1000: jmp 0x1010
-    // 0x1010: mov [rcx+0x40], eax; ret
-    var code: [0x20]u8 = @splat(0xCC);
-    code[0x00..5].* = .{ 0xE9, 0x0B, 0, 0, 0 };
-    code[0x10..0x14].* = .{ 0x89, 0x41, 0x40, 0xC3 };
-    const b: Bytes = .{ .base = 0x1000, .code = &code };
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64)).?;
-    try testing.expectEqual(0x1010, found.function);
-    try testing.expectEqual(0, found.depth);
-}
-
-test "a part put far away doesn't run into the functions between" {
-    // 0x1000: test ecx, ecx; je 0x21000; ret
-    // 0x1009: mov [rcx+0x40], eax; ret
-    // 0x21000: mov [rcx+0x50], eax; jmp 0x1008
-    const code = try testing.allocator.alloc(u8, 0x20010);
-    defer testing.allocator.free(code);
-    @memset(code, 0xCC);
-    code[0x00..9].* = .{ 0x85, 0xC9, 0x0F, 0x84, 0xF8, 0xFF, 0x01, 0, 0xC3 };
-    code[0x09..0x0D].* = .{ 0x89, 0x41, 0x40, 0xC3 };
-    code[0x20000..0x20008].* = .{ 0x89, 0x41, 0x50, 0xE9, 0x00, 0x00, 0xFE, 0xFF };
-    const b: Bytes = .{ .base = 0x1000, .code = code };
-    try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x40 }, .x64) == null);
-    const found = (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x50 }, .x64)).?;
-    try testing.expectEqual(0x21000, found.address);
-    try testing.expectEqual(0x1000, found.function);
+test {
+    _ = tests;
 }

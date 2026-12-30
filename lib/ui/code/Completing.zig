@@ -185,10 +185,16 @@ fn row(x: *const Completing, w: *Widgets, r: Rect, i: usize, left: f32, label: [
     return s.clicked;
 }
 
-test rest {
-    const same = std.testing.expectEqualStrings;
-    try same("run", rest("Game.r", "Game.run"));
-    try same("Game.run", rest("r", "Game.run"));
-    try same("Game.run", rest("Car.r", "Game.run"));
-    try same("Game", rest("", "Game"));
+const tests = struct {
+    test rest {
+        const same = std.testing.expectEqualStrings;
+        try same("run", rest("Game.r", "Game.run"));
+        try same("Game.run", rest("r", "Game.run"));
+        try same("Game.run", rest("Car.r", "Game.run"));
+        try same("Game", rest("", "Game"));
+    }
+};
+
+test {
+    _ = tests;
 }

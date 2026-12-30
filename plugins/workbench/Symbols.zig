@@ -77,11 +77,17 @@ fn short(a: std.mem.Allocator, text: []const u8) ![]const u8 {
     return a.dupe(u8, text[0 .. std.mem.findLast(u8, text, "+0x") orelse text.len]);
 }
 
-test "a line of what's known of it" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try std.testing.expectEqualStrings("update main.zig:34", try short(a, "game.exe!update+0x12 main.zig:34"));
-    try std.testing.expectEqualStrings("ntdll.dll!NtClose", try short(a, "ntdll.dll!NtClose+0x14"));
-    try std.testing.expectEqualStrings("", try short(a, "game.exe+0x1234"));
+const tests = struct {
+    test "a line of what's known of it" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try std.testing.expectEqualStrings("update main.zig:34", try short(a, "game.exe!update+0x12 main.zig:34"));
+        try std.testing.expectEqualStrings("ntdll.dll!NtClose", try short(a, "ntdll.dll!NtClose+0x14"));
+        try std.testing.expectEqualStrings("", try short(a, "game.exe+0x1234"));
+    }
+};
+
+test {
+    _ = tests;
 }

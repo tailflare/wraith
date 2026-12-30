@@ -153,120 +153,126 @@ fn explained(h: *Http, call: *const http.Call, err: http.Error) Error {
     return rt.explain(h.tasks.runtime, as, "{f}", .{call.explain(err)});
 }
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-/// A plugin's, with a site on this PC and a folder.
-const Trial = struct {
-    h: Harness,
-    site: http.TestSite,
-    tmp: testing.TmpDir,
-    folder: []const u8,
-    files: Files,
-    it: Http,
-    arena: std.heap.ArenaAllocator,
+    /// A plugin's, with a site on this PC and a folder.
+    const Trial = struct {
+        h: Harness,
+        site: http.tests.TestSite,
+        tmp: testing.TmpDir,
+        folder: []const u8,
+        files: Files,
+        it: Http,
+        arena: std.heap.ArenaAllocator,
 
-    fn init(t: *Trial) !void {
-        t.arena = .init(testing.allocator);
-        errdefer t.arena.deinit();
-        t.tmp = testing.tmpDir(.{});
-        errdefer t.tmp.cleanup();
-        t.folder = try t.tmp.dir.realPathFileAlloc(testing.io, ".", t.arena.allocator());
-        try t.h.init(true);
-        errdefer t.h.deinit();
-        const p = &t.h.plugins[0];
-        t.files = .{ .tasks = &p.tasks, .things = &p.things, .id = "test", .folder = t.folder, .about = null };
-        t.it = .{ .tasks = &p.tasks, .files = &t.files };
-        try t.site.start(testing.io);
+        fn init(t: *Trial) !void {
+            t.arena = .init(testing.allocator);
+            errdefer t.arena.deinit();
+            t.tmp = testing.tmpDir(.{});
+            errdefer t.tmp.cleanup();
+            t.folder = try t.tmp.dir.realPathFileAlloc(testing.io, ".", t.arena.allocator());
+            try t.h.init(true);
+            errdefer t.h.deinit();
+            const p = &t.h.plugins[0];
+            t.files = .{ .tasks = &p.tasks, .things = &p.things, .id = "test", .folder = t.folder, .about = null };
+            t.it = .{ .tasks = &p.tasks, .files = &t.files };
+            try t.site.start(testing.io);
+        }
+
+        fn deinit(t: *Trial) void {
+            t.it.deinit();
+            t.site.stop();
+            t.h.deinit();
+            t.tmp.cleanup();
+            t.arena.deinit();
+        }
+
+        fn link(t: *Trial, path: []const u8) !skry.String {
+            return .from(try t.site.link(t.arena.allocator(), path));
+        }
+    };
+
+    test "a plugin fetches what's at a link, whatever its status" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const h: W.Http = .from(&t.it);
+        const got = try h.fetch(.{ .url = try t.link("/moved") });
+        try testing.expectEqual(200, got.status);
+        try testing.expectEqualStrings("hello", got.body.slice());
+        try testing.expectEqualStrings((try t.link("/hello")).slice(), got.url.slice());
+        try testing.expect(std.mem.find(u8, t.site.last.items, "User-Agent: Wraith\r\n") != null);
+        try testing.expectEqual(404, (try h.fetch(.{ .url = try t.link("/none") })).status);
+
+        const headers = [_]W.HttpHeader{.{ .name = .from("user-agent"), .value = .from("Mine") }};
+        _ = try h.fetch(.{ .url = try t.link("/hello"), .method = .from("POST"), .headers = .from(&headers), .body = .from("sent") });
+        try testing.expect(std.mem.find(u8, t.site.last.items, "Wraith") == null);
+        try testing.expectStringEndsWith(t.site.last.items, "\r\n\r\nsent");
+
+        try testing.expectError(error.InvalidRequest, h.fetch(.{ .url = .from("example.com") }));
+        try testing.expectEqualStrings("\"example.com\" isn't a whole http or https link", rt.explanation(t.it.tasks.runtime, error.InvalidRequest));
     }
 
-    fn deinit(t: *Trial) void {
-        t.it.deinit();
-        t.site.stop();
-        t.h.deinit();
-        t.tmp.cleanup();
-        t.arena.deinit();
+    const Told = struct {
+        done: u64 = 0,
+        total: ?u64 = null,
+
+        pub fn set(x: *Told, done: u64, total: ?u64) void {
+            x.done = done;
+            x.total = total;
+        }
+
+        pub fn drop(_: *Told) void {}
+    };
+
+    test "a download is a file once all of it has come, and none if it didn't" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const h: W.Http = .from(&t.it);
+        var told: Told = .{};
+        const got = try h.download(.{ .url = try t.link("/big") }, .plugin, "in/big.bin", .from(&told));
+        try testing.expectEqual(200, got.status);
+        try testing.expectEqual(http.tests.TestSite.big, told.done);
+        try testing.expectEqual(http.tests.TestSite.big, told.total);
+        try testing.expectEqual(http.tests.TestSite.big, (try t.files.info(.plugin, "in/big.bin")).size);
+
+        try testing.expectError(error.NoFile, h.download(.{ .url = try t.link("/none") }, .plugin, "none.bin", .none));
+        try testing.expectError(error.Failed, h.download(.{ .url = try t.link("/short") }, .plugin, "short.bin", .none));
+        try testing.expectError(error.CantWrite, h.download(.{ .url = try t.link("/hello") }, .plugin, "../out.bin", .none));
+        for ([_][]const u8{ "none.bin", "short.bin" }) |name| try testing.expectError(error.NotFound, t.files.info(.plugin, name));
     }
 
-    fn link(t: *Trial, path: []const u8) !skry.String {
-        return .from(try t.site.link(t.arena.allocator(), path));
+    test "one that's cancelled lets go of the site at once" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const h: W.Http = .from(&t.it);
+        const p = h.fetchAsync(.{ .url = try t.link("/late"), .timeout = 60_000 });
+        os.thread.sleepMs(100);
+        const began = os.time.nanos();
+        _ = p.cancel();
+        t.it.tasks.wait();
+        try testing.expect(os.time.nanos() - began < 10 * std.time.ns_per_s);
+    }
+
+    test "unloading a plugin ends what it asked for" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const h: W.Http = .from(&t.it);
+        const p = h.fetchAsync(.{ .url = try t.link("/late"), .timeout = 60_000 });
+        defer p.drop();
+        os.thread.sleepMs(100);
+        const began = os.time.nanos();
+        t.it.tasks.cancel();
+        t.it.tasks.wait();
+        try testing.expect(os.time.nanos() - began < 10 * std.time.ns_per_s);
     }
 };
 
-test "a plugin fetches what's at a link, whatever its status" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const h: W.Http = .from(&t.it);
-    const got = try h.fetch(.{ .url = try t.link("/moved") });
-    try testing.expectEqual(200, got.status);
-    try testing.expectEqualStrings("hello", got.body.slice());
-    try testing.expectEqualStrings((try t.link("/hello")).slice(), got.url.slice());
-    try testing.expect(std.mem.find(u8, t.site.last.items, "User-Agent: Wraith\r\n") != null);
-    try testing.expectEqual(404, (try h.fetch(.{ .url = try t.link("/none") })).status);
-
-    const headers = [_]W.HttpHeader{.{ .name = .from("user-agent"), .value = .from("Mine") }};
-    _ = try h.fetch(.{ .url = try t.link("/hello"), .method = .from("POST"), .headers = .from(&headers), .body = .from("sent") });
-    try testing.expect(std.mem.find(u8, t.site.last.items, "Wraith") == null);
-    try testing.expectStringEndsWith(t.site.last.items, "\r\n\r\nsent");
-
-    try testing.expectError(error.InvalidRequest, h.fetch(.{ .url = .from("example.com") }));
-    try testing.expectEqualStrings("\"example.com\" isn't a whole http or https link", rt.explanation(t.it.tasks.runtime, error.InvalidRequest));
-}
-
-const Told = struct {
-    done: u64 = 0,
-    total: ?u64 = null,
-
-    pub fn set(x: *Told, done: u64, total: ?u64) void {
-        x.done = done;
-        x.total = total;
-    }
-
-    pub fn drop(_: *Told) void {}
-};
-
-test "a download is a file once all of it has come, and none if it didn't" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const h: W.Http = .from(&t.it);
-    var told: Told = .{};
-    const got = try h.download(.{ .url = try t.link("/big") }, .plugin, "in/big.bin", .from(&told));
-    try testing.expectEqual(200, got.status);
-    try testing.expectEqual(http.TestSite.big, told.done);
-    try testing.expectEqual(http.TestSite.big, told.total);
-    try testing.expectEqual(http.TestSite.big, (try t.files.info(.plugin, "in/big.bin")).size);
-
-    try testing.expectError(error.NoFile, h.download(.{ .url = try t.link("/none") }, .plugin, "none.bin", .none));
-    try testing.expectError(error.Failed, h.download(.{ .url = try t.link("/short") }, .plugin, "short.bin", .none));
-    try testing.expectError(error.CantWrite, h.download(.{ .url = try t.link("/hello") }, .plugin, "../out.bin", .none));
-    for ([_][]const u8{ "none.bin", "short.bin" }) |name| try testing.expectError(error.NotFound, t.files.info(.plugin, name));
-}
-
-test "one that's cancelled lets go of the site at once" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const h: W.Http = .from(&t.it);
-    const p = h.fetchAsync(.{ .url = try t.link("/late"), .timeout = 60_000 });
-    os.thread.sleepMs(100);
-    const began = os.time.nanos();
-    _ = p.cancel();
-    t.it.tasks.wait();
-    try testing.expect(os.time.nanos() - began < 10 * std.time.ns_per_s);
-}
-
-test "unloading a plugin ends what it asked for" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const h: W.Http = .from(&t.it);
-    const p = h.fetchAsync(.{ .url = try t.link("/late"), .timeout = 60_000 });
-    defer p.drop();
-    os.thread.sleepMs(100);
-    const began = os.time.nanos();
-    t.it.tasks.cancel();
-    t.it.tasks.wait();
-    try testing.expect(os.time.nanos() - began < 10 * std.time.ns_per_s);
+test {
+    _ = tests;
 }

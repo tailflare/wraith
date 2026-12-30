@@ -133,55 +133,61 @@ fn handleOf(root: Root) Registry.HKEY {
     return if (root == .machine) Registry.HKEY_LOCAL_MACHINE else Registry.HKEY_CURRENT_USER;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Each architecture's tests have their own, as they run at once.
-const test_key = "Software\\Wraith\\Tests\\" ++ @tagName(@import("builtin").cpu.arch);
+    /// Each architecture's tests have their own, as they run at once.
+    const test_key = "Software\\Wraith\\Tests\\" ++ @tagName(@import("builtin").cpu.arch);
 
-test "Windows' own folder" {
-    const gpa = testing.allocator;
-    const root = (try stringAlloc(gpa, .machine, .native, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "SystemRoot")).?;
-    defer gpa.free(root);
-    try testing.expect(std.ascii.endsWithIgnoreCase(root, "\\Windows"));
-    try testing.expectEqual(null, try stringAlloc(gpa, .machine, .native, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "NoSuchValue"));
-    const version = std.unicode.utf8ToUtf16LeStringLiteral("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
-    try testing.expect(dword(.machine, version, std.unicode.utf8ToUtf16LeStringLiteral("CurrentMajorVersionNumber")).? >= 10);
-    try testing.expectEqual(null, dword(.machine, version, std.unicode.utf8ToUtf16LeStringLiteral("NoSuchValue")));
-}
-
-test "a value written, read as stored, and deleted" {
-    const gpa = testing.allocator;
-    const key = test_key;
-    try setString(gpa, .user, key, "Example", "%SystemRoot%\\example", .expand);
-    const raw = (try rawStringAlloc(gpa, .user, key, "Example")).?;
-    defer gpa.free(raw);
-    try testing.expectEqualStrings("%SystemRoot%\\example", raw);
-    const expanded = (try stringAlloc(gpa, .user, .native, key, "Example")).?;
-    defer gpa.free(expanded);
-    try testing.expect(std.mem.indexOfScalar(u8, expanded, '%') == null);
-    try deleteValue(gpa, .user, key, "Example");
-    try deleteValue(gpa, .user, key, "Example");
-    try testing.expectEqual(null, try rawStringAlloc(gpa, .user, key, "Example"));
-}
-
-test "a number, and a key deleted with all in it" {
-    const gpa = testing.allocator;
-    const L = std.unicode.utf8ToUtf16LeStringLiteral;
-    try setDword(gpa, .user, test_key ++ "\\Deleted\\Inner", "Example", 7);
-    try testing.expectEqual(7, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
-    try deleteKey(gpa, .user, test_key ++ "\\Deleted");
-    try deleteKey(gpa, .user, test_key ++ "\\Deleted");
-    try testing.expectEqual(null, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
-}
-
-test "subkeys, in both views" {
-    const gpa = testing.allocator;
-    for ([_]View{ .native, .x86 }) |view| {
-        const names = try subkeysAlloc(gpa, .machine, view, "SOFTWARE\\Microsoft");
-        defer freeNames(gpa, names);
-        for (names) |n| {
-            if (std.ascii.eqlIgnoreCase(n, "Windows")) break;
-        } else return error.TestUnexpectedResult;
+    test "Windows' own folder" {
+        const gpa = testing.allocator;
+        const root = (try stringAlloc(gpa, .machine, .native, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "SystemRoot")).?;
+        defer gpa.free(root);
+        try testing.expect(std.ascii.endsWithIgnoreCase(root, "\\Windows"));
+        try testing.expectEqual(null, try stringAlloc(gpa, .machine, .native, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "NoSuchValue"));
+        const version = std.unicode.utf8ToUtf16LeStringLiteral("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        try testing.expect(dword(.machine, version, std.unicode.utf8ToUtf16LeStringLiteral("CurrentMajorVersionNumber")).? >= 10);
+        try testing.expectEqual(null, dword(.machine, version, std.unicode.utf8ToUtf16LeStringLiteral("NoSuchValue")));
     }
-    try testing.expectEqual(0, (try subkeysAlloc(gpa, .user, .native, "Software\\NoSuchKeyAtAll")).len);
+
+    test "a value written, read as stored, and deleted" {
+        const gpa = testing.allocator;
+        const key = test_key;
+        try setString(gpa, .user, key, "Example", "%SystemRoot%\\example", .expand);
+        const raw = (try rawStringAlloc(gpa, .user, key, "Example")).?;
+        defer gpa.free(raw);
+        try testing.expectEqualStrings("%SystemRoot%\\example", raw);
+        const expanded = (try stringAlloc(gpa, .user, .native, key, "Example")).?;
+        defer gpa.free(expanded);
+        try testing.expect(std.mem.indexOfScalar(u8, expanded, '%') == null);
+        try deleteValue(gpa, .user, key, "Example");
+        try deleteValue(gpa, .user, key, "Example");
+        try testing.expectEqual(null, try rawStringAlloc(gpa, .user, key, "Example"));
+    }
+
+    test "a number, and a key deleted with all in it" {
+        const gpa = testing.allocator;
+        const L = std.unicode.utf8ToUtf16LeStringLiteral;
+        try setDword(gpa, .user, test_key ++ "\\Deleted\\Inner", "Example", 7);
+        try testing.expectEqual(7, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
+        try deleteKey(gpa, .user, test_key ++ "\\Deleted");
+        try deleteKey(gpa, .user, test_key ++ "\\Deleted");
+        try testing.expectEqual(null, dword(.user, L(test_key ++ "\\Deleted\\Inner"), L("Example")));
+    }
+
+    test "subkeys, in both views" {
+        const gpa = testing.allocator;
+        for ([_]View{ .native, .x86 }) |view| {
+            const names = try subkeysAlloc(gpa, .machine, view, "SOFTWARE\\Microsoft");
+            defer freeNames(gpa, names);
+            for (names) |n| {
+                if (std.ascii.eqlIgnoreCase(n, "Windows")) break;
+            } else return error.TestUnexpectedResult;
+        }
+        try testing.expectEqual(0, (try subkeysAlloc(gpa, .user, .native, "Software\\NoSuchKeyAtAll")).len);
+    }
+};
+
+test {
+    _ = tests;
 }

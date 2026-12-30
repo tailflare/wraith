@@ -198,47 +198,53 @@ fn copy(c: *Copies, from: []const u8, files: []const []const u8, to: []const u8)
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a copy's made once, again as what it's of changes, and taken out once unused" {
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
-    defer testing.allocator.free(top);
-    try tmp.dir.createDirPath(io, "plugin/code");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugin/code/a.dll", .data = "one" });
-    try tmp.dir.createDirPath(io, "loaded/old-run");
-    const loaded = try std.fs.path.join(testing.allocator, &.{ top, "loaded" });
-    defer testing.allocator.free(loaded);
-    const from = try std.fs.path.join(testing.allocator, &.{ top, "plugin" });
-    defer testing.allocator.free(from);
+    test "a copy's made once, again as what it's of changes, and taken out once unused" {
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+        defer testing.allocator.free(top);
+        try tmp.dir.createDirPath(io, "plugin/code");
+        try tmp.dir.writeFile(io, .{ .sub_path = "plugin/code/a.dll", .data = "one" });
+        try tmp.dir.createDirPath(io, "loaded/old-run");
+        const loaded = try std.fs.path.join(testing.allocator, &.{ top, "loaded" });
+        defer testing.allocator.free(loaded);
+        const from = try std.fs.path.join(testing.allocator, &.{ top, "plugin" });
+        defer testing.allocator.free(from);
 
-    var c: Copies = try .init(testing.allocator, io, loaded);
-    defer c.deinit();
-    // An earlier run's is cleared
-    try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "loaded/old-run", .{}));
-    const first = try c.of(from, &.{}, "example.tools");
-    try testing.expectEqualStrings(first, try c.of(from, &.{}, "example.tools"));
-    try testing.expect(std.mem.endsWith(u8, first, "example.tools-1"));
+        var c: Copies = try .init(testing.allocator, io, loaded);
+        defer c.deinit();
+        // An earlier run's is cleared
+        try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "loaded/old-run", .{}));
+        const first = try c.of(from, &.{}, "example.tools");
+        try testing.expectEqualStrings(first, try c.of(from, &.{}, "example.tools"));
+        try testing.expect(std.mem.endsWith(u8, first, "example.tools-1"));
 
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugin/code/a.dll", .data = "two!" });
-    const second = try c.of(from, &.{}, "example.tools");
-    try testing.expect(std.mem.endsWith(u8, second, "example.tools-2"));
-    const sub = try std.fs.path.join(testing.allocator, &.{ second, "code", "a.dll" });
-    defer testing.allocator.free(sub);
-    try testing.expectEqual(4, (try std.Io.Dir.cwd().statFile(io, sub, .{})).size);
+        try tmp.dir.writeFile(io, .{ .sub_path = "plugin/code/a.dll", .data = "two!" });
+        const second = try c.of(from, &.{}, "example.tools");
+        try testing.expect(std.mem.endsWith(u8, second, "example.tools-2"));
+        const sub = try std.fs.path.join(testing.allocator, &.{ second, "code", "a.dll" });
+        defer testing.allocator.free(sub);
+        try testing.expectEqual(4, (try std.Io.Dir.cwd().statFile(io, sub, .{})).size);
 
-    // Only some files
-    const some = try c.of(from, &.{"code/a.dll"}, "runtime");
-    try testing.expect(std.mem.endsWith(u8, some, "runtime-3"));
+        // Only some files
+        const some = try c.of(from, &.{"code/a.dll"}, "runtime");
+        try testing.expect(std.mem.endsWith(u8, some, "runtime-3"));
 
-    // The newest of each stays, unless what it's of is gone
-    c.sweep(&.{});
-    try testing.expectEqual(2, c.made.items.len);
-    try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, first, .{}));
-    try tmp.dir.deleteTree(io, "plugin");
-    c.sweep(&.{second});
-    try testing.expectEqual(1, c.made.items.len);
-    try testing.expectEqualStrings(second, c.made.items[0].path);
+        // The newest of each stays, unless what it's of is gone
+        c.sweep(&.{});
+        try testing.expectEqual(2, c.made.items.len);
+        try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, first, .{}));
+        try tmp.dir.deleteTree(io, "plugin");
+        c.sweep(&.{second});
+        try testing.expectEqual(1, c.made.items.len);
+        try testing.expectEqualStrings(second, c.made.items[0].path);
+    }
+};
+
+test {
+    _ = tests;
 }

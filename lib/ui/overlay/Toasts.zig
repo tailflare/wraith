@@ -350,86 +350,90 @@ const Look = struct {
     }
 };
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
-
-fn textOf(text: []const u8) Ui.Toast {
-    return .{ .text = .from(text) };
-}
-
-test "a toast fades in, waits, fades out and goes, its time stopped under the mouse" {
-    var t: Toasts = .init(testing.allocator);
-    defer t.deinit();
-    const id = 1;
-    t.push(id, .{ .text = .from("Hello"), .seconds = 1 });
-    t.age(0.5);
-    const s = &t.slots.items[0];
-    try testing.expectEqual(1, s.glitch.alpha);
-    s.over = true;
-    t.age(5);
-    try testing.expect(!s.closing);
-    s.over = false;
-    t.age(0.6);
-    try testing.expect(s.closing);
-    // It was going away, so bring it back
-    try testing.expect(t.update(id, textOf("Again")));
-    try testing.expectEqual(1, s.glitch.alpha);
-    t.dismiss(id);
-    t.age(Glitch.out + 0.01);
-    try testing.expectEqual(0, t.live);
-    try testing.expect(!t.update(id, textOf("Late")));
-}
-
-test "the mouse doesn't stop a toast halfway through its glitch" {
-    var t: Toasts = .init(testing.allocator);
-    defer t.deinit();
-    t.push(1, textOf("Hello"));
-    const s = &t.slots.items[0];
-    s.over = true;
-    t.age(Glitch.in);
-    try testing.expectEqual(Glitch.there, s.glitch);
-    try testing.expectEqual(0, s.age);
-}
-
-test "one kept up till it's updated, as for something still going, then goes as usual" {
-    var t: Toasts = .init(testing.allocator);
-    defer t.deinit();
-    const busy = 1;
-    t.push(busy, .{ .text = .from("Saving..."), .seconds = 0 });
-    t.push(2, .{ .kind = .warning, .text = .from("Other") });
-    t.age(100);
-    t.age(Glitch.out + 0.01);
-    try testing.expectEqual(1, t.live);
-    try testing.expect(t.slots.items[0].waiting());
-    try testing.expect(t.update(busy, .{ .kind = .success, .text = .from("Saved."), .seconds = 2 }));
-    try testing.expectEqualStrings("Saved.", t.slots.items[0].text.items);
-    t.age(2);
-    t.age(Glitch.out + 0.01);
-    try testing.expectEqual(0, t.live);
-    // Its room's used again
-    t.push(3, textOf("Again"));
-    try testing.expectEqual(2, t.slots.items.len);
-    try testing.expect(!t.isEmpty());
-}
-
-test "those there's no room for wait for it, and a click closes one" {
-    const Surface = @import("../surface/Surface.zig");
-    var surface: Surface = try .init(testing.allocator, Surface.test_options);
-    defer surface.deinit();
-    var t: Toasts = .init(testing.allocator);
-    defer t.deinit();
-    for (1..6) |i| t.push(@intCast(i), .{ .text = .from("Hello"), .seconds = 100 });
-    const newest = &t.slots.items[4];
-    for (0..40) |i| {
-        surface.mouse(.{ .x = 300, .y = 150 });
-        if (i == 30 or i == 31) surface.button(.left, i == 30);
-        surface.begin(500, 200, 1, 0.02);
-        defer surface.end();
-        surface.ui.begin();
-        t.draw(&surface.ui, .{ .x = 0, .y = 0, .w = 500, .h = 200 }, .bottomRight, null);
-        if (i == 29) try testing.expect(!newest.closing);
+    fn textOf(text: []const u8) Ui.Toast {
+        return .{ .text = .from(text) };
     }
-    try testing.expectEqual(0, t.slots.items[0].age);
-    try testing.expect(newest.closing);
+
+    test "a toast fades in, waits, fades out and goes, its time stopped under the mouse" {
+        var t: Toasts = .init(testing.allocator);
+        defer t.deinit();
+        const id = 1;
+        t.push(id, .{ .text = .from("Hello"), .seconds = 1 });
+        t.age(0.5);
+        const s = &t.slots.items[0];
+        try testing.expectEqual(1, s.glitch.alpha);
+        s.over = true;
+        t.age(5);
+        try testing.expect(!s.closing);
+        s.over = false;
+        t.age(0.6);
+        try testing.expect(s.closing);
+        // It was going away, so bring it back
+        try testing.expect(t.update(id, textOf("Again")));
+        try testing.expectEqual(1, s.glitch.alpha);
+        t.dismiss(id);
+        t.age(Glitch.out + 0.01);
+        try testing.expectEqual(0, t.live);
+        try testing.expect(!t.update(id, textOf("Late")));
+    }
+
+    test "the mouse doesn't stop a toast halfway through its glitch" {
+        var t: Toasts = .init(testing.allocator);
+        defer t.deinit();
+        t.push(1, textOf("Hello"));
+        const s = &t.slots.items[0];
+        s.over = true;
+        t.age(Glitch.in);
+        try testing.expectEqual(Glitch.there, s.glitch);
+        try testing.expectEqual(0, s.age);
+    }
+
+    test "one kept up till it's updated, as for something still going, then goes as usual" {
+        var t: Toasts = .init(testing.allocator);
+        defer t.deinit();
+        const busy = 1;
+        t.push(busy, .{ .text = .from("Saving..."), .seconds = 0 });
+        t.push(2, .{ .kind = .warning, .text = .from("Other") });
+        t.age(100);
+        t.age(Glitch.out + 0.01);
+        try testing.expectEqual(1, t.live);
+        try testing.expect(t.slots.items[0].waiting());
+        try testing.expect(t.update(busy, .{ .kind = .success, .text = .from("Saved."), .seconds = 2 }));
+        try testing.expectEqualStrings("Saved.", t.slots.items[0].text.items);
+        t.age(2);
+        t.age(Glitch.out + 0.01);
+        try testing.expectEqual(0, t.live);
+        // Its room's used again
+        t.push(3, textOf("Again"));
+        try testing.expectEqual(2, t.slots.items.len);
+        try testing.expect(!t.isEmpty());
+    }
+
+    test "those there's no room for wait for it, and a click closes one" {
+        const Surface = @import("../surface/Surface.zig");
+        var surface: Surface = try .init(testing.allocator, Surface.test_options);
+        defer surface.deinit();
+        var t: Toasts = .init(testing.allocator);
+        defer t.deinit();
+        for (1..6) |i| t.push(@intCast(i), .{ .text = .from("Hello"), .seconds = 100 });
+        const newest = &t.slots.items[4];
+        for (0..40) |i| {
+            surface.mouse(.{ .x = 300, .y = 150 });
+            if (i == 30 or i == 31) surface.button(.left, i == 30);
+            surface.begin(500, 200, 1, 0.02);
+            defer surface.end();
+            surface.ui.begin();
+            t.draw(&surface.ui, .{ .x = 0, .y = 0, .w = 500, .h = 200 }, .bottomRight, null);
+            if (i == 29) try testing.expect(!newest.closing);
+        }
+        try testing.expectEqual(0, t.slots.items[0].age);
+        try testing.expect(newest.closing);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -19,11 +19,6 @@ pub fn fileName(comptime dll: Dll) []const u8 {
     return @tagName(dll) ++ ".dll";
 }
 
-/// winhttp's ordinals move between builds, but nobody imports it by ordinal.
-fn fixedOrdinals(dll: Dll) bool {
-    return dll != .winhttp;
-}
-
 /// From the `.def` for the target arch, which the build links too so the ordinals hold.
 fn exportsOf(comptime dll: Dll) []const Export {
     const arch = if (builtin.cpu.arch == .x86) "x86" else "x64";
@@ -111,40 +106,51 @@ fn systemModule(comptime name: []const u8) error{ LoadFailed, PathTooLong }!F.HM
     return sys.opt(Loader.GetModuleHandleW(full)) orelse sys.opt(Loader.LoadLibraryW(full)) orelse error.LoadFailed;
 }
 
-const testing = std.testing;
+const tests = struct {
+    /// winhttp's ordinals move between builds, but nobody imports it by ordinal.
+    fn fixedOrdinals(dll: Dll) bool {
+        return dll != .winhttp;
+    }
 
-test "forwarding reaches Windows" {
-    const Version = Forwarder(.version);
-    try Version.load();
-    const index = comptime for (exportsOf(.version), 0..) |e, i| {
-        if (std.mem.eql(u8, e.name, "GetFileVersionInfoSizeW")) break i;
-    } else unreachable;
-    const GetSize = fn (path: [*:0]const u16, handle: ?*u32) callconv(.winapi) u32;
-    // Through a volatile so the optimizer can't see it's naked
-    var stub: *const GetSize = @ptrCast(&Version.Stub(index).entry);
-    const get_size = @as(*volatile *const GetSize, &stub).*;
-    const real: *const GetSize = @ptrCast(Loader.GetProcAddress(try systemModule("version.dll"), "GetFileVersionInfoSizeW").?);
+    const testing = std.testing;
 
-    const kernel32 = std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll");
-    try testing.expect(get_size(kernel32, null) != 0);
-    try testing.expectEqual(real(kernel32, null), get_size(kernel32, null));
-}
+    test "forwarding reaches Windows" {
+        const Version = Forwarder(.version);
+        try Version.load();
+        const index = comptime for (exportsOf(.version), 0..) |e, i| {
+            if (std.mem.eql(u8, e.name, "GetFileVersionInfoSizeW")) break i;
+        } else unreachable;
+        const GetSize = fn (path: [*:0]const u16, handle: ?*u32) callconv(.winapi) u32;
+        // Through a volatile so the optimizer can't see it's naked
+        var stub: *const GetSize = @ptrCast(&Version.Stub(index).entry);
+        const get_size = @as(*volatile *const GetSize, &stub).*;
+        const real: *const GetSize = @ptrCast(Loader.GetProcAddress(try systemModule("version.dll"), "GetFileVersionInfoSizeW").?);
 
-test "each proxy's exports keep Windows' ordinals" {
-    var wrong: usize = 0;
-    inline for (comptime std.enums.values(Dll)) |dll| {
-        const base = try systemModule(fileName(dll));
-        const exports = exportsOf(dll);
-        try testing.expect(exports.len > 0);
-        for (exports) |e| {
-            if (e.noname or !fixedOrdinals(dll)) continue;
-            // Missing is fine, but anything present must keep its ordinal
-            const by_name = Loader.GetProcAddress(base, e.name.ptr) orelse continue;
-            if (Loader.GetProcAddress(base, @ptrFromInt(e.ordinal)) != by_name) {
-                std.debug.print("{s}: {s} isn't @{d} on this Windows\n", .{ fileName(dll), e.name, e.ordinal });
-                wrong += 1;
+        const kernel32 = std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll");
+        try testing.expect(get_size(kernel32, null) != 0);
+        try testing.expectEqual(real(kernel32, null), get_size(kernel32, null));
+    }
+
+    test "each proxy's exports keep Windows' ordinals" {
+        var wrong: usize = 0;
+        inline for (comptime std.enums.values(Dll)) |dll| {
+            const base = try systemModule(fileName(dll));
+            const exports = exportsOf(dll);
+            try testing.expect(exports.len > 0);
+            for (exports) |e| {
+                if (e.noname or !fixedOrdinals(dll)) continue;
+                // Missing is fine, but anything present must keep its ordinal
+                const by_name = Loader.GetProcAddress(base, e.name.ptr) orelse continue;
+                if (Loader.GetProcAddress(base, @ptrFromInt(e.ordinal)) != by_name) {
+                    std.debug.print("{s}: {s} isn't @{d} on this Windows\n", .{ fileName(dll), e.name, e.ordinal });
+                    wrong += 1;
+                }
             }
         }
+        try testing.expectEqual(0, wrong);
     }
-    try testing.expectEqual(0, wrong);
+};
+
+test {
+    _ = tests;
 }

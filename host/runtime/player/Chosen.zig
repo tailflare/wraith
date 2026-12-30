@@ -257,60 +257,66 @@ fn change(a: std.mem.Allocator, all: *std.json.ObjectMap, x: Change) !void {
     if (x.text) |t| try at.put(a, name, try std.json.parseFromSliceLeaky(std.json.Value, a, t, .{})) else _ = at.orderedRemove(name);
 }
 
-test "it's saved by itself, each part apart, and one that can't be read is as if there were none" {
-    const testing = std.testing;
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
-    defer testing.allocator.free(root);
-    const roots: Roots = .in(root);
-    const path = try roots.chosen(testing.allocator, "local.1");
-    defer testing.allocator.free(path);
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-    defer fibers.deinit();
-    var log: Log = .init(testing.allocator);
-    defer log.deinit();
-    const size: Place = .{ .in = .all, .path = &.{ "settings", "example.a", "values", "Example.look", "size" } };
+const tests = struct {
+    test "it's saved by itself, each part apart, and one that can't be read is as if there were none" {
+        const testing = std.testing;
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+        defer testing.allocator.free(root);
+        const roots: Roots = .in(root);
+        const path = try roots.chosen(testing.allocator, "local.1");
+        defer testing.allocator.free(path);
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+        defer fibers.deinit();
+        var log: Log = .init(testing.allocator);
+        defer log.deinit();
+        const size: Place = .{ .in = .all, .path = &.{ "settings", "example.a", "values", "Example.look", "size" } };
 
-    {
+        {
+            var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
+            defer c.deinit();
+            try c.begin(roots, "local.1");
+            try c.write(.games, "{\"Trails\":\"Kai\"}");
+            try c.write(.tweaks, "{\"on\":[]}");
+            try c.write(.tweaks, null);
+            try c.write(size, "[3]");
+            c.flush();
+        }
+        {
+            var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
+            defer c.deinit();
+            var heard: u32 = 0;
+            c.listeners.set(.games, .{ .ctx = &heard, .changed = struct {
+                fn f(ctx: *anyopaque) void {
+                    @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
+                }
+            }.f });
+            // A value for every game shows up in another game too
+            try c.begin(roots, "local.2");
+            try testing.expectEqual(null, try c.read(testing.allocator, .games));
+            try c.begin(roots, "local.1");
+            try testing.expectEqual(2, heard);
+            const games = (try c.read(testing.allocator, .games)).?;
+            defer testing.allocator.free(games);
+            try testing.expectEqualStrings("{\"Trails\":\"Kai\"}", games);
+            try testing.expectEqual(null, try c.read(testing.allocator, .tweaks));
+            const was = (try c.read(testing.allocator, size)).?;
+            defer testing.allocator.free(was);
+            try testing.expectEqualStrings("[3]", was);
+            try testing.expectEqual(0, log.entries.len);
+        }
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "nope" });
         var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
         defer c.deinit();
         try c.begin(roots, "local.1");
-        try c.write(.games, "{\"Trails\":\"Kai\"}");
-        try c.write(.tweaks, "{\"on\":[]}");
-        try c.write(.tweaks, null);
-        try c.write(size, "[3]");
-        c.flush();
-    }
-    {
-        var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
-        defer c.deinit();
-        var heard: u32 = 0;
-        c.listeners.set(.games, .{ .ctx = &heard, .changed = struct {
-            fn f(ctx: *anyopaque) void {
-                @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
-            }
-        }.f });
-        // A value for every game shows up in another game too
-        try c.begin(roots, "local.2");
+        try testing.expectEqual(1, log.entries.len);
         try testing.expectEqual(null, try c.read(testing.allocator, .games));
-        try c.begin(roots, "local.1");
-        try testing.expectEqual(2, heard);
-        const games = (try c.read(testing.allocator, .games)).?;
-        defer testing.allocator.free(games);
-        try testing.expectEqualStrings("{\"Trails\":\"Kai\"}", games);
-        try testing.expectEqual(null, try c.read(testing.allocator, .tweaks));
-        const was = (try c.read(testing.allocator, size)).?;
-        defer testing.allocator.free(was);
-        try testing.expectEqualStrings("[3]", was);
-        try testing.expectEqual(0, log.entries.len);
     }
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "nope" });
-    var c: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
-    defer c.deinit();
-    try c.begin(roots, "local.1");
-    try testing.expectEqual(1, log.entries.len);
-    try testing.expectEqual(null, try c.read(testing.allocator, .games));
+};
+
+test {
+    _ = tests;
 }

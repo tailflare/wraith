@@ -151,52 +151,58 @@ pub fn answer(p: *Providers, name: ?[]const u8) skry.ConstSlice(W.Provider) {
     return .from(p.list(a, name) catch return .empty);
 }
 
-const Harness = @import("Harness.zig");
-const testing = std.testing;
+const tests = struct {
+    const Harness = @import("Harness.zig");
+    const testing = std.testing;
 
-/// One of a test's, dropped with nothing to end.
-const Held = struct {
-    thing: Things.Thing,
+    /// One of a test's, dropped with nothing to end.
+    const Held = struct {
+        thing: Things.Thing,
 
-    fn add(things: *Things, what: What) !*Held {
-        const x = try testing.allocator.create(Held);
-        errdefer testing.allocator.destroy(x);
-        x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy } };
-        try things.addProviding(&x.thing, what);
-        return x;
-    }
+        fn add(things: *Things, what: What) !*Held {
+            const x = try testing.allocator.create(Held);
+            errdefer testing.allocator.destroy(x);
+            x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy } };
+            try things.addProviding(&x.thing, what);
+            return x;
+        }
 
-    fn end(_: *Things.Thing) void {}
+        fn end(_: *Things.Thing) void {}
 
-    fn destroy(t: *Things.Thing) void {
-        testing.allocator.destroy(@as(*Held, @fieldParentPtr("thing", t)));
+        fn destroy(t: *Things.Thing) void {
+            testing.allocator.destroy(@as(*Held, @fieldParentPtr("thing", t)));
+        }
+    };
+
+    test "what's registered is listed till it's dropped or its plugin unloads" {
+        var h: Harness = undefined;
+        try h.init(false);
+        defer h.deinit();
+        const p = &h.display.providers;
+        const first, const second = .{ &h.plugins[0].things, &h.plugins[1].things };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        _ = try Held.add(second, .{ .kind = .phase, .name = "Example.Tick" });
+        const mine = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide" });
+        _ = try Held.add(second, .{ .kind = .applies, .name = "Example.Hide" });
+        const both = try p.list(a, "Example.Hide");
+        try testing.expectEqual(2, both.len);
+        try testing.expectEqualStrings("example.second", both[0].plugin.slice());
+        try testing.expectEqualStrings("example.first", both[1].plugin.slice());
+        try testing.expectEqual(3, (try p.list(a, null)).len);
+
+        // It takes the place of those before it alone, and only of its kind
+        const none = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide", .is_none = true });
+        try testing.expect(!p.has("Example.Hide") and p.has("Example.Tick"));
+        none.thing.drop();
+        mine.thing.drop();
+        try testing.expectEqual(1, (try p.list(a, "Example.Hide")).len);
+        h.plugins[1].unload();
+        try testing.expectEqual(0, (try p.list(a, null)).len);
     }
 };
 
-test "what's registered is listed till it's dropped or its plugin unloads" {
-    var h: Harness = undefined;
-    try h.init(false);
-    defer h.deinit();
-    const p = &h.display.providers;
-    const first, const second = .{ &h.plugins[0].things, &h.plugins[1].things };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    _ = try Held.add(second, .{ .kind = .phase, .name = "Example.Tick" });
-    const mine = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide" });
-    _ = try Held.add(second, .{ .kind = .applies, .name = "Example.Hide" });
-    const both = try p.list(a, "Example.Hide");
-    try testing.expectEqual(2, both.len);
-    try testing.expectEqualStrings("example.second", both[0].plugin.slice());
-    try testing.expectEqualStrings("example.first", both[1].plugin.slice());
-    try testing.expectEqual(3, (try p.list(a, null)).len);
-
-    // It takes the place of those before it alone, and only of its kind
-    const none = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide", .is_none = true });
-    try testing.expect(!p.has("Example.Hide") and p.has("Example.Tick"));
-    none.thing.drop();
-    mine.thing.drop();
-    try testing.expectEqual(1, (try p.list(a, "Example.Hide")).len);
-    h.plugins[1].unload();
-    try testing.expectEqual(0, (try p.list(a, null)).len);
+test {
+    _ = tests;
 }

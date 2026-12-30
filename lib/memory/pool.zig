@@ -96,58 +96,64 @@ pub fn Pool(comptime T: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "nothing's allocated once it's warm, and what's still taken goes after it" {
-    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
-    var p: Pool(Room) = .init(counting.allocator());
-    const one = try p.take();
-    _ = try one.arena.allocator().alloc(u8, 10);
-    for (0..2) |_| {
-        const x = try p.take();
-        _ = try x.arena.allocator().alloc(u8, 100);
-        p.give(x);
-    }
-    const made = counting.allocations;
-    for (0..10) |_| {
-        const x = try p.take();
-        _ = try x.arena.allocator().alloc(u8, 100);
-        p.give(x);
-    }
-    try testing.expectEqual(made, counting.allocations);
-    p.deinit();
-    p.give(one);
-}
-
-test "one like what's asked for is taken first, and any is without it" {
-    var p: Pool(u32) = .init(testing.allocator);
-    defer p.deinit();
-    const all = [_]*u32{ try p.take(), try p.take(), try p.take() };
-    for (all, 0..) |x, i| x.* = @intCast(i);
-    for (all) |x| p.give(x);
-    const is = struct {
-        fn is(n: u32, x: *const u32) bool {
-            return x.* == n;
+    test "nothing's allocated once it's warm, and what's still taken goes after it" {
+        var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+        var p: Pool(Room) = .init(counting.allocator());
+        const one = try p.take();
+        _ = try one.arena.allocator().alloc(u8, 10);
+        for (0..2) |_| {
+            const x = try p.take();
+            _ = try x.arena.allocator().alloc(u8, 100);
+            p.give(x);
         }
-    }.is;
-    const first = try p.takeLike(@as(u32, 0), is);
-    defer p.give(first);
-    try testing.expectEqual(all[0], first);
-    const other = try p.takeLike(@as(u32, 0), is);
-    defer p.give(other);
-    try testing.expect(other.* != 0);
-}
+        const made = counting.allocations;
+        for (0..10) |_| {
+            const x = try p.take();
+            _ = try x.arena.allocator().alloc(u8, 100);
+            p.give(x);
+        }
+        try testing.expectEqual(made, counting.allocations);
+        p.deinit();
+        p.give(one);
+    }
 
-test "one there's no room for goes, and so does an arena's room past the limit" {
-    var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 1 });
-    var p: Pool(u32) = .init(failing.allocator());
-    defer p.deinit();
-    p.give(try p.take());
-    try testing.expectEqual(0, p.spare.items.len);
-    var rooms: Pool(Room) = .{ .a = testing.allocator, .limit = 1000 };
-    defer rooms.deinit();
-    const x = try rooms.take();
-    _ = try x.arena.allocator().alloc(u8, 50000);
-    rooms.give(x);
-    try testing.expect(x.arena.queryCapacity() <= 1000);
+    test "one like what's asked for is taken first, and any is without it" {
+        var p: Pool(u32) = .init(testing.allocator);
+        defer p.deinit();
+        const all = [_]*u32{ try p.take(), try p.take(), try p.take() };
+        for (all, 0..) |x, i| x.* = @intCast(i);
+        for (all) |x| p.give(x);
+        const is = struct {
+            fn is(n: u32, x: *const u32) bool {
+                return x.* == n;
+            }
+        }.is;
+        const first = try p.takeLike(@as(u32, 0), is);
+        defer p.give(first);
+        try testing.expectEqual(all[0], first);
+        const other = try p.takeLike(@as(u32, 0), is);
+        defer p.give(other);
+        try testing.expect(other.* != 0);
+    }
+
+    test "one there's no room for goes, and so does an arena's room past the limit" {
+        var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 1 });
+        var p: Pool(u32) = .init(failing.allocator());
+        defer p.deinit();
+        p.give(try p.take());
+        try testing.expectEqual(0, p.spare.items.len);
+        var rooms: Pool(Room) = .{ .a = testing.allocator, .limit = 1000 };
+        defer rooms.deinit();
+        const x = try rooms.take();
+        _ = try x.arena.allocator().alloc(u8, 50000);
+        rooms.give(x);
+        try testing.expect(x.arena.queryCapacity() <= 1000);
+    }
+};
+
+test {
+    _ = tests;
 }

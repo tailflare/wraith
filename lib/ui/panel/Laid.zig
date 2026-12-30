@@ -220,10 +220,16 @@ fn sweep(l: *Laid) void {
     }
 }
 
-test "what's remembered of something stays where it is as more is" {
-    var l: Laid = .init(std.testing.allocator);
-    defer l.deinit();
-    const first = l.state(0).?;
-    for (1..1000) |id| _ = l.state(id).?;
-    try std.testing.expectEqual(first, l.state(0).?);
+const tests = struct {
+    test "what's remembered of something stays where it is as more is" {
+        var l: Laid = .init(std.testing.allocator);
+        defer l.deinit();
+        const first = l.state(0).?;
+        for (1..1000) |id| _ = l.state(id).?;
+        try std.testing.expectEqual(first, l.state(0).?);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -45,22 +45,28 @@ pub fn Swapped(comptime T: type, comptime most: usize) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "they come out in order, the oldest go once there's no room, and both lists are used again" {
-    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
-    var s: Swapped(usize, 100) = .{ .a = counting.allocator() };
-    defer s.deinit();
-    for ([_]usize{ 2, 103, 0, 100, 100 }) |n| {
-        for (0..n) |i| s.post(i);
-        const got = s.take();
-        try testing.expectEqual(@min(n, 100), got.len);
-        for (got, n - got.len..) |value, i| try testing.expectEqual(i, value);
+    test "they come out in order, the oldest go once there's no room, and both lists are used again" {
+        var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+        var s: Swapped(usize, 100) = .{ .a = counting.allocator() };
+        defer s.deinit();
+        for ([_]usize{ 2, 103, 0, 100, 100 }) |n| {
+            for (0..n) |i| s.post(i);
+            const got = s.take();
+            try testing.expectEqual(@min(n, 100), got.len);
+            for (got, n - got.len..) |value, i| try testing.expectEqual(i, value);
+        }
+        const made = counting.allocations;
+        for (0..4) |_| {
+            for (0..100) |i| s.post(i);
+            _ = s.take();
+        }
+        try testing.expectEqual(made, counting.allocations);
     }
-    const made = counting.allocations;
-    for (0..4) |_| {
-        for (0..100) |i| s.post(i);
-        _ = s.take();
-    }
-    try testing.expectEqual(made, counting.allocations);
+};
+
+test {
+    _ = tests;
 }

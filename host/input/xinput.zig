@@ -1,6 +1,4 @@
 //! XInput: reading a pad in our terms, and hiding parts of one from the game.
-
-const std = @import("std");
 const os = @import("lib_os");
 const input = @import("root.zig");
 const Pad = @import("Pads.zig").Pad;
@@ -131,23 +129,31 @@ pub fn findSet() ?X.XInputSetState_fn {
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
 
-test "a pad in our terms" {
-    const p = padOf(.{ .wButtons = @bitCast(@as(u16, 0x1000 | 0x0010 | guide)), .bLeftTrigger = 255, .bRightTrigger = 10, .sThumbLX = -32768, .sThumbRY = 32767 });
-    try testing.expectEqual(input.padBitOf(.a) | input.padBitOf(.start) | input.padBitOf(.guide) | input.padBitOf(.leftTrigger), p.buttons);
-    try testing.expectEqual(-1, p.leftX);
-    try testing.expectEqual(1, p.rightY);
-    try testing.expectEqual(1, p.leftTrigger);
-    try testing.expect(p.rightTrigger > 0 and p.rightTrigger < 0.1);
-}
+    const testing = std.testing;
 
-test "stripping" {
-    var g: Gamepad = .{ .wButtons = .{ .XINPUT_GAMEPAD_A = true, .XINPUT_GAMEPAD_BACK = true }, .bLeftTrigger = 200, .bRightTrigger = 200, .sThumbLX = 5 };
-    strip(&g, input.padBitOf(.back) | input.padBitOf(.leftTrigger), false);
-    try testing.expectEqual(Gamepad{ .wButtons = .{ .XINPUT_GAMEPAD_A = true }, .bRightTrigger = 200, .sThumbLX = 5 }, g);
-    strip(&g, 0, true);
-    try testing.expectEqual(Gamepad{ .wButtons = .{ .XINPUT_GAMEPAD_A = true } }, g);
-    try testing.expectEqual(.back, buttonOfKeystroke(.VK_PAD_BACK).?);
-    try testing.expectEqual(null, buttonOfKeystroke(.VK_PAD_LTHUMB_UP));
+    test "a pad in our terms" {
+        const p = padOf(.{ .wButtons = @bitCast(@as(u16, 0x1000 | 0x0010 | guide)), .bLeftTrigger = 255, .bRightTrigger = 10, .sThumbLX = -32768, .sThumbRY = 32767 });
+        try testing.expectEqual(input.padBitOf(.a) | input.padBitOf(.start) | input.padBitOf(.guide) | input.padBitOf(.leftTrigger), p.buttons);
+        try testing.expectEqual(-1, p.leftX);
+        try testing.expectEqual(1, p.rightY);
+        try testing.expectEqual(1, p.leftTrigger);
+        try testing.expect(p.rightTrigger > 0 and p.rightTrigger < 0.1);
+    }
+
+    test "stripping" {
+        var g: Gamepad = .{ .wButtons = .{ .XINPUT_GAMEPAD_A = true, .XINPUT_GAMEPAD_BACK = true }, .bLeftTrigger = 200, .bRightTrigger = 200, .sThumbLX = 5 };
+        strip(&g, input.padBitOf(.back) | input.padBitOf(.leftTrigger), false);
+        try testing.expectEqual(Gamepad{ .wButtons = .{ .XINPUT_GAMEPAD_A = true }, .bRightTrigger = 200, .sThumbLX = 5 }, g);
+        strip(&g, 0, true);
+        try testing.expectEqual(Gamepad{ .wButtons = .{ .XINPUT_GAMEPAD_A = true } }, g);
+        try testing.expectEqual(.back, buttonOfKeystroke(.VK_PAD_BACK).?);
+        try testing.expectEqual(null, buttonOfKeystroke(.VK_PAD_LTHUMB_UP));
+    }
+};
+
+test {
+    _ = tests;
 }

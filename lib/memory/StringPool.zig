@@ -39,19 +39,25 @@ pub fn at(p: *const StringPool, i: u32) []const u8 {
     return p.set.keys()[i];
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "each string once, outliving what it was copied from" {
-    var pool: StringPool = .init(testing.allocator);
-    defer pool.deinit();
-    var buf = "head".*;
-    const a = try pool.intern(&buf);
-    buf[0] = 'd';
-    try testing.expectEqualStrings("head", a);
-    try testing.expectEqual(a.ptr, (try pool.intern("head")).ptr);
-    try testing.expect(a.ptr != (try pool.intern("dead")).ptr);
-    try testing.expectEqual(2, pool.set.count());
-    try testing.expectEqual(1, try pool.number("dead"));
-    try testing.expectEqualStrings("dead", pool.at(1));
-    try testing.expectEqual(null, pool.find("tail"));
+    test "each string once, outliving what it was copied from" {
+        var pool: StringPool = .init(testing.allocator);
+        defer pool.deinit();
+        var buf = "head".*;
+        const a = try pool.intern(&buf);
+        buf[0] = 'd';
+        try testing.expectEqualStrings("head", a);
+        try testing.expectEqual(a.ptr, (try pool.intern("head")).ptr);
+        try testing.expect(a.ptr != (try pool.intern("dead")).ptr);
+        try testing.expectEqual(2, pool.set.count());
+        try testing.expectEqual(1, try pool.number("dead"));
+        try testing.expectEqualStrings("dead", pool.at(1));
+        try testing.expectEqual(null, pool.find("tail"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -9,7 +9,6 @@ const paint = @import("paint.zig");
 const Pictures = @import("Pictures.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const chords = @import("../widgets/chords.zig");
-const fixed = @import("lib_view").keys.fixed;
 const Painter = paint.Painter;
 const find_icon = @import("icon.zig").find;
 const Rect = paint.Rect;
@@ -484,376 +483,382 @@ pub fn mascot(v: *Canvas, at: Vec2f, side: f32, look: Ui.Ghost, floats: bool) vo
     v.w.mascot(v.place(at), side, .{ .look = look, .floats = floats });
 }
 
-// Tests
+const tests = struct {
+    const fixed = @import("lib_view").keys.fixed;
 
-const testing = std.testing;
-const Surface = @import("../surface/Surface.zig");
-const drawing = @import("lib_gpu").d3d11.drawing;
+    const testing = std.testing;
+    const Surface = @import("../surface/Surface.zig");
+    const drawing = @import("lib_gpu").d3d11.drawing;
 
-const test_size = 100;
+    const test_size = 100;
 
-/// A frame with one canvas, 10 from its left and top.
-fn testFrame(s: *Surface, scale: f32, seconds: f32, ctx: anytype, drawn: fn (@TypeOf(ctx), Ui.Draw) void) void {
-    const pixels: u32 = @intFromFloat(test_size * scale);
-    s.begin(pixels, pixels, scale, seconds);
-    defer s.end();
-    c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
-    c.ImGui_SetNextWindowSize(.{ .x = test_size, .y = test_size }, c.ImGuiCond_Always);
-    _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground);
-    defer c.ImGui_End();
-    s.ui.begin();
-    var v = s.ui.canvas("canvas", .{ .x = 10, .y = 10, .w = 80, .h = 80 }, .{});
-    defer v.close();
-    drawn(ctx, v.draw());
-}
+    /// A frame with one canvas, 10 from its left and top.
+    fn testFrame(s: *Surface, scale: f32, seconds: f32, ctx: anytype, drawn: fn (@TypeOf(ctx), Ui.Draw) void) void {
+        const pixels: u32 = @intFromFloat(test_size * scale);
+        s.begin(pixels, pixels, scale, seconds);
+        defer s.end();
+        c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
+        c.ImGui_SetNextWindowSize(.{ .x = test_size, .y = test_size }, c.ImGuiCond_Always);
+        _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground);
+        defer c.ImGui_End();
+        s.ui.begin();
+        var v = s.ui.canvas("canvas", .{ .x = 10, .y = 10, .w = 80, .h = 80 }, .{});
+        defer v.close();
+        drawn(ctx, v.draw());
+    }
 
-/// What it looks like on black, as `0xRRGGBB`s.
-const Seen = struct {
-    pixels: []u8,
-    scale: usize,
+    /// What it looks like on black, as `0xRRGGBB`s.
+    const Seen = struct {
+        pixels: []u8,
+        scale: usize,
 
-    fn of(scale: usize, drawn: fn (void, Ui.Draw) void) !Seen {
-        const size: u32 = @intCast(test_size * scale);
-        const device: drawing.On = try .create();
-        defer device.release();
-        var drawer: drawing.Drawer = try .init(device);
-        defer drawer.deinit();
-        var seen: drawing.Picture = try .init(device, size, size);
-        defer seen.deinit();
+        fn of(scale: usize, drawn: fn (void, Ui.Draw) void) !Seen {
+            const size: u32 = @intCast(test_size * scale);
+            const device: drawing.On = try .create();
+            defer device.release();
+            var drawer: drawing.Drawer = try .init(device);
+            defer drawer.deinit();
+            var seen: drawing.Picture = try .init(device, size, size);
+            defer seen.deinit();
+            var s: Surface = try .init(testing.allocator, Surface.test_options);
+            defer s.deinit();
+            defer s.release(&drawer);
+            // A new window's hidden its first frame
+            for (0..2) |_| testFrame(&s, @floatFromInt(scale), 0.01, {}, drawn);
+            drawer.clear(seen.target, .{ 0, 0, 0, 1 });
+            try s.draw(&drawer, seen.target);
+            return .{ .pixels = try seen.read(testing.allocator), .scale = scale };
+        }
+
+        fn deinit(p: Seen) void {
+            testing.allocator.free(p.pixels);
+        }
+
+        /// The pixel whose top left is at `x`, `y` in the canvas.
+        fn at(p: Seen, x: usize, y: usize) u24 {
+            const i = ((y + 10) * p.scale * test_size * p.scale + (x + 10) * p.scale) * 4;
+            return std.mem.readInt(u24, p.pixels[i..][0..3], .little);
+        }
+    };
+
+    test "what's drawn, where it is and what it's kept to, at either scale" {
+        const Drawn = struct {
+            fn all(_: void, d: Ui.Draw) void {
+                d.rect(.{ .x = 0, .y = 0 }, .{ .x = 10, .y = 10 }, 0xFF8000FF, 0, 0);
+                // Relative to itself, and clipped to it
+                const part = d.within(.{ .x = 20, .y = 0 }, .{ .x = 10, .y = 10 });
+                part.rect(.{ .x = 5, .y = 5 }, .{ .x = 50, .y = 50 }, 0x00FF00FF, 0, 0);
+                // Goes past its parent, but is clipped to both
+                d.within(.{ .x = 70, .y = 0 }, .{ .x = 50, .y = 10 }).rect(.{ .x = 0, .y = 0 }, .{ .x = 50, .y = 50 }, 0x0000FFFF, 0, 0);
+                // Its parent isn't clicked after it
+                d.rect(.{ .x = 40, .y = 0 }, .{ .x = 10, .y = 20 }, 0xFFFFFFFF, 0, 2);
+                // A notch in its top, either way round
+                const notched = [_]Vec2f{ .{ .x = 0, .y = 30 }, .{ .x = 10, .y = 45 }, .{ .x = 20, .y = 30 }, .{ .x = 20, .y = 50 }, .{ .x = 0, .y = 50 } };
+                d.shape(&notched, 0xFF0000FF);
+                var other: [5]Vec2f = undefined;
+                for (&other, 0..) |*o, i| o.* = .{ .x = notched[4 - i].x + 30, .y = notched[4 - i].y };
+                d.shape(&other, 0xFF0000FF);
+                // Solid to 40, then from red to blue by 60
+                const square = [_]Vec2f{ .{ .x = 0, .y = 60 }, .{ .x = 80, .y = 60 }, .{ .x = 80, .y = 70 }, .{ .x = 0, .y = 70 } };
+                d.shade(&square, .{ .x = 40, .y = 0 }, .{ .x = 60, .y = 0 }, &[_]Ui.ColorStop{ .{ .at = 0, .color = 0xFF0000FF }, .{ .at = 1, .color = 0x0000FFFF } });
+                const corners = [_]Ui.DrawVertex{ .{ .at = .{ .x = 0, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 8, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 0, .y = 80 }, .color = 0xFFFF00FF } };
+                d.mesh(&corners, &[_]u32{ 0, 1, 2 });
+                // No such corner, so none of it
+                d.mesh(&corners, &[_]u32{ 0, 1, 3, 0, 1, 2 });
+            }
+        };
+        for ([_]usize{ 1, 2 }) |scale| {
+            const p: Seen = try .of(scale, Drawn.all);
+            defer p.deinit();
+            try testing.expectEqual(0xFF8000, p.at(5, 5));
+            try testing.expectEqual(0, p.at(12, 5));
+            try testing.expectEqual(0, p.at(22, 5));
+            try testing.expectEqual(0x00FF00, p.at(27, 7));
+            try testing.expectEqual(0, p.at(32, 7));
+            try testing.expectEqual(0, p.at(27, 12));
+            try testing.expectEqual(0x0000FF, p.at(75, 5));
+            try testing.expectEqual(0, p.at(82, 5));
+            // Its line's inside its edge
+            try testing.expectEqual(0xFFFFFF, p.at(40, 15));
+            try testing.expectEqual(0xFFFFFF, p.at(48, 15));
+            try testing.expectEqual(0, p.at(45, 15));
+            try testing.expectEqual(0, p.at(39, 15));
+            for ([_]usize{ 0, 30 }) |x| {
+                try testing.expectEqual(0, p.at(x + 10, 35));
+                try testing.expectEqual(0xFF0000, p.at(x + 10, 48));
+                try testing.expectEqual(0xFF0000, p.at(x + 2, 40));
+            }
+            try testing.expectEqual(0xFF0000, p.at(20, 65));
+            try testing.expectEqual(0x0000FF, p.at(70, 65));
+            const middle = p.at(50, 65);
+            try testing.expect(@abs(@as(i32, middle >> 16) - 0x80) < 10 and @abs(@as(i32, middle & 0xFF) - 0x80) < 10);
+            try testing.expectEqual(0xFFFF00, p.at(2, 74));
+        }
+    }
+
+    test "a marked key is one word, and only text that's marked has any" {
+        const Drawn = struct {
+            fn all(_: void, d: Ui.Draw) void {
+                const key = d.measure("[[key:Ctrl+F8]]", .{ .marked = true });
+                const written = d.measure("[[key:Ctrl+F8]]", .{});
+                std.debug.assert(key.x > 0 and key.x < written.x and key.y == written.y);
+                const same = d.text(.{ .x = 0, .y = 0 }, "[[key:Ctrl+F8]]", .{ .marked = true });
+                std.debug.assert(std.meta.eql(key, same));
+                // Never broken, even with no room for it
+                std.debug.assert(d.measure("[[key:Ctrl+F8]]", .{ .marked = true, .room = 1, .fit = .wrap }).x == key.x);
+                const two = d.measure("[[key:Ctrl+F8]] [[icon:ghost]]", .{ .marked = true, .room = key.x + 2, .fit = .wrap });
+                std.debug.assert(two.x == key.x and two.y == 2 * key.y);
+                std.debug.assert(std.meta.eql(d.measure("[[this]]", .{ .marked = true }), d.measure("[[this]]", .{})));
+            }
+        };
+        const p: Seen = try .of(1, Drawn.all);
+        defer p.deinit();
+        var lit: u32 = 0;
+        for (0..20) |y| for (0..80) |x| {
+            lit += @intFromBool(p.at(x, y) > 0);
+        };
+        try testing.expect(lit > 40);
+    }
+
+    test "text, as wide and tall as it says" {
+        const Drawn = struct {
+            var size: Vec2f = .{};
+            var cut: Vec2f = .{};
+            var long: Vec2f = .{};
+
+            fn all(_: void, d: Ui.Draw) void {
+                const one = d.measure("Wraith", .{});
+                const same = d.text(.{ .x = 0, .y = 0 }, "Wraith", .{});
+                std.debug.assert(std.meta.eql(one, same));
+                size = d.measure("Wraith\r\nWraith Wraith", .{ .room = one.x * 1.5, .fit = .wrap });
+                std.debug.assert(size.x == one.x and size.y == 3 * one.y);
+                cut = d.measure("Wraith Wraith", .{ .room = one.x * 1.5, .fit = .cut });
+                std.debug.assert(cut.x > one.x and cut.x <= one.x * 1.5 and cut.y == one.y);
+                // No spaces to wrap at, nor room for a letter
+                long = d.measure("日本", .{ .room = 1, .fit = .wrap });
+                std.debug.assert(long.y == 2 * one.y);
+                _ = d.text(.{ .x = 0, .y = 20 }, "I", .{ .room = 80, .@"align" = .right });
+            }
+        };
+        const p: Seen = try .of(1, Drawn.all);
+        defer p.deinit();
+        var left: u32 = 0;
+        var right: u32 = 0;
+        for (20..40) |y| for (0..80) |x| {
+            if (p.at(x, y) > 0) if (x < 70) {
+                left += 1;
+            } else {
+                right += 1;
+            };
+        };
+        try testing.expectEqual(0, left);
+        try testing.expect(right > 5);
+    }
+
+    test "the mouse goes to whoever's nearest it, till it's let go" {
+        const Drawn = struct {
+            got: [3]Ui.Grab = undefined,
+            gone: bool = false,
+
+            fn all(t: *@This(), d: Ui.Draw) void {
+                // The last, drawn over them, is a rectangle, so they come first
+                if (!t.gone) t.got[0] = d.grab(0, .{ .x = 20, .y = 20 }, 10);
+                t.got[1] = d.within(.{ .x = 20, .y = 0 }, .{ .x = 60, .y = 80 }).grabAlong(1, &[_]Vec2f{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 80 } }, 8);
+                // The first's id too, but apart from it
+                t.got[2] = d.apart(9).grabIn(0, .{ .x = 0, .y = 0 }, .{ .x = 80, .y = 80 });
+            }
+
+            fn hovered(t: *@This()) ?usize {
+                var out: ?usize = null;
+                for (t.got, 0..) |g, i| if (g.hovered) {
+                    std.debug.assert(out == null);
+                    out = i;
+                };
+                return out;
+            }
+        };
         var s: Surface = try .init(testing.allocator, Surface.test_options);
         defer s.deinit();
-        defer s.release(&drawer);
-        // A new window's hidden its first frame
-        for (0..2) |_| testFrame(&s, @floatFromInt(scale), 0.01, {}, drawn);
-        drawer.clear(seen.target, .{ 0, 0, 0, 1 });
-        try s.draw(&drawer, seen.target);
-        return .{ .pixels = try seen.read(testing.allocator), .scale = scale };
+        var t: Drawn = .{};
+        const Run = struct {
+            fn frames(s_: *Surface, t_: *Drawn, n: usize) void {
+                for (0..n) |_| testFrame(s_, 1, 0.01, t_, Drawn.all);
+            }
+        };
+        Run.frames(&s, &t, 2);
+        try testing.expectEqual(null, t.hovered());
+        // Where each is nearest. Canvases are 10 in
+        for ([_][3]f32{ .{ 21, 20, 0 }, .{ 28, 20, 1 }, .{ 60, 60, 2 } }) |m| {
+            s.mouse(.{ .x = m[0] + 10, .y = m[1] + 10 });
+            Run.frames(&s, &t, 3);
+            try testing.expectEqual(@as(usize, @intFromFloat(m[2])), t.hovered().?);
+        }
+        // When it moves and presses at once, the press goes to what's under it after the move
+        s.mouse(.{ .x = 31, .y = 30 });
+        s.button(.left, true);
+        Run.frames(&s, &t, 2);
+        try testing.expect(t.got[0].pressed and t.got[0].held and !t.got[1].held and !t.got[2].pressed);
+        try testing.expectEqual(Vec2f{ .x = 21, .y = 20 }, t.got[0].from);
+        // Dragged over another, and out of the canvas, it's still the first's
+        s.mouse(.{ .x = 95, .y = 70 });
+        Run.frames(&s, &t, 2);
+        try testing.expect(t.got[0].held and !t.got[0].pressed and t.hovered() == null);
+        try testing.expectEqual(Vec2f{ .x = 85, .y = 60 }, t.got[0].at);
+        s.button(.left, false);
+        Run.frames(&s, &t, 2);
+        try testing.expect(t.got[0].released and !t.got[0].held);
+        Run.frames(&s, &t, 1);
+        try testing.expect(!t.got[0].released);
+        // If it disappears while held, it isn't held when it returns
+        s.mouse(.{ .x = 31, .y = 30 });
+        s.button(.left, true);
+        Run.frames(&s, &t, 2);
+        try testing.expect(t.got[0].held);
+        t.gone = true;
+        Run.frames(&s, &t, 2);
+        t.gone = false;
+        Run.frames(&s, &t, 2);
+        try testing.expect(!t.got[0].held and !t.got[0].released);
     }
 
-    fn deinit(p: Seen) void {
-        testing.allocator.free(p.pixels);
+    test "rows are picked with the mouse, the wheel and the keyboard, beside their bar" {
+        const Drawn = struct {
+            got: Ui.Area = undefined,
+            to: ?f64 = null,
+            down: u32 = 0,
+            more: u32 = 0,
+            letters: [8]u8 = undefined,
+            n: usize = 0,
+
+            fn all(t: *@This(), d: Ui.Draw) void {
+                t.got = d.area(1, .{}, .{ .x = 70, .y = 80 });
+                if (d.scrollbar(2, .{ .x = 70, .y = 0 }, .{ .x = 10, .y = 80 }, 0, 10, 100)) |to| t.to = to;
+                t.down += @intFromBool(d.pressed(fixed("Down").slice()));
+                t.more += @intFromBool(d.pressed(fixed("Shift+Down").slice()));
+                const typed_ = d.typed();
+                @memcpy(t.letters[t.n..][0..typed_.len], typed_);
+                t.n += typed_.len;
+            }
+        };
+        var s: Surface = try .init(testing.allocator, Surface.test_options);
+        defer s.deinit();
+        var t: Drawn = .{};
+        for (0..3) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(!t.got.over);
+        s.mouse(.{ .x = 30, .y = 40 });
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(t.got.over and !t.got.held);
+        try testing.expectEqual(Vec2f{ .x = 20, .y = 30 }, t.got.at);
+        s.wheel(0, -1);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual(1, t.got.wheel);
+        s.button(.left, true);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(t.got.pressed and t.got.held and !t.got.right);
+        // Past its bottom, it keeps scrolling down
+        s.mouse(.{ .x = 30, .y = 99 });
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(!t.got.pressed and t.got.held and t.got.edge > 0);
+        s.button(.left, false);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(!t.got.held and t.got.edge == 0);
+        // Its bar, from its top to its bottom
+        try testing.expectEqual(null, t.to);
+        s.mouse(.{ .x = 85, .y = 12 });
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        s.button(.left, true);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        s.mouse(.{ .x = 85, .y = 99 });
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual(90, t.to.?);
+        try testing.expect(!t.got.held);
+        s.button(.left, false);
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+
+        s.key(c.ImGuiKey_DownArrow, true);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual([2]u32{ 1, 0 }, [2]u32{ t.down, t.more });
+        // Again while it's held
+        for (0..60) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(t.down > 2);
+        s.key(c.ImGuiKey_DownArrow, false);
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        const was = t.down;
+        s.mods(.{ .shift = true });
+        s.key(c.ImGuiKey_DownArrow, true);
+        for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual([2]u32{ was, 1 }, [2]u32{ t.down, t.more });
+        s.key(c.ImGuiKey_DownArrow, false);
+        s.mods(.{});
+        s.char('a');
+        s.char(0xE9);
+        for (0..3) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqualStrings("a\u{e9}", t.letters[0..t.n]);
     }
 
-    /// The pixel whose top left is at `x`, `y` in the canvas.
-    fn at(p: Seen, x: usize, y: usize) u24 {
-        const i = ((y + 10) * p.scale * test_size * p.scale + (x + 10) * p.scale) * 4;
-        return std.mem.readInt(u24, p.pixels[i..][0..3], .little);
+    test "easing goes from where it's got to, and starts over once it's been gone" {
+        const Drawn = struct {
+            to: f32 = 1,
+            at: ?f32 = null,
+            gone: bool = false,
+
+            fn all(t: *@This(), d: Ui.Draw) void {
+                t.at = if (t.gone) null else d.ease(7, t.to, 0.1);
+            }
+        };
+        var s: Surface = try .init(testing.allocator, Surface.test_options);
+        defer s.deinit();
+        var t: Drawn = .{};
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual(1, t.at.?);
+        t.to = 0;
+        var last: f32 = 1;
+        for (0..6) |i| {
+            testFrame(&s, 1, 0.01, &t, Drawn.all);
+            try testing.expect(if (i == 0) t.at.? == 1 else t.at.? < last and t.at.? > 0);
+            last = t.at.?;
+        }
+        // Turned back, with no jump
+        t.to = 1;
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expect(t.at.? < last and last - t.at.? < 0.2);
+        for (0..12) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual(1, t.at.?);
+        t.gone = true;
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        t.gone = false;
+        t.to = 0;
+        testFrame(&s, 1, 0.01, &t, Drawn.all);
+        try testing.expectEqual(0, t.at.?);
+        try testing.expectEqual(0, s.ui.canvases.before.count() - 1);
+    }
+
+    test "how long it's been drawn, from 0 again once it's been gone" {
+        const Drawn = struct {
+            at: ?f32 = null,
+            gone: bool = false,
+
+            fn all(t: *@This(), d: Ui.Draw) void {
+                t.at = if (t.gone) null else d.elapsed(7);
+                // Apart from the time, with the same id
+                _ = d.ease(7, 1, 0.1);
+            }
+        };
+        var s: Surface = try .init(testing.allocator, Surface.test_options);
+        defer s.deinit();
+        var t: Drawn = .{};
+        testFrame(&s, 1, 0.1, &t, Drawn.all);
+        try testing.expectEqual(0, t.at.?);
+        for (0..3) |_| testFrame(&s, 1, 0.1, &t, Drawn.all);
+        try testing.expectApproxEqAbs(0.3, t.at.?, 0.001);
+        t.gone = true;
+        testFrame(&s, 1, 0.1, &t, Drawn.all);
+        t.gone = false;
+        testFrame(&s, 1, 0.1, &t, Drawn.all);
+        try testing.expectEqual(0, t.at.?);
     }
 };
 
-test "what's drawn, where it is and what it's kept to, at either scale" {
-    const Drawn = struct {
-        fn all(_: void, d: Ui.Draw) void {
-            d.rect(.{ .x = 0, .y = 0 }, .{ .x = 10, .y = 10 }, 0xFF8000FF, 0, 0);
-            // Relative to itself, and clipped to it
-            const part = d.within(.{ .x = 20, .y = 0 }, .{ .x = 10, .y = 10 });
-            part.rect(.{ .x = 5, .y = 5 }, .{ .x = 50, .y = 50 }, 0x00FF00FF, 0, 0);
-            // Goes past its parent, but is clipped to both
-            d.within(.{ .x = 70, .y = 0 }, .{ .x = 50, .y = 10 }).rect(.{ .x = 0, .y = 0 }, .{ .x = 50, .y = 50 }, 0x0000FFFF, 0, 0);
-            // Its parent isn't clicked after it
-            d.rect(.{ .x = 40, .y = 0 }, .{ .x = 10, .y = 20 }, 0xFFFFFFFF, 0, 2);
-            // A notch in its top, either way round
-            const notched = [_]Vec2f{ .{ .x = 0, .y = 30 }, .{ .x = 10, .y = 45 }, .{ .x = 20, .y = 30 }, .{ .x = 20, .y = 50 }, .{ .x = 0, .y = 50 } };
-            d.shape(&notched, 0xFF0000FF);
-            var other: [5]Vec2f = undefined;
-            for (&other, 0..) |*o, i| o.* = .{ .x = notched[4 - i].x + 30, .y = notched[4 - i].y };
-            d.shape(&other, 0xFF0000FF);
-            // Solid to 40, then from red to blue by 60
-            const square = [_]Vec2f{ .{ .x = 0, .y = 60 }, .{ .x = 80, .y = 60 }, .{ .x = 80, .y = 70 }, .{ .x = 0, .y = 70 } };
-            d.shade(&square, .{ .x = 40, .y = 0 }, .{ .x = 60, .y = 0 }, &[_]Ui.ColorStop{ .{ .at = 0, .color = 0xFF0000FF }, .{ .at = 1, .color = 0x0000FFFF } });
-            const corners = [_]Ui.DrawVertex{ .{ .at = .{ .x = 0, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 8, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 0, .y = 80 }, .color = 0xFFFF00FF } };
-            d.mesh(&corners, &[_]u32{ 0, 1, 2 });
-            // No such corner, so none of it
-            d.mesh(&corners, &[_]u32{ 0, 1, 3, 0, 1, 2 });
-        }
-    };
-    for ([_]usize{ 1, 2 }) |scale| {
-        const p: Seen = try .of(scale, Drawn.all);
-        defer p.deinit();
-        try testing.expectEqual(0xFF8000, p.at(5, 5));
-        try testing.expectEqual(0, p.at(12, 5));
-        try testing.expectEqual(0, p.at(22, 5));
-        try testing.expectEqual(0x00FF00, p.at(27, 7));
-        try testing.expectEqual(0, p.at(32, 7));
-        try testing.expectEqual(0, p.at(27, 12));
-        try testing.expectEqual(0x0000FF, p.at(75, 5));
-        try testing.expectEqual(0, p.at(82, 5));
-        // Its line's inside its edge
-        try testing.expectEqual(0xFFFFFF, p.at(40, 15));
-        try testing.expectEqual(0xFFFFFF, p.at(48, 15));
-        try testing.expectEqual(0, p.at(45, 15));
-        try testing.expectEqual(0, p.at(39, 15));
-        for ([_]usize{ 0, 30 }) |x| {
-            try testing.expectEqual(0, p.at(x + 10, 35));
-            try testing.expectEqual(0xFF0000, p.at(x + 10, 48));
-            try testing.expectEqual(0xFF0000, p.at(x + 2, 40));
-        }
-        try testing.expectEqual(0xFF0000, p.at(20, 65));
-        try testing.expectEqual(0x0000FF, p.at(70, 65));
-        const middle = p.at(50, 65);
-        try testing.expect(@abs(@as(i32, middle >> 16) - 0x80) < 10 and @abs(@as(i32, middle & 0xFF) - 0x80) < 10);
-        try testing.expectEqual(0xFFFF00, p.at(2, 74));
-    }
-}
-
-test "a marked key is one word, and only text that's marked has any" {
-    const Drawn = struct {
-        fn all(_: void, d: Ui.Draw) void {
-            const key = d.measure("[[key:Ctrl+F8]]", .{ .marked = true });
-            const written = d.measure("[[key:Ctrl+F8]]", .{});
-            std.debug.assert(key.x > 0 and key.x < written.x and key.y == written.y);
-            const same = d.text(.{ .x = 0, .y = 0 }, "[[key:Ctrl+F8]]", .{ .marked = true });
-            std.debug.assert(std.meta.eql(key, same));
-            // Never broken, even with no room for it
-            std.debug.assert(d.measure("[[key:Ctrl+F8]]", .{ .marked = true, .room = 1, .fit = .wrap }).x == key.x);
-            const two = d.measure("[[key:Ctrl+F8]] [[icon:ghost]]", .{ .marked = true, .room = key.x + 2, .fit = .wrap });
-            std.debug.assert(two.x == key.x and two.y == 2 * key.y);
-            std.debug.assert(std.meta.eql(d.measure("[[this]]", .{ .marked = true }), d.measure("[[this]]", .{})));
-        }
-    };
-    const p: Seen = try .of(1, Drawn.all);
-    defer p.deinit();
-    var lit: u32 = 0;
-    for (0..20) |y| for (0..80) |x| {
-        lit += @intFromBool(p.at(x, y) > 0);
-    };
-    try testing.expect(lit > 40);
-}
-
-test "text, as wide and tall as it says" {
-    const Drawn = struct {
-        var size: Vec2f = .{};
-        var cut: Vec2f = .{};
-        var long: Vec2f = .{};
-
-        fn all(_: void, d: Ui.Draw) void {
-            const one = d.measure("Wraith", .{});
-            const same = d.text(.{ .x = 0, .y = 0 }, "Wraith", .{});
-            std.debug.assert(std.meta.eql(one, same));
-            size = d.measure("Wraith\r\nWraith Wraith", .{ .room = one.x * 1.5, .fit = .wrap });
-            std.debug.assert(size.x == one.x and size.y == 3 * one.y);
-            cut = d.measure("Wraith Wraith", .{ .room = one.x * 1.5, .fit = .cut });
-            std.debug.assert(cut.x > one.x and cut.x <= one.x * 1.5 and cut.y == one.y);
-            // No spaces to wrap at, nor room for a letter
-            long = d.measure("日本", .{ .room = 1, .fit = .wrap });
-            std.debug.assert(long.y == 2 * one.y);
-            _ = d.text(.{ .x = 0, .y = 20 }, "I", .{ .room = 80, .@"align" = .right });
-        }
-    };
-    const p: Seen = try .of(1, Drawn.all);
-    defer p.deinit();
-    var left: u32 = 0;
-    var right: u32 = 0;
-    for (20..40) |y| for (0..80) |x| {
-        if (p.at(x, y) > 0) if (x < 70) {
-            left += 1;
-        } else {
-            right += 1;
-        };
-    };
-    try testing.expectEqual(0, left);
-    try testing.expect(right > 5);
-}
-
-test "the mouse goes to whoever's nearest it, till it's let go" {
-    const Drawn = struct {
-        got: [3]Ui.Grab = undefined,
-        gone: bool = false,
-
-        fn all(t: *@This(), d: Ui.Draw) void {
-            // The last, drawn over them, is a rectangle, so they come first
-            if (!t.gone) t.got[0] = d.grab(0, .{ .x = 20, .y = 20 }, 10);
-            t.got[1] = d.within(.{ .x = 20, .y = 0 }, .{ .x = 60, .y = 80 }).grabAlong(1, &[_]Vec2f{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 80 } }, 8);
-            // The first's id too, but apart from it
-            t.got[2] = d.apart(9).grabIn(0, .{ .x = 0, .y = 0 }, .{ .x = 80, .y = 80 });
-        }
-
-        fn hovered(t: *@This()) ?usize {
-            var out: ?usize = null;
-            for (t.got, 0..) |g, i| if (g.hovered) {
-                std.debug.assert(out == null);
-                out = i;
-            };
-            return out;
-        }
-    };
-    var s: Surface = try .init(testing.allocator, Surface.test_options);
-    defer s.deinit();
-    var t: Drawn = .{};
-    const Run = struct {
-        fn frames(s_: *Surface, t_: *Drawn, n: usize) void {
-            for (0..n) |_| testFrame(s_, 1, 0.01, t_, Drawn.all);
-        }
-    };
-    Run.frames(&s, &t, 2);
-    try testing.expectEqual(null, t.hovered());
-    // Where each is nearest. Canvases are 10 in
-    for ([_][3]f32{ .{ 21, 20, 0 }, .{ 28, 20, 1 }, .{ 60, 60, 2 } }) |m| {
-        s.mouse(.{ .x = m[0] + 10, .y = m[1] + 10 });
-        Run.frames(&s, &t, 3);
-        try testing.expectEqual(@as(usize, @intFromFloat(m[2])), t.hovered().?);
-    }
-    // When it moves and presses at once, the press goes to what's under it after the move
-    s.mouse(.{ .x = 31, .y = 30 });
-    s.button(.left, true);
-    Run.frames(&s, &t, 2);
-    try testing.expect(t.got[0].pressed and t.got[0].held and !t.got[1].held and !t.got[2].pressed);
-    try testing.expectEqual(Vec2f{ .x = 21, .y = 20 }, t.got[0].from);
-    // Dragged over another, and out of the canvas, it's still the first's
-    s.mouse(.{ .x = 95, .y = 70 });
-    Run.frames(&s, &t, 2);
-    try testing.expect(t.got[0].held and !t.got[0].pressed and t.hovered() == null);
-    try testing.expectEqual(Vec2f{ .x = 85, .y = 60 }, t.got[0].at);
-    s.button(.left, false);
-    Run.frames(&s, &t, 2);
-    try testing.expect(t.got[0].released and !t.got[0].held);
-    Run.frames(&s, &t, 1);
-    try testing.expect(!t.got[0].released);
-    // If it disappears while held, it isn't held when it returns
-    s.mouse(.{ .x = 31, .y = 30 });
-    s.button(.left, true);
-    Run.frames(&s, &t, 2);
-    try testing.expect(t.got[0].held);
-    t.gone = true;
-    Run.frames(&s, &t, 2);
-    t.gone = false;
-    Run.frames(&s, &t, 2);
-    try testing.expect(!t.got[0].held and !t.got[0].released);
-}
-
-test "rows are picked with the mouse, the wheel and the keyboard, beside their bar" {
-    const Drawn = struct {
-        got: Ui.Area = undefined,
-        to: ?f64 = null,
-        down: u32 = 0,
-        more: u32 = 0,
-        letters: [8]u8 = undefined,
-        n: usize = 0,
-
-        fn all(t: *@This(), d: Ui.Draw) void {
-            t.got = d.area(1, .{}, .{ .x = 70, .y = 80 });
-            if (d.scrollbar(2, .{ .x = 70, .y = 0 }, .{ .x = 10, .y = 80 }, 0, 10, 100)) |to| t.to = to;
-            t.down += @intFromBool(d.pressed(fixed("Down").slice()));
-            t.more += @intFromBool(d.pressed(fixed("Shift+Down").slice()));
-            const typed_ = d.typed();
-            @memcpy(t.letters[t.n..][0..typed_.len], typed_);
-            t.n += typed_.len;
-        }
-    };
-    var s: Surface = try .init(testing.allocator, Surface.test_options);
-    defer s.deinit();
-    var t: Drawn = .{};
-    for (0..3) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(!t.got.over);
-    s.mouse(.{ .x = 30, .y = 40 });
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(t.got.over and !t.got.held);
-    try testing.expectEqual(Vec2f{ .x = 20, .y = 30 }, t.got.at);
-    s.wheel(0, -1);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual(1, t.got.wheel);
-    s.button(.left, true);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(t.got.pressed and t.got.held and !t.got.right);
-    // Past its bottom, it keeps scrolling down
-    s.mouse(.{ .x = 30, .y = 99 });
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(!t.got.pressed and t.got.held and t.got.edge > 0);
-    s.button(.left, false);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(!t.got.held and t.got.edge == 0);
-    // Its bar, from its top to its bottom
-    try testing.expectEqual(null, t.to);
-    s.mouse(.{ .x = 85, .y = 12 });
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    s.button(.left, true);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    s.mouse(.{ .x = 85, .y = 99 });
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual(90, t.to.?);
-    try testing.expect(!t.got.held);
-    s.button(.left, false);
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-
-    s.key(c.ImGuiKey_DownArrow, true);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual([2]u32{ 1, 0 }, [2]u32{ t.down, t.more });
-    // Again while it's held
-    for (0..60) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(t.down > 2);
-    s.key(c.ImGuiKey_DownArrow, false);
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    const was = t.down;
-    s.mods(.{ .shift = true });
-    s.key(c.ImGuiKey_DownArrow, true);
-    for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual([2]u32{ was, 1 }, [2]u32{ t.down, t.more });
-    s.key(c.ImGuiKey_DownArrow, false);
-    s.mods(.{});
-    s.char('a');
-    s.char(0xE9);
-    for (0..3) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqualStrings("a\u{e9}", t.letters[0..t.n]);
-}
-
-test "easing goes from where it's got to, and starts over once it's been gone" {
-    const Drawn = struct {
-        to: f32 = 1,
-        at: ?f32 = null,
-        gone: bool = false,
-
-        fn all(t: *@This(), d: Ui.Draw) void {
-            t.at = if (t.gone) null else d.ease(7, t.to, 0.1);
-        }
-    };
-    var s: Surface = try .init(testing.allocator, Surface.test_options);
-    defer s.deinit();
-    var t: Drawn = .{};
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual(1, t.at.?);
-    t.to = 0;
-    var last: f32 = 1;
-    for (0..6) |i| {
-        testFrame(&s, 1, 0.01, &t, Drawn.all);
-        try testing.expect(if (i == 0) t.at.? == 1 else t.at.? < last and t.at.? > 0);
-        last = t.at.?;
-    }
-    // Turned back, with no jump
-    t.to = 1;
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expect(t.at.? < last and last - t.at.? < 0.2);
-    for (0..12) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual(1, t.at.?);
-    t.gone = true;
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    t.gone = false;
-    t.to = 0;
-    testFrame(&s, 1, 0.01, &t, Drawn.all);
-    try testing.expectEqual(0, t.at.?);
-    try testing.expectEqual(0, s.ui.canvases.before.count() - 1);
-}
-
-test "how long it's been drawn, from 0 again once it's been gone" {
-    const Drawn = struct {
-        at: ?f32 = null,
-        gone: bool = false,
-
-        fn all(t: *@This(), d: Ui.Draw) void {
-            t.at = if (t.gone) null else d.elapsed(7);
-            // Apart from the time, with the same id
-            _ = d.ease(7, 1, 0.1);
-        }
-    };
-    var s: Surface = try .init(testing.allocator, Surface.test_options);
-    defer s.deinit();
-    var t: Drawn = .{};
-    testFrame(&s, 1, 0.1, &t, Drawn.all);
-    try testing.expectEqual(0, t.at.?);
-    for (0..3) |_| testFrame(&s, 1, 0.1, &t, Drawn.all);
-    try testing.expectApproxEqAbs(0.3, t.at.?, 0.001);
-    t.gone = true;
-    testFrame(&s, 1, 0.1, &t, Drawn.all);
-    t.gone = false;
-    testFrame(&s, 1, 0.1, &t, Drawn.all);
-    try testing.expectEqual(0, t.at.?);
+test {
+    _ = tests;
 }

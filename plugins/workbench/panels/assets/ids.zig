@@ -97,17 +97,23 @@ pub fn order(a: []const W.AssetId, b: []const W.AssetId) std.math.Order {
     return if (text != .eq) text else std.math.order(x.value, y.value);
 }
 
-test "an asset's name, type and the rest of its ids" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const hash: W.AssetId = .{ .kind = .hash, .scope = .from("chara"), .text = .empty, .value = 0xAB };
-    const path: W.AssetId = .{ .kind = .path, .scope = .empty, .text = .from("model/a.tex"), .value = 0 };
-    try std.testing.expectEqualStrings("a.tex", nameOf(a, &.{ hash, path }));
-    try std.testing.expectEqualStrings("model", folderOf(&.{ hash, path }));
-    try std.testing.expectEqualStrings("tex", typeOf("", &.{ hash, path }));
-    try std.testing.expectEqualStrings("chara:00000000000000AB", others(a, &.{ hash, path }));
-    try std.testing.expectEqualStrings("00000000000000AB", nameOf(a, &.{hash}));
-    try std.testing.expectEqualStrings("Mesh", typeOf("Mesh", &.{hash}));
-    try std.testing.expect(hasName(&.{ hash, path }) and !hasName(&.{hash}));
+const tests = struct {
+    test "an asset's name, type and the rest of its ids" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const hash: W.AssetId = .{ .kind = .hash, .scope = .from("chara"), .text = .empty, .value = 0xAB };
+        const path: W.AssetId = .{ .kind = .path, .scope = .empty, .text = .from("model/a.tex"), .value = 0 };
+        try std.testing.expectEqualStrings("a.tex", nameOf(a, &.{ hash, path }));
+        try std.testing.expectEqualStrings("model", folderOf(&.{ hash, path }));
+        try std.testing.expectEqualStrings("tex", typeOf("", &.{ hash, path }));
+        try std.testing.expectEqualStrings("chara:00000000000000AB", others(a, &.{ hash, path }));
+        try std.testing.expectEqualStrings("00000000000000AB", nameOf(a, &.{hash}));
+        try std.testing.expectEqualStrings("Mesh", typeOf("Mesh", &.{hash}));
+        try std.testing.expect(hasName(&.{ hash, path }) and !hasName(&.{hash}));
+    }
+};
+
+test {
+    _ = tests;
 }

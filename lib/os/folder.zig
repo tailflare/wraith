@@ -62,25 +62,31 @@ fn isDots(name: []const u16) bool {
     return name.len <= 2;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test entriesAlloc {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var tmp = testing.tmpDir(.{ .iterate = true });
-    defer tmp.cleanup();
-    try testing.expectEqual(0, (try entriesAlloc(arena.allocator(), tmp.dir)).len);
-    try tmp.dir.createDirPath(testing.io, "Folder");
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "...a.txt", .data = "four" });
-    // Its handle has listed it once
-    var again = try tmp.dir.openDir(testing.io, ".", .{ .iterate = true });
-    defer again.close(testing.io);
-    const all = try entriesAlloc(arena.allocator(), again);
-    try testing.expectEqual(2, all.len);
-    for (all) |e| {
-        const is_file = std.mem.eql(u8, e.name, "...a.txt");
-        try testing.expectEqual(!is_file, e.is_folder);
-        if (is_file) try testing.expectEqual(4, e.size);
-        try testing.expect(e.modified > 1_600_000_000_000);
+    test entriesAlloc {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        try testing.expectEqual(0, (try entriesAlloc(arena.allocator(), tmp.dir)).len);
+        try tmp.dir.createDirPath(testing.io, "Folder");
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "...a.txt", .data = "four" });
+        // Its handle has listed it once
+        var again = try tmp.dir.openDir(testing.io, ".", .{ .iterate = true });
+        defer again.close(testing.io);
+        const all = try entriesAlloc(arena.allocator(), again);
+        try testing.expectEqual(2, all.len);
+        for (all) |e| {
+            const is_file = std.mem.eql(u8, e.name, "...a.txt");
+            try testing.expectEqual(!is_file, e.is_folder);
+            if (is_file) try testing.expectEqual(4, e.size);
+            try testing.expect(e.modified > 1_600_000_000_000);
+        }
     }
+};
+
+test {
+    _ = tests;
 }

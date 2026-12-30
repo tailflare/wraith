@@ -166,18 +166,21 @@ fn log(how: FileSystem.FILE_CREATION_DISPOSITION, comptime fmt: []const u8, args
 /// `log`'s, which one thread at a time calls: the loader's, then ours.
 var path_buf: [256 << 10]u8 = undefined;
 
-test "where Wraith is" {
-    const plain = try Where.parse("C:\\example\\wraith\r\n");
-    try std.testing.expectEqualStrings("C:\\example\\wraith", plain.folder);
-    try std.testing.expectEqualStrings("", plain.pipe);
-    try std.testing.expectEqualStrings("a-pipe", (try Where.parse("C:\\example\\wraith\na-pipe\n")).pipe);
-    const logged = try Where.parse("C:\\example\\wraith\r\n\r\nC:\\example\\proxy.log\r\n");
-    try std.testing.expectEqualStrings("", logged.pipe);
-    try std.testing.expectEqualStrings("C:\\example\\proxy.log", logged.log.?);
-    try std.testing.expectError(error.NoFolder, Where.parse("\n"));
-}
+const tests = struct {
+    test "where Wraith is" {
+        const plain = try Where.parse("C:\\example\\wraith\r\n");
+        try std.testing.expectEqualStrings("C:\\example\\wraith", plain.folder);
+        try std.testing.expectEqualStrings("", plain.pipe);
+        try std.testing.expectEqualStrings("a-pipe", (try Where.parse("C:\\example\\wraith\na-pipe\n")).pipe);
+        const logged = try Where.parse("C:\\example\\wraith\r\n\r\nC:\\example\\proxy.log\r\n");
+        try std.testing.expectEqualStrings("", logged.pipe);
+        try std.testing.expectEqualStrings("C:\\example\\proxy.log", logged.log.?);
+        try std.testing.expectError(error.NoFolder, Where.parse("\n"));
+    }
+};
 
 test {
+    _ = tests;
     _ = forward;
     _ = EntryGate;
 }

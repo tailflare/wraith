@@ -399,79 +399,85 @@ fn stub(a: Allocator, on: []const u8, sep: []const u8, name: []const u8, names: 
     return std.fmt.allocPrint(a, "{s} = function({s}{s}{s}) end", .{ try member(a, on, sep, name), if (self) "self" else "", if (self and names.len > 0) ", " else "", names });
 }
 
-test "a script's types and game code, as LuaLS annotations" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var files = try sdk.testFiles(Language, a,
-        \\namespace T;
-        \\
-        \\/// A point.
-        \\struct Vec { x: f32, y: f32 = 1, label: ?string }
-        \\enum Job { warrior, mage }
-        \\error Lost { gone }
-        \\enum StartKind { store, none }
-        \\union Start: StartKind { store: string, none }
-        \\bitfield Bits: u8 { on: bool, level: u8: 3 }
-        \\trait Mover {
-        \\    fn move(end: Vec, by: ?f32) u32;
-        \\    fn repeat() void;
-        \\    async fn later() void;
-        \\
-        \\    /// Looks for it.
-        \\    async fn find(name: string) Lost!?Vec;
-        \\    [Parks] fn rest(ms: u32) bool;
-        \\    fn data() []u8;
-        \\    fn watch(changed: ?fn(count: u32) bool) void;
-        \\    fn pairs() Skry.Map<string, u32>;
-        \\}
-        \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
-        \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
-        \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
-        \\const most: u32 = 4;
-        \\
-        \\/// Kills one.
-        \\[Export("t.dll")] fn kill(who: *Vec) Lost!?*Vec;
-        \\[Export("t.dll")] static count: u32;
-        \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
-        \\struct Boar: Mob { tusks: u32 }
-        \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
-        \\[Locates, On(struct)] attribute Where { at: string }
-        \\[Where("boss")] struct Boss { hp: u32 }
-    );
-    try sdk.expectParts(try files.names.getPtr("t").?.text(a), &.{
-        "--- A point.\n---@class T.Vec\n---@field x number\n---@field y? number\n---@field label? string?\n",
-        "---@alias T.Job\n---| \"warrior\"\n---| \"mage\"\n",
-        "---@alias T.Start\n---| { store: string }\n---| \"none\"\n",
-        "---@class T.Bits\n---@field on? boolean\n---@field level? integer\n",
-        "---@class T.Mover\nlocal T_Mover = {}\n\n---@param end_ T.Vec\n---@param by? number?\n---@return integer\nfunction T_Mover:move(end_, by) end\n",
-        "T_Mover[\"repeat\"] = function(self) end\n",
-        "---@class T.Box<T>\n---\n---@field set fun(self: T.Box<T>, value: T, old?: T?, work?: (fun(value: T): T?))\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
-        "---@class T.Heard<T>\n---\n---@field came fun(self: T.Heard<T>, value: T)\n---\n---@field left? fun(self: T.Heard<T>): boolean\n",
-        "---@generic T\n---@param T Wraith.Script.Struct<T>\n---@param name string\n---@return T.Box<T>\nfunction T_Root:box(T, name) end\n",
-        "---@generic T\n---@param T Wraith.Script.Trait<T>\n---@param it T\nfunction T_Root:give(T, it) end\n\n---@generic T\n---@param T Wraith.Script.Trait<T>\n---@return T?\nfunction T_Root:take(T) end\n",
-        "\n---@class T.Mover.trait : Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n\n---@type Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n",
-        "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\nfunction T_Mover:later() end\n",
-        "--- Looks for it.\n---\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param name string\n---@return T.Vec?\nfunction T_Mover:find(name) end\n",
-        "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---@param ms integer\n---@return boolean\nfunction T_Mover:rest(ms) end\n",
-        "---@return string\nfunction T_Mover:data() end\n",
-        "---@param changed? (fun(count: integer): boolean)?\n",
-        "---@return Skry.Map<string, integer>\n",
-        "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@type Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n",
-        "\n---@class T.addresses\nT.addresses = {}\n",
-        "---@param address Wraith.Script.Address\n---@return T.Vec?\nfunction T.Vec.at(address) end\n",
-        "---@type integer\nT.most = nil\n",
-        "--- Kills one.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param who T.Vec\n---@return T.Vec?\nfunction T.kill(who) end\n\n---@return integer\nfunction T.addresses.kill() end\n",
-        "---@type integer\nT.count = nil\n",
-        "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Mob.heal(this, by) end\n",
-        "\n---@class T.Mob\nlocal T_Mob = {}\n\n---@param by integer\n---@return integer\nfunction T_Mob:heal(by) end\n",
-        "---@return T.Mob\nfunction T.Mob.spawn() end\n",
-        "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Boar.heal(this, by) end\n",
-        "---@class T.Saved\n---@field id integer\n---@field parts integer[]\n",
-        "---@type T.Boss?\nT.Boss.instance = nil\n",
-    });
-    try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
-    // Lua's own aren't named
-    const skry_text = try files.names.getPtr("skry").?.text(a);
-    for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done", "Skry.Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));
+const tests = struct {
+    test "a script's types and game code, as LuaLS annotations" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var files = try sdk.testFiles(Language, a,
+            \\namespace T;
+            \\
+            \\/// A point.
+            \\struct Vec { x: f32, y: f32 = 1, label: ?string }
+            \\enum Job { warrior, mage }
+            \\error Lost { gone }
+            \\enum StartKind { store, none }
+            \\union Start: StartKind { store: string, none }
+            \\bitfield Bits: u8 { on: bool, level: u8: 3 }
+            \\trait Mover {
+            \\    fn move(end: Vec, by: ?f32) u32;
+            \\    fn repeat() void;
+            \\    async fn later() void;
+            \\
+            \\    /// Looks for it.
+            \\    async fn find(name: string) Lost!?Vec;
+            \\    [Parks] fn rest(ms: u32) bool;
+            \\    fn data() []u8;
+            \\    fn watch(changed: ?fn(count: u32) bool) void;
+            \\    fn pairs() Skry.Map<string, u32>;
+            \\}
+            \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
+            \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
+            \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
+            \\const most: u32 = 4;
+            \\
+            \\/// Kills one.
+            \\[Export("t.dll")] fn kill(who: *Vec) Lost!?*Vec;
+            \\[Export("t.dll")] static count: u32;
+            \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
+            \\struct Boar: Mob { tusks: u32 }
+            \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
+            \\[Locates, On(struct)] attribute Where { at: string }
+            \\[Where("boss")] struct Boss { hp: u32 }
+        );
+        try sdk.expectParts(try files.names.getPtr("t").?.text(a), &.{
+            "--- A point.\n---@class T.Vec\n---@field x number\n---@field y? number\n---@field label? string?\n",
+            "---@alias T.Job\n---| \"warrior\"\n---| \"mage\"\n",
+            "---@alias T.Start\n---| { store: string }\n---| \"none\"\n",
+            "---@class T.Bits\n---@field on? boolean\n---@field level? integer\n",
+            "---@class T.Mover\nlocal T_Mover = {}\n\n---@param end_ T.Vec\n---@param by? number?\n---@return integer\nfunction T_Mover:move(end_, by) end\n",
+            "T_Mover[\"repeat\"] = function(self) end\n",
+            "---@class T.Box<T>\n---\n---@field set fun(self: T.Box<T>, value: T, old?: T?, work?: (fun(value: T): T?))\nlocal T_Box = {}\n\n---@return T?\nfunction T_Box:get() end\n\n---@return T\nfunction T_Box:first() end\n",
+            "---@class T.Heard<T>\n---\n---@field came fun(self: T.Heard<T>, value: T)\n---\n---@field left? fun(self: T.Heard<T>): boolean\n",
+            "---@generic T\n---@param T Wraith.Script.Struct<T>\n---@param name string\n---@return T.Box<T>\nfunction T_Root:box(T, name) end\n",
+            "---@generic T\n---@param T Wraith.Script.Trait<T>\n---@param it T\nfunction T_Root:give(T, it) end\n\n---@generic T\n---@param T Wraith.Script.Trait<T>\n---@return T?\nfunction T_Root:take(T) end\n",
+            "\n---@class T.Mover.trait : Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n\n---@type Wraith.Script.Trait<T.Mover>\nT.Mover = {}\n",
+            "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\nfunction T_Mover:later() end\n",
+            "--- Looks for it.\n---\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param name string\n---@return T.Vec?\nfunction T_Mover:find(name) end\n",
+            "\n\n--- Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.\n---@param ms integer\n---@return boolean\nfunction T_Mover:rest(ms) end\n",
+            "---@return string\nfunction T_Mover:data() end\n",
+            "---@param changed? (fun(count: integer): boolean)?\n",
+            "---@return Skry.Map<string, integer>\n",
+            "\n---@class T\nT = {}\n\n---@class T.Vec.struct : Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n\n---@type Wraith.Script.Struct<T.Vec>\nT.Vec = {}\n",
+            "\n---@class T.addresses\nT.addresses = {}\n",
+            "---@param address Wraith.Script.Address\n---@return T.Vec?\nfunction T.Vec.at(address) end\n",
+            "---@type integer\nT.most = nil\n",
+            "--- Kills one.\n---\n--- Raises a `Wraith.Script.Error` of T.Lost.\n---@param who T.Vec\n---@return T.Vec?\nfunction T.kill(who) end\n\n---@return integer\nfunction T.addresses.kill() end\n",
+            "---@type integer\nT.count = nil\n",
+            "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Mob.heal(this, by) end\n",
+            "\n---@class T.Mob\nlocal T_Mob = {}\n\n---@param by integer\n---@return integer\nfunction T_Mob:heal(by) end\n",
+            "---@return T.Mob\nfunction T.Mob.spawn() end\n",
+            "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Boar.heal(this, by) end\n",
+            "---@class T.Saved\n---@field id integer\n---@field parts integer[]\n",
+            "---@type T.Boss?\nT.Boss.instance = nil\n",
+        });
+        try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
+        // Lua's own aren't named
+        const skry_text = try files.names.getPtr("skry").?.text(a);
+        for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done", "Skry.Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));
+    }
+};
+
+test {
+    _ = tests;
 }

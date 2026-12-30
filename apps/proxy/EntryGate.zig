@@ -137,55 +137,61 @@ fn entryPoint(base: usize) !usize {
     return base + rva;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Target = struct {
-    var calls: u32 = 0;
+    const Target = struct {
+        var calls: u32 = 0;
 
-    /// Long enough for the jump, and its args show the registers held.
-    noinline fn run(a: u32, b: u32, c: u32, d: u32) callconv(.c) u32 {
-        calls += 1;
-        return a *% 1000003 +% b *% 10007 +% c *% 101 +% d;
+        /// Long enough for the jump, and its args show the registers held.
+        noinline fn run(a: u32, b: u32, c: u32, d: u32) callconv(.c) u32 {
+            calls += 1;
+            return a *% 1000003 +% b *% 10007 +% c *% 101 +% d;
+        }
+
+        fn opener() void {
+            os.thread.sleepMs(100);
+            open();
+        }
+    };
+
+    fn now() u64 {
+        return sys.Win32.System.SystemInformation.GetTickCount64();
     }
 
-    fn opener() void {
-        os.thread.sleepMs(100);
-        open();
+    test "the entry point is in the image" {
+        try testing.expect(try entryPoint(exeBase()) > exeBase());
+    }
+
+    test "it holds, keeps the args, and lets go once" {
+        var f: *const fn (u32, u32, u32, u32) callconv(.c) u32 = &Target.run;
+        const run = @as(*volatile @TypeOf(f), &f).*;
+        const expected = run(1, 2, 3, 4);
+
+        try holdAt(@intFromPtr(run), 5000);
+        const thread = try std.Thread.spawn(.{}, Target.opener, .{});
+        const start = now();
+        try testing.expectEqual(expected, run(1, 2, 3, 4));
+        try testing.expect(now() - start >= 50);
+        thread.join();
+        try testing.expect(!timedOut());
+
+        // The bytes are back, so no wait
+        const again = now();
+        try testing.expectEqual(expected, run(1, 2, 3, 4));
+        try testing.expect(now() - again < 50);
+    }
+
+    test "it lets go when the wait runs out" {
+        var f: *const fn (u32, u32, u32, u32) callconv(.c) u32 = &Target.run;
+        const run = @as(*volatile @TypeOf(f), &f).*;
+        const expected = run(5, 6, 7, 8);
+        try holdAt(@intFromPtr(run), 50);
+        try testing.expectEqual(expected, run(5, 6, 7, 8));
+        try testing.expect(timedOut());
     }
 };
 
-fn now() u64 {
-    return sys.Win32.System.SystemInformation.GetTickCount64();
-}
-
-test "the entry point is in the image" {
-    try testing.expect(try entryPoint(exeBase()) > exeBase());
-}
-
-test "it holds, keeps the args, and lets go once" {
-    var f: *const fn (u32, u32, u32, u32) callconv(.c) u32 = &Target.run;
-    const run = @as(*volatile @TypeOf(f), &f).*;
-    const expected = run(1, 2, 3, 4);
-
-    try holdAt(@intFromPtr(run), 5000);
-    const thread = try std.Thread.spawn(.{}, Target.opener, .{});
-    const start = now();
-    try testing.expectEqual(expected, run(1, 2, 3, 4));
-    try testing.expect(now() - start >= 50);
-    thread.join();
-    try testing.expect(!timedOut());
-
-    // The bytes are back, so no wait
-    const again = now();
-    try testing.expectEqual(expected, run(1, 2, 3, 4));
-    try testing.expect(now() - again < 50);
-}
-
-test "it lets go when the wait runs out" {
-    var f: *const fn (u32, u32, u32, u32) callconv(.c) u32 = &Target.run;
-    const run = @as(*volatile @TypeOf(f), &f).*;
-    const expected = run(5, 6, 7, 8);
-    try holdAt(@intFromPtr(run), 50);
-    try testing.expectEqual(expected, run(5, 6, 7, 8));
-    try testing.expect(timedOut());
+test {
+    _ = tests;
 }

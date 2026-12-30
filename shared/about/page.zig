@@ -71,6 +71,12 @@ fn middle(d: Ui.Draw, size: Vec2f, y: f32, text: []const u8, style: Ui.TextStyle
     _ = d.text(.{ .y = y }, text, s);
 }
 
-test "every link's under the site" {
-    for (links) |l| try std.testing.expect(std.mem.startsWith(u8, l.url, site));
+const tests = struct {
+    test "every link's under the site" {
+        for (links) |l| try std.testing.expect(std.mem.startsWith(u8, l.url, site));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -56,23 +56,29 @@ pub fn write(arena: std.mem.Allocator, io: std.Io, path: []const u8, games: []co
     cwd.writeFile(io, .{ .sub_path = path, .data = out.written() }) catch return error.Unexpected;
 }
 
-test "add, once, then write fewer" {
-    const testing = std.testing;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var state: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer state.deinit();
-    const a = state.allocator();
-    const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(testing.io, ".", a), "settings", "games.zon" });
+const tests = struct {
+    test "add, once, then write fewer" {
+        const testing = std.testing;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(testing.io, ".", a), "settings", "games.zon" });
 
-    try testing.expectEqual(0, (try read(a, testing.io, path)).len);
-    try add(a, testing.io, path, "C:\\Games\\Kai\\kai.exe");
-    try add(a, testing.io, path, "c:/games/kai/KAI.exe");
-    try add(a, testing.io, path, "D:\\Other\\other.exe");
-    try testing.expectEqual(2, (try read(a, testing.io, path)).len);
-    try write(a, testing.io, path, &.{.{ .exe = "C:\\Games\\Kai\\kai.exe", .game = "kai" }});
-    const left = try read(a, testing.io, path);
-    try testing.expectEqual(1, left.len);
-    try testing.expectEqualStrings("C:\\Games\\Kai\\kai.exe", left[0].exe);
-    try testing.expectEqualStrings("kai", left[0].game.?);
+        try testing.expectEqual(0, (try read(a, testing.io, path)).len);
+        try add(a, testing.io, path, "C:\\Games\\Kai\\kai.exe");
+        try add(a, testing.io, path, "c:/games/kai/KAI.exe");
+        try add(a, testing.io, path, "D:\\Other\\other.exe");
+        try testing.expectEqual(2, (try read(a, testing.io, path)).len);
+        try write(a, testing.io, path, &.{.{ .exe = "C:\\Games\\Kai\\kai.exe", .game = "kai" }});
+        const left = try read(a, testing.io, path);
+        try testing.expectEqual(1, left.len);
+        try testing.expectEqualStrings("C:\\Games\\Kai\\kai.exe", left[0].exe);
+        try testing.expectEqualStrings("kai", left[0].game.?);
+    }
+};
+
+test {
+    _ = tests;
 }

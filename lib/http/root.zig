@@ -420,186 +420,192 @@ fn headersOf(a: Allocator, raw: []const u8) error{OutOfMemory}![]const Header {
     return out.toOwnedSlice(a);
 }
 
-const testing = std.testing;
+pub const tests = struct {
+    const testing = std.testing;
 
-/// Answers one connection at a time on this PC, by the path asked for.
-pub const TestSite = struct {
-    server: std.Io.net.Server,
-    io: std.Io,
-    thread: os.thread.Thread = undefined,
-    ending: os.atomic.Value(bool) = .init(false),
+    /// Answers one connection at a time on this PC, by the path asked for.
+    pub const TestSite = struct {
+        server: std.Io.net.Server,
+        io: std.Io,
+        thread: os.thread.Thread = undefined,
+        ending: os.atomic.Value(bool) = .init(false),
 
-    /// All of the last request.
-    last: std.ArrayList(u8) = .empty,
+        /// All of the last request.
+        last: std.ArrayList(u8) = .empty,
 
-    /// Set by a test, for `/late`.
-    go: Event = .unset,
+        /// Set by a test, for `/late`.
+        go: Event = .unset,
 
-    pub fn start(s: *TestSite, io: std.Io) !void {
-        const at: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-        s.* = .{ .server = try at.listen(io, .{}), .io = io };
-        errdefer s.server.deinit(io);
-        s.thread = try os.thread.spawn("test site", s, run);
-    }
-
-    pub fn stop(s: *TestSite) void {
-        s.ending.store(true, .release);
-        s.go.set(s.io);
-        // Lets it out of its wait for another
-        if (s.server.socket.address.connect(s.io, .{ .mode = .stream })) |x| x.close(s.io) else |_| {}
-        s.thread.join();
-        s.server.deinit(s.io);
-        s.last.deinit(testing.allocator);
-    }
-
-    pub fn link(s: *const TestSite, a: Allocator, path: []const u8) ![]const u8 {
-        return std.fmt.allocPrint(a, "http://127.0.0.1:{d}{s}", .{ s.server.socket.address.getPort(), path });
-    }
-
-    fn run(s: *TestSite) void {
-        while (!s.ending.load(.acquire)) {
-            const x = s.server.accept(s.io) catch return;
-            defer x.close(s.io);
-            if (s.ending.load(.acquire)) return;
-            s.answer(x) catch {};
+        pub fn start(s: *TestSite, io: std.Io) !void {
+            const at: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+            s.* = .{ .server = try at.listen(io, .{}), .io = io };
+            errdefer s.server.deinit(io);
+            s.thread = try os.thread.spawn("test site", s, run);
         }
-    }
 
-    fn answer(s: *TestSite, x: std.Io.net.Stream) !void {
-        var in: [4096]u8 = undefined;
-        var r = x.reader(s.io, &in);
-        s.last.clearRetainingCapacity();
-        while (std.mem.find(u8, s.last.items, "\r\n\r\n") == null) try s.last.append(testing.allocator, try r.interface.takeByte());
-        var out: [4096]u8 = undefined;
-        var w = x.writer(s.io, &out);
-        try s.give(&r.interface, &w.interface);
-        try w.interface.flush();
-        try x.shutdown(s.io, .send);
-    }
-
-    fn give(s: *TestSite, r: *std.Io.Reader, w: *std.Io.Writer) !void {
-        const asked = s.last.items;
-        const start_of = std.mem.findScalar(u8, asked, ' ').? + 1;
-        const path = asked[start_of..std.mem.findScalarPos(u8, asked, start_of, ' ').?];
-        if (std.mem.find(u8, asked, "Content-Length: ")) |i| {
-            const n = try std.fmt.parseInt(usize, std.mem.sliceTo(asked[i + "Content-Length: ".len ..], '\r'), 10);
-            for (0..n) |_| try s.last.append(testing.allocator, try r.takeByte());
+        pub fn stop(s: *TestSite) void {
+            s.ending.store(true, .release);
+            s.go.set(s.io);
+            // Lets it out of its wait for another
+            if (s.server.socket.address.connect(s.io, .{ .mode = .stream })) |x| x.close(s.io) else |_| {}
+            s.thread.join();
+            s.server.deinit(s.io);
+            s.last.deinit(testing.allocator);
         }
-        const close = "Connection: close\r\n";
-        if (std.mem.eql(u8, path, "/moved")) return w.writeAll("HTTP/1.1 302 Found\r\n" ++ close ++ "Location: /hello\r\nContent-Length: 0\r\n\r\n");
-        if (std.mem.eql(u8, path, "/none")) return w.writeAll("HTTP/1.1 404 Not Found\r\n" ++ close ++ "Content-Length: 7\r\n\r\nnothing");
-        if (std.mem.eql(u8, path, "/short")) return w.writeAll("HTTP/1.1 200 OK\r\n" ++ close ++ "Content-Length: 100\r\n\r\nonly this");
-        if (std.mem.eql(u8, path, "/late")) return s.go.wait(s.io);
-        if (std.mem.eql(u8, path, "/big")) {
-            try w.print("HTTP/1.1 200 OK\r\n" ++ close ++ "Content-Length: {d}\r\n\r\n", .{big});
-            for (0..big) |i| try w.writeByte(@truncate(i));
-            return;
+
+        pub fn link(s: *const TestSite, a: Allocator, path: []const u8) ![]const u8 {
+            return std.fmt.allocPrint(a, "http://127.0.0.1:{d}{s}", .{ s.server.socket.address.getPort(), path });
         }
-        try w.writeAll("HTTP/1.1 200 OK\r\n" ++ close ++ "X-One: 1\r\nContent-Length: 5\r\n\r\nhello");
+
+        fn run(s: *TestSite) void {
+            while (!s.ending.load(.acquire)) {
+                const x = s.server.accept(s.io) catch return;
+                defer x.close(s.io);
+                if (s.ending.load(.acquire)) return;
+                s.answer(x) catch {};
+            }
+        }
+
+        fn answer(s: *TestSite, x: std.Io.net.Stream) !void {
+            var in: [4096]u8 = undefined;
+            var r = x.reader(s.io, &in);
+            s.last.clearRetainingCapacity();
+            while (std.mem.find(u8, s.last.items, "\r\n\r\n") == null) try s.last.append(testing.allocator, try r.interface.takeByte());
+            var out: [4096]u8 = undefined;
+            var w = x.writer(s.io, &out);
+            try s.give(&r.interface, &w.interface);
+            try w.interface.flush();
+            try x.shutdown(s.io, .send);
+        }
+
+        fn give(s: *TestSite, r: *std.Io.Reader, w: *std.Io.Writer) !void {
+            const asked = s.last.items;
+            const start_of = std.mem.findScalar(u8, asked, ' ').? + 1;
+            const path = asked[start_of..std.mem.findScalarPos(u8, asked, start_of, ' ').?];
+            if (std.mem.find(u8, asked, "Content-Length: ")) |i| {
+                const n = try std.fmt.parseInt(usize, std.mem.sliceTo(asked[i + "Content-Length: ".len ..], '\r'), 10);
+                for (0..n) |_| try s.last.append(testing.allocator, try r.takeByte());
+            }
+            const close = "Connection: close\r\n";
+            if (std.mem.eql(u8, path, "/moved")) return w.writeAll("HTTP/1.1 302 Found\r\n" ++ close ++ "Location: /hello\r\nContent-Length: 0\r\n\r\n");
+            if (std.mem.eql(u8, path, "/none")) return w.writeAll("HTTP/1.1 404 Not Found\r\n" ++ close ++ "Content-Length: 7\r\n\r\nnothing");
+            if (std.mem.eql(u8, path, "/short")) return w.writeAll("HTTP/1.1 200 OK\r\n" ++ close ++ "Content-Length: 100\r\n\r\nonly this");
+            if (std.mem.eql(u8, path, "/late")) return s.go.wait(s.io);
+            if (std.mem.eql(u8, path, "/big")) {
+                try w.print("HTTP/1.1 200 OK\r\n" ++ close ++ "Content-Length: {d}\r\n\r\n", .{big});
+                for (0..big) |i| try w.writeByte(@truncate(i));
+                return;
+            }
+            try w.writeAll("HTTP/1.1 200 OK\r\n" ++ close ++ "X-One: 1\r\nContent-Length: 5\r\n\r\nhello");
+        }
+
+        pub const big = 300_000;
+    };
+
+    /// `asked` of `site`, all of it, or why not.
+    fn tryCall(s: *const Session, a: Allocator, asked: Request) !struct { u16, []const u8, []const Header, []const u8 } {
+        var c: Call = .init(s, testing.io, a, asked);
+        defer c.deinit();
+        try c.open();
+        return .{ c.status, try c.readAll(a), c.headers, c.url };
     }
 
-    pub const big = 300_000;
+    test "what's sent gets there, and all of an answer comes back" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var site: TestSite = undefined;
+        try site.start(testing.io);
+        defer site.stop();
+        const s: Session = try .open();
+        defer s.close();
+
+        const status, const body, const headers, const url = try tryCall(&s, a, .{ .url = try site.link(a, "/moved") });
+        try testing.expectEqual(200, status);
+        try testing.expectEqualStrings("hello", body);
+        try testing.expectEqualStrings(try site.link(a, "/hello"), url);
+        for (headers) |h| {
+            if (std.mem.eql(u8, h.name, "X-One")) break try testing.expectEqualStrings("1", h.value);
+        } else return error.TestExpectedEqual;
+
+        _ = try tryCall(&s, a, .{ .url = try site.link(a, "/a b/\u{e9}?q=%20<#part"), .method = "PUT", .headers = &.{ .{ .name = "X-Two", .value = "2" }, .{ .name = "Cookie", .value = "a=b" } }, .body = "sent" });
+        try testing.expectStringStartsWith(site.last.items, "PUT /a%20b/%C3%A9?q=%20%3C HTTP/1.1\r\n");
+        try testing.expect(std.mem.find(u8, site.last.items, "\r\nX-Two: 2\r\n") != null);
+        try testing.expect(std.mem.find(u8, site.last.items, "\r\nCookie: a=b\r\n") != null);
+        try testing.expectStringEndsWith(site.last.items, "\r\n\r\nsent");
+
+        const missing = try tryCall(&s, a, .{ .url = try site.link(a, "/none") });
+        try testing.expectEqual(404, missing[0]);
+        try testing.expectEqualStrings("nothing", missing[1]);
+
+        const big = try tryCall(&s, a, .{ .url = try site.link(a, "/big") });
+        try testing.expectEqual(TestSite.big, big[1].len);
+        for (big[1], 0..) |b, i| try testing.expectEqual(@as(u8, @truncate(i)), b);
+    }
+
+    test "a body too big to send whole goes in parts" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var site: TestSite = undefined;
+        try site.start(testing.io);
+        defer site.stop();
+        const s: Session = try .open();
+        defer s.close();
+        var c: Call = .init(&s, testing.io, a, .{ .url = try site.link(a, "/hello"), .method = "POST", .body = "a body in parts" });
+        defer c.deinit();
+        c.most_at_once = 4;
+        try c.open();
+        try testing.expectEqualStrings("hello", try c.readAll(a));
+        try testing.expect(std.mem.find(u8, site.last.items, "\r\nContent-Length: 15\r\n") != null);
+        try testing.expectStringEndsWith(site.last.items, "\r\n\r\na body in parts");
+    }
+
+    test "what can't be had says why" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var site: TestSite = undefined;
+        try site.start(testing.io);
+        defer site.stop();
+        const s: Session = try .open();
+        defer s.close();
+        for ([_][]const u8{ "", "example.com", "ftp://example.com/", "http://", "file:///C:/a.txt" }) |url| try testing.expectError(error.InvalidUrl, tryCall(&s, a, .{ .url = url }));
+        const good = try site.link(a, "/hello");
+        try testing.expectError(error.InvalidMethod, tryCall(&s, a, .{ .url = good, .method = "GET /" }));
+        try testing.expectError(error.InvalidHeader, tryCall(&s, a, .{ .url = good, .headers = &.{.{ .name = "A", .value = "1\r\nB: 2" }} }));
+        try testing.expectError(error.InvalidHeader, tryCall(&s, a, .{ .url = good, .headers = &.{.{ .name = "", .value = "1" }} }));
+        try testing.expectError(error.CutShort, tryCall(&s, a, .{ .url = try site.link(a, "/short") }));
+
+        var c: Call = .init(&s, testing.io, a, .{ .url = try site.link(a, "/late"), .timeout = 200 });
+        {
+            defer c.deinit();
+            try testing.expectError(error.TimedOut, c.open());
+        }
+        const why = try std.fmt.allocPrint(a, "{f}", .{c.explain(error.TimedOut)});
+        try testing.expectEqualStrings("nothing came from 127.0.0.1 for 200 ms", why);
+    }
+
+    test "one that's cancelled ends at once" {
+        const io = testing.io;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var site: TestSite = undefined;
+        try site.start(io);
+        defer site.stop();
+        const s: Session = try .open();
+        defer s.close();
+        var task = try io.concurrent(tryLate, .{ &s, a, try site.link(a, "/late") });
+        os.thread.sleepMs(100);
+        try testing.expectError(error.Canceled, task.cancel(io));
+    }
+
+    fn tryLate(s: *const Session, a: Allocator, url: []const u8) anyerror!void {
+        _ = try tryCall(s, a, .{ .url = url });
+    }
 };
 
-/// `asked` of `site`, all of it, or why not.
-fn tryCall(s: *const Session, a: Allocator, asked: Request) !struct { u16, []const u8, []const Header, []const u8 } {
-    var c: Call = .init(s, testing.io, a, asked);
-    defer c.deinit();
-    try c.open();
-    return .{ c.status, try c.readAll(a), c.headers, c.url };
-}
-
-test "what's sent gets there, and all of an answer comes back" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var site: TestSite = undefined;
-    try site.start(testing.io);
-    defer site.stop();
-    const s: Session = try .open();
-    defer s.close();
-
-    const status, const body, const headers, const url = try tryCall(&s, a, .{ .url = try site.link(a, "/moved") });
-    try testing.expectEqual(200, status);
-    try testing.expectEqualStrings("hello", body);
-    try testing.expectEqualStrings(try site.link(a, "/hello"), url);
-    for (headers) |h| {
-        if (std.mem.eql(u8, h.name, "X-One")) break try testing.expectEqualStrings("1", h.value);
-    } else return error.TestExpectedEqual;
-
-    _ = try tryCall(&s, a, .{ .url = try site.link(a, "/a b/\u{e9}?q=%20<#part"), .method = "PUT", .headers = &.{ .{ .name = "X-Two", .value = "2" }, .{ .name = "Cookie", .value = "a=b" } }, .body = "sent" });
-    try testing.expectStringStartsWith(site.last.items, "PUT /a%20b/%C3%A9?q=%20%3C HTTP/1.1\r\n");
-    try testing.expect(std.mem.find(u8, site.last.items, "\r\nX-Two: 2\r\n") != null);
-    try testing.expect(std.mem.find(u8, site.last.items, "\r\nCookie: a=b\r\n") != null);
-    try testing.expectStringEndsWith(site.last.items, "\r\n\r\nsent");
-
-    const missing = try tryCall(&s, a, .{ .url = try site.link(a, "/none") });
-    try testing.expectEqual(404, missing[0]);
-    try testing.expectEqualStrings("nothing", missing[1]);
-
-    const big = try tryCall(&s, a, .{ .url = try site.link(a, "/big") });
-    try testing.expectEqual(TestSite.big, big[1].len);
-    for (big[1], 0..) |b, i| try testing.expectEqual(@as(u8, @truncate(i)), b);
-}
-
-test "a body too big to send whole goes in parts" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var site: TestSite = undefined;
-    try site.start(testing.io);
-    defer site.stop();
-    const s: Session = try .open();
-    defer s.close();
-    var c: Call = .init(&s, testing.io, a, .{ .url = try site.link(a, "/hello"), .method = "POST", .body = "a body in parts" });
-    defer c.deinit();
-    c.most_at_once = 4;
-    try c.open();
-    try testing.expectEqualStrings("hello", try c.readAll(a));
-    try testing.expect(std.mem.find(u8, site.last.items, "\r\nContent-Length: 15\r\n") != null);
-    try testing.expectStringEndsWith(site.last.items, "\r\n\r\na body in parts");
-}
-
-test "what can't be had says why" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var site: TestSite = undefined;
-    try site.start(testing.io);
-    defer site.stop();
-    const s: Session = try .open();
-    defer s.close();
-    for ([_][]const u8{ "", "example.com", "ftp://example.com/", "http://", "file:///C:/a.txt" }) |url| try testing.expectError(error.InvalidUrl, tryCall(&s, a, .{ .url = url }));
-    const good = try site.link(a, "/hello");
-    try testing.expectError(error.InvalidMethod, tryCall(&s, a, .{ .url = good, .method = "GET /" }));
-    try testing.expectError(error.InvalidHeader, tryCall(&s, a, .{ .url = good, .headers = &.{.{ .name = "A", .value = "1\r\nB: 2" }} }));
-    try testing.expectError(error.InvalidHeader, tryCall(&s, a, .{ .url = good, .headers = &.{.{ .name = "", .value = "1" }} }));
-    try testing.expectError(error.CutShort, tryCall(&s, a, .{ .url = try site.link(a, "/short") }));
-
-    var c: Call = .init(&s, testing.io, a, .{ .url = try site.link(a, "/late"), .timeout = 200 });
-    {
-        defer c.deinit();
-        try testing.expectError(error.TimedOut, c.open());
-    }
-    const why = try std.fmt.allocPrint(a, "{f}", .{c.explain(error.TimedOut)});
-    try testing.expectEqualStrings("nothing came from 127.0.0.1 for 200 ms", why);
-}
-
-test "one that's cancelled ends at once" {
-    const io = testing.io;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var site: TestSite = undefined;
-    try site.start(io);
-    defer site.stop();
-    const s: Session = try .open();
-    defer s.close();
-    var task = try io.concurrent(tryLate, .{ &s, a, try site.link(a, "/late") });
-    os.thread.sleepMs(100);
-    try testing.expectError(error.Canceled, task.cancel(io));
-}
-
-fn tryLate(s: *const Session, a: Allocator, url: []const u8) anyerror!void {
-    _ = try tryCall(s, a, .{ .url = url });
+test {
+    _ = tests;
 }

@@ -175,8 +175,6 @@ fn isLike(x: Size, y: Size) bool {
     return @abs(by - 1) < 0.02;
 }
 
-const testing = std.testing;
-
 fn target(handle: u64, wide: u32, depth: bool) W.DrawnTarget {
     return .{ .handle = handle, .size = .{ .width = wide, .height = wide }, .format = .from("R8_UNORM"), .depth = depth };
 }
@@ -185,99 +183,107 @@ fn command(kind: W.DrawnKind) W.DrawnCommand {
     return .{ .kind = kind, .name = .from("") };
 }
 
-test all {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const depth = [_]W.DrawnTarget{target(1, 4, true)};
-    const both = [_]W.DrawnTarget{ target(1, 4, true), target(2, 4, false) };
-    const many = [_]W.DrawnTarget{ target(2, 4, false), target(3, 4, false), target(1, 4, true) };
-    const draw = [_]W.DrawnCommand{command(.draw)};
-    const copy = [_]W.DrawnCommand{command(.copy)};
-    const mixed = [_]W.DrawnCommand{ command(.clear), command(.dispatch) };
-    const cases = [_]struct { []const W.DrawnTarget, []const W.DrawnCommand, []const u8, ?u64 }{
-        .{ &depth, &draw, "Depth", 1 },
-        .{ &both, &draw, "Color and depth", 2 },
-        .{ &many, &draw, "2 colors and depth", 2 },
-        .{ &.{}, &copy, "Copies", null },
-        .{ &.{}, &mixed, "Compute", null },
-    };
-    for (cases) |case| {
-        const into, const its, const name, const handle = case;
-        const got = try all(a, &.{.{ .first = 0, .count = @intCast(its.len), .targets = .from(into) }}, its);
-        try testing.expectEqualStrings(name, got[0].name);
-        try testing.expectEqual(handle, if (got[0].target) |t| t.handle else null);
+const tests = struct {
+    const testing = std.testing;
+
+    test all {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const depth = [_]W.DrawnTarget{target(1, 4, true)};
+        const both = [_]W.DrawnTarget{ target(1, 4, true), target(2, 4, false) };
+        const many = [_]W.DrawnTarget{ target(2, 4, false), target(3, 4, false), target(1, 4, true) };
+        const draw = [_]W.DrawnCommand{command(.draw)};
+        const copy = [_]W.DrawnCommand{command(.copy)};
+        const mixed = [_]W.DrawnCommand{ command(.clear), command(.dispatch) };
+        const cases = [_]struct { []const W.DrawnTarget, []const W.DrawnCommand, []const u8, ?u64 }{
+            .{ &depth, &draw, "Depth", 1 },
+            .{ &both, &draw, "Color and depth", 2 },
+            .{ &many, &draw, "2 colors and depth", 2 },
+            .{ &.{}, &copy, "Copies", null },
+            .{ &.{}, &mixed, "Compute", null },
+        };
+        for (cases) |case| {
+            const into, const its, const name, const handle = case;
+            const got = try all(a, &.{.{ .first = 0, .count = @intCast(its.len), .targets = .from(into) }}, its);
+            try testing.expectEqualStrings(name, got[0].name);
+            try testing.expectEqual(handle, if (got[0].target) |t| t.handle else null);
+        }
+        const named = try all(a, &.{.{ .name = .from("Shadows"), .first = 0, .count = 1, .targets = .from(&depth) }}, &draw);
+        try testing.expectEqualStrings("Shadows", named[0].name);
+        try testing.expectEqual(1, named[0].draws);
     }
-    const named = try all(a, &.{.{ .name = .from("Shadows"), .first = 0, .count = 1, .targets = .from(&depth) }}, &draw);
-    try testing.expectEqualStrings("Shadows", named[0].name);
-    try testing.expectEqual(1, named[0].draws);
-}
 
-test runs {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const big: Size = .{ .width = 8, .height = 8 };
-    const small: Size = .{ .width = 4, .height = 4 };
-    const steps = [_]Step{ .{ .name = "Depth", .size = big }, .{ .name = "Depth", .size = big }, .{ .name = "Depth", .size = small }, .{ .name = "Compute" }, .{ .name = "Compute" } };
-    try testing.expectEqualSlices(Run, &.{ .{ .first = 0, .count = 2 }, .{ .first = 2, .count = 1 }, .{ .first = 3, .count = 2 } }, try runs(arena.allocator(), &steps));
-}
+    test runs {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const big: Size = .{ .width = 8, .height = 8 };
+        const small: Size = .{ .width = 4, .height = 4 };
+        const steps = [_]Step{ .{ .name = "Depth", .size = big }, .{ .name = "Depth", .size = big }, .{ .name = "Depth", .size = small }, .{ .name = "Compute" }, .{ .name = "Compute" } };
+        try testing.expectEqualSlices(Run, &.{ .{ .first = 0, .count = 2 }, .{ .first = 2, .count = 1 }, .{ .first = 3, .count = 2 } }, try runs(arena.allocator(), &steps));
+    }
 
-test placeAt {
-    for ([_]struct { f32, usize }{ .{ -4, 0 }, .{ 0, 0 }, .{ 9, 0 }, .{ 10, 1 }, .{ 29, 2 }, .{ 500, 2 } }) |case| try testing.expectEqual(case[1], placeAt(case[0], 10, 3));
-}
+    test placeAt {
+        for ([_]struct { f32, usize }{ .{ -4, 0 }, .{ 0, 0 }, .{ 9, 0 }, .{ 10, 1 }, .{ 29, 2 }, .{ 500, 2 } }) |case| try testing.expectEqual(case[1], placeAt(case[0], 10, 3));
+    }
 
-test "the steps that drew the spot" {
-    const one: Hit = .{ .command = 0, .pass = 0, .is_over = false, .is_whole = false };
-    var its: [4]Hit = @splat(one);
-    for (&its, [_]u32{ 9, 5, 5, 2 }) |*h, pass| h.pass = pass;
-    try testing.expectEqual(2, hitsIn(&its, 5).len);
-    try testing.expectEqual(0, hitsIn(&its, 4).len);
-    try testing.expectEqual(9, nextHit(&its, 12, false));
-    try testing.expectEqual(2, nextHit(&its, 5, false));
-    try testing.expectEqual(null, nextHit(&its, 2, false));
-    try testing.expectEqual(5, nextHit(&its, 2, true));
-    try testing.expectEqual(9, nextHit(&its, 5, true));
-    try testing.expectEqual(null, nextHit(&its, 9, true));
-}
+    test "the steps that drew the spot" {
+        const one: Hit = .{ .command = 0, .pass = 0, .is_over = false, .is_whole = false };
+        var its: [4]Hit = @splat(one);
+        for (&its, [_]u32{ 9, 5, 5, 2 }) |*h, pass| h.pass = pass;
+        try testing.expectEqual(2, hitsIn(&its, 5).len);
+        try testing.expectEqual(0, hitsIn(&its, 4).len);
+        try testing.expectEqual(9, nextHit(&its, 12, false));
+        try testing.expectEqual(2, nextHit(&its, 5, false));
+        try testing.expectEqual(null, nextHit(&its, 2, false));
+        try testing.expectEqual(5, nextHit(&its, 2, true));
+        try testing.expectEqual(9, nextHit(&its, 5, true));
+        try testing.expectEqual(null, nextHit(&its, 9, true));
+    }
 
-test hits {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const Made = struct {
-        its: [2]W.DrawnPass,
-        all: [5]W.DrawnCommand,
+    test hits {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const Made = struct {
+            its: [2]W.DrawnPass,
+            all: [5]W.DrawnCommand,
 
-        fn passes(f: *const @This()) []const W.DrawnPass {
-            return &f.its;
-        }
+            fn passes(f: *const @This()) []const W.DrawnPass {
+                return &f.its;
+            }
 
-        fn commands(f: *const @This()) []const W.DrawnCommand {
-            return &f.all;
-        }
+            fn commands(f: *const @This()) []const W.DrawnCommand {
+                return &f.all;
+            }
 
-        /// The fourth blends.
-        fn state(_: *const @This(), i: u32) ?W.DrawState {
-            return .{ .writesDepth = true, .blends = i == 3 };
-        }
-    };
-    const depth = [_]W.DrawnTarget{target(1, 4, true)};
-    const both = [_]W.DrawnTarget{ target(1, 4, true), target(2, 4, false) };
-    var f: Made = .{ .its = .{ .{ .first = 0, .count = 1, .targets = .from(&depth) }, .{ .first = 1, .count = 4, .targets = .from(&both) } }, .all = @splat(command(.draw)) };
-    f.all[2].pixels = .from(16);
-    const got = try hits(arena.allocator(), &f, &.{ .yes, .yes, .yes, .yes, .no });
-    try testing.expectEqualSlices(Hit, &.{
-        .{ .command = 3, .pass = 1, .is_over = false, .is_whole = false },
-        .{ .command = 2, .pass = 1, .is_over = false, .is_whole = true },
-        .{ .command = 1, .pass = 1, .is_over = true, .is_whole = false },
-        .{ .command = 0, .pass = 0, .is_over = false, .is_whole = false },
-    }, got);
-}
+            /// The fourth blends.
+            fn state(_: *const @This(), i: u32) ?W.DrawState {
+                return .{ .writesDepth = true, .blends = i == 3 };
+            }
+        };
+        const depth = [_]W.DrawnTarget{target(1, 4, true)};
+        const both = [_]W.DrawnTarget{ target(1, 4, true), target(2, 4, false) };
+        var f: Made = .{ .its = .{ .{ .first = 0, .count = 1, .targets = .from(&depth) }, .{ .first = 1, .count = 4, .targets = .from(&both) } }, .all = @splat(command(.draw)) };
+        f.all[2].pixels = .from(16);
+        const got = try hits(arena.allocator(), &f, &.{ .yes, .yes, .yes, .yes, .no });
+        try testing.expectEqualSlices(Hit, &.{
+            .{ .command = 3, .pass = 1, .is_over = false, .is_whole = false },
+            .{ .command = 2, .pass = 1, .is_over = false, .is_whole = true },
+            .{ .command = 1, .pass = 1, .is_over = true, .is_whole = false },
+            .{ .command = 0, .pass = 0, .is_over = false, .is_whole = false },
+        }, got);
+    }
 
-test unknown {
-    const wide = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 1920, .height = 1080 }, .format = .from("") }};
-    const square = [_]W.DrawnTarget{target(2, 512, true)};
-    const commands: [3]W.DrawnCommand = @splat(command(.draw));
-    const passes = [_]W.DrawnPass{ .{ .first = 0, .count = 2, .targets = .from(&wide) }, .{ .first = 2, .count = 1, .targets = .from(&square) } };
-    try testing.expectEqual(1, unknown(&passes, &commands, &.{ .no, .unknown, .unknown }, &.{.{ .width = 1280, .height = 720 }}));
-    try testing.expectEqual(2, unknown(&passes, &commands, &.{ .no, .unknown, .unknown }, &.{ .{ .width = 1280, .height = 720 }, .{ .width = 64, .height = 64 } }));
+    test unknown {
+        const wide = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 1920, .height = 1080 }, .format = .from("") }};
+        const square = [_]W.DrawnTarget{target(2, 512, true)};
+        const commands: [3]W.DrawnCommand = @splat(command(.draw));
+        const passes = [_]W.DrawnPass{ .{ .first = 0, .count = 2, .targets = .from(&wide) }, .{ .first = 2, .count = 1, .targets = .from(&square) } };
+        try testing.expectEqual(1, unknown(&passes, &commands, &.{ .no, .unknown, .unknown }, &.{.{ .width = 1280, .height = 720 }}));
+        try testing.expectEqual(2, unknown(&passes, &commands, &.{ .no, .unknown, .unknown }, &.{ .{ .width = 1280, .height = 720 }, .{ .width = 64, .height = 64 } }));
+    }
+};
+
+test {
+    _ = tests;
 }

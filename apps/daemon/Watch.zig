@@ -127,19 +127,25 @@ fn sameChars(a: []const u8, b: []const u8) bool {
     return true;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "paths and folders" {
-    try testing.expect(isWithin("C:\\Games\\X\\", "c:/games/x/bin/x.exe"));
-    try testing.expect(!isWithin("C:\\Games\\X", "C:\\Games\\Xtra\\x.exe"));
-    try testing.expect(sameChars("C:\\a\\B.exe", "c:/A/b.EXE"));
-    try testing.expect(isNamed("game", "Game.exe") and isNamed("game.exe", "Game.exe") and !isNamed("gam", "game.exe"));
-}
+    test "paths and folders" {
+        try testing.expect(isWithin("C:\\Games\\X\\", "c:/games/x/bin/x.exe"));
+        try testing.expect(!isWithin("C:\\Games\\X", "C:\\Games\\Xtra\\x.exe"));
+        try testing.expect(sameChars("C:\\a\\B.exe", "c:/A/b.EXE"));
+        try testing.expect(isNamed("game", "Game.exe") and isNamed("game.exe", "Game.exe") and !isNamed("gam", "game.exe"));
+    }
 
-test "what's running already doesn't count" {
-    const self = try os.process.imagePathAlloc(testing.allocator, std.os.windows.GetCurrentProcessId());
-    defer testing.allocator.free(self);
-    var w: Watch = try .init(testing.allocator, .{ .path = self });
-    defer w.deinit();
-    try testing.expectEqual(null, try w.poll());
+    test "what's running already doesn't count" {
+        const self = try os.process.imagePathAlloc(testing.allocator, std.os.windows.GetCurrentProcessId());
+        defer testing.allocator.free(self);
+        var w: Watch = try .init(testing.allocator, .{ .path = self });
+        defer w.deinit();
+        try testing.expectEqual(null, try w.poll());
+    }
+};
+
+test {
+    _ = tests;
 }

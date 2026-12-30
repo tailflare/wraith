@@ -353,27 +353,30 @@ pub fn withPick(l: W.Launch, pick: ?[]const u8) W.Launch {
     return .{ .start = l.start, .gameExe = .from(p) };
 }
 
-test "a pick replaces the start only if that's the game" {
-    const testing = std.testing;
-    const direct: W.Launch = .{ .start = startExe("D:\\g\\game.exe"), .gameExe = .from("D:\\g\\game.exe") };
-    try testing.expect(startsGame(direct));
-    const picked = withPick(direct, "D:\\g\\bin\\real.exe");
-    try testing.expectEqualStrings("D:\\g\\bin\\real.exe", exeOf(picked.start).?);
-    try testing.expectEqualStrings("D:\\g\\bin\\real.exe", picked.gameExe.optional().?);
+const tests = struct {
+    test "a pick replaces the start only if that's the game" {
+        const testing = std.testing;
+        const direct: W.Launch = .{ .start = startExe("D:\\g\\game.exe"), .gameExe = .from("D:\\g\\game.exe") };
+        try testing.expect(startsGame(direct));
+        const picked = withPick(direct, "D:\\g\\bin\\real.exe");
+        try testing.expectEqualStrings("D:\\g\\bin\\real.exe", exeOf(picked.start).?);
+        try testing.expectEqualStrings("D:\\g\\bin\\real.exe", picked.gameExe.optional().?);
 
-    const boots: W.Launch = .{ .start = startExe("D:\\g\\boot\\boot.exe"), .gameExe = .from("D:\\g\\game\\game.exe") };
-    try testing.expect(!startsGame(boots));
-    try testing.expectEqualStrings("D:\\g\\game\\game.exe", withPick(boots, "d:\\G\\boot\\BOOT.exe").gameExe.optional().?);
-    const other = withPick(boots, "D:\\g\\game\\game_dx9.exe");
-    try testing.expectEqualStrings("D:\\g\\boot\\boot.exe", exeOf(other.start).?);
-    try testing.expectEqualStrings("D:\\g\\game\\game_dx9.exe", other.gameExe.optional().?);
+        const boots: W.Launch = .{ .start = startExe("D:\\g\\boot\\boot.exe"), .gameExe = .from("D:\\g\\game\\game.exe") };
+        try testing.expect(!startsGame(boots));
+        try testing.expectEqualStrings("D:\\g\\game\\game.exe", withPick(boots, "d:\\G\\boot\\BOOT.exe").gameExe.optional().?);
+        const other = withPick(boots, "D:\\g\\game\\game_dx9.exe");
+        try testing.expectEqualStrings("D:\\g\\boot\\boot.exe", exeOf(other.start).?);
+        try testing.expectEqualStrings("D:\\g\\game\\game_dx9.exe", other.gameExe.optional().?);
 
-    const store: W.Launch = .{ .start = startStore("steam://rungameid/1"), .gameExe = .empty };
-    try testing.expectEqualStrings("D:\\g\\x.exe", withPick(store, "D:\\g\\x.exe").gameExe.optional().?);
-    try testing.expectEqual(null, withPick(store, null).gameExe.optional());
-}
+        const store: W.Launch = .{ .start = startStore("steam://rungameid/1"), .gameExe = .empty };
+        try testing.expectEqualStrings("D:\\g\\x.exe", withPick(store, "D:\\g\\x.exe").gameExe.optional().?);
+        try testing.expectEqual(null, withPick(store, null).gameExe.optional());
+    }
+};
 
 test {
+    _ = tests;
     _ = catalog;
     _ = steam;
     _ = vdf;

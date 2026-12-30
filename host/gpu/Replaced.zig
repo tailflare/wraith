@@ -300,61 +300,67 @@ fn nextMade(x: *Replaced) ?*One {
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the newest shows until it's dropped, and none do once the game's is freed" {
-    const Seen = struct {
-        var freed: u32 = 0;
+    test "the newest shows until it's dropped, and none do once the game's is freed" {
+        const Seen = struct {
+            var freed: u32 = 0;
 
-        fn make(base: u64, _: *const Picture, srgb: bool) ?Object {
-            return .{ .handle = base + @intFromBool(srgb), .bound = base, .free = free };
+            fn make(base: u64, _: *const Picture, srgb: bool) ?Object {
+                return .{ .handle = base + @intFromBool(srgb), .bound = base, .free = free };
+            }
+
+            fn free(_: Object) void {
+                freed += 1;
+            }
+        };
+        const a = testing.allocator;
+        var x: Replaced = .{ .a = a };
+        defer x.deinit();
+        const picture: Picture = .{ .format = .r8g8b8a8_unorm, .width = 2, .height = 1, .levels = 2, .bytes = "12345678abcd" };
+        var levels = picture.each();
+        try testing.expectEqualStrings("12345678", levels.next().?.bytes);
+        try testing.expectEqualStrings("abcd", levels.next().?.bytes);
+        try testing.expectEqual(null, levels.next());
+
+        var all: [3]*One = undefined;
+        for (&all, [_]u64{ 5, 5, 6 }) |*to, handle| {
+            var copy = picture;
+            copy.bytes = try a.dupe(u8, picture.bytes);
+            const source: *Source = try .create(a, copy);
+            defer source.release();
+            to.* = try x.add(handle, source);
         }
+        const one = x.get(5).?;
+        try testing.expectEqual(all[1], one);
+        try testing.expectEqual(101, one.object(true, @as(u64, 100), Seen.make).?.handle);
+        try testing.expectEqual(5, x.theirs(101));
+        try testing.expectEqual(7, x.theirs(7));
+        x.remove(all[1]);
+        x.sweep(true);
+        // It's still in use
+        try testing.expectEqual(0, Seen.freed);
+        one.release();
+        x.sweep(true);
+        try testing.expectEqual(1, Seen.freed);
+        try testing.expectEqual(101, x.theirs(101));
 
-        fn free(_: Object) void {
-            freed += 1;
-        }
-    };
-    const a = testing.allocator;
-    var x: Replaced = .{ .a = a };
-    defer x.deinit();
-    const picture: Picture = .{ .format = .r8g8b8a8_unorm, .width = 2, .height = 1, .levels = 2, .bytes = "12345678abcd" };
-    var levels = picture.each();
-    try testing.expectEqualStrings("12345678", levels.next().?.bytes);
-    try testing.expectEqualStrings("abcd", levels.next().?.bytes);
-    try testing.expectEqual(null, levels.next());
-
-    var all: [3]*One = undefined;
-    for (&all, [_]u64{ 5, 5, 6 }) |*to, handle| {
-        var copy = picture;
-        copy.bytes = try a.dupe(u8, picture.bytes);
-        const source: *Source = try .create(a, copy);
-        defer source.release();
-        to.* = try x.add(handle, source);
+        const older = x.get(5).?;
+        try testing.expectEqual(all[0], older);
+        _ = older.object(false, @as(u64, 200), Seen.make);
+        older.release();
+        x.letGo(true);
+        try testing.expectEqual(2, Seen.freed);
+        x.gone(5);
+        try testing.expectEqual(null, x.get(5));
+        x.remove(all[0]);
+        x.remove(all[2]);
+        x.sweep(true);
+        try testing.expect(!x.isAny());
     }
-    const one = x.get(5).?;
-    try testing.expectEqual(all[1], one);
-    try testing.expectEqual(101, one.object(true, @as(u64, 100), Seen.make).?.handle);
-    try testing.expectEqual(5, x.theirs(101));
-    try testing.expectEqual(7, x.theirs(7));
-    x.remove(all[1]);
-    x.sweep(true);
-    // It's still in use
-    try testing.expectEqual(0, Seen.freed);
-    one.release();
-    x.sweep(true);
-    try testing.expectEqual(1, Seen.freed);
-    try testing.expectEqual(101, x.theirs(101));
+};
 
-    const older = x.get(5).?;
-    try testing.expectEqual(all[0], older);
-    _ = older.object(false, @as(u64, 200), Seen.make);
-    older.release();
-    x.letGo(true);
-    try testing.expectEqual(2, Seen.freed);
-    x.gone(5);
-    try testing.expectEqual(null, x.get(5));
-    x.remove(all[0]);
-    x.remove(all[2]);
-    x.sweep(true);
-    try testing.expect(!x.isAny());
+test {
+    _ = tests;
 }

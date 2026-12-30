@@ -124,175 +124,181 @@ pub fn Local(comptime T: type) type {
     };
 }
 
-const testing = std.testing;
-const thread = @import("thread.zig");
+const tests = struct {
+    const testing = std.testing;
+    const thread = @import("thread.zig");
 
-const Counter = struct {
-    fiber: Fiber = undefined,
-    steps: u32 = 0,
-    threads: [3]u32 = @splat(0),
-    in_fiber: bool = false,
-
-    fn run(f: *Fiber) void {
-        const self: *Counter = @alignCast(@fieldParentPtr("fiber", f));
-        for (0..3) |i| {
-            self.threads[i] = thread.currentId();
-            self.in_fiber = inFiber();
-            self.steps += 1;
-            f.yield();
-        }
-    }
-};
-
-fn resumeOn(f: *Fiber) void {
-    f.resumeHere();
-}
-
-test "yields and resumes, leaving the thread as it was" {
-    var c: Counter = .{};
-    try c.fiber.init(Counter.run, .{});
-    defer c.fiber.deinit();
-    c.fiber.resumeHere();
-    try testing.expectEqual(1, c.steps);
-    try testing.expect(c.in_fiber);
-    try testing.expect(!inFiber());
-    c.fiber.resumeHere();
-    c.fiber.resumeHere();
-    try testing.expectEqual(3, c.steps);
-    try testing.expect(!c.fiber.finished);
-    c.fiber.resumeHere();
-    try testing.expect(c.fiber.finished);
-}
-
-test "moves between threads" {
-    var c: Counter = .{};
-    try c.fiber.init(Counter.run, .{});
-    defer c.fiber.deinit();
-    c.fiber.resumeHere();
-    const t = try std.Thread.spawn(.{}, resumeOn, .{&c.fiber});
-    t.join();
-    c.fiber.resumeHere();
-    try testing.expectEqual(thread.currentId(), c.threads[0]);
-    try testing.expect(c.threads[1] != c.threads[0]);
-    try testing.expectEqual(c.threads[0], c.threads[2]);
-}
-
-test "a finished fiber runs another entry on its stack" {
-    var c: Counter = .{};
-    try c.fiber.init(Counter.run, .{});
-    defer c.fiber.deinit();
-    for (0..4) |_| c.fiber.resumeHere();
-    try testing.expect(c.fiber.finished);
-    const handle = c.fiber.handle;
-    c.steps = 0;
-    c.fiber.reuse(Counter.run);
-    c.fiber.resumeHere();
-    try testing.expectEqual(1, c.steps);
-    try testing.expectEqual(handle, c.fiber.handle);
-}
-
-test "a home keeps the thread a fiber till it leaves" {
-    const home = try Home.enter();
-    try testing.expect(home.converted);
-    try testing.expect(inFiber());
-    var c: Counter = .{};
-    try c.fiber.init(Counter.run, .{});
-    defer c.fiber.deinit();
-    c.fiber.resumeHere();
-    try testing.expect(inFiber());
-    // Already one, so this one leaves it be
-    const inner = try Home.enter();
-    try testing.expect(!inner.converted);
-    inner.leave();
-    try testing.expect(inFiber());
-    home.leave();
-    try testing.expect(!inFiber());
-}
-
-const Holder = struct {
-    fiber: Fiber = undefined,
-    local: Local(*u32),
-    mine: u32 = 7,
-    seen: [3]?*u32 = @splat(null),
-
-    fn run(f: *Fiber) void {
-        const self: *Holder = @alignCast(@fieldParentPtr("fiber", f));
-        self.seen[0] = self.local.get();
-        self.local.set(&self.mine);
-        f.yield();
-        self.seen[1] = self.local.get();
-        f.yield();
-        self.seen[2] = self.local.get();
-    }
-};
-
-test "a fiber-local value is the fiber's, and goes with it to other threads" {
-    const local: Local(*u32) = try .init();
-    defer local.deinit();
-    var thread_value: u32 = 1;
-    local.set(&thread_value);
-    var h: Holder = .{ .local = local };
-    try h.fiber.init(Holder.run, .{});
-    defer h.fiber.deinit();
-    h.fiber.resumeHere();
-    try testing.expectEqual(null, h.seen[0]);
-    try testing.expectEqual(&thread_value, local.get().?);
-    const t = try std.Thread.spawn(.{}, resumeOn, .{&h.fiber});
-    t.join();
-    h.fiber.resumeHere();
-    try testing.expect(h.fiber.finished);
-    try testing.expectEqual(&h.mine, h.seen[1].?);
-    try testing.expectEqual(&h.mine, h.seen[2].?);
-    try testing.expectEqual(&thread_value, local.get().?);
-}
-
-const Deep = struct {
-    fiber: Fiber = undefined,
-    sum: u64 = 0,
-
-    // Past the first committed pages, so stack probes have to grow it
-    noinline fn use(self: *Deep) void {
-        var big: [256 * 1024]u8 = undefined;
-        for (&big, 0..) |*b, i| b.* = @truncate(i);
-        std.mem.doNotOptimizeAway(&big);
-        for (big) |b| self.sum += b;
-    }
-
-    fn run(f: *Fiber) void {
-        const self: *Deep = @alignCast(@fieldParentPtr("fiber", f));
-        self.use();
-    }
-};
-
-test "stacks grow" {
-    var d: Deep = .{};
-    try d.fiber.init(Deep.run, .{});
-    defer d.fiber.deinit();
-    d.fiber.resumeHere();
-    try testing.expect(d.fiber.finished);
-    try testing.expect(d.sum > 0);
-}
-
-test "resumed inside another fiber" {
-    const Outer = struct {
+    const Counter = struct {
         fiber: Fiber = undefined,
-        inner: Counter = .{},
+        steps: u32 = 0,
+        threads: [3]u32 = @splat(0),
+        in_fiber: bool = false,
 
         fn run(f: *Fiber) void {
-            const self: *@This() = @alignCast(@fieldParentPtr("fiber", f));
-            self.inner.fiber.resumeHere();
-            f.yield();
-            self.inner.fiber.resumeHere();
+            const self: *Counter = @alignCast(@fieldParentPtr("fiber", f));
+            for (0..3) |i| {
+                self.threads[i] = thread.currentId();
+                self.in_fiber = inFiber();
+                self.steps += 1;
+                f.yield();
+            }
         }
     };
-    var o: Outer = .{};
-    try o.fiber.init(Outer.run, .{});
-    defer o.fiber.deinit();
-    try o.inner.fiber.init(Counter.run, .{});
-    defer o.inner.fiber.deinit();
-    o.fiber.resumeHere();
-    try testing.expectEqual(1, o.inner.steps);
-    o.fiber.resumeHere();
-    try testing.expect(o.fiber.finished);
-    try testing.expectEqual(2, o.inner.steps);
+
+    fn resumeOn(f: *Fiber) void {
+        f.resumeHere();
+    }
+
+    test "yields and resumes, leaving the thread as it was" {
+        var c: Counter = .{};
+        try c.fiber.init(Counter.run, .{});
+        defer c.fiber.deinit();
+        c.fiber.resumeHere();
+        try testing.expectEqual(1, c.steps);
+        try testing.expect(c.in_fiber);
+        try testing.expect(!inFiber());
+        c.fiber.resumeHere();
+        c.fiber.resumeHere();
+        try testing.expectEqual(3, c.steps);
+        try testing.expect(!c.fiber.finished);
+        c.fiber.resumeHere();
+        try testing.expect(c.fiber.finished);
+    }
+
+    test "moves between threads" {
+        var c: Counter = .{};
+        try c.fiber.init(Counter.run, .{});
+        defer c.fiber.deinit();
+        c.fiber.resumeHere();
+        const t = try std.Thread.spawn(.{}, resumeOn, .{&c.fiber});
+        t.join();
+        c.fiber.resumeHere();
+        try testing.expectEqual(thread.currentId(), c.threads[0]);
+        try testing.expect(c.threads[1] != c.threads[0]);
+        try testing.expectEqual(c.threads[0], c.threads[2]);
+    }
+
+    test "a finished fiber runs another entry on its stack" {
+        var c: Counter = .{};
+        try c.fiber.init(Counter.run, .{});
+        defer c.fiber.deinit();
+        for (0..4) |_| c.fiber.resumeHere();
+        try testing.expect(c.fiber.finished);
+        const handle = c.fiber.handle;
+        c.steps = 0;
+        c.fiber.reuse(Counter.run);
+        c.fiber.resumeHere();
+        try testing.expectEqual(1, c.steps);
+        try testing.expectEqual(handle, c.fiber.handle);
+    }
+
+    test "a home keeps the thread a fiber till it leaves" {
+        const home = try Home.enter();
+        try testing.expect(home.converted);
+        try testing.expect(inFiber());
+        var c: Counter = .{};
+        try c.fiber.init(Counter.run, .{});
+        defer c.fiber.deinit();
+        c.fiber.resumeHere();
+        try testing.expect(inFiber());
+        // Already one, so this one leaves it be
+        const inner = try Home.enter();
+        try testing.expect(!inner.converted);
+        inner.leave();
+        try testing.expect(inFiber());
+        home.leave();
+        try testing.expect(!inFiber());
+    }
+
+    const Holder = struct {
+        fiber: Fiber = undefined,
+        local: Local(*u32),
+        mine: u32 = 7,
+        seen: [3]?*u32 = @splat(null),
+
+        fn run(f: *Fiber) void {
+            const self: *Holder = @alignCast(@fieldParentPtr("fiber", f));
+            self.seen[0] = self.local.get();
+            self.local.set(&self.mine);
+            f.yield();
+            self.seen[1] = self.local.get();
+            f.yield();
+            self.seen[2] = self.local.get();
+        }
+    };
+
+    test "a fiber-local value is the fiber's, and goes with it to other threads" {
+        const local: Local(*u32) = try .init();
+        defer local.deinit();
+        var thread_value: u32 = 1;
+        local.set(&thread_value);
+        var h: Holder = .{ .local = local };
+        try h.fiber.init(Holder.run, .{});
+        defer h.fiber.deinit();
+        h.fiber.resumeHere();
+        try testing.expectEqual(null, h.seen[0]);
+        try testing.expectEqual(&thread_value, local.get().?);
+        const t = try std.Thread.spawn(.{}, resumeOn, .{&h.fiber});
+        t.join();
+        h.fiber.resumeHere();
+        try testing.expect(h.fiber.finished);
+        try testing.expectEqual(&h.mine, h.seen[1].?);
+        try testing.expectEqual(&h.mine, h.seen[2].?);
+        try testing.expectEqual(&thread_value, local.get().?);
+    }
+
+    const Deep = struct {
+        fiber: Fiber = undefined,
+        sum: u64 = 0,
+
+        // Past the first committed pages, so stack probes have to grow it
+        noinline fn use(self: *Deep) void {
+            var big: [256 * 1024]u8 = undefined;
+            for (&big, 0..) |*b, i| b.* = @truncate(i);
+            std.mem.doNotOptimizeAway(&big);
+            for (big) |b| self.sum += b;
+        }
+
+        fn run(f: *Fiber) void {
+            const self: *Deep = @alignCast(@fieldParentPtr("fiber", f));
+            self.use();
+        }
+    };
+
+    test "stacks grow" {
+        var d: Deep = .{};
+        try d.fiber.init(Deep.run, .{});
+        defer d.fiber.deinit();
+        d.fiber.resumeHere();
+        try testing.expect(d.fiber.finished);
+        try testing.expect(d.sum > 0);
+    }
+
+    test "resumed inside another fiber" {
+        const Outer = struct {
+            fiber: Fiber = undefined,
+            inner: Counter = .{},
+
+            fn run(f: *Fiber) void {
+                const self: *@This() = @alignCast(@fieldParentPtr("fiber", f));
+                self.inner.fiber.resumeHere();
+                f.yield();
+                self.inner.fiber.resumeHere();
+            }
+        };
+        var o: Outer = .{};
+        try o.fiber.init(Outer.run, .{});
+        defer o.fiber.deinit();
+        try o.inner.fiber.init(Counter.run, .{});
+        defer o.inner.fiber.deinit();
+        o.fiber.resumeHere();
+        try testing.expectEqual(1, o.inner.steps);
+        o.fiber.resumeHere();
+        try testing.expect(o.fiber.finished);
+        try testing.expectEqual(2, o.inner.steps);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -51,11 +51,17 @@ fn run(a: std.mem.Allocator, io: std.Io, exe: []const u8, args: []const [:0]cons
     };
 }
 
-test "a checkout's own build, or an exe as it is" {
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    const exe = try built(a, io, ".");
-    defer a.free(exe);
-    try std.testing.expectEqualStrings("." ++ std.fs.path.sep_str ++ "zig-out" ++ std.fs.path.sep_str ++ "bin" ++ std.fs.path.sep_str ++ "wraith.exe", exe);
-    try std.testing.expectEqualStrings("nowhere/wraith.exe", try built(a, io, "nowhere/wraith.exe"));
+const tests = struct {
+    test "a checkout's own build, or an exe as it is" {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        const exe = try built(a, io, ".");
+        defer a.free(exe);
+        try std.testing.expectEqualStrings("." ++ std.fs.path.sep_str ++ "zig-out" ++ std.fs.path.sep_str ++ "bin" ++ std.fs.path.sep_str ++ "wraith.exe", exe);
+        try std.testing.expectEqualStrings("nowhere/wraith.exe", try built(a, io, "nowhere/wraith.exe"));
+    }
+};
+
+test {
+    _ = tests;
 }

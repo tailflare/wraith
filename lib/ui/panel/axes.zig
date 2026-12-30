@@ -75,10 +75,16 @@ fn isSame(one: Quatd, other: Quatd) bool {
     return one.approxEql(other, 1e-5) or one.approxEql(.init(-other.x, -other.y, -other.z, -other.w), 1e-5);
 }
 
-test "a turn's the one it was set as, past where the same one has other angles" {
-    for ([_]Vec3d{ .init(120, 0, 0), .init(10, -200, 30), .zero }) |angles| {
-        const q = turnOf(angles);
-        const back = turnOf(anglesOf(q));
-        try std.testing.expect(q.approxEql(back, 1e-4) or q.approxEql(.init(-back.x, -back.y, -back.z, -back.w), 1e-4));
+const tests = struct {
+    test "a turn's the one it was set as, past where the same one has other angles" {
+        for ([_]Vec3d{ .init(120, 0, 0), .init(10, -200, 30), .zero }) |angles| {
+            const q = turnOf(angles);
+            const back = turnOf(anglesOf(q));
+            try std.testing.expect(q.approxEql(back, 1e-4) or q.approxEql(.init(-back.x, -back.y, -back.z, -back.w), 1e-4));
+        }
     }
+};
+
+test {
+    _ = tests;
 }

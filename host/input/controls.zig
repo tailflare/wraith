@@ -203,42 +203,48 @@ pub const Chord = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "controls are dense and go round, and what isn't there is refused" {
-    for (0..Control.count) |i| {
-        const c: Control = .fromIndex(i);
-        try testing.expectEqual(c, Control.of(c.api()).?);
+    test "controls are dense and go round, and what isn't there is refused" {
+        for (0..Control.count) |i| {
+            const c: Control = .fromIndex(i);
+            try testing.expectEqual(c, Control.of(c.api()).?);
+        }
+        try testing.expectEqual(Control.count - 1, Control.padAxis(max_pads - 1, .rightTrigger).index());
+        for (members(W.InputDevice)) |d| {
+            const from, const to = Control.range(d);
+            for (from..to) |i| try testing.expectEqual(d, Control.fromIndex(i).device());
+        }
+        try testing.expectEqual(null, Control.of(.of(.{ .key = @fromBackingInt(250) })));
+        try testing.expectEqual(null, Control.of(.of(.{ .key = @fromBackingInt(-1) })));
+        try testing.expectEqual(null, Control.of(.of(.{ .padButton = .{ .pad = max_pads, .button = .a } })));
+        try testing.expectEqual(null, Control.of(.{ .tag = @fromBackingInt(9), .payload = .{ .key = .a } }));
+        try testing.expect(Control.mouseButton(.x2).isButton() and !Control.mouseAxis(.moveX).isButton());
+        try testing.expect(Control.padButton(7, .guide).isButton() and !Control.padAxis(0, .leftX).isButton());
     }
-    try testing.expectEqual(Control.count - 1, Control.padAxis(max_pads - 1, .rightTrigger).index());
-    for (members(W.InputDevice)) |d| {
-        const from, const to = Control.range(d);
-        for (from..to) |i| try testing.expectEqual(d, Control.fromIndex(i).device());
-    }
-    try testing.expectEqual(null, Control.of(.of(.{ .key = @fromBackingInt(250) })));
-    try testing.expectEqual(null, Control.of(.of(.{ .key = @fromBackingInt(-1) })));
-    try testing.expectEqual(null, Control.of(.of(.{ .padButton = .{ .pad = max_pads, .button = .a } })));
-    try testing.expectEqual(null, Control.of(.{ .tag = @fromBackingInt(9), .payload = .{ .key = .a } }));
-    try testing.expect(Control.mouseButton(.x2).isButton() and !Control.mouseAxis(.moveX).isButton());
-    try testing.expect(Control.padButton(7, .guide).isButton() and !Control.padAxis(0, .leftX).isButton());
-}
 
-test "chords as text, and those that can't be" {
-    const Case = struct { []const u8, Chord };
-    for ([_]Case{
-        .{ "Ctrl+F8", .{ .control = .key(.f8), .mods = .{ .ctrl = true } } },
-        .{ "Shift+Alt+1", .{ .control = .key(.digit1), .mods = .{ .shift = true, .alt = true } } },
-        .{ "MouseX1", .{ .control = .mouseButton(.x1) } },
-        .{ "Pad2.Start", .{ .control = .padButton(1, .start) } },
-        .{ "Super+PageUp", .{ .control = .key(.pageUp), .mods = .{ .super = true } } },
-    }) |c| {
-        var buf: [64]u8 = undefined;
-        try testing.expectEqualStrings(c[0], try std.fmt.bufPrint(&buf, "{f}", .{c[1]}));
-        try testing.expectEqual(c[1], Chord.parse(c[0]).?);
-        try testing.expectEqual(c[1], Chord.of(c[1].api()).?);
+    test "chords as text, and those that can't be" {
+        const Case = struct { []const u8, Chord };
+        for ([_]Case{
+            .{ "Ctrl+F8", .{ .control = .key(.f8), .mods = .{ .ctrl = true } } },
+            .{ "Shift+Alt+1", .{ .control = .key(.digit1), .mods = .{ .shift = true, .alt = true } } },
+            .{ "MouseX1", .{ .control = .mouseButton(.x1) } },
+            .{ "Pad2.Start", .{ .control = .padButton(1, .start) } },
+            .{ "Super+PageUp", .{ .control = .key(.pageUp), .mods = .{ .super = true } } },
+        }) |c| {
+            var buf: [64]u8 = undefined;
+            try testing.expectEqualStrings(c[0], try std.fmt.bufPrint(&buf, "{f}", .{c[1]}));
+            try testing.expectEqual(c[1], Chord.parse(c[0]).?);
+            try testing.expectEqual(c[1], Chord.of(c[1].api()).?);
+        }
+        try testing.expectEqual(Chord{ .control = .key(.f8), .mods = .{ .ctrl = true } }, Chord.parse(" ctrl + f8 ").?);
+        // A modifier can be one, for a held binding
+        try testing.expectEqual(Chord{ .control = .key(.leftCtrl) }, Chord.parse("LeftCtrl").?);
+        for ([_][]const u8{ "Ctrl+", "Hyper+F8", "Pad9.A", "Pad1.LeftX", "Alt+Pad1.A", "MouseWheelY", "" }) |t| try testing.expectEqual(null, Chord.parse(t));
     }
-    try testing.expectEqual(Chord{ .control = .key(.f8), .mods = .{ .ctrl = true } }, Chord.parse(" ctrl + f8 ").?);
-    // A modifier can be one, for a held binding
-    try testing.expectEqual(Chord{ .control = .key(.leftCtrl) }, Chord.parse("LeftCtrl").?);
-    for ([_][]const u8{ "Ctrl+", "Hyper+F8", "Pad9.A", "Pad1.LeftX", "Alt+Pad1.A", "MouseWheelY", "" }) |t| try testing.expectEqual(null, Chord.parse(t));
+};
+
+test {
+    _ = tests;
 }

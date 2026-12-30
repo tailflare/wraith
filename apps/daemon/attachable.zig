@@ -55,32 +55,38 @@ fn sizeOf(io: std.Io, path: []const u8) u64 {
     return (std.Io.Dir.cwd().statFile(io, path, .{}) catch return 0).size;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn installAt(id: []const u8, dir: []const u8, exe: ?[]const u8, starts: ?[]const u8) W.Install {
-    var g = std.mem.zeroes(W.Install);
-    g.id = .from(id);
-    g.dir = .from(dir);
-    g.launch = .{ .start = if (starts) |x| games.stores.startExe(x) else games.stores.start_none, .gameExe = .from(exe) };
-    return g;
-}
+    fn installAt(id: []const u8, dir: []const u8, exe: ?[]const u8, starts: ?[]const u8) W.Install {
+        var g = std.mem.zeroes(W.Install);
+        g.id = .from(id);
+        g.dir = .from(dir);
+        g.launch = .{ .start = if (starts) |x| games.stores.startExe(x) else games.stores.start_none, .gameExe = .from(exe) };
+        return g;
+    }
 
-test "a game's running if an exe of its folder is, but for its launcher and the like" {
-    const installs = [_]W.Install{
-        installAt("all", "C:\\Games", null, null),
-        installAt("known", "C:\\Games\\Known", "C:\\Games\\Known\\bin\\game.exe", "C:\\Games\\Known\\start.exe"),
-        installAt("still", "C:\\Games\\Still", null, null),
-    };
-    const images = [_]Image{
-        .{ .pid = 1, .path = "C:\\Games\\Known\\start.exe" },
-        .{ .pid = 2, .path = "C:\\Games\\Known\\other.exe" },
-        .{ .pid = 3, .path = "c:\\games\\known\\BIN\\game.exe" },
-        .{ .pid = 4, .path = "C:\\Games\\Still\\UnityCrashHandler64.exe" },
-        .{ .pid = 5, .path = "C:\\Elsewhere\\game.exe" },
-    };
-    const found = try find(testing.allocator, testing.io, &installs, &images);
-    defer testing.allocator.free(found);
-    try testing.expectEqual(1, found.len);
-    try testing.expectEqualStrings("known", found[0].id.slice());
-    try testing.expectEqual(3, found[0].pid);
+    test "a game's running if an exe of its folder is, but for its launcher and the like" {
+        const installs = [_]W.Install{
+            installAt("all", "C:\\Games", null, null),
+            installAt("known", "C:\\Games\\Known", "C:\\Games\\Known\\bin\\game.exe", "C:\\Games\\Known\\start.exe"),
+            installAt("still", "C:\\Games\\Still", null, null),
+        };
+        const images = [_]Image{
+            .{ .pid = 1, .path = "C:\\Games\\Known\\start.exe" },
+            .{ .pid = 2, .path = "C:\\Games\\Known\\other.exe" },
+            .{ .pid = 3, .path = "c:\\games\\known\\BIN\\game.exe" },
+            .{ .pid = 4, .path = "C:\\Games\\Still\\UnityCrashHandler64.exe" },
+            .{ .pid = 5, .path = "C:\\Elsewhere\\game.exe" },
+        };
+        const found = try find(testing.allocator, testing.io, &installs, &images);
+        defer testing.allocator.free(found);
+        try testing.expectEqual(1, found.len);
+        try testing.expectEqualStrings("known", found[0].id.slice());
+        try testing.expectEqual(3, found[0].pid);
+    }
+};
+
+test {
+    _ = tests;
 }

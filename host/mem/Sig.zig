@@ -341,105 +341,111 @@ pub fn format(self: Sig, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeByte(')');
 }
 
-test "as location text" {
-    const s: Sig = .{ .pattern = "48 8B ??", .resolve = &.{ .rip, .{ .offset = -8 }, .abs }, .module = "kai.exe" };
-    var buf: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("Sig(\"48 8B ??\", Rip, Add(-8), Abs, Module(\"kai.exe\"), Section(\".text\"))", try std.fmt.bufPrint(&buf, "{f}", .{s}));
-    const more: Sig = .{ .pattern = "90", .first_match = true, .sources = .{ .snapshot = false }, .section = "" };
-    try std.testing.expectEqualStrings("Sig(\"90\", FirstMatch, Sources(live, disk))", try std.fmt.bufPrint(&buf, "{f}", .{more}));
-    const text: Sig = .{ .refers = "fdk::Camera::update", .resolve = &.{.function}, .section = "" };
-    try std.testing.expectEqualStrings("Str(\"fdk::Camera::update\", Function)", try std.fmt.bufPrint(&buf, "{f}", .{text}));
-}
-
-test "falls through the copies" {
-    const text = try Module.main().code();
-    // A pattern from live code, put in a fake disk copy somewhere else in .text
-    const Copies = struct {
-        var buf: []u8 = &.{};
-        var start: usize = 0;
-        fn provide(s: usize, len: usize) ?[*]const u8 {
-            if (s < start or s + len > start + buf.len) return null;
-            return buf[s - start ..].ptr;
-        }
-    };
-    const copy = try std.testing.allocator.dupe(u8, @as([*]const u8, @ptrFromInt(text.start))[0..text.len]);
-    defer std.testing.allocator.free(copy);
-    Copies.buf = copy;
-    Copies.start = text.start;
-    const marker = [_]u8{ 0xF1, 0xE2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0x79, 0x6A, 0x5B, 0x4C, 0x3D };
-    const at = copy.len / 3;
-    @memcpy(copy[at..][0..marker.len], &marker);
-    const previous = originals.setProvider(.disk, Copies.provide);
-    defer _ = originals.setProvider(.disk, previous);
-
-    const sig: Sig = .{ .pattern = "F1 E2 D3 C4 B5 A6 97 88 79 6A 5B 4C 3D" };
-    const found = sig.locate("marker");
-    try std.testing.expectEqual(text.start + at, try found.unwrap());
-    try std.testing.expectEqual(.disk, found.source);
-    try std.testing.expectError(error.PatternNotFound, sig.locateWith("marker", .live_only).unwrap());
-    // The sig's own say wins
-    const live_only: Sig = .{ .pattern = sig.pattern, .sources = .live_only };
-    try std.testing.expectError(error.PatternNotFound, live_only.locate("marker").unwrap());
-
-    // More than once stops there, unless it takes the first
-    @memcpy(copy[at + 64 ..][0..marker.len], &marker);
-    try std.testing.expectError(error.PatternNotUnique, sig.locate("marker").unwrap());
-    const first: Sig = .{ .pattern = sig.pattern, .first_match = true };
-    try std.testing.expectEqual(text.start + at, try first.locate("marker").unwrap());
-}
-
-test "found in the copy of any section that runs" {
-    var image: [0x400]u8 align(8) = @splat(0);
-    const base = @intFromPtr(&image);
-    sys.module.fake(&image, &.{ .{ .name = ".rdata", .at = 0x200, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".data", .at = 0x300, .len = 0x80, .flags = 0x4000_0040 }, .{ .name = ".xdata", .at = 0x380, .len = 0x80, .flags = 0x6000_0060 } });
-    const Copy = struct {
-        var bytes: [0x400]u8 = @splat(0);
-        var start: usize = 0;
-        fn provide(s: usize, len: usize) ?[*]const u8 {
-            if (s < start or s + len > start + bytes.len) return null;
-            return bytes[s - start ..].ptr;
-        }
-    };
-    Copy.start = base;
-    const marker = [_]u8{ 0x48, 0x83, 0xEC, 0x38, 0x8B, 0x0D };
-    @memcpy(Copy.bytes[0x390..][0..marker.len], &marker);
-    @memcpy(Copy.bytes[0x310..][0..marker.len], &marker);
-    const previous = originals.setProvider(.snapshot, Copy.provide);
-    defer _ = originals.setProvider(.snapshot, previous);
-    const sig: Sig = .{ .pattern = "48 83 EC 38 8B 0D", .section = "" };
-    const module: Module = .{ .base = base };
-    try std.testing.expectEqual(base + 0x390, try sig.findInCode("marker", .snapshot, module).unwrap());
-    // One in each is as loose as two in one
-    @memcpy(Copy.bytes[0x210..][0..marker.len], &marker);
-    try std.testing.expectError(error.PatternNotUnique, sig.findInCode("marker", .snapshot, module).unwrap());
-}
-
-/// Points at a string no other code has, for finding it by.
-noinline fn anchored() usize {
-    const text: [*:0]const u8 = "tuft str anchor 7f3a";
-    std.mem.doNotOptimizeAway(text);
-    return 1;
-}
-
-test "found by the text its code uses, then back to where the function starts" {
-    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
-    std.mem.doNotOptimizeAway(anchored());
-    const module = Module.containing(@intFromPtr(&anchored)) catch return error.SkipZigTest;
-    const name = (try module.name(std.testing.allocator)).?;
-    defer std.testing.allocator.free(name);
-    // Made here, since the literal itself would be a second reference to it
-    var text = "a3f7 rohcna rts tfut".*;
-    std.mem.reverse(u8, &text);
-    const s: Sig = .{ .refers = &text, .module = name, .section = "", .resolve = &.{.function} };
-    if (@sizeOf(usize) == 8) {
-        try std.testing.expectEqual(@intFromPtr(&anchored), try s.locate("anchored").unwrap());
-    } else {
-        // x86 has no unwind table, so going back to the start is only a guess. The use itself is exact
-        const use: Sig = .{ .refers = &text, .module = s.module, .section = "", .first_match = true };
-        const at = try use.locate("anchored").unwrap();
-        try std.testing.expect(at > @intFromPtr(&anchored) and at - @intFromPtr(&anchored) < 256);
+const tests = struct {
+    test "as location text" {
+        const s: Sig = .{ .pattern = "48 8B ??", .resolve = &.{ .rip, .{ .offset = -8 }, .abs }, .module = "kai.exe" };
+        var buf: [128]u8 = undefined;
+        try std.testing.expectEqualStrings("Sig(\"48 8B ??\", Rip, Add(-8), Abs, Module(\"kai.exe\"), Section(\".text\"))", try std.fmt.bufPrint(&buf, "{f}", .{s}));
+        const more: Sig = .{ .pattern = "90", .first_match = true, .sources = .{ .snapshot = false }, .section = "" };
+        try std.testing.expectEqualStrings("Sig(\"90\", FirstMatch, Sources(live, disk))", try std.fmt.bufPrint(&buf, "{f}", .{more}));
+        const text: Sig = .{ .refers = "fdk::Camera::update", .resolve = &.{.function}, .section = "" };
+        try std.testing.expectEqualStrings("Str(\"fdk::Camera::update\", Function)", try std.fmt.bufPrint(&buf, "{f}", .{text}));
     }
-    // Only full strings count
-    const tail: Sig = .{ .refers = text[5..], .module = s.module, .section = "" };
-    try std.testing.expectError(error.PatternNotFound, tail.locate("tail").unwrap());
+
+    test "falls through the copies" {
+        const text = try Module.main().code();
+        // A pattern from live code, put in a fake disk copy somewhere else in .text
+        const Copies = struct {
+            var buf: []u8 = &.{};
+            var start: usize = 0;
+            fn provide(s: usize, len: usize) ?[*]const u8 {
+                if (s < start or s + len > start + buf.len) return null;
+                return buf[s - start ..].ptr;
+            }
+        };
+        const copy = try std.testing.allocator.dupe(u8, @as([*]const u8, @ptrFromInt(text.start))[0..text.len]);
+        defer std.testing.allocator.free(copy);
+        Copies.buf = copy;
+        Copies.start = text.start;
+        const marker = [_]u8{ 0xF1, 0xE2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0x79, 0x6A, 0x5B, 0x4C, 0x3D };
+        const at = copy.len / 3;
+        @memcpy(copy[at..][0..marker.len], &marker);
+        const previous = originals.setProvider(.disk, Copies.provide);
+        defer _ = originals.setProvider(.disk, previous);
+
+        const sig: Sig = .{ .pattern = "F1 E2 D3 C4 B5 A6 97 88 79 6A 5B 4C 3D" };
+        const found = sig.locate("marker");
+        try std.testing.expectEqual(text.start + at, try found.unwrap());
+        try std.testing.expectEqual(.disk, found.source);
+        try std.testing.expectError(error.PatternNotFound, sig.locateWith("marker", .live_only).unwrap());
+        // The sig's own say wins
+        const live_only: Sig = .{ .pattern = sig.pattern, .sources = .live_only };
+        try std.testing.expectError(error.PatternNotFound, live_only.locate("marker").unwrap());
+
+        // More than once stops there, unless it takes the first
+        @memcpy(copy[at + 64 ..][0..marker.len], &marker);
+        try std.testing.expectError(error.PatternNotUnique, sig.locate("marker").unwrap());
+        const first: Sig = .{ .pattern = sig.pattern, .first_match = true };
+        try std.testing.expectEqual(text.start + at, try first.locate("marker").unwrap());
+    }
+
+    test "found in the copy of any section that runs" {
+        var image: [0x400]u8 align(8) = @splat(0);
+        const base = @intFromPtr(&image);
+        sys.module.tests.fake(&image, &.{ .{ .name = ".rdata", .at = 0x200, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".data", .at = 0x300, .len = 0x80, .flags = 0x4000_0040 }, .{ .name = ".xdata", .at = 0x380, .len = 0x80, .flags = 0x6000_0060 } });
+        const Copy = struct {
+            var bytes: [0x400]u8 = @splat(0);
+            var start: usize = 0;
+            fn provide(s: usize, len: usize) ?[*]const u8 {
+                if (s < start or s + len > start + bytes.len) return null;
+                return bytes[s - start ..].ptr;
+            }
+        };
+        Copy.start = base;
+        const marker = [_]u8{ 0x48, 0x83, 0xEC, 0x38, 0x8B, 0x0D };
+        @memcpy(Copy.bytes[0x390..][0..marker.len], &marker);
+        @memcpy(Copy.bytes[0x310..][0..marker.len], &marker);
+        const previous = originals.setProvider(.snapshot, Copy.provide);
+        defer _ = originals.setProvider(.snapshot, previous);
+        const sig: Sig = .{ .pattern = "48 83 EC 38 8B 0D", .section = "" };
+        const module: Module = .{ .base = base };
+        try std.testing.expectEqual(base + 0x390, try sig.findInCode("marker", .snapshot, module).unwrap());
+        // One in each is as loose as two in one
+        @memcpy(Copy.bytes[0x210..][0..marker.len], &marker);
+        try std.testing.expectError(error.PatternNotUnique, sig.findInCode("marker", .snapshot, module).unwrap());
+    }
+
+    /// Points at a string no other code has, for finding it by.
+    noinline fn anchored() usize {
+        const text: [*:0]const u8 = "tuft str anchor 7f3a";
+        std.mem.doNotOptimizeAway(text);
+        return 1;
+    }
+
+    test "found by the text its code uses, then back to where the function starts" {
+        if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+        std.mem.doNotOptimizeAway(anchored());
+        const module = Module.containing(@intFromPtr(&anchored)) catch return error.SkipZigTest;
+        const name = (try module.name(std.testing.allocator)).?;
+        defer std.testing.allocator.free(name);
+        // Made here, since the literal itself would be a second reference to it
+        var text = "a3f7 rohcna rts tfut".*;
+        std.mem.reverse(u8, &text);
+        const s: Sig = .{ .refers = &text, .module = name, .section = "", .resolve = &.{.function} };
+        if (@sizeOf(usize) == 8) {
+            try std.testing.expectEqual(@intFromPtr(&anchored), try s.locate("anchored").unwrap());
+        } else {
+            // x86 has no unwind table, so going back to the start is only a guess. The use itself is exact
+            const use: Sig = .{ .refers = &text, .module = s.module, .section = "", .first_match = true };
+            const at = try use.locate("anchored").unwrap();
+            try std.testing.expect(at > @intFromPtr(&anchored) and at - @intFromPtr(&anchored) < 256);
+        }
+        // Only full strings count
+        const tail: Sig = .{ .refers = text[5..], .module = s.module, .section = "" };
+        try std.testing.expectError(error.PatternNotFound, tail.locate("tail").unwrap());
+    }
+};
+
+test {
+    _ = tests;
 }

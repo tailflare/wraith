@@ -586,160 +586,166 @@ pub fn setRunner(p: *Plugin, l: *Lifetime, language: []const u8, runner: W.Scrip
     try p.runners.append(p.host.a, .{ .language = copy, .runner = guarded });
 }
 
-const drawing = @import("graphics/tests.zig");
+const tests = struct {
+    const drawing = @import("graphics/tests.zig");
 
-/// What a plugin's loaded with in a test.
-const Harness = struct {
-    fibers: Fibers = undefined,
-    api: Api = undefined,
-    log: Log = .init(std.testing.allocator),
-    bridges: Bridges = .{ .a = std.testing.allocator },
-    names: Game.Names = undefined,
-    player: Game.Player = undefined,
-    types: Types = undefined,
-    display: Display = undefined,
-    settings: Store = undefined,
-    scene: Scene = undefined,
-    history: History = undefined,
+    /// What a plugin's loaded with in a test.
+    const Harness = struct {
+        fibers: Fibers = undefined,
+        api: Api = undefined,
+        log: Log = .init(std.testing.allocator),
+        bridges: Bridges = .{ .a = std.testing.allocator },
+        names: Game.Names = undefined,
+        player: Game.Player = undefined,
+        types: Types = undefined,
+        display: Display = undefined,
+        settings: Store = undefined,
+        scene: Scene = undefined,
+        history: History = undefined,
 
-    fn init(h: *Harness) !void {
-        h.* = .{};
-        h.api = try .init(std.testing.allocator);
-        errdefer h.api.deinit();
-        try h.names.init(std.testing.allocator);
-        errdefer h.names.deinit();
-        try h.fibers.init(std.testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-        try h.types.init(std.testing.allocator, &h.fibers, &h.names, &h.api);
-        h.player.init(std.testing.allocator, &h.fibers, &h.log, &h.names);
-        h.display.init(.of(std.testing.allocator), &h.fibers);
-        h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .log = &h.log, .input = &h.display.input };
-        h.history = .{ .a = std.testing.allocator, .log = &h.log };
-        try h.scene.init(std.testing.allocator, &h.log, &h.bridges, &h.api.unit, h.api.variant);
-        try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
-    }
-
-    fn deinit(h: *Harness) void {
-        h.settings.deinit();
-        h.history.deinit();
-        h.scene.deinit();
-        _ = h.display.deinit(null);
-        h.types.deinit();
-        h.player.deinit();
-        h.fibers.deinit();
-        h.names.deinit();
-        h.log.deinit();
-        h.bridges.deinit();
-        h.api.deinit();
-    }
-
-    fn host(h: *Harness) Host {
-        return .{ .a = std.testing.allocator, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .bridges = &h.bridges, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history };
-    }
-
-    fn said(h: *Harness, i: usize) []const u8 {
-        return if (h.log.at(i)) |e| e.message else "nothing";
-    }
-};
-
-test "the same plugin in each language starts, works on a task, finds what's at a location, draws, logs and stops, through its guards" {
-    const fakes = @import("test_plugins");
-    const lost = "can't find Example.nowhere: can't find nowhere.dll";
-    for ([_]struct { []const u8, []const u8 }{ .{ "zig", fakes.zig }, .{ "c", fakes.c }, .{ "cpp", fakes.cpp }, .{ "rust", fakes.rust }, .{ "cs", fakes.cs } }) |each| {
-        const language, const path = each;
-        // Built only where its tools are
-        if (path.len == 0) {
-            std.debug.print("no {s} plugin here\n", .{language});
-            continue;
+        fn init(h: *Harness) !void {
+            h.* = .{};
+            h.api = try .init(std.testing.allocator);
+            errdefer h.api.deinit();
+            try h.names.init(std.testing.allocator);
+            errdefer h.names.deinit();
+            try h.fibers.init(std.testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+            try h.types.init(std.testing.allocator, &h.fibers, &h.names, &h.api);
+            h.player.init(std.testing.allocator, &h.fibers, &h.log, &h.names);
+            h.display.init(.of(std.testing.allocator), &h.fibers);
+            h.settings = .{ .a = std.testing.allocator, .chosen = &h.player.chosen, .log = &h.log, .input = &h.display.input };
+            h.history = .{ .a = std.testing.allocator, .log = &h.log };
+            try h.scene.init(std.testing.allocator, &h.log, &h.bridges, &h.api.unit, h.api.variant);
+            try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
         }
-        errdefer std.debug.print("in {s}\n", .{language});
+
+        fn deinit(h: *Harness) void {
+            h.settings.deinit();
+            h.history.deinit();
+            h.scene.deinit();
+            _ = h.display.deinit(null);
+            h.types.deinit();
+            h.player.deinit();
+            h.fibers.deinit();
+            h.names.deinit();
+            h.log.deinit();
+            h.bridges.deinit();
+            h.api.deinit();
+        }
+
+        fn host(h: *Harness) Host {
+            return .{ .a = std.testing.allocator, .fibers = &h.fibers, .api = &h.api, .log = &h.log, .bridges = &h.bridges, .names = &h.names, .player = &h.player, .types = &h.types, .display = &h.display, .settings = &h.settings, .scene = &h.scene, .history = &h.history };
+        }
+
+        fn said(h: *Harness, i: usize) []const u8 {
+            return if (h.log.at(i)) |e| e.message else "nothing";
+        }
+    };
+
+    test "the same plugin in each language starts, works on a task, finds what's at a location, draws, logs and stops, through its guards" {
+        const fakes = @import("test_plugins");
+        const lost = "can't find Example.nowhere: can't find nowhere.dll";
+        for ([_]struct { []const u8, []const u8 }{ .{ "zig", fakes.zig }, .{ "c", fakes.c }, .{ "cpp", fakes.cpp }, .{ "rust", fakes.rust }, .{ "cs", fakes.cs } }) |each| {
+            const language, const path = each;
+            // Built only where its tools are
+            if (path.len == 0) {
+                std.debug.print("no {s} plugin here\n", .{language});
+                continue;
+            }
+            errdefer std.debug.print("in {s}\n", .{language});
+            var h: Harness = undefined;
+            try h.init();
+            defer h.deinit();
+            errdefer {
+                var entries = h.log.entries.iterator();
+                while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
+            }
+            const id = try std.fmt.allocPrint(std.testing.allocator, "example.{s}", .{language});
+            defer std.testing.allocator.free(id);
+            // NativeAOT's neither unload nor run on fibers
+            const native = !std.mem.eql(u8, language, "cs");
+            var why: []const u8 = "";
+            var all: PluginSkry = .{ .id = id, .api = &h.api, .bridges = &h.bridges, .targets = null };
+            defer all.deinit();
+            const folders: []const PluginSkry.Folder = &.{.{ .id = "", .name = "Example", .path = "tests/plugins/skry" }};
+            const sources = try all.read(h.fibers.io(), folders, null, std.testing.allocator, &why);
+            defer sources.unref();
+            const checked = try sources.check(null);
+            defer checked.unref();
+            var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folder = folders[0].path, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
+            // As a game runs them, and from a thread
+            var group: Fibers.Group = .{};
+            try group.start(&h.fibers, &t, Life.run);
+            group.wait(&h.fibers);
+            try t.result;
+            t.run();
+            try t.result;
+            const life = [_][]const u8{ "started", lost, "worked" } ++ drawing.drawn_lines ++ [_][]const u8{"stopped"};
+            const lines = life ++ life;
+            for (lines, 0..) |line, i| try std.testing.expectEqualStrings(line, h.said(i));
+            try std.testing.expectEqual(lines.len, h.log.entries.len);
+            try std.testing.expectEqual(0, h.names.all.count());
+            try std.testing.expectEqualStrings(id, h.log.at(0).?.scope);
+            // Each made its work's memory and timed it
+            const heap = try usage.heap.find(id, "work");
+            try std.testing.expectEqual(2, heap.allocs.load(.monotonic));
+            try std.testing.expectEqual(0, heap.live_bytes.load(.monotonic));
+            try std.testing.expectEqual(2, (try usage.timing.find(id, .scope, "work")).get().calls);
+            try std.testing.expect((try usage.timing.find(id, .task, "")).get().calls >= 2);
+            for ([_][]const u8{ "load", "start", "stop", "unload" }) |name| try std.testing.expectEqual(2, (try usage.timing.find(id, .plugin, name)).get().calls);
+        }
+    }
+
+    /// One plugin's, from load to unload.
+    const Life = struct {
+        host: Host,
+        options: Options,
+        result: anyerror!void = {},
+
+        fn run(l: *Life) void {
+            l.result = l.live();
+        }
+
+        fn live(l: *Life) !void {
+            const p = try load(l.host, l.options);
+            defer p.unload();
+            try std.testing.expect(p.older == null);
+            try std.testing.expect(p.start());
+            // Its promise came back guarded too
+            const guards = p.lifetime.guards.guards.items.len;
+            try std.testing.expect(guards >= 2);
+            drawing.drawFrames(&l.host.display.graphics);
+            try drawing.drawTillHopped(&l.host.display.graphics, l.host.log, l.options.id);
+            p.stop();
+            try std.testing.expectEqual(guards + 1, p.lifetime.guards.guards.items.len);
+        }
+    };
+
+    test "a closed plugin's calls are refused" {
+        const fakes = @import("test_plugins");
         var h: Harness = undefined;
         try h.init();
         defer h.deinit();
-        errdefer {
-            var entries = h.log.entries.iterator();
-            while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
-        }
-        const id = try std.fmt.allocPrint(std.testing.allocator, "example.{s}", .{language});
-        defer std.testing.allocator.free(id);
-        // NativeAOT's neither unload nor run on fibers
-        const native = !std.mem.eql(u8, language, "cs");
-        var why: []const u8 = "";
-        var all: PluginSkry = .{ .id = id, .api = &h.api, .bridges = &h.bridges, .targets = null };
-        defer all.deinit();
-        const folders: []const PluginSkry.Folder = &.{.{ .id = "", .name = "Example", .path = "tests/plugins/skry" }};
-        const sources = try all.read(h.fibers.io(), folders, null, std.testing.allocator, &why);
-        defer sources.unref();
-        const checked = try sources.check(null);
-        defer checked.unref();
-        var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folder = folders[0].path, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
-        // As a game runs them, and from a thread
-        var group: Fibers.Group = .{};
-        try group.start(&h.fibers, &t, Life.run);
-        group.wait(&h.fibers);
-        try t.result;
-        t.run();
-        try t.result;
-        const life = [_][]const u8{ "started", lost, "worked" } ++ drawing.drawn_lines ++ [_][]const u8{"stopped"};
-        const lines = life ++ life;
-        for (lines, 0..) |line, i| try std.testing.expectEqualStrings(line, h.said(i));
-        try std.testing.expectEqual(lines.len, h.log.entries.len);
-        try std.testing.expectEqual(0, h.names.all.count());
-        try std.testing.expectEqualStrings(id, h.log.at(0).?.scope);
-        // Each made its work's memory and timed it
-        const heap = try usage.heap.find(id, "work");
-        try std.testing.expectEqual(2, heap.allocs.load(.monotonic));
-        try std.testing.expectEqual(0, heap.live_bytes.load(.monotonic));
-        try std.testing.expectEqual(2, (try usage.timing.find(id, .scope, "work")).get().calls);
-        try std.testing.expect((try usage.timing.find(id, .task, "")).get().calls >= 2);
-        for ([_][]const u8{ "load", "start", "stop", "unload" }) |name| try std.testing.expectEqual(2, (try usage.timing.find(id, .plugin, name)).get().calls);
-    }
-}
-
-/// One plugin's, from load to unload.
-const Life = struct {
-    host: Host,
-    options: Options,
-    result: anyerror!void = {},
-
-    fn run(l: *Life) void {
-        l.result = l.live();
-    }
-
-    fn live(l: *Life) !void {
-        const p = try load(l.host, l.options);
+        const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.zig } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
         defer p.unload();
-        try std.testing.expect(p.older == null);
-        try std.testing.expect(p.start());
-        // Its promise came back guarded too
-        const guards = p.lifetime.guards.guards.items.len;
-        try std.testing.expect(guards >= 2);
-        drawing.drawFrames(&l.host.display.graphics);
-        try drawing.drawTillHopped(&l.host.display.graphics, l.host.log, l.options.id);
-        p.stop();
-        try std.testing.expectEqual(guards + 1, p.lifetime.guards.guards.items.len);
+        skry_rt.close(&p.lifetime.owner);
+        try std.testing.expect(!p.start());
+        try std.testing.expectEqual(0, h.log.entries.len);
+    }
+
+    test "a plugin that can't unload stays loaded, stopped" {
+        const fakes = @import("test_plugins");
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.c, .unloads = false } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
+        p.unload();
+        const left = (try os.Library.loaded(std.testing.allocator, fakes.c)).?;
+        left.close();
+        try std.testing.expectEqual(null, try os.Library.loaded(std.testing.allocator, fakes.c));
     }
 };
 
-test "a closed plugin's calls are refused" {
-    const fakes = @import("test_plugins");
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.zig } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
-    defer p.unload();
-    skry_rt.close(&p.lifetime.owner);
-    try std.testing.expect(!p.start());
-    try std.testing.expectEqual(0, h.log.entries.len);
-}
-
-test "a plugin that can't unload stays loaded, stopped" {
-    const fakes = @import("test_plugins");
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const p = try load(h.host(), .{ .id = "example.fake", .code = .{ .native = .{ .path = fakes.c, .unloads = false } }, .deps = std.fs.path.dirname(fakes.wraith_skb).? });
-    p.unload();
-    const left = (try os.Library.loaded(std.testing.allocator, fakes.c)).?;
-    left.close();
-    try std.testing.expectEqual(null, try os.Library.loaded(std.testing.allocator, fakes.c));
+test {
+    _ = tests;
 }

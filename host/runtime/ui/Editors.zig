@@ -108,25 +108,31 @@ pub const Api = opaque {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-test "an editor's there for what shows it after its plugin, whose languages go with it" {
-    var h: Harness = undefined;
-    try h.init(false);
-    defer h.deinit();
-    const editors = h.plugins[0].editors();
-    const json =
-        \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
-    ;
-    const language = editors.addLanguage(json);
-    const e = editors.make(.{ .text = .from("; one"), .language = .from("example") });
-    const held = kit.Editor.of(e).?;
-    held.refs.retain();
-    try testing.expectEqualStrings("Example", held.code.colours.?.language.is.name);
-    language.drop();
-    try testing.expectEqual(null, h.display.editors.languages.named("example"));
-    h.plugins[0].unload();
-    try testing.expectEqualStrings("; one", held.text().slice());
-    held.release();
+    test "an editor's there for what shows it after its plugin, whose languages go with it" {
+        var h: Harness = undefined;
+        try h.init(false);
+        defer h.deinit();
+        const editors = h.plugins[0].editors();
+        const json =
+            \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
+        ;
+        const language = editors.addLanguage(json);
+        const e = editors.make(.{ .text = .from("; one"), .language = .from("example") });
+        const held = kit.Editor.of(e).?;
+        held.refs.retain();
+        try testing.expectEqualStrings("Example", held.code.colours.?.language.is.name);
+        language.drop();
+        try testing.expectEqual(null, h.display.editors.languages.named("example"));
+        h.plugins[0].unload();
+        try testing.expectEqualStrings("; one", held.text().slice());
+        held.release();
+    }
+};
+
+test {
+    _ = tests;
 }

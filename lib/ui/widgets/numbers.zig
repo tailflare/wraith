@@ -244,14 +244,6 @@ fn read(text: []const u8, unit: []const u8) ?f64 {
     return if (std.math.isFinite(v)) v else null;
 }
 
-test "a number as it's typed" {
-    try std.testing.expectEqual(0.87, read(" 0,87 ", ""));
-    try std.testing.expectEqual(90, read("90 °", "°"));
-    try std.testing.expectEqual(null, read("", ""));
-    try std.testing.expectEqual(null, read("fast", ""));
-    try std.testing.expectEqual(null, read("inf", ""));
-}
-
 fn snapped(range: anytype, value: f64) f64 {
     if (range.step <= 0) return value;
     return std.math.clamp(range.min + @round((value - range.min) / range.step) * range.step, range.min, range.max);
@@ -274,20 +266,34 @@ fn places(range: anytype, value: f64) usize {
     return n;
 }
 
-test "what's typed" {
-    const steps = .{ .min = @as(f32, 0.3), .max = @as(f32, 1), .step = @as(f32, 0.05) };
-    try std.testing.expectEqual(0.875, allowed(steps, 0.875));
-    try std.testing.expectEqual(1, allowed(steps, 90));
-    try std.testing.expectEqual(3, places(steps, 0.875));
-    try std.testing.expectEqual(2, places(steps, 0.9));
-    const whole = .{ .min = @as(f64, 0), .max = @as(f64, 10), .step = @as(f64, 2) };
-    try std.testing.expectEqual(3, allowed(whole, 3.2));
-    try std.testing.expectEqual(0, places(whole, 3));
-}
+const tests = struct {
+    test "a number as it's typed" {
+        try std.testing.expectEqual(0.87, read(" 0,87 ", ""));
+        try std.testing.expectEqual(90, read("90 °", "°"));
+        try std.testing.expectEqual(null, read("", ""));
+        try std.testing.expectEqual(null, read("fast", ""));
+        try std.testing.expectEqual(null, read("inf", ""));
+    }
 
-test "a slider's steps" {
-    const range = .{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 4) };
-    try std.testing.expectEqual(5, snapped(range, 4));
-    try std.testing.expectEqual(9, snapped(range, 10));
-    try std.testing.expectEqual(4.2, snapped(.{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 0) }, 4.2));
+    test "what's typed" {
+        const steps = .{ .min = @as(f32, 0.3), .max = @as(f32, 1), .step = @as(f32, 0.05) };
+        try std.testing.expectEqual(0.875, allowed(steps, 0.875));
+        try std.testing.expectEqual(1, allowed(steps, 90));
+        try std.testing.expectEqual(3, places(steps, 0.875));
+        try std.testing.expectEqual(2, places(steps, 0.9));
+        const whole = .{ .min = @as(f64, 0), .max = @as(f64, 10), .step = @as(f64, 2) };
+        try std.testing.expectEqual(3, allowed(whole, 3.2));
+        try std.testing.expectEqual(0, places(whole, 3));
+    }
+
+    test "a slider's steps" {
+        const range = .{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 4) };
+        try std.testing.expectEqual(5, snapped(range, 4));
+        try std.testing.expectEqual(9, snapped(range, 10));
+        try std.testing.expectEqual(4.2, snapped(.{ .min = @as(f64, 1), .max = @as(f64, 10), .step = @as(f64, 0) }, 4.2));
+    }
+};
+
+test {
+    _ = tests;
 }

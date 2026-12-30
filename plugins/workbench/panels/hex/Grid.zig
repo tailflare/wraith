@@ -53,18 +53,24 @@ pub fn writeAddress(w: *std.Io.Writer, at: usize) std.Io.Writer.Error!void {
     try w.print("{X:0>[1]}", .{ at, digits });
 }
 
-test "each byte's found where it is, on either side" {
-    const testing = std.testing;
-    for ([_]f32{ 100, 600, 1200 }, [_]usize{ 8, 16, 32 }) |wide, per| {
-        const g: Grid = .of(7, wide);
-        try testing.expectEqual(per, g.per);
-        for (0..per) |i| {
-            try testing.expectEqual(i, g.byteAt(g.hexX(i) + 7));
-            try testing.expect(!g.onText(g.hexX(i) + 7));
-            try testing.expectEqual(i, g.byteAt(g.textX(i) + 3));
-            try testing.expect(g.onText(g.textX(i) + 3));
+const tests = struct {
+    test "each byte's found where it is, on either side" {
+        const testing = std.testing;
+        for ([_]f32{ 100, 600, 1200 }, [_]usize{ 8, 16, 32 }) |wide, per| {
+            const g: Grid = .of(7, wide);
+            try testing.expectEqual(per, g.per);
+            for (0..per) |i| {
+                try testing.expectEqual(i, g.byteAt(g.hexX(i) + 7));
+                try testing.expect(!g.onText(g.hexX(i) + 7));
+                try testing.expectEqual(i, g.byteAt(g.textX(i) + 3));
+                try testing.expect(g.onText(g.textX(i) + 3));
+            }
+            try testing.expectEqual(0, g.byteAt(-50));
+            try testing.expectEqual(per - 1, g.byteAt(5000));
         }
-        try testing.expectEqual(0, g.byteAt(-50));
-        try testing.expectEqual(per - 1, g.byteAt(5000));
     }
+};
+
+test {
+    _ = tests;
 }

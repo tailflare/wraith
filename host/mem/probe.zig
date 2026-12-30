@@ -159,85 +159,91 @@ fn vectored(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     return Debug.EXCEPTION_CONTINUE_EXECUTION;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "reads what's there, and says so where nothing is, without asking first" {
-    try init();
-    defer deinit();
-    var bytes: [16]u8 = undefined;
-    for (&bytes, 0..) |*b, i| b.* = @intCast(i);
-    var out: [16]u8 = undefined;
-    try testing.expect(read(@intFromPtr(&bytes), &out));
-    try testing.expectEqualSlices(u8, &bytes, &out);
-    try testing.expectEqual(0x0706, load(u16, @intFromPtr(&bytes) + 6).?);
+    test "reads what's there, and says so where nothing is, without asking first" {
+        try init();
+        defer deinit();
+        var bytes: [16]u8 = undefined;
+        for (&bytes, 0..) |*b, i| b.* = @intCast(i);
+        var out: [16]u8 = undefined;
+        try testing.expect(read(@intFromPtr(&bytes), &out));
+        try testing.expectEqualSlices(u8, &bytes, &out);
+        try testing.expectEqual(0x0706, load(u16, @intFromPtr(&bytes) + 6).?);
 
-    const page = try os.memory.allocAny(std.heap.pageSize());
-    const gone = @intFromPtr(page.ptr);
-    os.memory.free(page);
-    try testing.expect(!read(gone, &out) and !isReadable(gone, 1));
-    try testing.expectEqual(null, load(u32, gone));
-    try testing.expectEqual(null, load(u32, 0));
-    // Past the end of the mapping
-    const two = try os.memory.allocAny(2 * std.heap.pageSize());
-    defer os.memory.free(two);
-    _ = try os.memory.protect(@intFromPtr(two.ptr) + std.heap.pageSize(), std.heap.pageSize(), .no_access);
-    try testing.expect(!read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, &out));
-    try testing.expect(read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, out[0..8]));
+        const page = try os.memory.allocAny(std.heap.pageSize());
+        const gone = @intFromPtr(page.ptr);
+        os.memory.free(page);
+        try testing.expect(!read(gone, &out) and !isReadable(gone, 1));
+        try testing.expectEqual(null, load(u32, gone));
+        try testing.expectEqual(null, load(u32, 0));
+        // Past the end of the mapping
+        const two = try os.memory.allocAny(2 * std.heap.pageSize());
+        defer os.memory.free(two);
+        _ = try os.memory.protect(@intFromPtr(two.ptr) + std.heap.pageSize(), std.heap.pageSize(), .no_access);
+        try testing.expect(!read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, &out));
+        try testing.expect(read(@intFromPtr(two.ptr) + std.heap.pageSize() - 8, out[0..8]));
 
-    const start = @intFromPtr(two.ptr);
-    const size = std.heap.pageSize();
-    try testing.expect(isReadable(start, size) and isReadable(start + size - 8, 8) and isReadable(0, 0));
-    try testing.expect(!isReadable(start + size - 8, 9) and !isReadable(start, 2 * size));
-    try testing.expect(!isReadable(0, 1) and !isReadable(std.math.maxInt(usize) - 3, 8));
-}
-
-test "writes what's writable, and not what isn't" {
-    try init();
-    defer deinit();
-    var bytes: [4]u8 = @splat(0);
-    try testing.expect(write(@intFromPtr(&bytes), &.{ 1, 2, 3, 4 }));
-    try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, &bytes);
-    const page = try os.memory.allocAny(16);
-    defer os.memory.free(page);
-    _ = try os.memory.protect(@intFromPtr(page.ptr), page.len, .read);
-    try testing.expect(!write(@intFromPtr(page.ptr), &.{1}));
-}
-
-test "a guard page it touches stays a guard page" {
-    try init();
-    defer deinit();
-    const page = try os.memory.allocAny(std.heap.pageSize());
-    defer os.memory.free(page);
-    try os.memory.guard(@intFromPtr(page.ptr));
-    var out: [4]u8 = undefined;
-    try testing.expect(!read(@intFromPtr(page.ptr), &out));
-    try testing.expect(os.memory.isGuard(@intFromPtr(page.ptr)));
-}
-
-test "far quicker than asking first" {
-    try init();
-    defer deinit();
-    var value: u64 = 7;
-    const at = @intFromPtr(&value);
-    const n = 4_000;
-    var sum: u64 = 0;
-    // The best of a few, as other programs run too
-    var ours: u64 = std.math.maxInt(u64);
-    var asking = ours;
-    for (0..5) |_| {
-        const a = os.time.nanos();
-        for (0..n) |_| sum +%= load(u64, at).?;
-        const b = os.time.nanos();
-        var out: u64 = 0;
-        for (0..n) |_| {
-            _ = os.memory.isReadable(at, 8) and os.memory.readSafe(at, std.mem.asBytes(&out));
-            sum +%= out;
-        }
-        const c = os.time.nanos();
-        ours = @min(ours, @as(u64, @intCast(b - a)));
-        asking = @min(asking, @as(u64, @intCast(c - b)));
+        const start = @intFromPtr(two.ptr);
+        const size = std.heap.pageSize();
+        try testing.expect(isReadable(start, size) and isReadable(start + size - 8, 8) and isReadable(0, 0));
+        try testing.expect(!isReadable(start + size - 8, 9) and !isReadable(start, 2 * size));
+        try testing.expect(!isReadable(0, 1) and !isReadable(std.math.maxInt(usize) - 3, 8));
     }
-    std.mem.doNotOptimizeAway(sum);
-    // Asking first is two system calls a read
-    try testing.expect(ours * 10 < asking);
+
+    test "writes what's writable, and not what isn't" {
+        try init();
+        defer deinit();
+        var bytes: [4]u8 = @splat(0);
+        try testing.expect(write(@intFromPtr(&bytes), &.{ 1, 2, 3, 4 }));
+        try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, &bytes);
+        const page = try os.memory.allocAny(16);
+        defer os.memory.free(page);
+        _ = try os.memory.protect(@intFromPtr(page.ptr), page.len, .read);
+        try testing.expect(!write(@intFromPtr(page.ptr), &.{1}));
+    }
+
+    test "a guard page it touches stays a guard page" {
+        try init();
+        defer deinit();
+        const page = try os.memory.allocAny(std.heap.pageSize());
+        defer os.memory.free(page);
+        try os.memory.guard(@intFromPtr(page.ptr));
+        var out: [4]u8 = undefined;
+        try testing.expect(!read(@intFromPtr(page.ptr), &out));
+        try testing.expect(os.memory.isGuard(@intFromPtr(page.ptr)));
+    }
+
+    test "far quicker than asking first" {
+        try init();
+        defer deinit();
+        var value: u64 = 7;
+        const at = @intFromPtr(&value);
+        const n = 4_000;
+        var sum: u64 = 0;
+        // The best of a few, as other programs run too
+        var ours: u64 = std.math.maxInt(u64);
+        var asking = ours;
+        for (0..5) |_| {
+            const a = os.time.nanos();
+            for (0..n) |_| sum +%= load(u64, at).?;
+            const b = os.time.nanos();
+            var out: u64 = 0;
+            for (0..n) |_| {
+                _ = os.memory.isReadable(at, 8) and os.memory.readSafe(at, std.mem.asBytes(&out));
+                sum +%= out;
+            }
+            const c = os.time.nanos();
+            ours = @min(ours, @as(u64, @intCast(b - a)));
+            asking = @min(asking, @as(u64, @intCast(c - b)));
+        }
+        std.mem.doNotOptimizeAway(sum);
+        // Asking first is two system calls a read
+        try testing.expect(ours * 10 < asking);
+    }
+};
+
+test {
+    _ = tests;
 }

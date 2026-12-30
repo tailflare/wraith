@@ -71,30 +71,36 @@ fn section(a: Allocator, from: []const u8, name: []const u8) error{OutOfMemory}!
     return if (got == .object) got.object else .empty;
 }
 
-test "names in the site's order, and what isn't known or right left out" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const n: Names = try .of(a, &.{
-        .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty },
-        .games = "",
-        .engines = "{\"engines\":{\"unity\":{\"name\":\"Unity 3D\"},\"FDK\":{\"name\":\"Falcom FDK\"},\"odd\":3}}",
-        .features = "{\"features\":{\"wraith.speed\":{\"title\":\"Speed\",\"summary\":\"Slower or faster.\",\"plugin\":\"wraith\"},\"wraith.camera\":{\"title\":\"Camera\",\"summary\":\"Fly.\",\"icon\":\"camera\",\"plugin\":\"wraith\",\"highlighted\":true,\"added\":1}}}",
-        .tags = "{\"tags\":{\"featured\":{\"title\":\"Featured\",\"tone\":\"main\"},\"new\":{\"title\":\"New\",\"tone\":\"sparkling\"}}}",
-    });
-    try testing.expectEqualStrings("Falcom FDK", n.engine("fdk").?);
-    try testing.expectEqual(null, n.engine("godot"));
-    const all = try n.answer(a);
-    try testing.expectEqual(2, all.engines.len);
-    try testing.expectEqualStrings("wraith.speed", all.features.slice()[0].name.slice());
-    try testing.expectEqualStrings("camera", all.features.slice()[1].icon.optional().?);
-    try testing.expect(all.features.slice()[1].highlighted and !all.features.slice()[0].highlighted);
-    const tags = try n.tagsOf(a, &.{ .from("new"), .from("gone"), .from("featured") });
-    try testing.expectEqual(2, tags.len);
-    try testing.expectEqual(.plain, tags.slice()[0].tone);
-    try testing.expectEqualStrings("Featured", tags.slice()[1].title.slice());
+const tests = struct {
+    test "names in the site's order, and what isn't known or right left out" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const n: Names = try .of(a, &.{
+            .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty },
+            .games = "",
+            .engines = "{\"engines\":{\"unity\":{\"name\":\"Unity 3D\"},\"FDK\":{\"name\":\"Falcom FDK\"},\"odd\":3}}",
+            .features = "{\"features\":{\"wraith.speed\":{\"title\":\"Speed\",\"summary\":\"Slower or faster.\",\"plugin\":\"wraith\"},\"wraith.camera\":{\"title\":\"Camera\",\"summary\":\"Fly.\",\"icon\":\"camera\",\"plugin\":\"wraith\",\"highlighted\":true,\"added\":1}}}",
+            .tags = "{\"tags\":{\"featured\":{\"title\":\"Featured\",\"tone\":\"main\"},\"new\":{\"title\":\"New\",\"tone\":\"sparkling\"}}}",
+        });
+        try testing.expectEqualStrings("Falcom FDK", n.engine("fdk").?);
+        try testing.expectEqual(null, n.engine("godot"));
+        const all = try n.answer(a);
+        try testing.expectEqual(2, all.engines.len);
+        try testing.expectEqualStrings("wraith.speed", all.features.slice()[0].name.slice());
+        try testing.expectEqualStrings("camera", all.features.slice()[1].icon.optional().?);
+        try testing.expect(all.features.slice()[1].highlighted and !all.features.slice()[0].highlighted);
+        const tags = try n.tagsOf(a, &.{ .from("new"), .from("gone"), .from("featured") });
+        try testing.expectEqual(2, tags.len);
+        try testing.expectEqual(.plain, tags.slice()[0].tone);
+        try testing.expectEqualStrings("Featured", tags.slice()[1].title.slice());
 
-    const nothing: Names = try .of(a, &.{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "", .engines = "[]" });
-    try testing.expectEqual(0, (try nothing.answer(a)).engines.len);
+        const nothing: Names = try .of(a, &.{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "", .engines = "[]" });
+        try testing.expectEqual(0, (try nothing.answer(a)).engines.len);
+    }
+};
+
+test {
+    _ = tests;
 }

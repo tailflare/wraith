@@ -45,14 +45,20 @@ fn formatOf(comptime T: type, comptime i: Input, comptime float: []const u8) []c
     return out ++ "_" ++ kind;
 }
 
-test "formats are named by what's in memory and what the shader reads" {
-    const V = extern struct { at: [3]f32, color: [4]u8, bones: [4]u8, normal: [2]i16, one: i32 };
-    const cases = [_]struct { []const u8, bool, []const u8 }{
-        .{ "at", true, "R32G32B32_FLOAT" },
-        .{ "color", true, "R8G8B8A8_UNORM" },
-        .{ "bones", false, "R8G8B8A8_UINT" },
-        .{ "normal", true, "R16G16_SNORM" },
-        .{ "one", false, "R32_SINT" },
-    };
-    inline for (cases) |c| try std.testing.expectEqualStrings(c[2], comptime formatOf(V, .{ .field = c[0], .semantic = "", .index = 0, .location = 0, .is_float = c[1] }, "FLOAT"));
+const tests = struct {
+    test "formats are named by what's in memory and what the shader reads" {
+        const V = extern struct { at: [3]f32, color: [4]u8, bones: [4]u8, normal: [2]i16, one: i32 };
+        const cases = [_]struct { []const u8, bool, []const u8 }{
+            .{ "at", true, "R32G32B32_FLOAT" },
+            .{ "color", true, "R8G8B8A8_UNORM" },
+            .{ "bones", false, "R8G8B8A8_UINT" },
+            .{ "normal", true, "R16G16_SNORM" },
+            .{ "one", false, "R32_SINT" },
+        };
+        inline for (cases) |c| try std.testing.expectEqualStrings(c[2], comptime formatOf(V, .{ .field = c[0], .semantic = "", .index = 0, .location = 0, .is_float = c[1] }, "FLOAT"));
+    }
+};
+
+test {
+    _ = tests;
 }

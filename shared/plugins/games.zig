@@ -220,76 +220,82 @@ fn blank(text: []u8, items: []const Ast.Item) void {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "families in a file, with what else is in it unknown, and none in one that's wrong" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const source =
-        \\namespace Trails {
-        \\    targets Trails { [Exes("kai.exe")] Kai: x64, [Wraith.Exes({ "a.exe", "b.exe" })] Cs2: { windows-x86, linux-x64 }, Any }
-        \\    static s: Unknown;
-        \\}
-    ;
-    const sets = try in(a, testing.allocator, source);
-    try testing.expectEqual(1, sets.len);
-    const tags = sets[0].tags;
-    try testing.expectEqualStrings("Kai", tags[0].name);
-    try testing.expect(tags[0].is(.{ .exe = "KAI.exe" }) and !tags[0].is(.{ .exe = "a.exe" }));
-    try testing.expect(tags[0].platforms.contains(.windows_x64) and !tags[0].platforms.contains(.windows_x86));
-    try testing.expect(tags[1].is(.{ .exe = "b.exe" }) and tags[1].platforms.contains(.windows_x86));
-    try testing.expectEqual(0, tags[2].exes.len);
-    try testing.expectEqual(0, (try in(a, testing.allocator, "targets Trails { Kai")).len);
-    const rest = try without(a, source);
-    try testing.expectEqual(source.len, rest.len);
-    try testing.expectEqual(0, (try in(a, testing.allocator, rest)).len);
-    try testing.expect(std.mem.indexOf(u8, rest, "static s: Unknown;") != null);
-}
+    test "families in a file, with what else is in it unknown, and none in one that's wrong" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const source =
+            \\namespace Trails {
+            \\    targets Trails { [Exes("kai.exe")] Kai: x64, [Wraith.Exes({ "a.exe", "b.exe" })] Cs2: { windows-x86, linux-x64 }, Any }
+            \\    static s: Unknown;
+            \\}
+        ;
+        const sets = try in(a, testing.allocator, source);
+        try testing.expectEqual(1, sets.len);
+        const tags = sets[0].tags;
+        try testing.expectEqualStrings("Kai", tags[0].name);
+        try testing.expect(tags[0].is(.{ .exe = "KAI.exe" }) and !tags[0].is(.{ .exe = "a.exe" }));
+        try testing.expect(tags[0].platforms.contains(.windows_x64) and !tags[0].platforms.contains(.windows_x86));
+        try testing.expect(tags[1].is(.{ .exe = "b.exe" }) and tags[1].platforms.contains(.windows_x86));
+        try testing.expectEqual(0, tags[2].exes.len);
+        try testing.expectEqual(0, (try in(a, testing.allocator, "targets Trails { Kai")).len);
+        const rest = try without(a, source);
+        try testing.expectEqual(source.len, rest.len);
+        try testing.expectEqual(0, (try in(a, testing.allocator, rest)).len);
+        try testing.expect(std.mem.indexOf(u8, rest, "static s: Unknown;") != null);
+    }
 
-test "a tag built on another has what it doesn't say itself" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const tags = (try in(arena.allocator(), testing.allocator, "targets G { [Packed, StartWithProxy, GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One, Last, [Packed(steam)] Steams, [Packed({ call: \"a.dll!B\" })] Calls }"))[0].tags;
-    for (tags, [_]?[]const u8{ "auto", "auto", null, "steam", "a.dll!B" }) |t, want| try testing.expectEqualDeep(want, t.packed_until);
-    try testing.expect(tags[0].start_with_proxy and tags[1].start_with_proxy and !tags[2].start_with_proxy);
-    try testing.expectEqual(0, tags[1].base.?);
-    try testing.expectEqual(.id_and_exe, tags[1].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
-    try testing.expectEqual(.id, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
-    try testing.expect(tags[1].platforms.contains(.windows_x64) and !tags[1].platforms.contains(.windows_x86));
-}
+    test "a tag built on another has what it doesn't say itself" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const tags = (try in(arena.allocator(), testing.allocator, "targets G { [Packed, StartWithProxy, GameId(\"steam.1\"), Exes(\"a.exe\")] One: x64, [Exes(\"b.exe\")] Other: One, Last, [Packed(steam)] Steams, [Packed({ call: \"a.dll!B\" })] Calls }"))[0].tags;
+        for (tags, [_]?[]const u8{ "auto", "auto", null, "steam", "a.dll!B" }) |t, want| try testing.expectEqualDeep(want, t.packed_until);
+        try testing.expect(tags[0].start_with_proxy and tags[1].start_with_proxy and !tags[2].start_with_proxy);
+        try testing.expectEqual(0, tags[1].base.?);
+        try testing.expectEqual(.id_and_exe, tags[1].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
+        try testing.expectEqual(.id, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.1"} }).?);
+        try testing.expect(tags[1].platforms.contains(.windows_x64) and !tags[1].platforms.contains(.windows_x86));
+    }
 
-test "a tag's game, by its id, else its exe, else its engine" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const tags = (try in(arena.allocator(), testing.allocator,
-        \\targets G {
-        \\    [GameId("steam.1"), Exes("a.exe")] Exe,
-        \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,
-        \\    [Engine(unity), Without("example.b"), Depends({ "unity@1.0", "granite" })] Made,
-        \\    [Engine(nothing)] Unknown,
-        \\    [Engine({ custom: "FDK" })] Fdk,
-        \\    [GameId("steam.3"), Engine({ custom: "FDK" })] Kai,
-        \\}
-    ))[0].tags;
-    const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = "unity" };
-    try testing.expectEqual(.id, tags[0].match(here));
-    try testing.expectEqual(.id_and_exe, tags[0].match(.{ .exe = "A.exe", .ids = &.{"steam.1"} }));
-    try testing.expectEqual(.exe, tags[0].match(.{ .exe = "a.exe", .ids = &.{"steam.2"} }));
-    try testing.expectEqual(null, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.2"} }));
-    try testing.expectEqual(.id, tags[1].match(here));
-    try testing.expect(!tags[1].is(.{ .ids = &.{"steam.2"} }));
-    try testing.expectEqual(.engine, tags[2].match(here));
-    try testing.expect(!tags[2].is(.{ .engine = "unreal" }) and !tags[2].is(.{}));
-    try testing.expectEqualStrings("example.b", tags[2].without[0]);
-    try testing.expectEqual(2, tags[2].depends.len);
-    try testing.expectEqualStrings("unity", tags[2].depends[0].id.slice());
-    try testing.expectEqualStrings("unity@1.0", try dependencyText(arena.allocator(), tags[2].depends[0]));
-    try testing.expectEqualStrings("granite", try dependencyText(arena.allocator(), tags[2].depends[1]));
-    try testing.expect(tags[3].namesNothing() and !tags[3].is(.{}));
-    // A tag with no game matches every game on its engine
-    try testing.expectEqualStrings("FDK", statedEngine(tags, .{ .ids = &.{"steam.3"} }).?);
-    try testing.expectEqual(null, statedEngine(tags, .{ .ids = &.{"steam.1"} }));
-    try testing.expectEqual(.engine, tags[4].match(.{ .engine = "fdk" }));
-    try testing.expectEqual(null, tags[5].match(.{ .ids = &.{"steam.4"}, .engine = "FDK" }));
+    test "a tag's game, by its id, else its exe, else its engine" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const tags = (try in(arena.allocator(), testing.allocator,
+            \\targets G {
+            \\    [GameId("steam.1"), Exes("a.exe")] Exe,
+            \\    [Wraith.GameId({ "steam.1", "gog.2" })] Id,
+            \\    [Engine(unity), Without("example.b"), Depends({ "unity@1.0", "granite" })] Made,
+            \\    [Engine(nothing)] Unknown,
+            \\    [Engine({ custom: "FDK" })] Fdk,
+            \\    [GameId("steam.3"), Engine({ custom: "FDK" })] Kai,
+            \\}
+        ))[0].tags;
+        const here: Here = .{ .exe = "b.exe", .ids = &.{ "steam.1", "x" }, .engine = "unity" };
+        try testing.expectEqual(.id, tags[0].match(here));
+        try testing.expectEqual(.id_and_exe, tags[0].match(.{ .exe = "A.exe", .ids = &.{"steam.1"} }));
+        try testing.expectEqual(.exe, tags[0].match(.{ .exe = "a.exe", .ids = &.{"steam.2"} }));
+        try testing.expectEqual(null, tags[0].match(.{ .exe = "b.exe", .ids = &.{"steam.2"} }));
+        try testing.expectEqual(.id, tags[1].match(here));
+        try testing.expect(!tags[1].is(.{ .ids = &.{"steam.2"} }));
+        try testing.expectEqual(.engine, tags[2].match(here));
+        try testing.expect(!tags[2].is(.{ .engine = "unreal" }) and !tags[2].is(.{}));
+        try testing.expectEqualStrings("example.b", tags[2].without[0]);
+        try testing.expectEqual(2, tags[2].depends.len);
+        try testing.expectEqualStrings("unity", tags[2].depends[0].id.slice());
+        try testing.expectEqualStrings("unity@1.0", try dependencyText(arena.allocator(), tags[2].depends[0]));
+        try testing.expectEqualStrings("granite", try dependencyText(arena.allocator(), tags[2].depends[1]));
+        try testing.expect(tags[3].namesNothing() and !tags[3].is(.{}));
+        // A tag with no game matches every game on its engine
+        try testing.expectEqualStrings("FDK", statedEngine(tags, .{ .ids = &.{"steam.3"} }).?);
+        try testing.expectEqual(null, statedEngine(tags, .{ .ids = &.{"steam.1"} }));
+        try testing.expectEqual(.engine, tags[4].match(.{ .engine = "fdk" }));
+        try testing.expectEqual(null, tags[5].match(.{ .ids = &.{"steam.4"}, .engine = "FDK" }));
+    }
+};
+
+test {
+    _ = tests;
 }

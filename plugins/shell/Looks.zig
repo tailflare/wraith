@@ -184,10 +184,16 @@ fn Cells(comptime T: type) type {
     };
 }
 
-test "numbers of each go back to what they came from" {
-    const testing = std.testing;
-    const v: math.Vec3f = .{ .x = 1, .y = -2, .z = 3.5 };
-    try testing.expectEqual(v, Axes(math.Vec3f).from(Axes(math.Vec3f).numbers(v)));
-    const m: math.Mat4f = .translation(v);
-    try testing.expectEqual(m, Cells(math.Mat4f).from(Cells(math.Mat4f).numbers(m)));
+const tests = struct {
+    test "numbers of each go back to what they came from" {
+        const testing = std.testing;
+        const v: math.Vec3f = .{ .x = 1, .y = -2, .z = 3.5 };
+        try testing.expectEqual(v, Axes(math.Vec3f).from(Axes(math.Vec3f).numbers(v)));
+        const m: math.Mat4f = .translation(v);
+        try testing.expectEqual(m, Cells(math.Mat4f).from(Cells(math.Mat4f).numbers(m)));
+    }
+};
+
+test {
+    _ = tests;
 }

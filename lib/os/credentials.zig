@@ -45,17 +45,23 @@ pub fn delete(gpa: std.mem.Allocator, target: []const u8) Error!void {
     _ = Cred.CredDeleteW(target_w, .CRED_TYPE_GENERIC, 0);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a secret is saved, read and deleted" {
-    const gpa = testing.allocator;
-    const target = "Wraith test secret";
-    try write(gpa, target, "someone", "hush");
-    const got = (try read(gpa, target)).?;
-    defer gpa.free(got.user);
-    defer gpa.free(got.secret);
-    try testing.expectEqualStrings("someone", got.user);
-    try testing.expectEqualStrings("hush", got.secret);
-    try delete(gpa, target);
-    try testing.expectEqual(null, try read(gpa, target));
+    test "a secret is saved, read and deleted" {
+        const gpa = testing.allocator;
+        const target = "Wraith test secret";
+        try write(gpa, target, "someone", "hush");
+        const got = (try read(gpa, target)).?;
+        defer gpa.free(got.user);
+        defer gpa.free(got.secret);
+        try testing.expectEqualStrings("someone", got.user);
+        try testing.expectEqualStrings("hush", got.secret);
+        try delete(gpa, target);
+        try testing.expectEqual(null, try read(gpa, target));
+    }
+};
+
+test {
+    _ = tests;
 }

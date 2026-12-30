@@ -148,43 +148,49 @@ const Marks = struct {
     }
 };
 
-const testing = std.testing;
-const devices = @import("lib_devices");
+const tests = struct {
+    const testing = std.testing;
+    const devices = @import("lib_devices");
 
-test "D3D9 marks go before a reset, and frames never wait for one that isn't there" {
-    const d: devices.d3d9.Device = try .create(.{});
-    defer d.destroy();
-    const device: W.Device = .of(.{ .d3d9 = .{ .device = @intFromPtr(d.device), .swapChain = 0, .isEx = false } });
-    var q: Queued = .{};
-    defer q.letGo();
-    for (0..6) |_| q.shown(&device, 1);
-    try testing.expect(q.on == .marks);
-    try testing.expectEqual(6, q.on.marks.count);
-    q.letGo();
-    try testing.expect(d.reset(128, 96));
-    q.shown(&device, 2);
-    try testing.expect(q.on == .marks);
-    q.shown(&device, null);
-    try testing.expect(q.on == .none);
-}
+    test "D3D9 marks go before a reset, and frames never wait for one that isn't there" {
+        const d: devices.d3d9.Device = try .create(.{});
+        defer d.destroy();
+        const device: W.Device = .of(.{ .d3d9 = .{ .device = @intFromPtr(d.device), .swapChain = 0, .isEx = false } });
+        var q: Queued = .{};
+        defer q.letGo();
+        for (0..6) |_| q.shown(&device, 1);
+        try testing.expect(q.on == .marks);
+        try testing.expectEqual(6, q.on.marks.count);
+        q.letGo();
+        try testing.expect(d.reset(128, 96));
+        q.shown(&device, 2);
+        try testing.expect(q.on == .marks);
+        q.shown(&device, null);
+        try testing.expect(q.on == .none);
+    }
 
-test "D3D11's own limit is put back" {
-    const game: devices.d3d11.SwapChain = try .create();
-    defer game.destroy();
-    const one = com.query(Dxgi.IDXGIDevice1, game.device).?;
-    defer _ = one.Release();
-    const device: W.Device = .of(.{ .d3d11 = .{ .device = @intFromPtr(game.device), .context = 0, .swapChain = 0 } });
-    var was: u32 = 0;
-    try testing.expect(com.ok(one.GetMaximumFrameLatency(&was)));
-    var q: Queued = .{};
-    q.shown(&device, 1);
-    // The game's
-    _ = one.SetMaximumFrameLatency(5);
-    q.shown(&device, 1);
-    var now: u32 = 0;
-    _ = one.GetMaximumFrameLatency(&now);
-    try testing.expectEqual(1, now);
-    q.shown(&device, null);
-    _ = one.GetMaximumFrameLatency(&now);
-    try testing.expectEqual(was, now);
+    test "D3D11's own limit is put back" {
+        const game: devices.d3d11.SwapChain = try .create();
+        defer game.destroy();
+        const one = com.query(Dxgi.IDXGIDevice1, game.device).?;
+        defer _ = one.Release();
+        const device: W.Device = .of(.{ .d3d11 = .{ .device = @intFromPtr(game.device), .context = 0, .swapChain = 0 } });
+        var was: u32 = 0;
+        try testing.expect(com.ok(one.GetMaximumFrameLatency(&was)));
+        var q: Queued = .{};
+        q.shown(&device, 1);
+        // The game's
+        _ = one.SetMaximumFrameLatency(5);
+        q.shown(&device, 1);
+        var now: u32 = 0;
+        _ = one.GetMaximumFrameLatency(&now);
+        try testing.expectEqual(1, now);
+        q.shown(&device, null);
+        _ = one.GetMaximumFrameLatency(&now);
+        try testing.expectEqual(was, now);
+    }
+};
+
+test {
+    _ = tests;
 }

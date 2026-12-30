@@ -575,148 +575,154 @@ fn showAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
     return os.process.showFile(c.a, full);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "files are written whole, added to, read, listed, moved and removed, inside where they're from" {
-    const Harness = @import("../Harness.zig");
-    const on = testing.io;
-    const a = testing.allocator;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(on, ".", a);
-    defer a.free(root);
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "example.first", .folder = root, .about = null };
-    const f: W.Files = .from(&it);
+    test "files are written whole, added to, read, listed, moved and removed, inside where they're from" {
+        const Harness = @import("../Harness.zig");
+        const on = testing.io;
+        const a = testing.allocator;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(on, ".", a);
+        defer a.free(root);
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "example.first", .folder = root, .about = null };
+        const f: W.Files = .from(&it);
 
-    try f.write(.plugin, "saves/a.txt", "one");
-    try f.append(.plugin, "saves/a.txt", " two");
-    const blob = try f.read(.plugin, "saves/a.txt");
-    defer blob.owner.drop();
-    try testing.expectEqualStrings("one two", blob.bytes.slice());
-    const all = (try f.list(.plugin, "saves"));
-    try testing.expectEqual(1, all.len);
-    try testing.expectEqualStrings("a.txt", all[0].name.slice());
-    try testing.expectEqual(7, all[0].size);
-    const modified = all[0].modified;
-    const one = try f.info(.plugin, "saves/a.txt");
-    try testing.expectEqual(one.modified, modified);
-    const folders = (try f.list(.plugin, "."));
-    try testing.expectEqual(1, folders.len);
-    try testing.expect(folders[0].isFolder);
+        try f.write(.plugin, "saves/a.txt", "one");
+        try f.append(.plugin, "saves/a.txt", " two");
+        const blob = try f.read(.plugin, "saves/a.txt");
+        defer blob.owner.drop();
+        try testing.expectEqualStrings("one two", blob.bytes.slice());
+        const all = (try f.list(.plugin, "saves"));
+        try testing.expectEqual(1, all.len);
+        try testing.expectEqualStrings("a.txt", all[0].name.slice());
+        try testing.expectEqual(7, all[0].size);
+        const modified = all[0].modified;
+        const one = try f.info(.plugin, "saves/a.txt");
+        try testing.expectEqual(one.modified, modified);
+        const folders = (try f.list(.plugin, "."));
+        try testing.expectEqual(1, folders.len);
+        try testing.expect(folders[0].isFolder);
 
-    try testing.expectError(error.WrongKind, f.read(.plugin, "saves"));
-    try testing.expectError(error.NotEmpty, f.remove(.plugin, "saves"));
-    try testing.expectError(error.Exists, f.move(.plugin, "saves/a.txt", .plugin, "saves"));
-    try f.move(.plugin, "saves/a.txt", .plugin, "old/b.txt");
-    try testing.expectError(error.NotFound, f.info(.plugin, "saves/a.txt"));
-    try f.remove(.plugin, "saves");
-    try f.makeFolder(.plugin, "x/y");
-    try testing.expect((try f.info(.plugin, "x/y")).isFolder);
+        try testing.expectError(error.WrongKind, f.read(.plugin, "saves"));
+        try testing.expectError(error.NotEmpty, f.remove(.plugin, "saves"));
+        try testing.expectError(error.Exists, f.move(.plugin, "saves/a.txt", .plugin, "saves"));
+        try f.move(.plugin, "saves/a.txt", .plugin, "old/b.txt");
+        try testing.expectError(error.NotFound, f.info(.plugin, "saves/a.txt"));
+        try f.remove(.plugin, "saves");
+        try f.makeFolder(.plugin, "x/y");
+        try testing.expect((try f.info(.plugin, "x/y")).isFolder);
 
-    try f.writeZip(.plugin, "x/all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
-    const zipped = (try f.readZip(.plugin, "x/all.zip"));
-    try testing.expectEqual(1, zipped.len);
-    try testing.expectEqualStrings("in/a.txt", zipped[0].path.slice());
-    try testing.expectEqualStrings("one", zipped[0].data.slice());
-    try f.write(.plugin, "x/b.txt", "not one");
-    try testing.expectError(error.Failed, f.readZip(.plugin, "x/b.txt"));
-    try testing.expectEqualStrings("", (try f.version(.plugin, "x/b.txt")).version.slice());
-    const system = (try os.module.pathOf(a, os.module.findBase("kernel32.dll").?)).?;
-    defer a.free(system);
-    try testing.expect((try f.version(.plugin, system)).version.slice().len > 0);
-    try testing.expectError(error.NotFound, f.version(.plugin, "x/none"));
+        try f.writeZip(.plugin, "x/all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
+        const zipped = (try f.readZip(.plugin, "x/all.zip"));
+        try testing.expectEqual(1, zipped.len);
+        try testing.expectEqualStrings("in/a.txt", zipped[0].path.slice());
+        try testing.expectEqualStrings("one", zipped[0].data.slice());
+        try f.write(.plugin, "x/b.txt", "not one");
+        try testing.expectError(error.Failed, f.readZip(.plugin, "x/b.txt"));
+        try testing.expectEqualStrings("", (try f.version(.plugin, "x/b.txt")).version.slice());
+        const system = (try os.module.pathOf(a, os.module.findBase("kernel32.dll").?)).?;
+        defer a.free(system);
+        try testing.expect((try f.version(.plugin, system)).version.slice().len > 0);
+        try testing.expectError(error.NotFound, f.version(.plugin, "x/none"));
 
-    it.things = &h.plugins[0].things;
-    const to = try f.create(.plugin, "parts/a.txt");
-    try to.write("one");
-    try to.write(" two");
-    try testing.expectError(error.NotFound, f.info(.plugin, "parts/a.txt"));
-    try to.finish();
-    to.drop();
-    const dropped = try f.create(.plugin, "parts/a.txt");
-    try dropped.write("three");
-    dropped.drop();
-    try testing.expectEqual(1, (try f.list(.plugin, "parts")).len);
-    const reader = try f.open(.plugin, "parts/a.txt");
-    defer reader.drop();
-    try testing.expectEqual(7, reader.size().?);
-    const last = try reader.read(4, 100);
-    defer last.owner.drop();
-    try testing.expectEqualStrings("two", last.bytes.slice());
-    try testing.expectError(error.NotFound, f.open(.plugin, "parts/none"));
-    try testing.expectError(error.WrongKind, f.create(.plugin, "parts"));
+        it.things = &h.plugins[0].things;
+        const to = try f.create(.plugin, "parts/a.txt");
+        try to.write("one");
+        try to.write(" two");
+        try testing.expectError(error.NotFound, f.info(.plugin, "parts/a.txt"));
+        try to.finish();
+        to.drop();
+        const dropped = try f.create(.plugin, "parts/a.txt");
+        try dropped.write("three");
+        dropped.drop();
+        try testing.expectEqual(1, (try f.list(.plugin, "parts")).len);
+        const reader = try f.open(.plugin, "parts/a.txt");
+        defer reader.drop();
+        try testing.expectEqual(7, reader.size().?);
+        const last = try reader.read(4, 100);
+        defer last.owner.drop();
+        try testing.expectEqualStrings("two", last.bytes.slice());
+        try testing.expectError(error.NotFound, f.open(.plugin, "parts/none"));
+        try testing.expectError(error.WrongKind, f.create(.plugin, "parts"));
 
-    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "../other"));
-    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, ""));
-    try testing.expectError(error.InvalidPath, f.fullPath(.data, "a"));
-    try testing.expectEqualStrings("no data folder here", rt.explanation(h.runtime, error.InvalidPath));
-    const full = try f.fullPath(.plugin, "x/y");
-    try testing.expect(std.mem.startsWith(u8, full, root));
-}
+        try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "../other"));
+        try testing.expectError(error.InvalidPath, f.fullPath(.plugin, ""));
+        try testing.expectError(error.InvalidPath, f.fullPath(.data, "a"));
+        try testing.expectEqualStrings("no data folder here", rt.explanation(h.runtime, error.InvalidPath));
+        const full = try f.fullPath(.plugin, "x/y");
+        try testing.expect(std.mem.startsWith(u8, full, root));
+    }
 
-test "the project's code has its files as they are in memory" {
-    const Harness = @import("../Harness.zig");
-    const on = testing.io;
-    const a = testing.allocator;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(on, ".", a);
-    defer a.free(root);
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
-    defer project.deinit();
-    var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "project", .folder = null, .project = &project, .about = null };
-    const f: W.Files = .from(&it);
+    test "the project's code has its files as they are in memory" {
+        const Harness = @import("../Harness.zig");
+        const on = testing.io;
+        const a = testing.allocator;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(on, ".", a);
+        defer a.free(root);
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
+        defer project.deinit();
+        var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "project", .folder = null, .project = &project, .about = null };
+        const f: W.Files = .from(&it);
 
-    // Before it's saved anywhere
-    try project.write("Files/a.txt", "one");
-    const blob = try f.read(.plugin, "files\\A.txt");
-    defer blob.owner.drop();
-    try testing.expectEqualStrings("one", blob.bytes.slice());
-    try testing.expectError(error.NotFound, f.read(.plugin, "Files/b.txt"));
-    try testing.expectError(error.WrongKind, f.read(.plugin, "Files"));
-    try testing.expectError(error.InvalidPath, f.read(.plugin, "../a.txt"));
-    try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "Files/a.txt"));
+        // Before it's saved anywhere
+        try project.write("Files/a.txt", "one");
+        const blob = try f.read(.plugin, "files\\A.txt");
+        defer blob.owner.drop();
+        try testing.expectEqualStrings("one", blob.bytes.slice());
+        try testing.expectError(error.NotFound, f.read(.plugin, "Files/b.txt"));
+        try testing.expectError(error.WrongKind, f.read(.plugin, "Files"));
+        try testing.expectError(error.InvalidPath, f.read(.plugin, "../a.txt"));
+        try testing.expectError(error.InvalidPath, f.fullPath(.plugin, "Files/a.txt"));
 
-    try f.append(.plugin, "Files/a.txt", " two");
-    try f.write(.plugin, "Files/in/b.txt", "b");
-    const all = try f.list(.plugin, "files");
-    try testing.expectEqual(2, all.len);
-    try testing.expectEqualStrings("a.txt", all[0].name.slice());
-    try testing.expectEqual(7, all[0].size);
-    try testing.expect(all[1].isFolder);
-    try testing.expectEqual(1, (try f.list(.plugin, ".")).len);
-    try testing.expectError(error.NotFound, f.list(.plugin, "none"));
-    try testing.expect((try f.info(.plugin, "Files/in")).isFolder);
-    try testing.expectError(error.Exists, f.move(.plugin, "Files/a.txt", .plugin, "Files/in/b.txt"));
-    try f.move(.plugin, "Files/a.txt", .plugin, "c.txt");
-    try testing.expectError(error.NotFound, f.info(.plugin, "Files/a.txt"));
-    try testing.expectError(error.NotEmpty, f.remove(.plugin, "Files"));
-    try f.move(.plugin, "Files", .plugin, "Moved");
-    try testing.expectError(error.NotFound, f.info(.plugin, "Files"));
-    try f.remove(.plugin, "Moved/in/b.txt");
-    try f.writeZip(.plugin, "all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
-    try testing.expectEqualStrings("one", (try f.readZip(.plugin, "all.zip"))[0].data.slice());
+        try f.append(.plugin, "Files/a.txt", " two");
+        try f.write(.plugin, "Files/in/b.txt", "b");
+        const all = try f.list(.plugin, "files");
+        try testing.expectEqual(2, all.len);
+        try testing.expectEqualStrings("a.txt", all[0].name.slice());
+        try testing.expectEqual(7, all[0].size);
+        try testing.expect(all[1].isFolder);
+        try testing.expectEqual(1, (try f.list(.plugin, ".")).len);
+        try testing.expectError(error.NotFound, f.list(.plugin, "none"));
+        try testing.expect((try f.info(.plugin, "Files/in")).isFolder);
+        try testing.expectError(error.Exists, f.move(.plugin, "Files/a.txt", .plugin, "Files/in/b.txt"));
+        try f.move(.plugin, "Files/a.txt", .plugin, "c.txt");
+        try testing.expectError(error.NotFound, f.info(.plugin, "Files/a.txt"));
+        try testing.expectError(error.NotEmpty, f.remove(.plugin, "Files"));
+        try f.move(.plugin, "Files", .plugin, "Moved");
+        try testing.expectError(error.NotFound, f.info(.plugin, "Files"));
+        try f.remove(.plugin, "Moved/in/b.txt");
+        try f.writeZip(.plugin, "all.zip", &[_]W.FileData{.{ .path = .from("in/a.txt"), .data = .from("one") }});
+        try testing.expectEqualStrings("one", (try f.readZip(.plugin, "all.zip"))[0].data.slice());
 
-    it.things = &h.plugins[0].things;
-    const to = try f.create(.plugin, "new.txt");
-    try to.write("new");
-    try to.finish();
-    to.drop();
-    const reader = try f.open(.plugin, "New.txt");
-    defer reader.drop();
-    const new = try reader.read(1, 9);
-    defer new.owner.drop();
-    try testing.expectEqualStrings("ew", new.bytes.slice());
+        it.things = &h.plugins[0].things;
+        const to = try f.create(.plugin, "new.txt");
+        try to.write("new");
+        try to.finish();
+        to.drop();
+        const reader = try f.open(.plugin, "New.txt");
+        defer reader.drop();
+        const new = try reader.read(1, 9);
+        defer new.owner.drop();
+        try testing.expectEqualStrings("ew", new.bytes.slice());
 
-    // Whole paths are the folder's, which only has what's saved
-    project.folder = try a.dupe(u8, root);
-    const full = try f.fullPath(.plugin, "c.txt");
-    try testing.expect(std.mem.startsWith(u8, full, root));
-    try testing.expectError(error.NotFound, f.info(.plugin, full));
+        // Whole paths are the folder's, which only has what's saved
+        project.folder = try a.dupe(u8, root);
+        const full = try f.fullPath(.plugin, "c.txt");
+        try testing.expect(std.mem.startsWith(u8, full, root));
+        try testing.expectError(error.NotFound, f.info(.plugin, full));
+    }
+};
+
+test {
+    _ = tests;
 }

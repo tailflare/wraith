@@ -1052,34 +1052,40 @@ fn hideTold(t: *Texture) void {
     t.saved.clear();
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's under the mouse stays there as it's zoomed" {
-    const at: Vec2f = .{ .x = 30, .y = -10 };
-    const pan: Vec2f = .{ .x = 5, .y = 5 };
-    const to = zoomed(pan, at, 2);
-    // From its middle, in its own pixels
-    try testing.expectEqual(at.sub(pan).scale(2), at.sub(to));
-}
+    test "what's under the mouse stays there as it's zoomed" {
+        const at: Vec2f = .{ .x = 30, .y = -10 };
+        const pan: Vec2f = .{ .x = 5, .y = 5 };
+        const to = zoomed(pan, at, 2);
+        // From its middle, in its own pixels
+        try testing.expectEqual(at.sub(pan).scale(2), at.sub(to));
+    }
 
-test partOf {
-    const size: Vec2f = .{ .x = 100, .y = 50 };
-    try testing.expectEqual(Vec2f{ .x = 0.5, .y = 0.5 }, partOf(.{ .x = 60, .y = 30 }, .{ .x = 10, .y = 5 }, size).?);
-    try testing.expectEqual(null, partOf(.{ .x = 9, .y = 30 }, .{ .x = 10, .y = 5 }, size));
-}
+    test partOf {
+        const size: Vec2f = .{ .x = 100, .y = 50 };
+        try testing.expectEqual(Vec2f{ .x = 0.5, .y = 0.5 }, partOf(.{ .x = 60, .y = 30 }, .{ .x = 10, .y = 5 }, size).?);
+        try testing.expectEqual(null, partOf(.{ .x = 9, .y = 30 }, .{ .x = 10, .y = 5 }, size));
+    }
 
-test "what's a cube, and which parts others have" {
-    const of = Parts.of;
-    const square: @FieldType(W.SeenTexture, "size") = .{ .width = 8, .height = 8 };
-    try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 6 }, of(&.{ .handle = 1, .shape = .cube, .size = square }));
-    try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 12 }, of(&.{ .handle = 1, .shape = .flat, .size = square, .layers = 12 }));
-    try testing.expectEqual(Parts{ .handle = 1, .is = .layers, .count = 6 }, of(&.{ .handle = 1, .shape = .flat, .size = .{ .width = 8, .height = 4 }, .layers = 6 }));
-    try testing.expectEqual(Parts{ .handle = 1, .is = .slices, .count = 4 }, of(&.{ .handle = 1, .shape = .volume, .size = square, .depth = 4 }));
-    try testing.expectEqual(Parts{ .handle = 1 }, of(&.{ .handle = 1, .shape = .flat, .size = square }));
-}
+    test "what's a cube, and which parts others have" {
+        const of = Parts.of;
+        const square: @FieldType(W.SeenTexture, "size") = .{ .width = 8, .height = 8 };
+        try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 6 }, of(&.{ .handle = 1, .shape = .cube, .size = square }));
+        try testing.expectEqual(Parts{ .handle = 1, .is = .sides, .count = 12 }, of(&.{ .handle = 1, .shape = .flat, .size = square, .layers = 12 }));
+        try testing.expectEqual(Parts{ .handle = 1, .is = .layers, .count = 6 }, of(&.{ .handle = 1, .shape = .flat, .size = .{ .width = 8, .height = 4 }, .layers = 6 }));
+        try testing.expectEqual(Parts{ .handle = 1, .is = .slices, .count = 4 }, of(&.{ .handle = 1, .shape = .volume, .size = square, .depth = 4 }));
+        try testing.expectEqual(Parts{ .handle = 1 }, of(&.{ .handle = 1, .shape = .flat, .size = square }));
+    }
 
-test formatName {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    for ([_]Gpu.Format{ .bc7_srgb, .r16g16b16a16_sfloat, .bc1_rgba_unorm, @fromBackingInt(250) }, [_][]const u8{ "BC7 sRGB", "R16G16B16A16 SFLOAT", "BC1 RGBA UNORM", "format 250" }) |format, name| try testing.expectEqualStrings(name, formatName(arena.allocator(), format));
+    test formatName {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        for ([_]Gpu.Format{ .bc7_srgb, .r16g16b16a16_sfloat, .bc1_rgba_unorm, @fromBackingInt(250) }, [_][]const u8{ "BC7 sRGB", "R16G16B16A16 SFLOAT", "BC1 RGBA UNORM", "format 250" }) |format, name| try testing.expectEqualStrings(name, formatName(arena.allocator(), format));
+    }
+};
+
+test {
+    _ = tests;
 }

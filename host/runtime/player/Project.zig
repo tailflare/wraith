@@ -210,79 +210,85 @@ fn placeOf(p: *Project, path: []const u8) usize {
     }.order);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A project with everything it needs.
-const Harness = struct {
-    fibers: Fibers,
-    log: Log,
-    project: Project,
+    /// A project with everything it needs.
+    const Harness = struct {
+        fibers: Fibers,
+        log: Log,
+        project: Project,
 
-    fn init(h: *Harness) !void {
-        try h.fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-        h.log = .init(testing.allocator);
-        h.project = .{ .a = testing.allocator, .fibers = &h.fibers, .log = &h.log };
+        fn init(h: *Harness) !void {
+            try h.fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+            h.log = .init(testing.allocator);
+            h.project = .{ .a = testing.allocator, .fibers = &h.fibers, .log = &h.log };
+        }
+
+        fn deinit(h: *Harness) void {
+            h.project.deinit();
+            h.fibers.deinit();
+            h.log.deinit();
+        }
+
+        fn expect(h: *Harness, path: []const u8, data: []const u8) !void {
+            const got = try h.project.read(testing.allocator, path);
+            defer testing.allocator.free(got);
+            try testing.expectEqualStrings(data, got);
+        }
+    };
+
+    test "files are in order, read, replaced and removed, and paths are checked" {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const p = &h.project;
+        try p.write("b.json", "2");
+        try p.write("a/x.json", "1");
+        try p.write("a/y.txt", "3");
+        try p.write("b.json", "22");
+        try h.expect("b.json", "22");
+        try testing.expectError(error.NotFound, p.read(testing.allocator, "c.json"));
+
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const all = try p.list(arena.allocator(), "", "");
+        try testing.expectEqual(3, all.len);
+        try testing.expectEqualStrings("a/x.json", all[0]);
+        try testing.expectEqualStrings("b.json", all[2]);
+        try testing.expectEqual(1, (try p.list(arena.allocator(), "a/", ".json")).len);
+        p.remove("a/x.json");
+        try testing.expectEqual(2, (try p.list(arena.allocator(), "", "")).len);
+        try testing.expectError(error.InvalidPath, p.write("../a", "x"));
+
+        try testing.expectError(error.InvalidPath, p.replace(&.{ .{ .path = "c.txt", .data = "" }, .{ .path = "../a", .data = "" } }));
+        try h.expect("b.json", "22");
+        const was = p.changes.load(.acquire);
+        try p.replace(&.{ .{ .path = "z.txt", .data = "1" }, .{ .path = "c.txt", .data = "2" }, .{ .path = "z.txt", .data = "3" } });
+        try testing.expectEqual(was + 1, p.changes.load(.acquire));
+        try testing.expectEqual(2, (try p.list(arena.allocator(), "", "")).len);
+        try h.expect("z.txt", "3");
+        try testing.expectError(error.NotFound, p.read(testing.allocator, "b.json"));
     }
 
-    fn deinit(h: *Harness) void {
-        h.project.deinit();
-        h.fibers.deinit();
-        h.log.deinit();
-    }
-
-    fn expect(h: *Harness, path: []const u8, data: []const u8) !void {
-        const got = try h.project.read(testing.allocator, path);
-        defer testing.allocator.free(got);
-        try testing.expectEqualStrings(data, got);
+    test "it begins as what's saved" {
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+        defer testing.allocator.free(root);
+        try tmp.dir.createDirPath(io, "notes");
+        try tmp.dir.writeFile(io, .{ .sub_path = "notes/a.txt", .data = "hi" });
+        try tmp.dir.writeFile(io, .{ .sub_path = ".unsaved.wrp", .data = "" });
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        try h.project.begin(root, "Example");
+        try h.expect("notes/a.txt", "hi");
+        try testing.expectEqual(1, h.project.all.items.len);
     }
 };
 
-test "files are in order, read, replaced and removed, and paths are checked" {
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const p = &h.project;
-    try p.write("b.json", "2");
-    try p.write("a/x.json", "1");
-    try p.write("a/y.txt", "3");
-    try p.write("b.json", "22");
-    try h.expect("b.json", "22");
-    try testing.expectError(error.NotFound, p.read(testing.allocator, "c.json"));
-
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const all = try p.list(arena.allocator(), "", "");
-    try testing.expectEqual(3, all.len);
-    try testing.expectEqualStrings("a/x.json", all[0]);
-    try testing.expectEqualStrings("b.json", all[2]);
-    try testing.expectEqual(1, (try p.list(arena.allocator(), "a/", ".json")).len);
-    p.remove("a/x.json");
-    try testing.expectEqual(2, (try p.list(arena.allocator(), "", "")).len);
-    try testing.expectError(error.InvalidPath, p.write("../a", "x"));
-
-    try testing.expectError(error.InvalidPath, p.replace(&.{ .{ .path = "c.txt", .data = "" }, .{ .path = "../a", .data = "" } }));
-    try h.expect("b.json", "22");
-    const was = p.changes.load(.acquire);
-    try p.replace(&.{ .{ .path = "z.txt", .data = "1" }, .{ .path = "c.txt", .data = "2" }, .{ .path = "z.txt", .data = "3" } });
-    try testing.expectEqual(was + 1, p.changes.load(.acquire));
-    try testing.expectEqual(2, (try p.list(arena.allocator(), "", "")).len);
-    try h.expect("z.txt", "3");
-    try testing.expectError(error.NotFound, p.read(testing.allocator, "b.json"));
-}
-
-test "it begins as what's saved" {
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
-    defer testing.allocator.free(root);
-    try tmp.dir.createDirPath(io, "notes");
-    try tmp.dir.writeFile(io, .{ .sub_path = "notes/a.txt", .data = "hi" });
-    try tmp.dir.writeFile(io, .{ .sub_path = ".unsaved.wrp", .data = "" });
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    try h.project.begin(root, "Example");
-    try h.expect("notes/a.txt", "hi");
-    try testing.expectEqual(1, h.project.all.items.len);
+test {
+    _ = tests;
 }

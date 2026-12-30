@@ -1,6 +1,4 @@
 //! Counts time by who spends it and where. `find` gets an owner's record, and `begin` times a run. Runs nest on the same task, up to the frame they're in: the game's, a tool's, or none.
-
-const std = @import("std");
 const atomic = @import("lib_atomic");
 const os = @import("lib_os");
 const heap = @import("heap.zig");
@@ -287,82 +285,90 @@ pub fn now() u64 {
     return os.time.nanos();
 }
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
 
-test "runs add up, found again by owner, kind and name" {
-    const r = try find("example.timed", .scope, "drawing");
-    try testing.expectEqual(r, try find("example.timed", .scope, "drawing"));
-    try testing.expect(r != try find("example.timed", .plugin, "drawing"));
-    for ([_]u64{ 5, 20, 10 }) |ns| r.add(ns);
-    try testing.expectEqual(Figures{ .calls = 3, .total = 35, .longest = 20, .last = 10 }, r.get());
-    resetAll();
-    try testing.expectEqual(Figures{}, r.get());
-}
+    const testing = std.testing;
 
-test "what runs in something is in its time, each place apart" {
-    const outer = try find("example.nested", .scope, "outer");
-    const inner = try find("example.nested", .scope, "inner");
-    const was = here();
-    inner.add(5);
-    const a = begin(outer);
-    const b = begin(inner);
-    // In itself it isn't counted again
-    const c = begin(outer);
-    try testing.expectEqual(null, c.node);
-    _ = c.end();
-    try testing.expectEqual(b.node.?, here());
-    _ = b.end();
-    _ = a.end();
-    try testing.expectEqual(was, here());
-    try testing.expectEqual(a.node.?, b.node.?.within.?);
-    try testing.expectEqual(1, b.node.?.tally.get().calls);
-    try testing.expectEqual(1, outer.get().calls);
-    try testing.expectEqual(2, inner.get().calls);
-    try testing.expect(outer.get().total >= b.node.?.tally.get().total);
-}
+    test "runs add up, found again by owner, kind and name" {
+        const r = try find("example.timed", .scope, "drawing");
+        try testing.expectEqual(r, try find("example.timed", .scope, "drawing"));
+        try testing.expect(r != try find("example.timed", .plugin, "drawing"));
+        for ([_]u64{ 5, 20, 10 }) |ns| r.add(ns);
+        try testing.expectEqual(Figures{ .calls = 3, .total = 35, .longest = 20, .last = 10 }, r.get());
+        resetAll();
+        try testing.expectEqual(Figures{}, r.get());
+    }
 
-test "in a hook's detour it's whoever's called it, and in what's timed in that it's the plugin's" {
-    const was = here();
-    defer set(was);
-    set(&game);
-    try testing.expectEqual(null, whose());
-    const called = begin(try findHook("example.hooks", 0x1000));
-    const detour = begin(try find("example.hooks", .task, ""));
-    try testing.expectEqual(null, whose());
-    const drawing = begin(try find("example.draws", .phase, "ui"));
-    try testing.expectEqualStrings("example.draws", whose().?);
-    const again = begin(try findHook("example.hooks", 0x2000));
-    try testing.expectEqualStrings("example.draws", whose().?);
-    for ([_]Span{ again, drawing, detour, called }) |s| _ = s.end();
-    // Its tasks elsewhere count as the plugin's
-    set(&background);
-    try testing.expectEqualStrings("", whose().?);
-    const working = begin(try find("example.hooks", .task, ""));
-    try testing.expectEqualStrings("example.hooks", whose().?);
-    _ = working.end();
-}
+    test "what runs in something is in its time, each place apart" {
+        const outer = try find("example.nested", .scope, "outer");
+        const inner = try find("example.nested", .scope, "inner");
+        const was = here();
+        inner.add(5);
+        const a = begin(outer);
+        const b = begin(inner);
+        // In itself it isn't counted again
+        const c = begin(outer);
+        try testing.expectEqual(null, c.node);
+        _ = c.end();
+        try testing.expectEqual(b.node.?, here());
+        _ = b.end();
+        _ = a.end();
+        try testing.expectEqual(was, here());
+        try testing.expectEqual(a.node.?, b.node.?.within.?);
+        try testing.expectEqual(1, b.node.?.tally.get().calls);
+        try testing.expectEqual(1, outer.get().calls);
+        try testing.expectEqual(2, inner.get().calls);
+        try testing.expect(outer.get().total >= b.node.?.tally.get().total);
+    }
 
-test "a thread of ours holds up no one's frame" {
-    const Other = struct {
-        fn run(is: *bool) void {
-            is.* = here() == &background;
-        }
-    };
-    var is = false;
-    (try os.thread.spawn("test", &is, Other.run)).join();
-    try testing.expect(is);
-}
+    test "in a hook's detour it's whoever's called it, and in what's timed in that it's the plugin's" {
+        const was = here();
+        defer set(was);
+        set(&game);
+        try testing.expectEqual(null, whose());
+        const called = begin(try findHook("example.hooks", 0x1000));
+        const detour = begin(try find("example.hooks", .task, ""));
+        try testing.expectEqual(null, whose());
+        const drawing = begin(try find("example.draws", .phase, "ui"));
+        try testing.expectEqualStrings("example.draws", whose().?);
+        const again = begin(try findHook("example.hooks", 0x2000));
+        try testing.expectEqualStrings("example.draws", whose().?);
+        for ([_]Span{ again, drawing, detour, called }) |s| _ = s.end();
+        // Its tasks elsewhere count as the plugin's
+        set(&background);
+        try testing.expectEqualStrings("", whose().?);
+        const working = begin(try find("example.hooks", .task, ""));
+        try testing.expectEqualStrings("example.hooks", whose().?);
+        _ = working.end();
+    }
 
-test "a heap's calls are timed while they're asked to be" {
-    const r = try heap.find("example.timed", "calls");
-    const a = r.allocator();
-    a.destroy(try a.create(u64));
-    for (&r.calls.values) |*t| try testing.expectEqual(0, t.get().calls);
-    timeCalls(true);
-    defer timeCalls(false);
-    a.destroy(try a.create(u64));
-    try testing.expectEqual(1, r.calls.getPtr(.alloc).get().calls);
-    try testing.expectEqual(1, r.calls.getPtr(.free).get().calls);
-    resetAll();
-    try testing.expectEqual(0, r.calls.getPtr(.free).get().calls);
+    test "a thread of ours holds up no one's frame" {
+        const Other = struct {
+            fn run(is: *bool) void {
+                is.* = here() == &background;
+            }
+        };
+        var is = false;
+        (try os.thread.spawn("test", &is, Other.run)).join();
+        try testing.expect(is);
+    }
+
+    test "a heap's calls are timed while they're asked to be" {
+        const r = try heap.find("example.timed", "calls");
+        const a = r.allocator();
+        a.destroy(try a.create(u64));
+        for (&r.calls.values) |*t| try testing.expectEqual(0, t.get().calls);
+        timeCalls(true);
+        defer timeCalls(false);
+        a.destroy(try a.create(u64));
+        try testing.expectEqual(1, r.calls.getPtr(.alloc).get().calls);
+        try testing.expectEqual(1, r.calls.getPtr(.free).get().calls);
+        resetAll();
+        try testing.expectEqual(0, r.calls.getPtr(.free).get().calls);
+    }
+};
+
+test {
+    _ = tests;
 }

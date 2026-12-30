@@ -140,64 +140,70 @@ pub fn isSafe(file: []const u8) bool {
     return true;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "addresses are tidied, and files stay in their repository" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var why: Why = .{ .a = a };
-    try testing.expectEqualStrings("https://example.com/plugins", try addressOf(a, " HTTPS://example.com/plugins// ", &why));
-    try testing.expectEqualStrings("C:\\plugins", try addressOf(a, "\"C:\\plugins\\\"", &why));
-    for ([_][]const u8{ "http://example.com", "https://", "https://example.com/?a=1", "plugins", "" }) |bad| try testing.expectError(error.Failed, addressOf(a, bad, &why));
-    for ([_][]const u8{ "a-1.0.wrp", "old/a.wrp", "https://example.com/a.wrp" }) |good| try testing.expect(isSafe(good));
-    for ([_][]const u8{ "", "../a.wrp", "old\\..\\..\\a.wrp", "C:\\a.wrp", "\\\\example\\a.wrp", "/a.wrp", "http://example.com/a.wrp" }) |bad| try testing.expect(!isSafe(bad));
-}
+    test "addresses are tidied, and files stay in their repository" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var why: Why = .{ .a = a };
+        try testing.expectEqualStrings("https://example.com/plugins", try addressOf(a, " HTTPS://example.com/plugins// ", &why));
+        try testing.expectEqualStrings("C:\\plugins", try addressOf(a, "\"C:\\plugins\\\"", &why));
+        for ([_][]const u8{ "http://example.com", "https://", "https://example.com/?a=1", "plugins", "" }) |bad| try testing.expectError(error.Failed, addressOf(a, bad, &why));
+        for ([_][]const u8{ "a-1.0.wrp", "old/a.wrp", "https://example.com/a.wrp" }) |good| try testing.expect(isSafe(good));
+        for ([_][]const u8{ "", "../a.wrp", "old\\..\\..\\a.wrp", "C:\\a.wrp", "\\\\example\\a.wrp", "/a.wrp", "http://example.com/a.wrp" }) |bad| try testing.expect(!isSafe(bad));
+    }
 
-fn publish(io: std.Io, dir: std.Io.Dir, pair: ?*const install.keys.Pair, text: []const u8) !void {
-    try dir.writeFile(io, .{ .sub_path = root.plugins_name, .data = text });
-    const p = pair orelse return;
-    try dir.writeFile(io, .{ .sub_path = key_name, .data = &p.public });
-    try dir.writeFile(io, .{ .sub_path = root.plugins_name ++ ".sig", .data = &try install.keys.sign(text, &p.secret) });
-}
+    fn publish(io: std.Io, dir: std.Io.Dir, pair: ?*const install.keys.Pair, text: []const u8) !void {
+        try dir.writeFile(io, .{ .sub_path = root.plugins_name, .data = text });
+        const p = pair orelse return;
+        try dir.writeFile(io, .{ .sub_path = key_name, .data = &p.public });
+        try dir.writeFile(io, .{ .sub_path = root.plugins_name ++ ".sig", .data = &try install.keys.sign(text, &p.secret) });
+    }
 
-test "its key is pinned, and one that can't be had is as it was saved, without stopping others" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    var why: Why = .{ .a = a };
-    for ([_][]const u8{ "signed", "plain", "empty" }) |name| try tmp.dir.createDirPath(io, name);
-    var in_signed = try tmp.dir.openDir(io, "signed", .{});
-    defer in_signed.close(io);
-    var in_plain = try tmp.dir.openDir(io, "plain", .{});
-    defer in_plain.close(io);
-    const one = "{\"plugins\":[{\"id\":\"tools\",\"essential\":true,\"releases\":[]}],\"disabled\":[],\"pulled\":[]}";
-    const pair = install.keys.generate(io);
-    try publish(io, in_signed, &pair, one);
-    try publish(io, in_plain, null, one);
+    test "its key is pinned, and one that can't be had is as it was saved, without stopping others" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        var why: Why = .{ .a = a };
+        for ([_][]const u8{ "signed", "plain", "empty" }) |name| try tmp.dir.createDirPath(io, name);
+        var in_signed = try tmp.dir.openDir(io, "signed", .{});
+        defer in_signed.close(io);
+        var in_plain = try tmp.dir.openDir(io, "plain", .{});
+        defer in_plain.close(io);
+        const one = "{\"plugins\":[{\"id\":\"tools\",\"essential\":true,\"releases\":[]}],\"disabled\":[],\"pulled\":[]}";
+        const pair = install.keys.generate(io);
+        try publish(io, in_signed, &pair, one);
+        try publish(io, in_plain, null, one);
 
-    const x = try look(a, &api, io, try std.fs.path.join(a, &.{ top, "signed" }), &why);
-    try testing.expectEqualStrings(&pair.public, x.added.key.?);
-    const y = try look(a, &api, io, try std.fs.path.join(a, &.{ top, "plain" }), &why);
-    try testing.expectEqual(null, y.added.key);
-    try testing.expectError(error.Failed, look(a, &api, io, try std.fs.path.join(a, &.{ top, "empty" }), &why));
+        const x = try look(a, &api, io, try std.fs.path.join(a, &.{ top, "signed" }), &why);
+        try testing.expectEqualStrings(&pair.public, x.added.key.?);
+        const y = try look(a, &api, io, try std.fs.path.join(a, &.{ top, "plain" }), &why);
+        try testing.expectEqual(null, y.added.key);
+        try testing.expectError(error.Failed, look(a, &api, io, try std.fs.path.join(a, &.{ top, "empty" }), &why));
 
-    const saved = try std.fs.path.join(a, &.{ top, "saved" });
-    const gone: Added = .{ .address = try std.fs.path.join(a, &.{ top, "gone" }) };
-    const all = try getAll(a, &api, io, &.{ x.added, gone, y.added }, saved);
-    try testing.expect(all[0].problem == null and all[2].problem == null and all[1].problem != null);
-    try testing.expectEqual(1, all[2].plugins.plugins.len);
-    try testing.expectEqual(0, all[1].plugins.plugins.len);
+        const saved = try std.fs.path.join(a, &.{ top, "saved" });
+        const gone: Added = .{ .address = try std.fs.path.join(a, &.{ top, "gone" }) };
+        const all = try getAll(a, &api, io, &.{ x.added, gone, y.added }, saved);
+        try testing.expect(all[0].problem == null and all[2].problem == null and all[1].problem != null);
+        try testing.expectEqual(1, all[2].plugins.plugins.len);
+        try testing.expectEqual(0, all[1].plugins.plugins.len);
 
-    // Signed by another key since, so it's not read
-    const other = install.keys.generate(io);
-    try publish(io, in_signed, &other, "{\"plugins\":[],\"disabled\":[],\"pulled\":[]}");
-    const forged = try getAll(a, &api, io, &.{x.added}, saved);
-    try testing.expect(std.mem.find(u8, forged[0].problem.?, "isn't signed") != null);
-    try testing.expectEqual(1, forged[0].plugins.plugins.len);
+        // Signed by another key since, so it's not read
+        const other = install.keys.generate(io);
+        try publish(io, in_signed, &other, "{\"plugins\":[],\"disabled\":[],\"pulled\":[]}");
+        const forged = try getAll(a, &api, io, &.{x.added}, saved);
+        try testing.expect(std.mem.find(u8, forged[0].problem.?, "isn't signed") != null);
+        try testing.expectEqual(1, forged[0].plugins.plugins.len);
+    }
+};
+
+test {
+    _ = tests;
 }

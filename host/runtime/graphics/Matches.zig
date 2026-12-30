@@ -192,15 +192,6 @@ fn formatOf(api: W.GraphicsApi, number: u32) ?gpu.Format {
     };
 }
 
-test formatOf {
-    const testing = std.testing;
-    try testing.expectEqual(.bc3_unorm, formatOf(.d3d9, 0x35545844));
-    try testing.expectEqual(.bc1_rgba_unorm, formatOf(.d3d11, 70));
-    try testing.expectEqual(.r8g8b8a8_unorm, formatOf(.vulkan, 37));
-    try testing.expectEqual(.bc7_unorm, formatOf(.opengl, 0x8E8C));
-    try testing.expectEqual(null, formatOf(.opengl, 0x84EE));
-}
-
 pub const Want = struct {
     thing: Things.Thing,
     matches: *Matches,
@@ -283,3 +274,18 @@ pub const Want = struct {
         w.thing.drop();
     }
 };
+
+const tests = struct {
+    test formatOf {
+        const testing = std.testing;
+        try testing.expectEqual(.bc3_unorm, formatOf(.d3d9, 0x35545844));
+        try testing.expectEqual(.bc1_rgba_unorm, formatOf(.d3d11, 70));
+        try testing.expectEqual(.r8g8b8a8_unorm, formatOf(.vulkan, 37));
+        try testing.expectEqual(.bc7_unorm, formatOf(.opengl, 0x8E8C));
+        try testing.expectEqual(null, formatOf(.opengl, 0x84EE));
+    }
+};
+
+test {
+    _ = tests;
+}

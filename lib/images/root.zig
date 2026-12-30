@@ -481,34 +481,6 @@ fn stretch(pixels: []Float, range: [2]f32) void {
     };
 }
 
-test "a depth is stretched, and integers are read" {
-    const a = std.testing.allocator;
-    const depths = [4]f32{ 0.001, 0.003, 0.002, std.math.nan(f32) };
-    const depth: Image = .{ .width = 2, .height = 2, .format = .r32_sfloat, .pixels = std.mem.sliceAsBytes(&depths) };
-    const grey = try edited(a, null, depth, .{ .stretch = true });
-    defer a.free(grey.pixels);
-    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 255 }, grey.pixels);
-
-    const numbers = [2]u32{ 0, 70000 };
-    const is: Image = .{ .width = 2, .height = 1, .format = .r32_uint, .pixels = std.mem.sliceAsBytes(&numbers) };
-    const plain = try edited(a, null, is, .{});
-    defer a.free(plain.pixels);
-    try std.testing.expectEqual(.r32g32b32a32_sfloat, plain.format);
-    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&[8]f32{ 0, 0, 0, 1, 70000, 70000, 70000, 1 }), plain.pixels);
-    // The same once it's been through that
-    for ([_]Image{ is, plain }) |from| {
-        const white = try edited(a, null, from, .{ .stretch = true });
-        defer a.free(white.pixels);
-        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255, 255, 255, 255, 255 }, white.pixels);
-    }
-    try std.testing.expectError(error.Unsupported, convert(a, null, is, .r8g8b8a8_unorm));
-
-    const two = [2]i8{ -3, 5 };
-    const signed = try edited(a, null, .{ .width = 1, .height = 1, .format = .r8g8_sint, .pixels = @ptrCast(&two) }, .{});
-    defer a.free(signed.pixels);
-    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&[4]f32{ -3, 5, 0, 1 }), signed.pixels);
-}
-
 /// The first level's `rect`, clamped to the image, allocated with `a`. Keeps the format when it's on block edges, else as `edited` gives it.
 pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!Image {
     try image.check();
@@ -678,327 +650,361 @@ fn toneMap(pixels: []Float, white: f32, peak: f32, knee: f32) void {
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    test "a depth is stretched, and integers are read" {
+        const a = std.testing.allocator;
+        const depths = [4]f32{ 0.001, 0.003, 0.002, std.math.nan(f32) };
+        const depth: Image = .{ .width = 2, .height = 2, .format = .r32_sfloat, .pixels = std.mem.sliceAsBytes(&depths) };
+        const grey = try edited(a, null, depth, .{ .stretch = true });
+        defer a.free(grey.pixels);
+        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 255 }, grey.pixels);
 
-test "what's darker than the knee stays as HDR's tone mapped, and all of it with nothing brighter than white" {
-    const a = testing.allocator;
-    const half = 188.0 / 255.0;
-    for ([_]f32{ 1, 4 }, [_]f32{ 1, 0.96 }) |brightest, white| {
-        const pixels = [_][4]f32{ @splat(core.conversion.srgbToLinear(@as(f32, half))), @splat(1), @splat(brightest) };
-        const flat = try convert(a, null, .{ .width = 3, .height = 1, .format = .r32g32b32a32_sfloat, .space = .scrgb, .white = 80, .knee = 0.8, .pixels = std.mem.asBytes(&pixels) }, .r8g8b8a8_unorm);
-        defer a.free(flat.pixels);
-        try testing.expectEqual(188, flat.pixels[0]);
-        try testing.expectApproxEqAbs(white * 255, @as(f32, @floatFromInt(flat.pixels[4])), 5);
-        try testing.expectEqual(255, flat.pixels[8]);
+        const numbers = [2]u32{ 0, 70000 };
+        const is: Image = .{ .width = 2, .height = 1, .format = .r32_uint, .pixels = std.mem.sliceAsBytes(&numbers) };
+        const plain = try edited(a, null, is, .{});
+        defer a.free(plain.pixels);
+        try std.testing.expectEqual(.r32g32b32a32_sfloat, plain.format);
+        try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&[8]f32{ 0, 0, 0, 1, 70000, 70000, 70000, 1 }), plain.pixels);
+        // The same once it's been through that
+        for ([_]Image{ is, plain }) |from| {
+            const white = try edited(a, null, from, .{ .stretch = true });
+            defer a.free(white.pixels);
+            try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 255, 255, 255, 255, 255 }, white.pixels);
+        }
+        try std.testing.expectError(error.Unsupported, convert(a, null, is, .r8g8b8a8_unorm));
+
+        const two = [2]i8{ -3, 5 };
+        const signed = try edited(a, null, .{ .width = 1, .height = 1, .format = .r8g8_sint, .pixels = @ptrCast(&two) }, .{});
+        defer a.free(signed.pixels);
+        try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&[4]f32{ -3, 5, 0, 1 }), signed.pixels);
     }
-}
 
-test "levels are made down to one pixel, and are there through conversion and a DDS" {
-    const a = testing.allocator;
-    var texels: [4 * 2 * 4]u8 = undefined;
-    for (&texels, 0..) |*b, i| b.* = @intCast((i * 7) % 256);
-    const image: Image = .{ .width = 4, .height = 2, .format = .r8g8b8a8_unorm, .pixels = &texels };
-    const all = try withLevels(a, null, image);
-    defer a.free(all.pixels);
-    try testing.expectEqual(3, all.levels);
-    try testing.expectEqual((8 + 2 + 1) * 4, all.pixels.len);
-    try testing.expectEqualSlices(u8, &texels, all.level(0));
+    const testing = std.testing;
 
-    const floats = try convert(a, null, all, .r32g32b32a32_sfloat);
-    defer a.free(floats.pixels);
-    try testing.expectEqual(3, floats.levels);
-    try testing.expectEqual((8 + 2 + 1) * 16, floats.pixels.len);
+    test "what's darker than the knee stays as HDR's tone mapped, and all of it with nothing brighter than white" {
+        const a = testing.allocator;
+        const half = 188.0 / 255.0;
+        for ([_]f32{ 1, 4 }, [_]f32{ 1, 0.96 }) |brightest, white| {
+            const pixels = [_][4]f32{ @splat(core.conversion.srgbToLinear(@as(f32, half))), @splat(1), @splat(brightest) };
+            const flat = try convert(a, null, .{ .width = 3, .height = 1, .format = .r32g32b32a32_sfloat, .space = .scrgb, .white = 80, .knee = 0.8, .pixels = std.mem.asBytes(&pixels) }, .r8g8b8a8_unorm);
+            defer a.free(flat.pixels);
+            try testing.expectEqual(188, flat.pixels[0]);
+            try testing.expectApproxEqAbs(white * 255, @as(f32, @floatFromInt(flat.pixels[4])), 5);
+            try testing.expectEqual(255, flat.pixels[8]);
+        }
+    }
 
-    const file = try encode(a, null, all, .dds);
-    defer a.free(file);
-    const back = try decode(a, file);
-    defer a.free(back.pixels);
-    try testing.expectEqual(3, back.levels);
-    try testing.expectEqualSlices(u8, all.pixels, back.pixels);
-}
+    test "levels are made down to one pixel, and are there through conversion and a DDS" {
+        const a = testing.allocator;
+        var texels: [4 * 2 * 4]u8 = undefined;
+        for (&texels, 0..) |*b, i| b.* = @intCast((i * 7) % 256);
+        const image: Image = .{ .width = 4, .height = 2, .format = .r8g8b8a8_unorm, .pixels = &texels };
+        const all = try withLevels(a, null, image);
+        defer a.free(all.pixels);
+        try testing.expectEqual(3, all.levels);
+        try testing.expectEqual((8 + 2 + 1) * 4, all.pixels.len);
+        try testing.expectEqualSlices(u8, &texels, all.level(0));
 
-test "one with its last row first is turned over once, and stays as it is in a DDS" {
-    const a = testing.allocator;
-    const texels = [4][4]u8{ .{ 1, 0, 0, 255 }, .{ 2, 0, 0, 255 }, .{ 3, 0, 0, 255 }, .{ 4, 0, 0, 255 } };
-    const image: Image = .{ .width = 1, .height = 4, .format = .r8g8b8a8_unorm, .flipped = true, .pixels = @ptrCast(&texels) };
-    const turned = try edited(a, null, image, .{});
-    defer a.free(turned.pixels);
-    try testing.expect(!turned.flipped and turned.pixels[0] == 4 and turned.pixels[12] == 1);
-    const as_is = try edited(a, null, image, .{ .flip = true });
-    defer a.free(as_is.pixels);
-    try testing.expectEqualSlices(u8, image.pixels, as_is.pixels);
-    const part = try cropped(a, null, image, .{ .x = 0, .y = 1, .width = 1, .height = 2 });
-    defer a.free(part.pixels);
-    try testing.expect(part.flipped and part.pixels[0] == 2);
-    for ([_]Kind{ .png, .dds }, [_]u8{ 4, 1 }) |kind, first| {
-        const file = try encode(a, null, image, kind);
+        const floats = try convert(a, null, all, .r32g32b32a32_sfloat);
+        defer a.free(floats.pixels);
+        try testing.expectEqual(3, floats.levels);
+        try testing.expectEqual((8 + 2 + 1) * 16, floats.pixels.len);
+
+        const file = try encode(a, null, all, .dds);
         defer a.free(file);
         const back = try decode(a, file);
         defer a.free(back.pixels);
-        try testing.expectEqual(first, back.pixels[0]);
-    }
-}
-
-test "a cube's sides are each changed, and a DDS has them all" {
-    const a = testing.allocator;
-    var texels: [6 * 4 * 4 * 4]u8 = undefined;
-    for (&texels, 0..) |*b, i| b.* = @intCast(i / (4 * 4 * 4) * 40);
-    const image: Image = .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = &texels };
-    const all = try withLevels(a, null, image);
-    defer a.free(all.pixels);
-    try testing.expectEqual(6 * (16 + 4 + 1) * 4, all.pixels.len);
-    const file = try encode(a, null, all, .dds);
-    defer a.free(file);
-    const back = try decode(a, file);
-    defer a.free(back.pixels);
-    try testing.expect(back.cube);
-    try testing.expectEqualSlices(u8, all.pixels, back.pixels);
-    const floats = try convert(a, null, back, .r32g32b32a32_sfloat);
-    defer a.free(floats.pixels);
-    const small = try resized(a, null, floats, 2, 2);
-    defer a.free(small.pixels);
-    // Stretched alike
-    const white = try edited(a, null, small, .{ .level = 1, .stretch = true });
-    defer a.free(white.pixels);
-    try testing.expectEqual(6 * 4, white.pixels.len);
-    for (0..6) |n| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(n * 51)), @as(f32, @floatFromInt(white.side(n).pixels[0])), 1);
-    const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 2, .height = 2 });
-    defer a.free(part.pixels);
-    try testing.expectEqual(200, part.side(5).pixels[0]);
-    try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 0, .y = 0, .width = 2, .height = 1 }));
-    try testing.expectError(error.Unreadable, withLevels(a, null, .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = texels[0..64] }));
-}
-
-test "one of many bands is as it is in one, with odd sizes and blocks too" {
-    const a = testing.allocator;
-    const width = 513;
-    const height = 1031;
-    const texels = try a.alloc([4]u8, width * height);
-    defer a.free(texels);
-    for (texels, 0..) |*t, i| t.* = .{ @truncate(i * 7), @truncate(i / width), @truncate(i / 3), if (i % 5 == 0) 0 else @truncate((i / 11) | 1) };
-    const image: Image = .{ .width = width, .height = height, .format = .r8g8b8a8_unorm, .pixels = std.mem.sliceAsBytes(texels) };
-    var bands = image.bands(0, .bc1_rgba_unorm);
-    try testing.expect(bands.next().?.count < height);
-
-    // Its levels are texzel's of the whole
-    const whole = try image.float(a, null, 0);
-    defer whole.deinit();
-    const chain = try core.mips.generate(a, Float, whole, .{ .srgb = true });
-    defer chain.deinit();
-    const all = try withLevels(a, null, image);
-    defer a.free(all.pixels);
-    try testing.expectEqual(chain.levels.len + 1, all.levels);
-    for (chain.levels, 1..) |want, l| {
-        const got: []const [4]u8 = @ptrCast(all.level(@intCast(l)));
-        for (want.data, got) |w, g| for ([4]f32{ w.r, w.g, w.b, w.a }, g) |x, y| try testing.expectApproxEqAbs(x * 255, @as(f32, @floatFromInt(y)), 1.01);
+        try testing.expectEqual(3, back.levels);
+        try testing.expectEqualSlices(u8, all.pixels, back.pixels);
     }
 
-    const other = try convert(a, null, image, .b8g8r8a8_unorm);
-    defer a.free(other.pixels);
-    const up = try edited(a, null, image, .{ .flip = true });
-    defer a.free(up.pixels);
-    const other_up = try edited(a, null, other, .{ .flip = true });
-    defer a.free(other_up.pixels);
-    try testing.expectEqualSlices(u8, up.pixels, other_up.pixels);
-
-    const blocks = try convert(a, null, image, .bc1_rgba_unorm);
-    defer a.free(blocks.pixels);
-    try testing.expectEqual(blocks.shape().itemSize(), blocks.pixels.len);
-    const part = try cropped(a, null, blocks, .{ .x = 5, .y = 701, .width = 9, .height = 6 });
-    defer a.free(part.pixels);
-    const plain = try convert(a, null, blocks, .r8g8b8a8_unorm);
-    defer a.free(plain.pixels);
-    for (0..6) |y| try testing.expectEqualSlices(u8, plain.pixels[((701 + y) * width + 5) * 4 ..][0 .. 9 * 4], part.pixels[y * 9 * 4 ..][0 .. 9 * 4]);
-}
-
-test "nothing takes a big one as floats whole" {
-    var counted: Biggest = .{};
-    const a = counted.allocator();
-    const side = 2048;
-    const pixels = try testing.allocator.alloc(u8, side * side * 4);
-    defer testing.allocator.free(pixels);
-    @memset(pixels, 90);
-    const image: Image = .{ .width = side, .height = side, .format = .b8g8r8a8_unorm, .pixels = pixels };
-    const plain = try edited(a, null, image, .{ .channels = .{ true, true, true, false } });
-    defer a.free(plain.pixels);
-    const all = try withLevels(a, null, plain);
-    defer a.free(all.pixels);
-    const small = try resized(a, null, plain, 64, 64);
-    defer a.free(small.pixels);
-    // As floats it'd be four times as many
-    try testing.expect(counted.most <= all.pixels.len);
-}
-
-/// Its biggest allocation.
-const Biggest = struct {
-    most: usize = 0,
-
-    const child = testing.allocator;
-
-    fn allocator(b: *Biggest) Allocator {
-        return .{ .ptr = b, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    test "one with its last row first is turned over once, and stays as it is in a DDS" {
+        const a = testing.allocator;
+        const texels = [4][4]u8{ .{ 1, 0, 0, 255 }, .{ 2, 0, 0, 255 }, .{ 3, 0, 0, 255 }, .{ 4, 0, 0, 255 } };
+        const image: Image = .{ .width = 1, .height = 4, .format = .r8g8b8a8_unorm, .flipped = true, .pixels = @ptrCast(&texels) };
+        const turned = try edited(a, null, image, .{});
+        defer a.free(turned.pixels);
+        try testing.expect(!turned.flipped and turned.pixels[0] == 4 and turned.pixels[12] == 1);
+        const as_is = try edited(a, null, image, .{ .flip = true });
+        defer a.free(as_is.pixels);
+        try testing.expectEqualSlices(u8, image.pixels, as_is.pixels);
+        const part = try cropped(a, null, image, .{ .x = 0, .y = 1, .width = 1, .height = 2 });
+        defer a.free(part.pixels);
+        try testing.expect(part.flipped and part.pixels[0] == 2);
+        for ([_]Kind{ .png, .dds }, [_]u8{ 4, 1 }) |kind, first| {
+            const file = try encode(a, null, image, kind);
+            defer a.free(file);
+            const back = try decode(a, file);
+            defer a.free(back.pixels);
+            try testing.expectEqual(first, back.pixels[0]);
+        }
     }
 
-    fn note(ctx: *anyopaque, len: usize) void {
-        const b: *Biggest = @ptrCast(@alignCast(ctx));
-        b.most = @max(b.most, len);
+    test "a cube's sides are each changed, and a DDS has them all" {
+        const a = testing.allocator;
+        var texels: [6 * 4 * 4 * 4]u8 = undefined;
+        for (&texels, 0..) |*b, i| b.* = @intCast(i / (4 * 4 * 4) * 40);
+        const image: Image = .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = &texels };
+        const all = try withLevels(a, null, image);
+        defer a.free(all.pixels);
+        try testing.expectEqual(6 * (16 + 4 + 1) * 4, all.pixels.len);
+        const file = try encode(a, null, all, .dds);
+        defer a.free(file);
+        const back = try decode(a, file);
+        defer a.free(back.pixels);
+        try testing.expect(back.cube);
+        try testing.expectEqualSlices(u8, all.pixels, back.pixels);
+        const floats = try convert(a, null, back, .r32g32b32a32_sfloat);
+        defer a.free(floats.pixels);
+        const small = try resized(a, null, floats, 2, 2);
+        defer a.free(small.pixels);
+        // Stretched alike
+        const white = try edited(a, null, small, .{ .level = 1, .stretch = true });
+        defer a.free(white.pixels);
+        try testing.expectEqual(6 * 4, white.pixels.len);
+        for (0..6) |n| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(n * 51)), @as(f32, @floatFromInt(white.side(n).pixels[0])), 1);
+        const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 2, .height = 2 });
+        defer a.free(part.pixels);
+        try testing.expectEqual(200, part.side(5).pixels[0]);
+        try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 0, .y = 0, .width = 2, .height = 1 }));
+        try testing.expectError(error.Unreadable, withLevels(a, null, .{ .width = 4, .height = 4, .format = .r8g8b8a8_unorm, .cube = true, .pixels = texels[0..64] }));
     }
 
-    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
-        note(ctx, len);
-        return child.rawAlloc(len, alignment, ret);
+    test "one of many bands is as it is in one, with odd sizes and blocks too" {
+        const a = testing.allocator;
+        const width = 513;
+        const height = 1031;
+        const texels = try a.alloc([4]u8, width * height);
+        defer a.free(texels);
+        for (texels, 0..) |*t, i| t.* = .{ @truncate(i * 7), @truncate(i / width), @truncate(i / 3), if (i % 5 == 0) 0 else @truncate((i / 11) | 1) };
+        const image: Image = .{ .width = width, .height = height, .format = .r8g8b8a8_unorm, .pixels = std.mem.sliceAsBytes(texels) };
+        var bands = image.bands(0, .bc1_rgba_unorm);
+        try testing.expect(bands.next().?.count < height);
+
+        // Its levels are texzel's of the whole
+        const whole = try image.float(a, null, 0);
+        defer whole.deinit();
+        const chain = try core.mips.generate(a, Float, whole, .{ .srgb = true });
+        defer chain.deinit();
+        const all = try withLevels(a, null, image);
+        defer a.free(all.pixels);
+        try testing.expectEqual(chain.levels.len + 1, all.levels);
+        for (chain.levels, 1..) |want, l| {
+            const got: []const [4]u8 = @ptrCast(all.level(@intCast(l)));
+            for (want.data, got) |w, g| for ([4]f32{ w.r, w.g, w.b, w.a }, g) |x, y| try testing.expectApproxEqAbs(x * 255, @as(f32, @floatFromInt(y)), 1.01);
+        }
+
+        const other = try convert(a, null, image, .b8g8r8a8_unorm);
+        defer a.free(other.pixels);
+        const up = try edited(a, null, image, .{ .flip = true });
+        defer a.free(up.pixels);
+        const other_up = try edited(a, null, other, .{ .flip = true });
+        defer a.free(other_up.pixels);
+        try testing.expectEqualSlices(u8, up.pixels, other_up.pixels);
+
+        const blocks = try convert(a, null, image, .bc1_rgba_unorm);
+        defer a.free(blocks.pixels);
+        try testing.expectEqual(blocks.shape().itemSize(), blocks.pixels.len);
+        const part = try cropped(a, null, blocks, .{ .x = 5, .y = 701, .width = 9, .height = 6 });
+        defer a.free(part.pixels);
+        const plain = try convert(a, null, blocks, .r8g8b8a8_unorm);
+        defer a.free(plain.pixels);
+        for (0..6) |y| try testing.expectEqualSlices(u8, plain.pixels[((701 + y) * width + 5) * 4 ..][0 .. 9 * 4], part.pixels[y * 9 * 4 ..][0 .. 9 * 4]);
     }
 
-    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) bool {
-        note(ctx, len);
-        return child.rawResize(memory, alignment, len, ret);
+    test "nothing takes a big one as floats whole" {
+        var counted: Biggest = .{};
+        const a = counted.allocator();
+        const side = 2048;
+        const pixels = try testing.allocator.alloc(u8, side * side * 4);
+        defer testing.allocator.free(pixels);
+        @memset(pixels, 90);
+        const image: Image = .{ .width = side, .height = side, .format = .b8g8r8a8_unorm, .pixels = pixels };
+        const plain = try edited(a, null, image, .{ .channels = .{ true, true, true, false } });
+        defer a.free(plain.pixels);
+        const all = try withLevels(a, null, plain);
+        defer a.free(all.pixels);
+        const small = try resized(a, null, plain, 64, 64);
+        defer a.free(small.pixels);
+        // As floats it'd be four times as many
+        try testing.expect(counted.most <= all.pixels.len);
     }
 
-    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) ?[*]u8 {
-        note(ctx, len);
-        return child.rawRemap(memory, alignment, len, ret);
+    /// Its biggest allocation.
+    const Biggest = struct {
+        most: usize = 0,
+
+        const child = testing.allocator;
+
+        fn allocator(b: *Biggest) Allocator {
+            return .{ .ptr = b, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+        }
+
+        fn note(ctx: *anyopaque, len: usize) void {
+            const b: *Biggest = @ptrCast(@alignCast(ctx));
+            b.most = @max(b.most, len);
+        }
+
+        fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+            note(ctx, len);
+            return child.rawAlloc(len, alignment, ret);
+        }
+
+        fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) bool {
+            note(ctx, len);
+            return child.rawResize(memory, alignment, len, ret);
+        }
+
+        fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, len: usize, ret: usize) ?[*]u8 {
+            note(ctx, len);
+            return child.rawRemap(memory, alignment, len, ret);
+        }
+
+        fn free(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+            child.rawFree(memory, alignment, ret);
+        }
+    };
+
+    test "a clear one keeps its colors in its levels, once it's made solid" {
+        const a = std.testing.allocator;
+        const pixels: [4][4]u8 = @splat(.{ 200, 100, 50, 0 });
+        const clear: Image = .{ .width = 2, .height = 2, .format = .r8g8b8a8_unorm, .pixels = std.mem.sliceAsBytes(&pixels) };
+        const solid = try edited(a, null, clear, .{ .channels = .{ true, true, true, false } });
+        defer a.free(solid.pixels);
+        const all = try withLevels(a, null, solid);
+        defer a.free(all.pixels);
+        for ([_]u8{ 200, 100, 50, 255 }, all.level(1)) |want, got| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), @as(f32, @floatFromInt(got)), 1);
     }
 
-    fn free(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
-        child.rawFree(memory, alignment, ret);
+    test "another size, with its levels" {
+        const a = testing.allocator;
+        const texels: [64][4]u8 = @splat(.{ 200, 40, 90, 255 });
+        const image: Image = .{ .width = 8, .height = 8, .format = .r8g8b8a8_unorm, .pixels = std.mem.asBytes(&texels) };
+        const wide = try resized(a, null, image, 12, 4);
+        defer a.free(wide.pixels);
+        try testing.expectEqual(1, wide.levels);
+        try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0..48]), wide.pixels);
+
+        const all = try withLevels(a, null, image);
+        defer a.free(all.pixels);
+        const small = try resized(a, null, all, 4, 4);
+        defer a.free(small.pixels);
+        try testing.expectEqual(3, small.levels);
+        try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0 .. 16 + 4 + 1]), small.pixels);
+
+        const blocks = try convert(a, null, image, .bc7_unorm);
+        defer a.free(blocks.pixels);
+        const bigger = try resized(a, null, blocks, 16, 16);
+        defer a.free(bigger.pixels);
+        try testing.expectEqual(16 * 16, bigger.pixels.len);
+        try testing.expectError(error.Unsupported, resized(a, null, image, 0, 4));
+    }
+
+    test "one level, upside down, brighter, and by channel" {
+        const a = testing.allocator;
+        const pixels = [_][4]u8{ .{ 10, 20, 30, 40 }, .{ 188, 0, 0, 255 }, .{ 99, 98, 97, 96 } };
+        const image: Image = .{ .width = 1, .height = 2, .format = .r8g8b8a8_unorm, .levels = 2, .pixels = std.mem.asBytes(&pixels) };
+        const Case = struct { Edit, []const [4]u8 };
+        for ([_]Case{
+            .{ .{}, &pixels },
+            .{ .{ .level = 0 }, pixels[0..2] },
+            .{ .{ .level = 7 }, pixels[2..] },
+            .{ .{ .flip = true, .level = 0 }, &.{ pixels[1], pixels[0] } },
+            .{ .{ .channels = .{ true, false, true, false }, .level = 0 }, &.{ .{ 10, 0, 30, 255 }, .{ 188, 0, 0, 255 } } },
+            .{ .{ .channels = .{ false, false, false, true }, .level = 0 }, &.{ .{ 40, 40, 40, 255 }, .{ 255, 255, 255, 255 } } },
+            // Half of white's light is 188
+            .{ .{ .level = 0, .exposure = 1, .channels = .{ true, false, false, true } }, &.{ .{ 18, 0, 0, 40 }, .{ 255, 0, 0, 255 } } },
+        }) |case| {
+            // As bytes, then through floats
+            const other = try convert(a, null, image, .b8g8r8a8_unorm);
+            defer a.free(other.pixels);
+            for ([_]Image{ image, other }) |from| {
+                const is = try edited(a, null, from, case[0]);
+                defer a.free(is.pixels);
+                try testing.expectEqual(case[1].len * 4, is.pixels.len);
+                for (std.mem.sliceAsBytes(case[1]), is.pixels) |want, got| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), @as(f32, @floatFromInt(got)), 1);
+            }
+        }
+        const bright = [_][4]f16{.{ 4, 1, 0.5, 1 }};
+        const hdr: Image = .{ .width = 1, .height = 1, .format = .r16g16b16a16_sfloat, .space = .scrgb, .pixels = std.mem.asBytes(&bright) };
+        const is = try edited(a, null, hdr, .{ .exposure = -1 });
+        defer a.free(is.pixels);
+        try testing.expectEqual([4]f16{ 2, 0.5, 0.25, 1 }, @as([4]f16, @bitCast(is.pixels[0..8].*)));
+        const clipped = try edited(a, null, hdr, .{ .exposure = -1, .clip = true });
+        defer a.free(clipped.pixels);
+        try testing.expectEqual(.srgb, clipped.space);
+        try testing.expectEqualSlices(u8, &.{ 255, 188, 137, 255 }, clipped.pixels);
+    }
+
+    test "a crop keeps its format on block edges, and is decoded off them" {
+        const a = testing.allocator;
+        var texels: [4 * 3]u32 = undefined;
+        for (&texels, 0..) |*t, i| t.* = @intCast(i);
+        const image: Image = .{ .width = 4, .height = 3, .format = .r8g8b8a8_unorm, .levels = 1, .pixels = std.mem.sliceAsBytes(&texels) };
+        const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 9, .height = 1 });
+        defer a.free(part.pixels);
+        try testing.expectEqual(3, part.width);
+        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(texels[5..8]), part.pixels);
+        try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 4, .y = 0, .width = 1, .height = 1 }));
+
+        // Two by one blocks of BC1, the second all one colour
+        var blocks: [16]u8 = @splat(0);
+        blocks[8..12].* = .{ 0xff, 0xff, 0xff, 0xff };
+        const bc: Image = .{ .width = 8, .height = 4, .format = .bc1_rgba_unorm, .pixels = &blocks };
+        const aligned = try cropped(a, null, bc, .{ .x = 4, .y = 0, .width = 4, .height = 4 });
+        defer a.free(aligned.pixels);
+        try testing.expectEqual(.bc1_rgba_unorm, aligned.format);
+        try testing.expectEqualSlices(u8, blocks[8..], aligned.pixels);
+        const off = try cropped(a, null, bc, .{ .x = 5, .y = 1, .width = 2, .height = 2 });
+        defer a.free(off.pixels);
+        try testing.expectEqual(.r8g8b8a8_unorm, off.format);
+        try testing.expectEqual(2 * 2 * 4, off.pixels.len);
+        try testing.expectEqual(255, off.pixels[0]);
+    }
+
+    test "pixels that aren't as many as its size says are refused" {
+        const zeros: [20]u8 = @splat(0);
+        var image: Image = .{ .width = 2, .height = 2, .format = .r8g8b8a8_unorm, .pixels = &zeros };
+        try testing.expectError(error.Unreadable, image.check());
+        image.levels = 3;
+        try testing.expectError(error.Unreadable, image.check());
+        image.levels = 2;
+        try image.check();
+        try testing.expectError(error.Unreadable, decode(testing.allocator, "BM nothing"));
+        try testing.expectError(error.Unsupported, decode(testing.allocator, "GIF89a"));
+    }
+
+    test "HDR is rolled off below white in SDR, and is as it was in an EXR" {
+        const a = testing.allocator;
+        // SDR white at 160 nits, then four times that, then half of it
+        const pixels = [_][4]f16{ .{ 2, 2, 2, 1 }, .{ 8, 8, 8, 1 }, .{ 1, 0, 0, 1 } };
+        const image: Image = .{ .width = 3, .height = 1, .format = .r16g16b16a16_sfloat, .space = .scrgb, .white = 160, .pixels = std.mem.asBytes(&pixels) };
+        const sdr = try convert(a, null, image, .r8g8b8a8_unorm);
+        defer a.free(sdr.pixels);
+        try testing.expectEqual(.srgb, sdr.space);
+        const p = std.mem.bytesAsSlice([4]u8, sdr.pixels);
+        try testing.expectEqual(255, p[1][0]);
+        try testing.expect(p[0][0] > 180 and p[0][0] < 255);
+        try testing.expectEqual(0, p[2][1]);
+
+        const file = try encode(a, null, image, .exr);
+        defer a.free(file);
+        const back = try decode(a, file);
+        defer a.free(back.pixels);
+        try testing.expectEqual(.scrgb, back.space);
+        const floats = std.mem.bytesAsSlice([4]f32, back.pixels);
+        try testing.expectEqual([4]f32{ 8, 8, 8, 1 }, floats[1]);
+
+        // 203 nits
+        const ten = [_]u32{594 | (594 << 10) | (594 << 20) | (3 << 30)};
+        const hdr10: Image = .{ .width = 1, .height = 1, .format = .a2b10g10r10_unorm, .space = .hdr10, .pixels = std.mem.asBytes(&ten) };
+        const scrgb = try convert(a, null, hdr10, .r32g32b32a32_sfloat);
+        defer a.free(scrgb.pixels);
+        try testing.expectEqual(.scrgb, scrgb.space);
+        for (std.mem.bytesAsSlice(f32, scrgb.pixels)[0..3]) |v| try testing.expectApproxEqAbs(203.0 / 80.0, v, 0.02);
     }
 };
 
-test "a clear one keeps its colors in its levels, once it's made solid" {
-    const a = std.testing.allocator;
-    const pixels: [4][4]u8 = @splat(.{ 200, 100, 50, 0 });
-    const clear: Image = .{ .width = 2, .height = 2, .format = .r8g8b8a8_unorm, .pixels = std.mem.sliceAsBytes(&pixels) };
-    const solid = try edited(a, null, clear, .{ .channels = .{ true, true, true, false } });
-    defer a.free(solid.pixels);
-    const all = try withLevels(a, null, solid);
-    defer a.free(all.pixels);
-    for ([_]u8{ 200, 100, 50, 255 }, all.level(1)) |want, got| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), @as(f32, @floatFromInt(got)), 1);
-}
-
-test "another size, with its levels" {
-    const a = testing.allocator;
-    const texels: [64][4]u8 = @splat(.{ 200, 40, 90, 255 });
-    const image: Image = .{ .width = 8, .height = 8, .format = .r8g8b8a8_unorm, .pixels = std.mem.asBytes(&texels) };
-    const wide = try resized(a, null, image, 12, 4);
-    defer a.free(wide.pixels);
-    try testing.expectEqual(1, wide.levels);
-    try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0..48]), wide.pixels);
-
-    const all = try withLevels(a, null, image);
-    defer a.free(all.pixels);
-    const small = try resized(a, null, all, 4, 4);
-    defer a.free(small.pixels);
-    try testing.expectEqual(3, small.levels);
-    try testing.expectEqualSlices(u8, std.mem.asBytes(texels[0 .. 16 + 4 + 1]), small.pixels);
-
-    const blocks = try convert(a, null, image, .bc7_unorm);
-    defer a.free(blocks.pixels);
-    const bigger = try resized(a, null, blocks, 16, 16);
-    defer a.free(bigger.pixels);
-    try testing.expectEqual(16 * 16, bigger.pixels.len);
-    try testing.expectError(error.Unsupported, resized(a, null, image, 0, 4));
-}
-
-test "one level, upside down, brighter, and by channel" {
-    const a = testing.allocator;
-    const pixels = [_][4]u8{ .{ 10, 20, 30, 40 }, .{ 188, 0, 0, 255 }, .{ 99, 98, 97, 96 } };
-    const image: Image = .{ .width = 1, .height = 2, .format = .r8g8b8a8_unorm, .levels = 2, .pixels = std.mem.asBytes(&pixels) };
-    const Case = struct { Edit, []const [4]u8 };
-    for ([_]Case{
-        .{ .{}, &pixels },
-        .{ .{ .level = 0 }, pixels[0..2] },
-        .{ .{ .level = 7 }, pixels[2..] },
-        .{ .{ .flip = true, .level = 0 }, &.{ pixels[1], pixels[0] } },
-        .{ .{ .channels = .{ true, false, true, false }, .level = 0 }, &.{ .{ 10, 0, 30, 255 }, .{ 188, 0, 0, 255 } } },
-        .{ .{ .channels = .{ false, false, false, true }, .level = 0 }, &.{ .{ 40, 40, 40, 255 }, .{ 255, 255, 255, 255 } } },
-        // Half of white's light is 188
-        .{ .{ .level = 0, .exposure = 1, .channels = .{ true, false, false, true } }, &.{ .{ 18, 0, 0, 40 }, .{ 255, 0, 0, 255 } } },
-    }) |case| {
-        // As bytes, then through floats
-        const other = try convert(a, null, image, .b8g8r8a8_unorm);
-        defer a.free(other.pixels);
-        for ([_]Image{ image, other }) |from| {
-            const is = try edited(a, null, from, case[0]);
-            defer a.free(is.pixels);
-            try testing.expectEqual(case[1].len * 4, is.pixels.len);
-            for (std.mem.sliceAsBytes(case[1]), is.pixels) |want, got| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), @as(f32, @floatFromInt(got)), 1);
-        }
-    }
-    const bright = [_][4]f16{.{ 4, 1, 0.5, 1 }};
-    const hdr: Image = .{ .width = 1, .height = 1, .format = .r16g16b16a16_sfloat, .space = .scrgb, .pixels = std.mem.asBytes(&bright) };
-    const is = try edited(a, null, hdr, .{ .exposure = -1 });
-    defer a.free(is.pixels);
-    try testing.expectEqual([4]f16{ 2, 0.5, 0.25, 1 }, @as([4]f16, @bitCast(is.pixels[0..8].*)));
-    const clipped = try edited(a, null, hdr, .{ .exposure = -1, .clip = true });
-    defer a.free(clipped.pixels);
-    try testing.expectEqual(.srgb, clipped.space);
-    try testing.expectEqualSlices(u8, &.{ 255, 188, 137, 255 }, clipped.pixels);
-}
-
-test "a crop keeps its format on block edges, and is decoded off them" {
-    const a = testing.allocator;
-    var texels: [4 * 3]u32 = undefined;
-    for (&texels, 0..) |*t, i| t.* = @intCast(i);
-    const image: Image = .{ .width = 4, .height = 3, .format = .r8g8b8a8_unorm, .levels = 1, .pixels = std.mem.sliceAsBytes(&texels) };
-    const part = try cropped(a, null, image, .{ .x = 1, .y = 1, .width = 9, .height = 1 });
-    defer a.free(part.pixels);
-    try testing.expectEqual(3, part.width);
-    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(texels[5..8]), part.pixels);
-    try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 4, .y = 0, .width = 1, .height = 1 }));
-
-    // Two by one blocks of BC1, the second all one colour
-    var blocks: [16]u8 = @splat(0);
-    blocks[8..12].* = .{ 0xff, 0xff, 0xff, 0xff };
-    const bc: Image = .{ .width = 8, .height = 4, .format = .bc1_rgba_unorm, .pixels = &blocks };
-    const aligned = try cropped(a, null, bc, .{ .x = 4, .y = 0, .width = 4, .height = 4 });
-    defer a.free(aligned.pixels);
-    try testing.expectEqual(.bc1_rgba_unorm, aligned.format);
-    try testing.expectEqualSlices(u8, blocks[8..], aligned.pixels);
-    const off = try cropped(a, null, bc, .{ .x = 5, .y = 1, .width = 2, .height = 2 });
-    defer a.free(off.pixels);
-    try testing.expectEqual(.r8g8b8a8_unorm, off.format);
-    try testing.expectEqual(2 * 2 * 4, off.pixels.len);
-    try testing.expectEqual(255, off.pixels[0]);
-}
-
-test "pixels that aren't as many as its size says are refused" {
-    const zeros: [20]u8 = @splat(0);
-    var image: Image = .{ .width = 2, .height = 2, .format = .r8g8b8a8_unorm, .pixels = &zeros };
-    try testing.expectError(error.Unreadable, image.check());
-    image.levels = 3;
-    try testing.expectError(error.Unreadable, image.check());
-    image.levels = 2;
-    try image.check();
-    try testing.expectError(error.Unreadable, decode(testing.allocator, "BM nothing"));
-    try testing.expectError(error.Unsupported, decode(testing.allocator, "GIF89a"));
-}
-
-test "HDR is rolled off below white in SDR, and is as it was in an EXR" {
-    const a = testing.allocator;
-    // SDR white at 160 nits, then four times that, then half of it
-    const pixels = [_][4]f16{ .{ 2, 2, 2, 1 }, .{ 8, 8, 8, 1 }, .{ 1, 0, 0, 1 } };
-    const image: Image = .{ .width = 3, .height = 1, .format = .r16g16b16a16_sfloat, .space = .scrgb, .white = 160, .pixels = std.mem.asBytes(&pixels) };
-    const sdr = try convert(a, null, image, .r8g8b8a8_unorm);
-    defer a.free(sdr.pixels);
-    try testing.expectEqual(.srgb, sdr.space);
-    const p = std.mem.bytesAsSlice([4]u8, sdr.pixels);
-    try testing.expectEqual(255, p[1][0]);
-    try testing.expect(p[0][0] > 180 and p[0][0] < 255);
-    try testing.expectEqual(0, p[2][1]);
-
-    const file = try encode(a, null, image, .exr);
-    defer a.free(file);
-    const back = try decode(a, file);
-    defer a.free(back.pixels);
-    try testing.expectEqual(.scrgb, back.space);
-    const floats = std.mem.bytesAsSlice([4]f32, back.pixels);
-    try testing.expectEqual([4]f32{ 8, 8, 8, 1 }, floats[1]);
-
-    // 203 nits
-    const ten = [_]u32{594 | (594 << 10) | (594 << 20) | (3 << 30)};
-    const hdr10: Image = .{ .width = 1, .height = 1, .format = .a2b10g10r10_unorm, .space = .hdr10, .pixels = std.mem.asBytes(&ten) };
-    const scrgb = try convert(a, null, hdr10, .r32g32b32a32_sfloat);
-    defer a.free(scrgb.pixels);
-    try testing.expectEqual(.scrgb, scrgb.space);
-    for (std.mem.bytesAsSlice(f32, scrgb.pixels)[0..3]) |v| try testing.expectApproxEqAbs(203.0 / 80.0, v, 0.02);
+test {
+    _ = tests;
 }

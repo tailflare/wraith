@@ -588,242 +588,248 @@ fn Scan(comptime R: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// `mov eax, 1` and `ret`, with room after.
-const Page = struct {
-    bytes: os.memory.PageSlice,
+    /// `mov eax, 1` and `ret`, with room after.
+    const Page = struct {
+        bytes: os.memory.PageSlice,
 
-    fn init() !Page {
-        const bytes = try os.memory.allocAny(64);
-        @memset(bytes, 0xCC);
-        bytes[0..6].* = .{ 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3 };
-        return .{ .bytes = bytes };
+        fn init() !Page {
+            const bytes = try os.memory.allocAny(64);
+            @memset(bytes, 0xCC);
+            bytes[0..6].* = .{ 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3 };
+            return .{ .bytes = bytes };
+        }
+
+        fn at(p: Page) usize {
+            return @intFromPtr(p.bytes.ptr);
+        }
+
+        fn code(p: Page) *u8 {
+            return @ptrCast(p.bytes.ptr);
+        }
+
+        fn run(p: Page) u32 {
+            return @as(*const fn () callconv(.c) u32, @ptrCast(p.bytes.ptr))();
+        }
+    };
+
+    test "patches go in, run what they replaced, say what's wrong, and are put back" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        const p: Page = try .init();
+        defer os.memory.free(p.bytes);
+
+        const bytes = try h.get(c.patch(@ptrFromInt(p.at() + 1), .of(.{ .hex = .from("07") }), .{ .expect = .from("01 00") }));
+        try testing.expectEqual(7, p.run());
+        try testing.expectError(error.AlreadyPatched, c.patchAsm(p.code(), "mov eax, 2", .{}));
+        var buf: [128]u8 = undefined;
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "0x{x} is already hooked, patched or reserved, by example.game", .{p.at()}), rt.explanation(h.runtime, error.AlreadyPatched));
+        try testing.expectEqual(null, bytes.original());
+        bytes.drop();
+        try testing.expectEqual(1, p.run());
+
+        const twice = try h.get(c.patchAsm(p.code(), "call original\nadd eax, eax\nret", .{}));
+        try testing.expectEqual(2, p.run());
+        const original: *const fn () callconv(.c) i32 = @ptrFromInt(twice.original().?);
+        try testing.expectEqual(1, original());
+        twice.drop();
+        const over = try h.get(c.patchAsm(p.code(), "jmp original", .{ .expect = .from("mov eax, 1") }));
+        try testing.expectEqual(1, p.run());
+        over.drop();
+        const named = try h.get(c.patchAsm(p.code(), "mov eax, [it]", .{ .names = .from(&[_]W.AddressName{.{ .name = .from("it"), .address = p.at() + 32 }}) }));
+        @as(*align(1) u32, @ptrFromInt(p.at() + 32)).* = 9;
+        try testing.expectEqual(9, p.run());
+        named.drop();
+        var ran: u32 = 0;
+        const before = try h.get(c.inject(p.code(), if (@sizeOf(usize) == 8) "mov rcx, ran\ninc dword ptr [rcx]" else "inc dword ptr [ran]", &[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(&ran) }}));
+        try testing.expectEqual(1, p.run());
+        try testing.expectEqual(1, ran);
+        before.drop();
+
+        try testing.expectError(error.InvalidAsm, c.patchAsm(p.code(), "nop\nbogus", .{}));
+        try testing.expect(std.mem.startsWith(u8, rt.explanation(h.runtime, error.InvalidAsm), "line 2: "));
+        try testing.expectError(error.UnexpectedBytes, c.patchAsm(p.code(), "nop", .{ .expect = .from("mov eax, 2") }));
+        try testing.expectError(error.UnexpectedBytes, c.patchBytes(p.code(), &[_]u8{1}, .{ .expect = .from("90") }));
+        try testing.expectError(error.NotFound, c.patchBytes(null, &[_]u8{1}, .{}));
+        try testing.expectError(error.InvalidHex, c.patch(p.code(), .of(.{ .hex = .from("0") }), .{}));
+        try testing.expectError(error.TooLong, c.patch(p.code(), .of(.{ .hex = .from("90 90") }), .{ .size = 1 }));
+        try testing.expectEqual(1, p.run());
     }
 
-    fn at(p: Page) usize {
-        return @intFromPtr(p.bytes.ptr);
+    test "places are patched as one, or none of them are" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        const p: Page = try .init();
+        defer os.memory.free(p.bytes);
+
+        // `mov eax, 1` gives 0x203, and the asm adds one
+        const all = try h.get(c.patchAll(&[_]W.PatchPlace{
+            .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .bytes = .from(&[_]u8{3}) }), .options = .{ .expect = .from("01") } },
+            .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }) },
+            .{ .at = @ptrFromInt(p.at() + 5), .code = .of(.{ .assembly = .from("inc eax\nret") }), .options = .{ .size = 3 } },
+        }));
+        try testing.expectEqual(0x204, p.run());
+        all.drop();
+        try testing.expectEqual(1, p.run());
+        // One that doesn't match, or is already patched, and the rest aren't written
+        try testing.expectError(error.UnexpectedBytes, c.patchAll(&[_]W.PatchPlace{
+            .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
+            .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }), .options = .{ .expect = .from("90") } },
+        }));
+        try testing.expectEqual(1, p.run());
+        try testing.expectError(error.AlreadyPatched, c.patchAll(&[_]W.PatchPlace{
+            .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
+            .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("02") }) },
+        }));
+        try testing.expectEqual(1, p.run());
+        try testing.expectError(error.NotFound, c.patchAll(&[_]W.PatchPlace{.{ .at = null, .code = .of(.{ .hex = .from("03") }) }}));
     }
 
-    fn code(p: Page) *u8 {
-        return @ptrCast(p.bytes.ptr);
+    test "asm that moves out still reaches the memory it names" {
+        if (@sizeOf(usize) != 8) return error.SkipZigTest;
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        const p: Page = try .init();
+        defer os.memory.free(p.bytes);
+        // Almost at the limit from `p`, so most places near `p` are too far from it
+        const range = asm_.near_range;
+        const width = 0x1000_0000;
+        for ([_]usize{ p.at() +| (range - 2 * width), p.at() -| (range - width) }) |lowest| {
+            const far = (try os.memory.allocNearSpan(lowest +| width -| range, lowest +| range, 4)) orelse continue;
+            defer os.memory.free(far);
+            const ran: *u32 = @ptrCast(far.ptr);
+            ran.* = 0;
+            const names: skry.ConstSlice(W.AddressName) = .from(&[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(ran) }});
+            const in = try h.get(c.inject(p.code(), "inc dword ptr [ran]", names.slice()));
+            try testing.expectEqual(1, p.run());
+            try testing.expectEqual(1, ran.*);
+            in.drop();
+            const over = try h.get(c.patchAsm(p.code(), "inc dword ptr [ran]\nmov eax, dword ptr [ran]", .{ .names = names }));
+            try testing.expectEqual(2, p.run());
+            over.drop();
+        }
     }
 
-    fn run(p: Page) u32 {
-        return @as(*const fn () callconv(.c) u32, @ptrCast(p.bytes.ptr))();
+    test "memory and placed code are the plugin's till they're freed or it unloads" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        const c = h.game.code();
+        const p: Page = try .init();
+        defer os.memory.free(p.bytes);
+
+        const tracked = try h.get(c.alloc(64, 0));
+        const freed = try h.get(c.alloc(64, p.at()));
+        @as(*u8, @ptrFromInt(tracked + 63)).* = 1;
+        @as(*u32, @ptrFromInt(tracked)).* = 0x12345678;
+        @as(*u32, @ptrFromInt(freed)).* = 0x12345678;
+        c.free(freed);
+        // Something else may be there by now
+        try testing.expect(mem.probe.load(u32, freed) != 0x12345678);
+
+        const names = [_]W.PlaceName{.{ .name = .from("v"), .offset = 4 }};
+        const data = [_]W.PlaceData{.{ .size = 8, .names = .from(&names) }};
+        const placed = try h.get(c.place(&data, &[_]W.PlaceCode{.{ .address = p.at(), .source = .from("mov eax, dword ptr [v]") }}));
+        const at = placed.data.slice()[0];
+        @as(*u32, @ptrFromInt(at + 4)).* = 8;
+        try testing.expectEqual(8, p.run());
+        // None go in if one can't
+        const other: Page = try .init();
+        defer os.memory.free(other.bytes);
+        try testing.expectError(error.InvalidAsm, c.place(&data, &[_]W.PlaceCode{
+            .{ .address = other.at(), .source = .from("mov eax, dword ptr [v]") },
+            .{ .address = other.at() + 5, .source = .from("bogus") },
+        }));
+        try testing.expectEqual(1, other.run());
+        h.deinit();
+        try testing.expectEqual(1, p.run());
+        try testing.expect(mem.probe.load(u32, tracked) != 0x12345678);
+        try testing.expect(!mem.Placement.holds(at));
+    }
+
+    test "memory for code goes far with none near" {
+        if (@sizeOf(usize) != 8) return error.SkipZigTest;
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        defer mem.Placement.tiers = .full;
+        const c = h.game.code();
+        const from = @intFromPtr(&Game.Harness.init);
+        mem.Placement.tiers = .initMany(&.{ .far, .cave });
+        // More than any cave has
+        const at = try h.get(c.alloc(4096, from));
+        const beside = try h.get(c.alloc(4096, from));
+        try testing.expect(@max(at, beside) - @min(at, beside) < asm_.near_range);
+    }
+
+    test "instructions say what they are" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        // call +0x10, then mov eax, 1
+        const code = [_]u8{ 0xE8, 0x10, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00 };
+        const got = (try c.decode(&code, 0x1000));
+        try testing.expectEqual(2, got.len);
+        try testing.expectEqual(.call, got[0].flow);
+        try testing.expectEqual(0x1015, got[0].branch.get().?);
+        try testing.expectEqual(null, got[0].reference.get());
+        try testing.expectEqualSlices(W.InstructionField, &.{.{ .offset = 1, .size = 4 }}, got[0].values.slice());
+        try testing.expectEqual(0x1005, got[1].address);
+        try testing.expectEqual(.next, got[1].flow);
+        try testing.expectEqualStrings("mov eax, 0x1", got[1].text.slice());
+        try testing.expectError(error.InvalidInstruction, c.decode(&[_]u8{0x0F}, 0));
+
+        const p: Page = try .init();
+        defer os.memory.free(p.bytes);
+        const two = (try c.disassemble(p.at(), 2, .live));
+        try testing.expectEqual(2, two.len);
+        try testing.expectEqual(.ret, two[1].flow);
+        try testing.expectError(error.Unreadable, c.disassemble(0x10, 1, .live));
+
+        // What it assembles is good to hand it
+        const bytes = try h.get(c.assemble("call kernel32.dll!Sleep", os.module.findBase("kernel32.dll").?));
+        try testing.expectEqual(.call, (try c.decode(bytes, p.at()))[0].flow);
+        var cpu = std.mem.zeroes(W.Cpu);
+        if (@sizeOf(usize) == 8) cpu.rax = 0x1000 else cpu.eax = 0x1000;
+        // mov dword ptr [eax + 8], 1
+        const store = [_]u8{ 0xC7, 0x40, 0x08, 0x01, 0x00, 0x00, 0x00 };
+        @memcpy(p.bytes[0..store.len], &store);
+        const accesses = (try c.accesses(p.at(), &cpu));
+        try testing.expectEqualSlices(W.MemoryAccess, &.{.{ .address = 0x1008, .size = 4, .reads = false, .writes = true }}, accesses);
+    }
+
+    noinline fn lone(x: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &x).* *% 0x1234567;
+    }
+
+    test "code's found again by its signature and what points at it" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        std.mem.doNotOptimizeAway(lone(1));
+        const at = @intFromPtr(&lone);
+        // On x86 it's only a guess
+        if (@sizeOf(usize) == 8) try testing.expectEqual(at, try c.functionStart(at + 4));
+        const found = (try h.get(rt.await(testing.io, c.signature(at)))).?;
+        const sig = try mem.Location.eval(found.location.slice(), .{ .symbols = .local }, null);
+        try testing.expectEqual(at, sig);
+        _ = try rt.await(testing.io, c.references(at, 10));
+        try testing.expectError(error.Failed, rt.await(testing.io, c.signature(0x10)));
+        // Given up on as it unloads
+        h.tasks.cancel();
+        try testing.expectError(error.gone, rt.await(testing.io, c.signature(at)));
     }
 };
 
-test "patches go in, run what they replaced, say what's wrong, and are put back" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    const p: Page = try .init();
-    defer os.memory.free(p.bytes);
-
-    const bytes = try h.get(c.patch(@ptrFromInt(p.at() + 1), .of(.{ .hex = .from("07") }), .{ .expect = .from("01 00") }));
-    try testing.expectEqual(7, p.run());
-    try testing.expectError(error.AlreadyPatched, c.patchAsm(p.code(), "mov eax, 2", .{}));
-    var buf: [128]u8 = undefined;
-    try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "0x{x} is already hooked, patched or reserved, by example.game", .{p.at()}), rt.explanation(h.runtime, error.AlreadyPatched));
-    try testing.expectEqual(null, bytes.original());
-    bytes.drop();
-    try testing.expectEqual(1, p.run());
-
-    const twice = try h.get(c.patchAsm(p.code(), "call original\nadd eax, eax\nret", .{}));
-    try testing.expectEqual(2, p.run());
-    const original: *const fn () callconv(.c) i32 = @ptrFromInt(twice.original().?);
-    try testing.expectEqual(1, original());
-    twice.drop();
-    const over = try h.get(c.patchAsm(p.code(), "jmp original", .{ .expect = .from("mov eax, 1") }));
-    try testing.expectEqual(1, p.run());
-    over.drop();
-    const named = try h.get(c.patchAsm(p.code(), "mov eax, [it]", .{ .names = .from(&[_]W.AddressName{.{ .name = .from("it"), .address = p.at() + 32 }}) }));
-    @as(*align(1) u32, @ptrFromInt(p.at() + 32)).* = 9;
-    try testing.expectEqual(9, p.run());
-    named.drop();
-    var ran: u32 = 0;
-    const before = try h.get(c.inject(p.code(), if (@sizeOf(usize) == 8) "mov rcx, ran\ninc dword ptr [rcx]" else "inc dword ptr [ran]", &[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(&ran) }}));
-    try testing.expectEqual(1, p.run());
-    try testing.expectEqual(1, ran);
-    before.drop();
-
-    try testing.expectError(error.InvalidAsm, c.patchAsm(p.code(), "nop\nbogus", .{}));
-    try testing.expect(std.mem.startsWith(u8, rt.explanation(h.runtime, error.InvalidAsm), "line 2: "));
-    try testing.expectError(error.UnexpectedBytes, c.patchAsm(p.code(), "nop", .{ .expect = .from("mov eax, 2") }));
-    try testing.expectError(error.UnexpectedBytes, c.patchBytes(p.code(), &[_]u8{1}, .{ .expect = .from("90") }));
-    try testing.expectError(error.NotFound, c.patchBytes(null, &[_]u8{1}, .{}));
-    try testing.expectError(error.InvalidHex, c.patch(p.code(), .of(.{ .hex = .from("0") }), .{}));
-    try testing.expectError(error.TooLong, c.patch(p.code(), .of(.{ .hex = .from("90 90") }), .{ .size = 1 }));
-    try testing.expectEqual(1, p.run());
-}
-
-test "places are patched as one, or none of them are" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    const p: Page = try .init();
-    defer os.memory.free(p.bytes);
-
-    // `mov eax, 1` gives 0x203, and the asm adds one
-    const all = try h.get(c.patchAll(&[_]W.PatchPlace{
-        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .bytes = .from(&[_]u8{3}) }), .options = .{ .expect = .from("01") } },
-        .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }) },
-        .{ .at = @ptrFromInt(p.at() + 5), .code = .of(.{ .assembly = .from("inc eax\nret") }), .options = .{ .size = 3 } },
-    }));
-    try testing.expectEqual(0x204, p.run());
-    all.drop();
-    try testing.expectEqual(1, p.run());
-    // One that doesn't match, or is already patched, and the rest aren't written
-    try testing.expectError(error.UnexpectedBytes, c.patchAll(&[_]W.PatchPlace{
-        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
-        .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }), .options = .{ .expect = .from("90") } },
-    }));
-    try testing.expectEqual(1, p.run());
-    try testing.expectError(error.AlreadyPatched, c.patchAll(&[_]W.PatchPlace{
-        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
-        .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("02") }) },
-    }));
-    try testing.expectEqual(1, p.run());
-    try testing.expectError(error.NotFound, c.patchAll(&[_]W.PatchPlace{.{ .at = null, .code = .of(.{ .hex = .from("03") }) }}));
-}
-
-test "asm that moves out still reaches the memory it names" {
-    if (@sizeOf(usize) != 8) return error.SkipZigTest;
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    const p: Page = try .init();
-    defer os.memory.free(p.bytes);
-    // Almost at the limit from `p`, so most places near `p` are too far from it
-    const range = asm_.near_range;
-    const width = 0x1000_0000;
-    for ([_]usize{ p.at() +| (range - 2 * width), p.at() -| (range - width) }) |lowest| {
-        const far = (try os.memory.allocNearSpan(lowest +| width -| range, lowest +| range, 4)) orelse continue;
-        defer os.memory.free(far);
-        const ran: *u32 = @ptrCast(far.ptr);
-        ran.* = 0;
-        const names: skry.ConstSlice(W.AddressName) = .from(&[_]W.AddressName{.{ .name = .from("ran"), .address = @intFromPtr(ran) }});
-        const in = try h.get(c.inject(p.code(), "inc dword ptr [ran]", names.slice()));
-        try testing.expectEqual(1, p.run());
-        try testing.expectEqual(1, ran.*);
-        in.drop();
-        const over = try h.get(c.patchAsm(p.code(), "inc dword ptr [ran]\nmov eax, dword ptr [ran]", .{ .names = names }));
-        try testing.expectEqual(2, p.run());
-        over.drop();
-    }
-}
-
-test "memory and placed code are the plugin's till they're freed or it unloads" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    const c = h.game.code();
-    const p: Page = try .init();
-    defer os.memory.free(p.bytes);
-
-    const tracked = try h.get(c.alloc(64, 0));
-    const freed = try h.get(c.alloc(64, p.at()));
-    @as(*u8, @ptrFromInt(tracked + 63)).* = 1;
-    @as(*u32, @ptrFromInt(tracked)).* = 0x12345678;
-    @as(*u32, @ptrFromInt(freed)).* = 0x12345678;
-    c.free(freed);
-    // Something else may be there by now
-    try testing.expect(mem.probe.load(u32, freed) != 0x12345678);
-
-    const names = [_]W.PlaceName{.{ .name = .from("v"), .offset = 4 }};
-    const data = [_]W.PlaceData{.{ .size = 8, .names = .from(&names) }};
-    const placed = try h.get(c.place(&data, &[_]W.PlaceCode{.{ .address = p.at(), .source = .from("mov eax, dword ptr [v]") }}));
-    const at = placed.data.slice()[0];
-    @as(*u32, @ptrFromInt(at + 4)).* = 8;
-    try testing.expectEqual(8, p.run());
-    // None go in if one can't
-    const other: Page = try .init();
-    defer os.memory.free(other.bytes);
-    try testing.expectError(error.InvalidAsm, c.place(&data, &[_]W.PlaceCode{
-        .{ .address = other.at(), .source = .from("mov eax, dword ptr [v]") },
-        .{ .address = other.at() + 5, .source = .from("bogus") },
-    }));
-    try testing.expectEqual(1, other.run());
-    h.deinit();
-    try testing.expectEqual(1, p.run());
-    try testing.expect(mem.probe.load(u32, tracked) != 0x12345678);
-    try testing.expect(!mem.Placement.holds(at));
-}
-
-test "memory for code goes far with none near" {
-    if (@sizeOf(usize) != 8) return error.SkipZigTest;
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    defer mem.Placement.tiers = .full;
-    const c = h.game.code();
-    const from = @intFromPtr(&Game.Harness.init);
-    mem.Placement.tiers = .initMany(&.{ .far, .cave });
-    // More than any cave has
-    const at = try h.get(c.alloc(4096, from));
-    const beside = try h.get(c.alloc(4096, from));
-    try testing.expect(@max(at, beside) - @min(at, beside) < asm_.near_range);
-}
-
-test "instructions say what they are" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    // call +0x10, then mov eax, 1
-    const code = [_]u8{ 0xE8, 0x10, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00 };
-    const got = (try c.decode(&code, 0x1000));
-    try testing.expectEqual(2, got.len);
-    try testing.expectEqual(.call, got[0].flow);
-    try testing.expectEqual(0x1015, got[0].branch.get().?);
-    try testing.expectEqual(null, got[0].reference.get());
-    try testing.expectEqualSlices(W.InstructionField, &.{.{ .offset = 1, .size = 4 }}, got[0].values.slice());
-    try testing.expectEqual(0x1005, got[1].address);
-    try testing.expectEqual(.next, got[1].flow);
-    try testing.expectEqualStrings("mov eax, 0x1", got[1].text.slice());
-    try testing.expectError(error.InvalidInstruction, c.decode(&[_]u8{0x0F}, 0));
-
-    const p: Page = try .init();
-    defer os.memory.free(p.bytes);
-    const two = (try c.disassemble(p.at(), 2, .live));
-    try testing.expectEqual(2, two.len);
-    try testing.expectEqual(.ret, two[1].flow);
-    try testing.expectError(error.Unreadable, c.disassemble(0x10, 1, .live));
-
-    // What it assembles is good to hand it
-    const bytes = try h.get(c.assemble("call kernel32.dll!Sleep", os.module.findBase("kernel32.dll").?));
-    try testing.expectEqual(.call, (try c.decode(bytes, p.at()))[0].flow);
-    var cpu = std.mem.zeroes(W.Cpu);
-    if (@sizeOf(usize) == 8) cpu.rax = 0x1000 else cpu.eax = 0x1000;
-    // mov dword ptr [eax + 8], 1
-    const store = [_]u8{ 0xC7, 0x40, 0x08, 0x01, 0x00, 0x00, 0x00 };
-    @memcpy(p.bytes[0..store.len], &store);
-    const accesses = (try c.accesses(p.at(), &cpu));
-    try testing.expectEqualSlices(W.MemoryAccess, &.{.{ .address = 0x1008, .size = 4, .reads = false, .writes = true }}, accesses);
-}
-
-noinline fn lone(x: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &x).* *% 0x1234567;
-}
-
-test "code's found again by its signature and what points at it" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    std.mem.doNotOptimizeAway(lone(1));
-    const at = @intFromPtr(&lone);
-    // On x86 it's only a guess
-    if (@sizeOf(usize) == 8) try testing.expectEqual(at, try c.functionStart(at + 4));
-    const found = (try h.get(rt.await(testing.io, c.signature(at)))).?;
-    const sig = try mem.Location.eval(found.location.slice(), .{ .symbols = .local }, null);
-    try testing.expectEqual(at, sig);
-    _ = try rt.await(testing.io, c.references(at, 10));
-    try testing.expectError(error.Failed, rt.await(testing.io, c.signature(0x10)));
-    // Given up on as it unloads
-    h.tasks.cancel();
-    try testing.expectError(error.gone, rt.await(testing.io, c.signature(at)));
+test {
+    _ = tests;
 }

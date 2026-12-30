@@ -125,69 +125,75 @@ fn rowOf(r: *const Rows, id: []const u8) ?usize {
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn info(id: []const u8, parent: []const u8, kind: W.TweakKind, title: []const u8) W.TweakInfo {
-    const places = comptime [_]W.TweakPlace{.{ .file = .from("a.wrs"), .line = 1 }};
-    return .{ .id = .from(id), .parent = .from(parent), .kind = kind, .mode = .toggle, .title = .from(title), .help = .empty, .plugin = .empty, .pluginTitle = .empty, .places = .from(&places), .key = .none, .isDefaultKey = true, .on = false, .isPartOn = false, .state = .off, .problem = .empty, .values = .empty };
-}
+    fn info(id: []const u8, parent: []const u8, kind: W.TweakKind, title: []const u8) W.TweakInfo {
+        const places = comptime [_]W.TweakPlace{.{ .file = .from("a.wrs"), .line = 1 }};
+        return .{ .id = .from(id), .parent = .from(parent), .kind = kind, .mode = .toggle, .title = .from(title), .help = .empty, .plugin = .empty, .pluginTitle = .empty, .places = .from(&places), .key = .none, .isDefaultKey = true, .on = false, .isPartOn = false, .state = .off, .problem = .empty, .values = .empty };
+    }
 
-fn expect(r: *const Rows, wanted: []const u8) !void {
-    var out: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer out.deinit();
-    for (r.all.items) |row| try out.writer.print("{s}{d}{s}{s} ", .{ row.tweak.title.slice(), row.depth, switch (row.what) {
-        .tweak, .plugin => "",
-        .problem => "!",
-    }, if (row.folds) ">" else "" });
-    try testing.expectEqualStrings(wanted, out.written());
-}
+    fn expect(r: *const Rows, wanted: []const u8) !void {
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        for (r.all.items) |row| try out.writer.print("{s}{d}{s}{s} ", .{ row.tweak.title.slice(), row.depth, switch (row.what) {
+            .tweak, .plugin => "",
+            .problem => "!",
+        }, if (row.folds) ">" else "" });
+        try testing.expectEqualStrings(wanted, out.written());
+    }
 
-test build {
-    var r: Rows = .{ .a = testing.allocator };
-    defer r.deinit();
-    var turned: Turned = .empty;
-    defer turned.deinit(testing.allocator);
-    var all = [_]W.TweakInfo{ info("g", "", .group, "Fun"), info("g/h", "g", .group, "More"), info("g/h/a", "g/h", .tweak, "Jump"), info("g/b", "g", .tweak, "Run"), info("c", "", .tweak, "Fly") };
-    all[4].problem = .from("no");
-    try r.build(&all, .{}, &turned);
-    try expect(&r, "Fun0> More1> Jump2 Run1 Fly0 Fly1! ");
+    test build {
+        var r: Rows = .{ .a = testing.allocator };
+        defer r.deinit();
+        var turned: Turned = .empty;
+        defer turned.deinit(testing.allocator);
+        var all = [_]W.TweakInfo{ info("g", "", .group, "Fun"), info("g/h", "g", .group, "More"), info("g/h/a", "g/h", .tweak, "Jump"), info("g/b", "g", .tweak, "Run"), info("c", "", .tweak, "Fly") };
+        all[4].problem = .from("no");
+        try r.build(&all, .{}, &turned);
+        try expect(&r, "Fun0> More1> Jump2 Run1 Fly0 Fly1! ");
 
-    // Folding a group hides its contents
-    try turned.put(testing.allocator, keyOf("g/h", ""), {});
-    try r.build(&all, .{}, &turned);
-    try expect(&r, "Fun0> More1> Run1 Fly0 Fly1! ");
+        // Folding a group hides its contents
+        try turned.put(testing.allocator, keyOf("g/h", ""), {});
+        try r.build(&all, .{}, &turned);
+        try expect(&r, "Fun0> More1> Run1 Fly0 Fly1! ");
 
-    // A search finds things in folded groups, and shows them without the group
-    try r.build(&all, .{ .text = "jum" }, &turned);
-    try expect(&r, "Jump0 ");
-    try r.build(&all, .{ .text = "fun" }, &turned);
-    try expect(&r, "");
+        // A search finds things in folded groups, and shows them without the group
+        try r.build(&all, .{ .text = "jum" }, &turned);
+        try expect(&r, "Jump0 ");
+        try r.build(&all, .{ .text = "fun" }, &turned);
+        try expect(&r, "");
 
-    // Plugins' are under their titles, which fold too
-    for (all[3..]) |*t| t.plugin = .from("example.tools");
-    all[3].parent = .empty;
-    for (&all, 0..) |*t, i| t.pluginTitle = .from(if (i < 3) "Project" else "Tools");
-    try r.build(&all, .{}, &turned);
-    try testing.expect(r.all.items[0].what == .plugin and r.all.items[3].what == .plugin);
-    try expect(&r, "Fun0> Fun1> More2> Run0> Run1 Fly1 Fly2! ");
-    try turned.put(testing.allocator, keyOf("example.tools", ":"), {});
-    try r.build(&all, .{}, &turned);
-    try expect(&r, "Fun0> Fun1> More2> Run0> ");
-    // Wraith's own are first
-    all[4].plugin = .from("wraith.shell");
-    all[4].problem = .empty;
-    const sorted = try arranged(testing.allocator, &all);
-    defer testing.allocator.free(sorted);
-    try testing.expectEqualStrings("Wraith", sorted[0].pluginTitle.slice());
-    try r.build(sorted, .{}, &turned);
-    try expect(&r, "Fly0> Fly1 Fun0> Fun1> More2> Run0> ");
-    for (&all) |*t| t.plugin = .empty;
-    all[3].parent = .from("g");
+        // Plugins' are under their titles, which fold too
+        for (all[3..]) |*t| t.plugin = .from("example.tools");
+        all[3].parent = .empty;
+        for (&all, 0..) |*t, i| t.pluginTitle = .from(if (i < 3) "Project" else "Tools");
+        try r.build(&all, .{}, &turned);
+        try testing.expect(r.all.items[0].what == .plugin and r.all.items[3].what == .plugin);
+        try expect(&r, "Fun0> Fun1> More2> Run0> Run1 Fly1 Fly2! ");
+        try turned.put(testing.allocator, keyOf("example.tools", ":"), {});
+        try r.build(&all, .{}, &turned);
+        try expect(&r, "Fun0> Fun1> More2> Run0> ");
+        // Wraith's own are first
+        all[4].plugin = .from("wraith.shell");
+        all[4].problem = .empty;
+        const sorted = try arranged(testing.allocator, &all);
+        defer testing.allocator.free(sorted);
+        try testing.expectEqualStrings("Wraith", sorted[0].pluginTitle.slice());
+        try r.build(sorted, .{}, &turned);
+        try expect(&r, "Fly0> Fly1 Fun0> Fun1> More2> Run0> ");
+        for (&all) |*t| t.plugin = .empty;
+        all[3].parent = .from("g");
 
-    _ = turned.remove(keyOf("g/h", ""));
-    all[0].isPartOn = true;
-    all[1].isPartOn = true;
-    all[2].on = true;
-    try r.build(&all, .{ .only_on = true }, &turned);
-    try expect(&r, "Fun0> More1> Jump2 ");
+        _ = turned.remove(keyOf("g/h", ""));
+        all[0].isPartOn = true;
+        all[1].isPartOn = true;
+        all[2].on = true;
+        try r.build(&all, .{ .only_on = true }, &turned);
+        try expect(&r, "Fun0> More1> Jump2 ");
+    }
+};
+
+test {
+    _ = tests;
 }

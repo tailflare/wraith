@@ -73,10 +73,16 @@ pub fn mix(from: u32, to: u32, part: f32) u32 {
     return out;
 }
 
-test "fading leaves the colour" {
-    try std.testing.expectEqual(0x12345680, fade(0x123456FF, 0.5));
-}
+const tests = struct {
+    test "fading leaves the colour" {
+        try std.testing.expectEqual(0x12345680, fade(0x123456FF, 0.5));
+    }
 
-test mix {
-    try std.testing.expectEqual(0x804080FF, mix(0x000080FF, 0xFF8080FF, 0.5));
+    test mix {
+        try std.testing.expectEqual(0x804080FF, mix(0x000080FF, 0xFF8080FF, 0.5));
+    }
+};
+
+test {
+    _ = tests;
 }

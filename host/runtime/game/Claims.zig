@@ -2,13 +2,11 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const usage = @import("lib_usage");
 const mem = @import("host_mem");
 const hook = @import("host_hook");
 const debugger = @import("host_debug").debugger;
 const wraith = @import("wraith");
 const Answers = @import("Answers.zig");
-const Game = @import("Game.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
@@ -154,120 +152,129 @@ fn covered(known: []const W.Claim, address: usize) bool {
     return false;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const usage = @import("lib_usage");
+    const Game = @import("Game.zig");
 
-// `noinline`, or optimized builds skip what's hooked
-noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
-}
+    const testing = std.testing;
 
-const Sum = fn (u32, u32) callconv(.c) u32;
-
-var called: *const volatile Sum = &sum;
-
-noinline fn other(a: u32, b: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &a).* -% @as(*const volatile u32, &b).*;
-}
-
-fn detour(a: u32, b: u32) callconv(.c) u32 {
-    return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
-}
-
-test "hooks, patches and memory are claimed by whose they are, till they go" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const claims = h.game.claims();
-    const at = @intFromPtr(&sum);
-    var first: W.Detour(Sum) = undefined;
-    var second: W.Detour(Sum) = undefined;
-    try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &first, .{}));
-    try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &second, .{}));
-    const hooked = claims.at(at, 1);
-    try testing.expectEqual(2, hooked.len);
-    for (hooked, 0..) |c, i| {
-        try testing.expectEqual(.hook, c.kind);
-        try testing.expectEqual(.function, c.hook.get().?);
-        try testing.expectEqual(at, c.start);
-        try testing.expectEqual(at, c.hooked.get().?);
-        try testing.expectEqual(i, c.depth);
-        try testing.expectEqualStrings(h.game.owner.id, c.plugin.slice());
-        try testing.expectEqual(0, c.calls);
+    // `noinline`, or optimized builds skip what's hooked
+    noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
     }
-    usage.timing.timeCalls(true);
-    defer usage.timing.timeCalls(false);
-    _ = called(3, 4);
-    try testing.expectEqual(1, claims.at(at, 1)[0].calls);
-    first.hook.drop();
-    try testing.expectEqual(1, claims.at(at, 1).len);
 
-    var slot: ?*const Sum = &sum;
-    try h.check(h.game.hooks().addSlot(Sum, &slot, .from(detour), &first, .{}));
-    try testing.expectEqual(.pointer, claims.at(@intFromPtr(&slot), 1)[0].hook.get().?);
-    first.hook.drop();
+    const Sum = fn (u32, u32) callconv(.c) u32;
 
-    const patch = try h.get(h.game.code().patchBytes(@ptrCast(@constCast(&other)), &[_]u8{0xCC}, .{}));
-    try testing.expectEqual(.patch, claims.at(@intFromPtr(&other), 1)[0].kind);
-    patch.drop();
-    try testing.expectEqual(0, claims.at(@intFromPtr(&other), 1).len);
+    var called: *const volatile Sum = &sum;
 
-    defer debugger.deinit();
-    for ([_]W.BreakpointKind{ .software, .hardware }) |kind| {
-        try debugger.set(@intFromPtr(&other), .{ .kind = kind, .stop = .none }, .{ .owner = "a", .plugin = "a" });
-        const broken = claims.at(@intFromPtr(&other), 1);
-        try testing.expectEqual(1, broken.len);
-        try testing.expectEqual(.breakpoint, broken[0].kind);
-        try testing.expectEqualStrings("a", broken[0].plugin.slice());
+    noinline fn other(a: u32, b: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &a).* -% @as(*const volatile u32, &b).*;
     }
-    debugger.remove(@intFromPtr(&other));
 
-    const room = try h.get(h.game.code().alloc(64, 0));
-    const memory = claims.at(room + 8, 1);
-    try testing.expectEqual(1, memory.len);
-    try testing.expectEqual(.memory, memory[0].kind);
-    try testing.expectEqual(room, memory[0].start);
-    try testing.expectEqualStrings(h.game.owner.id, memory[0].plugin.slice());
+    fn detour(a: u32, b: u32) callconv(.c) u32 {
+        return @as(*const volatile u32, &a).* *% @as(*const volatile u32, &b).*;
+    }
 
-    const every = claims.all();
-    var kinds: std.EnumSet(enum { hook, code, memory }) = .empty;
-    for (every, 0..) |c, i| {
-        if (i > 0) try testing.expect(every[i - 1].start <= c.start);
-        switch (c.kind) {
-            .hook => kinds.insert(.hook),
-            .code => kinds.insert(.code),
-            .memory => kinds.insert(.memory),
-            else => return error.Unexpected,
+    test "hooks, patches and memory are claimed by whose they are, till they go" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const claims = h.game.claims();
+        const at = @intFromPtr(&sum);
+        var first: W.Detour(Sum) = undefined;
+        var second: W.Detour(Sum) = undefined;
+        try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &first, .{}));
+        try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &second, .{}));
+        const hooked = claims.at(at, 1);
+        try testing.expectEqual(2, hooked.len);
+        for (hooked, 0..) |c, i| {
+            try testing.expectEqual(.hook, c.kind);
+            try testing.expectEqual(.function, c.hook.get().?);
+            try testing.expectEqual(at, c.start);
+            try testing.expectEqual(at, c.hooked.get().?);
+            try testing.expectEqual(i, c.depth);
+            try testing.expectEqualStrings(h.game.owner.id, c.plugin.slice());
+            try testing.expectEqual(0, c.calls);
         }
+        usage.timing.timeCalls(true);
+        defer usage.timing.timeCalls(false);
+        _ = called(3, 4);
+        try testing.expectEqual(1, claims.at(at, 1)[0].calls);
+        first.hook.drop();
+        try testing.expectEqual(1, claims.at(at, 1).len);
+
+        var slot: ?*const Sum = &sum;
+        try h.check(h.game.hooks().addSlot(Sum, &slot, .from(detour), &first, .{}));
+        try testing.expectEqual(.pointer, claims.at(@intFromPtr(&slot), 1)[0].hook.get().?);
+        first.hook.drop();
+
+        const patch = try h.get(h.game.code().patchBytes(@ptrCast(@constCast(&other)), &[_]u8{0xCC}, .{}));
+        try testing.expectEqual(.patch, claims.at(@intFromPtr(&other), 1)[0].kind);
+        patch.drop();
+        try testing.expectEqual(0, claims.at(@intFromPtr(&other), 1).len);
+
+        defer debugger.deinit();
+        for ([_]W.BreakpointKind{ .software, .hardware }) |kind| {
+            try debugger.set(@intFromPtr(&other), .{ .kind = kind, .stop = .none }, .{ .owner = "a", .plugin = "a" });
+            const broken = claims.at(@intFromPtr(&other), 1);
+            try testing.expectEqual(1, broken.len);
+            try testing.expectEqual(.breakpoint, broken[0].kind);
+            try testing.expectEqualStrings("a", broken[0].plugin.slice());
+        }
+        debugger.remove(@intFromPtr(&other));
+
+        const room = try h.get(h.game.code().alloc(64, 0));
+        const memory = claims.at(room + 8, 1);
+        try testing.expectEqual(1, memory.len);
+        try testing.expectEqual(.memory, memory[0].kind);
+        try testing.expectEqual(room, memory[0].start);
+        try testing.expectEqualStrings(h.game.owner.id, memory[0].plugin.slice());
+
+        const every = claims.all();
+        var kinds: std.EnumSet(enum { hook, code, memory }) = .empty;
+        for (every, 0..) |c, i| {
+            if (i > 0) try testing.expect(every[i - 1].start <= c.start);
+            switch (c.kind) {
+                .hook => kinds.insert(.hook),
+                .code => kinds.insert(.code),
+                .memory => kinds.insert(.memory),
+                else => return error.Unexpected,
+            }
+        }
+        try testing.expectEqual(3, kinds.count());
+        h.game.code().free(room);
+        try testing.expectEqual(0, claims.at(room, 64).len);
     }
-    try testing.expectEqual(3, kinds.count());
-    h.game.code().free(room);
-    try testing.expectEqual(0, claims.at(room, 64).len);
-}
 
-test "what changed outside Wraith is claimed, in all the exe's code, and what Wraith did isn't" {
-    const early = @intFromPtr(&other);
-    const late = @intFromPtr(&detour);
-    const was = [2]u8{ @as(*const u8, @ptrFromInt(early)).*, @as(*const u8, @ptrFromInt(late)).* };
-    try os.memory.writeCode(early, &.{~was[0]});
-    defer os.memory.writeCode(early, was[0..1]) catch {};
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    try os.memory.writeCode(late, &.{~was[1]});
-    defer os.memory.writeCode(late, was[1..]) catch {};
-    var hooked: W.Detour(Sum) = undefined;
-    try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &hooked, .{}));
+    test "what changed outside Wraith is claimed, in all the exe's code, and what Wraith did isn't" {
+        const early = @intFromPtr(&other);
+        const late = @intFromPtr(&detour);
+        const was = [2]u8{ @as(*const u8, @ptrFromInt(early)).*, @as(*const u8, @ptrFromInt(late)).* };
+        try os.memory.writeCode(early, &.{~was[0]});
+        defer os.memory.writeCode(early, was[0..1]) catch {};
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        try os.memory.writeCode(late, &.{~was[1]});
+        defer os.memory.writeCode(late, was[1..]) catch {};
+        var hooked: W.Detour(Sum) = undefined;
+        try h.check(h.game.hooks().add(Sum, &sum, .from(detour), &hooked, .{}));
 
-    const text = try mem.Module.main().code();
-    var seen: usize = 0;
-    for (h.game.claims().at(text.start, text.len)) |c| switch (c.kind) {
-        .changed, .changedBefore => {
-            try testing.expectEqual(@as(usize, if (c.kind == .changed) late else early), c.start);
-            try testing.expectEqual(1, c.size);
-            try testing.expectEqual(null, c.plugin.optional());
-            seen += 1;
-        },
-        else => {},
-    };
-    try testing.expectEqual(2, seen);
+        const text = try mem.Module.main().code();
+        var seen: usize = 0;
+        for (h.game.claims().at(text.start, text.len)) |c| switch (c.kind) {
+            .changed, .changedBefore => {
+                try testing.expectEqual(@as(usize, if (c.kind == .changed) late else early), c.start);
+                try testing.expectEqual(1, c.size);
+                try testing.expectEqual(null, c.plugin.optional());
+                seen += 1;
+            },
+            else => {},
+        };
+        try testing.expectEqual(2, seen);
+    }
+};
+
+test {
+    _ = tests;
 }

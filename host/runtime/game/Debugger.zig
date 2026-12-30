@@ -7,7 +7,6 @@ const debug = @import("host_debug");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
 const Answers = @import("Answers.zig");
-const Scopes = @import("../Scopes.zig");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
 const Fibers = @import("host_fibers").Fibers;
@@ -166,110 +165,118 @@ pub const Api = opaque {
     }
 };
 
-const testing = std.testing;
-const mem = @import("host_mem");
+const tests = struct {
+    const Scopes = @import("../Scopes.zig");
 
-// With an asm barrier, or the call's folded
-noinline fn target(x: u32) callconv(.c) u32 {
-    var y = x;
-    asm volatile (""
-        : [y] "+r" (y),
-    );
-    return y + 3;
-}
+    const testing = std.testing;
+    const mem = @import("host_mem");
 
-const Caller = struct {
-    result: u32 = 0,
+    // With an asm barrier, or the call's folded
+    noinline fn target(x: u32) callconv(.c) u32 {
+        var y = x;
+        asm volatile (""
+            : [y] "+r" (y),
+        );
+        return y + 3;
+    }
 
-    fn run(c: *Caller) void {
-        c.result = target(1);
+    const Caller = struct {
+        result: u32 = 0,
+
+        fn run(c: *Caller) void {
+            c.result = target(1);
+        }
+    };
+
+    test "a plugin stops a thread, changes its registers and lets it go, and unloading takes its breakpoints" {
+        debug.stops.stops_ours = true;
+        defer debug.stops.stops_ours = false;
+        var h: @import("../Harness.zig") = undefined;
+        try h.init(true);
+        defer h.deinit();
+        defer debugger.deinit();
+        try mem.probe.init();
+        defer mem.probe.deinit();
+        const d = h.plugins[0].debugger();
+        const at = @intFromPtr(&target);
+        try testing.expectEqual(0, d.stopped().len);
+        try d.set(at, .{});
+        try testing.expectError(error.InvalidAddress, d.set(0x10, .{}));
+        try testing.expectEqualStrings("no code at 0x10", rt.explanation(h.runtime, error.InvalidAddress));
+        var caller: Caller = .{};
+        const t = try os.thread.spawn("test", &caller, Caller.run);
+        const stop = for (0..5000) |_| {
+            const all = d.stopped();
+            if (all.len > 0) break all[0];
+            os.thread.sleepMs(1);
+        } else return error.TimedOut;
+        try testing.expectEqual(.breakpoint, stop.reason);
+        try testing.expectEqual(at, d.callStack(stop.thread)[0]);
+        var cpu = stop.cpu;
+        if (asm_.bits == 64) {
+            try testing.expectEqual(1, cpu.rcx);
+            cpu.rcx = 10;
+            try d.setCpu(stop.id, &cpu);
+            // The argument's on the stack, past the return address
+        } else try testing.expect(mem.probe.write(cpu.esp + 4, &std.mem.toBytes(@as(u32, 10))));
+        const there = d.breakpoints();
+        try testing.expectEqual(1, there[0].hits);
+        try testing.expectEqualStrings(h.plugins[0].things.id, there[0].plugin.slice());
+        try d.@"resume"(stop.id, .run, 0);
+        t.join();
+        try testing.expectEqual(13, caller.result);
+        try testing.expectError(error.NotStopped, d.@"resume"(stop.id, .run, 0));
+
+        h.plugins[0].unload();
+        try testing.expectEqual(0, h.plugins[1].debugger().breakpoints().len);
+    }
+
+    const Parked = struct {
+        tasks: W.Tasks,
+
+        fn run(p: *Parked) void {
+            _ = p.tasks.sleep(-1);
+        }
+    };
+
+    test "a plugin's task is listed by its scope, with its stack, and cancelled" {
+        var h: @import("../Harness.zig") = undefined;
+        try h.init(true);
+        defer h.deinit();
+        try mem.probe.init();
+        defer mem.probe.deinit();
+        const d = h.plugins[0].debugger();
+        var p: Parked = .{ .tasks = .from(&h.plugins[0].tasks) };
+        for ([_][]const u8{ "park here", "" }) |name| {
+            const in = try Scopes.find(h.plugins[0].things.id, name);
+            const entered = in.enter();
+            try testing.expect(p.tasks.spawn(.init(&p, Parked.run)));
+            in.leave(entered);
+            const id = found: for (0..500) |_| {
+                for (d.tasks()) |t| if (t.state == .waiting and t.from != 0 and std.mem.eql(u8, t.scope.slice(), name)) {
+                    try testing.expectEqualStrings(h.plugins[0].things.id, t.plugin.slice());
+                    break :found t.id;
+                };
+                os.thread.sleepMs(10);
+            } else return error.TimedOut;
+            try testing.expect(d.taskStack(id).len > 3);
+            d.cancelTask(id);
+            for (0..500) |_| {
+                const state = for (d.tasks()) |t| {
+                    if (t.id == id) break t.state;
+                } else return error.NotListed;
+                if (state == .done) break;
+                os.thread.sleepMs(10);
+            } else return error.TimedOut;
+        }
+        const all = d.threads();
+        for (all) |t| {
+            if (t.id == os.thread.currentId()) break;
+        } else return error.NotListed;
+        try testing.expectError(error.InvalidThread, d.hold(1, true));
     }
 };
 
-test "a plugin stops a thread, changes its registers and lets it go, and unloading takes its breakpoints" {
-    debug.stops.stops_ours = true;
-    defer debug.stops.stops_ours = false;
-    var h: @import("../Harness.zig") = undefined;
-    try h.init(true);
-    defer h.deinit();
-    defer debugger.deinit();
-    try mem.probe.init();
-    defer mem.probe.deinit();
-    const d = h.plugins[0].debugger();
-    const at = @intFromPtr(&target);
-    try testing.expectEqual(0, d.stopped().len);
-    try d.set(at, .{});
-    try testing.expectError(error.InvalidAddress, d.set(0x10, .{}));
-    try testing.expectEqualStrings("no code at 0x10", rt.explanation(h.runtime, error.InvalidAddress));
-    var caller: Caller = .{};
-    const t = try os.thread.spawn("test", &caller, Caller.run);
-    const stop = for (0..5000) |_| {
-        const all = d.stopped();
-        if (all.len > 0) break all[0];
-        os.thread.sleepMs(1);
-    } else return error.TimedOut;
-    try testing.expectEqual(.breakpoint, stop.reason);
-    try testing.expectEqual(at, d.callStack(stop.thread)[0]);
-    var cpu = stop.cpu;
-    if (asm_.bits == 64) {
-        try testing.expectEqual(1, cpu.rcx);
-        cpu.rcx = 10;
-        try d.setCpu(stop.id, &cpu);
-        // The argument's on the stack, past the return address
-    } else try testing.expect(mem.probe.write(cpu.esp + 4, &std.mem.toBytes(@as(u32, 10))));
-    const there = d.breakpoints();
-    try testing.expectEqual(1, there[0].hits);
-    try testing.expectEqualStrings(h.plugins[0].things.id, there[0].plugin.slice());
-    try d.@"resume"(stop.id, .run, 0);
-    t.join();
-    try testing.expectEqual(13, caller.result);
-    try testing.expectError(error.NotStopped, d.@"resume"(stop.id, .run, 0));
-
-    h.plugins[0].unload();
-    try testing.expectEqual(0, h.plugins[1].debugger().breakpoints().len);
-}
-
-const Parked = struct {
-    tasks: W.Tasks,
-
-    fn run(p: *Parked) void {
-        _ = p.tasks.sleep(-1);
-    }
-};
-
-test "a plugin's task is listed by its scope, with its stack, and cancelled" {
-    var h: @import("../Harness.zig") = undefined;
-    try h.init(true);
-    defer h.deinit();
-    try mem.probe.init();
-    defer mem.probe.deinit();
-    const d = h.plugins[0].debugger();
-    var p: Parked = .{ .tasks = .from(&h.plugins[0].tasks) };
-    for ([_][]const u8{ "park here", "" }) |name| {
-        const in = try Scopes.find(h.plugins[0].things.id, name);
-        const entered = in.enter();
-        try testing.expect(p.tasks.spawn(.init(&p, Parked.run)));
-        in.leave(entered);
-        const id = found: for (0..500) |_| {
-            for (d.tasks()) |t| if (t.state == .waiting and t.from != 0 and std.mem.eql(u8, t.scope.slice(), name)) {
-                try testing.expectEqualStrings(h.plugins[0].things.id, t.plugin.slice());
-                break :found t.id;
-            };
-            os.thread.sleepMs(10);
-        } else return error.TimedOut;
-        try testing.expect(d.taskStack(id).len > 3);
-        d.cancelTask(id);
-        for (0..500) |_| {
-            const state = for (d.tasks()) |t| {
-                if (t.id == id) break t.state;
-            } else return error.NotListed;
-            if (state == .done) break;
-            os.thread.sleepMs(10);
-        } else return error.TimedOut;
-    }
-    const all = d.threads();
-    for (all) |t| {
-        if (t.id == os.thread.currentId()) break;
-    } else return error.NotListed;
-    try testing.expectError(error.InvalidThread, d.hold(1, true));
+test {
+    _ = tests;
 }

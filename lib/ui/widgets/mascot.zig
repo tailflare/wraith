@@ -51,48 +51,54 @@ pub fn mascot(w: *Widgets, at: Vec2f, side: f32, pose: Pose) void {
     if (moves) p.tilt(from, .{ .x = at.x, .y = at.y }, -leans * @cos(turn));
 }
 
-test "either look stays in its side" {
-    const c = @import("lib_imgui").c;
-    const items = @import("lib_imgui").items;
-    const Surface = @import("../surface/Surface.zig");
-    var surface: Surface = try .init(std.testing.allocator, Surface.test_options);
-    defer surface.deinit();
-    for ([_]Ui.Ghost{ .color, .plain }) |look| {
-        surface.begin(400, 400, 1, 0.5);
-        defer surface.end();
-        surface.ui.begin();
-        surface.ui.p = .{ .list = c.ImGui_GetForegroundDrawList().? };
-        const from = surface.ui.p.mark();
-        surface.ui.mascot(.{ .x = 200, .y = 200 }, 180, .{ .look = look, .floats = false, .shadow = false });
-        const drawn = items(surface.ui.p.list.VtxBuffer)[from.vertex..];
-        try std.testing.expect(drawn.len > 0);
-        // A pixel over, as a picture's edge is smoothed
-        for (drawn) |v| {
-            try std.testing.expect(@abs(v.pos.x - 200) <= 91);
-            try std.testing.expect(@abs(v.pos.y - 200) <= 91);
-        }
-    }
-}
-
-test "it floats, but not with motion reduced" {
-    const c = @import("lib_imgui").c;
-    const items = @import("lib_imgui").items;
-    const Surface = @import("../surface/Surface.zig");
-    var surface: Surface = try .init(std.testing.allocator, Surface.test_options);
-    defer surface.deinit();
-    defer motion.reduce(false);
-    for ([_]bool{ false, true }) |is_reduced| for ([_]Ui.Ghost{ .color, .plain }) |look| {
-        motion.reduce(is_reduced);
-        var tops: [2]f32 = undefined;
-        for (&tops) |*top| {
+const tests = struct {
+    test "either look stays in its side" {
+        const c = @import("lib_imgui").c;
+        const items = @import("lib_imgui").items;
+        const Surface = @import("../surface/Surface.zig");
+        var surface: Surface = try .init(std.testing.allocator, Surface.test_options);
+        defer surface.deinit();
+        for ([_]Ui.Ghost{ .color, .plain }) |look| {
             surface.begin(400, 400, 1, 0.5);
             defer surface.end();
             surface.ui.begin();
             surface.ui.p = .{ .list = c.ImGui_GetForegroundDrawList().? };
             const from = surface.ui.p.mark();
-            surface.ui.mascot(.{ .x = 200, .y = 200 }, 100, .{ .look = look, .shadow = false });
-            top.* = items(surface.ui.p.list.VtxBuffer)[from.vertex].pos.y;
+            surface.ui.mascot(.{ .x = 200, .y = 200 }, 180, .{ .look = look, .floats = false, .shadow = false });
+            const drawn = items(surface.ui.p.list.VtxBuffer)[from.vertex..];
+            try std.testing.expect(drawn.len > 0);
+            // A pixel over, as a picture's edge is smoothed
+            for (drawn) |v| {
+                try std.testing.expect(@abs(v.pos.x - 200) <= 91);
+                try std.testing.expect(@abs(v.pos.y - 200) <= 91);
+            }
         }
-        try std.testing.expectEqual(is_reduced, tops[0] == tops[1]);
-    };
+    }
+
+    test "it floats, but not with motion reduced" {
+        const c = @import("lib_imgui").c;
+        const items = @import("lib_imgui").items;
+        const Surface = @import("../surface/Surface.zig");
+        var surface: Surface = try .init(std.testing.allocator, Surface.test_options);
+        defer surface.deinit();
+        defer motion.reduce(false);
+        for ([_]bool{ false, true }) |is_reduced| for ([_]Ui.Ghost{ .color, .plain }) |look| {
+            motion.reduce(is_reduced);
+            var tops: [2]f32 = undefined;
+            for (&tops) |*top| {
+                surface.begin(400, 400, 1, 0.5);
+                defer surface.end();
+                surface.ui.begin();
+                surface.ui.p = .{ .list = c.ImGui_GetForegroundDrawList().? };
+                const from = surface.ui.p.mark();
+                surface.ui.mascot(.{ .x = 200, .y = 200 }, 100, .{ .look = look, .shadow = false });
+                top.* = items(surface.ui.p.list.VtxBuffer)[from.vertex].pos.y;
+            }
+            try std.testing.expectEqual(is_reduced, tops[0] == tops[1]);
+        };
+    }
+};
+
+test {
+    _ = tests;
 }

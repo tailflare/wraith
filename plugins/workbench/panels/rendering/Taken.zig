@@ -448,24 +448,30 @@ pub fn mainShader(t: *const Taken, command: u32) ?W.SeenShader {
     return if (shaders.len > 0) shaders[0] else null;
 }
 
-test "nothing's picked till there's a frame" {
-    var t: Taken = .init(std.testing.allocator, undefined);
-    defer t.deinit();
-    try std.testing.expectEqual(null, t.passOf());
-    try std.testing.expectEqual(null, t.stepOf());
-    t.stepPass(1);
-    t.stepHit(true);
-    t.pickWhole();
-    try std.testing.expectEqual(0, t.place());
-    try std.testing.expectEqual(null, t.mainShader(0));
-}
+const tests = struct {
+    test "nothing's picked till there's a frame" {
+        var t: Taken = .init(std.testing.allocator, undefined);
+        defer t.deinit();
+        try std.testing.expectEqual(null, t.passOf());
+        try std.testing.expectEqual(null, t.stepOf());
+        t.stepPass(1);
+        t.stepHit(true);
+        t.pickWhole();
+        try std.testing.expectEqual(0, t.place());
+        try std.testing.expectEqual(null, t.mainShader(0));
+    }
 
-test placesOf {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const into = [_]W.DrawnTarget{.{ .handle = 7, .size = .{ .width = 4, .height = 4 }, .format = .from("") }};
-    const none: W.DrawnPass = .{ .first = 0, .count = 1, .targets = .from(&.{}) };
-    const drawn: W.DrawnPass = .{ .first = 0, .count = 1, .targets = .from(&into) };
-    const got = try placesOf(arena.allocator(), &.{ drawn, none, drawn });
-    try std.testing.expectEqualSlices(Place, &.{ .{ .handle = 7, .nth = 0 }, .{ .handle = 0, .nth = 0 }, .{ .handle = 7, .nth = 1 } }, got);
+    test placesOf {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const into = [_]W.DrawnTarget{.{ .handle = 7, .size = .{ .width = 4, .height = 4 }, .format = .from("") }};
+        const none: W.DrawnPass = .{ .first = 0, .count = 1, .targets = .from(&.{}) };
+        const drawn: W.DrawnPass = .{ .first = 0, .count = 1, .targets = .from(&into) };
+        const got = try placesOf(arena.allocator(), &.{ drawn, none, drawn });
+        try std.testing.expectEqualSlices(Place, &.{ .{ .handle = 7, .nth = 0 }, .{ .handle = 0, .nth = 0 }, .{ .handle = 7, .nth = 1 } }, got);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -11,14 +11,20 @@ pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
     return .of(gpa, "Wraith.Commands");
 }
 
-test "the daemon's traits can cross" {
-    var u = try unit(std.testing.allocator);
-    defer u.deinit();
-    const check = @import("skry_rpc").check;
-    for ([_][]const u8{ "Wraith.Commands.Daemon", "Wraith.Link.Daemon", "Wraith.PluginControl" }) |name| {
-        if (check(&u.unit, u.decl(name))) |why| {
-            std.debug.print("{s}: {s}\n", .{ name, why });
-            return error.TestUnexpectedResult;
+const tests = struct {
+    test "the daemon's traits can cross" {
+        var u = try unit(std.testing.allocator);
+        defer u.deinit();
+        const check = @import("skry_rpc").check;
+        for ([_][]const u8{ "Wraith.Commands.Daemon", "Wraith.Link.Daemon", "Wraith.PluginControl" }) |name| {
+            if (check(&u.unit, u.decl(name))) |why| {
+                std.debug.print("{s}: {s}\n", .{ name, why });
+                return error.TestUnexpectedResult;
+            }
         }
     }
+};
+
+test {
+    _ = tests;
 }

@@ -35,8 +35,6 @@ pub fn levelOf(u: *const lang.Unit) i128 {
     };
 }
 
-const testing = std.testing;
-
 /// Makes the plugin in `folder` one built for `level`, for a test. `a` is an arena.
 pub fn buildFor(a: std.mem.Allocator, io: std.Io, folder: []const u8, level: u32) !void {
     const used = try Api.librariesOf(a, try Api.read(a, a));
@@ -56,16 +54,24 @@ pub fn buildFor(a: std.mem.Allocator, io: std.Io, folder: []const u8, level: u32
     try dir.writeFile(io, .{ .sub_path = "Wraith.skb", .data = text.written() });
 }
 
-test "a plugin's level is that of the API it was built with" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
-    try testing.expectEqual(null, try levelIn(testing.allocator, testing.io, folder));
-    try buildFor(a, testing.io, folder, W.api_level - 1);
-    try testing.expectEqual(W.api_level - 1, (try levelIn(testing.allocator, testing.io, folder)).?);
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = deps ++ "/Wraith.skb", .data = Api.wraith_skb });
-    try testing.expectEqual(W.api_level, (try levelIn(testing.allocator, testing.io, folder)).?);
+const tests = struct {
+    const testing = std.testing;
+
+    test "a plugin's level is that of the API it was built with" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+        try testing.expectEqual(null, try levelIn(testing.allocator, testing.io, folder));
+        try buildFor(a, testing.io, folder, W.api_level - 1);
+        try testing.expectEqual(W.api_level - 1, (try levelIn(testing.allocator, testing.io, folder)).?);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = deps ++ "/Wraith.skb", .data = Api.wraith_skb });
+        try testing.expectEqual(W.api_level, (try levelIn(testing.allocator, testing.io, folder)).?);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -133,18 +133,6 @@ pub fn allocAt(at: usize, size: usize) error{InvalidSize}!?PageSlice {
     return bytes[0..len];
 }
 
-test allocAt {
-    const taken = try allocAny(page_size);
-    const at = @intFromPtr(taken.ptr);
-    try std.testing.expectEqual(null, try allocAt(at, 64));
-    free(taken);
-    const pages = (try allocAt(at + 16, 64)) orelse return error.InUse;
-    defer free(pages);
-    try std.testing.expectEqual(at, @intFromPtr(pages.ptr));
-    try std.testing.expectEqual(page_size, pages.len);
-    try std.testing.expectError(error.InvalidSize, allocAt(at, 0));
-}
-
 pub fn free(pages: PageSlice) void {
     if (pages.len == 0) return;
     _ = Memory.VirtualFree(pages.ptr, 0, .MEM_RELEASE);
@@ -352,65 +340,83 @@ pub fn writeSafe(at: usize, bytes: []const u8) bool {
     return at != 0 and sys.ok(Debug.WriteProcessMemory(process(), @ptrFromInt(at), @constCast(bytes.ptr), bytes.len, &n)) and n == bytes.len;
 }
 
-const testing = std.testing;
+const tests = struct {
+    test allocAt {
+        const taken = try allocAny(page_size);
+        const at = @intFromPtr(taken.ptr);
+        try std.testing.expectEqual(null, try allocAt(at, 64));
+        free(taken);
+        const pages = (try allocAt(at + 16, 64)) orelse return error.InUse;
+        defer free(pages);
+        try std.testing.expectEqual(at, @intFromPtr(pages.ptr));
+        try std.testing.expectEqual(page_size, pages.len);
+        try std.testing.expectError(error.InvalidSize, allocAt(at, 0));
+    }
 
-fn nearby(x: u32) callconv(.c) u32 {
-    return x + 42;
-}
+    const testing = std.testing;
 
-test "a process has all the addresses it can" {
-    // The build makes 32-bit tests large address aware
-    try std.testing.expect(try addressSpace() > 3 << 30);
-}
+    fn nearby(x: u32) callconv(.c) u32 {
+        return x + 42;
+    }
 
-test "pages near a target are in reach of it, and run" {
-    const at = @intFromPtr(&nearby);
-    const pages = (try allocNear(at, 64)) orelse return error.NoRoom;
-    defer free(pages);
-    const p = @intFromPtr(pages.ptr);
-    try testing.expect((if (p > at) p - at else at - p) <= near_range);
-    // mov eax, 0x1337; ret
-    @memcpy(pages[0..6], &[_]u8{ 0xB8, 0x37, 0x13, 0x00, 0x00, 0xC3 });
-    try testing.expectEqual(0x1337, @as(*const fn () callconv(.c) u32, @ptrCast(pages.ptr))());
-}
+    test "a process has all the addresses it can" {
+        // The build makes 32-bit tests large address aware
+        try std.testing.expect(try addressSpace() > 3 << 30);
+    }
 
-test "code writes go through read-only protection, and pointers swap" {
-    const pages = try allocAny(64);
-    defer free(pages);
-    // mov eax, 1; ret
-    @memcpy(pages[0..6], &[_]u8{ 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3 });
-    try testing.expectEqual(.read_write_execute, try protect(@intFromPtr(pages.ptr), page_size, .read_execute));
-    try writeCode(@intFromPtr(pages.ptr) + 1, &.{ 99, 0, 0, 0 });
-    try testing.expectEqual(99, @as(*const fn () callconv(.c) u32, @ptrCast(pages.ptr))());
-    try testing.expectEqual(.read_execute, try protect(@intFromPtr(pages.ptr), page_size, .read));
+    test "pages near a target are in reach of it, and run" {
+        const at = @intFromPtr(&nearby);
+        const pages = (try allocNear(at, 64)) orelse return error.NoRoom;
+        defer free(pages);
+        const p = @intFromPtr(pages.ptr);
+        try testing.expect((if (p > at) p - at else at - p) <= near_range);
+        // mov eax, 0x1337; ret
+        @memcpy(pages[0..6], &[_]u8{ 0xB8, 0x37, 0x13, 0x00, 0x00, 0xC3 });
+        try testing.expectEqual(0x1337, @as(*const fn () callconv(.c) u32, @ptrCast(pages.ptr))());
+    }
 
-    const slot = @intFromPtr(pages.ptr) + 16;
-    try testing.expect(try swapPointer(slot, @as(*const usize, @ptrFromInt(slot)).*, 0xB0));
-    try testing.expectEqual(0xB0, @as(*const usize, @ptrFromInt(slot)).*);
-    try testing.expect(!try swapPointer(slot, 0xA0, 0xC0));
-    try testing.expectError(error.MisalignedPointer, swapPointer(slot + 1, 0, 0));
-}
+    test "code writes go through read-only protection, and pointers swap" {
+        const pages = try allocAny(64);
+        defer free(pages);
+        // mov eax, 1; ret
+        @memcpy(pages[0..6], &[_]u8{ 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3 });
+        try testing.expectEqual(.read_write_execute, try protect(@intFromPtr(pages.ptr), page_size, .read_execute));
+        try writeCode(@intFromPtr(pages.ptr) + 1, &.{ 99, 0, 0, 0 });
+        try testing.expectEqual(99, @as(*const fn () callconv(.c) u32, @ptrCast(pages.ptr))());
+        try testing.expectEqual(.read_execute, try protect(@intFromPtr(pages.ptr), page_size, .read));
 
-test "regions, and reads that fail rather than crash" {
-    const pages = try allocAny(page_size);
-    const at = @intFromPtr(pages.ptr);
-    pages[0] = 0x5A;
-    const found = regionFrom(at).?;
-    try testing.expect(found.start <= at and at < found.start + found.len and found.writable and found.executable);
-    var out: [8]u8 = undefined;
-    try testing.expect(readSafe(at, &out) and out[0] == 0x5A);
-    try testing.expect(writeSafe(at, &.{0x5B}) and pages[0] == 0x5B);
-    try testing.expect(isReadable(at, 8));
+        const slot = @intFromPtr(pages.ptr) + 16;
+        try testing.expect(try swapPointer(slot, @as(*const usize, @ptrFromInt(slot)).*, 0xB0));
+        try testing.expectEqual(0xB0, @as(*const usize, @ptrFromInt(slot)).*);
+        try testing.expect(!try swapPointer(slot, 0xA0, 0xC0));
+        try testing.expectError(error.MisalignedPointer, swapPointer(slot + 1, 0, 0));
+    }
 
-    _ = try protect(at, page_size, .no_access);
-    try testing.expect(!isReadable(at, 8));
-    const hidden = committedFrom(at).?;
-    try testing.expect(hidden.start == at and !hidden.readable);
-    if (regionFrom(at)) |next| try testing.expect(next.start > at);
-    try testing.expectEqual(at, regionAt(at + 8).?.start);
-    free(pages);
-    try testing.expect(!readSafe(at, &out));
-    try testing.expectError(error.InvalidAddress, protect(at, page_size, .read));
-    try testing.expect(!isReadable(0x10, 8));
-    try testing.expect(!isReadable(std.math.maxInt(usize) - 3, 8));
+    test "regions, and reads that fail rather than crash" {
+        const pages = try allocAny(page_size);
+        const at = @intFromPtr(pages.ptr);
+        pages[0] = 0x5A;
+        const found = regionFrom(at).?;
+        try testing.expect(found.start <= at and at < found.start + found.len and found.writable and found.executable);
+        var out: [8]u8 = undefined;
+        try testing.expect(readSafe(at, &out) and out[0] == 0x5A);
+        try testing.expect(writeSafe(at, &.{0x5B}) and pages[0] == 0x5B);
+        try testing.expect(isReadable(at, 8));
+
+        _ = try protect(at, page_size, .no_access);
+        try testing.expect(!isReadable(at, 8));
+        const hidden = committedFrom(at).?;
+        try testing.expect(hidden.start == at and !hidden.readable);
+        if (regionFrom(at)) |next| try testing.expect(next.start > at);
+        try testing.expectEqual(at, regionAt(at + 8).?.start);
+        free(pages);
+        try testing.expect(!readSafe(at, &out));
+        try testing.expectError(error.InvalidAddress, protect(at, page_size, .read));
+        try testing.expect(!isReadable(0x10, 8));
+        try testing.expect(!isReadable(std.math.maxInt(usize) - 3, 8));
+    }
+};
+
+test {
+    _ = tests;
 }

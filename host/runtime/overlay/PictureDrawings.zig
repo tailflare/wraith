@@ -79,18 +79,24 @@ pub fn say(p: *PictureDrawings, picture: []const u8, drawing: []const u8, on: ?b
     if (setting) |x| x.set(.{ .drawings = .from(next.items) });
 }
 
-test "what the player's said of each picture's drawings" {
-    const testing = std.testing;
-    var p: PictureDrawings = .{ .a = testing.allocator };
-    defer p.deinit();
-    try testing.expectEqual(null, p.of("studio/game", "studio/bones"));
-    try p.say("studio/game", "studio/bones", true);
-    try p.say("studio/game", "workbench/picked", false);
-    try testing.expectEqual(true, p.of("studio/game", "studio/bones"));
-    try testing.expectEqual(false, p.of("studio/game", "workbench/picked"));
-    try testing.expectEqual(null, p.of("workbench/game", "studio/bones"));
-    try p.say("studio/game", "studio/bones", false);
-    try testing.expectEqualStrings("-studio/game\tworkbench/picked\n-studio/game\tstudio/bones\n", p.text.items);
-    try p.say("studio/game", "studio/bones", null);
-    try testing.expectEqual(null, p.of("studio/game", "studio/bones"));
+const tests = struct {
+    test "what the player's said of each picture's drawings" {
+        const testing = std.testing;
+        var p: PictureDrawings = .{ .a = testing.allocator };
+        defer p.deinit();
+        try testing.expectEqual(null, p.of("studio/game", "studio/bones"));
+        try p.say("studio/game", "studio/bones", true);
+        try p.say("studio/game", "workbench/picked", false);
+        try testing.expectEqual(true, p.of("studio/game", "studio/bones"));
+        try testing.expectEqual(false, p.of("studio/game", "workbench/picked"));
+        try testing.expectEqual(null, p.of("workbench/game", "studio/bones"));
+        try p.say("studio/game", "studio/bones", false);
+        try testing.expectEqualStrings("-studio/game\tworkbench/picked\n-studio/game\tstudio/bones\n", p.text.items);
+        try p.say("studio/game", "studio/bones", null);
+        try testing.expectEqual(null, p.of("studio/game", "studio/bones"));
+    }
+};
+
+test {
+    _ = tests;
 }

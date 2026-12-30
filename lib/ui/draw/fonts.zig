@@ -233,31 +233,37 @@ fn fontsDir(buf: []u8) ?[]const u8 {
     return std.fmt.bufPrint(buf, "{s}\\Fonts", .{windows[0..n]}) catch null;
 }
 
-test "the system's fonts are mapped once, till the last to use them closes" {
-    const io = std.testing.io;
-    var first: System = .open(io);
-    var second: System = .open(io);
-    try std.testing.expectEqual(2, mapped.users);
-    for (first.maps, second.maps) |a, b| if (a) |m| try std.testing.expectEqual(m.memory.ptr, b.?.memory.ptr);
-    first.close(io);
-    for (second.maps) |m| if (m) |mm| try std.testing.expect(mm.memory[0] != 0xFF);
-    second.close(io);
-    for (mapped.maps) |m| try std.testing.expect(m == null);
-}
-
-test "the system's fonts cover the scripts ours don't" {
-    var system: System = .open(std.testing.io);
-    defer system.close(std.testing.io);
-    var out: [scripts][]const u8 = undefined;
-    if (system.data(&out).len == 0) return error.SkipZigTest; // none here
-    const context = c.ImGui_CreateContext(null);
-    defer c.ImGui_DestroyContext(context);
-    const atlas = c.ImGui_GetIO().*.Fonts;
-    var plain = config();
-    const font = c.ImFontAtlas_AddFontDefault(atlas, &plain);
-    system.mergeInto(atlas, 13, plain);
-    try std.testing.expect(c.ImFont_IsGlyphInFont(font, 'A'));
-    for ([_]c.ImWchar{ 0x0416, 0x03A9, 0x25CF, 0x3042, 0xD55C, 0x4E2D, 0x570B }) |glyph| { // Ж Ω ● あ 한 中 國
-        try std.testing.expect(c.ImFont_IsGlyphInFont(font, glyph));
+const tests = struct {
+    test "the system's fonts are mapped once, till the last to use them closes" {
+        const io = std.testing.io;
+        var first: System = .open(io);
+        var second: System = .open(io);
+        try std.testing.expectEqual(2, mapped.users);
+        for (first.maps, second.maps) |a, b| if (a) |m| try std.testing.expectEqual(m.memory.ptr, b.?.memory.ptr);
+        first.close(io);
+        for (second.maps) |m| if (m) |mm| try std.testing.expect(mm.memory[0] != 0xFF);
+        second.close(io);
+        for (mapped.maps) |m| try std.testing.expect(m == null);
     }
+
+    test "the system's fonts cover the scripts ours don't" {
+        var system: System = .open(std.testing.io);
+        defer system.close(std.testing.io);
+        var out: [scripts][]const u8 = undefined;
+        if (system.data(&out).len == 0) return error.SkipZigTest; // none here
+        const context = c.ImGui_CreateContext(null);
+        defer c.ImGui_DestroyContext(context);
+        const atlas = c.ImGui_GetIO().*.Fonts;
+        var plain = config();
+        const font = c.ImFontAtlas_AddFontDefault(atlas, &plain);
+        system.mergeInto(atlas, 13, plain);
+        try std.testing.expect(c.ImFont_IsGlyphInFont(font, 'A'));
+        for ([_]c.ImWchar{ 0x0416, 0x03A9, 0x25CF, 0x3042, 0xD55C, 0x4E2D, 0x570B }) |glyph| { // Ж Ω ● あ 한 中 國
+            try std.testing.expect(c.ImFont_IsGlyphInFont(font, glyph));
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

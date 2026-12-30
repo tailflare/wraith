@@ -1,7 +1,6 @@
 //! Our own D3D8 device, for finding its methods and for tests. Only x86, like Windows' d3d8.dll.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const os = @import("lib_os");
 const window = @import("lib_window");
 const rows = @import("rows.zig");
@@ -106,11 +105,19 @@ pub fn paramsFor(w: window.Handle, width: u32, height: u32, format: D.D3DFORMAT)
     };
 }
 
-test "presents and resets" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    const d: Device = try .create(null);
-    defer d.destroy();
-    try std.testing.expect(d.present());
-    try std.testing.expect(d.reset(128, 96));
-    try std.testing.expect(d.present());
+const tests = struct {
+    const builtin = @import("builtin");
+
+    test "presents and resets" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        const d: Device = try .create(null);
+        defer d.destroy();
+        try std.testing.expect(d.present());
+        try std.testing.expect(d.reset(128, 96));
+        try std.testing.expect(d.present());
+    }
+};
+
+test {
+    _ = tests;
 }

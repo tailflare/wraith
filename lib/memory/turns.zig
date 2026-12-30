@@ -62,41 +62,47 @@ pub fn Turns(comptime n: usize) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "one's good while the next are made, and nothing's allocated once it's warm" {
-    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
-    var t: Turns(3) = .init(counting.allocator());
-    defer t.deinit();
-    const a = try t.next().dupe(u8, "first");
-    const b = try t.next().dupe(u8, "second");
-    const c = try t.next().dupe(u8, "third");
-    try testing.expectEqualStrings("first", a);
-    try testing.expectEqualStrings("second", b);
-    try testing.expectEqualStrings("third", c);
-    const made = counting.allocations;
-    for (0..10) |_| _ = try t.next().alloc(u8, 5);
-    try testing.expectEqual(made, counting.allocations);
-}
+    test "one's good while the next are made, and nothing's allocated once it's warm" {
+        var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+        var t: Turns(3) = .init(counting.allocator());
+        defer t.deinit();
+        const a = try t.next().dupe(u8, "first");
+        const b = try t.next().dupe(u8, "second");
+        const c = try t.next().dupe(u8, "third");
+        try testing.expectEqualStrings("first", a);
+        try testing.expectEqualStrings("second", b);
+        try testing.expectEqualStrings("third", c);
+        const made = counting.allocations;
+        for (0..10) |_| _ = try t.next().alloc(u8, 5);
+        try testing.expectEqual(made, counting.allocations);
+    }
 
-test "more than its room is allocated once if it's asked for now and then, and let go once it isn't" {
-    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
-    var t: Turns(2) = .init(counting.allocator());
-    defer t.deinit();
-    // As a frame does: a big list among small answers, in either arena, then all of it emptied
-    const frame = struct {
-        fn run(x: *Turns(2), i: usize) !void {
-            for (0..i % 2 + 1) |_| _ = try x.next().alloc(u8, 5);
-            // A little more each time, like a list that grows
-            _ = try x.next().alloc(u8, limit * 3 + i * 100);
-            for (0..5) |_| _ = try x.next().alloc(u8, 5);
-            x.clear();
-        }
-    }.run;
-    for (0..6) |i| try frame(&t, i);
-    const made = counting.allocations;
-    for (6..40) |i| try frame(&t, i);
-    try testing.expectEqual(made, counting.allocations);
-    for (0..remembered * 2 + 2) |_| _ = try t.next().alloc(u8, 5);
-    for (&t.arenas) |*arena| try testing.expect(arena.queryCapacity() <= limit);
+    test "more than its room is allocated once if it's asked for now and then, and let go once it isn't" {
+        var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+        var t: Turns(2) = .init(counting.allocator());
+        defer t.deinit();
+        // As a frame does: a big list among small answers, in either arena, then all of it emptied
+        const frame = struct {
+            fn run(x: *Turns(2), i: usize) !void {
+                for (0..i % 2 + 1) |_| _ = try x.next().alloc(u8, 5);
+                // A little more each time, like a list that grows
+                _ = try x.next().alloc(u8, limit * 3 + i * 100);
+                for (0..5) |_| _ = try x.next().alloc(u8, 5);
+                x.clear();
+            }
+        }.run;
+        for (0..6) |i| try frame(&t, i);
+        const made = counting.allocations;
+        for (6..40) |i| try frame(&t, i);
+        try testing.expectEqual(made, counting.allocations);
+        for (0..remembered * 2 + 2) |_| _ = try t.next().alloc(u8, 5);
+        for (&t.arenas) |*arena| try testing.expect(arena.queryCapacity() <= limit);
+    }
+};
+
+test {
+    _ = tests;
 }

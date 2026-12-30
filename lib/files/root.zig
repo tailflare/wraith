@@ -61,29 +61,35 @@ pub fn writeOne(io: std.Io, path: []const u8, data: []const u8) !void {
     try file.replace(io);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test isValid {
-    for ([_][]const u8{ "a", "a/b.json", "a b/c" }) |path| try testing.expect(isValid(path));
-    for ([_][]const u8{ "", "/a", "a//b", "../a", "a/./b", ".hidden", "a\\b", "c:x", "a/", "a.", "a " }) |path| try testing.expect(!isValid(path));
-}
+    test isValid {
+        for ([_][]const u8{ "a", "a/b.json", "a b/c" }) |path| try testing.expect(isValid(path));
+        for ([_][]const u8{ "", "/a", "a//b", "../a", "a/./b", ".hidden", "a\\b", "c:x", "a/", "a.", "a " }) |path| try testing.expect(!isValid(path));
+    }
 
-test "a folder's files are as they're written, and no others" {
-    const io = testing.io;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const folder = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "its" });
-    try testing.expectEqual(0, (try read(a, io, folder)).len);
-    try write(a, io, folder, &.{ .{ .path = "one.txt", .data = "1" }, .{ .path = "more/two.txt", .data = "2" } });
-    try tmp.dir.writeFile(io, .{ .sub_path = "its/.hidden", .data = "h" });
-    try write(a, io, folder, &.{.{ .path = "more/two.txt", .data = "22" }});
-    const files = try read(a, io, folder);
-    try testing.expectEqual(1, files.len);
-    try testing.expectEqualStrings("more/two.txt", files[0].path);
-    try testing.expectEqualStrings("22", files[0].data);
-    try tmp.dir.access(io, "its/.hidden", .{});
-    try testing.expectError(error.InvalidPath, write(a, io, folder, &.{.{ .path = "../out.txt", .data = "" }}));
+    test "a folder's files are as they're written, and no others" {
+        const io = testing.io;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const folder = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "its" });
+        try testing.expectEqual(0, (try read(a, io, folder)).len);
+        try write(a, io, folder, &.{ .{ .path = "one.txt", .data = "1" }, .{ .path = "more/two.txt", .data = "2" } });
+        try tmp.dir.writeFile(io, .{ .sub_path = "its/.hidden", .data = "h" });
+        try write(a, io, folder, &.{.{ .path = "more/two.txt", .data = "22" }});
+        const files = try read(a, io, folder);
+        try testing.expectEqual(1, files.len);
+        try testing.expectEqualStrings("more/two.txt", files[0].path);
+        try testing.expectEqualStrings("22", files[0].data);
+        try tmp.dir.access(io, "its/.hidden", .{});
+        try testing.expectError(error.InvalidPath, write(a, io, folder, &.{.{ .path = "../out.txt", .data = "" }}));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -218,18 +218,24 @@ pub fn copy(a: Allocator, fields: []const Field, x: [*]u8) error{OutOfMemory}!vo
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a list grows, has what it had, and is used again" {
-    var l: List = .{ .a = testing.allocator, .size = 8 };
-    defer l.deinit();
-    const x = skry.cast(wraith.Wraith.Collections.List(u64), l.object());
-    for (0..100) |i| try testing.expect(x.append(i));
-    for (x.items(), 0..) |at, i| try testing.expectEqual(i, at);
-    const was = l.ptr;
-    try testing.expect(x.resize(3) and x.resize(100));
-    try testing.expectEqual(was, l.ptr);
-    l.is_shut = true;
-    try testing.expect(!x.resize(0) and !x.append(1));
-    try testing.expectEqual(100, x.items().len);
+    test "a list grows, has what it had, and is used again" {
+        var l: List = .{ .a = testing.allocator, .size = 8 };
+        defer l.deinit();
+        const x = skry.cast(wraith.Wraith.Collections.List(u64), l.object());
+        for (0..100) |i| try testing.expect(x.append(i));
+        for (x.items(), 0..) |at, i| try testing.expectEqual(i, at);
+        const was = l.ptr;
+        try testing.expect(x.resize(3) and x.resize(100));
+        try testing.expectEqual(was, l.ptr);
+        l.is_shut = true;
+        try testing.expect(!x.resize(0) and !x.append(1));
+        try testing.expectEqual(100, x.items().len);
+    }
+};
+
+test {
+    _ = tests;
 }

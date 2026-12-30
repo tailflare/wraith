@@ -182,105 +182,109 @@ fn onMessage(ctx: *anyopaque, on: *native.Window, m: *const native.Message) ?isi
     return if (w.shown) |*s| s.message(m) else null;
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    const Page = struct {
+        frames: os.atomic.Value(u32) = .init(0),
+        clicks: os.atomic.Value(u32) = .init(0),
+        text: @import("../widgets/Widgets.zig").Text = .{},
 
-const Page = struct {
-    frames: os.atomic.Value(u32) = .init(0),
-    clicks: os.atomic.Value(u32) = .init(0),
-    text: @import("../widgets/Widgets.zig").Text = .{},
-
-    fn draw(ctx: *anyopaque, s: *Surface) void {
-        const p: *Page = @ptrCast(@alignCast(ctx));
-        const r = s.room;
-        c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
-        c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);
-        _ = c.ImGui_Begin("Page", null, c.ImGuiWindowFlags_NoDecoration);
-        defer c.ImGui_End();
-        s.ui.begin();
-        if (s.ui.button("go", .{ .x = r.x, .y = r.y, .w = 100, .h = 40 }, .plain, "GO")) _ = p.clicks.fetchAdd(1, .monotonic);
-        _ = s.ui.field("##name", .{ .x = r.x, .y = r.y + 50, .w = 200, .h = 30 }, "name", &p.text);
-        _ = p.frames.fetchAdd(1, .release);
-    }
-
-    /// Waits for `count` more.
-    fn after(p: *Page, count: u32) !void {
-        const from = p.frames.load(.acquire);
-        for (0..1000) |_| {
-            if (p.frames.load(.acquire) -% from >= count) return;
-            os.thread.sleepMs(5);
+        fn draw(ctx: *anyopaque, s: *Surface) void {
+            const p: *Page = @ptrCast(@alignCast(ctx));
+            const r = s.room;
+            c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
+            c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);
+            _ = c.ImGui_Begin("Page", null, c.ImGuiWindowFlags_NoDecoration);
+            defer c.ImGui_End();
+            s.ui.begin();
+            if (s.ui.button("go", .{ .x = r.x, .y = r.y, .w = 100, .h = 40 }, .plain, "GO")) _ = p.clicks.fetchAdd(1, .monotonic);
+            _ = s.ui.field("##name", .{ .x = r.x, .y = r.y + 50, .w = 200, .h = 30 }, "name", &p.text);
+            _ = p.frames.fetchAdd(1, .release);
         }
-        return error.NoFrames;
+
+        /// Waits for `count` more.
+        fn after(p: *Page, count: u32) !void {
+            const from = p.frames.load(.acquire);
+            for (0..1000) |_| {
+                if (p.frames.load(.acquire) -% from >= count) return;
+                os.thread.sleepMs(5);
+            }
+            return error.NoFrames;
+        }
+    };
+
+    test "a window's clicked and typed in, keeps going without its device, and is closed" {
+        var page: Page = .{};
+        defer page.text.deinit();
+        const w = try open(testing.allocator, .{ .title = "Test", .width = 320, .height = 200, .surface = Surface.test_options, .draw = .{ .ctx = &page, .func = Page.draw }, .visible = false });
+        defer w.close();
+        try w.prepare();
+        try testing.expect(!native.isVisible(w.on.handle) and page.frames.load(.monotonic) == 1);
+        w.on.show(false);
+        try page.after(2);
+
+        // Not through its proc, as Windows would say the real mouse isn't there
+        const Mouse = struct {
+            w: *Window,
+            msg: u32 = 0,
+            x: f32,
+            y: f32,
+
+            fn click(m: @This(), p: *Page) !void {
+                var now = m;
+                for ([_]u32{ M.WM_MOUSEMOVE, M.WM_LBUTTONDOWN, M.WM_LBUTTONUP }) |msg| {
+                    now.msg = msg;
+                    try now.w.thread.run(&now, give);
+                    try p.after(2);
+                }
+            }
+
+            fn give(m: *@This()) void {
+                const h = m.w.on.handle;
+                const by = native.dpiScale(h);
+                const at = (@as(isize, @intFromFloat(m.y * by)) << 16) | @as(isize, @intFromFloat(m.x * by));
+                _ = m.w.shown.?.message(&.{ .window = h, .msg = m.msg, .wparam = 0, .lparam = at });
+            }
+        };
+        try (Mouse{ .w = w, .x = 50, .y = ui_frame.high + 20 }).click(&page);
+        try testing.expectEqual(1, page.clicks.load(.monotonic));
+        try (Mouse{ .w = w, .x = 100, .y = ui_frame.high + 65 }).click(&page);
+        for ("ok") |unit| _ = native.send(w.on.handle, M.WM_CHAR, unit, 0);
+        try page.after(6);
+
+        const Lose = struct {
+            fn go(x: *Window) void {
+                x.shown.?.letGo();
+            }
+        };
+        try w.thread.run(w, Lose.go);
+        try page.after(3);
+
+        const Look = struct {
+            w: *Window,
+            text: [2]u8 = undefined,
+            page: *Page,
+            drawing: bool = false,
+            caret: bool = false,
+
+            fn go(l: *@This()) void {
+                const text = l.page.text.get();
+                if (text.len == 2) l.text = text[0..2].*;
+                l.drawing = l.w.shown.?.on != null;
+                l.caret = l.w.shown.?.surface.caret != null;
+            }
+        };
+        var look: Look = .{ .w = w, .page = &page };
+        try w.thread.run(&look, Look.go);
+        try testing.expectEqualStrings("ok", &look.text);
+        try testing.expect(look.drawing and look.caret);
+
+        _ = native.send(w.on.handle, M.WM_CLOSE, 0, 0);
+        try testing.expect(w.closed.wait(5000));
     }
 };
 
-test "a window's clicked and typed in, keeps going without its device, and is closed" {
-    var page: Page = .{};
-    defer page.text.deinit();
-    const w = try open(testing.allocator, .{ .title = "Test", .width = 320, .height = 200, .surface = Surface.test_options, .draw = .{ .ctx = &page, .func = Page.draw }, .visible = false });
-    defer w.close();
-    try w.prepare();
-    try testing.expect(!native.isVisible(w.on.handle) and page.frames.load(.monotonic) == 1);
-    w.on.show(false);
-    try page.after(2);
-
-    // Not through its proc, as Windows would say the real mouse isn't there
-    const Mouse = struct {
-        w: *Window,
-        msg: u32 = 0,
-        x: f32,
-        y: f32,
-
-        fn click(m: @This(), p: *Page) !void {
-            var now = m;
-            for ([_]u32{ M.WM_MOUSEMOVE, M.WM_LBUTTONDOWN, M.WM_LBUTTONUP }) |msg| {
-                now.msg = msg;
-                try now.w.thread.run(&now, give);
-                try p.after(2);
-            }
-        }
-
-        fn give(m: *@This()) void {
-            const h = m.w.on.handle;
-            const by = native.dpiScale(h);
-            const at = (@as(isize, @intFromFloat(m.y * by)) << 16) | @as(isize, @intFromFloat(m.x * by));
-            _ = m.w.shown.?.message(&.{ .window = h, .msg = m.msg, .wparam = 0, .lparam = at });
-        }
-    };
-    try (Mouse{ .w = w, .x = 50, .y = ui_frame.high + 20 }).click(&page);
-    try testing.expectEqual(1, page.clicks.load(.monotonic));
-    try (Mouse{ .w = w, .x = 100, .y = ui_frame.high + 65 }).click(&page);
-    for ("ok") |unit| _ = native.send(w.on.handle, M.WM_CHAR, unit, 0);
-    try page.after(6);
-
-    const Lose = struct {
-        fn go(x: *Window) void {
-            x.shown.?.letGo();
-        }
-    };
-    try w.thread.run(w, Lose.go);
-    try page.after(3);
-
-    const Look = struct {
-        w: *Window,
-        text: [2]u8 = undefined,
-        page: *Page,
-        drawing: bool = false,
-        caret: bool = false,
-
-        fn go(l: *@This()) void {
-            const text = l.page.text.get();
-            if (text.len == 2) l.text = text[0..2].*;
-            l.drawing = l.w.shown.?.on != null;
-            l.caret = l.w.shown.?.surface.caret != null;
-        }
-    };
-    var look: Look = .{ .w = w, .page = &page };
-    try w.thread.run(&look, Look.go);
-    try testing.expectEqualStrings("ok", &look.text);
-    try testing.expect(look.drawing and look.caret);
-
-    _ = native.send(w.on.handle, M.WM_CLOSE, 0, 0);
-    try testing.expect(w.closed.wait(5000));
+test {
+    _ = tests;
 }

@@ -400,16 +400,6 @@ pub fn dismiss(p: *Plugins) void {
     p.m.changed();
 }
 
-test "a link offers a plugin, at a version or its newest" {
-    const o = offerOf("wraith://install/granblue-relink@1.2.0/").?;
-    try std.testing.expectEqualStrings("granblue-relink", o.id);
-    try std.testing.expectEqualStrings("1.2.0", o.version.?);
-    try std.testing.expectEqual(null, offerOf("WRAITH:install/tools").?.version);
-    try std.testing.expectEqual(null, offerOf("wraith://install/"));
-    try std.testing.expectEqual(null, offerOf("wraith://install/a b"));
-    try std.testing.expectEqual(null, offerOf("wraith://open/tools"));
-}
-
 /// Asks first about uninstalling it.
 pub fn warn(p: *Plugins, id: []const u8) void {
     p.m.write(&p.warning, id);
@@ -426,4 +416,20 @@ pub fn uninstall(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .uninstalling) orelse return;
     _ = p.m.calls.ask(d.uninstallPlugin(b.id), b, Busy.changed);
+}
+
+const tests = struct {
+    test "a link offers a plugin, at a version or its newest" {
+        const o = offerOf("wraith://install/granblue-relink@1.2.0/").?;
+        try std.testing.expectEqualStrings("granblue-relink", o.id);
+        try std.testing.expectEqualStrings("1.2.0", o.version.?);
+        try std.testing.expectEqual(null, offerOf("WRAITH:install/tools").?.version);
+        try std.testing.expectEqual(null, offerOf("wraith://install/"));
+        try std.testing.expectEqual(null, offerOf("wraith://install/a b"));
+        try std.testing.expectEqual(null, offerOf("wraith://open/tools"));
+    }
+};
+
+test {
+    _ = tests;
 }

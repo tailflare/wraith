@@ -232,10 +232,16 @@ fn isSkipped(path: []const u8) bool {
     return false;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "builds in skipped folders don't count" {
-    try testing.expect(isSkipped("node_modules\\x\\y.js"));
-    try testing.expect(isSkipped("a/.git/HEAD"));
-    try testing.expect(!isSkipped("dist\\plugin.json"));
+    test "builds in skipped folders don't count" {
+        try testing.expect(isSkipped("node_modules\\x\\y.js"));
+        try testing.expect(isSkipped("a/.git/HEAD"));
+        try testing.expect(!isSkipped("dist\\plugin.json"));
+    }
+};
+
+test {
+    _ = tests;
 }

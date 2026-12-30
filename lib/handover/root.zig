@@ -135,61 +135,67 @@ fn feed(comptime h: *std.hash.Fnv1a_64, comptime T: type) void {
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A block of what `w` has, as the next would find it.
-fn blockOf(w: *const Writer) ![]align(alignment) u8 {
-    const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(alignment), w.size());
-    w.write(block);
-    return block;
-}
+    /// A block of what `w` has, as the next would find it.
+    fn blockOf(w: *const Writer) ![]align(alignment) u8 {
+        const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(alignment), w.size());
+        w.write(block);
+        return block;
+    }
 
-const Device = struct { kind: enum { first, second }, object: ?*anyopaque, flags: bitpack struct(u8) { on: bool, _: u7 = 0 } };
+    const Device = struct { kind: enum { first, second }, object: ?*anyopaque, flags: bitpack struct(u8) { on: bool, _: u7 = 0 } };
 
-test "lists of any type are found by name" {
-    var w: Writer = .init(testing.allocator);
-    defer w.deinit();
-    const devices = [_]Device{ .{ .kind = .second, .object = null, .flags = .{ .on = true } }, .{ .kind = .first, .object = @ptrFromInt(0x1000), .flags = .{ .on = false } } };
-    try w.put(u8, "name", "odd");
-    try w.put(Device, "devices", &devices);
-    try w.put(u64, "none", &.{});
-    const block = try blockOf(&w);
-    defer testing.allocator.free(block);
+    test "lists of any type are found by name" {
+        var w: Writer = .init(testing.allocator);
+        defer w.deinit();
+        const devices = [_]Device{ .{ .kind = .second, .object = null, .flags = .{ .on = true } }, .{ .kind = .first, .object = @ptrFromInt(0x1000), .flags = .{ .on = false } } };
+        try w.put(u8, "name", "odd");
+        try w.put(Device, "devices", &devices);
+        try w.put(u64, "none", &.{});
+        const block = try blockOf(&w);
+        defer testing.allocator.free(block);
 
-    const r = Reader.at(@intFromPtr(block.ptr)).?;
-    try testing.expectEqualStrings("odd", r.get(u8, "name").?);
-    const got = r.get(Device, "devices").?;
-    try testing.expectEqual(2, got.len);
-    try testing.expect(got[0].kind == .second and got[0].flags.on and got[1].object == @as(?*anyopaque, @ptrFromInt(0x1000)));
-    try testing.expectEqual(0, r.get(u64, "none").?.len);
-    try testing.expectEqual(null, r.one(u64, "none"));
-    try testing.expectEqual('o', r.one(u8, "name").?);
-    try testing.expectEqual(null, r.get(u8, "missing"));
-}
+        const r = Reader.at(@intFromPtr(block.ptr)).?;
+        try testing.expectEqualStrings("odd", r.get(u8, "name").?);
+        const got = r.get(Device, "devices").?;
+        try testing.expectEqual(2, got.len);
+        try testing.expect(got[0].kind == .second and got[0].flags.on and got[1].object == @as(?*anyopaque, @ptrFromInt(0x1000)));
+        try testing.expectEqual(0, r.get(u64, "none").?.len);
+        try testing.expectEqual(null, r.one(u64, "none"));
+        try testing.expectEqual('o', r.one(u8, "name").?);
+        try testing.expectEqual(null, r.get(u8, "missing"));
+    }
 
-test "one whose type has changed isn't read, and the rest are" {
-    var w: Writer = .init(testing.allocator);
-    defer w.deinit();
-    // The same size, as a build before would have had
-    const Was = struct {
-        const Size = struct { width: u32, height: u32 };
-    };
-    const Is = struct {
-        const Size = struct { height: u32, width: u32 };
-    };
-    try w.put(Was.Size, "size", &.{.{ .width = 1, .height = 2 }});
-    try w.put(u32, "after", &.{3});
-    const block = try blockOf(&w);
-    defer testing.allocator.free(block);
-    const r = Reader.at(@intFromPtr(block.ptr)).?;
-    try testing.expectEqual(null, r.get(Is.Size, "size"));
-    try testing.expectEqual(null, r.get(i32, "after"));
-    try testing.expectEqual(1, r.one(Was.Size, "size").?.width);
-    try testing.expectEqual(3, r.one(u32, "after").?);
-}
+    test "one whose type has changed isn't read, and the rest are" {
+        var w: Writer = .init(testing.allocator);
+        defer w.deinit();
+        // The same size, as a build before would have had
+        const Was = struct {
+            const Size = struct { width: u32, height: u32 };
+        };
+        const Is = struct {
+            const Size = struct { height: u32, width: u32 };
+        };
+        try w.put(Was.Size, "size", &.{.{ .width = 1, .height = 2 }});
+        try w.put(u32, "after", &.{3});
+        const block = try blockOf(&w);
+        defer testing.allocator.free(block);
+        const r = Reader.at(@intFromPtr(block.ptr)).?;
+        try testing.expectEqual(null, r.get(Is.Size, "size"));
+        try testing.expectEqual(null, r.get(i32, "after"));
+        try testing.expectEqual(1, r.one(Was.Size, "size").?.width);
+        try testing.expectEqual(3, r.one(u32, "after").?);
+    }
 
-test "what isn't a block isn't read" {
-    const other: [4]u64 align(alignment) = @splat(0);
-    try testing.expectEqual(null, Reader.at(@intFromPtr(&other)));
-    try testing.expectEqual(null, Reader.at(0));
+    test "what isn't a block isn't read" {
+        const other: [4]u64 align(alignment) = @splat(0);
+        try testing.expectEqual(null, Reader.at(@intFromPtr(&other)));
+        try testing.expectEqual(null, Reader.at(0));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -310,30 +310,34 @@ fn frameOf(w: F.HWND) ?math.Rect {
     return .{ .x = r.left, .y = r.top, .width = @intCast(r.right - r.left), .height = @intCast(r.bottom - r.top) };
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    test "as it's set in game, or as it is at first where that's not so" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const set = try settingsIn(a,
+            \\{"settings": {"wraith.shell": {"values": {"Wraith.Shell.Screenshots": {"folder": "C:\\Shots", "exr": false, "copies": 3}}}}}
+        );
+        try testing.expectEqualStrings("C:\\Shots", set.folder.slice());
+        try testing.expect(!set.exr and set.copies);
+        const none = try settingsIn(a, "{}");
+        try testing.expect(none.exr and none.copies and none.folder.slice().len == 0);
+    }
 
-test "as it's set in game, or as it is at first where that's not so" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const set = try settingsIn(a,
-        \\{"settings": {"wraith.shell": {"values": {"Wraith.Shell.Screenshots": {"folder": "C:\\Shots", "exr": false, "copies": 3}}}}}
-    );
-    try testing.expectEqualStrings("C:\\Shots", set.folder.slice());
-    try testing.expect(!set.exr and set.copies);
-    const none = try settingsIn(a, "{}");
-    try testing.expect(none.exr and none.copies and none.folder.slice().len == 0);
-}
+    test "its key is taken from others only while it's down, and one at a time" {
+        var s: Screenshots = .{ .a = testing.allocator, .io = testing.io, .looks = undefined };
+        // What a save in progress leaves behind
+        s.busy.store(true, .release);
+        try testing.expect(!s.key(false, false));
+        try testing.expect(s.key(true, false) and s.held);
+        try testing.expect(s.key(true, true));
+        try testing.expect(s.key(false, false) and !s.held);
+        try testing.expectEqual(null, s.shooting);
+    }
+};
 
-test "its key is taken from others only while it's down, and one at a time" {
-    var s: Screenshots = .{ .a = testing.allocator, .io = testing.io, .looks = undefined };
-    // What a save in progress leaves behind
-    s.busy.store(true, .release);
-    try testing.expect(!s.key(false, false));
-    try testing.expect(s.key(true, false) and s.held);
-    try testing.expect(s.key(true, true));
-    try testing.expect(s.key(false, false) and !s.held);
-    try testing.expectEqual(null, s.shooting);
+test {
+    _ = tests;
 }

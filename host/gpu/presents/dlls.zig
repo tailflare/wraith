@@ -120,23 +120,29 @@ pub fn scan(allocator: std.mem.Allocator) !Report {
     return .{ .arena = arena, .dlls = try dlls.toOwnedSlice(a) };
 }
 
-test "finds loaded DLLs" {
-    // Loads Windows' d3d9 if nothing has yet.
-    _ = try os.module.systemBase("d3d9.dll");
-    var report = try scan(std.testing.allocator);
-    defer report.deinit();
-    const d3d9 = report.find("d3d9.dll").?;
-    try std.testing.expect(d3d9.system);
-    try std.testing.expect(!d3d9.replaced());
-    try std.testing.expect(std.mem.find(u8, d3d9.info.?.company_name, "Microsoft") != null);
-    try std.testing.expect(!report.has(.dxvk));
-}
+const tests = struct {
+    test "finds loaded DLLs" {
+        // Loads Windows' d3d9 if nothing has yet.
+        _ = try os.module.systemBase("d3d9.dll");
+        var report = try scan(std.testing.allocator);
+        defer report.deinit();
+        const d3d9 = report.find("d3d9.dll").?;
+        try std.testing.expect(d3d9.system);
+        try std.testing.expect(!d3d9.replaced());
+        try std.testing.expect(std.mem.find(u8, d3d9.info.?.company_name, "Microsoft") != null);
+        try std.testing.expect(!report.has(.dxvk));
+    }
 
-test "recognizes wrappers" {
-    var info: os.version.FileInfo = .{ .description = "d3d8to9 Wrapper", .product_name = "" };
-    try std.testing.expectEqual(Known.d3d8to9, Known.of(&info).?);
-    info = .{ .description = "", .product_name = "DXVK" };
-    try std.testing.expectEqual(Known.dxvk, Known.of(&info).?);
-    info = .{ .description = "Direct3D 9 Runtime", .product_name = "Microsoft® Windows® Operating System" };
-    try std.testing.expectEqual(null, Known.of(&info));
+    test "recognizes wrappers" {
+        var info: os.version.FileInfo = .{ .description = "d3d8to9 Wrapper", .product_name = "" };
+        try std.testing.expectEqual(Known.d3d8to9, Known.of(&info).?);
+        info = .{ .description = "", .product_name = "DXVK" };
+        try std.testing.expectEqual(Known.dxvk, Known.of(&info).?);
+        info = .{ .description = "Direct3D 9 Runtime", .product_name = "Microsoft® Windows® Operating System" };
+        try std.testing.expectEqual(null, Known.of(&info));
+    }
+};
+
+test {
+    _ = tests;
 }

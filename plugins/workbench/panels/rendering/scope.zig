@@ -25,7 +25,13 @@ pub const Scope = enum {
     }
 };
 
-test "one without a count is all" {
-    try std.testing.expectEqual(.loaded, Scope.step.usable(.{ 9, 4, null, null }));
-    try std.testing.expectEqual(.frame, Scope.frame.usable(.{ 9, 0, null, null }));
+const tests = struct {
+    test "one without a count is all" {
+        try std.testing.expectEqual(.loaded, Scope.step.usable(.{ 9, 4, null, null }));
+        try std.testing.expectEqual(.frame, Scope.frame.usable(.{ 9, 0, null, null }));
+    }
+};
+
+test {
+    _ = tests;
 }

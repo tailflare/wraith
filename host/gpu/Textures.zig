@@ -442,86 +442,92 @@ pub fn list(x: *Textures, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenTextu
     return out;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "one's read once it's filled, and again once it's written or surely filled" {
-    var x: Textures = .init(testing.allocator);
-    defer x.deinit();
-    var out: std.ArrayList(Version) = .empty;
-    defer out.deinit(testing.allocator);
-    const Any = struct {
-        fn is(_: void, _: *const W.SeenTexture) bool {
-            return true;
-        }
+    test "one's read once it's filled, and again once it's written or surely filled" {
+        var x: Textures = .init(testing.allocator);
+        defer x.deinit();
+        var out: std.ArrayList(Version) = .empty;
+        defer out.deinit(testing.allocator);
+        const Any = struct {
+            fn is(_: void, _: *const W.SeenTexture) bool {
+                return true;
+            }
 
-        fn count(of: *Textures, to: *std.ArrayList(Version)) !usize {
-            to.clearRetainingCapacity();
-            try of.listUnread(testing.allocator, to, {}, is);
-            return to.items.len;
-        }
-    };
-    x.made(.{ .handle = 16, .shape = .flat, .size = .{ .width = 4, .height = 4 }, .writes = 1 });
-    x.made(.{ .handle = 32, .shape = .flat, .size = .{ .width = 4, .height = 4 }, .writes = 1, .target = true });
-    try testing.expectEqual(0, try Any.count(&x, &out));
-    _ = x.frame.fetchAdd(settled, .monotonic);
-    try testing.expectEqual(1, try Any.count(&x, &out));
-    const first = out.items[0];
-    const id: W.TextureId = .{ .hash = 5, .size = .{ .width = 4, .height = 4 }, .format = .r8g8b8a8_unorm };
-    x.identify(first, id);
-    try testing.expect(x.hasId(first, id));
-    try testing.expectEqual(0, try Any.count(&x, &out));
-    _ = x.frame.fetchAdd(surely_settled, .monotonic);
-    try testing.expectEqual(1, try Any.count(&x, &out));
-    x.identify(first, id);
-    try testing.expectEqual(0, try Any.count(&x, &out));
-    x.wrote(16);
-    try testing.expect(!x.hasId(first, id));
-    out.clearRetainingCapacity();
-    try x.listWith(testing.allocator, &out, id);
-    try testing.expectEqual(0, out.items.len);
-    _ = x.frame.fetchAdd(settled, .monotonic);
-    try testing.expectEqual(1, try Any.count(&x, &out));
-}
+            fn count(of: *Textures, to: *std.ArrayList(Version)) !usize {
+                to.clearRetainingCapacity();
+                try of.listUnread(testing.allocator, to, {}, is);
+                return to.items.len;
+            }
+        };
+        x.made(.{ .handle = 16, .shape = .flat, .size = .{ .width = 4, .height = 4 }, .writes = 1 });
+        x.made(.{ .handle = 32, .shape = .flat, .size = .{ .width = 4, .height = 4 }, .writes = 1, .target = true });
+        try testing.expectEqual(0, try Any.count(&x, &out));
+        _ = x.frame.fetchAdd(settled, .monotonic);
+        try testing.expectEqual(1, try Any.count(&x, &out));
+        const first = out.items[0];
+        const id: W.TextureId = .{ .hash = 5, .size = .{ .width = 4, .height = 4 }, .format = .r8g8b8a8_unorm };
+        x.identify(first, id);
+        try testing.expect(x.hasId(first, id));
+        try testing.expectEqual(0, try Any.count(&x, &out));
+        _ = x.frame.fetchAdd(surely_settled, .monotonic);
+        try testing.expectEqual(1, try Any.count(&x, &out));
+        x.identify(first, id);
+        try testing.expectEqual(0, try Any.count(&x, &out));
+        x.wrote(16);
+        try testing.expect(!x.hasId(first, id));
+        out.clearRetainingCapacity();
+        try x.listWith(testing.allocator, &out, id);
+        try testing.expectEqual(0, out.items.len);
+        _ = x.frame.fetchAdd(settled, .monotonic);
+        try testing.expectEqual(1, try Any.count(&x, &out));
+    }
 
-test "a game's are flipped, but for cubes and what it draws into" {
-    var x: Textures = .init(testing.allocator);
-    defer x.deinit();
-    const flat: W.SeenTexture = .{ .handle = 16, .shape = .flat, .size = .{ .width = 4, .height = 4 } };
-    var target = flat;
-    target.target = true;
-    var cube = flat;
-    cube.shape = .cube;
-    try testing.expect(!x.isFlipped(&flat));
-    flipped.store(true, .monotonic);
-    defer flipped.store(false, .monotonic);
-    try testing.expect(x.isFlipped(&flat) and !x.isFlipped(&target) and !x.isFlipped(&cube));
-    // One D3D12 doesn't say is a cube
-    cube = flat;
-    cube.layers = 6;
-    try testing.expect(!x.isFlipped(&cube));
-    x.draws_up = true;
-    try testing.expect(x.isFlipped(&target));
-}
+    test "a game's are flipped, but for cubes and what it draws into" {
+        var x: Textures = .init(testing.allocator);
+        defer x.deinit();
+        const flat: W.SeenTexture = .{ .handle = 16, .shape = .flat, .size = .{ .width = 4, .height = 4 } };
+        var target = flat;
+        target.target = true;
+        var cube = flat;
+        cube.shape = .cube;
+        try testing.expect(!x.isFlipped(&flat));
+        flipped.store(true, .monotonic);
+        defer flipped.store(false, .monotonic);
+        try testing.expect(x.isFlipped(&flat) and !x.isFlipped(&target) and !x.isFlipped(&cube));
+        // One D3D12 doesn't say is a cube
+        cube = flat;
+        cube.layers = 6;
+        try testing.expect(!x.isFlipped(&cube));
+        x.draws_up = true;
+        try testing.expect(x.isFlipped(&target));
+    }
 
-test "what's made, used, written and freed" {
-    var x: Textures = .init(testing.allocator);
-    defer x.deinit();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    x.made(.{ .handle = 16, .shape = .flat, .size = .{ .width = 64, .height = 32 }, .writes = 1 });
-    try testing.expectEqual(null, (try x.list(a))[0].idle.get());
-    try testing.expect(x.used(16) and !x.used(17));
-    x.wrote(16);
-    x.wrote(17);
-    _ = x.frame.fetchAdd(2, .monotonic);
-    const t = (try x.list(a))[0];
-    try testing.expectEqual(2, t.writes);
-    try testing.expectEqual(1, t.uses);
-    try testing.expectEqual(1, t.idle.get());
-    // Another at the same address
-    x.made(.{ .handle = 16, .shape = .cube, .size = .{ .width = 8, .height = 8 } });
-    try testing.expectEqual(0, (try x.list(a))[0].uses);
-    x.gone(16);
-    try testing.expectEqual(0, (try x.list(a)).len);
+    test "what's made, used, written and freed" {
+        var x: Textures = .init(testing.allocator);
+        defer x.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        x.made(.{ .handle = 16, .shape = .flat, .size = .{ .width = 64, .height = 32 }, .writes = 1 });
+        try testing.expectEqual(null, (try x.list(a))[0].idle.get());
+        try testing.expect(x.used(16) and !x.used(17));
+        x.wrote(16);
+        x.wrote(17);
+        _ = x.frame.fetchAdd(2, .monotonic);
+        const t = (try x.list(a))[0];
+        try testing.expectEqual(2, t.writes);
+        try testing.expectEqual(1, t.uses);
+        try testing.expectEqual(1, t.idle.get());
+        // Another at the same address
+        x.made(.{ .handle = 16, .shape = .cube, .size = .{ .width = 8, .height = 8 } });
+        try testing.expectEqual(0, (try x.list(a))[0].uses);
+        x.gone(16);
+        try testing.expectEqual(0, (try x.list(a)).len);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -907,14 +907,6 @@ fn digitsAt(text: []const u8, at: *usize) []const u8 {
     return std.mem.trimStart(u8, text[from..at.*], "0");
 }
 
-test natural {
-    for ([_][2][]const u8{ .{ "2.gts", "10.gts" }, .{ "a", "B" }, .{ "a9", "a10b" }, .{ "a", "a1" }, .{ "0_b", "0_c" } }) |x| {
-        try std.testing.expectEqual(.lt, natural(x[0], x[1]));
-        try std.testing.expectEqual(.gt, natural(x[1], x[0]));
-    }
-    try std.testing.expectEqual(.eq, natural("a01", "A1"));
-}
-
 /// In `a`. Their text stays as long as this does.
 pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]W.Asset {
     if (!x.enter()) return &.{};
@@ -1065,4 +1057,18 @@ fn enter(x: *Assets) bool {
 
 fn seconds(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
+}
+
+const tests = struct {
+    test natural {
+        for ([_][2][]const u8{ .{ "2.gts", "10.gts" }, .{ "a", "B" }, .{ "a9", "a10b" }, .{ "a", "a1" }, .{ "0_b", "0_c" } }) |x| {
+            try std.testing.expectEqual(.lt, natural(x[0], x[1]));
+            try std.testing.expectEqual(.gt, natural(x[1], x[0]));
+        }
+        try std.testing.expectEqual(.eq, natural("a01", "A1"));
+    }
+};
+
+test {
+    _ = tests;
 }

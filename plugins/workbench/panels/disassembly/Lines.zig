@@ -217,20 +217,26 @@ pub fn find(l: *const Lines, address: usize) ?usize {
     return null;
 }
 
-test "a target's name in place of its address" {
-    const testing = std.testing;
-    const expect = struct {
-        fn expect(text: []const u8, target: ?usize, called: []const u8, wanted: Parts) !void {
-            const got: Parts = .of(text, target, called);
-            try testing.expectEqualStrings(wanted.word, got.word);
-            try testing.expectEqualStrings(wanted.before, got.before);
-            try testing.expectEqualStrings(wanted.name, got.name);
-            try testing.expectEqualStrings(wanted.after, got.after);
-        }
-    }.expect;
-    try expect("ret", null, "", .{ .word = "ret" });
-    try expect("call 0x1234", 0x1234, "Game.Run", .{ .word = "call", .name = "Game.Run" });
-    try expect("mov [0x00001234], 0x12345", 0x1234, "Game.speed", .{ .word = "mov", .before = "[", .name = "Game.speed", .after = "], 0x12345" });
-    try expect("mov eax, 0x12345", 0x1234, "Game.speed", .{ .word = "mov", .before = "eax, 0x12345" });
-    try expect("jmp 0x1234", 0x1234, "", .{ .word = "jmp", .before = "0x1234" });
+const tests = struct {
+    test "a target's name in place of its address" {
+        const testing = std.testing;
+        const expect = struct {
+            fn expect(text: []const u8, target: ?usize, called: []const u8, wanted: Parts) !void {
+                const got: Parts = .of(text, target, called);
+                try testing.expectEqualStrings(wanted.word, got.word);
+                try testing.expectEqualStrings(wanted.before, got.before);
+                try testing.expectEqualStrings(wanted.name, got.name);
+                try testing.expectEqualStrings(wanted.after, got.after);
+            }
+        }.expect;
+        try expect("ret", null, "", .{ .word = "ret" });
+        try expect("call 0x1234", 0x1234, "Game.Run", .{ .word = "call", .name = "Game.Run" });
+        try expect("mov [0x00001234], 0x12345", 0x1234, "Game.speed", .{ .word = "mov", .before = "[", .name = "Game.speed", .after = "], 0x12345" });
+        try expect("mov eax, 0x12345", 0x1234, "Game.speed", .{ .word = "mov", .before = "eax, 0x12345" });
+        try expect("jmp 0x1234", 0x1234, "", .{ .word = "jmp", .before = "0x1234" });
+    }
+};
+
+test {
+    _ = tests;
 }

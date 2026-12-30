@@ -3,7 +3,6 @@
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const fixed = @import("lib_view").keys.fixed;
 const c = @import("lib_imgui").c;
 const Pool = @import("lib_memory").Pool;
 const Builder = @import("Builder.zig");
@@ -440,90 +439,96 @@ fn tryPut(t: *Tree, in: *Node, node: Node) error{OutOfMemory}!*Node {
     return n;
 }
 
-// Tests
+const tests = struct {
+    const fixed = @import("lib_view").keys.fixed;
 
-const testing = std.testing;
+    const testing = std.testing;
 
-const TestBuild = struct {
-    names: []const []const u8,
-    given: u32 = 0,
-    dropped: u32 = 0,
+    const TestBuild = struct {
+        names: []const []const u8,
+        given: u32 = 0,
+        dropped: u32 = 0,
 
-    fn build(b: *TestBuild, ui: Ui.View) void {
-        const list = ui.section("Spots");
-        for (b.names) |name| {
-            const row = list.with(.{ .key = .from(name), .icon = .from("trash") }).row();
-            row.text(name);
-            row.with(.{ .tone = .danger, .icon = .from("trash"), .enabled = false }).button("Forget", .owned(b, clicked, drop));
-            b.given += 2;
-            row.button("Go", .owned(b, clicked, drop));
+        fn build(b: *TestBuild, ui: Ui.View) void {
+            const list = ui.section("Spots");
+            for (b.names) |name| {
+                const row = list.with(.{ .key = .from(name), .icon = .from("trash") }).row();
+                row.text(name);
+                row.with(.{ .tone = .danger, .icon = .from("trash"), .enabled = false }).button("Forget", .owned(b, clicked, drop));
+                b.given += 2;
+                row.button("Go", .owned(b, clicked, drop));
+            }
+            ui.list(1000, 10, .init(b, rowOf));
+            ui.command("Save", fixed("Ctrl+Shift+F5").slice(), .none);
         }
-        ui.list(1000, 10, .init(b, rowOf));
-        ui.command("Save", fixed("Ctrl+Shift+F5").slice(), .none);
+
+        fn rowOf(_: *TestBuild, ui: Ui.View, i: u64) void {
+            var buf: [16]u8 = undefined;
+            ui.text(std.fmt.bufPrint(&buf, "row {d}", .{i}) catch unreachable);
+        }
+
+        fn clicked(_: *TestBuild) void {}
+
+        fn drop(b: *TestBuild) void {
+            b.dropped += 1;
+        }
+    };
+
+    test "the same thing has the same id, whatever came before it" {
+        var b: TestBuild = .{ .names = &.{ "one", "two" } };
+        var from: Maker = .init(testing.allocator);
+        defer from.deinit();
+        const t = try of(&from, 0, .init(&b, TestBuild.build), .usual);
+        const two = t.root.first.?.first.?.next.?;
+        const id = two.id;
+        const go = two.last.?.id;
+        try testing.expectEqualStrings("two", two.first.?.what.text);
+        const forget = two.first.?.next.?;
+        try testing.expect(std.mem.endsWith(u8, forget.what.button.label, "  Forget") and !forget.enabled and forget.tone == .danger);
+        // `with` is for the next thing alone
+        try testing.expect(two.last.?.enabled and two.last.?.tone == .plain);
+        const save = t.root.last.?;
+        try testing.expectEqualDeep(fixed("Ctrl+Shift+F5").slice()[0].control.get(), save.what.command.keys[0].control.get());
+        try testing.expect(t.root.commands);
+        t.destroy();
+        try testing.expectEqual(4, b.dropped);
+
+        b.names = &.{"two"};
+        const list = list: {
+            const u = try of(&from, 0, .init(&b, TestBuild.build), .usual);
+            defer u.destroy();
+            try testing.expectEqualStrings("two", u.find(id).?.first.?.what.text);
+            try testing.expect(u.find(go) != null);
+            break :list u.root.first.?.next.?.id;
+        };
+        // A list builds the rows asked for, up to its count
+        try from.rows.put(testing.allocator, list, .{ .from = 990, .to = 2000 });
+        const u = try of(&from, 0, .init(&b, TestBuild.build), .usual);
+        defer u.destroy();
+        const part = u.find(list).?.what.list;
+        try testing.expectEqual(Span{ .from = 990, .to = 1000 }, part.span);
+        try testing.expectEqualStrings("row 990", part.part.?.root.first.?.first.?.what.text);
+        try testing.expect(u.find(part.part.?.root.last.?.first.?.id) != null);
     }
 
-    fn rowOf(_: *TestBuild, ui: Ui.View, i: u64) void {
-        var buf: [16]u8 = undefined;
-        ui.text(std.fmt.bufPrint(&buf, "row {d}", .{i}) catch unreachable);
-    }
-
-    fn clicked(_: *TestBuild) void {}
-
-    fn drop(b: *TestBuild) void {
-        b.dropped += 1;
+    test "without the memory there's no tree, and nothing's left" {
+        var b: TestBuild = .{ .names = &.{ "one", "one" } };
+        var most: usize = 0;
+        // Reserving early can fail without this failing
+        while (true) : (most += 1) {
+            var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = most });
+            var from: Maker = .init(failing.allocator());
+            defer from.deinit();
+            b.given = 0;
+            b.dropped = 0;
+            if (of(&from, 0, .init(&b, TestBuild.build), .usual)) |t| t.destroy() else |err| try testing.expectEqual(error.OutOfMemory, err);
+            try testing.expectEqual(b.given, b.dropped);
+            if (!failing.has_induced_failure) break;
+        }
+        try testing.expect(most > 5);
     }
 };
 
-test "the same thing has the same id, whatever came before it" {
-    var b: TestBuild = .{ .names = &.{ "one", "two" } };
-    var from: Maker = .init(testing.allocator);
-    defer from.deinit();
-    const t = try of(&from, 0, .init(&b, TestBuild.build), .usual);
-    const two = t.root.first.?.first.?.next.?;
-    const id = two.id;
-    const go = two.last.?.id;
-    try testing.expectEqualStrings("two", two.first.?.what.text);
-    const forget = two.first.?.next.?;
-    try testing.expect(std.mem.endsWith(u8, forget.what.button.label, "  Forget") and !forget.enabled and forget.tone == .danger);
-    // `with` is for the next thing alone
-    try testing.expect(two.last.?.enabled and two.last.?.tone == .plain);
-    const save = t.root.last.?;
-    try testing.expectEqualDeep(fixed("Ctrl+Shift+F5").slice()[0].control.get(), save.what.command.keys[0].control.get());
-    try testing.expect(t.root.commands);
-    t.destroy();
-    try testing.expectEqual(4, b.dropped);
-
-    b.names = &.{"two"};
-    const list = list: {
-        const u = try of(&from, 0, .init(&b, TestBuild.build), .usual);
-        defer u.destroy();
-        try testing.expectEqualStrings("two", u.find(id).?.first.?.what.text);
-        try testing.expect(u.find(go) != null);
-        break :list u.root.first.?.next.?.id;
-    };
-    // A list builds the rows asked for, up to its count
-    try from.rows.put(testing.allocator, list, .{ .from = 990, .to = 2000 });
-    const u = try of(&from, 0, .init(&b, TestBuild.build), .usual);
-    defer u.destroy();
-    const part = u.find(list).?.what.list;
-    try testing.expectEqual(Span{ .from = 990, .to = 1000 }, part.span);
-    try testing.expectEqualStrings("row 990", part.part.?.root.first.?.first.?.what.text);
-    try testing.expect(u.find(part.part.?.root.last.?.first.?.id) != null);
-}
-
-test "without the memory there's no tree, and nothing's left" {
-    var b: TestBuild = .{ .names = &.{ "one", "one" } };
-    var most: usize = 0;
-    // Reserving early can fail without this failing
-    while (true) : (most += 1) {
-        var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = most });
-        var from: Maker = .init(failing.allocator());
-        defer from.deinit();
-        b.given = 0;
-        b.dropped = 0;
-        if (of(&from, 0, .init(&b, TestBuild.build), .usual)) |t| t.destroy() else |err| try testing.expectEqual(error.OutOfMemory, err);
-        try testing.expectEqual(b.given, b.dropped);
-        if (!failing.has_induced_failure) break;
-    }
-    try testing.expect(most > 5);
+test {
+    _ = tests;
 }

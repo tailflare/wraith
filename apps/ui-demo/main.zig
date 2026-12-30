@@ -131,11 +131,17 @@ fn draw(_: *anyopaque, s: *Surface) void {
     if (page == .overlay) overlay.draw(w, all);
 }
 
-test "the themes we ship" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const t = try Theme.parse(arena.allocator(), resources.themes[0].json);
-    try std.testing.expectEqual(paint.rgb(0x3df2ff), t.colors.accent);
-    try std.testing.expectEqual(t.colors.third, t.neonStops()[2].color);
-    for (resources.themes) |x| _ = try Theme.parse(arena.allocator(), x.json);
+const tests = struct {
+    test "the themes we ship" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const t = try Theme.parse(arena.allocator(), resources.themes[0].json);
+        try std.testing.expectEqual(paint.rgb(0x3df2ff), t.colors.accent);
+        try std.testing.expectEqual(t.colors.third, t.neonStops()[2].color);
+        for (resources.themes) |x| _ = try Theme.parse(arena.allocator(), x.json);
+    }
+};
+
+test {
+    _ = tests;
 }

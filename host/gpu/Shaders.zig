@@ -105,30 +105,36 @@ pub fn find(s: *Shaders, hash: u64) ?*Code {
     return c;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what code is, by how it starts" {
-    const shaders = @import("lib_gpu").shaders;
-    try testing.expectEqual(.dxbc, formatOf(shaders.dxbc.psFlat));
-    try testing.expectEqual(.dxil, formatOf(shaders.dxil.psFlat));
-    try testing.expectEqual(.spirv, formatOf(shaders.spirv.psFlat));
-    try testing.expectEqual(.d3d9, formatOf("\x01\x01\xFF\xFF\xFF\xFF\x00\x00"));
-    try testing.expectEqual(.glsl, formatOf("#version 450\nvoid main() {}"));
-}
+    test "what code is, by how it starts" {
+        const shaders = @import("lib_gpu").shaders;
+        try testing.expectEqual(.dxbc, formatOf(shaders.dxbc.psFlat));
+        try testing.expectEqual(.dxil, formatOf(shaders.dxil.psFlat));
+        try testing.expectEqual(.spirv, formatOf(shaders.spirv.psFlat));
+        try testing.expectEqual(.d3d9, formatOf("\x01\x01\xFF\xFF\xFF\xFF\x00\x00"));
+        try testing.expectEqual(.glsl, formatOf("#version 450\nvoid main() {}"));
+    }
 
-test "code's there once, until nothing has it" {
-    var s: Shaders = .{ .a = testing.allocator };
-    defer s.deinit();
-    const one = try s.take("one");
-    try testing.expectEqual(one, try s.take("one"));
-    const two = try s.take("two");
-    defer two.drop();
-    try testing.expect(one != two);
-    one.drop();
-    const found = s.find(one.hash).?;
-    try testing.expectEqualStrings("one", found.bytes);
-    const hash = one.hash;
-    found.drop();
-    one.drop();
-    try testing.expectEqual(null, s.find(hash));
+    test "code's there once, until nothing has it" {
+        var s: Shaders = .{ .a = testing.allocator };
+        defer s.deinit();
+        const one = try s.take("one");
+        try testing.expectEqual(one, try s.take("one"));
+        const two = try s.take("two");
+        defer two.drop();
+        try testing.expect(one != two);
+        one.drop();
+        const found = s.find(one.hash).?;
+        try testing.expectEqualStrings("one", found.bytes);
+        const hash = one.hash;
+        found.drop();
+        one.drop();
+        try testing.expectEqual(null, s.find(hash));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -508,137 +508,143 @@ fn dateOf(a: Allocator, at: i64) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "{d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", .{ year.year, month.month.numeric(), month.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour() });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A picker in a folder of a test's, without a UI.
-const Trial = struct {
-    tmp: std.testing.TmpDir,
-    dir: [:0]u8,
-    woken: os.sync.Signal = .{},
-    p: *Picker = undefined,
+    /// A picker in a folder of a test's, without a UI.
+    const Trial = struct {
+        tmp: std.testing.TmpDir,
+        dir: [:0]u8,
+        woken: os.sync.Signal = .{},
+        p: *Picker = undefined,
 
-    fn init(t: *Trial, options: Options) !void {
-        t.* = .{ .tmp = testing.tmpDir(.{}), .dir = undefined };
-        t.dir = try t.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-        try t.tmp.dir.createDirPath(testing.io, "Beta");
-        for ([_][]const u8{ "one.png", "two.PNG", "alpha.txt" }, 1..) |name, n| try t.tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = "four"[0..n] });
-        try t.open(options);
-    }
+        fn init(t: *Trial, options: Options) !void {
+            t.* = .{ .tmp = testing.tmpDir(.{}), .dir = undefined };
+            t.dir = try t.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+            try t.tmp.dir.createDirPath(testing.io, "Beta");
+            for ([_][]const u8{ "one.png", "two.PNG", "alpha.txt" }, 1..) |name, n| try t.tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = "four"[0..n] });
+            try t.open(options);
+        }
 
-    fn open(t: *Trial, options: Options) !void {
-        var o = options;
-        const from = try std.fs.path.join(testing.allocator, &.{ t.dir, options.start });
-        defer testing.allocator.free(from);
-        o.start = from;
-        const memory = try std.fs.path.join(testing.allocator, &.{ t.dir, "Beta", "folders.json" });
-        defer testing.allocator.free(memory);
-        o.memory = memory;
-        t.p = try .create(testing.allocator, o, .{ .ctx = t, .func = wake });
-        try t.next();
-    }
+        fn open(t: *Trial, options: Options) !void {
+            var o = options;
+            const from = try std.fs.path.join(testing.allocator, &.{ t.dir, options.start });
+            defer testing.allocator.free(from);
+            o.start = from;
+            const memory = try std.fs.path.join(testing.allocator, &.{ t.dir, "Beta", "folders.json" });
+            defer testing.allocator.free(memory);
+            o.memory = memory;
+            t.p = try .create(testing.allocator, o, .{ .ctx = t, .func = wake });
+            try t.next();
+        }
 
-    fn deinit(t: *Trial) void {
-        t.p.destroy();
-        testing.allocator.free(t.dir);
-        t.tmp.cleanup();
-    }
+        fn deinit(t: *Trial) void {
+            t.p.destroy();
+            testing.allocator.free(t.dir);
+            t.tmp.cleanup();
+        }
 
-    fn wake(ctx: *anyopaque) void {
-        const t: *Trial = @ptrCast(@alignCast(ctx));
-        t.woken.set();
-    }
+        fn wake(ctx: *anyopaque) void {
+            const t: *Trial = @ptrCast(@alignCast(ctx));
+            t.woken.set();
+        }
 
-    /// What a build does, once the reader's answered.
-    fn next(t: *Trial) !void {
-        try testing.expect(t.woken.wait(10_000));
-        try t.p.follow();
+        /// What a build does, once the reader's answered.
+        fn next(t: *Trial) !void {
+            try testing.expect(t.woken.wait(10_000));
+            try t.p.follow();
+            try t.p.arrange();
+        }
+
+        fn shows(t: *Trial, names: []const []const u8) !void {
+            try testing.expectEqual(names.len, t.p.rows.items.len);
+            for (names, t.p.rows.items) |name, key| try testing.expectEqualStrings(name, t.p.entryOf(key).?.name);
+        }
+
+        fn answers(t: *Trial, name: []const u8) !void {
+            const path = (t.p.answer orelse return error.NotAnswered).path orelse return error.Cancelled;
+            try testing.expect(os.path.within(t.dir, path));
+            try testing.expectEqualStrings(name, path[t.dir.len + 1 ..]);
+        }
+    };
+
+    test "files are shown by kind, search and order, and one's picked by its name" {
+        var t: Trial = undefined;
+        try t.init(.{ .kinds = &.{.{ .name = "Pictures", .extensions = &.{".png"} }} });
+        defer t.deinit();
+        try t.shows(&.{ "Beta", "one.png", "two.PNG" });
+        t.p.setSort(.{ .column = 2, .down = true });
+        t.p.setKind(1);
         try t.p.arrange();
+        try t.shows(&.{ "Beta", "alpha.txt", "two.PNG", "one.png" });
+        t.p.find("O");
+        try t.p.arrange();
+        try t.shows(&.{ "two.PNG", "one.png" });
+        t.p.typeName("missing.png");
+        t.p.done();
+        try t.next();
+        try testing.expectEqual(null, t.p.answer);
+        try testing.expect(t.p.problem.get().len > 0);
+        t.p.typeName(" \"one.png\"");
+        t.p.done();
+        try t.next();
+        try t.answers("one.png");
     }
 
-    fn shows(t: *Trial, names: []const []const u8) !void {
-        try testing.expectEqual(names.len, t.p.rows.items.len);
-        for (names, t.p.rows.items) |name, key| try testing.expectEqualStrings(name, t.p.entryOf(key).?.name);
+    test "saving adds the extension, and asks before it replaces" {
+        var t: Trial = undefined;
+        try t.init(.{ .what = .save, .kinds = &.{.{ .name = "Pictures", .extensions = &.{ "png", "bmp" } }}, .start = "gone\\new" });
+        defer t.deinit();
+        // The nearest folder there is, with the name
+        try testing.expectEqualStrings(t.dir, t.p.here());
+        try testing.expectEqualStrings("new", t.p.name.get());
+        t.p.typeName("ONE");
+        t.p.done();
+        try t.next();
+        try testing.expectEqual(null, t.p.answer);
+        try testing.expect(t.p.replacing != null);
+        t.p.dontReplace();
+        t.p.typeName("v1.2");
+        t.p.done();
+        try t.next();
+        try t.answers("v1.2.png");
     }
 
-    fn answers(t: *Trial, name: []const u8) !void {
-        const path = (t.p.answer orelse return error.NotAnswered).path orelse return error.Cancelled;
-        try testing.expect(os.path.within(t.dir, path));
-        try testing.expectEqualStrings(name, path[t.dir.len + 1 ..]);
+    test "a folder's made, gone into and picked, and its tag opens there next" {
+        var t: Trial = undefined;
+        try t.init(.{ .what = .folder, .tag = "example" });
+        defer t.deinit();
+        try t.shows(&.{"Beta"});
+        t.p.setMaking(true);
+        t.p.typeNew("Gamma");
+        t.p.make();
+        try t.next();
+        try testing.expect(!t.p.making);
+        try testing.expectEqualStrings("Gamma", std.fs.path.basename(t.p.here()));
+        t.p.up();
+        try t.next();
+        try t.shows(&.{ "Beta", "Gamma" });
+        t.p.folder = t.p.rows.items[1];
+        t.p.done();
+        try t.next();
+        try t.answers("Gamma");
+        const memory = try testing.allocator.dupe(u8, t.p.options.memory.?);
+        defer testing.allocator.free(memory);
+        t.p.destroy();
+        const beta = std.fs.path.dirname(memory).?;
+        t.p = try .create(testing.allocator, .{ .tag = "another", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
+        try t.next();
+        try testing.expectEqualStrings("Beta", std.fs.path.basename(t.p.here()));
+        t.p.destroy();
+        t.p = try .create(testing.allocator, .{ .tag = "example", .start = "name.txt", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
+        try t.next();
+        try testing.expectEqualStrings("Gamma", std.fs.path.basename(t.p.here()));
+        try testing.expectEqualStrings("name.txt", t.p.name.get());
+        t.p.cancel();
+        try testing.expectEqual(null, t.p.answer.?.path);
     }
 };
 
-test "files are shown by kind, search and order, and one's picked by its name" {
-    var t: Trial = undefined;
-    try t.init(.{ .kinds = &.{.{ .name = "Pictures", .extensions = &.{".png"} }} });
-    defer t.deinit();
-    try t.shows(&.{ "Beta", "one.png", "two.PNG" });
-    t.p.setSort(.{ .column = 2, .down = true });
-    t.p.setKind(1);
-    try t.p.arrange();
-    try t.shows(&.{ "Beta", "alpha.txt", "two.PNG", "one.png" });
-    t.p.find("O");
-    try t.p.arrange();
-    try t.shows(&.{ "two.PNG", "one.png" });
-    t.p.typeName("missing.png");
-    t.p.done();
-    try t.next();
-    try testing.expectEqual(null, t.p.answer);
-    try testing.expect(t.p.problem.get().len > 0);
-    t.p.typeName(" \"one.png\"");
-    t.p.done();
-    try t.next();
-    try t.answers("one.png");
-}
-
-test "saving adds the extension, and asks before it replaces" {
-    var t: Trial = undefined;
-    try t.init(.{ .what = .save, .kinds = &.{.{ .name = "Pictures", .extensions = &.{ "png", "bmp" } }}, .start = "gone\\new" });
-    defer t.deinit();
-    // The nearest folder there is, with the name
-    try testing.expectEqualStrings(t.dir, t.p.here());
-    try testing.expectEqualStrings("new", t.p.name.get());
-    t.p.typeName("ONE");
-    t.p.done();
-    try t.next();
-    try testing.expectEqual(null, t.p.answer);
-    try testing.expect(t.p.replacing != null);
-    t.p.dontReplace();
-    t.p.typeName("v1.2");
-    t.p.done();
-    try t.next();
-    try t.answers("v1.2.png");
-}
-
-test "a folder's made, gone into and picked, and its tag opens there next" {
-    var t: Trial = undefined;
-    try t.init(.{ .what = .folder, .tag = "example" });
-    defer t.deinit();
-    try t.shows(&.{"Beta"});
-    t.p.setMaking(true);
-    t.p.typeNew("Gamma");
-    t.p.make();
-    try t.next();
-    try testing.expect(!t.p.making);
-    try testing.expectEqualStrings("Gamma", std.fs.path.basename(t.p.here()));
-    t.p.up();
-    try t.next();
-    try t.shows(&.{ "Beta", "Gamma" });
-    t.p.folder = t.p.rows.items[1];
-    t.p.done();
-    try t.next();
-    try t.answers("Gamma");
-    const memory = try testing.allocator.dupe(u8, t.p.options.memory.?);
-    defer testing.allocator.free(memory);
-    t.p.destroy();
-    const beta = std.fs.path.dirname(memory).?;
-    t.p = try .create(testing.allocator, .{ .tag = "another", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
-    try t.next();
-    try testing.expectEqualStrings("Beta", std.fs.path.basename(t.p.here()));
-    t.p.destroy();
-    t.p = try .create(testing.allocator, .{ .tag = "example", .start = "name.txt", .folder = beta, .memory = memory }, .{ .ctx = &t, .func = Trial.wake });
-    try t.next();
-    try testing.expectEqualStrings("Gamma", std.fs.path.basename(t.p.here()));
-    try testing.expectEqualStrings("name.txt", t.p.name.get());
-    t.p.cancel();
-    try testing.expectEqual(null, t.p.answer.?.path);
+test {
+    _ = tests;
 }

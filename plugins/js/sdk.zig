@@ -454,81 +454,87 @@ fn doc(a: Allocator, out: *std.ArrayList(u8), pad: []const u8, text: ?[]const u8
     try out.print(a, "{s} */\n", .{pad});
 }
 
-const test_source =
-    \\namespace T;
-    \\
-    \\/// A point.
-    \\struct Vec { x: f32, y: f32 = 1, label: ?string }
-    \\enum Job { warrior, mage }
-    \\error Lost { gone }
-    \\enum StartKind { store, none }
-    \\union Start: StartKind { store: string, none }
-    \\trait Mover {
-    \\    fn move(new: Vec, by: ?f32) u32;
-    \\    async fn later() u64;
-    \\    async fn find(name: string) Lost!Vec;
-    \\    [Parks] fn wait(ms: u32) bool;
-    \\    fn all() []u64;
-    \\    fn data() []u8;
-    \\    fn watch(changed: fn(count: u32) void) void;
-    \\    fn hear(by: Heard<Vec>) void;
-    \\    fn pairs() Skry.Map<string, u32>;
-    \\}
-    \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
-    \\trait Held: Skry.Owned { fn fill(data: []const u8) void; }
-    \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
-    \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
-    \\
-    \\/// Kills one.
-    \\[Export("t.dll")] fn kill(who: *Vec, held: ?Held) Lost!?*Vec;
-    \\[Export("t.dll")] static count: u32;
-    \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
-    \\[Export("t.dll")] fn place(mob: Mob) void;
-    \\struct Boss: Mob { rage: u32 }
-    \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
-;
+const tests = struct {
+    const test_source =
+        \\namespace T;
+        \\
+        \\/// A point.
+        \\struct Vec { x: f32, y: f32 = 1, label: ?string }
+        \\enum Job { warrior, mage }
+        \\error Lost { gone }
+        \\enum StartKind { store, none }
+        \\union Start: StartKind { store: string, none }
+        \\trait Mover {
+        \\    fn move(new: Vec, by: ?f32) u32;
+        \\    async fn later() u64;
+        \\    async fn find(name: string) Lost!Vec;
+        \\    [Parks] fn wait(ms: u32) bool;
+        \\    fn all() []u64;
+        \\    fn data() []u8;
+        \\    fn watch(changed: fn(count: u32) void) void;
+        \\    fn hear(by: Heard<Vec>) void;
+        \\    fn pairs() Skry.Map<string, u32>;
+        \\}
+        \\trait Heard<T> { fn came(value: T) void; fn left() bool = true; }
+        \\trait Held: Skry.Owned { fn fill(data: []const u8) void; }
+        \\trait Box<T> { fn get() ?T; fn first() T; fn set(value: T, old: ?T, work: ?fn(value: T) ?T) void; }
+        \\trait Root { fn box<T: struct>(name: string) Box<T>; fn give<T: trait>(it: T) void; fn take<T: trait>() ?T; }
+        \\
+        \\/// Kills one.
+        \\[Export("t.dll")] fn kill(who: *Vec, held: ?Held) Lost!?*Vec;
+        \\[Export("t.dll")] static count: u32;
+        \\struct Mob { hp: u32, [Export("t.dll")] fn heal(by: u32) u32; [Export("t.dll")] static fn spawn() *Mob; }
+        \\[Export("t.dll")] fn place(mob: Mob) void;
+        \\struct Boss: Mob { rage: u32 }
+        \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
+    ;
 
-test "a script's types and game code, as TypeScript declarations" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var files = try sdk.testFiles(Language, a, test_source);
-    const text = try files.names.getPtr("t").?.text(a);
-    const skry_text = try files.names.getPtr("skry").?.text(a);
-    try sdk.expectParts(text, &.{
-        "declare namespace T {\n    /** A point. */\n    interface Vec {\n        x: number;\n        y: number;\n        label: string | null;\n    }\n",
-        "    interface Given {\n        x: number;\n        y?: number;\n        label?: string | null;\n    }\n",
-        "    type Job =\n        | \"warrior\"\n        | \"mage\";\n",
-        "    type Start =\n        | { store: string }\n        | \"none\";\n",
-        "        move(new_: T.Vec.Given, by?: number | null): number;\n",
-        "        hear(by: Wraith.Script.Partly<T.Heard<T.Vec>, \"left\">): void;\n",
-        "        later(): Promise<number | bigint>;\n",
-        "        /** Throws a `Wraith.Script.Error` of T.Lost. */\n        find(name: string): Promise<T.Vec>;\n",
-        "        wait(ms: number): Promise<boolean>;\n        all(): (number | bigint)[];\n",
-        "        data(): Uint8Array;\n",
-        "        get(): T | null;\n        first(): T;\n        set(value: T, old?: T | null, work?: ((value: T) => T | null) | null): void;\n",
-        "    interface Root {\n        box<T>(T: Wraith.Script.Struct<T>, name: string): T.Box<T>;\n",
-        "        watch(changed: (count: number) => void): void;\n",
-        "        pairs(): Skry.Map<string, number>;\n    }\n",
-        "    interface Held extends Skry.Owned {\n",
-        "        fill(data: Uint8Array | string): void;\n",
-        "    /**\n     * Kills one.\n     *\n     * Throws a `Wraith.Script.Error` of T.Lost.\n     */\n    function kill(who: T.Vec.Given, held?: Wraith.Script.Given<T.Held> | null): T.Vec | null;\n",
-        "    let count: number;\n",
-        "declare namespace T.addresses {\n    function kill(): number | bigint;\n    function count(): number | bigint;\n    function place(): number | bigint;\n}\n",
-        "    interface Mob {\n        heal(by: number): number;\n    }\n",
-        "    function heal(this_: T.Mob.Given, by: number): number;\n",
-        "    function spawn(): T.Mob;\n",
-        "    interface Boss extends T.Mob {\n        rage: number;\n    }\n",
-        "declare namespace T.Boss {\n",
-        "declare namespace T.Boss.addresses {\n    function heal(): number | bigint;\n}\n",
-        "    interface Saved {\n        id: number;\n        parts: number[];\n    }\n",
-        "    function place(mob: T.Mob.Given): void;\n",
-        "declare namespace T.Vec {\n",
-        "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
-        "        give<T>(T: Wraith.Script.Trait<T>, it: Wraith.Script.Given<T>): void;\n        take<T>(T: Wraith.Script.Trait<T>): T | null;\n",
-        "declare namespace T.Mover {\n    const name: string;\n    const type: T.Mover | undefined;\n}\n",
-    });
-    // Skry's own, once, in their own file
-    try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });
-    for ([_][]const u8{ "Blob", "Promise", "Done", "Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
+    test "a script's types and game code, as TypeScript declarations" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var files = try sdk.testFiles(Language, a, test_source);
+        const text = try files.names.getPtr("t").?.text(a);
+        const skry_text = try files.names.getPtr("skry").?.text(a);
+        try sdk.expectParts(text, &.{
+            "declare namespace T {\n    /** A point. */\n    interface Vec {\n        x: number;\n        y: number;\n        label: string | null;\n    }\n",
+            "    interface Given {\n        x: number;\n        y?: number;\n        label?: string | null;\n    }\n",
+            "    type Job =\n        | \"warrior\"\n        | \"mage\";\n",
+            "    type Start =\n        | { store: string }\n        | \"none\";\n",
+            "        move(new_: T.Vec.Given, by?: number | null): number;\n",
+            "        hear(by: Wraith.Script.Partly<T.Heard<T.Vec>, \"left\">): void;\n",
+            "        later(): Promise<number | bigint>;\n",
+            "        /** Throws a `Wraith.Script.Error` of T.Lost. */\n        find(name: string): Promise<T.Vec>;\n",
+            "        wait(ms: number): Promise<boolean>;\n        all(): (number | bigint)[];\n",
+            "        data(): Uint8Array;\n",
+            "        get(): T | null;\n        first(): T;\n        set(value: T, old?: T | null, work?: ((value: T) => T | null) | null): void;\n",
+            "    interface Root {\n        box<T>(T: Wraith.Script.Struct<T>, name: string): T.Box<T>;\n",
+            "        watch(changed: (count: number) => void): void;\n",
+            "        pairs(): Skry.Map<string, number>;\n    }\n",
+            "    interface Held extends Skry.Owned {\n",
+            "        fill(data: Uint8Array | string): void;\n",
+            "    /**\n     * Kills one.\n     *\n     * Throws a `Wraith.Script.Error` of T.Lost.\n     */\n    function kill(who: T.Vec.Given, held?: Wraith.Script.Given<T.Held> | null): T.Vec | null;\n",
+            "    let count: number;\n",
+            "declare namespace T.addresses {\n    function kill(): number | bigint;\n    function count(): number | bigint;\n    function place(): number | bigint;\n}\n",
+            "    interface Mob {\n        heal(by: number): number;\n    }\n",
+            "    function heal(this_: T.Mob.Given, by: number): number;\n",
+            "    function spawn(): T.Mob;\n",
+            "    interface Boss extends T.Mob {\n        rage: number;\n    }\n",
+            "declare namespace T.Boss {\n",
+            "declare namespace T.Boss.addresses {\n    function heal(): number | bigint;\n}\n",
+            "    interface Saved {\n        id: number;\n        parts: number[];\n    }\n",
+            "    function place(mob: T.Mob.Given): void;\n",
+            "declare namespace T.Vec {\n",
+            "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
+            "        give<T>(T: Wraith.Script.Trait<T>, it: Wraith.Script.Given<T>): void;\n        take<T>(T: Wraith.Script.Trait<T>): T | null;\n",
+            "declare namespace T.Mover {\n    const name: string;\n    const type: T.Mover | undefined;\n}\n",
+        });
+        // Skry's own, once, in their own file
+        try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });
+        for ([_][]const u8{ "Blob", "Promise", "Done", "Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
+    }
+};
+
+test {
+    _ = tests;
 }

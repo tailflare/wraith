@@ -248,100 +248,106 @@ fn set(thread: F.HANDLE, other: bool, now: *const exceptions.DebugRegisters) voi
     _ = Debug.SetThreadContext(thread, &ctx);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the most a register covers" {
-    try testing.expectEqual(@sizeOf(usize), lengthFor(0x1000, 16));
-    try testing.expectEqual(4, lengthFor(0x1004, 8));
-    try testing.expectEqual(2, lengthFor(0x1002, 3));
-    try testing.expectEqual(1, lengthFor(0x1001, 4));
-    try testing.expectEqual(1, lengthFor(0x1000, 1));
-}
+    test "the most a register covers" {
+        try testing.expectEqual(@sizeOf(usize), lengthFor(0x1000, 16));
+        try testing.expectEqual(4, lengthFor(0x1004, 8));
+        try testing.expectEqual(2, lengthFor(0x1002, 3));
+        try testing.expectEqual(1, lengthFor(0x1001, 4));
+        try testing.expectEqual(1, lengthFor(0x1000, 1));
+    }
 
-const Seen = struct {
-    hits: atomic.Value(u32) = .init(0),
-    ip: usize = 0,
+    const Seen = struct {
+        hits: atomic.Value(u32) = .init(0),
+        ip: usize = 0,
 
-    fn hit(ctx: *anyopaque, e: *exceptions.Event) void {
-        const s: *Seen = @ptrCast(@alignCast(ctx));
-        s.ip = e.ip();
-        _ = s.hits.fetchAdd(1, .monotonic);
+        fn hit(ctx: *anyopaque, e: *exceptions.Event) void {
+            const s: *Seen = @ptrCast(@alignCast(ctx));
+            s.ip = e.ip();
+            _ = s.hits.fetchAdd(1, .monotonic);
+        }
+    };
+
+    var value: u32 align(8) = 0;
+
+    test "on every thread, those started since after a refresh, and off again" {
+        var seen: Seen = .{};
+        const slot = try take(.{ .address = @intFromPtr(&value), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit });
+        const target: *volatile u32 = &value;
+        _ = target.*;
+        try testing.expectEqual(0, seen.hits.load(.monotonic));
+        target.* = 1;
+        try testing.expectEqual(1, seen.hits.load(.monotonic));
+
+        const Other = struct {
+            here: os.sync.Signal = .{},
+            go: os.sync.Signal = .{},
+
+            fn run(o: *@This()) void {
+                o.here.set();
+                _ = o.go.wait(null);
+                @as(*volatile u32, &value).* = 2;
+            }
+        };
+        var other: Other = .{};
+        const t = try os.thread.spawn("test", &other, Other.run);
+        _ = other.here.wait(null);
+        refresh();
+        other.go.set();
+        t.join();
+        try testing.expectEqual(2, seen.hits.load(.monotonic));
+        release(slot);
+        target.* = 3;
+        try testing.expectEqual(2, seen.hits.load(.monotonic));
+    }
+
+    noinline fn ran(x: u32) u32 {
+        return @as(*const volatile u32, &x).* +% 7;
+    }
+
+    test "one on an instruction hits each run before it, and lets it go on" {
+        var seen: Seen = .{};
+        const slot = try take(.{ .address = @intFromPtr(&ran), .len = 1, .when = .execute, .ctx = &seen, .hit = Seen.hit });
+        defer release(slot);
+        try testing.expectEqual(8, ran(1));
+        try testing.expectEqual(9, ran(2));
+        try testing.expectEqual(2, seen.hits.load(.monotonic));
+        try testing.expectEqual(@intFromPtr(&ran), seen.ip);
+    }
+
+    test "a hit that's lost which it was is still ours" {
+        var seen: Seen = .{};
+        release(try take(.{ .address = @intFromPtr(&ran), .len = 1, .when = .execute, .ctx = &seen, .hit = Seen.hit }));
+        var ctx: context.CONTEXT align(16) = std.mem.zeroes(context.CONTEXT);
+        var cpu = context.read(&ctx);
+        context.setIpOf(&cpu, @intFromPtr(&ran));
+        context.write(&ctx, &cpu);
+        var e: exceptions.Event = .{ .ctx = &ctx };
+        changed.store(0, .seq_cst);
+        try testing.expect(isLate(&e));
+        e.debug.status = 1;
+        try testing.expect(!isLate(&e));
+        // Anywhere else only just after they've changed
+        context.setIpOf(&cpu, 0x1000);
+        context.write(&ctx, &cpu);
+        e.debug.status = 0;
+        try testing.expect(!isLate(&e));
+        changed.store(os.time.nanos(), .seq_cst);
+        try testing.expect(isLate(&e));
+    }
+
+    test "four and no more" {
+        var seen: Seen = .{};
+        var words: [5]u64 = undefined;
+        var slots: [count]Slot = undefined;
+        for (&slots, 0..) |*s, i| s.* = try take(.{ .address = @intFromPtr(&words[i]), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit });
+        try testing.expectError(error.NoneFree, take(.{ .address = @intFromPtr(&words[4]), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit }));
+        for (slots) |s| release(s);
     }
 };
 
-var value: u32 align(8) = 0;
-
-test "on every thread, those started since after a refresh, and off again" {
-    var seen: Seen = .{};
-    const slot = try take(.{ .address = @intFromPtr(&value), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit });
-    const target: *volatile u32 = &value;
-    _ = target.*;
-    try testing.expectEqual(0, seen.hits.load(.monotonic));
-    target.* = 1;
-    try testing.expectEqual(1, seen.hits.load(.monotonic));
-
-    const Other = struct {
-        here: os.sync.Signal = .{},
-        go: os.sync.Signal = .{},
-
-        fn run(o: *@This()) void {
-            o.here.set();
-            _ = o.go.wait(null);
-            @as(*volatile u32, &value).* = 2;
-        }
-    };
-    var other: Other = .{};
-    const t = try os.thread.spawn("test", &other, Other.run);
-    _ = other.here.wait(null);
-    refresh();
-    other.go.set();
-    t.join();
-    try testing.expectEqual(2, seen.hits.load(.monotonic));
-    release(slot);
-    target.* = 3;
-    try testing.expectEqual(2, seen.hits.load(.monotonic));
-}
-
-noinline fn ran(x: u32) u32 {
-    return @as(*const volatile u32, &x).* +% 7;
-}
-
-test "one on an instruction hits each run before it, and lets it go on" {
-    var seen: Seen = .{};
-    const slot = try take(.{ .address = @intFromPtr(&ran), .len = 1, .when = .execute, .ctx = &seen, .hit = Seen.hit });
-    defer release(slot);
-    try testing.expectEqual(8, ran(1));
-    try testing.expectEqual(9, ran(2));
-    try testing.expectEqual(2, seen.hits.load(.monotonic));
-    try testing.expectEqual(@intFromPtr(&ran), seen.ip);
-}
-
-test "a hit that's lost which it was is still ours" {
-    var seen: Seen = .{};
-    release(try take(.{ .address = @intFromPtr(&ran), .len = 1, .when = .execute, .ctx = &seen, .hit = Seen.hit }));
-    var ctx: context.CONTEXT align(16) = std.mem.zeroes(context.CONTEXT);
-    var cpu = context.read(&ctx);
-    context.setIpOf(&cpu, @intFromPtr(&ran));
-    context.write(&ctx, &cpu);
-    var e: exceptions.Event = .{ .ctx = &ctx };
-    changed.store(0, .seq_cst);
-    try testing.expect(isLate(&e));
-    e.debug.status = 1;
-    try testing.expect(!isLate(&e));
-    // Anywhere else only just after they've changed
-    context.setIpOf(&cpu, 0x1000);
-    context.write(&ctx, &cpu);
-    e.debug.status = 0;
-    try testing.expect(!isLate(&e));
-    changed.store(os.time.nanos(), .seq_cst);
-    try testing.expect(isLate(&e));
-}
-
-test "four and no more" {
-    var seen: Seen = .{};
-    var words: [5]u64 = undefined;
-    var slots: [count]Slot = undefined;
-    for (&slots, 0..) |*s, i| s.* = try take(.{ .address = @intFromPtr(&words[i]), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit });
-    try testing.expectError(error.NoneFree, take(.{ .address = @intFromPtr(&words[4]), .len = 4, .when = .write, .ctx = &seen, .hit = Seen.hit }));
-    for (slots) |s| release(s);
+test {
+    _ = tests;
 }

@@ -729,393 +729,397 @@ pub fn draw(w: *Windows, ui: *Widgets, all: Rect, opened: bool) bool {
     return w.landed;
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    const Test = struct {
+        w: Windows,
+        pages: [3]*Page,
 
-const Test = struct {
-    w: Windows,
-    pages: [3]*Page,
-
-    fn init() !Test {
-        var t: Test = .{ .w = .init(testing.allocator), .pages = undefined };
-        errdefer t.w.deinit();
-        t.w.fit(.{ .x = 0, .y = 0, .w = 1000, .h = 800 });
-        for (&t.pages, 0..) |*p, i| {
-            p.* = try t.w.add(.{ .title = "Test", .size = .{ .x = 400, .y = 300 }, .at = ([3]Vec2f{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 100 }, .{ .x = 100, .y = 500 } })[i], .fixed = i == 2, .draw = undefined });
-            try t.w.open(p.*);
+        fn init() !Test {
+            var t: Test = .{ .w = .init(testing.allocator), .pages = undefined };
+            errdefer t.w.deinit();
+            t.w.fit(.{ .x = 0, .y = 0, .w = 1000, .h = 800 });
+            for (&t.pages, 0..) |*p, i| {
+                p.* = try t.w.add(.{ .title = "Test", .size = .{ .x = 400, .y = 300 }, .at = ([3]Vec2f{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 100 }, .{ .x = 100, .y = 500 } })[i], .fixed = i == 2, .draw = undefined });
+                try t.w.open(p.*);
+            }
+            return t;
         }
-        return t;
+
+        fn expect(t: *Test, i: usize, r: [4]f32) !void {
+            const at = t.w.rectOf(t.pages[i].frame.?);
+            try testing.expectEqual(r, [4]f32{ at.x, at.y, at.w, at.h });
+        }
+    };
+
+    test "dragged by its title, to a side, and off it at its own size" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const f = t.pages[0].frame.?;
+        t.w.grab(f, .{ .x = 300, .y = 110 });
+        t.w.dragged(.{ .x = 350, .y = 130 });
+        try t.expect(0, .{ 150, 120, 400, 300 });
+        t.w.dragged(.{ .x = 2, .y = 130 });
+        try testing.expectEqual(State.left, t.w.drag.?.what.move.state);
+        t.w.dropped();
+        try t.expect(0, .{ 0, 0, 500, 800 });
+
+        // Held halfway along, as it was
+        t.w.grab(f, .{ .x = 250, .y = 10 });
+        t.w.dragged(.{ .x = 600, .y = 200 });
+        t.w.dropped();
+        try t.expect(0, .{ 400, 190, 400, 300 });
+
+        t.w.maximize(f);
+        try t.expect(0, .{ 0, 0, 1000, 800 });
+        t.w.maximize(f);
+        try t.expect(0, .{ 400, 190, 400, 300 });
     }
 
-    fn expect(t: *Test, i: usize, r: [4]f32) !void {
-        const at = t.w.rectOf(t.pages[i].frame.?);
-        try testing.expectEqual(r, [4]f32{ at.x, at.y, at.w, at.h });
+    test "shaped by its contents, open or not" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const p = t.pages[0];
+        t.w.maximize(p.frame.?);
+        t.w.shape(p, null, .{ .x = 200, .y = 150 });
+        try t.expect(0, .{ 100, 100, 202, 150 + bar_h + 1 });
+        t.w.shape(p, .{ .x = 50, .y = 90 }, .{ .x = 300, .y = 100 });
+        try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 300, .h = 100 }, t.w.contentsOf(p).?);
+        t.w.close(p);
+        try testing.expectEqual(null, t.w.contentsOf(p));
+        t.w.shape(p, null, .{ .x = 320, .y = 110 });
+        try t.w.open(p);
+        try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 320, .h = 110 }, t.w.contentsOf(p).?);
+    }
+
+    test "one of one size goes to no side, and isn't sized" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const f = t.pages[2].frame.?;
+        t.w.grab(f, .{ .x = 110, .y = 510 });
+        t.w.dragged(.{ .x = 2, .y = 510 });
+        t.w.dropped();
+        t.w.maximize(f);
+        try testing.expectEqual(State.free, f.state);
+        t.w.grabEdges(f, .{ .right = true }, .{ .x = 0, .y = 0 });
+        try testing.expectEqual(null, t.w.drag);
+    }
+
+    test "sized by its edges, no smaller than it can be" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const f = t.pages[0].frame.?;
+        t.w.grabEdges(f, .{ .right = true, .bottom = true }, .{ .x = 502, .y = 402 });
+        t.w.dragged(.{ .x = 602, .y = 452 });
+        try t.expect(0, .{ 100, 100, 500, 350 });
+        t.w.dropped();
+        t.w.grabEdges(f, .{ .left = true, .top = true }, .{ .x = 100, .y = 100 });
+        t.w.dragged(.{ .x = 900, .y = -50 });
+        // Its right and bottom stay where they are
+        try t.expect(0, .{ 380, 0, 220, 450 });
+    }
+
+    test "joined, picked between, and parted" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const a, const b = .{ t.pages[0], t.pages[1] };
+        const to = a.frame.?;
+        t.w.grab(b.frame.?, .{ .x = 510, .y = 110 });
+        t.w.dragged(.{ .x = 120, .y = 115 });
+        t.w.dropped();
+        try testing.expectEqual(2, t.w.frames.items.len);
+        try testing.expectEqual(to, b.frame.?);
+        try testing.expect(t.w.inUse(b) and !t.w.inUse(a));
+        try t.w.open(a);
+        try testing.expect(t.w.inUse(a));
+
+        try t.w.part(a, .{ .x = 500, .y = 500 });
+        try testing.expect(a.frame.? != to and t.w.drag.?.f == a.frame.?);
+        try t.expect(0, .{ 410, 480, 400, 300 });
+        try testing.expectEqual(b, to.page());
+    }
+
+    test "closed, then opened where it was" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const p = t.pages[0];
+        t.w.grab(p.frame.?, .{ .x = 100, .y = 100 });
+        t.w.dragged(.{ .x = 200, .y = 300 });
+        // Because it's still held
+        t.w.close(p);
+        try testing.expectEqual(null, t.w.drag);
+        t.w.dropped();
+        try t.w.toggle(p);
+        try t.expect(0, .{ 200, 300, 400, 300 });
+        try t.w.toggle(p);
+        try testing.expectEqual(null, p.frame);
+        try testing.expectEqual(null, t.w.used);
+    }
+
+    test "its title stays on a screen that shrinks" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        t.pages[0].frame.?.rect = .{ .x = 900, .y = 700, .w = 900, .h = 700 };
+        t.w.fit(.{ .x = 0, .y = 0, .w = 640, .h = 480 });
+        try t.expect(0, .{ 560, 439, 640, 480 });
+    }
+
+    test "dragged off the game, back on it, and joined to one that's off" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        t.w.screens = &.{ .{ .area = .{ .x = -500, .y = -200, .w = 2000, .h = 1400 } }, .{ .area = .{ .x = 1500, .y = -200, .w = 1000, .h = 900 }, .linear = true } };
+        const a, const b = .{ t.pages[0].frame.?, t.pages[1].frame.? };
+        t.w.grab(a, .{ .x = 110, .y = 110 });
+        t.w.dragged(.{ .x = 610, .y = 110 });
+        try testing.expect(!a.out);
+        // Its edge leaves first
+        t.w.dragged(.{ .x = 611, .y = 110 });
+        try testing.expect(a.out);
+        t.w.dragged(.{ .x = 1200, .y = -50 });
+        try testing.expect(a.out);
+        t.w.dropped();
+        t.w.fit(t.w.all);
+        try t.expect(0, .{ 1190, -60, 400, 300 });
+
+        // HDR's on the other
+        try testing.expectEqual(0.9, t.w.opacityOf(a));
+        a.rect.x = 1600;
+        try testing.expectApproxEqAbs(0.9937, t.w.opacityOf(a), 0.0001);
+        a.rect.x = 1190;
+
+        // Over all the monitor that its title's on
+        t.w.maximize(a);
+        try t.expect(0, .{ -500, -200, 2000, 1400 });
+        t.w.maximize(a);
+
+        t.w.grab(b, .{ .x = 510, .y = 110 });
+        t.w.dragged(.{ .x = 1300, .y = -40 });
+        t.w.dropped();
+        try testing.expectEqual(a, t.pages[1].frame.?);
+
+        // Partly off it counts as off, and all on it as on
+        t.w.grab(a, .{ .x = 1200, .y = -50 });
+        t.w.dragged(.{ .x = 900, .y = 300 });
+        t.w.dropped();
+        try testing.expect(a.out);
+        t.w.grab(a, .{ .x = 900, .y = 300 });
+        t.w.dragged(.{ .x = 300, .y = 300 });
+        try testing.expect(a.out);
+        t.w.dropped();
+        try testing.expect(!a.out and !t.w.anyStays());
+
+        t.w.grab(a, .{ .x = 300, .y = 300 });
+        t.w.dragged(.{ .x = 1400, .y = 300 });
+        t.w.dragged(.{ .x = 995, .y = 300 });
+        t.w.dropped();
+        try testing.expect(!a.out);
+        try t.expect(0, .{ 500, 0, 500, 800 });
+    }
+
+    test "one off the game stays put as the game moves, and comes back when its monitor goes" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        t.w.screens = &.{.{ .area = .{ .x = -500, .y = -200, .w = 3000, .h = 1400 } }};
+        const f = t.pages[0].frame.?;
+        t.w.grab(f, .{ .x = 100, .y = 100 });
+        t.w.dragged(.{ .x = 1500, .y = 100 });
+        t.w.dropped();
+        f.viewport = 7;
+        t.w.rebase(.{ .x = 1, .y = 1 }, .{ .x = -50, .y = 20 });
+        try t.expect(0, .{ 1450, 120, 400, 300 });
+        t.w.moved(7, .{ .x = 1600, .y = 0, .w = 500, .h = 400 });
+        try t.expect(0, .{ 1600, 0, 500, 400 });
+        t.w.fit(t.w.all);
+        try testing.expect(f.out);
+        t.w.screens = &.{};
+        t.w.fit(t.w.all);
+        try testing.expect(!f.out);
+        try t.expect(0, .{ 920, 0, 500, 400 });
+    }
+
+    test "closed by the system, with every page it has" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        t.w.screens = &.{.{ .area = .{ .x = 0, .y = 0, .w = 3000, .h = 1400 } }};
+        const f = t.pages[0].frame.?;
+        t.w.grab(t.pages[1].frame.?, .{ .x = 510, .y = 110 });
+        t.w.dragged(.{ .x = 120, .y = 115 });
+        t.w.dropped();
+        f.out = true;
+        f.viewport = 7;
+        t.w.closeIn(7);
+        try testing.expect(t.pages[0].frame == null and t.pages[1].frame == null and t.pages[2].frame != null);
+    }
+
+    test "a window's as it was left once it's arranged so, open or not, and where it first was with none" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const p = t.pages[0];
+        const first = p.frame.?.rect;
+        try testing.expect(!p.placed);
+        t.w.grab(p.frame.?, .{ .x = 300, .y = 110 });
+        t.w.dragged(.{ .x = 350, .y = 130 });
+        t.w.dropped();
+        try testing.expect(p.placed and !t.pages[1].placed);
+        t.w.maximize(p.frame.?);
+        const left = Windows.layoutOf(p).?;
+        t.w.arrange(p, null);
+        try testing.expectEqual(first.w, p.frame.?.rect.w);
+        try testing.expect(p.frame.?.state == .free);
+        t.w.close(p);
+        t.w.arrange(p, left);
+        try t.w.open(p);
+        try testing.expectEqual(left, Windows.layoutOf(p).?);
+    }
+
+    test "pinned, it's still so once it's closed and opened, and let go on the game" {
+        var t: Test = try .init();
+        defer t.w.deinit();
+        const p = t.pages[0];
+        p.frame.?.pinned = true;
+        try testing.expect(t.w.anyStays());
+        t.w.close(p);
+        try testing.expect(!t.w.anyStays());
+        try t.w.open(p);
+        try testing.expect(p.frame.?.pinned);
+        t.w.opened = false;
+        for ([_]usize{ 0, 1 }, [_]bool{ false, true }) |i, lands| {
+            t.w.drag = null;
+            t.w.grab(t.pages[i].frame.?, .{ .x = 0, .y = 0 });
+            t.w.dropped();
+            try testing.expectEqual(lands, t.w.landed);
+        }
+    }
+
+    test "a closed one is painted till it's gone, or comes back, and a removed one goes at once" {
+        const Surface = @import("../surface/Surface.zig");
+        const Over = struct {
+            s: Surface,
+            t: Test,
+            painted: u32 = 0,
+
+            fn step(o: *@This(), seconds: f32, opened: bool) u32 {
+                o.painted = 0;
+                o.s.begin(1000, 800, 1, seconds);
+                defer o.s.end();
+                o.s.ui.begin();
+                _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, opened);
+                return o.painted;
+            }
+
+            fn page(ctx: *anyopaque, _: *Widgets, _: Rect) void {
+                const o: *@This() = @ptrCast(@alignCast(ctx));
+                o.painted += 1;
+            }
+        };
+        var o: Over = .{ .s = try .init(testing.allocator, Surface.test_options), .t = try .init() };
+        defer o.s.deinit();
+        defer o.t.w.deinit();
+        const w = &o.t.w;
+        for (o.t.pages) |p| p.of.draw = .{ .ctx = &o, .func = Over.page };
+        try testing.expectEqual(3, o.step(0.02, true));
+        for (0..10) |_| _ = o.step(0.02, true);
+        const p = o.t.pages[0];
+        const f = p.frame.?;
+        w.close(p);
+        try testing.expect(p.frame == null and w.isSeen(p) and w.through(f));
+        try testing.expectEqual(3, o.step(0.02, true));
+        try w.open(p);
+        try testing.expectEqual(f, p.frame.?);
+        try testing.expect(!w.through(f) and f.comes.at < 1);
+        w.close(p);
+        for (0..12) |_| _ = o.step(0.02, true);
+        try testing.expect(!w.isSeen(p));
+        try testing.expectEqual(2, o.step(0.02, true));
+        // As the bar closes
+        try testing.expectEqual(2, o.step(0.02, false));
+        try testing.expect(w.anyStays());
+        for (0..12) |_| _ = o.step(0.02, false);
+        try testing.expect(!w.anyStays());
+        try testing.expectEqual(0, o.step(0.02, false));
+        try testing.expectEqual(2, o.step(0.02, true));
+        w.remove(o.t.pages[1]);
+        try testing.expectEqual(1, o.step(0.02, true));
+    }
+
+    test "with the mouse: put in use, dragged, sized by its grip, and closed" {
+        const Surface = @import("../surface/Surface.zig");
+        const Over = struct {
+            s: Surface,
+            t: Test,
+
+            opened: bool = true,
+
+            fn at(o: *@This(), x: f32, y: f32, down: bool) void {
+                o.s.mouse(.{ .x = x, .y = y });
+                o.s.button(.left, down);
+                for (0..3) |_| {
+                    // Any glitch is over by the next
+                    o.s.begin(1000, 800, 1, 0.2);
+                    defer o.s.end();
+                    o.s.ui.begin();
+                    _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, o.opened);
+                }
+            }
+
+            fn nothing(_: *anyopaque, _: *Widgets, _: Rect) void {}
+        };
+        var o: Over = .{ .s = try .init(testing.allocator, Surface.test_options), .t = try .init() };
+        defer o.s.deinit();
+        defer o.t.w.deinit();
+        for (o.t.pages) |p| p.of.draw = .{ .ctx = undefined, .func = Over.nothing };
+        o.at(0, 0, false);
+        o.at(200, 120, false);
+        try testing.expect(!o.t.w.inUse(o.t.pages[0]));
+        o.at(200, 120, true);
+        try testing.expect(o.t.w.inUse(o.t.pages[0]));
+        o.at(230, 170, true);
+        o.at(230, 170, false);
+        try o.t.expect(0, .{ 130, 150, 400, 300 });
+        // Its bottom right corner
+        o.at(520, 440, false);
+        o.at(520, 440, true);
+        o.at(570, 470, true);
+        o.at(570, 470, false);
+        try o.t.expect(0, .{ 130, 150, 450, 330 });
+        // Pinned and the rest are closed, so it stays and the mouse goes through it
+        const f = o.t.pages[0].frame.?;
+        o.at(580 - 105, 170, true);
+        o.at(580 - 105, 170, false);
+        try testing.expect(f.pinned);
+        o.opened = false;
+        for ([_]Vec2f{ .{ .x = 500, .y = 170 }, .{ .x = 500, .y = 300 } }) |m| {
+            o.at(m.x, m.y, false);
+            try testing.expect(!o.s.io.WantCaptureMouse and !o.s.io.WantCaptureKeyboard);
+            o.at(m.x, m.y, true);
+            o.at(m.x, m.y, false);
+            try testing.expectEqual(null, o.t.w.used);
+        }
+        o.opened = true;
+        o.at(500, 170, false);
+        try testing.expect(o.s.io.WantCaptureMouse);
+        // The game gets the focus, so it's active while the mouse is on something of ours, unless it's back
+        try o.t.w.open(o.t.pages[0]);
+        for ([_]bool{ true, false }) |back_| {
+            o.t.w.leave();
+            o.at(500, 170, false);
+            try testing.expect(o.t.w.inUse(o.t.pages[0]));
+            if (back_) o.t.w.back();
+            o.at(900, 700, false);
+            try testing.expectEqual(back_, o.t.w.inUse(o.t.pages[0]));
+        }
+        // Not over any of them, so the game gets it
+        o.at(900, 700, true);
+        o.at(900, 700, false);
+        try testing.expectEqual(null, o.t.w.used);
+        o.at(580 - 20, 170, false);
+        o.at(580 - 20, 170, true);
+        o.at(580 - 20, 170, false);
+        try testing.expectEqual(null, o.t.pages[0].frame);
     }
 };
 
-test "dragged by its title, to a side, and off it at its own size" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const f = t.pages[0].frame.?;
-    t.w.grab(f, .{ .x = 300, .y = 110 });
-    t.w.dragged(.{ .x = 350, .y = 130 });
-    try t.expect(0, .{ 150, 120, 400, 300 });
-    t.w.dragged(.{ .x = 2, .y = 130 });
-    try testing.expectEqual(State.left, t.w.drag.?.what.move.state);
-    t.w.dropped();
-    try t.expect(0, .{ 0, 0, 500, 800 });
-
-    // Held halfway along, as it was
-    t.w.grab(f, .{ .x = 250, .y = 10 });
-    t.w.dragged(.{ .x = 600, .y = 200 });
-    t.w.dropped();
-    try t.expect(0, .{ 400, 190, 400, 300 });
-
-    t.w.maximize(f);
-    try t.expect(0, .{ 0, 0, 1000, 800 });
-    t.w.maximize(f);
-    try t.expect(0, .{ 400, 190, 400, 300 });
-}
-
-test "shaped by its contents, open or not" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const p = t.pages[0];
-    t.w.maximize(p.frame.?);
-    t.w.shape(p, null, .{ .x = 200, .y = 150 });
-    try t.expect(0, .{ 100, 100, 202, 150 + bar_h + 1 });
-    t.w.shape(p, .{ .x = 50, .y = 90 }, .{ .x = 300, .y = 100 });
-    try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 300, .h = 100 }, t.w.contentsOf(p).?);
-    t.w.close(p);
-    try testing.expectEqual(null, t.w.contentsOf(p));
-    t.w.shape(p, null, .{ .x = 320, .y = 110 });
-    try t.w.open(p);
-    try testing.expectEqual(Rect{ .x = 50, .y = 90, .w = 320, .h = 110 }, t.w.contentsOf(p).?);
-}
-
-test "one of one size goes to no side, and isn't sized" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const f = t.pages[2].frame.?;
-    t.w.grab(f, .{ .x = 110, .y = 510 });
-    t.w.dragged(.{ .x = 2, .y = 510 });
-    t.w.dropped();
-    t.w.maximize(f);
-    try testing.expectEqual(State.free, f.state);
-    t.w.grabEdges(f, .{ .right = true }, .{ .x = 0, .y = 0 });
-    try testing.expectEqual(null, t.w.drag);
-}
-
-test "sized by its edges, no smaller than it can be" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const f = t.pages[0].frame.?;
-    t.w.grabEdges(f, .{ .right = true, .bottom = true }, .{ .x = 502, .y = 402 });
-    t.w.dragged(.{ .x = 602, .y = 452 });
-    try t.expect(0, .{ 100, 100, 500, 350 });
-    t.w.dropped();
-    t.w.grabEdges(f, .{ .left = true, .top = true }, .{ .x = 100, .y = 100 });
-    t.w.dragged(.{ .x = 900, .y = -50 });
-    // Its right and bottom stay where they are
-    try t.expect(0, .{ 380, 0, 220, 450 });
-}
-
-test "joined, picked between, and parted" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const a, const b = .{ t.pages[0], t.pages[1] };
-    const to = a.frame.?;
-    t.w.grab(b.frame.?, .{ .x = 510, .y = 110 });
-    t.w.dragged(.{ .x = 120, .y = 115 });
-    t.w.dropped();
-    try testing.expectEqual(2, t.w.frames.items.len);
-    try testing.expectEqual(to, b.frame.?);
-    try testing.expect(t.w.inUse(b) and !t.w.inUse(a));
-    try t.w.open(a);
-    try testing.expect(t.w.inUse(a));
-
-    try t.w.part(a, .{ .x = 500, .y = 500 });
-    try testing.expect(a.frame.? != to and t.w.drag.?.f == a.frame.?);
-    try t.expect(0, .{ 410, 480, 400, 300 });
-    try testing.expectEqual(b, to.page());
-}
-
-test "closed, then opened where it was" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const p = t.pages[0];
-    t.w.grab(p.frame.?, .{ .x = 100, .y = 100 });
-    t.w.dragged(.{ .x = 200, .y = 300 });
-    // Because it's still held
-    t.w.close(p);
-    try testing.expectEqual(null, t.w.drag);
-    t.w.dropped();
-    try t.w.toggle(p);
-    try t.expect(0, .{ 200, 300, 400, 300 });
-    try t.w.toggle(p);
-    try testing.expectEqual(null, p.frame);
-    try testing.expectEqual(null, t.w.used);
-}
-
-test "its title stays on a screen that shrinks" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    t.pages[0].frame.?.rect = .{ .x = 900, .y = 700, .w = 900, .h = 700 };
-    t.w.fit(.{ .x = 0, .y = 0, .w = 640, .h = 480 });
-    try t.expect(0, .{ 560, 439, 640, 480 });
-}
-
-test "dragged off the game, back on it, and joined to one that's off" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    t.w.screens = &.{ .{ .area = .{ .x = -500, .y = -200, .w = 2000, .h = 1400 } }, .{ .area = .{ .x = 1500, .y = -200, .w = 1000, .h = 900 }, .linear = true } };
-    const a, const b = .{ t.pages[0].frame.?, t.pages[1].frame.? };
-    t.w.grab(a, .{ .x = 110, .y = 110 });
-    t.w.dragged(.{ .x = 610, .y = 110 });
-    try testing.expect(!a.out);
-    // Its edge leaves first
-    t.w.dragged(.{ .x = 611, .y = 110 });
-    try testing.expect(a.out);
-    t.w.dragged(.{ .x = 1200, .y = -50 });
-    try testing.expect(a.out);
-    t.w.dropped();
-    t.w.fit(t.w.all);
-    try t.expect(0, .{ 1190, -60, 400, 300 });
-
-    // HDR's on the other
-    try testing.expectEqual(0.9, t.w.opacityOf(a));
-    a.rect.x = 1600;
-    try testing.expectApproxEqAbs(0.9937, t.w.opacityOf(a), 0.0001);
-    a.rect.x = 1190;
-
-    // Over all the monitor that its title's on
-    t.w.maximize(a);
-    try t.expect(0, .{ -500, -200, 2000, 1400 });
-    t.w.maximize(a);
-
-    t.w.grab(b, .{ .x = 510, .y = 110 });
-    t.w.dragged(.{ .x = 1300, .y = -40 });
-    t.w.dropped();
-    try testing.expectEqual(a, t.pages[1].frame.?);
-
-    // Partly off it counts as off, and all on it as on
-    t.w.grab(a, .{ .x = 1200, .y = -50 });
-    t.w.dragged(.{ .x = 900, .y = 300 });
-    t.w.dropped();
-    try testing.expect(a.out);
-    t.w.grab(a, .{ .x = 900, .y = 300 });
-    t.w.dragged(.{ .x = 300, .y = 300 });
-    try testing.expect(a.out);
-    t.w.dropped();
-    try testing.expect(!a.out and !t.w.anyStays());
-
-    t.w.grab(a, .{ .x = 300, .y = 300 });
-    t.w.dragged(.{ .x = 1400, .y = 300 });
-    t.w.dragged(.{ .x = 995, .y = 300 });
-    t.w.dropped();
-    try testing.expect(!a.out);
-    try t.expect(0, .{ 500, 0, 500, 800 });
-}
-
-test "one off the game stays put as the game moves, and comes back when its monitor goes" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    t.w.screens = &.{.{ .area = .{ .x = -500, .y = -200, .w = 3000, .h = 1400 } }};
-    const f = t.pages[0].frame.?;
-    t.w.grab(f, .{ .x = 100, .y = 100 });
-    t.w.dragged(.{ .x = 1500, .y = 100 });
-    t.w.dropped();
-    f.viewport = 7;
-    t.w.rebase(.{ .x = 1, .y = 1 }, .{ .x = -50, .y = 20 });
-    try t.expect(0, .{ 1450, 120, 400, 300 });
-    t.w.moved(7, .{ .x = 1600, .y = 0, .w = 500, .h = 400 });
-    try t.expect(0, .{ 1600, 0, 500, 400 });
-    t.w.fit(t.w.all);
-    try testing.expect(f.out);
-    t.w.screens = &.{};
-    t.w.fit(t.w.all);
-    try testing.expect(!f.out);
-    try t.expect(0, .{ 920, 0, 500, 400 });
-}
-
-test "closed by the system, with every page it has" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    t.w.screens = &.{.{ .area = .{ .x = 0, .y = 0, .w = 3000, .h = 1400 } }};
-    const f = t.pages[0].frame.?;
-    t.w.grab(t.pages[1].frame.?, .{ .x = 510, .y = 110 });
-    t.w.dragged(.{ .x = 120, .y = 115 });
-    t.w.dropped();
-    f.out = true;
-    f.viewport = 7;
-    t.w.closeIn(7);
-    try testing.expect(t.pages[0].frame == null and t.pages[1].frame == null and t.pages[2].frame != null);
-}
-
-test "a window's as it was left once it's arranged so, open or not, and where it first was with none" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const p = t.pages[0];
-    const first = p.frame.?.rect;
-    try testing.expect(!p.placed);
-    t.w.grab(p.frame.?, .{ .x = 300, .y = 110 });
-    t.w.dragged(.{ .x = 350, .y = 130 });
-    t.w.dropped();
-    try testing.expect(p.placed and !t.pages[1].placed);
-    t.w.maximize(p.frame.?);
-    const left = Windows.layoutOf(p).?;
-    t.w.arrange(p, null);
-    try testing.expectEqual(first.w, p.frame.?.rect.w);
-    try testing.expect(p.frame.?.state == .free);
-    t.w.close(p);
-    t.w.arrange(p, left);
-    try t.w.open(p);
-    try testing.expectEqual(left, Windows.layoutOf(p).?);
-}
-
-test "pinned, it's still so once it's closed and opened, and let go on the game" {
-    var t: Test = try .init();
-    defer t.w.deinit();
-    const p = t.pages[0];
-    p.frame.?.pinned = true;
-    try testing.expect(t.w.anyStays());
-    t.w.close(p);
-    try testing.expect(!t.w.anyStays());
-    try t.w.open(p);
-    try testing.expect(p.frame.?.pinned);
-    t.w.opened = false;
-    for ([_]usize{ 0, 1 }, [_]bool{ false, true }) |i, lands| {
-        t.w.drag = null;
-        t.w.grab(t.pages[i].frame.?, .{ .x = 0, .y = 0 });
-        t.w.dropped();
-        try testing.expectEqual(lands, t.w.landed);
-    }
-}
-
-test "a closed one is painted till it's gone, or comes back, and a removed one goes at once" {
-    const Surface = @import("../surface/Surface.zig");
-    const Over = struct {
-        s: Surface,
-        t: Test,
-        painted: u32 = 0,
-
-        fn step(o: *@This(), seconds: f32, opened: bool) u32 {
-            o.painted = 0;
-            o.s.begin(1000, 800, 1, seconds);
-            defer o.s.end();
-            o.s.ui.begin();
-            _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, opened);
-            return o.painted;
-        }
-
-        fn page(ctx: *anyopaque, _: *Widgets, _: Rect) void {
-            const o: *@This() = @ptrCast(@alignCast(ctx));
-            o.painted += 1;
-        }
-    };
-    var o: Over = .{ .s = try .init(testing.allocator, Surface.test_options), .t = try .init() };
-    defer o.s.deinit();
-    defer o.t.w.deinit();
-    const w = &o.t.w;
-    for (o.t.pages) |p| p.of.draw = .{ .ctx = &o, .func = Over.page };
-    try testing.expectEqual(3, o.step(0.02, true));
-    for (0..10) |_| _ = o.step(0.02, true);
-    const p = o.t.pages[0];
-    const f = p.frame.?;
-    w.close(p);
-    try testing.expect(p.frame == null and w.isSeen(p) and w.through(f));
-    try testing.expectEqual(3, o.step(0.02, true));
-    try w.open(p);
-    try testing.expectEqual(f, p.frame.?);
-    try testing.expect(!w.through(f) and f.comes.at < 1);
-    w.close(p);
-    for (0..12) |_| _ = o.step(0.02, true);
-    try testing.expect(!w.isSeen(p));
-    try testing.expectEqual(2, o.step(0.02, true));
-    // As the bar closes
-    try testing.expectEqual(2, o.step(0.02, false));
-    try testing.expect(w.anyStays());
-    for (0..12) |_| _ = o.step(0.02, false);
-    try testing.expect(!w.anyStays());
-    try testing.expectEqual(0, o.step(0.02, false));
-    try testing.expectEqual(2, o.step(0.02, true));
-    w.remove(o.t.pages[1]);
-    try testing.expectEqual(1, o.step(0.02, true));
-}
-
-test "with the mouse: put in use, dragged, sized by its grip, and closed" {
-    const Surface = @import("../surface/Surface.zig");
-    const Over = struct {
-        s: Surface,
-        t: Test,
-
-        opened: bool = true,
-
-        fn at(o: *@This(), x: f32, y: f32, down: bool) void {
-            o.s.mouse(.{ .x = x, .y = y });
-            o.s.button(.left, down);
-            for (0..3) |_| {
-                // Any glitch is over by the next
-                o.s.begin(1000, 800, 1, 0.2);
-                defer o.s.end();
-                o.s.ui.begin();
-                _ = o.t.w.draw(&o.s.ui, .{ .x = 0, .y = 0, .w = 1000, .h = 800 }, o.opened);
-            }
-        }
-
-        fn nothing(_: *anyopaque, _: *Widgets, _: Rect) void {}
-    };
-    var o: Over = .{ .s = try .init(testing.allocator, Surface.test_options), .t = try .init() };
-    defer o.s.deinit();
-    defer o.t.w.deinit();
-    for (o.t.pages) |p| p.of.draw = .{ .ctx = undefined, .func = Over.nothing };
-    o.at(0, 0, false);
-    o.at(200, 120, false);
-    try testing.expect(!o.t.w.inUse(o.t.pages[0]));
-    o.at(200, 120, true);
-    try testing.expect(o.t.w.inUse(o.t.pages[0]));
-    o.at(230, 170, true);
-    o.at(230, 170, false);
-    try o.t.expect(0, .{ 130, 150, 400, 300 });
-    // Its bottom right corner
-    o.at(520, 440, false);
-    o.at(520, 440, true);
-    o.at(570, 470, true);
-    o.at(570, 470, false);
-    try o.t.expect(0, .{ 130, 150, 450, 330 });
-    // Pinned and the rest are closed, so it stays and the mouse goes through it
-    const f = o.t.pages[0].frame.?;
-    o.at(580 - 105, 170, true);
-    o.at(580 - 105, 170, false);
-    try testing.expect(f.pinned);
-    o.opened = false;
-    for ([_]Vec2f{ .{ .x = 500, .y = 170 }, .{ .x = 500, .y = 300 } }) |m| {
-        o.at(m.x, m.y, false);
-        try testing.expect(!o.s.io.WantCaptureMouse and !o.s.io.WantCaptureKeyboard);
-        o.at(m.x, m.y, true);
-        o.at(m.x, m.y, false);
-        try testing.expectEqual(null, o.t.w.used);
-    }
-    o.opened = true;
-    o.at(500, 170, false);
-    try testing.expect(o.s.io.WantCaptureMouse);
-    // The game gets the focus, so it's active while the mouse is on something of ours, unless it's back
-    try o.t.w.open(o.t.pages[0]);
-    for ([_]bool{ true, false }) |back_| {
-        o.t.w.leave();
-        o.at(500, 170, false);
-        try testing.expect(o.t.w.inUse(o.t.pages[0]));
-        if (back_) o.t.w.back();
-        o.at(900, 700, false);
-        try testing.expectEqual(back_, o.t.w.inUse(o.t.pages[0]));
-    }
-    // Not over any of them, so the game gets it
-    o.at(900, 700, true);
-    o.at(900, 700, false);
-    try testing.expectEqual(null, o.t.w.used);
-    o.at(580 - 20, 170, false);
-    o.at(580 - 20, 170, true);
-    o.at(580 - 20, 170, false);
-    try testing.expectEqual(null, o.t.pages[0].frame);
+test {
+    _ = tests;
 }

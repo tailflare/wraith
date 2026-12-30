@@ -39,24 +39,30 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, NotHex,
     return out.toOwnedSlice(a);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test parse {
-    for ([_][]const u8{ "48 8B 05", "0x48,0x8b, 0x05", "488b05\n" }) |text| {
-        const got = try parse(testing.allocator, text);
-        defer testing.allocator.free(got);
-        try testing.expectEqualSlices(u8, &.{ 0x48, 0x8B, 0x05 }, got);
+    test parse {
+        for ([_][]const u8{ "48 8B 05", "0x48,0x8b, 0x05", "488b05\n" }) |text| {
+            const got = try parse(testing.allocator, text);
+            defer testing.allocator.free(got);
+            try testing.expectEqualSlices(u8, &.{ 0x48, 0x8B, 0x05 }, got);
+        }
+        try testing.expectError(error.HalfAByte, parse(testing.allocator, "48 4 8"));
+        try testing.expectError(error.HalfAByte, parse(testing.allocator, "48 4"));
+        try testing.expectError(error.NotHex, parse(testing.allocator, "48 zz"));
     }
-    try testing.expectError(error.HalfAByte, parse(testing.allocator, "48 4 8"));
-    try testing.expectError(error.HalfAByte, parse(testing.allocator, "48 4"));
-    try testing.expectError(error.NotHex, parse(testing.allocator, "48 zz"));
-}
 
-test say {
-    const some = try say(testing.allocator, &.{ 1, 0xAB, 0, 4 });
-    defer testing.allocator.free(some);
-    try testing.expectEqualStrings("01 AB 00 04", some);
-    const none = try say(testing.allocator, &.{});
-    defer testing.allocator.free(none);
-    try testing.expectEqualStrings("", none);
+    test say {
+        const some = try say(testing.allocator, &.{ 1, 0xAB, 0, 4 });
+        defer testing.allocator.free(some);
+        try testing.expectEqualStrings("01 AB 00 04", some);
+        const none = try say(testing.allocator, &.{});
+        defer testing.allocator.free(none);
+        try testing.expectEqualStrings("", none);
+    }
+};
+
+test {
+    _ = tests;
 }

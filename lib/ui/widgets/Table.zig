@@ -656,62 +656,68 @@ pub fn cell(t: *Table, color: Color, text: []const u8) void {
     if (text.len > 0 and r.w > 0) t.w.p.textIn(t.w.mono(t.m.text).in(color), r, if (one.right) .right else if (one.centered) .center else .left, text);
 }
 
-test "sorted either way, and columns sized between them" {
-    var s: State = .init(std.testing.allocator, .{ .column = 0, .down = true });
-    defer s.deinit();
-    var rows = [_][2]u8{ .{ 1, 0 }, .{ 2, 1 }, .{ 1, 2 } };
-    const compare = struct {
-        fn f(_: void, column: usize, x: [2]u8, y: [2]u8) std.math.Order {
-            return std.math.order(x[column], y[column]);
-        }
-    }.f;
-    s.arrange([2]u8, &rows, {}, compare);
-    try std.testing.expectEqual([_][2]u8{ .{ 2, 1 }, .{ 1, 0 }, .{ 1, 2 } }, rows);
-    s.sort = .{ .column = 1 };
-    s.arrange([2]u8, &rows, {}, compare);
-    try std.testing.expectEqual([_][2]u8{ .{ 1, 0 }, .{ 2, 1 }, .{ 1, 2 } }, rows);
+const tests = struct {
+    test "sorted either way, and columns sized between them" {
+        var s: State = .init(std.testing.allocator, .{ .column = 0, .down = true });
+        defer s.deinit();
+        var rows = [_][2]u8{ .{ 1, 0 }, .{ 2, 1 }, .{ 1, 2 } };
+        const compare = struct {
+            fn f(_: void, column: usize, x: [2]u8, y: [2]u8) std.math.Order {
+                return std.math.order(x[column], y[column]);
+            }
+        }.f;
+        s.arrange([2]u8, &rows, {}, compare);
+        try std.testing.expectEqual([_][2]u8{ .{ 2, 1 }, .{ 1, 0 }, .{ 1, 2 } }, rows);
+        s.sort = .{ .column = 1 };
+        s.arrange([2]u8, &rows, {}, compare);
+        try std.testing.expectEqual([_][2]u8{ .{ 1, 0 }, .{ 2, 1 }, .{ 1, 2 } }, rows);
 
-    const columns = [_]Column{ .{ .title = "a", .part = 5 }, .{ .title = "b", .part = 3 }, .{ .title = "c", .part = 2 } };
-    const expect = struct {
-        fn expect(state: *const State, needed: [3]f32, wide: f32, wanted: [3]f32) ![3]f32 {
-            var wides = needed;
-            measure(&columns, state, wide, &wides);
-            for (wanted, wides) |x, y| try std.testing.expectApproxEqAbs(x, y, 0.1);
-            return wides;
-        }
-    }.expect;
-    // What they need first, then a share of the rest, or less each where there isn't that much
-    _ = try expect(&s, .{ 100, 60, 40 }, 100, .{ 50, 30, 20 });
-    const wides = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 500, 300, 200 });
-    size(&columns, &s, &wides, 0, 700);
-    const after_ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 700, 100, 200 });
-    size(&columns, &s, &after_, 0, 2000);
-    _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 776, 24, 200 });
+        const columns = [_]Column{ .{ .title = "a", .part = 5 }, .{ .title = "b", .part = 3 }, .{ .title = "c", .part = 2 } };
+        const expect = struct {
+            fn expect(state: *const State, needed: [3]f32, wide: f32, wanted: [3]f32) ![3]f32 {
+                var wides = needed;
+                measure(&columns, state, wide, &wides);
+                for (wanted, wides) |x, y| try std.testing.expectApproxEqAbs(x, y, 0.1);
+                return wides;
+            }
+        }.expect;
+        // What they need first, then a share of the rest, or less each where there isn't that much
+        _ = try expect(&s, .{ 100, 60, 40 }, 100, .{ 50, 30, 20 });
+        const wides = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 500, 300, 200 });
+        size(&columns, &s, &wides, 0, 700);
+        const after_ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 700, 100, 200 });
+        size(&columns, &s, &after_, 0, 2000);
+        _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 776, 24, 200 });
 
-    // A hidden one has no width, and gives it to the rest. One is always visible
-    s.turn(&columns, 1);
-    const two = try expect(&s, .{ 100, 60, 40 }, 976, .{ 776, 0, 200 });
-    size(&columns, &s, &two, 0, 500);
-    _ = try expect(&s, .{ 100, 60, 40 }, 976, .{ 500, 0, 476 });
-    s.turn(&columns, 1);
-    _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 500, 24, 476 });
-    s.turn(&columns, 1);
-    s.turn(&columns, 0);
-    s.turn(&columns, 2);
-    _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 0, 0, 1000 });
-}
-
-test "what a row in a tree is in, what's in it, and where others go by it" {
-    // a { b { c } d } e
-    const shapes = [_]Shape{ .{ .folds = true, .open = true }, .{ .depth = 1 }, .{ .depth = 2 }, .{ .depth = 1 }, .{} };
-    for ([_]?usize{ null, 0, 1, 0, null }, [_]usize{ 4, 3, 3, 4, 5 }, 0..) |in, end, i| {
-        try std.testing.expectEqual(in, parent(&shapes, i));
-        try std.testing.expectEqual(end, past(&shapes, i));
+        // A hidden one has no width, and gives it to the rest. One is always visible
+        s.turn(&columns, 1);
+        const two = try expect(&s, .{ 100, 60, 40 }, 976, .{ 776, 0, 200 });
+        size(&columns, &s, &two, 0, 500);
+        _ = try expect(&s, .{ 100, 60, 40 }, 976, .{ 500, 0, 476 });
+        s.turn(&columns, 1);
+        _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 500, 24, 476 });
+        s.turn(&columns, 1);
+        s.turn(&columns, 0);
+        s.turn(&columns, 2);
+        _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 0, 0, 1000 });
     }
-    // Only `b` and `d` are in `a`, and `c` is in one of them
-    for ([_]?usize{ null, 1, 1, 3, null }, 0..) |to, i| try std.testing.expectEqual(to, sibling(&shapes, 1, i));
-    for ([_]f32{ 0.1, 0.4, 0.6, 0.9 }, [_]Place{ .before, .before, .after, .after }, [_]Place{ .before, .into, .into, .after }) |part, plain, takes| {
-        try std.testing.expectEqual(plain, placeOf(part, false));
-        try std.testing.expectEqual(takes, placeOf(part, true));
+
+    test "what a row in a tree is in, what's in it, and where others go by it" {
+        // a { b { c } d } e
+        const shapes = [_]Shape{ .{ .folds = true, .open = true }, .{ .depth = 1 }, .{ .depth = 2 }, .{ .depth = 1 }, .{} };
+        for ([_]?usize{ null, 0, 1, 0, null }, [_]usize{ 4, 3, 3, 4, 5 }, 0..) |in, end, i| {
+            try std.testing.expectEqual(in, parent(&shapes, i));
+            try std.testing.expectEqual(end, past(&shapes, i));
+        }
+        // Only `b` and `d` are in `a`, and `c` is in one of them
+        for ([_]?usize{ null, 1, 1, 3, null }, 0..) |to, i| try std.testing.expectEqual(to, sibling(&shapes, 1, i));
+        for ([_]f32{ 0.1, 0.4, 0.6, 0.9 }, [_]Place{ .before, .before, .after, .after }, [_]Place{ .before, .into, .into, .after }) |part, plain, takes| {
+            try std.testing.expectEqual(plain, placeOf(part, false));
+            try std.testing.expectEqual(takes, placeOf(part, true));
+        }
     }
+};
+
+test {
+    _ = tests;
 }

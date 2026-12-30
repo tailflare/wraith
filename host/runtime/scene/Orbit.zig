@@ -117,47 +117,53 @@ fn nearestTurn(x: f64, to: f64) f64 {
     return x - turn * @round((x - to) / turn);
 }
 
-const testing = std.testing;
-
-/// `asked`, in one step of `seconds`.
-fn input(asked: anytype, smoothing: f64, seconds: f64) Flight.Input {
-    var out: Flight.Input = .{ .smoothing = smoothing, .seconds = seconds };
-    inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);
-    return out;
-}
-
 const from: W.CameraView = .{ .position = .init(1, 2, 3), .angles = .init(0, 0, 0.2), .fov = .from(1) };
 
-test "it turns to what it orbits without a jump, and goes about it as far away" {
-    const centre: Vec3d = .init(5, 3, 3);
-    const far = centre.distance(from.position);
-    var o: Orbit = .start(from, centre);
-    try testing.expect(o.step(input(.{}, 0.5, 1e-6)).position.approxEql(from.position, 1e-3));
-    const there = o.step(input(.{}, 0, 0.1));
-    try testing.expect(there.position.approxEql(from.position, 1e-3));
-    try testing.expect(ahead(there.angles).approxEql(centre.sub(there.position).scale(1 / far), 1e-4));
-    try testing.expectApproxEqAbs(far, centre.distance(o.step(input(.{ .right = 2, .up = 0.3 }, 0, 0.1)).position), 1e-3);
-    try testing.expectApproxEqAbs(far / 1.2, centre.distance(o.step(input(.{ .closer = 1 }, 0, 0.1)).position), 1e-3);
-}
+const tests = struct {
+    const testing = std.testing;
 
-test "it goes about where it's put, and the keys move that" {
-    var o: Orbit = .start(from, .init(5, 3, 3));
-    const at: Vec3d = .init(0, 0, 9);
-    o.lookAt(at);
-    o.to_distance = 4;
-    const there = o.step(input(.{}, 0, 0.1));
-    try testing.expectApproxEqAbs(4, at.distance(there.position), 1e-6);
-    try testing.expect(o.point().approxEql(at, 1e-9));
-    _ = o.step(input(.{ .move = Vec3d.init(0, 1, 0) }, 0, 0.5));
-    try testing.expect(o.point().approxEql(.init(0, 0.5, 9), 1e-6));
-}
+    /// `asked`, in one step of `seconds`.
+    fn input(asked: anytype, smoothing: f64, seconds: f64) Flight.Input {
+        var out: Flight.Input = .{ .smoothing = smoothing, .seconds = seconds };
+        inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);
+        return out;
+    }
 
-test "it turns the short way, no further than up, and zooms within its ends" {
-    var o: Orbit = .start(.{ .position = .zero, .angles = .init(0, 3, 6), .fov = .from(1) }, .zero);
-    o.turnTo(.init(-9, -3, 0.5));
-    try testing.expectApproxEqAbs(2 * std.math.pi - 3, o.to_angles.y, 1e-6);
-    try testing.expectApproxEqAbs(-steepest, o.to_angles.x, 1e-6);
-    o.level();
-    try testing.expectApproxEqAbs(2 * std.math.pi, o.to_angles.z, 1e-6);
-    try testing.expectApproxEqAbs(least_fov, o.step(input(.{ .zoom = 50 }, 0, 0.1)).fov.get().?, 1e-6);
+    test "it turns to what it orbits without a jump, and goes about it as far away" {
+        const centre: Vec3d = .init(5, 3, 3);
+        const far = centre.distance(from.position);
+        var o: Orbit = .start(from, centre);
+        try testing.expect(o.step(input(.{}, 0.5, 1e-6)).position.approxEql(from.position, 1e-3));
+        const there = o.step(input(.{}, 0, 0.1));
+        try testing.expect(there.position.approxEql(from.position, 1e-3));
+        try testing.expect(ahead(there.angles).approxEql(centre.sub(there.position).scale(1 / far), 1e-4));
+        try testing.expectApproxEqAbs(far, centre.distance(o.step(input(.{ .right = 2, .up = 0.3 }, 0, 0.1)).position), 1e-3);
+        try testing.expectApproxEqAbs(far / 1.2, centre.distance(o.step(input(.{ .closer = 1 }, 0, 0.1)).position), 1e-3);
+    }
+
+    test "it goes about where it's put, and the keys move that" {
+        var o: Orbit = .start(from, .init(5, 3, 3));
+        const at: Vec3d = .init(0, 0, 9);
+        o.lookAt(at);
+        o.to_distance = 4;
+        const there = o.step(input(.{}, 0, 0.1));
+        try testing.expectApproxEqAbs(4, at.distance(there.position), 1e-6);
+        try testing.expect(o.point().approxEql(at, 1e-9));
+        _ = o.step(input(.{ .move = Vec3d.init(0, 1, 0) }, 0, 0.5));
+        try testing.expect(o.point().approxEql(.init(0, 0.5, 9), 1e-6));
+    }
+
+    test "it turns the short way, no further than up, and zooms within its ends" {
+        var o: Orbit = .start(.{ .position = .zero, .angles = .init(0, 3, 6), .fov = .from(1) }, .zero);
+        o.turnTo(.init(-9, -3, 0.5));
+        try testing.expectApproxEqAbs(2 * std.math.pi - 3, o.to_angles.y, 1e-6);
+        try testing.expectApproxEqAbs(-steepest, o.to_angles.x, 1e-6);
+        o.level();
+        try testing.expectApproxEqAbs(2 * std.math.pi, o.to_angles.z, 1e-6);
+        try testing.expectApproxEqAbs(least_fov, o.step(input(.{ .zoom = 50 }, 0, 0.1)).fov.get().?, 1e-6);
+    }
+};
+
+test {
+    _ = tests;
 }

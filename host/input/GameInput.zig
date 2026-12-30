@@ -264,18 +264,24 @@ fn setRumbleState(self: *GameInput, original: @FieldType(G.IGameInputDevice.VTab
     original(device, &out);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "keys by scan code" {
-    try testing.expectEqual(.rightCtrl, keyOf(.{ .scanCode = 0xE01D, .virtualKey = 0x11 }).?);
-    try testing.expectEqual(.keypadEnter, keyOf(.{ .scanCode = 0xE01C, .virtualKey = 0x0D }).?);
-    try testing.expectEqual(.a, keyOf(.{ .scanCode = 0x1E, .codePoint = 'a', .virtualKey = 'A' }).?);
-}
+    test "keys by scan code" {
+        try testing.expectEqual(.rightCtrl, keyOf(.{ .scanCode = 0xE01D, .virtualKey = 0x11 }).?);
+        try testing.expectEqual(.keypadEnter, keyOf(.{ .scanCode = 0xE01C, .virtualKey = 0x0D }).?);
+        try testing.expectEqual(.a, keyOf(.{ .scanCode = 0x1E, .codePoint = 'a', .virtualKey = 'A' }).?);
+    }
 
-test "the game's readings are hooked, where there's GameInput" {
-    defer testing.expect(hook.deinit()) catch @panic("a call never left a hook");
-    var router: Router = .for_tests;
-    const self = create(testing.allocator, &router) catch return error.SkipZigTest;
-    defer testing.expect(self.destroy(testing.allocator)) catch @panic("a call never left a hook");
-    try testing.expectEqual(1, Current.count());
+    test "the game's readings are hooked, where there's GameInput" {
+        defer testing.expect(hook.deinit()) catch @panic("a call never left a hook");
+        var router: Router = .for_tests;
+        const self = create(testing.allocator, &router) catch return error.SkipZigTest;
+        defer testing.expect(self.destroy(testing.allocator)) catch @panic("a call never left a hook");
+        try testing.expectEqual(1, Current.count());
+    }
+};
+
+test {
+    _ = tests;
 }

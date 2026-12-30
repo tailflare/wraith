@@ -12,7 +12,6 @@ const sys = os.sys;
 const F = sys.Win32.Foundation;
 const W = sys.Win32.UI.WindowsAndMessaging;
 const Mouse = sys.Win32.UI.Input.KeyboardAndMouse;
-const Ime = sys.Win32.UI.Input.Ime;
 const HiDpi = sys.Win32.UI.HiDpi;
 const Handle = root.Handle;
 const Message = root.Message;
@@ -585,150 +584,156 @@ fn capture(o: *Window, msg: u32, w: usize) void {
     if (was != none and b.* == none and Mouse.GetCapture() == o.handle) _ = Mouse.ReleaseCapture();
 }
 
-// Tests
+const tests = struct {
+    const Ime = sys.Win32.UI.Input.Ime;
 
-const testing = std.testing;
+    const testing = std.testing;
 
-const Heard = struct {
-    moves: u32 = 0,
+    const Heard = struct {
+        moves: u32 = 0,
 
-    fn on(ctx: *anyopaque, _: *Window, m: *const Message) ?isize {
-        const h: *Heard = @ptrCast(@alignCast(ctx));
-        if (m.msg == W.WM_MOUSEMOVE) h.moves += 1;
-        return null;
+        fn on(ctx: *anyopaque, _: *Window, m: *const Message) ?isize {
+            const h: *Heard = @ptrCast(@alignCast(ctx));
+            if (m.msg == W.WM_MOUSEMOVE) h.moves += 1;
+            return null;
+        }
+    };
+
+    test "made where asked, changed on its thread, and told what the player did" {
+        const t = try Thread.start(testing.allocator, .{});
+        defer t.stop();
+        var heard: Heard = .{};
+        const o = try create(testing.allocator, t, .{ .x = 100, .y = 120, .width = 200, .height = 150 }, .{ .ctx = &heard, .func = Heard.on });
+        defer o.destroy();
+        try testing.expectEqual(t.id, root.threadOf(o.handle));
+        try testing.expectEqual(math.Rect{ .x = 100, .y = 120, .width = 200, .height = 150 }, root.screenRect(o.handle));
+
+        o.setShape(.{ .x = 50, .y = 60, .width = 300, .height = 100, .decorated = true });
+        @setEvalBranchQuota(10_000);
+        const long = "Panel" ++ @as([400]u8, @splat('!'));
+        o.setTitle(long);
+        try t.run(o, struct {
+            fn f(_: *Window) void {}
+        }.f);
+        try testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 100 }, root.screenRect(o.handle));
+        var title: [512]u16 = undefined;
+        const n = W.GetWindowTextW(o.handle, &title[0], title.len);
+        try testing.expectEqualSlices(u16, std.unicode.utf8ToUtf16LeStringLiteral(long), title[0..@intCast(n)]);
+
+        // Our own moves aren't reported, but Windows' are
+        try testing.expectEqual(Changes{}, o.takeChanges());
+        _ = W.SetWindowPos(o.handle, sys.none(F.HWND), 10, 10, 0, 0, .{ .SWP_NOSIZE = true, .SWP_NOZORDER = true, .SWP_NOACTIVATE = true });
+        try testing.expect(o.takeChanges().moved);
+        _ = root.send(o.handle, W.WM_CLOSE, 0, 0);
+        try testing.expect(o.takeChanges().close);
+        _ = root.send(o.handle, W.WM_MOUSEMOVE, 0, 0);
+        try testing.expectEqual(1, heard.moves);
+        try testing.expect(sys.ok(W.IsWindow(o.handle)));
+
+        // The IME's windows go to the caret, from its thread
+        o.placeCaret(.{ .at = .{ .x = 12, .y = 34 }, .line_height = 16 });
+        const Read = struct {
+            o: *Window,
+            form: ?Ime.COMPOSITIONFORM = null,
+
+            fn go(r: *@This()) void {
+                const context = sys.opt(Ime.ImmGetContext(r.o.handle)) orelse return;
+                defer _ = Ime.ImmReleaseContext(r.o.handle, context);
+                var form: Ime.COMPOSITIONFORM = .{};
+                if (sys.ok(Ime.ImmGetCompositionWindow(context, &form))) r.form = form;
+            }
+        };
+        var read: Read = .{ .o = o };
+        try t.run(&read, Read.go);
+        // None where IMM's off
+        if (read.form) |form| {
+            try testing.expectEqual(12, form.ptCurrentPos.x);
+            try testing.expectEqual(34, form.ptCurrentPos.y);
+        }
+    }
+
+    test "it keeps the mouse while a button's held, and is above its owner" {
+        const t = try Thread.start(testing.allocator, .{});
+        defer t.stop();
+        var heard: Heard = .{};
+        const events: Events = .{ .ctx = &heard, .func = Heard.on };
+        const under = try create(testing.allocator, t, .{ .width = 50, .height = 50 }, events);
+        defer under.destroy();
+        const o = try create(testing.allocator, t, .{ .width = 50, .height = 50, .no_activate = true, .click_through = true }, events);
+        defer o.destroy();
+        const Held = struct {
+            o: *Window,
+            msg: u32,
+            has: bool = false,
+
+            fn go(h: *@This()) void {
+                _ = root.send(h.o.handle, h.msg, 0, 0);
+                h.has = Mouse.GetCapture() == h.o.handle;
+            }
+        };
+        for ([_]struct { u32, bool }{ .{ W.WM_LBUTTONDOWN, true }, .{ W.WM_RBUTTONDOWN, true }, .{ W.WM_LBUTTONUP, true }, .{ W.WM_RBUTTONUP, false } }) |c| {
+            var held: Held = .{ .o = o, .msg = c[0] };
+            try t.run(&held, Held.go);
+            try testing.expectEqual(c[1], held.has);
+        }
+        try testing.expectEqual(W.HTTRANSPARENT, root.send(o.handle, W.WM_NCHITTEST, 0, 0));
+        try testing.expectEqual(@as(isize, W.MA_NOACTIVATE), root.send(o.handle, W.WM_MOUSEACTIVATE, 0, 0));
+
+        o.setShape(.{ .width = 50, .height = 50, .owner = under.handle });
+        o.setAlpha(0.5);
+        try t.run(o, struct {
+            fn f(_: *Window) void {}
+        }.f);
+        try testing.expectEqual(under.handle, W.GetWindow(o.handle, .GW_OWNER));
+        try testing.expect(@as(W.WINDOW_EX_STYLE, @bitCast(W.GetWindowLongW(o.handle, .GWL_EXSTYLE))).WS_EX_LAYERED);
+    }
+
+    test "one whose frame is drawn is all client area, moved by its grips and sized by its edges" {
+        const t = try Thread.start(testing.allocator, .{});
+        defer t.stop();
+        var heard: Heard = .{};
+        const at: math.Rect = .{ .x = 100, .y = 120, .width = 400, .height = 300 };
+        const o = try create(testing.allocator, t, .{ .x = at.x, .y = at.y, .width = at.width, .height = at.height, .decorated = true, .drawn_frame = true }, .{ .ctx = &heard, .func = Heard.on });
+        defer o.destroy();
+        try testing.expect(root.isClear(o.handle));
+        try testing.expectEqual(at, root.screenRect(o.handle));
+        var whole: F.RECT = .{};
+        _ = W.GetWindowRect(o.handle, &whole);
+        try testing.expectEqual(F.RECT{ .left = 100, .top = 120, .right = 500, .bottom = 420 }, whole);
+        o.setGrips(&.{.{ .x = 50, .y = 0, .width = 100, .height = 30 }});
+        for ([_]struct { i32, i32, u32 }{ .{ 60, 20, W.HTCAPTION }, .{ 30, 20, W.HTCLIENT }, .{ 60, 40, W.HTCLIENT }, .{ 60, 0, W.HTTOP }, .{ 0, 100, W.HTLEFT } }) |h| {
+            const place = (@as(isize, at.y + h[1]) << 16) | @as(isize, at.x + h[0]);
+            try testing.expectEqual(@as(isize, @intCast(h[2])), root.send(o.handle, W.WM_NCHITTEST, 0, place));
+        }
+        o.press(.close);
+        for (0..400) |_| {
+            if (o.takeChanges().close) break;
+            os.thread.sleepMs(5);
+        } else return error.TestUnexpectedResult;
+    }
+
+    test edgeAt {
+        for ([_]struct { i32, i32, ?u32 }{
+            .{ 0, 0, W.HTTOPLEFT },        .{ 10, 2, W.HTTOPLEFT },       .{ 2, 10, W.HTTOPLEFT }, .{ 50, 4, W.HTTOP },     .{ 50, 5, null },
+            .{ 199, 0, W.HTTOPRIGHT },     .{ 199, 50, W.HTRIGHT },       .{ 0, 50, W.HTLEFT },    .{ 50, 99, W.HTBOTTOM }, .{ 0, 99, W.HTBOTTOMLEFT },
+            .{ 199, 99, W.HTBOTTOMRIGHT }, .{ 185, 85, W.HTBOTTOMRIGHT }, .{ 184, 85, null },
+        }) |x| try testing.expectEqual(x[2], edgeAt(x[0], x[1], 200, 100, 1));
+        try testing.expectEqual(W.HTTOP, edgeAt(50, 9, 200, 100, 2).?);
+    }
+
+    test "its windows show the thread's icon" {
+        const shared = W.LoadIconW(sys.none(F.HINSTANCE), @ptrFromInt(@as(usize, @intCast(W.IDI_APPLICATION))));
+        if (sys.isNull(shared)) return error.SkipZigTest;
+        const t = try Thread.start(testing.allocator, .{ .icon = .{ .big = W.CopyIcon(shared), .small = W.CopyIcon(shared) } });
+        defer t.stop();
+        var heard: Heard = .{};
+        const o = try create(testing.allocator, t, .{ .width = 50, .height = 50, .decorated = true }, .{ .ctx = &heard, .func = Heard.on });
+        defer o.destroy();
+        try testing.expectEqual(@backingInt(t.icon.big.?), root.send(o.handle, W.WM_GETICON, W.ICON_BIG, 0));
+        try testing.expectEqual(@backingInt(t.icon.small.?), root.send(o.handle, W.WM_GETICON, W.ICON_SMALL, 0));
     }
 };
 
-test "made where asked, changed on its thread, and told what the player did" {
-    const t = try Thread.start(testing.allocator, .{});
-    defer t.stop();
-    var heard: Heard = .{};
-    const o = try create(testing.allocator, t, .{ .x = 100, .y = 120, .width = 200, .height = 150 }, .{ .ctx = &heard, .func = Heard.on });
-    defer o.destroy();
-    try testing.expectEqual(t.id, root.threadOf(o.handle));
-    try testing.expectEqual(math.Rect{ .x = 100, .y = 120, .width = 200, .height = 150 }, root.screenRect(o.handle));
-
-    o.setShape(.{ .x = 50, .y = 60, .width = 300, .height = 100, .decorated = true });
-    @setEvalBranchQuota(10_000);
-    const long = "Panel" ++ @as([400]u8, @splat('!'));
-    o.setTitle(long);
-    try t.run(o, struct {
-        fn f(_: *Window) void {}
-    }.f);
-    try testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 100 }, root.screenRect(o.handle));
-    var title: [512]u16 = undefined;
-    const n = W.GetWindowTextW(o.handle, &title[0], title.len);
-    try testing.expectEqualSlices(u16, std.unicode.utf8ToUtf16LeStringLiteral(long), title[0..@intCast(n)]);
-
-    // Our own moves aren't reported, but Windows' are
-    try testing.expectEqual(Changes{}, o.takeChanges());
-    _ = W.SetWindowPos(o.handle, sys.none(F.HWND), 10, 10, 0, 0, .{ .SWP_NOSIZE = true, .SWP_NOZORDER = true, .SWP_NOACTIVATE = true });
-    try testing.expect(o.takeChanges().moved);
-    _ = root.send(o.handle, W.WM_CLOSE, 0, 0);
-    try testing.expect(o.takeChanges().close);
-    _ = root.send(o.handle, W.WM_MOUSEMOVE, 0, 0);
-    try testing.expectEqual(1, heard.moves);
-    try testing.expect(sys.ok(W.IsWindow(o.handle)));
-
-    // The IME's windows go to the caret, from its thread
-    o.placeCaret(.{ .at = .{ .x = 12, .y = 34 }, .line_height = 16 });
-    const Read = struct {
-        o: *Window,
-        form: ?Ime.COMPOSITIONFORM = null,
-
-        fn go(r: *@This()) void {
-            const context = sys.opt(Ime.ImmGetContext(r.o.handle)) orelse return;
-            defer _ = Ime.ImmReleaseContext(r.o.handle, context);
-            var form: Ime.COMPOSITIONFORM = .{};
-            if (sys.ok(Ime.ImmGetCompositionWindow(context, &form))) r.form = form;
-        }
-    };
-    var read: Read = .{ .o = o };
-    try t.run(&read, Read.go);
-    // None where IMM's off
-    if (read.form) |form| {
-        try testing.expectEqual(12, form.ptCurrentPos.x);
-        try testing.expectEqual(34, form.ptCurrentPos.y);
-    }
-}
-
-test "it keeps the mouse while a button's held, and is above its owner" {
-    const t = try Thread.start(testing.allocator, .{});
-    defer t.stop();
-    var heard: Heard = .{};
-    const events: Events = .{ .ctx = &heard, .func = Heard.on };
-    const under = try create(testing.allocator, t, .{ .width = 50, .height = 50 }, events);
-    defer under.destroy();
-    const o = try create(testing.allocator, t, .{ .width = 50, .height = 50, .no_activate = true, .click_through = true }, events);
-    defer o.destroy();
-    const Held = struct {
-        o: *Window,
-        msg: u32,
-        has: bool = false,
-
-        fn go(h: *@This()) void {
-            _ = root.send(h.o.handle, h.msg, 0, 0);
-            h.has = Mouse.GetCapture() == h.o.handle;
-        }
-    };
-    for ([_]struct { u32, bool }{ .{ W.WM_LBUTTONDOWN, true }, .{ W.WM_RBUTTONDOWN, true }, .{ W.WM_LBUTTONUP, true }, .{ W.WM_RBUTTONUP, false } }) |c| {
-        var held: Held = .{ .o = o, .msg = c[0] };
-        try t.run(&held, Held.go);
-        try testing.expectEqual(c[1], held.has);
-    }
-    try testing.expectEqual(W.HTTRANSPARENT, root.send(o.handle, W.WM_NCHITTEST, 0, 0));
-    try testing.expectEqual(@as(isize, W.MA_NOACTIVATE), root.send(o.handle, W.WM_MOUSEACTIVATE, 0, 0));
-
-    o.setShape(.{ .width = 50, .height = 50, .owner = under.handle });
-    o.setAlpha(0.5);
-    try t.run(o, struct {
-        fn f(_: *Window) void {}
-    }.f);
-    try testing.expectEqual(under.handle, W.GetWindow(o.handle, .GW_OWNER));
-    try testing.expect(@as(W.WINDOW_EX_STYLE, @bitCast(W.GetWindowLongW(o.handle, .GWL_EXSTYLE))).WS_EX_LAYERED);
-}
-
-test "one whose frame is drawn is all client area, moved by its grips and sized by its edges" {
-    const t = try Thread.start(testing.allocator, .{});
-    defer t.stop();
-    var heard: Heard = .{};
-    const at: math.Rect = .{ .x = 100, .y = 120, .width = 400, .height = 300 };
-    const o = try create(testing.allocator, t, .{ .x = at.x, .y = at.y, .width = at.width, .height = at.height, .decorated = true, .drawn_frame = true }, .{ .ctx = &heard, .func = Heard.on });
-    defer o.destroy();
-    try testing.expect(root.isClear(o.handle));
-    try testing.expectEqual(at, root.screenRect(o.handle));
-    var whole: F.RECT = .{};
-    _ = W.GetWindowRect(o.handle, &whole);
-    try testing.expectEqual(F.RECT{ .left = 100, .top = 120, .right = 500, .bottom = 420 }, whole);
-    o.setGrips(&.{.{ .x = 50, .y = 0, .width = 100, .height = 30 }});
-    for ([_]struct { i32, i32, u32 }{ .{ 60, 20, W.HTCAPTION }, .{ 30, 20, W.HTCLIENT }, .{ 60, 40, W.HTCLIENT }, .{ 60, 0, W.HTTOP }, .{ 0, 100, W.HTLEFT } }) |h| {
-        const place = (@as(isize, at.y + h[1]) << 16) | @as(isize, at.x + h[0]);
-        try testing.expectEqual(@as(isize, @intCast(h[2])), root.send(o.handle, W.WM_NCHITTEST, 0, place));
-    }
-    o.press(.close);
-    for (0..400) |_| {
-        if (o.takeChanges().close) break;
-        os.thread.sleepMs(5);
-    } else return error.TestUnexpectedResult;
-}
-
-test edgeAt {
-    for ([_]struct { i32, i32, ?u32 }{
-        .{ 0, 0, W.HTTOPLEFT },        .{ 10, 2, W.HTTOPLEFT },       .{ 2, 10, W.HTTOPLEFT }, .{ 50, 4, W.HTTOP },     .{ 50, 5, null },
-        .{ 199, 0, W.HTTOPRIGHT },     .{ 199, 50, W.HTRIGHT },       .{ 0, 50, W.HTLEFT },    .{ 50, 99, W.HTBOTTOM }, .{ 0, 99, W.HTBOTTOMLEFT },
-        .{ 199, 99, W.HTBOTTOMRIGHT }, .{ 185, 85, W.HTBOTTOMRIGHT }, .{ 184, 85, null },
-    }) |x| try testing.expectEqual(x[2], edgeAt(x[0], x[1], 200, 100, 1));
-    try testing.expectEqual(W.HTTOP, edgeAt(50, 9, 200, 100, 2).?);
-}
-
-test "its windows show the thread's icon" {
-    const shared = W.LoadIconW(sys.none(F.HINSTANCE), @ptrFromInt(@as(usize, @intCast(W.IDI_APPLICATION))));
-    if (sys.isNull(shared)) return error.SkipZigTest;
-    const t = try Thread.start(testing.allocator, .{ .icon = .{ .big = W.CopyIcon(shared), .small = W.CopyIcon(shared) } });
-    defer t.stop();
-    var heard: Heard = .{};
-    const o = try create(testing.allocator, t, .{ .width = 50, .height = 50, .decorated = true }, .{ .ctx = &heard, .func = Heard.on });
-    defer o.destroy();
-    try testing.expectEqual(@backingInt(t.icon.big.?), root.send(o.handle, W.WM_GETICON, W.ICON_BIG, 0));
-    try testing.expectEqual(@backingInt(t.icon.small.?), root.send(o.handle, W.WM_GETICON, W.ICON_SMALL, 0));
+test {
+    _ = tests;
 }

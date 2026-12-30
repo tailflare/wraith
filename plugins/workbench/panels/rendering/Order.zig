@@ -47,22 +47,28 @@ pub fn sort(o: *Order, comptime T: type, all: []T, comptime keyOf: fn (*const T)
     }
 }
 
-fn itself(x: *const u64) u64 {
-    return x.*;
-}
+const tests = struct {
+    fn itself(x: *const u64) u64 {
+        return x.*;
+    }
 
-test sort {
-    const testing = std.testing;
-    var o: Order = .init(testing.allocator);
-    defer o.deinit();
-    var first = [_]u64{ 5, 3, 9 };
-    try o.sort(u64, &first, itself);
-    try testing.expectEqualSlices(u64, &.{ 5, 3, 9 }, &first);
-    var then = [_]u64{ 7, 9, 5 };
-    try o.sort(u64, &then, itself);
-    try testing.expectEqualSlices(u64, &.{ 5, 9, 7 }, &then);
-    // One that went and came back is new
-    var last = [_]u64{ 3, 7, 5 };
-    try o.sort(u64, &last, itself);
-    try testing.expectEqualSlices(u64, &.{ 5, 7, 3 }, &last);
+    test sort {
+        const testing = std.testing;
+        var o: Order = .init(testing.allocator);
+        defer o.deinit();
+        var first = [_]u64{ 5, 3, 9 };
+        try o.sort(u64, &first, itself);
+        try testing.expectEqualSlices(u64, &.{ 5, 3, 9 }, &first);
+        var then = [_]u64{ 7, 9, 5 };
+        try o.sort(u64, &then, itself);
+        try testing.expectEqualSlices(u64, &.{ 5, 9, 7 }, &then);
+        // One that went and came back is new
+        var last = [_]u64{ 3, 7, 5 };
+        try o.sort(u64, &last, itself);
+        try testing.expectEqualSlices(u64, &.{ 5, 7, 3 }, &last);
+    }
+};
+
+test {
+    _ = tests;
 }

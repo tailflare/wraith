@@ -165,33 +165,39 @@ fn free(w: *Watch, f: *Folder) void {
     w.gpa.destroy(f);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "tells of a change below a folder" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(testing.io, "a/b");
-    const path = try tmp.dir.realPathFileAlloc(testing.io, "a", testing.allocator);
-    defer testing.allocator.free(path);
-    var w: Watch = try .init(testing.allocator);
-    defer w.deinit();
-    const key = try w.add(path);
-    try testing.expectEqual(Event.timeout, w.wait(0));
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a/b/c.txt", .data = "x" });
-    try testing.expectEqual(Event{ .changed = key }, w.wait(5000));
-    w.stop();
-    // Changes may come in several reads
-    while (true) switch (w.wait(5000)) {
-        .stopped => break,
-        .changed => continue,
-        else => return error.TestUnexpectedResult,
-    };
-    w.remove(key);
-    try testing.expectEqual(Event.timeout, w.wait(50));
-}
+    test "tells of a change below a folder" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDirPath(testing.io, "a/b");
+        const path = try tmp.dir.realPathFileAlloc(testing.io, "a", testing.allocator);
+        defer testing.allocator.free(path);
+        var w: Watch = try .init(testing.allocator);
+        defer w.deinit();
+        const key = try w.add(path);
+        try testing.expectEqual(Event.timeout, w.wait(0));
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "a/b/c.txt", .data = "x" });
+        try testing.expectEqual(Event{ .changed = key }, w.wait(5000));
+        w.stop();
+        // Changes may come in several reads
+        while (true) switch (w.wait(5000)) {
+            .stopped => break,
+            .changed => continue,
+            else => return error.TestUnexpectedResult,
+        };
+        w.remove(key);
+        try testing.expectEqual(Event.timeout, w.wait(50));
+    }
 
-test "a folder that isn't there can't be watched" {
-    var w: Watch = try .init(testing.allocator);
-    defer w.deinit();
-    try testing.expectError(error.Unwatchable, w.add("Z:\\example\\nowhere"));
+    test "a folder that isn't there can't be watched" {
+        var w: Watch = try .init(testing.allocator);
+        defer w.deinit();
+        try testing.expectError(error.Unwatchable, w.add("Z:\\example\\nowhere"));
+    }
+};
+
+test {
+    _ = tests;
 }

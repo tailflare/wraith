@@ -78,37 +78,43 @@ fn whole(e: Entry, text: []const u8) Error!i128 {
     return (values.parseOperand(e.kind, said) catch return error.InvalidValue).int;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "values are shown and typed as their kind and length say" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_]struct { Entry, []const u8, []const u8, []const u8 }{
-        .{ .{ .kind = .i32 }, "-5", "\xFB\xFF\xFF\xFF", "-5" },
-        .{ .{ .kind = .u16, .hex = true }, "ff", "\xFF\x00", "0xFF" },
-        .{ .{ .kind = .i8, .hex = true }, "-1", "\xFF", "0xFF" },
-        .{ .{ .kind = .u32 }, "0x10", "\x10\x00\x00\x00", "16" },
-        .{ .{ .kind = .f32, .hex = true }, "1.5", "\x00\x00\xC0\x3F", "1.5" },
-        .{ .{ .kind = .i32, .bigEndian = true }, "-5", "\xFF\xFF\xFF\xFB", "-5" },
-        .{ .{ .kind = .u16, .hex = true, .bigEndian = true }, "102", "\x01\x02", "0x102" },
-        .{ .{ .kind = .f32, .bigEndian = true }, "1.5", "\x3F\xC0\x00\x00", "1.5" },
-        .{ .{ .kind = .text, .bigEndian = true }, "hi", "hi\x00", "hi" },
-        .{ .{ .kind = .text }, "hi", "hi\x00", "hi" },
-        .{ .{ .kind = .text, .length = 2 }, "hi", "hi", "hi" },
-        .{ .{ .kind = .text }, "", "\x00", "" },
-        .{ .{ .kind = .utf16, .length = 6 }, "hi", "h\x00i\x00\x00\x00", "hi" },
-        .{ .{ .kind = .bytes, .length = 2 }, "48 8B", "\x48\x8B", "48 8B" },
-    }) |x| {
-        const bytes = try read(a, x[0], x[1]);
-        try testing.expectEqualSlices(u8, x[2], bytes);
-        try testing.expectEqualStrings(x[3], try show(a, x[0], bytes));
+    test "values are shown and typed as their kind and length say" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_]struct { Entry, []const u8, []const u8, []const u8 }{
+            .{ .{ .kind = .i32 }, "-5", "\xFB\xFF\xFF\xFF", "-5" },
+            .{ .{ .kind = .u16, .hex = true }, "ff", "\xFF\x00", "0xFF" },
+            .{ .{ .kind = .i8, .hex = true }, "-1", "\xFF", "0xFF" },
+            .{ .{ .kind = .u32 }, "0x10", "\x10\x00\x00\x00", "16" },
+            .{ .{ .kind = .f32, .hex = true }, "1.5", "\x00\x00\xC0\x3F", "1.5" },
+            .{ .{ .kind = .i32, .bigEndian = true }, "-5", "\xFF\xFF\xFF\xFB", "-5" },
+            .{ .{ .kind = .u16, .hex = true, .bigEndian = true }, "102", "\x01\x02", "0x102" },
+            .{ .{ .kind = .f32, .bigEndian = true }, "1.5", "\x3F\xC0\x00\x00", "1.5" },
+            .{ .{ .kind = .text, .bigEndian = true }, "hi", "hi\x00", "hi" },
+            .{ .{ .kind = .text }, "hi", "hi\x00", "hi" },
+            .{ .{ .kind = .text, .length = 2 }, "hi", "hi", "hi" },
+            .{ .{ .kind = .text }, "", "\x00", "" },
+            .{ .{ .kind = .utf16, .length = 6 }, "hi", "h\x00i\x00\x00\x00", "hi" },
+            .{ .{ .kind = .bytes, .length = 2 }, "48 8B", "\x48\x8B", "48 8B" },
+        }) |x| {
+            const bytes = try read(a, x[0], x[1]);
+            try testing.expectEqualSlices(u8, x[2], bytes);
+            try testing.expectEqualStrings(x[3], try show(a, x[0], bytes));
+        }
+        for ([_]struct { Entry, []const u8, Error }{
+            .{ .{ .kind = .i32 }, "nope", error.InvalidValue },
+            .{ .{ .kind = .u8 }, "256", error.InvalidValue },
+            .{ .{ .kind = .bytes }, "48 ??", error.InvalidValue },
+            .{ .{ .kind = .bytes }, "", error.InvalidValue },
+            .{ .{ .kind = .text, .length = 2 }, "hey", error.TooLong },
+        }) |x| try testing.expectError(x[2], read(a, x[0], x[1]));
     }
-    for ([_]struct { Entry, []const u8, Error }{
-        .{ .{ .kind = .i32 }, "nope", error.InvalidValue },
-        .{ .{ .kind = .u8 }, "256", error.InvalidValue },
-        .{ .{ .kind = .bytes }, "48 ??", error.InvalidValue },
-        .{ .{ .kind = .bytes }, "", error.InvalidValue },
-        .{ .{ .kind = .text, .length = 2 }, "hey", error.TooLong },
-    }) |x| try testing.expectError(x[2], read(a, x[0], x[1]));
+};
+
+test {
+    _ = tests;
 }

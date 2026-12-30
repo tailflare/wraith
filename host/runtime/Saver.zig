@@ -54,26 +54,32 @@ fn now(s: *Saver, f: *Fibers, x: anytype, comptime save: fn (@TypeOf(x)) void) v
     save(x);
 }
 
-test "changes are saved once, and what's left as it closes" {
-    const testing = std.testing;
-    const Count = os.atomic.Value(u32);
-    const add = struct {
-        fn add(n: *Count) void {
-            _ = n.fetchAdd(1, .release);
+const tests = struct {
+    test "changes are saved once, and what's left as it closes" {
+        const testing = std.testing;
+        const Count = os.atomic.Value(u32);
+        const add = struct {
+            fn add(n: *Count) void {
+                _ = n.fetchAdd(1, .release);
+            }
+        }.add;
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+        defer fibers.deinit();
+        var n: Count = .init(0);
+        var s: Saver = .{ .after = .fromMilliseconds(1) };
+        for (0..2) |i| {
+            s.changed(&fibers, &n, add);
+            while (n.load(.acquire) == i) try testing.io.sleep(.fromMilliseconds(1), .awake);
         }
-    }.add;
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-    defer fibers.deinit();
-    var n: Count = .init(0);
-    var s: Saver = .{ .after = .fromMilliseconds(1) };
-    for (0..2) |i| {
-        s.changed(&fibers, &n, add);
-        while (n.load(.acquire) == i) try testing.io.sleep(.fromMilliseconds(1), .awake);
+        s.after = .fromSeconds(1000);
+        for (0..3) |_| s.changed(&fibers, &n, add);
+        try testing.expectEqual(2, n.load(.acquire));
+        s.close(&fibers, &n, add);
+        try testing.expectEqual(3, n.load(.acquire));
     }
-    s.after = .fromSeconds(1000);
-    for (0..3) |_| s.changed(&fibers, &n, add);
-    try testing.expectEqual(2, n.load(.acquire));
-    s.close(&fibers, &n, add);
-    try testing.expectEqual(3, n.load(.acquire));
+};
+
+test {
+    _ = tests;
 }

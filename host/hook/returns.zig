@@ -1,6 +1,4 @@
 //! Where calls in a hook's code return to, to tell if a thread will come back. Any address would also match old stack data.
-
-const std = @import("std");
 const asm_ = @import("host_asm");
 const CodeRange = @import("lib_os").freeze.CodeRange;
 
@@ -33,10 +31,18 @@ pub fn in(code: []const u8) Found {
     return f;
 }
 
-test "only after calls" {
-    // nop, call +0, mov eax, 1, ret
-    const code = [_]u8{ 0x90, 0xE8, 0, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0xC3 };
-    const found = in(&code);
-    try std.testing.expectEqualSlices(CodeRange, &.{.{ .start = @intFromPtr(&code) + 6, .len = 1 }}, found.slice());
-    try std.testing.expectEqual(0, in(code[6..]).len);
+const tests = struct {
+    const std = @import("std");
+
+    test "only after calls" {
+        // nop, call +0, mov eax, 1, ret
+        const code = [_]u8{ 0x90, 0xE8, 0, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0xC3 };
+        const found = in(&code);
+        try std.testing.expectEqualSlices(CodeRange, &.{.{ .start = @intFromPtr(&code) + 6, .len = 1 }}, found.slice());
+        try std.testing.expectEqual(0, in(code[6..]).len);
+    }
+};
+
+test {
+    _ = tests;
 }

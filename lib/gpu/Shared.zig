@@ -259,14 +259,6 @@ pub const Part = struct {
     }
 };
 
-test Part {
-    const small: Part = .{ .level = .{ .within = 64 } };
-    try std.testing.expectEqual(4, small.levelOf(.{ 1024, 512 }, 11));
-    try std.testing.expectEqual(1, small.levelOf(.{ 1024, 512 }, 2));
-    // 8 of 1000 is 125
-    try std.testing.expectEqual(1, small.levelOf(.{ 1000, 1000 }, 10));
-}
-
 pub fn sizeOf(full: [2]u32, level: u32) [2]u32 {
     return .{ @max(full[0] >> @intCast(level), 1), @max(full[1] >> @intCast(level), 1) };
 }
@@ -523,4 +515,18 @@ pub fn Marks(comptime Device: type, comptime Mark: type) type {
             m.waiting.deinit(d.a);
         }
     };
+}
+
+const tests = struct {
+    test Part {
+        const small: Part = .{ .level = .{ .within = 64 } };
+        try std.testing.expectEqual(4, small.levelOf(.{ 1024, 512 }, 11));
+        try std.testing.expectEqual(1, small.levelOf(.{ 1024, 512 }, 2));
+        // 8 of 1000 is 125
+        try std.testing.expectEqual(1, small.levelOf(.{ 1000, 1000 }, 10));
+    }
+};
+
+test {
+    _ = tests;
 }

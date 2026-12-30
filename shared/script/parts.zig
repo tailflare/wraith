@@ -350,71 +350,77 @@ pub fn Parts(comptime S: type, comptime L: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Plain = struct {
-    unit: *const Unit,
+    const Plain = struct {
+        unit: *const Unit,
 
-    const tail = "\n>";
-    const after_block = ";";
+        const tail = "\n>";
+        const after_block = ";";
 
-    fn head(_: Plain, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        try w.writeByte('<');
-    }
+        fn head(_: Plain, w: *std.Io.Writer) std.Io.Writer.Error!void {
+            try w.writeByte('<');
+        }
 
-    fn open(how: Plain, w: *std.Io.Writer, f: Function) std.Io.Writer.Error!void {
-        try w.print("{s} {s}(", .{ if (f.is_hook) "hook" else "made", f.name });
-        for (f.signature.params, 0..) |p, i| {
-            try w.print("{s}{s}", .{ if (i > 0) "," else "", p.name });
-            if (p.default) |v| {
-                try w.writeByte('=');
-                _ = try literal(w, how.unit, p.type, v);
+        fn open(how: Plain, w: *std.Io.Writer, f: Function) std.Io.Writer.Error!void {
+            try w.print("{s} {s}(", .{ if (f.is_hook) "hook" else "made", f.name });
+            for (f.signature.params, 0..) |p, i| {
+                try w.print("{s}{s}", .{ if (i > 0) "," else "", p.name });
+                if (p.default) |v| {
+                    try w.writeByte('=');
+                    _ = try literal(w, how.unit, p.type, v);
+                }
+            }
+            try w.writeAll("){");
+        }
+
+        fn close(_: Plain, w: *std.Io.Writer, _: Function) std.Io.Writer.Error!void {
+            try w.writeByte('}');
+        }
+    };
+
+    test "a part's code is where it is in its file" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const file =
+            \\namespace X;
+            \\code js { one() // first }
+            \\code lua { other() }
+            \\namespace Inner {
+            \\    code js { inner() }
+            \\}
+            \\fn f(n: i32 = 2, s: string = "a\"b") void js {
+            \\    two();
+            \\}
+            \\[Export("a.dll")] fn g() void js { three() }
+            \\code js {
+            \\    four();
+            \\}
+        ;
+        var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const unit = lang.check(a, &.{.{ .path = "x.wrs", .source = file }}, .{}, &problems) catch |err| {
+            std.debug.print("{s}\n", .{problems.items[0].message});
+            return err;
+        };
+        try testing.expectEqual(2, unit.namespaces.len);
+        try testing.expect(has(&unit, 0, 0, "lua") and !has(&unit, 0, 1, "lua") and has(&unit, 0, 1, "js"));
+        const text = try written(a, &unit, 0, 0, "js", file, Plain{ .unit = &unit });
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        var n: usize = 0;
+        while (lines.next()) |l| {
+            n += 1;
+            for ([_]struct { []const u8, usize }{ .{ "one()", 2 }, .{ "two()", 8 }, .{ "three()", 10 }, .{ "four()", 12 } }) |want| {
+                if (std.mem.find(u8, l, want[0]) != null) try testing.expectEqual(want[1], n);
             }
         }
-        try w.writeAll("){");
-    }
-
-    fn close(_: Plain, w: *std.Io.Writer, _: Function) std.Io.Writer.Error!void {
-        try w.writeByte('}');
+        try testing.expect(std.mem.find(u8, text, "made f(n=2,s=\"a\\\"b\"){\n") != null);
+        try testing.expect(std.mem.find(u8, text, "hook g(){ three() \n}") != null);
+        try testing.expect(std.mem.find(u8, text, "inner") == null and std.mem.find(u8, text, "other") == null);
     }
 };
 
-test "a part's code is where it is in its file" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const file =
-        \\namespace X;
-        \\code js { one() // first }
-        \\code lua { other() }
-        \\namespace Inner {
-        \\    code js { inner() }
-        \\}
-        \\fn f(n: i32 = 2, s: string = "a\"b") void js {
-        \\    two();
-        \\}
-        \\[Export("a.dll")] fn g() void js { three() }
-        \\code js {
-        \\    four();
-        \\}
-    ;
-    var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const unit = lang.check(a, &.{.{ .path = "x.wrs", .source = file }}, .{}, &problems) catch |err| {
-        std.debug.print("{s}\n", .{problems.items[0].message});
-        return err;
-    };
-    try testing.expectEqual(2, unit.namespaces.len);
-    try testing.expect(has(&unit, 0, 0, "lua") and !has(&unit, 0, 1, "lua") and has(&unit, 0, 1, "js"));
-    const text = try written(a, &unit, 0, 0, "js", file, Plain{ .unit = &unit });
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    var n: usize = 0;
-    while (lines.next()) |l| {
-        n += 1;
-        for ([_]struct { []const u8, usize }{ .{ "one()", 2 }, .{ "two()", 8 }, .{ "three()", 10 }, .{ "four()", 12 } }) |want| {
-            if (std.mem.find(u8, l, want[0]) != null) try testing.expectEqual(want[1], n);
-        }
-    }
-    try testing.expect(std.mem.find(u8, text, "made f(n=2,s=\"a\\\"b\"){\n") != null);
-    try testing.expect(std.mem.find(u8, text, "hook g(){ three() \n}") != null);
-    try testing.expect(std.mem.find(u8, text, "inner") == null and std.mem.find(u8, text, "other") == null);
+test {
+    _ = tests;
 }

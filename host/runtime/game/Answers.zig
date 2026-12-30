@@ -63,31 +63,37 @@ pub fn letGo() void {
     x.* = .{};
 }
 
-test "an answer outlasts the next call, and what runs inside a call into the game" {
-    defer letGo();
-    const a = try (try fresh()).dupe(u8, "first");
-    const b = try (try fresh()).dupe(u8, "second");
-    try std.testing.expectEqualStrings("first", a);
-    const aside = setAside();
-    for (0..3) |_| _ = try (try fresh()).dupe(u8, "inside");
-    restore(aside);
-    try std.testing.expectEqualStrings("first", a);
-    try std.testing.expectEqualStrings("second", b);
-}
+const tests = struct {
+    test "an answer outlasts the next call, and what runs inside a call into the game" {
+        defer letGo();
+        const a = try (try fresh()).dupe(u8, "first");
+        const b = try (try fresh()).dupe(u8, "second");
+        try std.testing.expectEqualStrings("first", a);
+        const aside = setAside();
+        for (0..3) |_| _ = try (try fresh()).dupe(u8, "inside");
+        restore(aside);
+        try std.testing.expectEqualStrings("first", a);
+        try std.testing.expectEqualStrings("second", b);
+    }
 
-test "what runs inside a call into the game allocates nothing once it's warm" {
-    defer letGo();
-    for (0..2) |_| {
-        const aside = setAside();
-        _ = try (try fresh()).dupe(u8, "inside");
-        restore(aside);
+    test "what runs inside a call into the game allocates nothing once it's warm" {
+        defer letGo();
+        for (0..2) |_| {
+            const aside = setAside();
+            _ = try (try fresh()).dupe(u8, "inside");
+            restore(aside);
+        }
+        const x = each.get().?;
+        const inner = x.inner.?.arenas[0].queryCapacity() + x.inner.?.arenas[1].queryCapacity();
+        for (0..3) |_| {
+            const aside = setAside();
+            _ = try (try fresh()).dupe(u8, "inside");
+            restore(aside);
+        }
+        try std.testing.expectEqual(inner, x.inner.?.arenas[0].queryCapacity() + x.inner.?.arenas[1].queryCapacity());
     }
-    const x = each.get().?;
-    const inner = x.inner.?.arenas[0].queryCapacity() + x.inner.?.arenas[1].queryCapacity();
-    for (0..3) |_| {
-        const aside = setAside();
-        _ = try (try fresh()).dupe(u8, "inside");
-        restore(aside);
-    }
-    try std.testing.expectEqual(inner, x.inner.?.arenas[0].queryCapacity() + x.inner.?.arenas[1].queryCapacity());
+};
+
+test {
+    _ = tests;
 }

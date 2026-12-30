@@ -294,105 +294,111 @@ pub const Asked = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-/// What whoever asked hears.
-const Heard = struct {
-    times: os.atomic.Value(u32) = .init(0),
-    gone: bool = false,
-    has_path: bool = false,
+    /// What whoever asked hears.
+    const Heard = struct {
+        times: os.atomic.Value(u32) = .init(0),
+        gone: bool = false,
+        has_path: bool = false,
 
-    fn done(h: *Heard) Done {
-        return .{ .ctx = h, .func = hear };
-    }
-
-    fn hear(ctx: *anyopaque, how: How) void {
-        const h: *Heard = @ptrCast(@alignCast(ctx));
-        switch (how) {
-            .gone => h.gone = true,
-            .picked => |path| h.has_path = path != null,
+        fn done(h: *Heard) Done {
+            return .{ .ctx = h, .func = hear };
         }
-        _ = h.times.fetchAdd(1, .release);
+
+        fn hear(ctx: *anyopaque, how: How) void {
+            const h: *Heard = @ptrCast(@alignCast(ctx));
+            switch (how) {
+                .gone => h.gone = true,
+                .picked => |path| h.has_path = path != null,
+            }
+            _ = h.times.fetchAdd(1, .release);
+        }
+
+        fn wait(h: *Heard) !void {
+            for (0..5000) |_| {
+                if (h.times.load(.acquire) > 0) return;
+                os.thread.sleepMs(1);
+            }
+            return error.NeverHeard;
+        }
+    };
+
+    test "over the game it's in a dialog without the bar, cancelled as that's closed and gone with its plugin" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var windows: kit.Windows = .init(testing.allocator);
+        defer windows.deinit();
+        const panels = &h.display.overlay.panels;
+        defer panels.forget();
+        const things = &h.plugins[0].things;
+
+        var closed: Heard = .{};
+        try start(things, .{ .title = .from("Example") }, closed.done());
+        panels.follow(&windows);
+        try testing.expect(panels.anyOpen(.dialog));
+        try testing.expectEqual(.none, h.display.overlay.bar.shown.load(.monotonic));
+        try testing.expectEqualStrings("Example", panels.all.items[0].title.?);
+        panels.all.items[0].close();
+        try closed.wait();
+        try testing.expect(!closed.gone and !closed.has_path);
+
+        var picked: Heard = .{};
+        const p = try create(things, .{ .what = .folder }, picked.done());
+        _ = p.held();
+        defer p.unref();
+        try p.open();
+        p.settle("C:\\example");
+        p.settle(null);
+        try testing.expectEqual(1, picked.times.load(.acquire));
+        try testing.expect(picked.has_path);
+
+        var left: Heard = .{};
+        try start(things, .{}, left.done());
+        h.plugins[0].unload();
+        try testing.expect(left.gone);
+        var late: Heard = .{};
+        try testing.expectError(error.Closing, start(things, .{}, late.done()));
+        try testing.expectEqual(0, late.times.load(.acquire));
     }
 
-    fn wait(h: *Heard) !void {
+    test "a promise of a path is null as it's cancelled, and ends with its plugin" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var windows: kit.Windows = .init(testing.allocator);
+        defer windows.deinit();
+        const panels = &h.display.overlay.panels;
+        defer panels.forget();
+        const one = &h.plugins[0];
+        var files: Files = .{ .tasks = &one.tasks, .things = &one.things, .id = "example.first", .folder = null, .about = null };
+        const f: W.Files = .from(&files);
+
+        const given = f.pickPathAsync(.{});
+        // Its waiter gives up, so there's nothing left to answer
+        _ = given.cancel();
+        const first = f.pickPathAsync(.{});
+        defer first.drop();
+        panels.follow(&windows);
+        panels.all.items[panels.all.items.len - 1].close();
         for (0..5000) |_| {
-            if (h.times.load(.acquire) > 0) return;
+            if (first.settled()) break;
             os.thread.sleepMs(1);
-        }
-        return error.NeverHeard;
+        } else return error.NeverSettled;
+        var out: Asked.Result = undefined;
+        try first.take(&out);
+        try testing.expectEqual(null, (try out.get()).optional());
+        const last = f.pickPathAsync(.{});
+        defer last.drop();
+        one.unload();
+        try testing.expect(last.settled());
+        try testing.expectError(error.gone, last.take(&out));
     }
 };
 
-test "over the game it's in a dialog without the bar, cancelled as that's closed and gone with its plugin" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var windows: kit.Windows = .init(testing.allocator);
-    defer windows.deinit();
-    const panels = &h.display.overlay.panels;
-    defer panels.forget();
-    const things = &h.plugins[0].things;
-
-    var closed: Heard = .{};
-    try start(things, .{ .title = .from("Example") }, closed.done());
-    panels.follow(&windows);
-    try testing.expect(panels.anyOpen(.dialog));
-    try testing.expectEqual(.none, h.display.overlay.bar.shown.load(.monotonic));
-    try testing.expectEqualStrings("Example", panels.all.items[0].title.?);
-    panels.all.items[0].close();
-    try closed.wait();
-    try testing.expect(!closed.gone and !closed.has_path);
-
-    var picked: Heard = .{};
-    const p = try create(things, .{ .what = .folder }, picked.done());
-    _ = p.held();
-    defer p.unref();
-    try p.open();
-    p.settle("C:\\example");
-    p.settle(null);
-    try testing.expectEqual(1, picked.times.load(.acquire));
-    try testing.expect(picked.has_path);
-
-    var left: Heard = .{};
-    try start(things, .{}, left.done());
-    h.plugins[0].unload();
-    try testing.expect(left.gone);
-    var late: Heard = .{};
-    try testing.expectError(error.Closing, start(things, .{}, late.done()));
-    try testing.expectEqual(0, late.times.load(.acquire));
-}
-
-test "a promise of a path is null as it's cancelled, and ends with its plugin" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var windows: kit.Windows = .init(testing.allocator);
-    defer windows.deinit();
-    const panels = &h.display.overlay.panels;
-    defer panels.forget();
-    const one = &h.plugins[0];
-    var files: Files = .{ .tasks = &one.tasks, .things = &one.things, .id = "example.first", .folder = null, .about = null };
-    const f: W.Files = .from(&files);
-
-    const given = f.pickPathAsync(.{});
-    // Its waiter gives up, so there's nothing left to answer
-    _ = given.cancel();
-    const first = f.pickPathAsync(.{});
-    defer first.drop();
-    panels.follow(&windows);
-    panels.all.items[panels.all.items.len - 1].close();
-    for (0..5000) |_| {
-        if (first.settled()) break;
-        os.thread.sleepMs(1);
-    } else return error.NeverSettled;
-    var out: Asked.Result = undefined;
-    try first.take(&out);
-    try testing.expectEqual(null, (try out.get()).optional());
-    const last = f.pickPathAsync(.{});
-    defer last.drop();
-    one.unload();
-    try testing.expect(last.settled());
-    try testing.expectError(error.gone, last.take(&out));
+test {
+    _ = tests;
 }

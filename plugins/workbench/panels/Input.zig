@@ -353,14 +353,20 @@ fn merge(into: []Numbered, a: ?*const Ring(Numbered), b: ?*const Ring(Numbered))
     return into.len;
 }
 
-test "movement never pushes out the rest, and they're in order together" {
-    var rings: [2][4]Numbered = undefined;
-    var pressed: Ring(Numbered) = .{ .items = &rings[0] };
-    var moved: Ring(Numbered) = .{ .items = &rings[1] };
-    for (0..20) |i| (if (i == 1 or i == 18) &pressed else &moved).add(.{ .number = i, .event = undefined });
-    var into: [8]Numbered = undefined;
-    const n = merge(&into, &pressed, &moved);
-    try std.testing.expectEqual(6, n);
-    for (into[0..n], [_]usize{ 19, 18, 17, 16, 15, 1 }) |one, number| try std.testing.expectEqual(number, one.number);
-    try std.testing.expectEqual(2, merge(&into, &pressed, null));
+const tests = struct {
+    test "movement never pushes out the rest, and they're in order together" {
+        var rings: [2][4]Numbered = undefined;
+        var pressed: Ring(Numbered) = .{ .items = &rings[0] };
+        var moved: Ring(Numbered) = .{ .items = &rings[1] };
+        for (0..20) |i| (if (i == 1 or i == 18) &pressed else &moved).add(.{ .number = i, .event = undefined });
+        var into: [8]Numbered = undefined;
+        const n = merge(&into, &pressed, &moved);
+        try std.testing.expectEqual(6, n);
+        for (into[0..n], [_]usize{ 19, 18, 17, 16, 15, 1 }) |one, number| try std.testing.expectEqual(number, one.number);
+        try std.testing.expectEqual(2, merge(&into, &pressed, null));
+    }
+};
+
+test {
+    _ = tests;
 }

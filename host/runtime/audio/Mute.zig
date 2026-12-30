@@ -96,49 +96,55 @@ fn onEndUpdating(m: *Mute, original: @FieldType(A.ISpatialAudioObjectRenderStrea
     return original(stream);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Stands in for Windows'.
-const Fake = struct {
-    var flags: u32 = 0;
-    var bytes: [8]u8 = @splat(7);
+    /// Stands in for Windows'.
+    const Fake = struct {
+        var flags: u32 = 0;
+        var bytes: [8]u8 = @splat(7);
 
-    fn release(_: *A.IAudioRenderClient, _: u32, with: u32) callconv(.winapi) HRESULT {
-        flags = with;
-        return @fromBackingInt(0);
-    }
+        fn release(_: *A.IAudioRenderClient, _: u32, with: u32) callconv(.winapi) HRESULT {
+            flags = with;
+            return @fromBackingInt(0);
+        }
 
-    fn getBuffer(_: *A.ISpatialAudioObject, to: **u8, len: *u32) callconv(.winapi) HRESULT {
-        to.* = &bytes[0];
-        len.* = bytes.len;
-        return @fromBackingInt(0);
-    }
+        fn getBuffer(_: *A.ISpatialAudioObject, to: **u8, len: *u32) callconv(.winapi) HRESULT {
+            to.* = &bytes[0];
+            len.* = bytes.len;
+            return @fromBackingInt(0);
+        }
 
-    fn endUpdating(_: *A.ISpatialAudioObjectRenderStream) callconv(.winapi) HRESULT {
-        return @fromBackingInt(0);
+        fn endUpdating(_: *A.ISpatialAudioObjectRenderStream) callconv(.winapi) HRESULT {
+            return @fromBackingInt(0);
+        }
+    };
+
+    test "the game's buffers are silenced while it's on, and ours aren't" {
+        var m: Mute = .{ .a = testing.allocator };
+        defer m.handed.deinit(testing.allocator);
+        // None of them use the object they're called on
+        var object: usize = 0;
+        _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 1);
+        try testing.expectEqual(1, Fake.flags);
+        m.holds.store(1, .release);
+        _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 1);
+        try testing.expectEqual(1 | silent, Fake.flags);
+
+        var to: *u8 = undefined;
+        var len: u32 = 0;
+        _ = onObjectBuffer(&m, &Fake.getBuffer, @ptrCast(&object), &to, &len);
+        try testing.expectEqual(7, Fake.bytes[0]);
+        _ = onEndUpdating(&m, &Fake.endUpdating, @ptrCast(&object));
+        try testing.expectEqual(@as([8]u8, @splat(0)), Fake.bytes);
+        try testing.expectEqual(0, m.handed.items.len);
+
+        m.ours.store(std.os.windows.GetCurrentThreadId(), .monotonic);
+        _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 0);
+        try testing.expectEqual(0, Fake.flags);
     }
 };
 
-test "the game's buffers are silenced while it's on, and ours aren't" {
-    var m: Mute = .{ .a = testing.allocator };
-    defer m.handed.deinit(testing.allocator);
-    // None of them use the object they're called on
-    var object: usize = 0;
-    _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 1);
-    try testing.expectEqual(1, Fake.flags);
-    m.holds.store(1, .release);
-    _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 1);
-    try testing.expectEqual(1 | silent, Fake.flags);
-
-    var to: *u8 = undefined;
-    var len: u32 = 0;
-    _ = onObjectBuffer(&m, &Fake.getBuffer, @ptrCast(&object), &to, &len);
-    try testing.expectEqual(7, Fake.bytes[0]);
-    _ = onEndUpdating(&m, &Fake.endUpdating, @ptrCast(&object));
-    try testing.expectEqual(@as([8]u8, @splat(0)), Fake.bytes);
-    try testing.expectEqual(0, m.handed.items.len);
-
-    m.ours.store(std.os.windows.GetCurrentThreadId(), .monotonic);
-    _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 0);
-    try testing.expectEqual(0, Fake.flags);
+test {
+    _ = tests;
 }

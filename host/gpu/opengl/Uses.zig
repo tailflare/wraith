@@ -910,14 +910,20 @@ fn positive(n: i32) u32 {
     return @intCast(@max(n, 0));
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test countOf {
-    const counts = [_]i32{ 3, 6, 9 };
-    const many = countOf(.{ @as(u32, 4), @as(?*const i32, &counts[0]), @as(u32, 0), @as(?*u32, null), @as(i32, 3) }, "glMultiDrawElements");
-    try testing.expectEqual(18, many.count);
-    const some = countOf(.{ @as(u32, 4), @as(i32, 7), @as(i32, 30), @as(i32, 5) }, "glDrawArraysInstanced");
-    try testing.expectEqual(30, some.count);
-    try testing.expectEqual(5, some.instances);
-    try testing.expectEqual(12, countOf(.{ @as(u32, 4), @as(u32, 0), @as(u32, 9), @as(i32, 12), @as(u32, 0) }, "glDrawRangeElements").count);
+    test countOf {
+        const counts = [_]i32{ 3, 6, 9 };
+        const many = countOf(.{ @as(u32, 4), @as(?*const i32, &counts[0]), @as(u32, 0), @as(?*u32, null), @as(i32, 3) }, "glMultiDrawElements");
+        try testing.expectEqual(18, many.count);
+        const some = countOf(.{ @as(u32, 4), @as(i32, 7), @as(i32, 30), @as(i32, 5) }, "glDrawArraysInstanced");
+        try testing.expectEqual(30, some.count);
+        try testing.expectEqual(5, some.instances);
+        try testing.expectEqual(12, countOf(.{ @as(u32, 4), @as(u32, 0), @as(u32, 9), @as(i32, 12), @as(u32, 0) }, "glDrawRangeElements").count);
+    }
+};
+
+test {
+    _ = tests;
 }

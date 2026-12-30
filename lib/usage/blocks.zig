@@ -141,37 +141,43 @@ fn free(_: *anyopaque, memory: []u8, alignment: Alignment, ret: usize) void {
     s.freed[class] = @intFromPtr(memory.ptr);
 }
 
-/// As it's used, so its pages are known.
-const recorded = @import("pages.zig").small;
+const tests = struct {
+    /// As it's used, so its pages are known.
+    const recorded = @import("pages.zig").small;
 
-test "threads share it, and what one frees another gets" {
-    const Worker = struct {
-        fn run(failed: *atomic.Value(bool), seed: u8) void {
-            var all: [64][]u8 = @splat(&.{});
-            for (0..4000) |i| {
-                const x = &all[(i * 7) % all.len];
-                for (x.*) |b| if (b != seed) failed.store(true, .monotonic);
-                if (x.len > 0) recorded.free(x.*);
-                x.* = recorded.alloc(u8, 1 + (i * 37) % 3000) catch return failed.store(true, .monotonic);
-                @memset(x.*, seed);
+    test "threads share it, and what one frees another gets" {
+        const Worker = struct {
+            fn run(failed: *atomic.Value(bool), seed: u8) void {
+                var all: [64][]u8 = @splat(&.{});
+                for (0..4000) |i| {
+                    const x = &all[(i * 7) % all.len];
+                    for (x.*) |b| if (b != seed) failed.store(true, .monotonic);
+                    if (x.len > 0) recorded.free(x.*);
+                    x.* = recorded.alloc(u8, 1 + (i * 37) % 3000) catch return failed.store(true, .monotonic);
+                    @memset(x.*, seed);
+                }
+                for (all) |x| recorded.free(x);
             }
-            for (all) |x| recorded.free(x);
-        }
-    };
-    var failed: atomic.Value(bool) = .init(false);
-    var threads: [8]std.Thread = undefined;
-    for (&threads, 1..) |*t, i| t.* = try .spawn(.{}, Worker.run, .{ &failed, @as(u8, @intCast(i)) });
-    for (threads) |t| t.join();
-    try std.testing.expect(!failed.load(.monotonic));
-}
-
-test "nothing it has is near a module" {
-    if (os.memory.near_reaches_all) return error.SkipZigTest;
-    for ([_]usize{ 8, 5000, size, 10 * size }) |len| {
-        const got = try recorded.alloc(u8, len);
-        defer recorded.free(got);
-        const at = @intFromPtr(got.ptr);
-        const main = os.module.mainBase();
-        try std.testing.expect((if (at > main) at - main else main - at) > os.memory.near_range);
+        };
+        var failed: atomic.Value(bool) = .init(false);
+        var threads: [8]std.Thread = undefined;
+        for (&threads, 1..) |*t, i| t.* = try .spawn(.{}, Worker.run, .{ &failed, @as(u8, @intCast(i)) });
+        for (threads) |t| t.join();
+        try std.testing.expect(!failed.load(.monotonic));
     }
+
+    test "nothing it has is near a module" {
+        if (os.memory.near_reaches_all) return error.SkipZigTest;
+        for ([_]usize{ 8, 5000, size, 10 * size }) |len| {
+            const got = try recorded.alloc(u8, len);
+            defer recorded.free(got);
+            const at = @intFromPtr(got.ptr);
+            const main = os.module.mainBase();
+            try std.testing.expect((if (at > main) at - main else main - at) > os.memory.near_range);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

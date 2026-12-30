@@ -31,12 +31,18 @@ pub fn message(m: *const Message) []const u8 {
     return m.text;
 }
 
-test "all of it, however long, and of itself" {
-    var m: Message = .init(std.testing.allocator);
-    defer m.deinit();
-    try std.testing.expectEqualStrings("", m.message());
-    const long: [5000]u8 = @splat('x');
-    m.set(&long);
-    m.print("y{s}", .{m.message()});
-    try std.testing.expectEqualStrings("y" ++ long, m.message());
+const tests = struct {
+    test "all of it, however long, and of itself" {
+        var m: Message = .init(std.testing.allocator);
+        defer m.deinit();
+        try std.testing.expectEqualStrings("", m.message());
+        const long: [5000]u8 = @splat('x');
+        m.set(&long);
+        m.print("y{s}", .{m.message()});
+        try std.testing.expectEqualStrings("y" ++ long, m.message());
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -534,24 +534,30 @@ pub fn Values(comptime R: type) type {
     };
 }
 
-test "numbers and flags read from their bytes" {
-    const T = struct {
-        fn expect(wanted: Value, kind: t.ElementType, bits: u64) !void {
-            try std.testing.expectEqual(wanted, plain(kind, &bits));
-        }
-    };
-    try T.expect(.{ .integer = -5 }, .i4, @as(u32, @bitCast(@as(i32, -5))));
-    try T.expect(.{ .flag = true }, .boolean, 1);
-    try T.expect(.{ .number = 0.5 }, .r4, @as(u32, @bitCast(@as(f32, 0.5))));
-    try T.expect(.{ .number = 0.25 }, .r8, @bitCast(@as(f64, 0.25)));
-}
+const tests = struct {
+    test "numbers and flags read from their bytes" {
+        const T = struct {
+            fn expect(wanted: Value, kind: t.ElementType, bits: u64) !void {
+                try std.testing.expectEqual(wanted, plain(kind, &bits));
+            }
+        };
+        try T.expect(.{ .integer = -5 }, .i4, @as(u32, @bitCast(@as(i32, -5))));
+        try T.expect(.{ .flag = true }, .boolean, 1);
+        try T.expect(.{ .number = 0.5 }, .r4, @as(u32, @bitCast(@as(f32, 0.5))));
+        try T.expect(.{ .number = 0.25 }, .r8, @bitCast(@as(f64, 0.25)));
+    }
 
-test "what's a whole number, and what's one character" {
-    const expect = std.testing.expectEqual;
-    try expect(5, wholeOf(.{ .number = 5 }));
-    try expect(null, wholeOf(.{ .number = 5.5 }));
-    try expect(null, wholeOf(.{ .number = std.math.nan(f64) }));
-    try expect('x', unitOf("x"));
-    try expect(0x20ac, unitOf("\u{20ac}"));
-    for ([_][]const u8{ "", "xy", "\u{1f600}" }) |text| try expect(null, unitOf(text));
+    test "what's a whole number, and what's one character" {
+        const expect = std.testing.expectEqual;
+        try expect(5, wholeOf(.{ .number = 5 }));
+        try expect(null, wholeOf(.{ .number = 5.5 }));
+        try expect(null, wholeOf(.{ .number = std.math.nan(f64) }));
+        try expect('x', unitOf("x"));
+        try expect(0x20ac, unitOf("\u{20ac}"));
+        for ([_][]const u8{ "", "xy", "\u{1f600}" }) |text| try expect(null, unitOf(text));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -582,169 +582,175 @@ fn cutOut(gpa: Allocator, out: *std.ArrayList(Span), span: Span, skip: []const S
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "skips cut spans, overlapping, nested and past the end" {
-    var out: std.ArrayList(Span) = .empty;
-    defer out.deinit(testing.allocator);
-    const skip = [_]Span{
-        .{ .start = 0, .len = 105 },
-        .{ .start = 110, .len = 20 },
-        .{ .start = 112, .len = 3 },
-        .{ .start = 125, .len = 10 },
-        .{ .start = 190, .len = 50 },
+    test "skips cut spans, overlapping, nested and past the end" {
+        var out: std.ArrayList(Span) = .empty;
+        defer out.deinit(testing.allocator);
+        const skip = [_]Span{
+            .{ .start = 0, .len = 105 },
+            .{ .start = 110, .len = 20 },
+            .{ .start = 112, .len = 3 },
+            .{ .start = 125, .len = 10 },
+            .{ .start = 190, .len = 50 },
+        };
+        var at: usize = 0;
+        try cutOut(testing.allocator, &out, .{ .start = 100, .len = 100 }, &skip, &at);
+        try cutOut(testing.allocator, &out, .{ .start = 300, .len = 10 }, &skip, &at);
+        try testing.expectEqualSlices(Span, &.{
+            .{ .start = 105, .len = 5 },
+            .{ .start = 135, .len = 55 },
+            .{ .start = 300, .len = 10 },
+        }, out.items);
+    }
+
+    test "only the memory asked for is searched" {
+        const all = try testing.allocator.alloc(u8, 3 << 16);
+        defer testing.allocator.free(all);
+        const from = @intFromPtr(all.ptr) + 100;
+        const got = try spans(testing.allocator, .{ .from = from, .to = from + (1 << 16) }, &.{});
+        defer testing.allocator.free(got);
+        try testing.expectEqualSlices(Span, &.{.{ .start = from, .len = 1 << 16 }}, got);
+        const none = try spans(testing.allocator, .{ .from = from, .to = from }, &.{});
+        defer testing.allocator.free(none);
+        try testing.expectEqual(0, none.len);
+    }
+
+    /// A search on one thread, with its file in its own folder.
+    const Trial = struct {
+        tmp: testing.TmpDir,
+        s: Search,
+
+        fn init(options: Options) !Trial {
+            var tmp = testing.tmpDir(.{});
+            errdefer tmp.cleanup();
+            const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+            defer testing.allocator.free(dir);
+            const path = try std.fs.path.join(testing.allocator, &.{ dir, "search.bin" });
+            defer testing.allocator.free(path);
+            return .{ .tmp = tmp, .s = try .init(testing.allocator, path, options) };
+        }
+
+        fn deinit(t: *Trial) void {
+            t.s.deinit();
+            t.tmp.cleanup();
+        }
+
+        fn run(t: *Trial) !u64 {
+            var w: Worker = try .init(testing.allocator, t.s.size);
+            defer w.deinit(testing.allocator);
+            t.s.work(&w);
+            try t.s.end();
+            return t.s.count();
+        }
+
+        fn next(t: *Trial, compare: Compare, value: []const u8) !u64 {
+            try t.s.next(compare, value, "");
+            return t.run();
+        }
+
+        fn hit(t: *Trial, i: u64) !W.SearchHit {
+            var got: [1]W.SearchHit = undefined;
+            try testing.expectEqual(1, t.s.page(i, &got));
+            return got[0];
+        }
     };
-    var at: usize = 0;
-    try cutOut(testing.allocator, &out, .{ .start = 100, .len = 100 }, &skip, &at);
-    try cutOut(testing.allocator, &out, .{ .start = 300, .len = 10 }, &skip, &at);
-    try testing.expectEqualSlices(Span, &.{
-        .{ .start = 105, .len = 5 },
-        .{ .start = 135, .len = 55 },
-        .{ .start = 300, .len = 10 },
-    }, out.items);
-}
 
-test "only the memory asked for is searched" {
-    const all = try testing.allocator.alloc(u8, 3 << 16);
-    defer testing.allocator.free(all);
-    const from = @intFromPtr(all.ptr) + 100;
-    const got = try spans(testing.allocator, .{ .from = from, .to = from + (1 << 16) }, &.{});
-    defer testing.allocator.free(got);
-    try testing.expectEqualSlices(Span, &.{.{ .start = from, .len = 1 << 16 }}, got);
-    const none = try spans(testing.allocator, .{ .from = from, .to = from }, &.{});
-    defer testing.allocator.free(none);
-    try testing.expectEqual(0, none.len);
-}
-
-/// A search on one thread, with its file in its own folder.
-const Trial = struct {
-    tmp: testing.TmpDir,
-    s: Search,
-
-    fn init(options: Options) !Trial {
-        var tmp = testing.tmpDir(.{});
-        errdefer tmp.cleanup();
-        const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-        defer testing.allocator.free(dir);
-        const path = try std.fs.path.join(testing.allocator, &.{ dir, "search.bin" });
-        defer testing.allocator.free(path);
-        return .{ .tmp = tmp, .s = try .init(testing.allocator, path, options) };
+    fn spanOf(memory: anytype) Span {
+        const bytes = std.mem.sliceAsBytes(memory);
+        return .{ .start = @intFromPtr(bytes.ptr), .len = bytes.len };
     }
 
-    fn deinit(t: *Trial) void {
-        t.s.deinit();
-        t.tmp.cleanup();
+    test "values are found, then fewer of them, in the file and then in a list, and the last pass undone" {
+        var t: Trial = try .init(.{ .kind = .u32, .list_below = 16 });
+        defer t.deinit();
+        // More than a chunk, every 7th a 5
+        const memory = try testing.allocator.alloc(u32, chunkLen() / 4 * 3);
+        defer testing.allocator.free(memory);
+        for (memory, 0..) |*v, i| v.* = if (i % 7 == 0) 5 else @intCast(i + 100);
+        try t.s.first(&.{spanOf(memory)}, .equal, "5", "");
+        const fives = (memory.len + 6) / 7;
+        try testing.expectEqual(fives, try t.run());
+        try testing.expect(t.s.sides[t.s.turn].list == null);
+        try testing.expect(!t.s.undo());
+
+        // Half of them go up
+        for (memory, 0..) |*v, i| if (i % 14 == 0) {
+            v.* = 9;
+        };
+        const nines = (memory.len + 13) / 14;
+        try testing.expectEqual(0, try t.next(.decreased, ""));
+        // Undo, so it uses the values from before
+        try testing.expect(t.s.undo());
+        try testing.expectEqual(fives, t.s.count());
+        try testing.expect(!t.s.undo());
+        try testing.expectEqual(nines, try t.next(.increased, ""));
+        try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
+
+        // Cancelling leaves it unchanged
+        try t.s.next(.equal, "9", "");
+        t.s.cancel();
+        try testing.expectError(error.Cancelled, t.run());
+        try testing.expectEqual(nines, t.s.count());
+
+        // Few enough to list
+        memory[14] = 8;
+        try testing.expectEqual(1, try t.next(.decreasedBy, "1"));
+        try testing.expect(t.s.sides[t.s.turn].list != null);
+        try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 8 }, try t.hit(0));
+        // Back in the file
+        try testing.expect(t.s.undo());
+        try testing.expectEqual(nines, t.s.count());
+        try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
+        try testing.expectEqual(1, try t.next(.changed, ""));
+
+        // And from a list to another
+        memory[14] = 7;
+        try testing.expectEqual(0, try t.next(.unchanged, ""));
+        try testing.expect(t.s.file == null);
+        try testing.expect(t.s.undo());
+        try testing.expectEqual(1, try t.next(.decreased, ""));
+        try testing.expectEqual(4, t.s.passes);
     }
 
-    fn run(t: *Trial) !u64 {
-        var w: Worker = try .init(testing.allocator, t.s.size);
-        defer w.deinit(testing.allocator);
-        t.s.work(&w);
-        try t.s.end();
-        return t.s.count();
+    test "an unknown value finds everything, and values across chunks are found" {
+        var t: Trial = try .init(.{ .kind = .u16, .aligned = false, .list_below = 0 });
+        defer t.deinit();
+        const memory = try testing.allocator.alloc(u8, chunkLen() * 2);
+        defer testing.allocator.free(memory);
+        @memset(memory, 0);
+        try testing.expectError(error.NoFirst, t.s.first(&.{spanOf(memory)}, .changed, "", ""));
+        try t.s.first(&.{spanOf(memory)}, .unknown, "", "");
+        try testing.expectEqual(memory.len - 1, try t.run());
+
+        // One across the chunks' edge
+        const edge = chunkLen() - 1;
+        std.mem.writeInt(u16, memory[edge..][0..2], 0x1234, .little);
+        try testing.expectEqual(1, try t.next(.equal, "0x1234"));
+        try testing.expectEqual(@intFromPtr(&memory[edge]), (try t.hit(0)).address);
     }
 
-    fn next(t: *Trial, compare: Compare, value: []const u8) !u64 {
-        try t.s.next(compare, value, "");
-        return t.run();
-    }
+    test "text is found with case ignored, and memory that's skipped isn't searched" {
+        var t: Trial = try .init(.{ .kind = .text, .ignore_case = true });
+        defer t.deinit();
+        var memory = "a Hello, then HELLO, then hello".*;
+        const all = spanOf(&memory);
+        var out: std.ArrayList(Span) = .empty;
+        defer out.deinit(testing.allocator);
+        // Not the second
+        var at: usize = 0;
+        try cutOut(testing.allocator, &out, all, &.{.{ .start = all.start + 14, .len = 5 }}, &at);
+        try testing.expectEqual(2, out.items.len);
 
-    fn hit(t: *Trial, i: u64) !W.SearchHit {
-        var got: [1]W.SearchHit = undefined;
-        try testing.expectEqual(1, t.s.page(i, &got));
-        return got[0];
+        try t.s.first(out.items, .equal, "hello", "");
+        try testing.expectEqual(2, try t.run());
+        memory[2] = 'J';
+        try testing.expectError(error.OtherLength, t.s.next(.equal, "jell", ""));
+        try testing.expectEqual(1, try t.next(.changed, ""));
     }
 };
 
-fn spanOf(memory: anytype) Span {
-    const bytes = std.mem.sliceAsBytes(memory);
-    return .{ .start = @intFromPtr(bytes.ptr), .len = bytes.len };
-}
-
-test "values are found, then fewer of them, in the file and then in a list, and the last pass undone" {
-    var t: Trial = try .init(.{ .kind = .u32, .list_below = 16 });
-    defer t.deinit();
-    // More than a chunk, every 7th a 5
-    const memory = try testing.allocator.alloc(u32, chunkLen() / 4 * 3);
-    defer testing.allocator.free(memory);
-    for (memory, 0..) |*v, i| v.* = if (i % 7 == 0) 5 else @intCast(i + 100);
-    try t.s.first(&.{spanOf(memory)}, .equal, "5", "");
-    const fives = (memory.len + 6) / 7;
-    try testing.expectEqual(fives, try t.run());
-    try testing.expect(t.s.sides[t.s.turn].list == null);
-    try testing.expect(!t.s.undo());
-
-    // Half of them go up
-    for (memory, 0..) |*v, i| if (i % 14 == 0) {
-        v.* = 9;
-    };
-    const nines = (memory.len + 13) / 14;
-    try testing.expectEqual(0, try t.next(.decreased, ""));
-    // Undo, so it uses the values from before
-    try testing.expect(t.s.undo());
-    try testing.expectEqual(fives, t.s.count());
-    try testing.expect(!t.s.undo());
-    try testing.expectEqual(nines, try t.next(.increased, ""));
-    try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
-
-    // Cancelling leaves it unchanged
-    try t.s.next(.equal, "9", "");
-    t.s.cancel();
-    try testing.expectError(error.Cancelled, t.run());
-    try testing.expectEqual(nines, t.s.count());
-
-    // Few enough to list
-    memory[14] = 8;
-    try testing.expectEqual(1, try t.next(.decreasedBy, "1"));
-    try testing.expect(t.s.sides[t.s.turn].list != null);
-    try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 8 }, try t.hit(0));
-    // Back in the file
-    try testing.expect(t.s.undo());
-    try testing.expectEqual(nines, t.s.count());
-    try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
-    try testing.expectEqual(1, try t.next(.changed, ""));
-
-    // And from a list to another
-    memory[14] = 7;
-    try testing.expectEqual(0, try t.next(.unchanged, ""));
-    try testing.expect(t.s.file == null);
-    try testing.expect(t.s.undo());
-    try testing.expectEqual(1, try t.next(.decreased, ""));
-    try testing.expectEqual(4, t.s.passes);
-}
-
-test "an unknown value finds everything, and values across chunks are found" {
-    var t: Trial = try .init(.{ .kind = .u16, .aligned = false, .list_below = 0 });
-    defer t.deinit();
-    const memory = try testing.allocator.alloc(u8, chunkLen() * 2);
-    defer testing.allocator.free(memory);
-    @memset(memory, 0);
-    try testing.expectError(error.NoFirst, t.s.first(&.{spanOf(memory)}, .changed, "", ""));
-    try t.s.first(&.{spanOf(memory)}, .unknown, "", "");
-    try testing.expectEqual(memory.len - 1, try t.run());
-
-    // One across the chunks' edge
-    const edge = chunkLen() - 1;
-    std.mem.writeInt(u16, memory[edge..][0..2], 0x1234, .little);
-    try testing.expectEqual(1, try t.next(.equal, "0x1234"));
-    try testing.expectEqual(@intFromPtr(&memory[edge]), (try t.hit(0)).address);
-}
-
-test "text is found with case ignored, and memory that's skipped isn't searched" {
-    var t: Trial = try .init(.{ .kind = .text, .ignore_case = true });
-    defer t.deinit();
-    var memory = "a Hello, then HELLO, then hello".*;
-    const all = spanOf(&memory);
-    var out: std.ArrayList(Span) = .empty;
-    defer out.deinit(testing.allocator);
-    // Not the second
-    var at: usize = 0;
-    try cutOut(testing.allocator, &out, all, &.{.{ .start = all.start + 14, .len = 5 }}, &at);
-    try testing.expectEqual(2, out.items.len);
-
-    try t.s.first(out.items, .equal, "hello", "");
-    try testing.expectEqual(2, try t.run());
-    memory[2] = 'J';
-    try testing.expectError(error.OtherLength, t.s.next(.equal, "jell", ""));
-    try testing.expectEqual(1, try t.next(.changed, ""));
+test {
+    _ = tests;
 }

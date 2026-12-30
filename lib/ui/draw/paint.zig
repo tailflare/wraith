@@ -927,40 +927,46 @@ fn offset(s: *Shape, by: f32) void {
     for (0..s.len) |i| s.points[i] = moved(was.slice(), i, by);
 }
 
-test "colours" {
-    try std.testing.expectEqual(0xFFFFF23D, rgb(0x3df2ff));
-    try std.testing.expectEqual(rgb(0x3df2ff), parse("#3df2ff").?);
-    try std.testing.expectEqual(null, parse("3df2ff0"));
-    try std.testing.expectEqual(0x80FFFFFF, fade(rgb(0xffffff), 0.5));
-    try std.testing.expectEqual(rgb(0x808080), mix(rgb(0), rgb(0xffffff), 0.5));
-}
+const tests = struct {
+    test "colours" {
+        try std.testing.expectEqual(0xFFFFF23D, rgb(0x3df2ff));
+        try std.testing.expectEqual(rgb(0x3df2ff), parse("#3df2ff").?);
+        try std.testing.expectEqual(null, parse("3df2ff0"));
+        try std.testing.expectEqual(0x80FFFFFF, fade(rgb(0xffffff), 0.5));
+        try std.testing.expectEqual(rgb(0x808080), mix(rgb(0), rgb(0xffffff), 0.5));
+    }
 
-test "capitals" {
-    const from = [_]c.ImWchar{ 'a', 0xE9, 0xF7, 0x3C3, 0x44F, 0x451, 0x119, 'Z', '1', 0xDF };
-    const to = [_]c.ImWchar{ 'A', 0xC9, 0xF7, 0x3A3, 0x42F, 0x401, 0x118, 'Z', '1', 0xDF };
-    for (from, to) |a, b| try std.testing.expectEqual(b, capital(a));
-}
+    test "capitals" {
+        const from = [_]c.ImWchar{ 'a', 0xE9, 0xF7, 0x3C3, 0x44F, 0x451, 0x119, 'Z', '1', 0xDF };
+        const to = [_]c.ImWchar{ 'A', 0xC9, 0xF7, 0x3A3, 0x42F, 0x401, 0x118, 'Z', '1', 0xDF };
+        for (from, to) |a, b| try std.testing.expectEqual(b, capital(a));
+    }
 
-test "offsetting a cut shape keeps its edges square" {
-    var s: Shape = .cut(.{ .x = 0, .y = 0, .w = 100, .h = 50 }, 10, 10);
-    offset(&s, -1);
-    try std.testing.expectApproxEqAbs(1, s.points[0].x, 0.001);
-    try std.testing.expectApproxEqAbs(99, s.points[2].x, 0.001);
-    try std.testing.expectApproxEqAbs(49, s.points[4].y, 0.001);
-}
+    test "offsetting a cut shape keeps its edges square" {
+        var s: Shape = .cut(.{ .x = 0, .y = 0, .w = 100, .h = 50 }, 10, 10);
+        offset(&s, -1);
+        try std.testing.expectApproxEqAbs(1, s.points[0].x, 0.001);
+        try std.testing.expectApproxEqAbs(99, s.points[2].x, 0.001);
+        try std.testing.expectApproxEqAbs(49, s.points[4].y, 0.001);
+    }
 
-test "keeping part of a gradient" {
-    // Its right follows a cut corner
-    const points = [_]Corner{ .{ .at = .{ .x = 0, .y = 40 }, .along = 40, .cover = 1 }, .{ .at = .{ .x = 100, .y = 40 }, .along = 40, .cover = 1 }, .{ .at = .{ .x = 90, .y = 50 }, .along = 50, .cover = 0 }, .{ .at = .{ .x = 0, .y = 50 }, .along = 50, .cover = 0 } };
-    var buf: [2][max_cut]Corner = undefined;
-    const low = cut(cut(&points, 45, 1, &buf[0]), 60, -1, &buf[1]);
-    try std.testing.expectEqual(4, low.len);
-    for (low) |v| try std.testing.expect(v.along >= 45 and v.at.x <= 95.001 and v.cover <= 0.501);
-    try std.testing.expectEqual(0, cut(&points, 51, 1, &buf[0]).len);
-}
+    test "keeping part of a gradient" {
+        // Its right follows a cut corner
+        const points = [_]Corner{ .{ .at = .{ .x = 0, .y = 40 }, .along = 40, .cover = 1 }, .{ .at = .{ .x = 100, .y = 40 }, .along = 40, .cover = 1 }, .{ .at = .{ .x = 90, .y = 50 }, .along = 50, .cover = 0 }, .{ .at = .{ .x = 0, .y = 50 }, .along = 50, .cover = 0 } };
+        var buf: [2][max_cut]Corner = undefined;
+        const low = cut(cut(&points, 45, 1, &buf[0]), 60, -1, &buf[1]);
+        try std.testing.expectEqual(4, low.len);
+        for (low) |v| try std.testing.expect(v.along >= 45 and v.at.x <= 95.001 and v.cover <= 0.501);
+        try std.testing.expectEqual(0, cut(&points, 51, 1, &buf[0]).len);
+    }
 
-test "which way an outline goes round" {
-    const square = [_]Vec2f{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 }, .{ .x = 9, .y = 9 }, .{ .x = 0, .y = 9 } };
-    try std.testing.expectEqual(1, turn(&square));
-    try std.testing.expectEqual(-1, turn(&.{ square[3], square[2], square[1], square[0] }));
+    test "which way an outline goes round" {
+        const square = [_]Vec2f{ .{ .x = 0, .y = 0 }, .{ .x = 9, .y = 0 }, .{ .x = 9, .y = 9 }, .{ .x = 0, .y = 9 } };
+        try std.testing.expectEqual(1, turn(&square));
+        try std.testing.expectEqual(-1, turn(&.{ square[3], square[2], square[1], square[0] }));
+    }
+};
+
+test {
+    _ = tests;
 }

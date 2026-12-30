@@ -158,12 +158,15 @@ fn hear(message: fxr.Str) callconv(.c) void {
     w.said.print(w.a, "{s}\n", .{line}) catch {};
 }
 
-test {
-    _ = dotnet;
-}
+const tests = struct {
+    test "there's none to join" {
+        var why: Why = .init(std.testing.allocator);
+        defer why.deinit();
+        try std.testing.expectError(error.NotRunning, join(std.testing.allocator, "C:\\none.json", &why));
+    }
+};
 
-test "there's none to join" {
-    var why: Why = .init(std.testing.allocator);
-    defer why.deinit();
-    try std.testing.expectError(error.NotRunning, join(std.testing.allocator, "C:\\none.json", &why));
+test {
+    _ = tests;
+    _ = dotnet;
 }

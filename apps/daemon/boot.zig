@@ -333,9 +333,15 @@ fn mapped(err: inject.Error) Error {
     };
 }
 
-test "processes by name" {
-    const self = std.os.windows.GetCurrentProcessId();
-    var buf: [16]u8 = undefined;
-    try std.testing.expectEqual(self, try pidOf(try std.fmt.bufPrint(&buf, "{d}", .{self})));
-    try std.testing.expectError(error.NotFound, pidOf("no-such-game.example"));
+const tests = struct {
+    test "processes by name" {
+        const self = std.os.windows.GetCurrentProcessId();
+        var buf: [16]u8 = undefined;
+        try std.testing.expectEqual(self, try pidOf(try std.fmt.bufPrint(&buf, "{d}", .{self})));
+        try std.testing.expectError(error.NotFound, pidOf("no-such-game.example"));
+    }
+};
+
+test {
+    _ = tests;
 }

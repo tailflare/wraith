@@ -177,18 +177,24 @@ pub const Pixels = struct { width: u32, height: u32, data: [*]const u8 };
 /// A part of a texture, in pixels.
 pub const Region = struct { x: u32, y: u32, width: u32, height: u32 };
 
-test "a clip in pixels, and where a command is in every list together" {
-    var f: Frame = .{ .lists = &.{}, .origin = .{ 10, 0 }, .scale = 2, .width = 100, .height = 50 };
-    try std.testing.expectEqual([4]i32{ 10, 4, 60, 50 }, f.cut(.{ 15, 2, 40, 900 }).?);
-    try std.testing.expectEqual(null, f.cut(.{ 70, 0, 80, 10 }));
+const tests = struct {
+    test "a clip in pixels, and where a command is in every list together" {
+        var f: Frame = .{ .lists = &.{}, .origin = .{ 10, 0 }, .scale = 2, .width = 100, .height = 50 };
+        try std.testing.expectEqual([4]i32{ 10, 4, 60, 50 }, f.cut(.{ 15, 2, 40, 900 }).?);
+        try std.testing.expectEqual(null, f.cut(.{ 70, 0, 80, 10 }));
 
-    const corner: Vertex = .{};
-    const all: [4]f32 = .{ 0, 0, 900, 900 };
-    f.lists = &.{
-        .{ .vertices = &@as([3]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 0, .first = 0, .count = 3, .vertex = 0 }} },
-        .{ .vertices = &@as([5]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2, 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 7, .first = 3, .count = 3, .vertex = 1 }} },
-    };
-    var draws = f.draws();
-    try std.testing.expectEqual(Draws.Draw{ .cut = .{ 0, 0, 100, 50 }, .texture = 7, .first = 6, .count = 3, .vertex = 4, .vertices = 4, .erase = false, .sharp = false }, draws.next().?);
-    try std.testing.expectEqual(null, draws.next());
+        const corner: Vertex = .{};
+        const all: [4]f32 = .{ 0, 0, 900, 900 };
+        f.lists = &.{
+            .{ .vertices = &@as([3]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 0, .first = 0, .count = 3, .vertex = 0 }} },
+            .{ .vertices = &@as([5]Vertex, @splat(corner)), .indices = &.{ 0, 1, 2, 0, 1, 2 }, .commands = &.{.{ .clip = all, .texture = 7, .first = 3, .count = 3, .vertex = 1 }} },
+        };
+        var draws = f.draws();
+        try std.testing.expectEqual(Draws.Draw{ .cut = .{ 0, 0, 100, 50 }, .texture = 7, .first = 6, .count = 3, .vertex = 4, .vertices = 4, .erase = false, .sharp = false }, draws.next().?);
+        try std.testing.expectEqual(null, draws.next());
+    }
+};
+
+test {
+    _ = tests;
 }

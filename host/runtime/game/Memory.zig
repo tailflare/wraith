@@ -324,156 +324,162 @@ fn regionOf(a: std.mem.Allocator, r: os.memory.Region) W.MemoryRegion {
     return out;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "values read and write as their types, and what isn't there is an error that says where" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    var bytes: [16]u8 align(8) = @splat(0);
-    const at = @intFromPtr(&bytes);
-    try m.writeF32(at + 1, 1.5);
-    try testing.expectEqual(1.5, try m.readF32(at + 1));
-    try m.writeI16(at + 8, -2);
-    try testing.expectEqual(-2, try m.readI16(at + 8));
-    try testing.expectEqual(0xFFFE, try m.readU16(at + 8));
-    try m.write(at, &[_]u8{ 1, 2, 3 });
-    var three: [3]u8 = undefined;
-    try m.read(at, &three);
-    try testing.expectEqualSlices(u8, &.{ 1, 2, 3 }, &three);
-    try testing.expectError(error.Unwritable, m.writeU32(8, 1));
-    try testing.expectError(error.Unreadable, m.readU32(0x10));
-    try testing.expectEqualStrings("can't read 0x10", rt.explanation(h.runtime, error.Unreadable));
-}
-
-test "text reads to its 0, and pointers follow" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    var text: [16]u8 = @splat(0xFF);
-    const at = @intFromPtr(&text);
-    try m.writeText(at, "hello");
-    try testing.expectEqualStrings("hello", (try m.readText(at, 100)));
-    try testing.expectEqualStrings("hel", (try m.readText(at, 3)));
-    var wide: [16]u16 = @splat(0xFFFF);
-    // What it just gave is good to hand it
-    try m.writeText16(@intFromPtr(&wide), try m.readText(at, 100));
-    try testing.expectEqualStrings("hello", (try m.readText16(@intFromPtr(&wide), 100)));
-    try testing.expectError(error.Unreadable, m.readText(0x10, 4));
-
-    // [[outer] + a pointer] + 4
-    var target: [2]u32 = .{ 1, 2 };
-    var inner: [2]usize = .{ 0, @intFromPtr(&target) };
-    const outer: usize = @intFromPtr(&inner);
-    try testing.expectEqual(@intFromPtr(&target[1]), try m.follow(@intFromPtr(&outer), &[_]isize{ @sizeOf(usize), 4 }));
-    try testing.expectError(error.Unreadable, m.follow(0, &[_]isize{0}));
-}
-
-test "regions and modules say where things are" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    const exe = m.main();
-    try testing.expect(exe.base != 0 and exe.size > 0 and std.ascii.endsWithIgnoreCase(exe.name.slice(), ".exe"));
-    const text = try mem.Module.main().code();
-    const r = try m.regionAt(text.start + 0x1234);
-    try testing.expectEqual(text.start, r.start);
-    try testing.expect(r.readable and r.executable and !r.writable);
-    try testing.expectEqualStrings(".text", r.section.slice());
-    try testing.expectEqual(exe.base, (try m.moduleAt(text.start)).base);
-    try testing.expectError(error.NotFound, m.module("nothing-here.dll"));
-    try testing.expect(try m.exported("kernel32.dll", "GetProcAddress") != 0);
-    try testing.expectError(error.NotFound, m.exported("kernel32.dll", "NothingHere"));
-    const all = m.modules();
-    try testing.expectEqual(m.main().base, all[0].base);
-    try testing.expect(all.len > 1 and std.mem.endsWith(u8, all[0].path.slice(), all[0].name.slice()));
-    const name = m.main().name;
-    const parts = (try m.regions(name.slice(), false));
-    try testing.expect(parts.len > 1 and parts[0].start == exe.base);
-
-    const taken = try os.memory.allocAny(1 << 16);
-    defer os.memory.free(taken);
-    const at = @intFromPtr(taken.ptr);
-    const free = m.freeRanges();
-    try testing.expect(free.len > 0);
-    for (free) |f| try testing.expect(f.size > 0 and (at < f.start or at - f.start >= f.size));
-}
-
-test "text in every encoding, and what one can't write" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    const Case = struct { W.TextEncoding, []const u8, []const u8 };
-    for ([_]Case{
-        .{ .utf8, "é", "é" },
-        .{ .latin1, "\xE9", "é" },
-        .{ .cp1252, "\x80", "€" },
-        .{ .shiftJis, "\x83\x4A\x83\x43", "カイ" },
-        .{ .gbk, "\xC4\xE3", "你" },
-        .{ .big5, "\xA7\x41", "你" },
-        .{ .eucKr, "\xC7\xD1", "한" },
-    }) |case| {
-        try testing.expectEqualStrings(case[2], try m.decode(case[1], case[0]));
-        try testing.expectEqualSlices(u8, case[1], try m.encode(case[2], case[0]));
+    test "values read and write as their types, and what isn't there is an error that says where" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        var bytes: [16]u8 align(8) = @splat(0);
+        const at = @intFromPtr(&bytes);
+        try m.writeF32(at + 1, 1.5);
+        try testing.expectEqual(1.5, try m.readF32(at + 1));
+        try m.writeI16(at + 8, -2);
+        try testing.expectEqual(-2, try m.readI16(at + 8));
+        try testing.expectEqual(0xFFFE, try m.readU16(at + 8));
+        try m.write(at, &[_]u8{ 1, 2, 3 });
+        var three: [3]u8 = undefined;
+        try m.read(at, &three);
+        try testing.expectEqualSlices(u8, &.{ 1, 2, 3 }, &three);
+        try testing.expectError(error.Unwritable, m.writeU32(8, 1));
+        try testing.expectError(error.Unreadable, m.readU32(0x10));
+        try testing.expectEqualStrings("can't read 0x10", rt.explanation(h.runtime, error.Unreadable));
     }
-    try testing.expectEqualStrings("Kai", try m.decode("Kai\x00junk", .shiftJis));
-    try testing.expectError(error.Unwritable, m.encode("é", .shiftJis));
-}
 
-test "reads come from the copy asked for, as far as it goes" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    const text = try mem.Module.main().code();
-    const live: [*]const u8 = @ptrFromInt(text.start);
-    for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source));
-    // Past the section's end, only the part inside
-    try testing.expectEqual(16, m.readAvailable(text.start + text.len - 16, 64, .snapshot).len);
-    // Live, up to the first page that can't be read
-    const two = try os.memory.allocAny(2 * os.memory.page_size);
-    defer os.memory.free(two);
-    const second = @intFromPtr(two.ptr) + os.memory.page_size;
-    _ = try os.memory.protect(second, os.memory.page_size, .no_access);
-    try testing.expectEqual(8, m.readAvailable(second - 8, std.math.maxInt(u32), .live).len);
-    try testing.expectEqual(0, m.readAvailable(second, 8, .live).len);
-}
+    test "text reads to its 0, and pointers follow" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        var text: [16]u8 = @splat(0xFF);
+        const at = @intFromPtr(&text);
+        try m.writeText(at, "hello");
+        try testing.expectEqualStrings("hello", (try m.readText(at, 100)));
+        try testing.expectEqualStrings("hel", (try m.readText(at, 3)));
+        var wide: [16]u16 = @splat(0xFFFF);
+        // What it just gave is good to hand it
+        try m.writeText16(@intFromPtr(&wide), try m.readText(at, 100));
+        try testing.expectEqualStrings("hello", (try m.readText16(@intFromPtr(&wide), 100)));
+        try testing.expectError(error.Unreadable, m.readText(0x10, 4));
 
-const Awaiting = struct {
-    memory: W.Memory,
-    names: []const skry.String,
+        // [[outer] + a pointer] + 4
+        var target: [2]u32 = .{ 1, 2 };
+        var inner: [2]usize = .{ 0, @intFromPtr(&target) };
+        const outer: usize = @intFromPtr(&inner);
+        try testing.expectEqual(@intFromPtr(&target[1]), try m.follow(@intFromPtr(&outer), &[_]isize{ @sizeOf(usize), 4 }));
+        try testing.expectError(error.Unreadable, m.follow(0, &[_]isize{0}));
+    }
 
-    /// Its base, as its name doesn't outlive the task.
-    found: ?usize = null,
+    test "regions and modules say where things are" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        const exe = m.main();
+        try testing.expect(exe.base != 0 and exe.size > 0 and std.ascii.endsWithIgnoreCase(exe.name.slice(), ".exe"));
+        const text = try mem.Module.main().code();
+        const r = try m.regionAt(text.start + 0x1234);
+        try testing.expectEqual(text.start, r.start);
+        try testing.expect(r.readable and r.executable and !r.writable);
+        try testing.expectEqualStrings(".text", r.section.slice());
+        try testing.expectEqual(exe.base, (try m.moduleAt(text.start)).base);
+        try testing.expectError(error.NotFound, m.module("nothing-here.dll"));
+        try testing.expect(try m.exported("kernel32.dll", "GetProcAddress") != 0);
+        try testing.expectError(error.NotFound, m.exported("kernel32.dll", "NothingHere"));
+        const all = m.modules();
+        try testing.expectEqual(m.main().base, all[0].base);
+        try testing.expect(all.len > 1 and std.mem.endsWith(u8, all[0].path.slice(), all[0].name.slice()));
+        const name = m.main().name;
+        const parts = (try m.regions(name.slice(), false));
+        try testing.expect(parts.len > 1 and parts[0].start == exe.base);
 
-    done: os.atomic.Value(bool) = .init(false),
+        const taken = try os.memory.allocAny(1 << 16);
+        defer os.memory.free(taken);
+        const at = @intFromPtr(taken.ptr);
+        const free = m.freeRanges();
+        try testing.expect(free.len > 0);
+        for (free) |f| try testing.expect(f.size > 0 and (at < f.start or at - f.start >= f.size));
+    }
 
-    fn run(a: *Awaiting) void {
-        if (a.memory.awaitModule(a.names)) |found| a.found = found.base;
-        a.done.store(true, .release);
+    test "text in every encoding, and what one can't write" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        const Case = struct { W.TextEncoding, []const u8, []const u8 };
+        for ([_]Case{
+            .{ .utf8, "é", "é" },
+            .{ .latin1, "\xE9", "é" },
+            .{ .cp1252, "\x80", "€" },
+            .{ .shiftJis, "\x83\x4A\x83\x43", "カイ" },
+            .{ .gbk, "\xC4\xE3", "你" },
+            .{ .big5, "\xA7\x41", "你" },
+            .{ .eucKr, "\xC7\xD1", "한" },
+        }) |case| {
+            try testing.expectEqualStrings(case[2], try m.decode(case[1], case[0]));
+            try testing.expectEqualSlices(u8, case[1], try m.encode(case[2], case[0]));
+        }
+        try testing.expectEqualStrings("Kai", try m.decode("Kai\x00junk", .shiftJis));
+        try testing.expectError(error.Unwritable, m.encode("é", .shiftJis));
+    }
+
+    test "reads come from the copy asked for, as far as it goes" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        const text = try mem.Module.main().code();
+        const live: [*]const u8 = @ptrFromInt(text.start);
+        for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source));
+        // Past the section's end, only the part inside
+        try testing.expectEqual(16, m.readAvailable(text.start + text.len - 16, 64, .snapshot).len);
+        // Live, up to the first page that can't be read
+        const two = try os.memory.allocAny(2 * os.memory.page_size);
+        defer os.memory.free(two);
+        const second = @intFromPtr(two.ptr) + os.memory.page_size;
+        _ = try os.memory.protect(second, os.memory.page_size, .no_access);
+        try testing.expectEqual(8, m.readAvailable(second - 8, std.math.maxInt(u32), .live).len);
+        try testing.expectEqual(0, m.readAvailable(second, 8, .live).len);
+    }
+
+    const Awaiting = struct {
+        memory: W.Memory,
+        names: []const skry.String,
+
+        /// Its base, as its name doesn't outlive the task.
+        found: ?usize = null,
+
+        done: os.atomic.Value(bool) = .init(false),
+
+        fn run(a: *Awaiting) void {
+            if (a.memory.awaitModule(a.names)) |found| a.found = found.base;
+            a.done.store(true, .release);
+        }
+    };
+
+    test "awaiting a module gives the first loaded, or null as it's cancelled" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const m = h.game.memory();
+        var loaded: Awaiting = .{ .memory = m, .names = &.{ .from("nothing-here.dll"), .from("kernel32.dll") } };
+        try testing.expect(h.tasks.spawn(.init(&loaded, Awaiting.run)));
+        var missing: Awaiting = .{ .memory = m, .names = &.{.from("nothing-here.dll")} };
+        try testing.expect(h.tasks.spawn(.init(&missing, Awaiting.run)));
+        for (0..500) |_| if (loaded.done.load(.acquire)) break else os.thread.sleepMs(10);
+        try testing.expectEqual((try mem.Module.find("kernel32.dll")).base, loaded.found.?);
+        // A change it hears isn't the one it waits for
+        h.names.managedMoved(false);
+        os.thread.sleepMs(20);
+        try testing.expect(!missing.done.load(.acquire));
+        h.tasks.cancel();
+        h.tasks.wait();
+        try testing.expect(missing.done.load(.acquire) and missing.found == null);
     }
 };
 
-test "awaiting a module gives the first loaded, or null as it's cancelled" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const m = h.game.memory();
-    var loaded: Awaiting = .{ .memory = m, .names = &.{ .from("nothing-here.dll"), .from("kernel32.dll") } };
-    try testing.expect(h.tasks.spawn(.init(&loaded, Awaiting.run)));
-    var missing: Awaiting = .{ .memory = m, .names = &.{.from("nothing-here.dll")} };
-    try testing.expect(h.tasks.spawn(.init(&missing, Awaiting.run)));
-    for (0..500) |_| if (loaded.done.load(.acquire)) break else os.thread.sleepMs(10);
-    try testing.expectEqual((try mem.Module.find("kernel32.dll")).base, loaded.found.?);
-    // A change it hears isn't the one it waits for
-    h.names.managedMoved(false);
-    os.thread.sleepMs(20);
-    try testing.expect(!missing.done.load(.acquire));
-    h.tasks.cancel();
-    h.tasks.wait();
-    try testing.expect(missing.done.load(.acquire) and missing.found == null);
+test {
+    _ = tests;
 }

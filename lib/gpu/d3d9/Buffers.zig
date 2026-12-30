@@ -95,6 +95,12 @@ pub fn fill(comptime D: type, texture: anytype, level: u32, at: drawing.Region, 
     }
 }
 
-test swapped {
-    try @import("std").testing.expectEqual(0x80332211, swapped(0x80112233));
+const tests = struct {
+    test swapped {
+        try @import("std").testing.expectEqual(0x80332211, swapped(0x80112233));
+    }
+};
+
+test {
+    _ = tests;
 }

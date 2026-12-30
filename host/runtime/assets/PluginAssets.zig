@@ -655,728 +655,734 @@ pub const Source = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-const Test = struct {
-    h: Harness,
-    assets: Assets,
-    plugins: [2]PluginAssets,
-    arena: std.heap.ArenaAllocator,
+    const Test = struct {
+        h: Harness,
+        assets: Assets,
+        plugins: [2]PluginAssets,
+        arena: std.heap.ArenaAllocator,
 
-    fn init(t: *Test) !void {
-        try t.h.init(false);
-        errdefer t.h.deinit();
-        t.assets = try .init(testing.allocator);
-        t.arena = .init(testing.allocator);
-        for (&t.plugins, &t.h.plugins) |*p, *of| p.* = .{ .things = &of.things, .assets = &t.assets };
-    }
-
-    fn deinit(t: *Test) void {
-        t.arena.deinit();
-        Answers.letGo();
-        t.h.deinit();
-        t.assets.deinit();
-    }
-
-    /// Each result by its last id: its text or hash.
-    fn expectFound(t: *Test, expected: []const u8, q: W.AssetQuery) !void {
-        const a = t.arena.allocator();
-        var said: std.ArrayList(u8) = .empty;
-        for (try t.assets.get(a, try t.assets.find(a, q))) |x| {
-            const ids = x.ids.slice();
-            const last = ids[ids.len - 1];
-            if (last.kind == .hash) try said.print(a, "{X}, ", .{last.value}) else try said.print(a, "{s}, ", .{last.text.slice()});
-        }
-        try testing.expectEqualStrings(expected, said.items);
-    }
-
-    fn expectFolders(t: *Test, expected: []const u8, path: []const u8, is_unnamed: bool) !void {
-        const a = t.arena.allocator();
-        var said: std.ArrayList(u8) = .empty;
-        for (try t.assets.foldersIn(a, path, is_unnamed, &.{})) |f| try said.print(a, "{s} {d}{s}, ", .{ f.path.slice(), f.count, if (f.hasFolders) " more" else "" });
-        try testing.expectEqualStrings(expected, said.items);
-    }
-};
-
-fn hashOf(value: u64) W.AssetId {
-    return .{ .kind = .hash, .scope = .empty, .text = .empty, .value = value };
-}
-
-fn pathOf(text: []const u8) W.AssetId {
-    return .{ .kind = .path, .scope = .empty, .text = .from(text), .value = 0 };
-}
-
-fn useOf(ids: []const W.AssetId, outcome: W.AssetOutcome) W.AssetUse {
-    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .empty, .outcome = outcome, .key = keyOf(ids) };
-}
-
-fn entryOf(ids: []const W.AssetId, from: []const u8, size: u64) W.AssetEntry {
-    return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .from(from), .size = .from(size), .key = keyOf(ids) };
-}
-
-/// From the first id, as these tests' sources key them.
-fn keyOf(ids: []const W.AssetId) u64 {
-    return if (ids[0].kind == .hash) ids[0].value else std.hash.Wyhash.hash(0, ids[0].text.slice());
-}
-
-const everything: W.AssetQuery = .{ .folder = .empty, .text = .empty, .without = .empty };
-
-test "an asset's found by any of its ids, while it exists" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{}, .none);
-    const others = p.addSource("Others", .{}, .none);
-    const ids = [_]W.AssetId{ pathOf("a/B.tex"), hashOf(7) };
-    const entry = entryOf(&ids, "", 1);
-    files.list(&.{entry});
-    try testing.expectEqual(0, p.withId(pathOf("A\\b.TEX")));
-    try testing.expectEqual(0, p.withId(hashOf(7)));
-    try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
-    try testing.expectEqual(null, p.withId(hashOf(8)));
-
-    // Another source has it too, so it's still there without the first's
-    others.list(&.{entry});
-    files.remove(&.{entry.key});
-    try testing.expectEqual(1, p.withId(pathOf("a/b.tex")));
-    others.remove(&.{entry.key});
-    try testing.expectEqual(null, p.withId(pathOf("a/b.tex")));
-    files.list(&.{entry});
-    try testing.expectEqual(0, p.withId(pathOf("a/b.tex")));
-
-    // One the game only looked for
-    _ = files.used(useOf(&.{pathOf("a/c.tex")}, .missing));
-    try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
-    _ = files.used(useOf(&.{pathOf("a/c.tex")}, .loaded));
-    try testing.expectEqual(2, p.withId(pathOf("a/c.tex")));
-}
-
-test "what a source says is remembered, as one asset by its key, and after its plugin's gone" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const first = &t.plugins[0];
-    const second = &t.plugins[1];
-    const files = first.addSource("Files", .{}, .none);
-    const others = second.addSource("Files", .{}, .none);
-
-    const ids = [_]W.AssetId{ pathOf("a/b.tex"), hashOf(7) };
-    var use = useOf(ids[0..1], .missing);
-    use.onlyChecked = true;
-    for (0..3) |_| try testing.expectEqual(0, files.used(use));
-    use = useOf(&ids, .asked);
-    use.from = .from("data.11");
-    const one = files.used(use);
-    const two = files.used(use);
-    try testing.expect(one != 0 and two != 0 and one != two);
-    files.finished(one, .loaded);
-    // Only once, and only its own source's
-    files.finished(one, .loaded);
-    others.finished(two, .loaded);
-    use.outcome = .loaded;
-    _ = others.used(use);
-
-    const all = first.get(&[_]u32{ 0, 1, 2 });
-    try testing.expectEqual(2, all.len);
-    try testing.expectEqualStrings("example.first", all[0].plugin.slice());
-    try testing.expectEqual(2, all[0].ids.len);
-    try testing.expectEqualStrings("data.11", all[0].from.slice());
-    try testing.expectEqual([4]u32{ 3, 2, 1, 0 }, [4]u32{ all[0].checks, all[0].asks, all[0].loads, all[0].misses });
-    try testing.expect(!all[0].isMissing);
-    const did = second.activity().slice();
-    try testing.expectEqual(4, did.len);
-    try testing.expectEqual(3, did[0].count);
-    try testing.expect(did[0].onlyChecked and did[0].outcome == .missing);
-    try testing.expectEqual(W.AssetOutcome.loaded, did[1].outcome);
-    try testing.expectEqual(W.AssetOutcome.asked, did[2].outcome);
-
-    files.drop();
-    t.h.plugins[1].unload();
-    try testing.expectEqual(null, second.addSource("Late", .{}, .none).table);
-    const again = first.addSource("Files", .{}, .none);
-    defer again.drop();
-    _ = again.used(use);
-    try testing.expectEqual(3, first.get(&[_]u32{0})[0].asks);
-}
-
-test "one that finishes once its time's forgotten still counts" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const x = &t.assets;
-    const source = try x.sourceOf("example.first", "Files", false);
-    const use = useOf(&.{hashOf(1)}, .asked);
-    const old = x.used(source, use);
-    for (0..Assets.most) |_| _ = x.used(source, use);
-    x.finished(source, old, .loaded);
-    const a = t.arena.allocator();
-    try testing.expectEqual(1, (try x.get(a, &.{0}))[0].loads);
-    const did = try x.activity(a);
-    try testing.expectEqual(Assets.most, did.len);
-    try testing.expectEqual(1, did[0].number);
-    for (did) |d| try testing.expectEqual(W.AssetOutcome.asked, d.outcome);
-}
-
-test "what there is is found by folder, by text and by use, and goes in its folder once it's named" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{ .savesNames = true }, .none);
-    defer files.drop();
-    const mesh = [_]W.AssetId{ hashOf(0xA), pathOf("model/pl/A.mesh") };
-    const texture = [_]W.AssetId{ hashOf(0xB), pathOf("model/b.tex") };
-    files.list(&[_]W.AssetEntry{ entryOf(&mesh, "loose", 30), entryOf(&texture, "loose", 20) });
-    files.list(&[_]W.AssetEntry{ entryOf(&.{hashOf(0xC)}, "data.1", 10), entryOf(&.{hashOf(0xD)}, "data.1", 40) });
-    try t.expectFolders("model 2 more, ", "", false);
-    try t.expectFolders("model/pl 1, ", "model", false);
-    try t.expectFolders("data.1 2, ", "", true);
-    try t.expectFound("model/pl/A.mesh, model/b.tex, C, D, ", everything);
-
-    var q = everything;
-    q.folder = .from("model/pl");
-    try t.expectFound("model/pl/A.mesh, ", q);
-    q = everything;
-    q.sort = .size;
-    q.isDown = true;
-    try t.expectFound("D, model/pl/A.mesh, model/b.tex, C, ", q);
-    q = everything;
-    q.text = .from("0xc");
-    try t.expectFound("C, ", q);
-    q.text = .from(".TEX");
-    try t.expectFound("model/b.tex, ", q);
-    q = everything;
-    q.isUnnamed = true;
-    q.folder = .from("data.1");
-    try t.expectFound("C, D, ", q);
-
-    // Named when it's used, and a missing one isn't in any folder
-    const was = p.changes();
-    const named = [_]W.AssetId{ hashOf(0xC), pathOf("model/pl/c.mesh") };
-    _ = files.used(useOf(&named, .loaded));
-    _ = files.used(useOf(&.{pathOf("gone/e.tex")}, .missing));
-    try testing.expect(p.changes() != was);
-    try t.expectFolders("model 3 more, ", "", false);
-    try t.expectFolders("model/pl 2, ", "model", false);
-    try t.expectFolders("data.1 1, ", "", true);
-    q = everything;
-    q.show = .used;
-    try t.expectFound("model/pl/c.mesh, ", q);
-    q.show = .missing;
-    try t.expectFound("gone/e.tex, ", q);
-    // Loaded till the game frees it, and still listed after
-    q.show = .loaded;
-    try t.expectFound("model/pl/c.mesh, ", q);
-    files.unloaded(&[_]u64{named[0].value});
-    try t.expectFound("", q);
-    q.show = .used;
-    try t.expectFound("model/pl/c.mesh, ", q);
-    const now = (try t.assets.get(t.arena.allocator(), &.{2}))[0];
-    try testing.expectEqual(10, now.size.get().?);
-    try testing.expectEqualStrings("data.1", now.from.slice());
-
-    // Forgotten, except listed names, until used again
-    try testing.expectEqual(W.AssetNaming.used, now.naming);
-    p.forgetNames(&[_]u32{ 0, 2 });
-    const after = try t.assets.get(t.arena.allocator(), &.{ 0, 2 });
-    try testing.expectEqual([2]W.AssetNaming{ .listed, .unnamed }, [2]W.AssetNaming{ after[0].naming, after[1].naming });
-    try t.expectFolders("data.1 2, ", "", true);
-    try testing.expectEqual(null, t.assets.names.find(hashOf(0xC)));
-    _ = files.used(useOf(&named, .loaded));
-    p.forgetAllNames();
-    try t.expectFolders("model/pl 1, ", "model", false);
-    _ = files.used(useOf(&named, .loaded));
-    try t.expectFolders("model/pl 2, ", "model", false);
-
-    // Names also apply to another source with the same scope
-    const others = t.plugins[1].addSource("Files", .{ .savesNames = true }, .none);
-    defer others.drop();
-    others.list(&[_]W.AssetEntry{entryOf(&.{hashOf(0xC)}, "", 1)});
-    q = everything;
-    q.text = .from("c.mesh");
-    try t.expectFound("model/pl/c.mesh, model/pl/c.mesh, ", q);
-}
-
-test "a listing replaces what its key had, and a removed one is gone till it's listed or used again" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{}, .none);
-    defer files.drop();
-    var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
-    one.key = 5;
-    one.type = .from("Texture2D");
-    var other = entryOf(&.{pathOf("a/other.tex")}, "", 2);
-    other.key = 6;
-    files.list(&[_]W.AssetEntry{ one, other });
-    one.ids = .from(&[_]W.AssetId{ hashOf(1), pathOf("b/one.tex") });
-    files.list(&[_]W.AssetEntry{one});
-    try t.expectFound("b/one.tex, a/other.tex, ", everything);
-    try testing.expectEqual(5, p.get(&[_]u32{0})[0].key);
-
-    // A use's type doesn't replace a listed one
-    var as_object = useOf(&.{pathOf("b/one.tex")}, .loaded);
-    as_object.key = 5;
-    as_object.type = .from("Object");
-    _ = files.used(as_object);
-    try testing.expectEqualStrings("Texture2D", p.get(&[_]u32{0})[0].type.slice());
-
-    files.remove(&[_]u64{ 6, 9 });
-    try t.expectFound("b/one.tex, ", everything);
-    try t.expectFolders("b 1, ", "", false);
-    try testing.expectEqual(0, p.get(&[_]u32{1}).len);
-    var use = useOf(&.{pathOf("a/other.tex")}, .loaded);
-    use.key = 6;
-    _ = files.used(use);
-    try t.expectFound("b/one.tex, a/other.tex, ", everything);
-}
-
-test "a source hears once that its assets are wanted, whenever that is" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const Heard = struct {
-        count: os.atomic.Value(u32) = .init(0),
-
-        fn hear(h: *@This()) void {
-            _ = h.count.fetchAdd(1, .release);
+        fn init(t: *Test) !void {
+            try t.h.init(false);
+            errdefer t.h.deinit();
+            t.assets = try .init(testing.allocator);
+            t.arena = .init(testing.allocator);
+            for (&t.plugins, &t.h.plugins) |*p, *of| p.* = .{ .things = &of.things, .assets = &t.assets };
         }
 
-        fn expect(h: *@This(), count: u32) !void {
-            for (0..2000) |_| {
-                if (h.count.load(.acquire) >= count) break;
-                os.thread.sleepMs(1);
+        fn deinit(t: *Test) void {
+            t.arena.deinit();
+            Answers.letGo();
+            t.h.deinit();
+            t.assets.deinit();
+        }
+
+        /// Each result by its last id: its text or hash.
+        fn expectFound(t: *Test, expected: []const u8, q: W.AssetQuery) !void {
+            const a = t.arena.allocator();
+            var said: std.ArrayList(u8) = .empty;
+            for (try t.assets.get(a, try t.assets.find(a, q))) |x| {
+                const ids = x.ids.slice();
+                const last = ids[ids.len - 1];
+                if (last.kind == .hash) try said.print(a, "{X}, ", .{last.value}) else try said.print(a, "{s}, ", .{last.text.slice()});
             }
-            try testing.expectEqual(count, h.count.load(.acquire));
+            try testing.expectEqualStrings(expected, said.items);
+        }
+
+        fn expectFolders(t: *Test, expected: []const u8, path: []const u8, is_unnamed: bool) !void {
+            const a = t.arena.allocator();
+            var said: std.ArrayList(u8) = .empty;
+            for (try t.assets.foldersIn(a, path, is_unnamed, &.{})) |f| try said.print(a, "{s} {d}{s}, ", .{ f.path.slice(), f.count, if (f.hasFolders) " more" else "" });
+            try testing.expectEqualStrings(expected, said.items);
         }
     };
-    var early: Heard = .{};
-    var late: Heard = .{};
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{}, .none);
-    defer files.drop();
-    files.wanted(.init(&early, Heard.hear));
-    _ = files.used(useOf(&.{pathOf("a/b.tex")}, .loaded));
-    _ = p.withId(pathOf("a/b.tex"));
-    try testing.expectEqual(0, early.count.load(.acquire));
-    _ = t.plugins[1].folders("", false, &.{});
-    try early.expect(1);
-    _ = p.types();
 
-    const others = t.plugins[1].addSource("Others", .{}, .none);
-    defer others.drop();
-    others.wanted(.init(&late, Heard.hear));
-    try late.expect(1);
-    try early.expect(1);
-}
-
-test "a listing can say one's loaded, and only unloaded clears it" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const files = t.plugins[0].addSource("Files", .{}, .none);
-    defer files.drop();
-    var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
-    one.isLoaded = true;
-    files.list(&[_]W.AssetEntry{one});
-    var q = everything;
-    q.show = .loaded;
-    try t.expectFound("a/one.tex, ", q);
-    one.isLoaded = false;
-    files.list(&[_]W.AssetEntry{one});
-    try t.expectFound("a/one.tex, ", q);
-    files.unloaded(&[_]u64{one.key});
-    try t.expectFound("", q);
-}
-
-const Letters = struct {
-    /// What it says it has.
-    const all = "abcdefghijklmnopqrstuvwxyz";
-
-    /// How many are open.
-    open: u32 = 0,
-
-    fn opens(l: *Letters, ids: []const W.AssetId) W.AssetError.Error!W.ByteReader {
-        if (ids[0].value == 2) return error.Failed;
-        l.open += 1;
-        return .from(l);
+    fn hashOf(value: u64) W.AssetId {
+        return .{ .kind = .hash, .scope = .empty, .text = .empty, .value = value };
     }
 
-    // `Wraith.ByteReader`
-
-    pub fn drop(l: *Letters) void {
-        l.open -= 1;
+    fn pathOf(text: []const u8) W.AssetId {
+        return .{ .kind = .path, .scope = .empty, .text = .from(text), .value = 0 };
     }
 
-    pub fn size(_: *Letters) ?u64 {
-        return null;
+    fn useOf(ids: []const W.AssetId, outcome: W.AssetOutcome) W.AssetUse {
+        return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .empty, .outcome = outcome, .key = keyOf(ids) };
     }
 
-    pub fn read(_: *Letters, offset: u64, count: u64) W.BytesError.Error!Skry.Blob {
-        const from = all[@intCast(@min(offset, all.len))..];
-        return .{ .bytes = .from(from[0..@intCast(@min(from.len, count))]), .owner = .none };
+    fn entryOf(ids: []const W.AssetId, from: []const u8, size: u64) W.AssetEntry {
+        return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .from(from), .size = .from(size), .key = keyOf(ids) };
     }
 
-    pub fn readAsync(_: *Letters, _: u64, _: u64) Skry.Promise(skry.Result(W.BytesError, Skry.Blob)) {
-        return .none;
+    /// From the first id, as these tests' sources key them.
+    fn keyOf(ids: []const W.AssetId) u64 {
+        return if (ids[0].kind == .hash) ids[0].value else std.hash.Wyhash.hash(0, ids[0].text.slice());
     }
-};
 
-fn expectRead(expected: Bytes.Error![]const u8, from: W.ByteReader, offset: u64, size: u64) !void {
-    const got = from.read(offset, size);
-    const bytes = expected catch |err| return testing.expectError(err, got);
-    const blob = try got;
-    defer blob.owner.drop();
-    try testing.expectEqualStrings(bytes, blob.bytes.slice());
-}
+    const everything: W.AssetQuery = .{ .folder = .empty, .text = .empty, .without = .empty };
 
-test "one's opened by its source, and read till that's gone" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    var letters: Letters = .{};
-    const files = t.plugins[0].addSource("Files", .{}, .init(&letters, Letters.opens));
-    const others = t.plugins[0].addSource("Others", .{}, .none);
-    defer others.drop();
-    files.list(&[_]W.AssetEntry{ entryOf(&.{hashOf(1)}, "", 26), entryOf(&.{hashOf(2)}, "", 5) });
-    others.list(&[_]W.AssetEntry{entryOf(&.{hashOf(1)}, "", 26)});
-    const known = (try t.assets.get(t.arena.allocator(), &.{ 0, 2 }));
-    try testing.expect(known[0].isReadable and !known[1].isReadable);
+    test "an asset's found by any of its ids, while it exists" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        const others = p.addSource("Others", .{}, .none);
+        const ids = [_]W.AssetId{ pathOf("a/B.tex"), hashOf(7) };
+        const entry = entryOf(&ids, "", 1);
+        files.list(&.{entry});
+        try testing.expectEqual(0, p.withId(pathOf("A\\b.TEX")));
+        try testing.expectEqual(0, p.withId(hashOf(7)));
+        try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
+        try testing.expectEqual(null, p.withId(hashOf(8)));
 
-    const asker = &t.plugins[1];
-    const io = t.h.fibers.io();
-    const one = try rt.await(io, asker.openAsync(0));
-    defer one.drop();
-    const other = try asker.open(0);
-    try testing.expectEqual(2, letters.open);
-    try expectRead("cde", one, 2, 3);
-    try expectRead("z", one, 25, 10);
-    try expectRead("", one, 30, 10);
-    try expectRead(Letters.all, other, 0, std.math.maxInt(u64));
-    other.drop();
-    try testing.expectEqual(1, letters.open);
-    const whole = try asker.read(0);
-    defer whole.owner.drop();
-    try testing.expectEqualStrings(Letters.all, whole.bytes.slice());
-    try testing.expectError(error.Failed, asker.read(1));
-    try testing.expectError(error.Unsupported, asker.open(2));
-    try testing.expectError(error.NotFound, asker.open(9));
-    files.drop();
-    try testing.expectEqual(0, letters.open);
-    try expectRead(error.Unsupported, one, 0, 5);
-    try testing.expectError(error.Unsupported, asker.open(0));
-}
+        // Another source has it too, so it's still there without the first's
+        others.list(&.{entry});
+        files.remove(&.{entry.key});
+        try testing.expectEqual(1, p.withId(pathOf("a/b.tex")));
+        others.remove(&.{entry.key});
+        try testing.expectEqual(null, p.withId(pathOf("a/b.tex")));
+        files.list(&.{entry});
+        try testing.expectEqual(0, p.withId(pathOf("a/b.tex")));
 
-test "what handles one's given its data, opened only if it's read" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    var letters: Letters = .{};
-    const files = t.plugins[0].addSource("Files", .{}, .init(&letters, Letters.opens));
-    defer files.drop();
-    const without = t.plugins[0].addSource("Others", .{}, .none);
-    defer without.drop();
-    const all = [_]W.AssetEntry{ entryOf(&.{pathOf("a.letter")}, "", 1), entryOf(&.{pathOf("b.letter")}, "", 1) };
-    files.list(all[0..1]);
-    without.list(all[1..]);
-    const Letter = struct {
+        // One the game only looked for
+        _ = files.used(useOf(&.{pathOf("a/c.tex")}, .missing));
+        try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
+        _ = files.used(useOf(&.{pathOf("a/c.tex")}, .loaded));
+        try testing.expectEqual(2, p.withId(pathOf("a/c.tex")));
+    }
+
+    test "what a source says is remembered, as one asset by its key, and after its plugin's gone" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const first = &t.plugins[0];
+        const second = &t.plugins[1];
+        const files = first.addSource("Files", .{}, .none);
+        const others = second.addSource("Files", .{}, .none);
+
+        const ids = [_]W.AssetId{ pathOf("a/b.tex"), hashOf(7) };
+        var use = useOf(ids[0..1], .missing);
+        use.onlyChecked = true;
+        for (0..3) |_| try testing.expectEqual(0, files.used(use));
+        use = useOf(&ids, .asked);
+        use.from = .from("data.11");
+        const one = files.used(use);
+        const two = files.used(use);
+        try testing.expect(one != 0 and two != 0 and one != two);
+        files.finished(one, .loaded);
+        // Only once, and only its own source's
+        files.finished(one, .loaded);
+        others.finished(two, .loaded);
+        use.outcome = .loaded;
+        _ = others.used(use);
+
+        const all = first.get(&[_]u32{ 0, 1, 2 });
+        try testing.expectEqual(2, all.len);
+        try testing.expectEqualStrings("example.first", all[0].plugin.slice());
+        try testing.expectEqual(2, all[0].ids.len);
+        try testing.expectEqualStrings("data.11", all[0].from.slice());
+        try testing.expectEqual([4]u32{ 3, 2, 1, 0 }, [4]u32{ all[0].checks, all[0].asks, all[0].loads, all[0].misses });
+        try testing.expect(!all[0].isMissing);
+        const did = second.activity().slice();
+        try testing.expectEqual(4, did.len);
+        try testing.expectEqual(3, did[0].count);
+        try testing.expect(did[0].onlyChecked and did[0].outcome == .missing);
+        try testing.expectEqual(W.AssetOutcome.loaded, did[1].outcome);
+        try testing.expectEqual(W.AssetOutcome.asked, did[2].outcome);
+
+        files.drop();
+        t.h.plugins[1].unload();
+        try testing.expectEqual(null, second.addSource("Late", .{}, .none).table);
+        const again = first.addSource("Files", .{}, .none);
+        defer again.drop();
+        _ = again.used(use);
+        try testing.expectEqual(3, first.get(&[_]u32{0})[0].asks);
+    }
+
+    test "one that finishes once its time's forgotten still counts" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const x = &t.assets;
+        const source = try x.sourceOf("example.first", "Files", false);
+        const use = useOf(&.{hashOf(1)}, .asked);
+        const old = x.used(source, use);
+        for (0..Assets.most) |_| _ = x.used(source, use);
+        x.finished(source, old, .loaded);
+        const a = t.arena.allocator();
+        try testing.expectEqual(1, (try x.get(a, &.{0}))[0].loads);
+        const did = try x.activity(a);
+        try testing.expectEqual(Assets.most, did.len);
+        try testing.expectEqual(1, did[0].number);
+        for (did) |d| try testing.expectEqual(W.AssetOutcome.asked, d.outcome);
+    }
+
+    test "what there is is found by folder, by text and by use, and goes in its folder once it's named" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{ .savesNames = true }, .none);
+        defer files.drop();
+        const mesh = [_]W.AssetId{ hashOf(0xA), pathOf("model/pl/A.mesh") };
+        const texture = [_]W.AssetId{ hashOf(0xB), pathOf("model/b.tex") };
+        files.list(&[_]W.AssetEntry{ entryOf(&mesh, "loose", 30), entryOf(&texture, "loose", 20) });
+        files.list(&[_]W.AssetEntry{ entryOf(&.{hashOf(0xC)}, "data.1", 10), entryOf(&.{hashOf(0xD)}, "data.1", 40) });
+        try t.expectFolders("model 2 more, ", "", false);
+        try t.expectFolders("model/pl 1, ", "model", false);
+        try t.expectFolders("data.1 2, ", "", true);
+        try t.expectFound("model/pl/A.mesh, model/b.tex, C, D, ", everything);
+
+        var q = everything;
+        q.folder = .from("model/pl");
+        try t.expectFound("model/pl/A.mesh, ", q);
+        q = everything;
+        q.sort = .size;
+        q.isDown = true;
+        try t.expectFound("D, model/pl/A.mesh, model/b.tex, C, ", q);
+        q = everything;
+        q.text = .from("0xc");
+        try t.expectFound("C, ", q);
+        q.text = .from(".TEX");
+        try t.expectFound("model/b.tex, ", q);
+        q = everything;
+        q.isUnnamed = true;
+        q.folder = .from("data.1");
+        try t.expectFound("C, D, ", q);
+
+        // Named when it's used, and a missing one isn't in any folder
+        const was = p.changes();
+        const named = [_]W.AssetId{ hashOf(0xC), pathOf("model/pl/c.mesh") };
+        _ = files.used(useOf(&named, .loaded));
+        _ = files.used(useOf(&.{pathOf("gone/e.tex")}, .missing));
+        try testing.expect(p.changes() != was);
+        try t.expectFolders("model 3 more, ", "", false);
+        try t.expectFolders("model/pl 2, ", "model", false);
+        try t.expectFolders("data.1 1, ", "", true);
+        q = everything;
+        q.show = .used;
+        try t.expectFound("model/pl/c.mesh, ", q);
+        q.show = .missing;
+        try t.expectFound("gone/e.tex, ", q);
+        // Loaded till the game frees it, and still listed after
+        q.show = .loaded;
+        try t.expectFound("model/pl/c.mesh, ", q);
+        files.unloaded(&[_]u64{named[0].value});
+        try t.expectFound("", q);
+        q.show = .used;
+        try t.expectFound("model/pl/c.mesh, ", q);
+        const now = (try t.assets.get(t.arena.allocator(), &.{2}))[0];
+        try testing.expectEqual(10, now.size.get().?);
+        try testing.expectEqualStrings("data.1", now.from.slice());
+
+        // Forgotten, except listed names, until used again
+        try testing.expectEqual(W.AssetNaming.used, now.naming);
+        p.forgetNames(&[_]u32{ 0, 2 });
+        const after = try t.assets.get(t.arena.allocator(), &.{ 0, 2 });
+        try testing.expectEqual([2]W.AssetNaming{ .listed, .unnamed }, [2]W.AssetNaming{ after[0].naming, after[1].naming });
+        try t.expectFolders("data.1 2, ", "", true);
+        try testing.expectEqual(null, t.assets.names.find(hashOf(0xC)));
+        _ = files.used(useOf(&named, .loaded));
+        p.forgetAllNames();
+        try t.expectFolders("model/pl 1, ", "model", false);
+        _ = files.used(useOf(&named, .loaded));
+        try t.expectFolders("model/pl 2, ", "model", false);
+
+        // Names also apply to another source with the same scope
+        const others = t.plugins[1].addSource("Files", .{ .savesNames = true }, .none);
+        defer others.drop();
+        others.list(&[_]W.AssetEntry{entryOf(&.{hashOf(0xC)}, "", 1)});
+        q = everything;
+        q.text = .from("c.mesh");
+        try t.expectFound("model/pl/c.mesh, model/pl/c.mesh, ", q);
+    }
+
+    test "a listing replaces what its key had, and a removed one is gone till it's listed or used again" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        defer files.drop();
+        var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
+        one.key = 5;
+        one.type = .from("Texture2D");
+        var other = entryOf(&.{pathOf("a/other.tex")}, "", 2);
+        other.key = 6;
+        files.list(&[_]W.AssetEntry{ one, other });
+        one.ids = .from(&[_]W.AssetId{ hashOf(1), pathOf("b/one.tex") });
+        files.list(&[_]W.AssetEntry{one});
+        try t.expectFound("b/one.tex, a/other.tex, ", everything);
+        try testing.expectEqual(5, p.get(&[_]u32{0})[0].key);
+
+        // A use's type doesn't replace a listed one
+        var as_object = useOf(&.{pathOf("b/one.tex")}, .loaded);
+        as_object.key = 5;
+        as_object.type = .from("Object");
+        _ = files.used(as_object);
+        try testing.expectEqualStrings("Texture2D", p.get(&[_]u32{0})[0].type.slice());
+
+        files.remove(&[_]u64{ 6, 9 });
+        try t.expectFound("b/one.tex, ", everything);
+        try t.expectFolders("b 1, ", "", false);
+        try testing.expectEqual(0, p.get(&[_]u32{1}).len);
+        var use = useOf(&.{pathOf("a/other.tex")}, .loaded);
+        use.key = 6;
+        _ = files.used(use);
+        try t.expectFound("b/one.tex, a/other.tex, ", everything);
+    }
+
+    test "a source hears once that its assets are wanted, whenever that is" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const Heard = struct {
+            count: os.atomic.Value(u32) = .init(0),
+
+            fn hear(h: *@This()) void {
+                _ = h.count.fetchAdd(1, .release);
+            }
+
+            fn expect(h: *@This(), count: u32) !void {
+                for (0..2000) |_| {
+                    if (h.count.load(.acquire) >= count) break;
+                    os.thread.sleepMs(1);
+                }
+                try testing.expectEqual(count, h.count.load(.acquire));
+            }
+        };
+        var early: Heard = .{};
+        var late: Heard = .{};
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        defer files.drop();
+        files.wanted(.init(&early, Heard.hear));
+        _ = files.used(useOf(&.{pathOf("a/b.tex")}, .loaded));
+        _ = p.withId(pathOf("a/b.tex"));
+        try testing.expectEqual(0, early.count.load(.acquire));
+        _ = t.plugins[1].folders("", false, &.{});
+        try early.expect(1);
+        _ = p.types();
+
+        const others = t.plugins[1].addSource("Others", .{}, .none);
+        defer others.drop();
+        others.wanted(.init(&late, Heard.hear));
+        try late.expect(1);
+        try early.expect(1);
+    }
+
+    test "a listing can say one's loaded, and only unloaded clears it" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const files = t.plugins[0].addSource("Files", .{}, .none);
+        defer files.drop();
+        var one = entryOf(&.{pathOf("a/one.tex")}, "", 1);
+        one.isLoaded = true;
+        files.list(&[_]W.AssetEntry{one});
+        var q = everything;
+        q.show = .loaded;
+        try t.expectFound("a/one.tex, ", q);
+        one.isLoaded = false;
+        files.list(&[_]W.AssetEntry{one});
+        try t.expectFound("a/one.tex, ", q);
+        files.unloaded(&[_]u64{one.key});
+        try t.expectFound("", q);
+    }
+
+    const Letters = struct {
+        /// What it says it has.
+        const all = "abcdefghijklmnopqrstuvwxyz";
+
+        /// How many are open.
+        open: u32 = 0,
+
+        fn opens(l: *Letters, ids: []const W.AssetId) W.AssetError.Error!W.ByteReader {
+            if (ids[0].value == 2) return error.Failed;
+            l.open += 1;
+            return .from(l);
+        }
+
+        // `Wraith.ByteReader`
+
+        pub fn drop(l: *Letters) void {
+            l.open -= 1;
+        }
+
+        pub fn size(_: *Letters) ?u64 {
+            return null;
+        }
+
+        pub fn read(_: *Letters, offset: u64, count: u64) W.BytesError.Error!Skry.Blob {
+            const from = all[@intCast(@min(offset, all.len))..];
+            return .{ .bytes = .from(from[0..@intCast(@min(from.len, count))]), .owner = .none };
+        }
+
+        pub fn readAsync(_: *Letters, _: u64, _: u64) Skry.Promise(skry.Result(W.BytesError, Skry.Blob)) {
+            return .none;
+        }
+    };
+
+    fn expectRead(expected: Bytes.Error![]const u8, from: W.ByteReader, offset: u64, size: u64) !void {
+        const got = from.read(offset, size);
+        const bytes = expected catch |err| return testing.expectError(err, got);
+        const blob = try got;
+        defer blob.owner.drop();
+        try testing.expectEqualStrings(bytes, blob.bytes.slice());
+    }
+
+    test "one's opened by its source, and read till that's gone" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        var letters: Letters = .{};
+        const files = t.plugins[0].addSource("Files", .{}, .init(&letters, Letters.opens));
+        const others = t.plugins[0].addSource("Others", .{}, .none);
+        defer others.drop();
+        files.list(&[_]W.AssetEntry{ entryOf(&.{hashOf(1)}, "", 26), entryOf(&.{hashOf(2)}, "", 5) });
+        others.list(&[_]W.AssetEntry{entryOf(&.{hashOf(1)}, "", 26)});
+        const known = (try t.assets.get(t.arena.allocator(), &.{ 0, 2 }));
+        try testing.expect(known[0].isReadable and !known[1].isReadable);
+
+        const asker = &t.plugins[1];
+        const io = t.h.fibers.io();
+        const one = try rt.await(io, asker.openAsync(0));
+        defer one.drop();
+        const other = try asker.open(0);
+        try testing.expectEqual(2, letters.open);
+        try expectRead("cde", one, 2, 3);
+        try expectRead("z", one, 25, 10);
+        try expectRead("", one, 30, 10);
+        try expectRead(Letters.all, other, 0, std.math.maxInt(u64));
+        other.drop();
+        try testing.expectEqual(1, letters.open);
+        const whole = try asker.read(0);
+        defer whole.owner.drop();
+        try testing.expectEqualStrings(Letters.all, whole.bytes.slice());
+        try testing.expectError(error.Failed, asker.read(1));
+        try testing.expectError(error.Unsupported, asker.open(2));
+        try testing.expectError(error.NotFound, asker.open(9));
+        files.drop();
+        try testing.expectEqual(0, letters.open);
+        try expectRead(error.Unsupported, one, 0, 5);
+        try testing.expectError(error.Unsupported, asker.open(0));
+    }
+
+    test "what handles one's given its data, opened only if it's read" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        var letters: Letters = .{};
+        const files = t.plugins[0].addSource("Files", .{}, .init(&letters, Letters.opens));
+        defer files.drop();
+        const without = t.plugins[0].addSource("Others", .{}, .none);
+        defer without.drop();
+        const all = [_]W.AssetEntry{ entryOf(&.{pathOf("a.letter")}, "", 1), entryOf(&.{pathOf("b.letter")}, "", 1) };
+        files.list(all[0..1]);
+        without.list(all[1..]);
+        const Letter = struct {
+            images: W.Images,
+            letters: *Letters,
+
+            /// Of the letter at `item`, or of nothing if it's 100.
+            fn picture(x: *const @This(), _: W.Asset, data: W.ByteReader, item: u64, _: u32) W.AssetError.Error!W.Image {
+                if (x.letters.open != 0) return error.Failed;
+                var pixel: [4]u8 = @splat(1);
+                if (item != 100) {
+                    const blob = data.read(item, 1) catch |err| return errorOf(err);
+                    defer blob.owner.drop();
+                    if (x.letters.open != 1) return error.Failed;
+                    pixel = @splat(blob.bytes.slice()[0]);
+                }
+                return x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm }, &pixel) catch error.Failed;
+            }
+        };
+        const letter: Letter = .{ .images = .from(@as(*Images.Api, @ptrCast(t.plugins[1].things))), .letters = &letters };
+        const one = t.plugins[1].handle(&[_]W.AssetType{.{ .name = .from("letter") }}, .init(&letter, Letter.picture), .none, .none);
+        defer one.drop();
+        try expectOpened(&t, 'c', 0, 2, 0);
+        try expectOpened(&t, 1, 0, 100, 0);
+        try expectOpened(&t, 1, 1, 100, 0);
+        try expectOpened(&t, error.Unsupported, 1, 2, 0);
+        try testing.expectEqual(0, letters.open);
+    }
+
+    const Painter = struct {
         images: W.Images,
-        letters: *Letters,
+        with: u8,
 
-        /// Of the letter at `item`, or of nothing if it's 100.
-        fn picture(x: *const @This(), _: W.Asset, data: W.ByteReader, item: u64, _: u32) W.AssetError.Error!W.Image {
-            if (x.letters.open != 0) return error.Failed;
-            var pixel: [4]u8 = @splat(1);
-            if (item != 100) {
-                const blob = data.read(item, 1) catch |err| return errorOf(err);
+        fn picture(x: *const Painter, asset: W.Asset, _: W.ByteReader, item: u64, layer: u32) skry.Result(W.AssetError, W.Image) {
+            if (asset.ids.slice()[0].value == 2) return .from(error.Failed);
+            const pixel: [4]u8 = @splat(x.with + @as(u8, @intCast(item * 2 + layer)));
+            return .from(x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm }, &pixel) catch return .from(error.Failed));
+        }
+    };
+
+    /// In a set, as two paintings with two layers each.
+    fn listPaintings(asset: W.Asset, _: W.ByteReader, into: W.AssetItems) W.AssetError {
+        if (asset.ids.slice()[0].value == 2) return .Failed;
+        const layers = [_]skry.String{ .from("Colour"), .from("Normals") };
+        for (0..2) |i| {
+            var name: [8]u8 = undefined;
+            into.add(&[_]W.AssetItem{.{ .id = i, .name = .from(std.fmt.bufPrint(&name, "one {d}", .{i}) catch unreachable), .size = .from(@as(@import("lib_math").Size, .{ .width = 1, .height = 1 })), .layers = .from(&layers) }});
+        }
+        return @fromBackingInt(0);
+    }
+
+    /// Its letter, of those in its asset.
+    fn readPainting(_: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!Skry.Blob {
+        if (item > 1) return error.NotFound;
+        return .{ .bytes = .from("ab"[@intCast(item)..][0..1]), .owner = .none };
+    }
+
+    fn expectOpened(t: *Test, expected: Error!u8, number: u32, item: u64, layer: u32) !void {
+        const got = rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(number, item, layer));
+        const with = expected catch |err| return testing.expectError(err, got);
+        const image = try got;
+        defer image.drop();
+        try testing.expectEqual(with, image.pixels()[0]);
+    }
+
+    test "why one can't be opened gets to who asked" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const files = t.plugins[0].addSource("Files", .{}, .none);
+        defer files.drop();
+        var typed = entryOf(&.{hashOf(1)}, "", 1);
+        typed.type = .from("painting");
+        files.list(&[_]W.AssetEntry{typed});
+        const Refusing = struct {
+            tasks: *Tasks,
+
+            fn picture(x: *const @This(), _: W.Asset, _: W.ByteReader, _: u64, _: u32) W.AssetError.Error!W.Image {
+                for (0..5) |_| _ = x.tasks.sleep(5 * std.time.ns_per_ms);
+                return rt.explain(x.tasks.runtime, error.NotFound, "it's gone", .{});
+            }
+        };
+        const refusing: Refusing = .{ .tasks = t.plugins[0].things.tasks };
+        const one = t.plugins[0].handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&refusing, Refusing.picture), .none, .none);
+        defer one.drop();
+        const runtime = t.plugins[1].things.tasks.runtime;
+        {
+            // As a long search does
+            const lock = &t.plugins[1].assets.?.lock;
+            lock.lockShared();
+            defer lock.unlockShared();
+            try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(0, 0, 0)));
+            try testing.expectEqualStrings("it's gone", rt.explanation(runtime, error.NotFound));
+        }
+        try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(9, 0, 0)));
+        try testing.expectEqualStrings(gone, rt.explanation(runtime, error.NotFound));
+    }
+
+    test "one's opened by the newest that handles its type, and is the asker's from then" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        defer files.drop();
+        var typed = entryOf(&.{hashOf(1)}, "", 1);
+        typed.type = .from("Painting");
+        var torn = entryOf(&.{hashOf(2)}, "", 1);
+        torn.type = .from("Painting");
+        files.list(&[_]W.AssetEntry{ typed, torn, entryOf(&.{pathOf("a/b.WTB")}, "", 1), entryOf(&.{pathOf("a/c.bin")}, "", 1) });
+        const all: W.Images = .from(@as(*Images.Api, @ptrCast(p.things)));
+        const first: Painter = .{ .images = all, .with = 10 };
+        const second: Painter = .{ .images = all, .with = 20 };
+        const one = p.handle(&[_]W.AssetType{ .{ .name = .from("wtb"), .isShown = false }, .{ .name = .from("painting"), .label = .from("Paintings") } }, .init(&first, Painter.picture), .none, .none);
+        defer one.drop();
+        const other = p.handle(&[_]W.AssetType{.{ .name = .from("WTB"), .label = .from("Textures") }}, .init(&second, Painter.picture), .none, .none);
+        const a = t.arena.allocator();
+        for (try t.assets.get(a, &.{ 0, 1, 2, 3 }), [_]bool{ true, true, true, false }) |x, is| try testing.expectEqual(is, x.isHandled);
+
+        // As the newest says, and without some
+        const there = try t.assets.allTypes(a);
+        try testing.expectEqual(3, there.len);
+        for (there, [_][]const u8{ "bin", "Paintings", "Textures" }, [_]u32{ 1, 2, 1 }) |x, label, count| {
+            try testing.expectEqualStrings(label, x.label.slice());
+            try testing.expectEqual(count, x.count);
+            try testing.expect(x.isShown);
+        }
+        const but = [_]skry.String{ .from("wtb"), .from("painting") };
+        var q = everything;
+        q.without = .from(&but);
+        try t.expectFound("a/c.bin, ", q);
+        const in = try t.assets.foldersIn(a, "", false, &but);
+        try testing.expectEqual(1, in.len);
+        try testing.expectEqual(1, in[0].count);
+        try testing.expectEqual(0, (try t.assets.foldersIn(a, "", false, &.{ .from("wtb"), .from("bin") })).len);
+
+        try expectOpened(&t, 10, 0, 0, 0);
+        try expectOpened(&t, error.Failed, 1, 0, 0);
+        try expectOpened(&t, 20, 2, 0, 0);
+        try expectOpened(&t, error.Unsupported, 3, 0, 0);
+        try expectOpened(&t, error.NotFound, 9, 0, 0);
+        other.drop();
+        try expectOpened(&t, 10, 2, 0, 0);
+    }
+
+    test "what's in one with many is listed, copied, and each is opened by its id and layer" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        defer files.drop();
+        var all = [_]W.AssetEntry{ entryOf(&.{hashOf(1)}, "", 1), entryOf(&.{hashOf(2)}, "", 1), entryOf(&.{hashOf(3)}, "", 1) };
+        all[0].type = .from("Set");
+        all[1].type = .from("Set");
+        all[2].type = .from("Painting");
+        files.list(&all);
+        const painter: Painter = .{ .images = .from(@as(*Images.Api, @ptrCast(p.things))), .with = 10 };
+        const sets = p.handle(&[_]W.AssetType{.{ .name = .from("set") }}, .init(&painter, Painter.picture), .from(listPaintings), .from(readPainting));
+        defer sets.drop();
+        const alone = p.handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&painter, Painter.picture), .none, .none);
+        defer alone.drop();
+
+        const fiber_io = t.h.fibers.io();
+        const there = (try rt.await(fiber_io, t.plugins[1].itemsAsync(0)));
+        try testing.expectEqual(2, there.len);
+        for (there, [_][]const u8{ "one 0", "one 1" }, 0..) |x, name, i| {
+            try testing.expectEqual(i, x.id);
+            try testing.expectEqualStrings(name, x.name.slice());
+            try testing.expectEqualStrings("Normals", x.layers.slice()[1].slice());
+        }
+        try testing.expectError(error.Failed, rt.await(fiber_io, t.plugins[1].itemsAsync(1)));
+        try testing.expectEqual(0, (try rt.await(fiber_io, t.plugins[1].itemsAsync(2))).len);
+        try testing.expectError(error.NotFound, rt.await(fiber_io, t.plugins[1].itemsAsync(9)));
+        try expectOpened(&t, 13, 0, 1, 1);
+        const blob = try rt.await(fiber_io, t.plugins[1].readItemAsync(0, 1));
+        defer blob.owner.drop();
+        try testing.expectEqualStrings("b", blob.bytes.slice());
+        try testing.expectError(error.NotFound, rt.await(fiber_io, t.plugins[1].readItemAsync(0, 2)));
+        try testing.expectError(error.Unsupported, rt.await(fiber_io, t.plugins[1].readItemAsync(2, 0)));
+    }
+
+    test "what plugins give in place of one, the newest first, till they stop" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const game = &t.plugins[0];
+        const mod = &t.plugins[1];
+        var letters: Letters = .{};
+        const files = game.addSource("Files", .{}, .init(&letters, Letters.opens));
+        defer files.drop();
+        files.list(&[_]W.AssetEntry{entryOf(&.{hashOf(1)}, "", 26)});
+        const bytes: W.Bytes = .from(@as(*Bytes.Api, @ptrCast(mod.things)));
+        const one = [_]W.AssetId{pathOf("Image\\one.txt")};
+        const text = struct {
+            fn expect(source: W.AssetSource, ids: []const W.AssetId, expected: ?[]const u8) !void {
+                const r = source.replacement(ids) orelse return testing.expectEqual(null, expected);
+                try testing.expectEqualStrings("example.second", r.plugin.slice());
+                const blob = r.data.get() orelse return testing.expectEqualStrings(expected.?, "missing");
                 defer blob.owner.drop();
-                if (x.letters.open != 1) return error.Failed;
-                pixel = @splat(blob.bytes.slice()[0]);
+                try testing.expectEqualStrings(expected.?, blob.bytes.slice());
             }
-            return x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm }, &pixel) catch error.Failed;
-        }
-    };
-    const letter: Letter = .{ .images = .from(@as(*Images.Api, @ptrCast(t.plugins[1].things))), .letters = &letters };
-    const one = t.plugins[1].handle(&[_]W.AssetType{.{ .name = .from("letter") }}, .init(&letter, Letter.picture), .none, .none);
-    defer one.drop();
-    try expectOpened(&t, 'c', 0, 2, 0);
-    try expectOpened(&t, 1, 0, 100, 0);
-    try expectOpened(&t, 1, 1, 100, 0);
-    try expectOpened(&t, error.Unsupported, 1, 2, 0);
-    try testing.expectEqual(0, letters.open);
-}
+        }.expect;
+        try text(files, &one, null);
+        const first = mod.replace(pathOf("image/ONE.txt"), .of(.{ .data = try bytes.reader(.{ .bytes = .from("first"), .owner = .none }) }));
+        for (0..2) |_| try text(files, &one, "first");
+        try text(files, &.{pathOf("image/two.txt")}, null);
 
-const Painter = struct {
-    images: W.Images,
-    with: u8,
+        const Answering = struct {
+            bytes: W.Bytes,
 
-    fn picture(x: *const Painter, asset: W.Asset, _: W.ByteReader, item: u64, layer: u32) skry.Result(W.AssetError, W.Image) {
-        if (asset.ids.slice()[0].value == 2) return .from(error.Failed);
-        const pixel: [4]u8 = @splat(x.with + @as(u8, @intCast(item * 2 + layer)));
-        return .from(x.images.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm }, &pixel) catch return .from(error.Failed));
+            fn answer(x: *const @This(), request: W.AssetRequest) W.AssetAnswer {
+                const path = request.ids.slice()[0].text.slice();
+                if (std.mem.endsWith(u8, path, "gone.txt")) return .of(.missing);
+                if (std.mem.endsWith(u8, path, "letters.txt")) return .of(.{ .asset = 0 });
+                if (std.mem.endsWith(u8, path, "own.txt")) return .of(.nothing);
+                return .of(.{ .data = x.bytes.reader(.{ .bytes = .from(request.source.slice()), .owner = .none }) catch return .of(.nothing) });
+            }
+        };
+        const answering: Answering = .{ .bytes = bytes };
+        const only = [_]skry.String{.from("txt")};
+        const all = mod.intercept(.{ .folder = .from("image/"), .types = .from(&only) }, .init(&answering, Answering.answer));
+        try text(files, &one, "Files");
+        try text(files, &.{pathOf("image/more/gone.txt")}, "missing");
+        try text(files, &.{pathOf("image/letters.txt")}, Letters.all);
+        try text(files, &.{pathOf("image/own.txt")}, null);
+        try text(files, &.{pathOf("images/two.txt")}, null);
+        try text(files, &.{pathOf("image/two.dds")}, null);
+        all.drop();
+        try text(files, &one, "first");
+        first.drop();
+        try text(files, &one, null);
+        try testing.expectEqual(0, letters.open);
+
+        var use = useOf(&one, .loaded);
+        use.replacedBy = .from("example.second");
+        _ = files.used(use);
+        try testing.expectEqualStrings("example.second", game.activity().slice()[0].replacedBy.slice());
+    }
+
+    test "a picture's made into the kind of file it replaces" {
+        const images = @import("lib_images");
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const a = t.arena.allocator();
+        const Original = struct {
+            bytes: W.Bytes,
+            file: []const u8,
+
+            fn open(x: *const @This(), _: []const W.AssetId) W.AssetError.Error!W.ByteReader {
+                return x.bytes.reader(.{ .bytes = .from(x.file), .owner = .none }) catch error.Failed;
+            }
+        };
+        const pixels: [16 * 16 * 4]u8 = @splat(255);
+        const was = try images.withLevels(a, null, .{ .width = 16, .height = 16, .format = .r8g8b8a8_unorm, .levels = 1, .pixels = &pixels });
+        const original: Original = .{ .bytes = .from(@as(*Bytes.Api, @ptrCast(t.plugins[0].things))), .file = try images.encode(a, null, try images.convert(a, null, was, .bc3_unorm), .dds) };
+        const files = t.plugins[0].addSource("Files", .{}, .init(&original, Original.open));
+        defer files.drop();
+        const its: W.Images = .from(@as(*Images.Api, @ptrCast(t.plugins[1].things)));
+        const picture_ = try its.make(.{ .size = .{ .width = 16, .height = 16 }, .format = .r8g8b8a8_unorm }, &pixels);
+        const offer = t.plugins[1].replace(pathOf("a.dds"), .of(.{ .image = picture_ }));
+        defer offer.drop();
+        const blob = files.replacement(&.{pathOf("a.dds")}).?.data.get().?;
+        defer blob.owner.drop();
+        const got = try images.decode(a, blob.bytes.slice());
+        try testing.expectEqual(.bc3_unorm, got.format);
+        try testing.expectEqual(was.levels, got.levels);
+
+        // One of another size, made from the original
+        const Smaller = struct {
+            images: W.Images,
+            bytes: W.Bytes,
+
+            fn answer(x: *const @This(), request: W.AssetRequest) W.AssetAnswer {
+                return .of(.{ .image = x.made(request) catch return .of(.nothing) });
+            }
+
+            fn made(x: *const @This(), request: W.AssetRequest) !W.Image {
+                const all = try x.bytes.readAll(request.original);
+                defer all.owner.drop();
+                const image = try x.images.decode(all.bytes.slice(), .r8g8b8a8_unorm);
+                defer image.drop();
+                const part = try image.cropped(.{ .x = 2, .y = 2, .width = 3, .height = 4 });
+                defer part.drop();
+                return part.resized(.{ .width = 5, .height = 9 });
+            }
+        };
+        const smaller: Smaller = .{ .images = its, .bytes = .from(@as(*Bytes.Api, @ptrCast(t.plugins[1].things))) };
+        const second = t.plugins[1].intercept(.{}, .init(&smaller, Smaller.answer));
+        defer second.drop();
+        const other = files.replacement(&.{pathOf("a.dds")}).?.data.get().?;
+        defer other.owner.drop();
+        const resized = try images.decode(a, other.bytes.slice());
+        try testing.expectEqual(.bc3_unorm, resized.format);
+        try testing.expectEqual(16, resized.width);
+        try testing.expectEqual(16, resized.height);
+        try testing.expectEqual(was.levels, resized.levels);
+        try testing.expectEqualSlices(u8, got.pixels, resized.pixels);
     }
 };
 
-/// In a set, as two paintings with two layers each.
-fn listPaintings(asset: W.Asset, _: W.ByteReader, into: W.AssetItems) W.AssetError {
-    if (asset.ids.slice()[0].value == 2) return .Failed;
-    const layers = [_]skry.String{ .from("Colour"), .from("Normals") };
-    for (0..2) |i| {
-        var name: [8]u8 = undefined;
-        into.add(&[_]W.AssetItem{.{ .id = i, .name = .from(std.fmt.bufPrint(&name, "one {d}", .{i}) catch unreachable), .size = .from(@as(@import("lib_math").Size, .{ .width = 1, .height = 1 })), .layers = .from(&layers) }});
-    }
-    return @fromBackingInt(0);
-}
-
-/// Its letter, of those in its asset.
-fn readPainting(_: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!Skry.Blob {
-    if (item > 1) return error.NotFound;
-    return .{ .bytes = .from("ab"[@intCast(item)..][0..1]), .owner = .none };
-}
-
-fn expectOpened(t: *Test, expected: Error!u8, number: u32, item: u64, layer: u32) !void {
-    const got = rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(number, item, layer));
-    const with = expected catch |err| return testing.expectError(err, got);
-    const image = try got;
-    defer image.drop();
-    try testing.expectEqual(with, image.pixels()[0]);
-}
-
-test "why one can't be opened gets to who asked" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const files = t.plugins[0].addSource("Files", .{}, .none);
-    defer files.drop();
-    var typed = entryOf(&.{hashOf(1)}, "", 1);
-    typed.type = .from("painting");
-    files.list(&[_]W.AssetEntry{typed});
-    const Refusing = struct {
-        tasks: *Tasks,
-
-        fn picture(x: *const @This(), _: W.Asset, _: W.ByteReader, _: u64, _: u32) W.AssetError.Error!W.Image {
-            for (0..5) |_| _ = x.tasks.sleep(5 * std.time.ns_per_ms);
-            return rt.explain(x.tasks.runtime, error.NotFound, "it's gone", .{});
-        }
-    };
-    const refusing: Refusing = .{ .tasks = t.plugins[0].things.tasks };
-    const one = t.plugins[0].handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&refusing, Refusing.picture), .none, .none);
-    defer one.drop();
-    const runtime = t.plugins[1].things.tasks.runtime;
-    {
-        // As a long search does
-        const lock = &t.plugins[1].assets.?.lock;
-        lock.lockShared();
-        defer lock.unlockShared();
-        try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(0, 0, 0)));
-        try testing.expectEqualStrings("it's gone", rt.explanation(runtime, error.NotFound));
-    }
-    try testing.expectError(error.NotFound, rt.await(t.h.fibers.io(), t.plugins[1].pictureAsync(9, 0, 0)));
-    try testing.expectEqualStrings(gone, rt.explanation(runtime, error.NotFound));
-}
-
-test "one's opened by the newest that handles its type, and is the asker's from then" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{}, .none);
-    defer files.drop();
-    var typed = entryOf(&.{hashOf(1)}, "", 1);
-    typed.type = .from("Painting");
-    var torn = entryOf(&.{hashOf(2)}, "", 1);
-    torn.type = .from("Painting");
-    files.list(&[_]W.AssetEntry{ typed, torn, entryOf(&.{pathOf("a/b.WTB")}, "", 1), entryOf(&.{pathOf("a/c.bin")}, "", 1) });
-    const all: W.Images = .from(@as(*Images.Api, @ptrCast(p.things)));
-    const first: Painter = .{ .images = all, .with = 10 };
-    const second: Painter = .{ .images = all, .with = 20 };
-    const one = p.handle(&[_]W.AssetType{ .{ .name = .from("wtb"), .isShown = false }, .{ .name = .from("painting"), .label = .from("Paintings") } }, .init(&first, Painter.picture), .none, .none);
-    defer one.drop();
-    const other = p.handle(&[_]W.AssetType{.{ .name = .from("WTB"), .label = .from("Textures") }}, .init(&second, Painter.picture), .none, .none);
-    const a = t.arena.allocator();
-    for (try t.assets.get(a, &.{ 0, 1, 2, 3 }), [_]bool{ true, true, true, false }) |x, is| try testing.expectEqual(is, x.isHandled);
-
-    // As the newest says, and without some
-    const there = try t.assets.allTypes(a);
-    try testing.expectEqual(3, there.len);
-    for (there, [_][]const u8{ "bin", "Paintings", "Textures" }, [_]u32{ 1, 2, 1 }) |x, label, count| {
-        try testing.expectEqualStrings(label, x.label.slice());
-        try testing.expectEqual(count, x.count);
-        try testing.expect(x.isShown);
-    }
-    const but = [_]skry.String{ .from("wtb"), .from("painting") };
-    var q = everything;
-    q.without = .from(&but);
-    try t.expectFound("a/c.bin, ", q);
-    const in = try t.assets.foldersIn(a, "", false, &but);
-    try testing.expectEqual(1, in.len);
-    try testing.expectEqual(1, in[0].count);
-    try testing.expectEqual(0, (try t.assets.foldersIn(a, "", false, &.{ .from("wtb"), .from("bin") })).len);
-
-    try expectOpened(&t, 10, 0, 0, 0);
-    try expectOpened(&t, error.Failed, 1, 0, 0);
-    try expectOpened(&t, 20, 2, 0, 0);
-    try expectOpened(&t, error.Unsupported, 3, 0, 0);
-    try expectOpened(&t, error.NotFound, 9, 0, 0);
-    other.drop();
-    try expectOpened(&t, 10, 2, 0, 0);
-}
-
-test "what's in one with many is listed, copied, and each is opened by its id and layer" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const p = &t.plugins[0];
-    const files = p.addSource("Files", .{}, .none);
-    defer files.drop();
-    var all = [_]W.AssetEntry{ entryOf(&.{hashOf(1)}, "", 1), entryOf(&.{hashOf(2)}, "", 1), entryOf(&.{hashOf(3)}, "", 1) };
-    all[0].type = .from("Set");
-    all[1].type = .from("Set");
-    all[2].type = .from("Painting");
-    files.list(&all);
-    const painter: Painter = .{ .images = .from(@as(*Images.Api, @ptrCast(p.things))), .with = 10 };
-    const sets = p.handle(&[_]W.AssetType{.{ .name = .from("set") }}, .init(&painter, Painter.picture), .from(listPaintings), .from(readPainting));
-    defer sets.drop();
-    const alone = p.handle(&[_]W.AssetType{.{ .name = .from("painting") }}, .init(&painter, Painter.picture), .none, .none);
-    defer alone.drop();
-
-    const fiber_io = t.h.fibers.io();
-    const there = (try rt.await(fiber_io, t.plugins[1].itemsAsync(0)));
-    try testing.expectEqual(2, there.len);
-    for (there, [_][]const u8{ "one 0", "one 1" }, 0..) |x, name, i| {
-        try testing.expectEqual(i, x.id);
-        try testing.expectEqualStrings(name, x.name.slice());
-        try testing.expectEqualStrings("Normals", x.layers.slice()[1].slice());
-    }
-    try testing.expectError(error.Failed, rt.await(fiber_io, t.plugins[1].itemsAsync(1)));
-    try testing.expectEqual(0, (try rt.await(fiber_io, t.plugins[1].itemsAsync(2))).len);
-    try testing.expectError(error.NotFound, rt.await(fiber_io, t.plugins[1].itemsAsync(9)));
-    try expectOpened(&t, 13, 0, 1, 1);
-    const blob = try rt.await(fiber_io, t.plugins[1].readItemAsync(0, 1));
-    defer blob.owner.drop();
-    try testing.expectEqualStrings("b", blob.bytes.slice());
-    try testing.expectError(error.NotFound, rt.await(fiber_io, t.plugins[1].readItemAsync(0, 2)));
-    try testing.expectError(error.Unsupported, rt.await(fiber_io, t.plugins[1].readItemAsync(2, 0)));
-}
-
-test "what plugins give in place of one, the newest first, till they stop" {
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const game = &t.plugins[0];
-    const mod = &t.plugins[1];
-    var letters: Letters = .{};
-    const files = game.addSource("Files", .{}, .init(&letters, Letters.opens));
-    defer files.drop();
-    files.list(&[_]W.AssetEntry{entryOf(&.{hashOf(1)}, "", 26)});
-    const bytes: W.Bytes = .from(@as(*Bytes.Api, @ptrCast(mod.things)));
-    const one = [_]W.AssetId{pathOf("Image\\one.txt")};
-    const text = struct {
-        fn expect(source: W.AssetSource, ids: []const W.AssetId, expected: ?[]const u8) !void {
-            const r = source.replacement(ids) orelse return testing.expectEqual(null, expected);
-            try testing.expectEqualStrings("example.second", r.plugin.slice());
-            const blob = r.data.get() orelse return testing.expectEqualStrings(expected.?, "missing");
-            defer blob.owner.drop();
-            try testing.expectEqualStrings(expected.?, blob.bytes.slice());
-        }
-    }.expect;
-    try text(files, &one, null);
-    const first = mod.replace(pathOf("image/ONE.txt"), .of(.{ .data = try bytes.reader(.{ .bytes = .from("first"), .owner = .none }) }));
-    for (0..2) |_| try text(files, &one, "first");
-    try text(files, &.{pathOf("image/two.txt")}, null);
-
-    const Answering = struct {
-        bytes: W.Bytes,
-
-        fn answer(x: *const @This(), request: W.AssetRequest) W.AssetAnswer {
-            const path = request.ids.slice()[0].text.slice();
-            if (std.mem.endsWith(u8, path, "gone.txt")) return .of(.missing);
-            if (std.mem.endsWith(u8, path, "letters.txt")) return .of(.{ .asset = 0 });
-            if (std.mem.endsWith(u8, path, "own.txt")) return .of(.nothing);
-            return .of(.{ .data = x.bytes.reader(.{ .bytes = .from(request.source.slice()), .owner = .none }) catch return .of(.nothing) });
-        }
-    };
-    const answering: Answering = .{ .bytes = bytes };
-    const only = [_]skry.String{.from("txt")};
-    const all = mod.intercept(.{ .folder = .from("image/"), .types = .from(&only) }, .init(&answering, Answering.answer));
-    try text(files, &one, "Files");
-    try text(files, &.{pathOf("image/more/gone.txt")}, "missing");
-    try text(files, &.{pathOf("image/letters.txt")}, Letters.all);
-    try text(files, &.{pathOf("image/own.txt")}, null);
-    try text(files, &.{pathOf("images/two.txt")}, null);
-    try text(files, &.{pathOf("image/two.dds")}, null);
-    all.drop();
-    try text(files, &one, "first");
-    first.drop();
-    try text(files, &one, null);
-    try testing.expectEqual(0, letters.open);
-
-    var use = useOf(&one, .loaded);
-    use.replacedBy = .from("example.second");
-    _ = files.used(use);
-    try testing.expectEqualStrings("example.second", game.activity().slice()[0].replacedBy.slice());
-}
-
-test "a picture's made into the kind of file it replaces" {
-    const images = @import("lib_images");
-    var t: Test = undefined;
-    try t.init();
-    defer t.deinit();
-    const a = t.arena.allocator();
-    const Original = struct {
-        bytes: W.Bytes,
-        file: []const u8,
-
-        fn open(x: *const @This(), _: []const W.AssetId) W.AssetError.Error!W.ByteReader {
-            return x.bytes.reader(.{ .bytes = .from(x.file), .owner = .none }) catch error.Failed;
-        }
-    };
-    const pixels: [16 * 16 * 4]u8 = @splat(255);
-    const was = try images.withLevels(a, null, .{ .width = 16, .height = 16, .format = .r8g8b8a8_unorm, .levels = 1, .pixels = &pixels });
-    const original: Original = .{ .bytes = .from(@as(*Bytes.Api, @ptrCast(t.plugins[0].things))), .file = try images.encode(a, null, try images.convert(a, null, was, .bc3_unorm), .dds) };
-    const files = t.plugins[0].addSource("Files", .{}, .init(&original, Original.open));
-    defer files.drop();
-    const its: W.Images = .from(@as(*Images.Api, @ptrCast(t.plugins[1].things)));
-    const picture_ = try its.make(.{ .size = .{ .width = 16, .height = 16 }, .format = .r8g8b8a8_unorm }, &pixels);
-    const offer = t.plugins[1].replace(pathOf("a.dds"), .of(.{ .image = picture_ }));
-    defer offer.drop();
-    const blob = files.replacement(&.{pathOf("a.dds")}).?.data.get().?;
-    defer blob.owner.drop();
-    const got = try images.decode(a, blob.bytes.slice());
-    try testing.expectEqual(.bc3_unorm, got.format);
-    try testing.expectEqual(was.levels, got.levels);
-
-    // One of another size, made from the original
-    const Smaller = struct {
-        images: W.Images,
-        bytes: W.Bytes,
-
-        fn answer(x: *const @This(), request: W.AssetRequest) W.AssetAnswer {
-            return .of(.{ .image = x.made(request) catch return .of(.nothing) });
-        }
-
-        fn made(x: *const @This(), request: W.AssetRequest) !W.Image {
-            const all = try x.bytes.readAll(request.original);
-            defer all.owner.drop();
-            const image = try x.images.decode(all.bytes.slice(), .r8g8b8a8_unorm);
-            defer image.drop();
-            const part = try image.cropped(.{ .x = 2, .y = 2, .width = 3, .height = 4 });
-            defer part.drop();
-            return part.resized(.{ .width = 5, .height = 9 });
-        }
-    };
-    const smaller: Smaller = .{ .images = its, .bytes = .from(@as(*Bytes.Api, @ptrCast(t.plugins[1].things))) };
-    const second = t.plugins[1].intercept(.{}, .init(&smaller, Smaller.answer));
-    defer second.drop();
-    const other = files.replacement(&.{pathOf("a.dds")}).?.data.get().?;
-    defer other.owner.drop();
-    const resized = try images.decode(a, other.bytes.slice());
-    try testing.expectEqual(.bc3_unorm, resized.format);
-    try testing.expectEqual(16, resized.width);
-    try testing.expectEqual(16, resized.height);
-    try testing.expectEqual(was.levels, resized.levels);
-    try testing.expectEqualSlices(u8, got.pixels, resized.pixels);
+test {
+    _ = tests;
 }

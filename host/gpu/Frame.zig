@@ -413,120 +413,126 @@ fn nanosOf(c: *const Command, times: []const u64) ?u64 {
     return @intCast(nanos);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "every copy a pass shows is kept, also of what it's before the first use of" {
-    const f: *Frame = try .create(testing.allocator);
-    defer f.destroy();
-    const a = f.arena.allocator();
-    const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 8, .height = 8 }, .format = .from("") }};
-    const into = try f.intoOf(&color);
-    // One pass reads 5, writes it, then reads it again
-    try f.commands.append(a, .{ .it = .{ .kind = .draw, .name = .from("") }, .targets = into, .copies = &.{.{ .handle = 1, .level = 0, .layer = 0, .number = 0 }} });
-    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 1 }} });
-    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 2 }} });
-    try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .copies = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 3 }} });
-    try f.finish(&.{});
-    try testing.expectEqual(2, f.passes.len);
+    test "every copy a pass shows is kept, also of what it's before the first use of" {
+        const f: *Frame = try .create(testing.allocator);
+        defer f.destroy();
+        const a = f.arena.allocator();
+        const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 8, .height = 8 }, .format = .from("") }};
+        const into = try f.intoOf(&color);
+        // One pass reads 5, writes it, then reads it again
+        try f.commands.append(a, .{ .it = .{ .kind = .draw, .name = .from("") }, .targets = into, .copies = &.{.{ .handle = 1, .level = 0, .layer = 0, .number = 0 }} });
+        try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 1 }} });
+        try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 2 }} });
+        try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .copies = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 3 }} });
+        try f.finish(&.{});
+        try testing.expectEqual(2, f.passes.len);
 
-    var all = try f.shown(testing.allocator);
-    defer all.deinit(testing.allocator);
-    try testing.expectEqual(1, f.copyAfter(0, 5));
-    for (0..2) |pass| for ([_]u64{ 1, 5 }) |handle| try testing.expect(all.contains(f.copyAfter(@intCast(pass), handle).?));
-    try testing.expect(!all.contains(2));
-}
-
-test "commands are split into passes by what they draw into, with clears going with what's next" {
-    const f: *Frame = try .create(testing.allocator);
-    defer f.destroy();
-    const a = f.arena.allocator();
-    const Of = struct {
-        fn target(handle: u64) W.DrawnTarget {
-            return .{ .handle = handle, .size = .{ .width = 4, .height = 4 }, .format = .from("R8_UNORM") };
-        }
-    };
-    const both = [_]W.DrawnTarget{ Of.target(1), Of.target(2) };
-    const add = struct {
-        fn add(x: *Frame, kind: W.DrawnKind, targets: []const W.DrawnTarget) !void {
-            try x.commands.append(x.arena.allocator(), .{ .it = .{ .kind = kind, .name = .from("") }, .targets = try x.intoOf(targets) });
-        }
-    }.add;
-    try add(f, .clear, both[0..1]);
-    try add(f, .clear, both[1..]);
-    try add(f, .draw, &both);
-    try add(f, .clear, both[1..]);
-    try add(f, .draw, &both);
-    try add(f, .dispatch, &.{});
-    try add(f, .dispatch, &.{});
-    try add(f, .copy, &.{});
-    try add(f, .clear, &.{Of.target(3)});
-    try add(f, .dispatch, &.{});
-    try add(f, .draw, both[0..1]);
-    f.commands.items[2].begin = 0;
-    f.commands.items[2].end = 1;
-    f.commands.items[2].rate = 1_000_000;
-    f.commands.items[4].begin = 1;
-    f.commands.items[4].end = 3;
-    f.commands.items[4].rate = 1_000_000;
-    // Its queue never got there
-    f.commands.items[5].begin = 3;
-    f.commands.items[5].end = 2;
-    f.commands.items[5].rate = 1_000_000;
-    try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3 }, try f.marks(a));
-    try f.finish(&.{ 100, 105, 0, 115 });
-    var got: std.ArrayList([3]u32) = .empty;
-    for (f.passes) |p| try got.append(a, .{ p.first, p.count, @intCast(p.targets.len) });
-    try testing.expectEqualSlices([3]u32, &.{ .{ 0, 5, 2 }, .{ 5, 2, 0 }, .{ 7, 1, 0 }, .{ 8, 1, 1 }, .{ 9, 1, 0 }, .{ 10, 1, 1 } }, got.items);
-    try testing.expectEqual(15_000, f.passes[0].nanos.get());
-    try testing.expectEqual(5_000, f.commands.items[2].it.nanos.get());
-    try testing.expectEqual(null, f.passes[1].nanos.get());
-}
-
-test "what a pass draws into or writes is copied as it ends, and it has the last" {
-    const a = testing.allocator;
-    const f: *Frame = try .create(a);
-    defer f.destroy();
-    const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 4, .height = 4 }, .format = .from("R8_UNORM") }};
-    const depth = [_]W.DrawnTarget{.{ .handle = 2, .size = .{ .width = 4, .height = 4 }, .format = .from("D32_FLOAT"), .depth = true }};
-    const both = color ++ depth;
-    const Step = struct { W.DrawnKind, []const W.DrawnTarget, ?usize };
-
-    // How many are copied of the one before it
-    const steps = [_]Step{
-        .{ .clear, &depth, null },
-        .{ .draw, &both, null },
-        .{ .draw, &both, null },
-        .{ .clear, &depth, 2 },
-        .{ .draw, &color, 1 },
-        .{ .dispatch, &.{}, 1 },
-        .{ .draw, &both, null },
-        .{ .copy, &.{}, 2 },
-        .{ .resolve, &.{}, null },
-        .{ .dispatch, &.{}, 1 },
-    };
-    var number: u32 = 0;
-    for (steps, 0..) |s, i| {
-        const arena = f.arena.allocator();
-        const first: u32 = @intCast(f.textures.items.len);
-        // The smaller level isn't what's shown
-        if (s[0] == .copy or s[0] == .resolve) try f.textures.appendSlice(arena, &.{ .{ .handle = 1 }, .{ .handle = 3, .written = true }, .{ .handle = 4, .level = 1, .written = true } });
-        try f.commands.append(arena, .{ .it = .{ .kind = s[0], .name = .from("") }, .targets = try f.intoOf(s[1]), .textures = .{ .first = first, .count = @intCast(f.textures.items.len - first) } });
-        const had = try f.ended(1);
-        try testing.expectEqual(s[2] orelse 0, had.len);
-        const its = try arena.alloc(Copy, had.len);
-        for (its, 0..) |*c, n| {
-            c.* = .{ .handle = had[n].handle, .level = 0, .layer = 0, .number = number };
-            number += 1;
-        }
-        if (i != 0) f.commands.items[i - 1].copies = its;
+        var all = try f.shown(testing.allocator);
+        defer all.deinit(testing.allocator);
+        try testing.expectEqual(1, f.copyAfter(0, 5));
+        for (0..2) |pass| for ([_]u64{ 1, 5 }) |handle| try testing.expect(all.contains(f.copyAfter(@intCast(pass), handle).?));
+        try testing.expect(!all.contains(2));
     }
-    try testing.expectEqual(0, (try f.ended(0)).len);
-    try f.finish(&.{});
-    try testing.expectEqual(6, f.passes.len);
 
-    // The first's depth is cleared again as it ends
-    for ([_]struct { usize, u64, ?u32 }{ .{ 0, 1, 0 }, .{ 0, 2, 2 }, .{ 1, 1, 3 }, .{ 1, 2, null }, .{ 3, 1, 4 }, .{ 3, 2, 5 }, .{ 4, 3, 6 }, .{ 4, 1, null } }) |x| {
-        const pass, const handle, const wanted = x;
-        try testing.expectEqual(wanted, f.copyOf(f.passes[pass].first, f.passes[pass].count, handle));
+    test "commands are split into passes by what they draw into, with clears going with what's next" {
+        const f: *Frame = try .create(testing.allocator);
+        defer f.destroy();
+        const a = f.arena.allocator();
+        const Of = struct {
+            fn target(handle: u64) W.DrawnTarget {
+                return .{ .handle = handle, .size = .{ .width = 4, .height = 4 }, .format = .from("R8_UNORM") };
+            }
+        };
+        const both = [_]W.DrawnTarget{ Of.target(1), Of.target(2) };
+        const add = struct {
+            fn add(x: *Frame, kind: W.DrawnKind, targets: []const W.DrawnTarget) !void {
+                try x.commands.append(x.arena.allocator(), .{ .it = .{ .kind = kind, .name = .from("") }, .targets = try x.intoOf(targets) });
+            }
+        }.add;
+        try add(f, .clear, both[0..1]);
+        try add(f, .clear, both[1..]);
+        try add(f, .draw, &both);
+        try add(f, .clear, both[1..]);
+        try add(f, .draw, &both);
+        try add(f, .dispatch, &.{});
+        try add(f, .dispatch, &.{});
+        try add(f, .copy, &.{});
+        try add(f, .clear, &.{Of.target(3)});
+        try add(f, .dispatch, &.{});
+        try add(f, .draw, both[0..1]);
+        f.commands.items[2].begin = 0;
+        f.commands.items[2].end = 1;
+        f.commands.items[2].rate = 1_000_000;
+        f.commands.items[4].begin = 1;
+        f.commands.items[4].end = 3;
+        f.commands.items[4].rate = 1_000_000;
+        // Its queue never got there
+        f.commands.items[5].begin = 3;
+        f.commands.items[5].end = 2;
+        f.commands.items[5].rate = 1_000_000;
+        try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3 }, try f.marks(a));
+        try f.finish(&.{ 100, 105, 0, 115 });
+        var got: std.ArrayList([3]u32) = .empty;
+        for (f.passes) |p| try got.append(a, .{ p.first, p.count, @intCast(p.targets.len) });
+        try testing.expectEqualSlices([3]u32, &.{ .{ 0, 5, 2 }, .{ 5, 2, 0 }, .{ 7, 1, 0 }, .{ 8, 1, 1 }, .{ 9, 1, 0 }, .{ 10, 1, 1 } }, got.items);
+        try testing.expectEqual(15_000, f.passes[0].nanos.get());
+        try testing.expectEqual(5_000, f.commands.items[2].it.nanos.get());
+        try testing.expectEqual(null, f.passes[1].nanos.get());
     }
+
+    test "what a pass draws into or writes is copied as it ends, and it has the last" {
+        const a = testing.allocator;
+        const f: *Frame = try .create(a);
+        defer f.destroy();
+        const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 4, .height = 4 }, .format = .from("R8_UNORM") }};
+        const depth = [_]W.DrawnTarget{.{ .handle = 2, .size = .{ .width = 4, .height = 4 }, .format = .from("D32_FLOAT"), .depth = true }};
+        const both = color ++ depth;
+        const Step = struct { W.DrawnKind, []const W.DrawnTarget, ?usize };
+
+        // How many are copied of the one before it
+        const steps = [_]Step{
+            .{ .clear, &depth, null },
+            .{ .draw, &both, null },
+            .{ .draw, &both, null },
+            .{ .clear, &depth, 2 },
+            .{ .draw, &color, 1 },
+            .{ .dispatch, &.{}, 1 },
+            .{ .draw, &both, null },
+            .{ .copy, &.{}, 2 },
+            .{ .resolve, &.{}, null },
+            .{ .dispatch, &.{}, 1 },
+        };
+        var number: u32 = 0;
+        for (steps, 0..) |s, i| {
+            const arena = f.arena.allocator();
+            const first: u32 = @intCast(f.textures.items.len);
+            // The smaller level isn't what's shown
+            if (s[0] == .copy or s[0] == .resolve) try f.textures.appendSlice(arena, &.{ .{ .handle = 1 }, .{ .handle = 3, .written = true }, .{ .handle = 4, .level = 1, .written = true } });
+            try f.commands.append(arena, .{ .it = .{ .kind = s[0], .name = .from("") }, .targets = try f.intoOf(s[1]), .textures = .{ .first = first, .count = @intCast(f.textures.items.len - first) } });
+            const had = try f.ended(1);
+            try testing.expectEqual(s[2] orelse 0, had.len);
+            const its = try arena.alloc(Copy, had.len);
+            for (its, 0..) |*c, n| {
+                c.* = .{ .handle = had[n].handle, .level = 0, .layer = 0, .number = number };
+                number += 1;
+            }
+            if (i != 0) f.commands.items[i - 1].copies = its;
+        }
+        try testing.expectEqual(0, (try f.ended(0)).len);
+        try f.finish(&.{});
+        try testing.expectEqual(6, f.passes.len);
+
+        // The first's depth is cleared again as it ends
+        for ([_]struct { usize, u64, ?u32 }{ .{ 0, 1, 0 }, .{ 0, 2, 2 }, .{ 1, 1, 3 }, .{ 1, 2, null }, .{ 3, 1, 4 }, .{ 3, 2, 5 }, .{ 4, 3, 6 }, .{ 4, 1, null } }) |x| {
+            const pass, const handle, const wanted = x;
+            try testing.expectEqual(wanted, f.copyOf(f.passes[pass].first, f.passes[pass].count, handle));
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

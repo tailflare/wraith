@@ -75,29 +75,35 @@ pub fn read(text: []const u8, form: Form, x: *W.Xmm) error{NotOne}!void {
     }
 }
 
-test "shown as what it most likely is, and typed back the same" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_]W.Xmm{
-        .{ .u64x2 = .{ 0, 0 } },
-        .{ .f32x4 = .{ 87.91, 0, 0, 0 } },
-        .{ .f32x4 = .{ 1, 2.5, -3, 1 } },
-        .{ .f64x2 = .{ 1.5, 0 } },
-        .{ .f64x2 = .{ 0.1, 0.2 } },
-        .{ .u64x2 = .{ 0xFFFFFFFFFFFFFFFF, 0x10 } },
-    }, [_][]const u8{ "0", "87.91", "1, 2.5, -3, 1", "1.5", "0.1, 0.2", "0x10FFFFFFFFFFFFFFFF" }) |x, said| {
-        const form = formOf(&x);
-        try testing.expectEqualStrings(said, say(a, &x, form));
-        var back = x;
-        try read(said, form, &back);
-        try testing.expectEqual(x.u64x2, back.u64x2);
+const tests = struct {
+    test "shown as what it most likely is, and typed back the same" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_]W.Xmm{
+            .{ .u64x2 = .{ 0, 0 } },
+            .{ .f32x4 = .{ 87.91, 0, 0, 0 } },
+            .{ .f32x4 = .{ 1, 2.5, -3, 1 } },
+            .{ .f64x2 = .{ 1.5, 0 } },
+            .{ .f64x2 = .{ 0.1, 0.2 } },
+            .{ .u64x2 = .{ 0xFFFFFFFFFFFFFFFF, 0x10 } },
+        }, [_][]const u8{ "0", "87.91", "1, 2.5, -3, 1", "1.5", "0.1, 0.2", "0x10FFFFFFFFFFFFFFFF" }) |x, said| {
+            const form = formOf(&x);
+            try testing.expectEqualStrings(said, say(a, &x, form));
+            var back = x;
+            try read(said, form, &back);
+            try testing.expectEqual(x.u64x2, back.u64x2);
+        }
+        // The other lanes don't change
+        var x: W.Xmm = .{ .u32x4 = .{ 0x3F800000, 0xFFFFFFFF, 7, 0 } };
+        try testing.expectEqual(.f32, formOf(&x));
+        try read("2", .f32, &x);
+        try testing.expectEqual([4]u32{ 0x40000000, 0xFFFFFFFF, 7, 0 }, x.u32x4);
+        for ([_][]const u8{ "", "a", "1, 2, 3", "1, 2, 3, 4, 5", "0xZ" }) |text| try testing.expectError(error.NotOne, read(text, .f32, &x));
     }
-    // The other lanes don't change
-    var x: W.Xmm = .{ .u32x4 = .{ 0x3F800000, 0xFFFFFFFF, 7, 0 } };
-    try testing.expectEqual(.f32, formOf(&x));
-    try read("2", .f32, &x);
-    try testing.expectEqual([4]u32{ 0x40000000, 0xFFFFFFFF, 7, 0 }, x.u32x4);
-    for ([_][]const u8{ "", "a", "1, 2, 3", "1, 2, 3, 4, 5", "0xZ" }) |text| try testing.expectError(error.NotOne, read(text, .f32, &x));
+};
+
+test {
+    _ = tests;
 }

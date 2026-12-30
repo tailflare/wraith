@@ -300,13 +300,19 @@ fn short(a: Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     return out.items;
 }
 
-test short {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    for ([_][2][]const u8{
-        .{ "System.Int32", "int" },
-        .{ "System.Collections.Generic.Dictionary<System.String, Game.Item[]>", "System.Collections.Generic.Dictionary<string, Game.Item[]>" },
-        .{ "System.Single&", "float&" },
-        .{ "System.Int32Converter", "System.Int32Converter" },
-    }) |x| try std.testing.expectEqualStrings(x[1], try short(arena.allocator(), x[0]));
+const tests = struct {
+    test short {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        for ([_][2][]const u8{
+            .{ "System.Int32", "int" },
+            .{ "System.Collections.Generic.Dictionary<System.String, Game.Item[]>", "System.Collections.Generic.Dictionary<string, Game.Item[]>" },
+            .{ "System.Single&", "float&" },
+            .{ "System.Int32Converter", "System.Int32Converter" },
+        }) |x| try std.testing.expectEqualStrings(x[1], try short(arena.allocator(), x[0]));
+    }
+};
+
+test {
+    _ = tests;
 }

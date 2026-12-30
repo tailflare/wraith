@@ -99,18 +99,24 @@ pub fn setStartup(a: std.mem.Allocator, command: []const u8, on: bool) os.regist
     return os.registry.deleteValue(a, .user, run_key, run_value);
 }
 
-test "PATH with a folder added once, or taken off" {
-    const a = std.testing.allocator;
-    const cases = [_]struct { path: []const u8, on: bool, want: []const u8 }{
-        .{ .path = "", .on = true, .want = "C:\\Wraith\\bin" },
-        .{ .path = "%SystemRoot%;C:\\Tools", .on = true, .want = "%SystemRoot%;C:\\Tools;C:\\Wraith\\bin" },
-        .{ .path = "c:\\wraith\\BIN\\;C:\\Tools;;", .on = true, .want = "C:\\Tools;C:\\Wraith\\bin" },
-        .{ .path = "C:\\Tools;C:\\Wraith\\bin;D:\\x", .on = false, .want = "C:\\Tools;D:\\x" },
-        .{ .path = "C:\\Wraith\\bin", .on = false, .want = "" },
-    };
-    for (cases) |c| {
-        const got = try pathWith(a, c.path, "C:\\Wraith\\bin", c.on);
-        defer a.free(got);
-        try std.testing.expectEqualStrings(c.want, got);
+const tests = struct {
+    test "PATH with a folder added once, or taken off" {
+        const a = std.testing.allocator;
+        const cases = [_]struct { path: []const u8, on: bool, want: []const u8 }{
+            .{ .path = "", .on = true, .want = "C:\\Wraith\\bin" },
+            .{ .path = "%SystemRoot%;C:\\Tools", .on = true, .want = "%SystemRoot%;C:\\Tools;C:\\Wraith\\bin" },
+            .{ .path = "c:\\wraith\\BIN\\;C:\\Tools;;", .on = true, .want = "C:\\Tools;C:\\Wraith\\bin" },
+            .{ .path = "C:\\Tools;C:\\Wraith\\bin;D:\\x", .on = false, .want = "C:\\Tools;D:\\x" },
+            .{ .path = "C:\\Wraith\\bin", .on = false, .want = "" },
+        };
+        for (cases) |c| {
+            const got = try pathWith(a, c.path, "C:\\Wraith\\bin", c.on);
+            defer a.free(got);
+            try std.testing.expectEqualStrings(c.want, got);
+        }
     }
+};
+
+test {
+    _ = tests;
 }

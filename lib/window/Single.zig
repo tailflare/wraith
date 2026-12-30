@@ -69,32 +69,38 @@ const Find = struct {
     }
 };
 
-test "the first claims the name, and the next hands over to its window" {
-    // The x86 and x64 tests can run at once
-    const name = "WraithSingleTest." ++ @tagName(@import("builtin").cpu.arch);
-    var first = (try claim(name)) orelse return error.TestUnexpectedResult;
-    defer first.release();
-    try std.testing.expectEqual(null, try claim(name));
-    try std.testing.expect(!handOver(name, "nobody's marked"));
+const tests = struct {
+    test "the first claims the name, and the next hands over to its window" {
+        // The x86 and x64 tests can run at once
+        const name = "WraithSingleTest." ++ @tagName(@import("builtin").cpu.arch);
+        var first = (try claim(name)) orelse return error.TestUnexpectedResult;
+        defer first.release();
+        try std.testing.expectEqual(null, try claim(name));
+        try std.testing.expect(!handOver(name, "nobody's marked"));
 
-    const Got = struct {
-        text: [32]u8 = undefined,
-        len: usize = 0,
+        const Got = struct {
+            text: [32]u8 = undefined,
+            len: usize = 0,
 
-        fn event(ctx: *anyopaque, _: *root.Window, m: *const root.Message) ?isize {
-            const g: *@This() = @ptrCast(@alignCast(ctx));
-            const data = received(m) orelse return null;
-            @memcpy(g.text[0..data.len], data);
-            g.len = data.len;
-            return 1;
-        }
-    };
-    var got: Got = .{};
-    const thread = try root.Thread.start(std.testing.allocator, .{});
-    defer thread.stop();
-    const made = try root.Window.create(std.testing.allocator, thread, .{ .width = 10, .height = 10 }, .{ .ctx = &got, .func = Got.event });
-    defer made.destroy();
-    mark(made.handle, name);
-    try std.testing.expect(handOver(name, "wraith://example"));
-    try std.testing.expectEqualStrings("wraith://example", got.text[0..got.len]);
+            fn event(ctx: *anyopaque, _: *root.Window, m: *const root.Message) ?isize {
+                const g: *@This() = @ptrCast(@alignCast(ctx));
+                const data = received(m) orelse return null;
+                @memcpy(g.text[0..data.len], data);
+                g.len = data.len;
+                return 1;
+            }
+        };
+        var got: Got = .{};
+        const thread = try root.Thread.start(std.testing.allocator, .{});
+        defer thread.stop();
+        const made = try root.Window.create(std.testing.allocator, thread, .{ .width = 10, .height = 10 }, .{ .ctx = &got, .func = Got.event });
+        defer made.destroy();
+        mark(made.handle, name);
+        try std.testing.expect(handOver(name, "wraith://example"));
+        try std.testing.expectEqualStrings("wraith://example", got.text[0..got.len]);
+    }
+};
+
+test {
+    _ = tests;
 }

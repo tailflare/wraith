@@ -406,33 +406,39 @@ fn marked(a: std.mem.Allocator, mark: []const u8, text: []const u8) ![]const u8 
     return out.items;
 }
 
-test "only the lines that differ are shown, whole" {
-    const testing = std.testing;
-    const x: Lines = .of("one\ntwo\nthree\n", "one\ntwos\nthree\n");
-    try testing.expectEqualStrings("two\n", x.before);
-    try testing.expectEqualStrings("twos\n", x.after);
-    try testing.expectEqual(2, x.first);
-    const y: Lines = .of("one\ntwo\n", "one\nnew\ntwo\n");
-    try testing.expectEqualStrings("", y.before);
-    try testing.expectEqualStrings("new\n", y.after);
-    const z: Lines = .of("48 8B", "48 8C");
-    try testing.expectEqualStrings("48 8B", z.before);
-    try testing.expectEqualStrings("48 8C", z.after);
-    const same: Lines = .of("a\na\n", "a\na\na\n");
-    try testing.expectEqualStrings("a\n", same.after);
+const tests = struct {
+    test "only the lines that differ are shown, whole" {
+        const testing = std.testing;
+        const x: Lines = .of("one\ntwo\nthree\n", "one\ntwos\nthree\n");
+        try testing.expectEqualStrings("two\n", x.before);
+        try testing.expectEqualStrings("twos\n", x.after);
+        try testing.expectEqual(2, x.first);
+        const y: Lines = .of("one\ntwo\n", "one\nnew\ntwo\n");
+        try testing.expectEqualStrings("", y.before);
+        try testing.expectEqualStrings("new\n", y.after);
+        const z: Lines = .of("48 8B", "48 8C");
+        try testing.expectEqualStrings("48 8B", z.before);
+        try testing.expectEqualStrings("48 8C", z.after);
+        const same: Lines = .of("a\na\n", "a\na\na\n");
+        try testing.expectEqualStrings("a\n", same.after);
 
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualStrings("- one\n- \n- two", try marked(arena.allocator(), "- ", "one\r\n\ntwo\n"));
-}
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualStrings("- one\n- \n- two", try marked(arena.allocator(), "- ", "one\r\n\ntwo\n"));
+    }
 
-test "where one is, as it says" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try std.testing.expectEqualStrings("a b.skry", parse(a, "{\"path\":\"a b.skry\"}").path.?);
-    const at = parse(a, "{\"address\":4096,\"inHex\":true}");
-    try std.testing.expect(at.address == 4096 and at.inHex and at.path == null);
-    try std.testing.expectEqual(null, parse(a, "{\"number\":4}").address);
-    try std.testing.expectEqualStrings("01:02:03", clock(a, 86400 + 3723.9));
+    test "where one is, as it says" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try std.testing.expectEqualStrings("a b.skry", parse(a, "{\"path\":\"a b.skry\"}").path.?);
+        const at = parse(a, "{\"address\":4096,\"inHex\":true}");
+        try std.testing.expect(at.address == 4096 and at.inHex and at.path == null);
+        try std.testing.expectEqual(null, parse(a, "{\"number\":4}").address);
+        try std.testing.expectEqualStrings("01:02:03", clock(a, 86400 + 3723.9));
+    }
+};
+
+test {
+    _ = tests;
 }

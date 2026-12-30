@@ -1,12 +1,10 @@
 //! What a function takes and gives as text, for `Types.call`.
 
 const std = @import("std");
-const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
 const os = @import("lib_os");
 const mem = @import("host_mem");
 const Names = @import("../game/Names.zig");
-const Unit = lang.Unit;
 const Value = dyn.Value;
 const Allocator = std.mem.Allocator;
 
@@ -206,96 +204,105 @@ fn textAt(a: Allocator, at: u64, len: ?u64, size: usize) ![]u8 {
     return out.toOwnedSlice(a);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const lang = @import("skry_lang");
+    const Unit = lang.Unit;
 
-test "arguments and results as text" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const u = try lang.check(a, &.{.{ .path = "game.skry", .source =
-        \\namespace Game;
-        \\enum Side: u8 { left, right = 5 }
-        \\bitfield Flags: u32 { alive: bool, level: u8: 7 }
-        \\struct Spot { x: f32, y: f32 }
-        \\struct Player { health: i32, side: Side, flags: Flags, at: Spot, next: ?*Player }
-        \\const flag: bool = true;
-        \\[Export("game.dll")] fn all(on: bool, small: u8, part: f32, side: Side, spot: Spot, name: string, title: cstring, path: osstring, letters: *utf8, maybe: ?i32, player: ?*Player, three: [3]i16) Player;
-    }}, .{}, &diagnostics);
-    const variant = u.variant(dyn.platform.?, &.{}).?;
-    const f = u.decl(u.find("Game.all").?).kind.function;
-    var names: Names = undefined;
-    try names.init(testing.allocator);
-    defer names.deinit();
-    const owner: Names.Owner = .{ .id = "test" };
-    const places: Places = .{ .names = &names, .owner = &owner };
+    const testing = std.testing;
 
-    const Case = struct { []const u8, []const u8, []const u8 };
-    for ([_]Case{
-        .{ "on", "true", "true" },
-        .{ "small", " 0xff ", "255" },
-        .{ "part", "1.5", "1.5" },
-        .{ "side", "right", "right" },
-        .{ "side", "3", "3" },
-        .{ "spot", "{\"x\": 1, \"y\": -2.5}", "{\"x\": 1, \"y\": -2.5}" },
-        .{ "name", "plain", "\"plain\"" },
-        .{ "name", "\"a \\\"b\\\"\"", "\"a \\\"b\\\"\"" },
-        .{ "title", "null", "null" },
-        .{ "title", "\"\"", "\"\"" },
-        .{ "path", "héllo", "\"héllo\"" },
-        .{ "maybe", "null", "null" },
-        .{ "maybe", "7", "7" },
-        .{ "player", "null", "null" },
-        .{ "player", "0x10", "0x10" },
-        .{ "three", "[1, 2, 3]", "[1, 2, 3]" },
-    }) |case| {
-        errdefer std.debug.print("{s}: {s}\n", .{ case[0], case[1] });
-        const x = try dyn.fill.make(a, &u, variant, typeNamed(f, case[0]));
-        var why: Names.Problem = .init(a);
-        try read(a, x, case[1], places, &why);
+    test "arguments and results as text" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const u = try lang.check(a, &.{.{ .path = "game.skry", .source =
+            \\namespace Game;
+            \\enum Side: u8 { left, right = 5 }
+            \\bitfield Flags: u32 { alive: bool, level: u8: 7 }
+            \\struct Spot { x: f32, y: f32 }
+            \\struct Player { health: i32, side: Side, flags: Flags, at: Spot, next: ?*Player }
+            \\const flag: bool = true;
+            \\[Export("game.dll")] fn all(on: bool, small: u8, part: f32, side: Side, spot: Spot, name: string, title: cstring, path: osstring, letters: *utf8, maybe: ?i32, player: ?*Player, three: [3]i16) Player;
+        }}, .{}, &diagnostics);
+        const variant = u.variant(dyn.platform.?, &.{}).?;
+        const f = u.decl(u.find("Game.all").?).kind.function;
+        var names: Names = undefined;
+        try names.init(testing.allocator);
+        defer names.deinit();
+        const owner: Names.Owner = .{ .id = "test" };
+        const places: Places = .{ .names = &names, .owner = &owner };
+
+        const Case = struct { []const u8, []const u8, []const u8 };
+        for ([_]Case{
+            .{ "on", "true", "true" },
+            .{ "small", " 0xff ", "255" },
+            .{ "part", "1.5", "1.5" },
+            .{ "side", "right", "right" },
+            .{ "side", "3", "3" },
+            .{ "spot", "{\"x\": 1, \"y\": -2.5}", "{\"x\": 1, \"y\": -2.5}" },
+            .{ "name", "plain", "\"plain\"" },
+            .{ "name", "\"a \\\"b\\\"\"", "\"a \\\"b\\\"\"" },
+            .{ "title", "null", "null" },
+            .{ "title", "\"\"", "\"\"" },
+            .{ "path", "héllo", "\"héllo\"" },
+            .{ "maybe", "null", "null" },
+            .{ "maybe", "7", "7" },
+            .{ "player", "null", "null" },
+            .{ "player", "0x10", "0x10" },
+            .{ "three", "[1, 2, 3]", "[1, 2, 3]" },
+        }) |case| {
+            errdefer std.debug.print("{s}: {s}\n", .{ case[0], case[1] });
+            const x = try dyn.fill.make(a, &u, variant, typeNamed(f, case[0]));
+            var why: Names.Problem = .init(a);
+            try read(a, x, case[1], places, &why);
+            var out: std.Io.Writer.Allocating = .init(a);
+            try write(a, &out.writer, x, &names);
+            try testing.expectEqualStrings(case[2], out.written());
+        }
+        // All of it, over more than a page
+        const long: [10_000]u8 = @splat('x');
+        for ([_][]const u8{ "name", "title", "path" }) |name| {
+            const x = try dyn.fill.make(a, &u, variant, typeNamed(f, name));
+            var why: Names.Problem = .init(a);
+            try read(a, x, &long, places, &why);
+            var said: std.Io.Writer.Allocating = .init(a);
+            try write(a, &said.writer, x, &names);
+            try testing.expectEqualStrings("\"" ++ long ++ "\"", said.written());
+        }
+
+        const letters = try dyn.fill.make(a, &u, variant, typeNamed(f, "letters"));
+        var none: Names.Problem = .init(a);
+        try read(a, letters, "\"abc\"", places, &none);
         var out: std.Io.Writer.Allocating = .init(a);
-        try write(a, &out.writer, x, &names);
-        try testing.expectEqualStrings(case[2], out.written());
-    }
-    // All of it, over more than a page
-    const long: [10_000]u8 = @splat('x');
-    for ([_][]const u8{ "name", "title", "path" }) |name| {
-        const x = try dyn.fill.make(a, &u, variant, typeNamed(f, name));
-        var why: Names.Problem = .init(a);
-        try read(a, x, &long, places, &why);
-        var said: std.Io.Writer.Allocating = .init(a);
-        try write(a, &said.writer, x, &names);
-        try testing.expectEqualStrings("\"" ++ long ++ "\"", said.written());
-    }
+        try write(a, &out.writer, letters, &names);
+        try testing.expect(std.mem.endsWith(u8, out.written(), " \"abc\""));
 
-    const letters = try dyn.fill.make(a, &u, variant, typeNamed(f, "letters"));
-    var none: Names.Problem = .init(a);
-    try read(a, letters, "\"abc\"", places, &none);
-    var out: std.Io.Writer.Allocating = .init(a);
-    try write(a, &out.writer, letters, &names);
-    try testing.expect(std.mem.endsWith(u8, out.written(), " \"abc\""));
+        // Invalid ones are reported
+        for ([_][2][]const u8{ .{ "on", "maybe" }, .{ "small", "256" }, .{ "part", "x" }, .{ "side", "up" }, .{ "spot", "{\"z\": 1}" }, .{ "player", "nowhere" }, .{ "three", "[1]" } }) |case| {
+            errdefer std.debug.print("{s}: {s}\n", .{ case[0], case[1] });
+            var why: Names.Problem = .init(a);
+            const x = try dyn.fill.make(a, &u, variant, typeNamed(f, case[0]));
+            try testing.expectError(error.Unsupported, read(a, x, case[1], places, &why));
+            try testing.expect(why.message().len > 0);
+        }
 
-    // Invalid ones are reported
-    for ([_][2][]const u8{ .{ "on", "maybe" }, .{ "small", "256" }, .{ "part", "x" }, .{ "side", "up" }, .{ "spot", "{\"z\": 1}" }, .{ "player", "nowhere" }, .{ "three", "[1]" } }) |case| {
-        errdefer std.debug.print("{s}: {s}\n", .{ case[0], case[1] });
-        var why: Names.Problem = .init(a);
-        const x = try dyn.fill.make(a, &u, variant, typeNamed(f, case[0]));
-        try testing.expectError(error.Unsupported, read(a, x, case[1], places, &why));
-        try testing.expect(why.message().len > 0);
+        // A whole struct, with nothing there to point to
+        const player = try dyn.fill.make(a, &u, variant, f.signature.ret);
+        try (try (try player.get("next")).setSome()).setAddress(0x10);
+        try (try player.get("flags")).setBits(0, 1);
+        out = .init(a);
+        try write(a, &out.writer, player, &names);
+        try testing.expectEqualStrings(
+            \\{"health": 0, "side": left, "flags": {"alive": true, "level": 0}, "at": {"x": 0, "y": 0}, "next": 0x10}
+        , out.written());
     }
 
-    // A whole struct, with nothing there to point to
-    const player = try dyn.fill.make(a, &u, variant, f.signature.ret);
-    try (try (try player.get("next")).setSome()).setAddress(0x10);
-    try (try player.get("flags")).setBits(0, 1);
-    out = .init(a);
-    try write(a, &out.writer, player, &names);
-    try testing.expectEqualStrings(
-        \\{"health": 0, "side": left, "flags": {"alive": true, "level": 0}, "at": {"x": 0, "y": 0}, "next": 0x10}
-    , out.written());
-}
+    fn typeNamed(f: Unit.Function, name: []const u8) Unit.TypeId {
+        for (f.signature.params) |p| if (std.mem.eql(u8, p.name, name)) return p.type;
+        unreachable;
+    }
+};
 
-fn typeNamed(f: Unit.Function, name: []const u8) Unit.TypeId {
-    for (f.signature.params) |p| if (std.mem.eql(u8, p.name, name)) return p.type;
-    unreachable;
+test {
+    _ = tests;
 }

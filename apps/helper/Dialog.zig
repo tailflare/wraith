@@ -244,30 +244,36 @@ fn line(w: *kit.Widgets, row: *Rect, color: paint.Color, comptime fmt: []const u
     row.y += @max(w.p.block(w.mono(12).in(color), row.x, row.y, .{ .room = row.w, .fit = .wrap }, text).y, row_h);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a window that can't be had, or is late, is left for the box" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Fake = struct {
-        var go: os.sync.Signal = .{};
+    test "a window that can't be had, or is late, is left for the box" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const Fake = struct {
+            var go: os.sync.Signal = .{};
 
-        fn quick(_: *Dialog) anyerror!void {}
+            fn quick(_: *Dialog) anyerror!void {}
 
-        fn broken(_: *Dialog) anyerror!void {
-            return error.CantDraw;
-        }
+            fn broken(_: *Dialog) anyerror!void {
+                return error.CantDraw;
+            }
 
-        fn late(_: *Dialog) anyerror!void {
-            _ = go.wait(null);
-        }
-    };
-    try testing.expect((try init(testing.allocator, a, testing.io, &Report.sample)).ready(Fake.quick, 5000));
-    try testing.expect(!(try init(testing.allocator, a, testing.io, &Report.sample)).ready(Fake.broken, 5000));
-    const d = try init(testing.allocator, a, testing.io, &Report.sample);
-    try testing.expect(!d.ready(Fake.late, 20));
-    Fake.go.set();
-    _ = d.settled.wait(null);
-    try testing.expectEqual(.box, d.asking.load(.acquire));
+            fn late(_: *Dialog) anyerror!void {
+                _ = go.wait(null);
+            }
+        };
+        try testing.expect((try init(testing.allocator, a, testing.io, &Report.sample)).ready(Fake.quick, 5000));
+        try testing.expect(!(try init(testing.allocator, a, testing.io, &Report.sample)).ready(Fake.broken, 5000));
+        const d = try init(testing.allocator, a, testing.io, &Report.sample);
+        try testing.expect(!d.ready(Fake.late, 20));
+        Fake.go.set();
+        _ = d.settled.wait(null);
+        try testing.expectEqual(.box, d.asking.load(.acquire));
+    }
+};
+
+test {
+    _ = tests;
 }

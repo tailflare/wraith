@@ -326,130 +326,136 @@ pub fn words(a: []const u8, b: []const u8) std.math.Order {
     return std.ascii.orderIgnoreCase(a, b);
 }
 
-const Part = struct {
-    key: u64,
-    under: u64 = 0,
-    word: []const u8,
+const tests = struct {
+    const Part = struct {
+        key: u64,
+        under: u64 = 0,
+        word: []const u8,
 
-    fn text(x: Part, _: usize, _: std.mem.Allocator) []const u8 {
-        return x.word;
-    }
-
-    fn order(a: Part, b: Part, _: usize) std.math.Order {
-        return words(a.word, b.word);
-    }
-};
-
-test "a tree's are each after what they're in, folded or found in it" {
-    const testing = std.testing;
-    var rows: Rows(Part) = .init(testing.allocator, .none, &.{.{ .title = .from("Word") }}, .{ .column = 0 });
-    defer rows.deinit();
-    for ([_]Part{ .{ .key = 1, .word = "b" }, .{ .key = 2, .word = "a" }, .{ .key = 3, .under = 1, .word = "z" }, .{ .key = 4, .under = 1, .word = "y" }, .{ .key = 5, .under = 4, .word = "x" } }) |x| try rows.add(x);
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{ 2, 1, 4, 5, 3 }, rows.keys.items);
-    try testing.expectEqual(2, rows.shapes.items[3].depth);
-    rows.fold(4, false);
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{ 2, 1, 4, 3 }, rows.keys.items);
-    rows.fold(4, true);
-    rows.setFilter("x");
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{ 1, 4, 5 }, rows.keys.items);
-}
-
-const Word = struct {
-    key: u64,
-    word: []const u8,
-
-    fn text(x: Word, _: usize, _: std.mem.Allocator) []const u8 {
-        return x.word;
-    }
-
-    fn order(a: Word, b: Word, _: usize) std.math.Order {
-        return words(a.word, b.word);
-    }
-};
-
-test "sorted and filtered, till they're copied again" {
-    const testing = std.testing;
-    var rows: Rows(Word) = .init(testing.allocator, .none, &.{.{ .title = .from("Word") }}, .{ .column = 0 });
-    defer rows.deinit();
-    for ([_][]const u8{ "banana", "Apple", "cherry" }, 1..) |word, i| try rows.add(.{ .key = i, .word = try rows.text(word) });
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, rows.keys.items);
-    rows.sort.?.down = true;
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, rows.keys.items);
-    rows.setFilter("AN");
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
-    rows.restart();
-    try rows.arrange();
-    try testing.expectEqual(0, rows.keys.items.len);
-}
-
-const Costly = struct {
-    key: u64,
-    word: []const u8,
-
-    fn text(x: Costly, column: usize, _: std.mem.Allocator) []const u8 {
-        return if (column == 0) x.word else unreachable;
-    }
-
-    pub fn searches(column: usize) bool {
-        return column == 0;
-    }
-
-    fn order(a: Costly, b: Costly, _: usize) std.math.Order {
-        return words(a.word, b.word);
-    }
-};
-
-test "the filter doesn't read columns it doesn't search" {
-    const testing = std.testing;
-    var rows: Rows(Costly) = .init(testing.allocator, .none, &.{ .{ .title = .from("Word") }, .{ .title = .from("Value") } }, .{ .column = 0 });
-    defer rows.deinit();
-    for ([_][]const u8{ "banana", "cherry" }, 1..) |word, i| try rows.add(.{ .key = i, .word = word });
-    rows.setFilter("an");
-    try rows.arrange();
-    try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
-}
-
-const Drawn = struct {
-    key: u64,
-    draws: u32,
-
-    pub const holds = true;
-
-    fn text(_: Drawn, _: usize, _: std.mem.Allocator) []const u8 {
-        return "";
-    }
-
-    fn order(a: Drawn, b: Drawn, _: usize) std.math.Order {
-        return std.math.order(a.draws, b.draws);
-    }
-};
-
-test "rows stay in place while the mouse is on one" {
-    const testing = std.testing;
-    var rows: Rows(Drawn) = .init(testing.allocator, .none, &.{.{ .title = .from("Draws") }}, .{ .column = 0, .down = true });
-    defer rows.deinit();
-    const again = struct {
-        fn again(r: *Rows(Drawn), all: []const Drawn) ![]const u64 {
-            r.restart();
-            for (all) |x| try r.add(x);
-            try r.arrange();
-            return r.keys.items;
+        fn text(x: Part, _: usize, _: std.mem.Allocator) []const u8 {
+            return x.word;
         }
-    }.again;
-    try testing.expectEqualSlices(u64, &.{ 2, 1 }, try again(&rows, &.{ .{ .key = 1, .draws = 1 }, .{ .key = 2, .draws = 2 } }));
-    rows.setOver(2);
-    const now: []const Drawn = &.{ .{ .key = 3, .draws = 9 }, .{ .key = 1, .draws = 5 }, .{ .key = 2, .draws = 2 } };
-    try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
-    rows.setSort(.{ .column = 0 });
-    try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
-    rows.setSort(.{ .column = 0, .down = true });
-    try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, try again(&rows, now));
-    rows.setOver(null);
-    try testing.expectEqualSlices(u64, &.{ 1, 2 }, try again(&rows, &.{ .{ .key = 2, .draws = 2 }, .{ .key = 1, .draws = 5 } }));
+
+        fn order(a: Part, b: Part, _: usize) std.math.Order {
+            return words(a.word, b.word);
+        }
+    };
+
+    test "a tree's are each after what they're in, folded or found in it" {
+        const testing = std.testing;
+        var rows: Rows(Part) = .init(testing.allocator, .none, &.{.{ .title = .from("Word") }}, .{ .column = 0 });
+        defer rows.deinit();
+        for ([_]Part{ .{ .key = 1, .word = "b" }, .{ .key = 2, .word = "a" }, .{ .key = 3, .under = 1, .word = "z" }, .{ .key = 4, .under = 1, .word = "y" }, .{ .key = 5, .under = 4, .word = "x" } }) |x| try rows.add(x);
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{ 2, 1, 4, 5, 3 }, rows.keys.items);
+        try testing.expectEqual(2, rows.shapes.items[3].depth);
+        rows.fold(4, false);
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{ 2, 1, 4, 3 }, rows.keys.items);
+        rows.fold(4, true);
+        rows.setFilter("x");
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{ 1, 4, 5 }, rows.keys.items);
+    }
+
+    const Word = struct {
+        key: u64,
+        word: []const u8,
+
+        fn text(x: Word, _: usize, _: std.mem.Allocator) []const u8 {
+            return x.word;
+        }
+
+        fn order(a: Word, b: Word, _: usize) std.math.Order {
+            return words(a.word, b.word);
+        }
+    };
+
+    test "sorted and filtered, till they're copied again" {
+        const testing = std.testing;
+        var rows: Rows(Word) = .init(testing.allocator, .none, &.{.{ .title = .from("Word") }}, .{ .column = 0 });
+        defer rows.deinit();
+        for ([_][]const u8{ "banana", "Apple", "cherry" }, 1..) |word, i| try rows.add(.{ .key = i, .word = try rows.text(word) });
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, rows.keys.items);
+        rows.sort.?.down = true;
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, rows.keys.items);
+        rows.setFilter("AN");
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
+        rows.restart();
+        try rows.arrange();
+        try testing.expectEqual(0, rows.keys.items.len);
+    }
+
+    const Costly = struct {
+        key: u64,
+        word: []const u8,
+
+        fn text(x: Costly, column: usize, _: std.mem.Allocator) []const u8 {
+            return if (column == 0) x.word else unreachable;
+        }
+
+        pub fn searches(column: usize) bool {
+            return column == 0;
+        }
+
+        fn order(a: Costly, b: Costly, _: usize) std.math.Order {
+            return words(a.word, b.word);
+        }
+    };
+
+    test "the filter doesn't read columns it doesn't search" {
+        const testing = std.testing;
+        var rows: Rows(Costly) = .init(testing.allocator, .none, &.{ .{ .title = .from("Word") }, .{ .title = .from("Value") } }, .{ .column = 0 });
+        defer rows.deinit();
+        for ([_][]const u8{ "banana", "cherry" }, 1..) |word, i| try rows.add(.{ .key = i, .word = word });
+        rows.setFilter("an");
+        try rows.arrange();
+        try testing.expectEqualSlices(u64, &.{1}, rows.keys.items);
+    }
+
+    const Drawn = struct {
+        key: u64,
+        draws: u32,
+
+        pub const holds = true;
+
+        fn text(_: Drawn, _: usize, _: std.mem.Allocator) []const u8 {
+            return "";
+        }
+
+        fn order(a: Drawn, b: Drawn, _: usize) std.math.Order {
+            return std.math.order(a.draws, b.draws);
+        }
+    };
+
+    test "rows stay in place while the mouse is on one" {
+        const testing = std.testing;
+        var rows: Rows(Drawn) = .init(testing.allocator, .none, &.{.{ .title = .from("Draws") }}, .{ .column = 0, .down = true });
+        defer rows.deinit();
+        const again = struct {
+            fn again(r: *Rows(Drawn), all: []const Drawn) ![]const u64 {
+                r.restart();
+                for (all) |x| try r.add(x);
+                try r.arrange();
+                return r.keys.items;
+            }
+        }.again;
+        try testing.expectEqualSlices(u64, &.{ 2, 1 }, try again(&rows, &.{ .{ .key = 1, .draws = 1 }, .{ .key = 2, .draws = 2 } }));
+        rows.setOver(2);
+        const now: []const Drawn = &.{ .{ .key = 3, .draws = 9 }, .{ .key = 1, .draws = 5 }, .{ .key = 2, .draws = 2 } };
+        try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
+        rows.setSort(.{ .column = 0 });
+        try testing.expectEqualSlices(u64, &.{ 2, 1, 3 }, try again(&rows, now));
+        rows.setSort(.{ .column = 0, .down = true });
+        try testing.expectEqualSlices(u64, &.{ 3, 1, 2 }, try again(&rows, now));
+        rows.setOver(null);
+        try testing.expectEqualSlices(u64, &.{ 1, 2 }, try again(&rows, &.{ .{ .key = 2, .draws = 2 }, .{ .key = 1, .draws = 5 } }));
+    }
+};
+
+test {
+    _ = tests;
 }

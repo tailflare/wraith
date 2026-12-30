@@ -426,123 +426,129 @@ fn Ops(comptime T: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "integers parse as the type or its bits, floats to the decimals typed" {
-    try testing.expectEqual(-1, (try parseOperand(.u32, "-1")).int);
-    try testing.expectEqual(0xFF, (try parseOperand(.u8, "0xff")).int);
-    try testing.expectError(error.Overflow, parseOperand(.u8, "256"));
-    const f = try parseOperand(.f32, "1.5");
-    try testing.expect(f.lo <= 1.46 and f.hi >= 1.54 and f.hi < 1.56);
-    try testing.expectError(error.Empty, parseOperand(.i32, " "));
-}
-
-test "values are compared a vector at a time, or one" {
-    // 70 u32s: a whole word as vectors, then a tail
-    var now: [70]u32 = undefined;
-    var before: [70]u32 = undefined;
-    for (&now, &before, 0..) |*n, *b, i| {
-        n.* = @intCast(i);
-        b.* = @intCast(if (i % 2 == 0) i else i + 1);
+    test "integers parse as the type or its bits, floats to the decimals typed" {
+        try testing.expectEqual(-1, (try parseOperand(.u32, "-1")).int);
+        try testing.expectEqual(0xFF, (try parseOperand(.u8, "0xff")).int);
+        try testing.expectError(error.Overflow, parseOperand(.u8, "256"));
+        const f = try parseOperand(.f32, "1.5");
+        try testing.expect(f.lo <= 1.46 and f.hi >= 1.54 and f.hi < 1.56);
+        try testing.expectError(error.Empty, parseOperand(.i32, " "));
     }
-    const now_bytes = std.mem.sliceAsBytes(&now);
-    const before_bytes = std.mem.sliceAsBytes(&before);
-    var bits: [2]u64 = .{ ~@as(u64, 0), ~@as(u64, 0) };
-    try testing.expectEqual(1, narrow(.{ .kind = .u32, .compare = .equal, .a = try parseOperand(.u32, "66") }, now_bytes, before_bytes, 4, &bits));
-    try testing.expectEqual(@as(u64, 1) << 2, bits[1]);
 
-    bits = .{ ~@as(u64, 0), ~@as(u64, 0) };
-    // Odd ones went down by one
-    try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreased }, now_bytes, before_bytes, 4, &bits));
-    try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreasedBy, .a = try parseOperand(.u32, "1") }, now_bytes, before_bytes, 4, &bits));
-    try testing.expectEqual(0, narrow(.{ .kind = .u32, .compare = .unchanged }, now_bytes, before_bytes, 4, &bits));
-}
-
-test "floats match what they show as, and unaligned values are found too" {
-    const now = [_]f32{ 1.0, 1.49, 1.5, 1.54, 1.56, 2.0 };
-    var bits: [1]u64 = .{~@as(u64, 0)};
-    try testing.expectEqual(3, narrow(.{ .kind = .f32, .compare = .equal, .a = try parseOperand(.f32, "1.5") }, std.mem.sliceAsBytes(&now), &.{}, 4, &bits));
-    try testing.expectEqual(0b1110, bits[0]);
-
-    // Past where an f32 has every whole number
-    const big = [_]f32{ 100_000_000, 100_000_008 };
-    bits = .{~@as(u64, 0)};
-    try testing.expectEqual(1, narrow(.{ .kind = .f32, .compare = .equal, .a = try parseOperand(.f32, "100000000") }, std.mem.sliceAsBytes(&big), &.{}, 4, &bits));
-
-    // A u16 at every byte
-    const raw = [_]u8{ 0x34, 0x12, 0x34, 0x12 };
-    var at_bytes: [1]u64 = .{~@as(u64, 0)};
-    try testing.expectEqual(2, narrow(.{ .kind = .u16, .compare = .equal, .a = try parseOperand(.u16, "0x1234") }, &raw, &.{}, 1, &at_bytes));
-    try testing.expectEqual(0b101, at_bytes[0]);
-}
-
-test "big endian values are compared as numbers, a vector at a time or one" {
-    inline for (.{ .u16, .i32, .f32, .i64, .f64 }) |kind| {
-        const T = Type(kind);
-        const Bits = @Int(.unsigned, @bitSizeOf(T));
-        // A whole word as vectors, then a tail
-        var now: [70]Bits = undefined;
-        var before: [70]Bits = undefined;
+    test "values are compared a vector at a time, or one" {
+        // 70 u32s: a whole word as vectors, then a tail
+        var now: [70]u32 = undefined;
+        var before: [70]u32 = undefined;
         for (&now, &before, 0..) |*n, *b, i| {
-            const x: T = if (@typeInfo(T) == .float) @floatFromInt(i + 250) else @intCast(i + 250);
-            n.* = @byteSwap(@as(Bits, @bitCast(x)));
-            b.* = @byteSwap(@as(Bits, @bitCast(if (i % 2 == 0) x else x + 10)));
+            n.* = @intCast(i);
+            b.* = @intCast(if (i % 2 == 0) i else i + 1);
         }
         const now_bytes = std.mem.sliceAsBytes(&now);
         const before_bytes = std.mem.sliceAsBytes(&before);
-        const all: [2]u64 = @splat(~@as(u64, 0));
-        for ([_]struct { Compare, []const u8, []const u8, usize }{
-            .{ .equal, "256", "", 1 },
-            .{ .bigger, "255", "", 64 },
-            .{ .between, "255", "258", 4 },
-            .{ .decreased, "", "", 35 },
-            .{ .increased, "", "", 0 },
-            .{ .decreasedBy, "10", "", 35 },
-            .{ .unchanged, "", "", 35 },
-        }) |x| {
-            var t: Test = .{ .kind = kind, .compare = x[0], .big = true };
-            if (given(x[0]) >= 1) t.a = try parseOperand(kind, x[1]);
-            if (given(x[0]) == 2) t.b = try parseOperand(kind, x[2]);
-            var bits = all;
-            try testing.expectEqual(x[3], narrow(t, now_bytes, before_bytes, @sizeOf(T), &bits));
-        }
+        var bits: [2]u64 = .{ ~@as(u64, 0), ~@as(u64, 0) };
+        try testing.expectEqual(1, narrow(.{ .kind = .u32, .compare = .equal, .a = try parseOperand(.u32, "66") }, now_bytes, before_bytes, 4, &bits));
+        try testing.expectEqual(@as(u64, 1) << 2, bits[1]);
+
+        bits = .{ ~@as(u64, 0), ~@as(u64, 0) };
+        // Odd ones went down by one
+        try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreased }, now_bytes, before_bytes, 4, &bits));
+        try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreasedBy, .a = try parseOperand(.u32, "1") }, now_bytes, before_bytes, 4, &bits));
+        try testing.expectEqual(0, narrow(.{ .kind = .u32, .compare = .unchanged }, now_bytes, before_bytes, 4, &bits));
     }
-    var room: [8]u8 = undefined;
-    try testing.expectEqualSlices(u8, &.{ 2, 1 }, turned(.u16, true, &.{ 1, 2, 3 }, &room));
-    for ([_]Kind{ .u8, .bytes, .u32 }) |kind| try testing.expectEqualSlices(u8, &.{1}, turned(kind, true, &.{1}, &room));
-}
 
-test "text is found with case ignored, and a pattern's wildcards match anything" {
-    const pat = try parsePattern(testing.allocator, .text, "hello");
-    defer testing.allocator.free(pat);
-    const hay = "xHeLLo hello help";
-    var bits: [1]u64 = .{~@as(u64, 0)};
-    const t: Test = .{ .kind = .text, .compare = .equal, .pattern = pat, .ignore_case = true };
-    try testing.expectEqual(2, narrow(t, hay, &.{}, 1, &bits));
-    try testing.expectEqual((@as(u64, 1) << 1) | (@as(u64, 1) << 7), bits[0]);
+    test "floats match what they show as, and unaligned values are found too" {
+        const now = [_]f32{ 1.0, 1.49, 1.5, 1.54, 1.56, 2.0 };
+        var bits: [1]u64 = .{~@as(u64, 0)};
+        try testing.expectEqual(3, narrow(.{ .kind = .f32, .compare = .equal, .a = try parseOperand(.f32, "1.5") }, std.mem.sliceAsBytes(&now), &.{}, 4, &bits));
+        try testing.expectEqual(0b1110, bits[0]);
 
-    const pat2 = try parsePattern(testing.allocator, .bytes, "?? 65 6C");
-    defer testing.allocator.free(pat2);
-    var bits2: [1]u64 = .{~@as(u64, 0)};
-    const wild: Test = .{ .kind = .bytes, .compare = .equal, .pattern = pat2 };
-    try testing.expectEqual(2, narrow(wild, hay, &.{}, 1, &bits2));
-}
+        // Past where an f32 has every whole number
+        const big = [_]f32{ 100_000_000, 100_000_008 };
+        bits = .{~@as(u64, 0)};
+        try testing.expectEqual(1, narrow(.{ .kind = .f32, .compare = .equal, .a = try parseOperand(.f32, "100000000") }, std.mem.sliceAsBytes(&big), &.{}, 4, &bits));
 
-test "values show as their kind" {
-    var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings("-2", format(.i16, &.{ 0xFE, 0xFF }, &buf));
-    try testing.expectEqualStrings("0.1", format(.f32, std.mem.asBytes(&@as(f32, 0.1)), &buf));
-    try testing.expectEqualStrings("1e300", format(.f64, std.mem.asBytes(&@as(f64, 1e300)), &buf));
-    try testing.expectEqualStrings("hi.", format(.text, "hi\x01", &buf));
-    try testing.expectEqualStrings("48 8B", format(.bytes, &.{ 0x48, 0x8B }, &buf));
-    const pat = try parsePattern(testing.allocator, .utf16, "ab");
-    defer testing.allocator.free(pat);
-    try testing.expectEqual(4, pat.len);
-    // Longer than any fixed buffer
-    const long = try testing.allocator.alloc(u8, 5000);
-    defer testing.allocator.free(long);
-    @memset(long, 'x');
-    const big = try parsePattern(testing.allocator, .text, long);
-    defer testing.allocator.free(big);
-    try testing.expectEqual(5000, big.len);
+        // A u16 at every byte
+        const raw = [_]u8{ 0x34, 0x12, 0x34, 0x12 };
+        var at_bytes: [1]u64 = .{~@as(u64, 0)};
+        try testing.expectEqual(2, narrow(.{ .kind = .u16, .compare = .equal, .a = try parseOperand(.u16, "0x1234") }, &raw, &.{}, 1, &at_bytes));
+        try testing.expectEqual(0b101, at_bytes[0]);
+    }
+
+    test "big endian values are compared as numbers, a vector at a time or one" {
+        inline for (.{ .u16, .i32, .f32, .i64, .f64 }) |kind| {
+            const T = Type(kind);
+            const Bits = @Int(.unsigned, @bitSizeOf(T));
+            // A whole word as vectors, then a tail
+            var now: [70]Bits = undefined;
+            var before: [70]Bits = undefined;
+            for (&now, &before, 0..) |*n, *b, i| {
+                const x: T = if (@typeInfo(T) == .float) @floatFromInt(i + 250) else @intCast(i + 250);
+                n.* = @byteSwap(@as(Bits, @bitCast(x)));
+                b.* = @byteSwap(@as(Bits, @bitCast(if (i % 2 == 0) x else x + 10)));
+            }
+            const now_bytes = std.mem.sliceAsBytes(&now);
+            const before_bytes = std.mem.sliceAsBytes(&before);
+            const all: [2]u64 = @splat(~@as(u64, 0));
+            for ([_]struct { Compare, []const u8, []const u8, usize }{
+                .{ .equal, "256", "", 1 },
+                .{ .bigger, "255", "", 64 },
+                .{ .between, "255", "258", 4 },
+                .{ .decreased, "", "", 35 },
+                .{ .increased, "", "", 0 },
+                .{ .decreasedBy, "10", "", 35 },
+                .{ .unchanged, "", "", 35 },
+            }) |x| {
+                var t: Test = .{ .kind = kind, .compare = x[0], .big = true };
+                if (given(x[0]) >= 1) t.a = try parseOperand(kind, x[1]);
+                if (given(x[0]) == 2) t.b = try parseOperand(kind, x[2]);
+                var bits = all;
+                try testing.expectEqual(x[3], narrow(t, now_bytes, before_bytes, @sizeOf(T), &bits));
+            }
+        }
+        var room: [8]u8 = undefined;
+        try testing.expectEqualSlices(u8, &.{ 2, 1 }, turned(.u16, true, &.{ 1, 2, 3 }, &room));
+        for ([_]Kind{ .u8, .bytes, .u32 }) |kind| try testing.expectEqualSlices(u8, &.{1}, turned(kind, true, &.{1}, &room));
+    }
+
+    test "text is found with case ignored, and a pattern's wildcards match anything" {
+        const pat = try parsePattern(testing.allocator, .text, "hello");
+        defer testing.allocator.free(pat);
+        const hay = "xHeLLo hello help";
+        var bits: [1]u64 = .{~@as(u64, 0)};
+        const t: Test = .{ .kind = .text, .compare = .equal, .pattern = pat, .ignore_case = true };
+        try testing.expectEqual(2, narrow(t, hay, &.{}, 1, &bits));
+        try testing.expectEqual((@as(u64, 1) << 1) | (@as(u64, 1) << 7), bits[0]);
+
+        const pat2 = try parsePattern(testing.allocator, .bytes, "?? 65 6C");
+        defer testing.allocator.free(pat2);
+        var bits2: [1]u64 = .{~@as(u64, 0)};
+        const wild: Test = .{ .kind = .bytes, .compare = .equal, .pattern = pat2 };
+        try testing.expectEqual(2, narrow(wild, hay, &.{}, 1, &bits2));
+    }
+
+    test "values show as their kind" {
+        var buf: [64]u8 = undefined;
+        try testing.expectEqualStrings("-2", format(.i16, &.{ 0xFE, 0xFF }, &buf));
+        try testing.expectEqualStrings("0.1", format(.f32, std.mem.asBytes(&@as(f32, 0.1)), &buf));
+        try testing.expectEqualStrings("1e300", format(.f64, std.mem.asBytes(&@as(f64, 1e300)), &buf));
+        try testing.expectEqualStrings("hi.", format(.text, "hi\x01", &buf));
+        try testing.expectEqualStrings("48 8B", format(.bytes, &.{ 0x48, 0x8B }, &buf));
+        const pat = try parsePattern(testing.allocator, .utf16, "ab");
+        defer testing.allocator.free(pat);
+        try testing.expectEqual(4, pat.len);
+        // Longer than any fixed buffer
+        const long = try testing.allocator.alloc(u8, 5000);
+        defer testing.allocator.free(long);
+        @memset(long, 'x');
+        const big = try parsePattern(testing.allocator, .text, long);
+        defer testing.allocator.free(big);
+        try testing.expectEqual(5000, big.len);
+    }
+};
+
+test {
+    _ = tests;
 }

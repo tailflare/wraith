@@ -1,9 +1,6 @@
 //! `Wraith.Watches`: a plugin's watches, through `host_debug`.
-
-const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
-const mem = @import("host_mem");
 const debug = @import("host_debug");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
@@ -93,44 +90,53 @@ const Watch = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
+    const mem = @import("host_mem");
 
-/// The watched value and the one after it.
-var pair: [2]u32 align(8) = @splat(0);
-const speed = &pair[0];
+    const testing = std.testing;
 
-noinline fn drive(to: *volatile u32) void {
-    to.* += 5;
-}
+    /// The watched value and the one after it.
+    var pair: [2]u32 align(8) = @splat(0);
+    const speed = &pair[0];
 
-test "a plugin finds what writes a value, then what that uses, and unloading frees its watches" {
-    var h: @import("../Harness.zig") = undefined;
-    try h.init(true);
-    defer h.deinit();
-    try mem.probe.init();
-    defer mem.probe.deinit();
-    const watches = h.plugins[0].watches();
-    const w = try watches.memory(@intFromPtr(speed), 4, .writes);
-    pair[1] = 7;
-    drive(speed);
-    const writes = w.uses();
-    try testing.expectEqual(1, writes.len);
-    try testing.expectEqual(5, writes[0].value);
-    const at = writes[0].instruction.get().?;
-    const uses = try watches.instruction(at);
-    try testing.expectEqual(2, watches.inUse());
-    drive(speed);
-    const used = uses.uses();
-    try testing.expectEqual(1, used.len);
-    try testing.expectEqual(@intFromPtr(speed), used[0].address);
-    try testing.expectEqual(1, used[0].times);
-    uses.drop();
+    noinline fn drive(to: *volatile u32) void {
+        to.* += 5;
+    }
 
-    const more = [_]W.Watch{ try watches.memory(@intFromPtr(speed), 1, .reads), try watches.memory(@intFromPtr(speed), 2, .reads), try watches.memory(@intFromPtr(speed), 4, .reads) };
-    try testing.expectError(error.NoneFree, watches.memory(@intFromPtr(speed), 4, .reads));
-    more[0].stop();
-    const again = try h.plugins[1].watches().memory(@intFromPtr(speed), 4, .reads);
-    again.drop();
-    h.plugins[0].unload();
-    try testing.expectEqual(debug.registers.DebugRegisters{}, debug.registers.current());
+    test "a plugin finds what writes a value, then what that uses, and unloading frees its watches" {
+        var h: @import("../Harness.zig") = undefined;
+        try h.init(true);
+        defer h.deinit();
+        try mem.probe.init();
+        defer mem.probe.deinit();
+        const watches = h.plugins[0].watches();
+        const w = try watches.memory(@intFromPtr(speed), 4, .writes);
+        pair[1] = 7;
+        drive(speed);
+        const writes = w.uses();
+        try testing.expectEqual(1, writes.len);
+        try testing.expectEqual(5, writes[0].value);
+        const at = writes[0].instruction.get().?;
+        const uses = try watches.instruction(at);
+        try testing.expectEqual(2, watches.inUse());
+        drive(speed);
+        const used = uses.uses();
+        try testing.expectEqual(1, used.len);
+        try testing.expectEqual(@intFromPtr(speed), used[0].address);
+        try testing.expectEqual(1, used[0].times);
+        uses.drop();
+
+        const more = [_]W.Watch{ try watches.memory(@intFromPtr(speed), 1, .reads), try watches.memory(@intFromPtr(speed), 2, .reads), try watches.memory(@intFromPtr(speed), 4, .reads) };
+        try testing.expectError(error.NoneFree, watches.memory(@intFromPtr(speed), 4, .reads));
+        more[0].stop();
+        const again = try h.plugins[1].watches().memory(@intFromPtr(speed), 4, .reads);
+        again.drop();
+        h.plugins[0].unload();
+        try testing.expectEqual(debug.registers.DebugRegisters{}, debug.registers.current());
+    }
+};
+
+test {
+    _ = tests;
 }

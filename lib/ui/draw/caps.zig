@@ -215,32 +215,38 @@ fn outline(out: *[3 * corner_points + 2]Vec2f, r: Rect, radius: f32, cut: f32) [
     return out;
 }
 
-test "every key has a label" {
-    for (std.enums.values(Ui.Key)) |k| {
+const tests = struct {
+    test "every key has a label" {
+        for (std.enums.values(Ui.Key)) |k| {
+            var parts: Parts = .{};
+            parts.fill(.{ .control = .of(.{ .key = k }) });
+            if (parts.all[0] == .cap) try std.testing.expect(!std.mem.eql(u8, parts.all[0].cap, "?"));
+        }
+    }
+
+    test "a chord's parts, and only later controllers say which" {
         var parts: Parts = .{};
-        parts.fill(.{ .control = .of(.{ .key = k }) });
-        if (parts.all[0] == .cap) try std.testing.expect(!std.mem.eql(u8, parts.all[0].cap, "?"));
+        parts.fill(.{ .control = .of(.{ .key = .f8 }), .mods = .{ .ctrl = true, .shift = true } });
+        try std.testing.expectEqual(3, parts.len);
+        try std.testing.expectEqualStrings("Shift", parts.all[1].cap);
+        try std.testing.expectEqualStrings("F8", parts.all[2].cap);
+        parts = .{};
+        parts.fill(.{ .control = .of(.{ .padButton = .{ .pad = 0, .button = .a } }) });
+        try std.testing.expectEqual(1, parts.len);
+        parts = .{};
+        parts.fill(.{ .control = .of(.{ .padButton = .{ .pad = 1, .button = .a } }) });
+        try std.testing.expectEqual('2', parts.all[0].pad);
     }
-}
 
-test "a chord's parts, and only later controllers say which" {
-    var parts: Parts = .{};
-    parts.fill(.{ .control = .of(.{ .key = .f8 }), .mods = .{ .ctrl = true, .shift = true } });
-    try std.testing.expectEqual(3, parts.len);
-    try std.testing.expectEqualStrings("Shift", parts.all[1].cap);
-    try std.testing.expectEqualStrings("F8", parts.all[2].cap);
-    parts = .{};
-    parts.fill(.{ .control = .of(.{ .padButton = .{ .pad = 0, .button = .a } }) });
-    try std.testing.expectEqual(1, parts.len);
-    parts = .{};
-    parts.fill(.{ .control = .of(.{ .padButton = .{ .pad = 1, .button = .a } }) });
-    try std.testing.expectEqual('2', parts.all[0].pad);
-}
-
-test "the outline stays in its place, with its bottom right corner cut" {
-    var points: [3 * corner_points + 2]Vec2f = undefined;
-    for (outline(&points, .{ .x = 0, .y = 0, .w = 20, .h = 16 }, 2, 4)) |p| {
-        try std.testing.expect(p.x >= -0.001 and p.x <= 20.001 and p.y >= -0.001 and p.y <= 16.001);
-        try std.testing.expect(p.x + p.y <= 32.001);
+    test "the outline stays in its place, with its bottom right corner cut" {
+        var points: [3 * corner_points + 2]Vec2f = undefined;
+        for (outline(&points, .{ .x = 0, .y = 0, .w = 20, .h = 16 }, 2, 4)) |p| {
+            try std.testing.expect(p.x >= -0.001 and p.x <= 20.001 and p.y >= -0.001 and p.y <= 16.001);
+            try std.testing.expect(p.x + p.y <= 32.001);
+        }
     }
+};
+
+test {
+    _ = tests;
 }

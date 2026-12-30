@@ -51,28 +51,34 @@ pub fn shortcut(gpa: std.mem.Allocator, path: []const u8, target: []const u8, de
     if (!com.ok(file.Save(try sys.wide(a, path) orelse return error.Unexpected, sys.of(true)))) return error.Unexpected;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a shortcut to an exe" {
-    _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
-    defer Com.CoUninitialize();
-    const a = testing.allocator;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
-    defer a.free(dir);
-    const path = try std.fs.path.join(a, &.{ dir, "Example.lnk" });
-    defer a.free(path);
-    const self = try @import("Library.zig").pathAlloc(null, a);
-    defer a.free(self);
-    try shortcut(a, path, self, "An example");
-    try testing.expect((try tmp.dir.statFile(testing.io, "Example.lnk", .{})).size > 0);
-}
-
-test "the user's folders" {
-    for (std.enums.values(Folder)) |folder| {
-        const path = (try folderAlloc(testing.allocator, folder)) orelse return error.TestUnexpectedResult;
-        defer testing.allocator.free(path);
-        try testing.expect(std.fs.path.isAbsolute(path));
+    test "a shortcut to an exe" {
+        _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
+        defer Com.CoUninitialize();
+        const a = testing.allocator;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+        defer a.free(dir);
+        const path = try std.fs.path.join(a, &.{ dir, "Example.lnk" });
+        defer a.free(path);
+        const self = try @import("Library.zig").pathAlloc(null, a);
+        defer a.free(self);
+        try shortcut(a, path, self, "An example");
+        try testing.expect((try tmp.dir.statFile(testing.io, "Example.lnk", .{})).size > 0);
     }
+
+    test "the user's folders" {
+        for (std.enums.values(Folder)) |folder| {
+            const path = (try folderAlloc(testing.allocator, folder)) orelse return error.TestUnexpectedResult;
+            defer testing.allocator.free(path);
+            try testing.expect(std.fs.path.isAbsolute(path));
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -132,22 +132,28 @@ fn press(w: *Widgets, id: [*:0]const u8, r: Rect, comptime of: []const u8) bool 
     return s.clicked;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "goes to each in turn and round" {
-    var f: Finding = .{ .a = testing.allocator, .open = true };
-    defer f.deinit();
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("Car car\nscar");
-    try f.text.set(testing.allocator, "car");
-    for ([_]u32{ 0, 4, 9, 0 }) |at| {
-        try testing.expect(f.go(&b, false));
-        try testing.expectEqual(at, b.selection().start);
-        try testing.expectEqual(at + 3, b.cursor);
+    test "goes to each in turn and round" {
+        var f: Finding = .{ .a = testing.allocator, .open = true };
+        defer f.deinit();
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("Car car\nscar");
+        try f.text.set(testing.allocator, "car");
+        for ([_]u32{ 0, 4, 9, 0 }) |at| {
+            try testing.expect(f.go(&b, false));
+            try testing.expectEqual(at, b.selection().start);
+            try testing.expectEqual(at + 3, b.cursor);
+        }
+        try testing.expect(f.go(&b, true));
+        try testing.expectEqual(9, b.selection().start);
+        try b.set("none");
+        try testing.expect(!f.go(&b, false));
     }
-    try testing.expect(f.go(&b, true));
-    try testing.expectEqual(9, b.selection().start);
-    try b.set("none");
-    try testing.expect(!f.go(&b, false));
+};
+
+test {
+    _ = tests;
 }

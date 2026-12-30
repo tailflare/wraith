@@ -452,160 +452,166 @@ pub fn press(p: *const PanelWindows, windows: *kit.Windows, id: u32) void {
     };
 }
 
-const Title = struct {
-    text: []const u8 = "",
+const tests = struct {
+    const Title = struct {
+        text: []const u8 = "",
 
-    fn build(t: *Title, ui: Ui.View) void {
-        ui.text(t.text);
-    }
+        fn build(t: *Title, ui: Ui.View) void {
+            ui.text(t.text);
+        }
 
-    fn due(_: *Title) void {}
-};
+        fn due(_: *Title) void {}
+    };
 
-test "a dialog needs no window, keeps its title and says as the player closes it" {
-    const a = std.testing.allocator;
-    var windows: kit.Windows = .init(a);
-    defer windows.deinit();
-    var p: PanelWindows = .{ .a = a };
-    defer p.deinit();
-    var t: Title = .{ .text = "Sure?" };
-    const x = try p.add(.{ .key = .from("sure"), .title = .from("SURE"), .open = true }, .{ .dialog = .{ .width = 300 } }, .init(&t, Title.build), .init(&t, Title.due));
-    p.follow(&windows);
-    try std.testing.expectEqual(0, windows.pages.items.len);
-    try std.testing.expect(p.anyOpen(.dialog) and !p.anyOpen(.strip));
-    try std.testing.expectEqualStrings("SURE", x.title.?);
-    x.close();
-    try std.testing.expect(!p.anyOpen(.dialog) and x.wasClosed() and !x.wasClosed());
-    x.setOpen(true);
-    try std.testing.expect(p.anyOpen(.dialog));
-    x.drop();
-    p.follow(&windows);
-    try std.testing.expect(!p.anyOpen(.dialog));
-}
-
-test "its window's as its plugin has it, and goes with it" {
-    const a = std.testing.allocator;
-    var windows: kit.Windows = .init(a);
-    defer windows.deinit();
-    var p: PanelWindows = .{ .a = a };
-    defer p.deinit();
-    var t: Title = .{ .text = "It's here" };
-    const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
-    const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
-    p.follow(&windows);
-    try std.testing.expect(one.isOpen() and !two.isOpen());
-    try std.testing.expectEqual(2, windows.pages.items.len);
-    const page = one.page.?;
-    try std.testing.expect(page.frame != null);
-    one.run();
-    one.setTitle("First");
-    try std.testing.expectEqual(null, two.rectNow());
-    two.setShape(.{ .x = 50, .y = 60 }, .{ .width = 300, .height = 200 });
-    two.setOpen(true);
-    // As the player closes it
-    windows.close(page);
-    p.follow(&windows);
-    try std.testing.expectEqualStrings("First", page.title);
-    try std.testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 200 }, two.rectNow().?);
-    try std.testing.expectEqual(null, one.rectNow());
-    try std.testing.expect(!one.isOpen() and two.isOpen());
-    try std.testing.expect(one.wasClosed() and !one.wasClosed() and !two.wasClosed());
-    one.drop();
-    p.follow(&windows);
-    try std.testing.expectEqual(1, windows.pages.items.len);
-    two.drop();
-}
-
-test "its window's where the player left it, for every game or this one, till they're all put back" {
-    const a = std.testing.allocator;
-    const Fibers = @import("host_fibers").Fibers;
-    const Chosen = @import("../player/Chosen.zig");
-    const Log = @import("shared_log");
-    var fibers: Fibers = undefined;
-    try fibers.init(a, .{ .workers = 1, .stack = 1 << 20 });
-    defer fibers.deinit();
-    var logs: Log = .init(a);
-    defer logs.deinit();
-    var chosen: Chosen = .{ .a = a, .fibers = &fibers, .log = &logs };
-    defer chosen.deinit();
-    var places: Places = .{};
-    var t: Title = .{ .text = "Here" };
-    const place: Place = .{ .window = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "one" } };
-    const options: W.PanelOptions = .{ .key = .from("one"), .title = .from("One"), .open = true };
-    const to: Rect = .{ .x = 70, .y = 80, .w = 400, .h = 300 };
-    for (0..2) |round| {
+    test "a dialog needs no window, keeps its title and says as the player closes it" {
+        const a = std.testing.allocator;
         var windows: kit.Windows = .init(a);
         defer windows.deinit();
         var p: PanelWindows = .{ .a = a };
         defer p.deinit();
-        const x = try p.add(options, place, .init(&t, Title.build), .init(&t, Title.due));
-        defer x.drop();
+        var t: Title = .{ .text = "Sure?" };
+        const x = try p.add(.{ .key = .from("sure"), .title = .from("SURE"), .open = true }, .{ .dialog = .{ .width = 300 } }, .init(&t, Title.build), .init(&t, Title.due));
         p.follow(&windows);
-        const page = x.page.?;
-        try std.testing.expectEqual(false, page.in_game);
-        if (round == 0) {
-            page.frame.?.rect = to;
+        try std.testing.expectEqual(0, windows.pages.items.len);
+        try std.testing.expect(p.anyOpen(.dialog) and !p.anyOpen(.strip));
+        try std.testing.expectEqualStrings("SURE", x.title.?);
+        x.close();
+        try std.testing.expect(!p.anyOpen(.dialog) and x.wasClosed() and !x.wasClosed());
+        x.setOpen(true);
+        try std.testing.expect(p.anyOpen(.dialog));
+        x.drop();
+        p.follow(&windows);
+        try std.testing.expect(!p.anyOpen(.dialog));
+    }
+
+    test "its window's as its plugin has it, and goes with it" {
+        const a = std.testing.allocator;
+        var windows: kit.Windows = .init(a);
+        defer windows.deinit();
+        var p: PanelWindows = .{ .a = a };
+        defer p.deinit();
+        var t: Title = .{ .text = "It's here" };
+        const one = try p.add(.{ .key = .from("one"), .title = .from("One"), .open = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+        const two = try p.add(.{ .key = .from("two"), .title = .from("Two") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+        p.follow(&windows);
+        try std.testing.expect(one.isOpen() and !two.isOpen());
+        try std.testing.expectEqual(2, windows.pages.items.len);
+        const page = one.page.?;
+        try std.testing.expect(page.frame != null);
+        one.run();
+        one.setTitle("First");
+        try std.testing.expectEqual(null, two.rectNow());
+        two.setShape(.{ .x = 50, .y = 60 }, .{ .width = 300, .height = 200 });
+        two.setOpen(true);
+        // As the player closes it
+        windows.close(page);
+        p.follow(&windows);
+        try std.testing.expectEqualStrings("First", page.title);
+        try std.testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 200 }, two.rectNow().?);
+        try std.testing.expectEqual(null, one.rectNow());
+        try std.testing.expect(!one.isOpen() and two.isOpen());
+        try std.testing.expect(one.wasClosed() and !one.wasClosed() and !two.wasClosed());
+        one.drop();
+        p.follow(&windows);
+        try std.testing.expectEqual(1, windows.pages.items.len);
+        two.drop();
+    }
+
+    test "its window's where the player left it, for every game or this one, till they're all put back" {
+        const a = std.testing.allocator;
+        const Fibers = @import("host_fibers").Fibers;
+        const Chosen = @import("../player/Chosen.zig");
+        const Log = @import("shared_log");
+        var fibers: Fibers = undefined;
+        try fibers.init(a, .{ .workers = 1, .stack = 1 << 20 });
+        defer fibers.deinit();
+        var logs: Log = .init(a);
+        defer logs.deinit();
+        var chosen: Chosen = .{ .a = a, .fibers = &fibers, .log = &logs };
+        defer chosen.deinit();
+        var places: Places = .{};
+        var t: Title = .{ .text = "Here" };
+        const place: Place = .{ .window = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "one" } };
+        const options: W.PanelOptions = .{ .key = .from("one"), .title = .from("One"), .open = true };
+        const to: Rect = .{ .x = 70, .y = 80, .w = 400, .h = 300 };
+        for (0..2) |round| {
+            var windows: kit.Windows = .init(a);
+            defer windows.deinit();
+            var p: PanelWindows = .{ .a = a };
+            defer p.deinit();
+            const x = try p.add(options, place, .init(&t, Title.build), .init(&t, Title.due));
+            defer x.drop();
+            p.follow(&windows);
+            const page = x.page.?;
+            try std.testing.expectEqual(false, page.in_game);
+            if (round == 0) {
+                page.frame.?.rect = to;
+                windows.pin(page.frame.?);
+                p.follow(&windows);
+                try std.testing.expect(!page.placed);
+                continue;
+            }
+            try std.testing.expectEqual(to, page.frame.?.rect);
+            try std.testing.expect(page.frame.?.pinned);
+            windows.flip(page.frame.?);
+            p.follow(&windows);
+            try std.testing.expectEqual(true, page.in_game);
             windows.pin(page.frame.?);
             p.follow(&windows);
-            try std.testing.expect(!page.placed);
-            continue;
+            windows.flip(page.frame.?);
+            p.follow(&windows);
+            try std.testing.expect(page.frame.?.pinned and page.in_game == false);
+            places.reset(&chosen);
+            p.follow(&windows);
+            try std.testing.expect(!page.frame.?.pinned and page.frame.?.rect.x != to.x);
         }
-        try std.testing.expectEqual(to, page.frame.?.rect);
-        try std.testing.expect(page.frame.?.pinned);
-        windows.flip(page.frame.?);
-        p.follow(&windows);
-        try std.testing.expectEqual(true, page.in_game);
-        windows.pin(page.frame.?);
-        p.follow(&windows);
-        windows.flip(page.frame.?);
-        p.follow(&windows);
-        try std.testing.expect(page.frame.?.pinned and page.in_game == false);
-        places.reset(&chosen);
-        p.follow(&windows);
-        try std.testing.expect(!page.frame.?.pinned and page.frame.?.rect.x != to.x);
     }
-}
 
-test "the bar comes up with one its plugin opens, and goes with it unless it's the player's by then" {
-    const a = std.testing.allocator;
-    var windows: kit.Windows = .init(a);
-    defer windows.deinit();
-    var p: PanelWindows = .{ .a = a };
-    defer p.deinit();
-    var bar: Bar = .{ .a = a };
-    const Each = struct {
-        fn frame(q: *PanelWindows, ws: *kit.Windows, b: *Bar) Bar.Shown {
-            const was = b.shown.load(.monotonic);
-            if (was == .none) q.barClosed();
-            q.follow(ws);
-            q.bringBar(ws, b, was);
-            return b.shown.load(.monotonic);
-        }
-    };
-    var t: Title = .{};
-    const always = try p.add(.{ .key = .from("always"), .title = .from("Always") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
-    defer always.drop();
-    const x = try p.add(.{ .key = .from("form"), .title = .from("Form"), .open = true, .whileOpen = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
-    defer x.drop();
-    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
-    // Its tile never closes it
-    p.press(&windows, x.id);
-    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
-    x.setOpen(false);
-    try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
-    // Closed by the player, asking for it again while it's open doesn't bring it back
-    x.setOpen(true);
-    try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
-    bar.toggle();
-    x.setOpen(true);
-    try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
-    x.setOpen(false);
-    _ = Each.frame(&p, &windows, &bar);
-    // The player opens another
-    x.setOpen(true);
-    _ = Each.frame(&p, &windows, &bar);
-    p.press(&windows, always.id);
-    try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
-    x.setOpen(false);
-    try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
+    test "the bar comes up with one its plugin opens, and goes with it unless it's the player's by then" {
+        const a = std.testing.allocator;
+        var windows: kit.Windows = .init(a);
+        defer windows.deinit();
+        var p: PanelWindows = .{ .a = a };
+        defer p.deinit();
+        var bar: Bar = .{ .a = a };
+        const Each = struct {
+            fn frame(q: *PanelWindows, ws: *kit.Windows, b: *Bar) Bar.Shown {
+                const was = b.shown.load(.monotonic);
+                if (was == .none) q.barClosed();
+                q.follow(ws);
+                q.bringBar(ws, b, was);
+                return b.shown.load(.monotonic);
+            }
+        };
+        var t: Title = .{};
+        const always = try p.add(.{ .key = .from("always"), .title = .from("Always") }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+        defer always.drop();
+        const x = try p.add(.{ .key = .from("form"), .title = .from("Form"), .open = true, .whileOpen = true }, .{ .window = null }, .init(&t, Title.build), .init(&t, Title.due));
+        defer x.drop();
+        try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+        // Its tile never closes it
+        p.press(&windows, x.id);
+        try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+        x.setOpen(false);
+        try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
+        // Closed by the player, asking for it again while it's open doesn't bring it back
+        x.setOpen(true);
+        try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
+        bar.toggle();
+        x.setOpen(true);
+        try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
+        x.setOpen(false);
+        _ = Each.frame(&p, &windows, &bar);
+        // The player opens another
+        x.setOpen(true);
+        _ = Each.frame(&p, &windows, &bar);
+        p.press(&windows, always.id);
+        try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
+        x.setOpen(false);
+        try std.testing.expectEqual(.player, Each.frame(&p, &windows, &bar));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -142,10 +142,16 @@ pub fn draw(s: *const Starting, d: Ui.Draw, n: Now, edge: []const Vec2f, middle:
     if (is_big and s.more.len > 0) _ = d.text(.{ .x = x, .y = y + tall + 6 }, s.more, .{ .size = 16, .color = colors.fade(c.soft, n.there), .glow = 8, .glowColor = colors.fade(c.bg, n.there), .room = room, .@"align" = .center, .fit = .wrap });
 }
 
-test "it glitches once the ghost's gone, then it's still" {
-    try std.testing.expectEqual(null, joltAt(0));
-    try std.testing.expectEqual(null, joltAt(0.4));
-    try std.testing.expectEqual(jolts[0], joltAt(0.45).?);
-    try std.testing.expectEqual(jolts[3], joltAt(0.99).?);
-    try std.testing.expectEqual(null, joltAt(1));
+const tests = struct {
+    test "it glitches once the ghost's gone, then it's still" {
+        try std.testing.expectEqual(null, joltAt(0));
+        try std.testing.expectEqual(null, joltAt(0.4));
+        try std.testing.expectEqual(jolts[0], joltAt(0.45).?);
+        try std.testing.expectEqual(jolts[3], joltAt(0.99).?);
+        try std.testing.expectEqual(null, joltAt(1));
+    }
+};
+
+test {
+    _ = tests;
 }

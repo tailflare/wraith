@@ -151,43 +151,49 @@ fn isInMemory(start: usize, len: usize, plugin: []const u8) bool {
     return false;
 }
 
-test "a place is refused by what can't share it, till that goes" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    // Nothing reads what's there
-    const at = 0x1000;
-    const reserved = try add(.reserved, at, 5, .of("a"));
-    try testing.expect(!isFree(at + 4, 8));
-    try testing.expect(isFree(at + 5, 8));
-    try testing.expectError(error.Claimed, add(.relay, at + 4, 6, .of("a")));
-    try testing.expectError(error.Claimed, add(.patch, at, 5, .of("b")));
-    try testing.expectEqualStrings("a", (try blocker(a, .patch, at, 5, .of("b"))).?.owner);
-    const patch = try add(.patch, at, 5, .of("a"));
-    try testing.expectError(error.Claimed, add(.patch, at + 1, 1, .of("a")));
-    drop(try add(.reserved, at, 5, .of("a")));
-    try testing.expectEqual(2, (try found(a, at, 1)).len);
-    drop(patch);
-    drop(reserved);
+const tests = struct {
+    test "a place is refused by what can't share it, till that goes" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        // Nothing reads what's there
+        const at = 0x1000;
+        const reserved = try add(.reserved, at, 5, .of("a"));
+        try testing.expect(!isFree(at + 4, 8));
+        try testing.expect(isFree(at + 5, 8));
+        try testing.expectError(error.Claimed, add(.relay, at + 4, 6, .of("a")));
+        try testing.expectError(error.Claimed, add(.patch, at, 5, .of("b")));
+        try testing.expectEqualStrings("a", (try blocker(a, .patch, at, 5, .of("b"))).?.owner);
+        const patch = try add(.patch, at, 5, .of("a"));
+        try testing.expectError(error.Claimed, add(.patch, at + 1, 1, .of("a")));
+        drop(try add(.reserved, at, 5, .of("a")));
+        try testing.expectEqual(2, (try found(a, at, 1)).len);
+        drop(patch);
+        drop(reserved);
 
-    const cave = try add(.cave, at, 64, .of("a"));
-    try testing.expectError(error.Claimed, add(.patch, at + 8, 1, .of("a")));
-    const memory = try add(.memory, at, 32, .of("a"));
-    drop(try add(.patch, at + 8, 1, .of("a")));
-    try testing.expectError(error.Claimed, add(.patch, at + 40, 1, .of("a")));
-    drop(memory);
-    drop(cave);
+        const cave = try add(.cave, at, 64, .of("a"));
+        try testing.expectError(error.Claimed, add(.patch, at + 8, 1, .of("a")));
+        const memory = try add(.memory, at, 32, .of("a"));
+        drop(try add(.patch, at + 8, 1, .of("a")));
+        try testing.expectError(error.Claimed, add(.patch, at + 40, 1, .of("a")));
+        drop(memory);
+        drop(cave);
 
-    // Two of the project's scripts share its memory, but not the game's code
-    const one: Who = .{ .id = "a.wrs", .plugin = "project" };
-    const two: Who = .{ .id = "b.wrs", .plugin = "project" };
-    const shared = try add(.memory, at, 32, one);
-    const first = try add(.reserved, at, 8, one);
-    drop(try add(.reserved, at + 8, 8, two));
-    try testing.expectError(error.Claimed, add(.reserved, at, 8, two));
-    try testing.expectError(error.Claimed, add(.reserved, at + 8, 8, .of("a")));
-    drop(first);
-    drop(shared);
-    try testing.expect(isFree(at, 64));
+        // Two of the project's scripts share its memory, but not the game's code
+        const one: Who = .{ .id = "a.wrs", .plugin = "project" };
+        const two: Who = .{ .id = "b.wrs", .plugin = "project" };
+        const shared = try add(.memory, at, 32, one);
+        const first = try add(.reserved, at, 8, one);
+        drop(try add(.reserved, at + 8, 8, two));
+        try testing.expectError(error.Claimed, add(.reserved, at, 8, two));
+        try testing.expectError(error.Claimed, add(.reserved, at + 8, 8, .of("a")));
+        drop(first);
+        drop(shared);
+        try testing.expect(isFree(at, 64));
+    }
+};
+
+test {
+    _ = tests;
 }

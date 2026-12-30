@@ -147,15 +147,21 @@ pub fn build(x: *Items, ui: Ui.View, opened: Rows.Opened) !void {
     try x.rows.table(ui.with(.{ .key = .from("items") }), "Empty.", opened);
 }
 
-test "one's shown by its size, and the rest by name" {
-    const a: Item = .{ .key = 1, .name = "B", .width = 8, .height = 4, .layers = &.{} };
-    const b: Item = .{ .key = 2, .name = "a", .width = 16, .height = 4, .layers = &.{} };
-    try std.testing.expectEqual(0, a.id());
-    try std.testing.expectEqual(.gt, a.order(b, 0));
-    try std.testing.expectEqual(.lt, a.order(b, 1));
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("8 x 4", a.text(1, arena.allocator()));
-    const file: Item = .{ .key = 3, .name = "c", .width = 0, .height = 0, .layers = &.{}, .has_picture = false, .file_size = 12 };
-    try std.testing.expectEqualStrings(units.size(arena.allocator(), 12), file.text(1, arena.allocator()));
+const tests = struct {
+    test "one's shown by its size, and the rest by name" {
+        const a: Item = .{ .key = 1, .name = "B", .width = 8, .height = 4, .layers = &.{} };
+        const b: Item = .{ .key = 2, .name = "a", .width = 16, .height = 4, .layers = &.{} };
+        try std.testing.expectEqual(0, a.id());
+        try std.testing.expectEqual(.gt, a.order(b, 0));
+        try std.testing.expectEqual(.lt, a.order(b, 1));
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        try std.testing.expectEqualStrings("8 x 4", a.text(1, arena.allocator()));
+        const file: Item = .{ .key = 3, .name = "c", .width = 0, .height = 0, .layers = &.{}, .has_picture = false, .file_size = 12 };
+        try std.testing.expectEqualStrings(units.size(arena.allocator(), 12), file.text(1, arena.allocator()));
+    }
+};
+
+test {
+    _ = tests;
 }

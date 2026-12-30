@@ -385,8 +385,14 @@ fn reason(a: std.mem.Allocator, status: u32) []const u8 {
     };
 }
 
-test "a path's name and folder" {
-    try std.testing.expectEqualStrings("a.pak", nameOf("C:\\Example\\a.pak"));
-    try std.testing.expectEqualStrings("C:\\", nameOf("C:\\"));
-    try std.testing.expectEqualStrings("C:\\Example", folderOf("C:\\Example\\a.pak"));
+const tests = struct {
+    test "a path's name and folder" {
+        try std.testing.expectEqualStrings("a.pak", nameOf("C:\\Example\\a.pak"));
+        try std.testing.expectEqualStrings("C:\\", nameOf("C:\\"));
+        try std.testing.expectEqualStrings("C:\\Example", folderOf("C:\\Example\\a.pak"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -119,22 +119,28 @@ pub fn compressedOf(internal: u32) ?root.Format {
     };
 }
 
-test compressedOf {
-    try std.testing.expectEqual(.bc7_unorm, compressedOf(Gl.GL_COMPRESSED_RGBA_BPTC_UNORM));
-    try std.testing.expectEqual(null, compressedOf(Gl.GL_COMPRESSED_RGBA));
-    try std.testing.expect(isDepth(Gl.GL_DEPTH24_STENCIL8));
-}
+const tests = struct {
+    test compressedOf {
+        try std.testing.expectEqual(.bc7_unorm, compressedOf(Gl.GL_COMPRESSED_RGBA_BPTC_UNORM));
+        try std.testing.expectEqual(null, compressedOf(Gl.GL_COMPRESSED_RGBA));
+        try std.testing.expect(isDepth(Gl.GL_DEPTH24_STENCIL8));
+    }
 
-test Color {
-    const unorm = Gl.GL_UNSIGNED_NORMALIZED;
-    for ([_]struct { Color, root.Dxgi }{
-        .{ .{ .type = unorm, .bits = .{ 5, 6, 5, 0 } }, .DXGI_FORMAT_R8G8B8A8_UNORM },
-        .{ .{ .type = unorm, .bits = .{ 8, 0, 0, 0 } }, .DXGI_FORMAT_R8_UNORM },
-        .{ .{ .type = unorm, .bits = .{ 10, 10, 10, 2 } }, .DXGI_FORMAT_R10G10B10A2_UNORM },
-        .{ .{ .type = unorm, .bits = .{ 12, 12, 12, 0 } }, .DXGI_FORMAT_R16G16B16A16_UNORM },
-        .{ .{ .type = Gl.GL_FLOAT, .bits = .{ 9, 9, 9, 0 } }, .DXGI_FORMAT_R16G16B16A16_FLOAT },
-        .{ .{ .type = Gl.GL_FLOAT, .bits = .{ 32, 32, 32, 0 } }, .DXGI_FORMAT_R32G32B32A32_FLOAT },
-        .{ .{ .type = Gl.GL_INT, .bits = .{ 16, 16, 0, 0 } }, .DXGI_FORMAT_R16G16_SINT },
-    }) |c| try std.testing.expectEqual(c[1], c[0].carrier().?.dxgi);
-    try std.testing.expectEqual(null, (Color{ .type = 0, .bits = @splat(0) }).carrier());
+    test Color {
+        const unorm = Gl.GL_UNSIGNED_NORMALIZED;
+        for ([_]struct { Color, root.Dxgi }{
+            .{ .{ .type = unorm, .bits = .{ 5, 6, 5, 0 } }, .DXGI_FORMAT_R8G8B8A8_UNORM },
+            .{ .{ .type = unorm, .bits = .{ 8, 0, 0, 0 } }, .DXGI_FORMAT_R8_UNORM },
+            .{ .{ .type = unorm, .bits = .{ 10, 10, 10, 2 } }, .DXGI_FORMAT_R10G10B10A2_UNORM },
+            .{ .{ .type = unorm, .bits = .{ 12, 12, 12, 0 } }, .DXGI_FORMAT_R16G16B16A16_UNORM },
+            .{ .{ .type = Gl.GL_FLOAT, .bits = .{ 9, 9, 9, 0 } }, .DXGI_FORMAT_R16G16B16A16_FLOAT },
+            .{ .{ .type = Gl.GL_FLOAT, .bits = .{ 32, 32, 32, 0 } }, .DXGI_FORMAT_R32G32B32A32_FLOAT },
+            .{ .{ .type = Gl.GL_INT, .bits = .{ 16, 16, 0, 0 } }, .DXGI_FORMAT_R16G16_SINT },
+        }) |c| try std.testing.expectEqual(c[1], c[0].carrier().?.dxgi);
+        try std.testing.expectEqual(null, (Color{ .type = 0, .bits = @splat(0) }).carrier());
+    }
+};
+
+test {
+    _ = tests;
 }

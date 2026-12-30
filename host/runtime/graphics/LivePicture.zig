@@ -1,7 +1,6 @@
 //! A plugin's `Wraith.LivePicture`, one of its `Things`, over the one the game has.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const os = @import("lib_os");
 const gpu = @import("lib_gpu");
 const math = @import("lib_math");
@@ -427,119 +426,127 @@ fn seconds(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
 }
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
-const presents = @import("host_gpu").presents;
-const Game = @import("lib_devices").Game;
+const tests = struct {
+    const builtin = @import("builtin");
 
-test "a D3D8 game's frames, only while they're drawn, and gone with its device" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    try playedOn(.d3d8);
-}
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
+    const presents = @import("host_gpu").presents;
+    const Game = @import("lib_devices").Game;
 
-test "a D3D9 game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.d3d9);
-}
+    test "a D3D8 game's frames, only while they're drawn, and gone with its device" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        try playedOn(.d3d8);
+    }
 
-test "a D3D10 game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.d3d10);
-}
+    test "a D3D9 game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.d3d9);
+    }
 
-test "a D3D11 game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.d3d11);
-}
+    test "a D3D10 game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.d3d10);
+    }
 
-test "a D3D12 game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.d3d12);
-}
+    test "a D3D11 game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.d3d11);
+    }
 
-test "an OpenGL game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.opengl);
-}
+    test "a D3D12 game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.d3d12);
+    }
 
-test "a Vulkan game's frames, only while they're drawn, and gone with its device" {
-    try playedOn(.vulkan);
-}
+    test "an OpenGL game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.opengl);
+    }
 
-fn playedOn(api: Game.Api) !void {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var game = try Game.createOrSkip(api);
-    defer game.destroy();
-    // Windows' own OpenGL can't
-    if (api == .opengl and !gpu.opengl.canShare()) return error.SkipZigTest;
-    const g = &h.display.graphics;
-    const window = @import("lib_window").clientSize(game.handle());
-    try game.paint(@splat(0));
-    var frame: presents.Frame = frameOf(&game, window);
-    const live = h.plugins[0].drawing().live("game");
-    try testing.expect(live.table != null);
-    g.onFrame(&frame);
-    g.onShown(&frame);
-    try testing.expectEqual(null, live.size());
-    // It's there once the GPU has copied it
-    const until = os.time.nanos() + 5 * std.time.ns_per_s;
-    while (live.size() == null) {
-        try testing.expect(os.time.nanos() < until);
-        frame = frameOf(&game, window);
+    test "a Vulkan game's frames, only while they're drawn, and gone with its device" {
+        try playedOn(.vulkan);
+    }
+
+    fn playedOn(api: Game.Api) !void {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var game = try Game.createOrSkip(api);
+        defer game.destroy();
+        // Windows' own OpenGL can't
+        if (api == .opengl and !gpu.opengl.canShare()) return error.SkipZigTest;
+        const g = &h.display.graphics;
+        const window = @import("lib_window").clientSize(game.handle());
+        try game.paint(@splat(0));
+        var frame: presents.Frame = frameOf(&game, window);
+        const live = h.plugins[0].drawing().live("game");
+        try testing.expect(live.table != null);
         g.onFrame(&frame);
         g.onShown(&frame);
-        try game.present();
-        try game.paint(@splat(0));
-        os.thread.sleepMs(1);
+        try testing.expectEqual(null, live.size());
+        // It's there once the GPU has copied it
+        const until = os.time.nanos() + 5 * std.time.ns_per_s;
+        while (live.size() == null) {
+            try testing.expect(os.time.nanos() < until);
+            frame = frameOf(&game, window);
+            g.onFrame(&frame);
+            g.onShown(&frame);
+            try game.present();
+            try game.paint(@splat(0));
+            os.thread.sleepMs(1);
+        }
+        try testing.expectEqual(window.width, live.size().?.width);
+        try testing.expect(live.age().? < 10);
+        try testing.expect(live.stats().copied > 0);
+        try testing.expectEqual(@as(W.LiveWay, if (api == .d3d8) .memory else .shared_texture), live.stats().way.get().?);
+        if (api == .d3d8 or api == .d3d9) {
+            g.onResize(&frame);
+            try game.fit();
+        }
+        g.onDetach(&frame);
+        try testing.expectEqual(null, live.size());
+        live.drop();
     }
-    try testing.expectEqual(window.width, live.size().?.width);
-    try testing.expect(live.age().? < 10);
-    try testing.expect(live.stats().copied > 0);
-    try testing.expectEqual(@as(W.LiveWay, if (api == .d3d8) .memory else .shared_texture), live.stats().way.get().?);
-    if (api == .d3d8 or api == .d3d9) {
-        g.onResize(&frame);
-        try game.fit();
+
+    fn frameOf(game: *Game, big: math.Size) presents.Frame {
+        return .{ .size = big, .device = .of(switch (game.handles()) {
+            .d3d8 => |x| .{ .d3d8 = .{ .device = x.device } },
+            .d3d9 => |x| .{ .d3d9 = .{ .device = x.device, .swapChain = x.swapChain, .isEx = false } },
+            .d3d10 => |x| .{ .d3d10 = .{ .device = x.device, .swapChain = x.swapChain } },
+            .d3d11 => |x| .{ .d3d11 = .{ .device = x.device, .context = x.context, .swapChain = x.swapChain } },
+            .d3d12 => |x| .{ .d3d12 = .{ .device = x.device, .queue = x.queue, .swapChain = x.swapChain } },
+            .vulkan => |x| .{ .vulkan = .{ .device = x.device, .queue = x.queue, .swapchain = x.swapchain, .instance = x.instance, .physicalDevice = x.physicalDevice, .queueFamily = x.queueFamily, .format = x.format, .imageIndex = x.imageIndex, .copyable = x.copyable } },
+            .opengl => |x| .{ .opengl = .{ .context = x.context, .dc = x.dc } },
+        }) };
     }
-    g.onDetach(&frame);
-    try testing.expectEqual(null, live.size());
-    live.drop();
-}
 
-fn frameOf(game: *Game, big: math.Size) presents.Frame {
-    return .{ .size = big, .device = .of(switch (game.handles()) {
-        .d3d8 => |x| .{ .d3d8 = .{ .device = x.device } },
-        .d3d9 => |x| .{ .d3d9 = .{ .device = x.device, .swapChain = x.swapChain, .isEx = false } },
-        .d3d10 => |x| .{ .d3d10 = .{ .device = x.device, .swapChain = x.swapChain } },
-        .d3d11 => |x| .{ .d3d11 = .{ .device = x.device, .context = x.context, .swapChain = x.swapChain } },
-        .d3d12 => |x| .{ .d3d12 = .{ .device = x.device, .queue = x.queue, .swapChain = x.swapChain } },
-        .vulkan => |x| .{ .vulkan = .{ .device = x.device, .queue = x.queue, .swapchain = x.swapchain, .instance = x.instance, .physicalDevice = x.physicalDevice, .queueFamily = x.queueFamily, .format = x.format, .imageIndex = x.imageIndex, .copyable = x.copyable } },
-        .opengl => |x| .{ .opengl = .{ .context = x.context, .dc = x.dc } },
-    }) };
-}
+    test "only what its plugin shows is over it, till the player says otherwise" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const Nothing = struct {
+            fn draw(_: *u8, _: Ui.Draw, _: W.WorldDraw) void {}
+        };
+        var x: u8 = 0;
+        const overlay = h.plugins[0].overlay();
+        const bones = overlay.world(.{ .key = .from("bones"), .label = .from("Bones") }, .init(&x, Nothing.draw));
+        _ = h.plugins[1].overlay().world(.{ .key = .from("boxes"), .label = .from("Boxes") }, .init(&x, Nothing.draw));
+        const live = h.plugins[0].drawing().live("game");
+        const p: *LivePicture = @ptrCast(@alignCast(live.self.?));
+        const worlds = h.display.overlay.layers.worlds.items;
+        try testing.expect(!draws(p, worlds[0]) and !draws(p, worlds[1]));
+        live.show(bones, true);
+        live.show(bones, true);
+        try testing.expect(draws(p, worlds[0]) and !draws(p, worlds[1]));
+        try testing.expect(live.isShown(bones));
+        try testing.expectEqual(1, p.shown.items.len);
+        const said = &h.display.overlay.pictures;
+        try said.say(p.name, worlds[0].name, false);
+        try said.say(p.name, worlds[1].name, true);
+        try testing.expect(!draws(p, worlds[0]) and draws(p, worlds[1]));
+        try said.say(p.name, worlds[0].name, null);
+        live.show(bones, false);
+        try testing.expect(!draws(p, worlds[0]));
+        live.drop();
+    }
+};
 
-test "only what its plugin shows is over it, till the player says otherwise" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const Nothing = struct {
-        fn draw(_: *u8, _: Ui.Draw, _: W.WorldDraw) void {}
-    };
-    var x: u8 = 0;
-    const overlay = h.plugins[0].overlay();
-    const bones = overlay.world(.{ .key = .from("bones"), .label = .from("Bones") }, .init(&x, Nothing.draw));
-    _ = h.plugins[1].overlay().world(.{ .key = .from("boxes"), .label = .from("Boxes") }, .init(&x, Nothing.draw));
-    const live = h.plugins[0].drawing().live("game");
-    const p: *LivePicture = @ptrCast(@alignCast(live.self.?));
-    const worlds = h.display.overlay.layers.worlds.items;
-    try testing.expect(!draws(p, worlds[0]) and !draws(p, worlds[1]));
-    live.show(bones, true);
-    live.show(bones, true);
-    try testing.expect(draws(p, worlds[0]) and !draws(p, worlds[1]));
-    try testing.expect(live.isShown(bones));
-    try testing.expectEqual(1, p.shown.items.len);
-    const said = &h.display.overlay.pictures;
-    try said.say(p.name, worlds[0].name, false);
-    try said.say(p.name, worlds[1].name, true);
-    try testing.expect(!draws(p, worlds[0]) and draws(p, worlds[1]));
-    try said.say(p.name, worlds[0].name, null);
-    live.show(bones, false);
-    try testing.expect(!draws(p, worlds[0]));
-    live.drop();
+test {
+    _ = tests;
 }

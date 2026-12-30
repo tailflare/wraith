@@ -169,11 +169,17 @@ fn trimmed(t: *const Text) []const u8 {
     return std.mem.trim(u8, t.get(), " ");
 }
 
-test fitting {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const all = [_][]const u8{ "i32", "u32", "Enemy", "*Enemy" };
-    try std.testing.expectEqual(2, (try fitting(arena.allocator(), &all, "enem")).len);
-    try std.testing.expectEqual(4, (try fitting(arena.allocator(), &all, "")).len);
-    try std.testing.expectEqual(0, (try fitting(arena.allocator(), &all, "Enemy")).len);
+const tests = struct {
+    test fitting {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const all = [_][]const u8{ "i32", "u32", "Enemy", "*Enemy" };
+        try std.testing.expectEqual(2, (try fitting(arena.allocator(), &all, "enem")).len);
+        try std.testing.expectEqual(4, (try fitting(arena.allocator(), &all, "")).len);
+        try std.testing.expectEqual(0, (try fitting(arena.allocator(), &all, "Enemy")).len);
+    }
+};
+
+test {
+    _ = tests;
 }

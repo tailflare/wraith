@@ -325,29 +325,35 @@ fn sameDecl(x: Type, d: *const Unit.Decl, y: Type, e: *const Unit.Decl, in: *con
     }
 }
 
-test "a type's the same one for one game as for every platform, unless it's another here" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const place = "namespace Example; enum Way { up, down } type Id: u64; struct Place { id: Id, way: Way, name: string, in: []const Place }";
-    const sources = [_][]const u8{
-        place,
-        place ++ " targets Shop { One: windows }",
-        "namespace Example; enum Way { down, up } type Id: u64; struct Place { id: Id, way: Way, name: string, in: []const Place }",
-        "namespace Example; enum Way { up, down } type Id: u32; struct Place { id: Id, way: Way, name: string, in: []const Place }",
-    };
-    var units: [sources.len]Unit = undefined;
-    var all: [sources.len]Type = undefined;
-    for (sources, &units, &all) |source, *u, *t| {
-        var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
-        u.* = try lang.check(a, &.{.{ .path = "example.skry", .source = source }}, .{}, &problems);
-        const variant = for (u.variants, 0..) |v, i| {
-            if (v.platform == dyn.platform.?) break i;
-        } else unreachable;
-        t.* = .{ .unit = u, .variant = variant, .type = u.decl(u.find("Example.Place").?).type.? };
+const tests = struct {
+    test "a type's the same one for one game as for every platform, unless it's another here" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const place = "namespace Example; enum Way { up, down } type Id: u64; struct Place { id: Id, way: Way, name: string, in: []const Place }";
+        const sources = [_][]const u8{
+            place,
+            place ++ " targets Shop { One: windows }",
+            "namespace Example; enum Way { down, up } type Id: u64; struct Place { id: Id, way: Way, name: string, in: []const Place }",
+            "namespace Example; enum Way { up, down } type Id: u32; struct Place { id: Id, way: Way, name: string, in: []const Place }",
+        };
+        var units: [sources.len]Unit = undefined;
+        var all: [sources.len]Type = undefined;
+        for (sources, &units, &all) |source, *u, *t| {
+            var problems: std.ArrayList(lang.CheckDiagnostic) = .empty;
+            u.* = try lang.check(a, &.{.{ .path = "example.skry", .source = source }}, .{}, &problems);
+            const variant = for (u.variants, 0..) |v, i| {
+                if (v.platform == dyn.platform.?) break i;
+            } else unreachable;
+            t.* = .{ .unit = u, .variant = variant, .type = u.decl(u.find("Example.Place").?).type.? };
+        }
+        try testing.expect(units[0].variants.len != units[1].variants.len);
+        try testing.expect(alike(all[0], all[1]) and alike(all[1], all[0]));
+        try testing.expect(!alike(all[0], all[2]) and !alike(all[0], all[3]));
     }
-    try testing.expect(units[0].variants.len != units[1].variants.len);
-    try testing.expect(alike(all[0], all[1]) and alike(all[1], all[0]));
-    try testing.expect(!alike(all[0], all[2]) and !alike(all[0], all[3]));
+};
+
+test {
+    _ = tests;
 }

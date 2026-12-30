@@ -1,6 +1,4 @@
 //! `Wraith.Targets`: a plugin's view of the game's `Targets`.
-
-const std = @import("std");
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const Game = @import("../game/Game.zig");
@@ -37,19 +35,27 @@ pub const Api = opaque {
     }
 };
 
-test "a plugin picks which game it is" {
-    const testing = std.testing;
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const x = h.game.targets();
-    const before = x.changes();
-    try h.game.project().write("a.skry", "targets Trails { Kai, Kuro }");
-    try testing.expect(x.changes() != before);
-    try testing.expectEqual(null, x.current("Trails"));
-    x.pick("Trails", "Kuro");
-    try testing.expectEqualStrings("Kuro", x.current("Trails").?);
-    const set = x.sets()[0];
-    try testing.expectEqual(2, set.tags.len);
-    try testing.expectEqual(null, set.found.optional());
+const tests = struct {
+    const std = @import("std");
+
+    test "a plugin picks which game it is" {
+        const testing = std.testing;
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const x = h.game.targets();
+        const before = x.changes();
+        try h.game.project().write("a.skry", "targets Trails { Kai, Kuro }");
+        try testing.expect(x.changes() != before);
+        try testing.expectEqual(null, x.current("Trails"));
+        x.pick("Trails", "Kuro");
+        try testing.expectEqualStrings("Kuro", x.current("Trails").?);
+        const set = x.sets()[0];
+        try testing.expectEqual(2, set.tags.len);
+        try testing.expectEqual(null, set.found.optional());
+    }
+};
+
+test {
+    _ = tests;
 }

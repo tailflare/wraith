@@ -42,13 +42,6 @@ pub const Memory = struct {
     }
 };
 
-test Memory {
-    var buf: [32]u8 = undefined;
-    for ([_]u64{ 12, 1536, 5 << 20, 3 << 30, 128 << 40 }, [_][]const u8{ "12 B", "1.5 KB", "5.0 MB", "3.0 GB", "128.0 TB" }) |bytes, text| {
-        try std.testing.expectEqualStrings(text, try std.fmt.bufPrint(&buf, "{f}", .{Memory{ .bytes = bytes }}));
-    }
-}
-
 /// How long something's run, like `2h 0m 5s`.
 pub const Up = struct {
     ms: u64,
@@ -61,16 +54,29 @@ pub const Up = struct {
     }
 };
 
-test Up {
-    var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("42s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 42_500 }}));
-    try std.testing.expectEqualStrings("2h 0m 5s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 7_205_000 }}));
-}
+const tests = struct {
+    test Memory {
+        var buf: [32]u8 = undefined;
+        for ([_]u64{ 12, 1536, 5 << 20, 3 << 30, 128 << 40 }, [_][]const u8{ "12 B", "1.5 KB", "5.0 MB", "3.0 GB", "128.0 TB" }) |bytes, text| {
+            try std.testing.expectEqualStrings(text, try std.fmt.bufPrint(&buf, "{f}", .{Memory{ .bytes = bytes }}));
+        }
+    }
 
-test commas {
-    var buf: [26]u8 = undefined;
-    try std.testing.expectEqualStrings("0", commas(&buf, 0));
-    try std.testing.expectEqualStrings("999", commas(&buf, 999));
-    try std.testing.expectEqualStrings("1,204,318", commas(&buf, 1204318));
-    try std.testing.expectEqualStrings("18,446,744,073,709,551,615", commas(&buf, std.math.maxInt(u64)));
+    test Up {
+        var buf: [32]u8 = undefined;
+        try std.testing.expectEqualStrings("42s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 42_500 }}));
+        try std.testing.expectEqualStrings("2h 0m 5s", try std.fmt.bufPrint(&buf, "{f}", .{Up{ .ms = 7_205_000 }}));
+    }
+
+    test commas {
+        var buf: [26]u8 = undefined;
+        try std.testing.expectEqualStrings("0", commas(&buf, 0));
+        try std.testing.expectEqualStrings("999", commas(&buf, 999));
+        try std.testing.expectEqualStrings("1,204,318", commas(&buf, 1204318));
+        try std.testing.expectEqualStrings("18,446,744,073,709,551,615", commas(&buf, std.math.maxInt(u64)));
+    }
+};
+
+test {
+    _ = tests;
 }

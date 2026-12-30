@@ -99,26 +99,32 @@ fn localDescribe(_: ?*anyopaque, a: std.mem.Allocator, address: usize) error{Out
     return try std.fmt.allocPrint(a, "{s}+0x{x}", .{ name, address - module.base });
 }
 
-test "local names both ways" {
-    const kernel32 = local.resolve("kernel32.dll").?;
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try std.testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll+0x10", (try local.describe(a, kernel32 + 0x10)).?));
-    try std.testing.expectEqual(null, try local.describe(a, 0x10));
-    try std.testing.expectEqual(null, none.resolve("kernel32.dll"));
-    try std.testing.expectEqual(null, try none.describe(a, kernel32));
-    const sleep = local.resolve("kernel32.dll!Sleep").?;
-    try std.testing.expect(sleep > kernel32);
-    try std.testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll!Sleep", (try local.describe(a, sleep)).?));
-    try std.testing.expectEqual(null, local.resolve("kernel32.dll!NoSuchThing"));
-}
+const tests = struct {
+    test "local names both ways" {
+        const kernel32 = local.resolve("kernel32.dll").?;
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try std.testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll+0x10", (try local.describe(a, kernel32 + 0x10)).?));
+        try std.testing.expectEqual(null, try local.describe(a, 0x10));
+        try std.testing.expectEqual(null, none.resolve("kernel32.dll"));
+        try std.testing.expectEqual(null, try none.describe(a, kernel32));
+        const sleep = local.resolve("kernel32.dll!Sleep").?;
+        try std.testing.expect(sleep > kernel32);
+        try std.testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll!Sleep", (try local.describe(a, sleep)).?));
+        try std.testing.expectEqual(null, local.resolve("kernel32.dll!NoSuchThing"));
+    }
 
-test "local module spans" {
-    const whole = local.extent("kernel32.dll").?;
-    const text = local.extent("KERNEL32.dll:.text").?;
-    try std.testing.expectEqual(local.resolve("kernel32.dll").?, whole.start);
-    try std.testing.expect(text.start > whole.start and text.start + text.len <= whole.start + whole.len);
-    try std.testing.expectEqual(null, local.extent("kernel32.dll:.nothing"));
-    try std.testing.expectEqual(null, none.extent("kernel32.dll"));
+    test "local module spans" {
+        const whole = local.extent("kernel32.dll").?;
+        const text = local.extent("KERNEL32.dll:.text").?;
+        try std.testing.expectEqual(local.resolve("kernel32.dll").?, whole.start);
+        try std.testing.expect(text.start > whole.start and text.start + text.len <= whole.start + whole.len);
+        try std.testing.expectEqual(null, local.extent("kernel32.dll:.nothing"));
+        try std.testing.expectEqual(null, none.extent("kernel32.dll"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -311,29 +311,32 @@ fn prefixed(line: []const u8) ?Read {
     return null;
 }
 
-test messagesOf {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const eql = std.testing.expectEqualStrings;
-    const all = try messagesOf(a, "E30015\terror\tC:\\a.slang\t2\t88\t2\t92\tundefined identifier\r\n" ++
-        "E30015\tspan\tC:\\a.slang\t2\t88\t2\t92\tundefined identifier 'nope'.\r\n" ++
-        "E30015\tnote\tC:\\b.slang\t1\t3\t1\t4\tdid you mean 'none'?\r\n" ++
-        "fxc 47.0: C:\\a.slang(3): warning X4008:  division by zero\r\n" ++
-        "fxc 47.0: C:\\a.slang(3): warning X4008:  division by zero\r\nand more\r\n" ++
-        "E1\terror\t\t0\t0\t0\t0\timport failed due to compilation error\r\nE1\tspan\t\t0\t0\t0\t0\timport of module 'compiled' failed\r\nE2\terror\t\t0\t0\t0\t0\tcompilation ceased\r\n", true);
-    try std.testing.expectEqual(2, all.len);
-    try eql("undefined identifier 'nope'.\nC:\\b.slang(1,3): did you mean 'none'?", all[0].text.slice());
-    try std.testing.expect(!all[0].warning and all[1].warning);
-    try std.testing.expectEqual(88, all[0].column);
-    try eql("C:\\a.slang", all[1].file.slice());
-    try std.testing.expectEqual(3, all[1].line);
-    try eql("X4008:  division by zero\nand more", all[1].text.slice());
-    try std.testing.expectEqual(1, (try messagesOf(a, "", true)).len);
-    try std.testing.expectEqual(0, (try messagesOf(a, "", false)).len);
-}
+const tests = struct {
+    test messagesOf {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const eql = std.testing.expectEqualStrings;
+        const all = try messagesOf(a, "E30015\terror\tC:\\a.slang\t2\t88\t2\t92\tundefined identifier\r\n" ++
+            "E30015\tspan\tC:\\a.slang\t2\t88\t2\t92\tundefined identifier 'nope'.\r\n" ++
+            "E30015\tnote\tC:\\b.slang\t1\t3\t1\t4\tdid you mean 'none'?\r\n" ++
+            "fxc 47.0: C:\\a.slang(3): warning X4008:  division by zero\r\n" ++
+            "fxc 47.0: C:\\a.slang(3): warning X4008:  division by zero\r\nand more\r\n" ++
+            "E1\terror\t\t0\t0\t0\t0\timport failed due to compilation error\r\nE1\tspan\t\t0\t0\t0\t0\timport of module 'compiled' failed\r\nE2\terror\t\t0\t0\t0\t0\tcompilation ceased\r\n", true);
+        try std.testing.expectEqual(2, all.len);
+        try eql("undefined identifier 'nope'.\nC:\\b.slang(1,3): did you mean 'none'?", all[0].text.slice());
+        try std.testing.expect(!all[0].warning and all[1].warning);
+        try std.testing.expectEqual(88, all[0].column);
+        try eql("C:\\a.slang", all[1].file.slice());
+        try std.testing.expectEqual(3, all[1].line);
+        try eql("X4008:  division by zero\nand more", all[1].text.slice());
+        try std.testing.expectEqual(1, (try messagesOf(a, "", true)).len);
+        try std.testing.expectEqual(0, (try messagesOf(a, "", false)).len);
+    }
+};
 
 test {
+    _ = tests;
     _ = d3d9;
     _ = @import("text.zig");
 }

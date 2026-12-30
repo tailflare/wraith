@@ -149,31 +149,37 @@ pub fn save(p: *Prefs) void {
     cwd.writeFile(p.io, .{ .sub_path = p.path, .data = text }) catch |err| std.log.scoped(.launcher).warn("can't save the launcher's settings: {t}", .{err});
 }
 
-test "kept between runs" {
-    const testing = std.testing;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(folder);
-    const path = try std.fs.path.join(testing.allocator, &.{ folder, "launcher", "settings.json" });
-    defer testing.allocator.free(path);
-    {
+const tests = struct {
+    test "kept between runs" {
+        const testing = std.testing;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(folder);
+        const path = try std.fs.path.join(testing.allocator, &.{ folder, "launcher", "settings.json" });
+        defer testing.allocator.free(path);
+        {
+            var p: Prefs = .init(testing.allocator, testing.io, path);
+            defer p.deinit();
+            try testing.expect(p.saved.closeToTray and p.of("steam.1").start == .usual);
+            p.set(.closeToTray, false);
+            p.set(.sort, .store);
+            p.setStart("steam.1", .exe);
+            p.setArgs("steam.1", "-win");
+            p.setArgs("steam.1", "-windowed");
+            p.setExe("steam.1", "C:\\game.exe");
+        }
         var p: Prefs = .init(testing.allocator, testing.io, path);
         defer p.deinit();
-        try testing.expect(p.saved.closeToTray and p.of("steam.1").start == .usual);
-        p.set(.closeToTray, false);
-        p.set(.sort, .store);
-        p.setStart("steam.1", .exe);
-        p.setArgs("steam.1", "-win");
-        p.setArgs("steam.1", "-windowed");
-        p.setExe("steam.1", "C:\\game.exe");
+        try testing.expect(!p.saved.closeToTray and p.saved.sort == .store);
+        const o = p.of("steam.1");
+        try testing.expectEqual(.exe, o.start);
+        try testing.expectEqualStrings("-windowed", o.args);
+        try testing.expectEqualStrings("C:\\game.exe", o.exe.?);
+        try testing.expectEqual(null, p.of("steam.2").exe);
     }
-    var p: Prefs = .init(testing.allocator, testing.io, path);
-    defer p.deinit();
-    try testing.expect(!p.saved.closeToTray and p.saved.sort == .store);
-    const o = p.of("steam.1");
-    try testing.expectEqual(.exe, o.start);
-    try testing.expectEqualStrings("-windowed", o.args);
-    try testing.expectEqualStrings("C:\\game.exe", o.exe.?);
-    try testing.expectEqual(null, p.of("steam.2").exe);
+};
+
+test {
+    _ = tests;
 }

@@ -259,8 +259,6 @@ const Hex = struct {
     }
 };
 
-const testing = std.testing;
-
 pub const sample: Report = .{
     .version = "0.1.0",
     .exe = "kai.exe",
@@ -280,47 +278,55 @@ pub const sample: Report = .{
     .files = .{ .report = "C:\\crashes\\kai-42-crash.txt", .json = "C:\\crashes\\kai-42-crash.json", .dump = null },
 };
 
-test writeText {
-    var buf: [8192]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    try sample.writeText(&w);
-    for ([_][]const u8{
-        "What: access violation writing 0x10 in kai.exe+0x1000\r\n",
-        "Game: kai.exe (pid 42, ",
-        "  kai.exe!main+0x20\r\n",
-        "(wraith.runtime) before the crash",
-        "Up for: 1m 5s\r\n",
-        "  example.one 1.2.0, failed, from a file, at C:\\example\\one: no code for x64\r\n",
-        "\r\nRenderer\r\n  GPU: Example 1\r\n",
-        "Largest free piece 2.0 MB\r\n",
-        "  Wraith, log: 2.0 KB, 4.0 KB, 3\r\n",
-        "  0.1 MB  kai.exe  C:\\example\\kai.exe\r\n",
-    }) |text| try testing.expect(std.mem.find(u8, w.buffered(), text) != null);
-}
+const tests = struct {
+    const testing = std.testing;
 
-test writeJson {
-    var r = sample;
-    r.panic = "index out of bounds";
-    var buf: [8192]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    try r.writeJson(testing.allocator, &w);
-    const parsed = try std.json.parseFromSlice(struct {
-        summary: []const u8,
-        exception: struct { code: []const u8, fault: struct { address: []const u8 } },
-        stack: []struct { address: []const u8 },
-        log: []struct { message: []const u8 },
-        plugins: []struct { state: []const u8 },
-        memory: struct { largest_free: u64 },
-        modules: []struct { address: []const u8 },
-    }, testing.allocator, w.buffered(), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    const v = parsed.value;
-    try testing.expectEqualStrings("Wraith panicked: index out of bounds", v.summary);
-    try testing.expectEqualStrings("0xC0000005", v.exception.code);
-    try testing.expectEqualStrings("0x10", v.exception.fault.address);
-    try testing.expectEqualStrings("0x4010a0", v.stack[0].address);
-    try testing.expectEqualStrings("before the crash", v.log[0].message);
-    try testing.expectEqualStrings("failed", v.plugins[0].state);
-    try testing.expectEqual(2 << 20, v.memory.largest_free);
-    try testing.expectEqualStrings("0x400000", v.modules[0].address);
+    test writeText {
+        var buf: [8192]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        try sample.writeText(&w);
+        for ([_][]const u8{
+            "What: access violation writing 0x10 in kai.exe+0x1000\r\n",
+            "Game: kai.exe (pid 42, ",
+            "  kai.exe!main+0x20\r\n",
+            "(wraith.runtime) before the crash",
+            "Up for: 1m 5s\r\n",
+            "  example.one 1.2.0, failed, from a file, at C:\\example\\one: no code for x64\r\n",
+            "\r\nRenderer\r\n  GPU: Example 1\r\n",
+            "Largest free piece 2.0 MB\r\n",
+            "  Wraith, log: 2.0 KB, 4.0 KB, 3\r\n",
+            "  0.1 MB  kai.exe  C:\\example\\kai.exe\r\n",
+        }) |text| try testing.expect(std.mem.find(u8, w.buffered(), text) != null);
+    }
+
+    test writeJson {
+        var r = sample;
+        r.panic = "index out of bounds";
+        var buf: [8192]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        try r.writeJson(testing.allocator, &w);
+        const parsed = try std.json.parseFromSlice(struct {
+            summary: []const u8,
+            exception: struct { code: []const u8, fault: struct { address: []const u8 } },
+            stack: []struct { address: []const u8 },
+            log: []struct { message: []const u8 },
+            plugins: []struct { state: []const u8 },
+            memory: struct { largest_free: u64 },
+            modules: []struct { address: []const u8 },
+        }, testing.allocator, w.buffered(), .{ .ignore_unknown_fields = true });
+        defer parsed.deinit();
+        const v = parsed.value;
+        try testing.expectEqualStrings("Wraith panicked: index out of bounds", v.summary);
+        try testing.expectEqualStrings("0xC0000005", v.exception.code);
+        try testing.expectEqualStrings("0x10", v.exception.fault.address);
+        try testing.expectEqualStrings("0x4010a0", v.stack[0].address);
+        try testing.expectEqualStrings("before the crash", v.log[0].message);
+        try testing.expectEqualStrings("failed", v.plugins[0].state);
+        try testing.expectEqual(2 << 20, v.memory.largest_free);
+        try testing.expectEqualStrings("0x400000", v.modules[0].address);
+    }
+};
+
+test {
+    _ = tests;
 }

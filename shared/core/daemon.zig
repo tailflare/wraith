@@ -37,8 +37,14 @@ pub fn connect(gpa: std.mem.Allocator) !os.pipe.Connection {
     return error.TimedOut;
 }
 
-test "the daemon's pipe is this user's" {
-    const name = try pipeName(std.testing.allocator);
-    defer std.testing.allocator.free(name);
-    try std.testing.expect(std.mem.startsWith(u8, name, "wraith-dev-S-1-"));
+const tests = struct {
+    test "the daemon's pipe is this user's" {
+        const name = try pipeName(std.testing.allocator);
+        defer std.testing.allocator.free(name);
+        try std.testing.expect(std.mem.startsWith(u8, name, "wraith-dev-S-1-"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -118,8 +118,6 @@ fn valueAt(w: *const Wav, b: []const u8) f32 {
     };
 }
 
-const testing = std.testing;
-
 /// A mono one's bytes, for tests.
 pub fn made(comptime tag: u16, comptime bits: u16, comptime rate: u32, comptime data: []const u8) []const u8 {
     return comptime "RIFF" ++ int(u32, 36 + data.len) ++ "WAVE" ++ "fmt " ++ int(u32, 16) ++ int(u16, tag) ++ int(u16, 1) ++ int(u32, rate) ++ int(u32, rate * bits / 8) ++ int(u16, bits / 8) ++ int(u16, bits) ++ "data" ++ int(u32, data.len) ++ data;
@@ -134,32 +132,40 @@ fn int(comptime T: type, comptime v: T) *const [@sizeOf(T)]u8 {
     }
 }
 
-test "each kind of sample, at a volume, and silence past the end" {
-    const all = [_][]const u8{
-        made(pcm, 8, 8000, &.{ 192, 64 }),
-        made(pcm, 16, 8000, &.{ 0, 0x40, 0, 0xC0 }),
-        made(pcm, 24, 8000, &.{ 0, 0, 0x40, 0, 0, 0xC0 }),
-        made(pcm, 32, 8000, &.{ 0, 0, 0, 0x40, 0, 0, 0, 0xC0 }),
-        made(float, 32, 8000, &.{ 0, 0, 0, 0x3F, 0, 0, 0, 0xBF }),
-        made(float, 64, 8000, &.{ 0, 0, 0, 0, 0, 0, 0xE0, 0x3F, 0, 0, 0, 0, 0, 0, 0xE0, 0xBF }),
-    };
-    for (all) |file| {
-        const w = try parse(file);
-        try testing.expectEqual(2, w.frames());
-        var out: [4]f32 = undefined;
-        w.read(0, 0.5, &out);
-        try testing.expectEqualSlices(f32, &.{ 0.25, -0.25, 0, 0 }, &out);
-        w.read(1, 1, out[0..2]);
-        try testing.expectEqualSlices(f32, &.{ -0.5, 0 }, out[0..2]);
-        w.read(9, 1, out[0..1]);
-        try testing.expectEqual(0, out[0]);
-    }
-}
+const tests = struct {
+    const testing = std.testing;
 
-test "what isn't one, or is cut short" {
-    const good = made(pcm, 16, 8000, &.{ 0, 0x40, 0, 0xC0 });
-    for (0..44) |n| try testing.expectError(error.InvalidSound, parse(good[0..n]));
-    try testing.expectEqual(1, (try parse(good[0 .. good.len - 1])).frames());
-    try testing.expectError(error.InvalidSound, parse("not a wav, but long enough to be one"));
-    try testing.expectError(error.InvalidSound, parse(made(2, 4, 8000, &.{ 1, 2 })));
+    test "each kind of sample, at a volume, and silence past the end" {
+        const all = [_][]const u8{
+            made(pcm, 8, 8000, &.{ 192, 64 }),
+            made(pcm, 16, 8000, &.{ 0, 0x40, 0, 0xC0 }),
+            made(pcm, 24, 8000, &.{ 0, 0, 0x40, 0, 0, 0xC0 }),
+            made(pcm, 32, 8000, &.{ 0, 0, 0, 0x40, 0, 0, 0, 0xC0 }),
+            made(float, 32, 8000, &.{ 0, 0, 0, 0x3F, 0, 0, 0, 0xBF }),
+            made(float, 64, 8000, &.{ 0, 0, 0, 0, 0, 0, 0xE0, 0x3F, 0, 0, 0, 0, 0, 0, 0xE0, 0xBF }),
+        };
+        for (all) |file| {
+            const w = try parse(file);
+            try testing.expectEqual(2, w.frames());
+            var out: [4]f32 = undefined;
+            w.read(0, 0.5, &out);
+            try testing.expectEqualSlices(f32, &.{ 0.25, -0.25, 0, 0 }, &out);
+            w.read(1, 1, out[0..2]);
+            try testing.expectEqualSlices(f32, &.{ -0.5, 0 }, out[0..2]);
+            w.read(9, 1, out[0..1]);
+            try testing.expectEqual(0, out[0]);
+        }
+    }
+
+    test "what isn't one, or is cut short" {
+        const good = made(pcm, 16, 8000, &.{ 0, 0x40, 0, 0xC0 });
+        for (0..44) |n| try testing.expectError(error.InvalidSound, parse(good[0..n]));
+        try testing.expectEqual(1, (try parse(good[0 .. good.len - 1])).frames());
+        try testing.expectError(error.InvalidSound, parse("not a wav, but long enough to be one"));
+        try testing.expectError(error.InvalidSound, parse(made(2, 4, 8000, &.{ 1, 2 })));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -1,7 +1,6 @@
 //! Lists, starts and ends processes, and reads this one's environment.
 
 const std = @import("std");
-const lib_atomic = @import("lib_atomic");
 const sys = @import("sys.zig");
 const pipe = @import("pipe.zig");
 const F = sys.Win32.Foundation;
@@ -375,76 +374,84 @@ fn snapshot(flags: ToolHelp.CREATE_TOOLHELP_SNAPSHOT_FLAGS, pid: u32) error{Unex
     return error.Unexpected;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const lib_atomic = @import("lib_atomic");
 
-test "this process among them, with kernel32 loaded" {
-    const pid = std.os.windows.GetCurrentProcessId();
-    var ps: Processes = try .init();
-    defer ps.deinit();
-    while (ps.next()) |e| {
-        if (e.pid == pid) break;
-    } else return error.TestUnexpectedResult;
-    var ms: Modules = try .init(pid);
-    defer ms.deinit();
-    while (ms.next()) |name| {
-        if (std.ascii.eqlIgnoreCase(name, "kernel32.dll")) break;
-    } else return error.TestUnexpectedResult;
-}
+    const testing = std.testing;
 
-test "what's loaded, while DLLs come and go" {
-    const Loading = struct {
-        var stop: lib_atomic.Value(bool) = .init(false);
-
-        fn run(_: void) void {
-            const L = sys.Win32.System.LibraryLoader;
-            while (!stop.load(.acquire)) _ = F.FreeLibrary(L.LoadLibraryW(std.unicode.utf8ToUtf16LeStringLiteral("winmm.dll")));
-        }
-    };
-    const loading = try @import("thread.zig").spawn("test", {}, Loading.run);
-    defer loading.join();
-    defer Loading.stop.store(true, .release);
-    for (0..5000) |_| {
-        var ms: Modules = try .init(std.os.windows.GetCurrentProcessId());
+    test "this process among them, with kernel32 loaded" {
+        const pid = std.os.windows.GetCurrentProcessId();
+        var ps: Processes = try .init();
+        defer ps.deinit();
+        while (ps.next()) |e| {
+            if (e.pid == pid) break;
+        } else return error.TestUnexpectedResult;
+        var ms: Modules = try .init(pid);
         defer ms.deinit();
         while (ms.next()) |name| {
             if (std.ascii.eqlIgnoreCase(name, "kernel32.dll")) break;
         } else return error.TestUnexpectedResult;
     }
-}
 
-test "this process's memory" {
-    const m = memory();
-    try testing.expect(m.private > 0 and m.working_set > 0 and m.peak_working_set >= m.working_set);
-}
+    test "what's loaded, while DLLs come and go" {
+        const Loading = struct {
+            var stop: lib_atomic.Value(bool) = .init(false);
 
-test "quoting" {
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(testing.allocator);
-    for ([_][]const u8{ "plain", " ", "C:\\a b\\", "say \"hi\"" }) |arg| try appendQuoted(testing.allocator, &out, arg);
-    try testing.expectEqualStrings("plain\" \"\"C:\\a b\\\\\"\"say \\\"hi\\\"\"", out.items);
-}
+            fn run(_: void) void {
+                const L = sys.Win32.System.LibraryLoader;
+                while (!stop.load(.acquire)) _ = F.FreeLibrary(L.LoadLibraryW(std.unicode.utf8ToUtf16LeStringLiteral("winmm.dll")));
+            }
+        };
+        const loading = try @import("thread.zig").spawn("test", {}, Loading.run);
+        defer loading.join();
+        defer Loading.stop.store(true, .release);
+        for (0..5000) |_| {
+            var ms: Modules = try .init(std.os.windows.GetCurrentProcessId());
+            defer ms.deinit();
+            while (ms.next()) |name| {
+                if (std.ascii.eqlIgnoreCase(name, "kernel32.dll")) break;
+            } else return error.TestUnexpectedResult;
+        }
+    }
 
-test "a process started, then killed" {
-    const cmd = (try envAlloc(testing.allocator, "ComSpec")).?;
-    defer testing.allocator.free(cmd);
-    const s = try spawn(testing.allocator, cmd, &.{ "/c", "pause" }, .{ .detached = true, .cwd = "C:\\" });
-    defer s.close();
-    try testing.expect(!exitsWithin(s.pid, 0));
-    const image = try imagePathAlloc(testing.allocator, s.pid);
-    defer testing.allocator.free(image);
-    // WoW64 may give SysWOW64's
-    try testing.expect(std.ascii.endsWithIgnoreCase(image, "\\cmd.exe"));
-    try testing.expect(kill(s.pid));
-    try testing.expect(exitsWithin(s.pid, 0));
-    var code: u32 = 0;
-    try testing.expect(sys.ok(Threading.GetExitCodeProcess(s.handle, &code)));
-    try testing.expectEqual(1, code);
-    try testing.expectError(error.NotFound, spawn(testing.allocator, "C:\\example\\none.exe", &.{}, .{}));
-}
+    test "this process's memory" {
+        const m = memory();
+        try testing.expect(m.private > 0 and m.working_set > 0 and m.peak_working_set >= m.working_set);
+    }
 
-test "an environment variable, or null" {
-    const windir = (try envAlloc(testing.allocator, "SystemRoot")).?;
-    defer testing.allocator.free(windir);
-    try testing.expect(windir.len > 0);
-    try testing.expectEqual(null, try envAlloc(testing.allocator, "WRAITH_NOT_SET_EXAMPLE"));
+    test "quoting" {
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(testing.allocator);
+        for ([_][]const u8{ "plain", " ", "C:\\a b\\", "say \"hi\"" }) |arg| try appendQuoted(testing.allocator, &out, arg);
+        try testing.expectEqualStrings("plain\" \"\"C:\\a b\\\\\"\"say \\\"hi\\\"\"", out.items);
+    }
+
+    test "a process started, then killed" {
+        const cmd = (try envAlloc(testing.allocator, "ComSpec")).?;
+        defer testing.allocator.free(cmd);
+        const s = try spawn(testing.allocator, cmd, &.{ "/c", "pause" }, .{ .detached = true, .cwd = "C:\\" });
+        defer s.close();
+        try testing.expect(!exitsWithin(s.pid, 0));
+        const image = try imagePathAlloc(testing.allocator, s.pid);
+        defer testing.allocator.free(image);
+        // WoW64 may give SysWOW64's
+        try testing.expect(std.ascii.endsWithIgnoreCase(image, "\\cmd.exe"));
+        try testing.expect(kill(s.pid));
+        try testing.expect(exitsWithin(s.pid, 0));
+        var code: u32 = 0;
+        try testing.expect(sys.ok(Threading.GetExitCodeProcess(s.handle, &code)));
+        try testing.expectEqual(1, code);
+        try testing.expectError(error.NotFound, spawn(testing.allocator, "C:\\example\\none.exe", &.{}, .{}));
+    }
+
+    test "an environment variable, or null" {
+        const windir = (try envAlloc(testing.allocator, "SystemRoot")).?;
+        defer testing.allocator.free(windir);
+        try testing.expect(windir.len > 0);
+        try testing.expectEqual(null, try envAlloc(testing.allocator, "WRAITH_NOT_SET_EXAMPLE"));
+    }
+};
+
+test {
+    _ = tests;
 }

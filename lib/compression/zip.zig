@@ -428,110 +428,116 @@ pub fn write(gpa: Allocator, files: []const File, method: Method) error{OutOfMem
     return out.toOwnedSlice() catch error.OutOfMemory;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's written reads back" {
-    const files = [_]File{ .{ .path = "addresses.json", .data = "{}" }, .{ .path = "tweaks/fov.rwt", .data = "fov = 90\n" }, .{ .path = "empty.txt", .data = "" } };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    for (std.enums.values(Method)) |method| {
-        const bytes = try write(testing.allocator, &files, method);
-        defer testing.allocator.free(bytes);
-        const back = try read(arena.allocator(), bytes);
-        try testing.expectEqual(files.len, back.len);
-        for (files, back) |f, b| {
-            try testing.expectEqualStrings(f.path, b.path);
-            try testing.expectEqualStrings(f.data, b.data);
+    test "what's written reads back" {
+        const files = [_]File{ .{ .path = "addresses.json", .data = "{}" }, .{ .path = "tweaks/fov.rwt", .data = "fov = 90\n" }, .{ .path = "empty.txt", .data = "" } };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        for (std.enums.values(Method)) |method| {
+            const bytes = try write(testing.allocator, &files, method);
+            defer testing.allocator.free(bytes);
+            const back = try read(arena.allocator(), bytes);
+            try testing.expectEqual(files.len, back.len);
+            for (files, back) |f, b| {
+                try testing.expectEqualStrings(f.path, b.path);
+                try testing.expectEqualStrings(f.data, b.data);
+            }
+        }
+        const long: [1 << 20]u8 = @splat('a');
+        const small = try write(arena.allocator(), &.{.{ .path = "long.txt", .data = &long }}, .deflated);
+        try testing.expect(small.len < 10_000);
+        try testing.expectEqualStrings(&long, (try read(arena.allocator(), small))[0].data);
+    }
+
+    test "deflated files read, as other tools write them" {
+        // `hello hello hello`, deflated by zlib, in a zip with one file `a.txt`
+        const text = "hello hello hello";
+        const deflated = [_]u8{ 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x90, 0x00 };
+        var zip: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer zip.deinit();
+        const w = &zip.writer;
+        const crc = std.hash.Crc32.hash(text);
+        try w.writeInt(u32, local_sig, .little);
+        try w.writeAll(&.{ 20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0 });
+        try w.writeInt(u32, crc, .little);
+        try w.writeInt(u32, deflated.len, .little);
+        try w.writeInt(u32, text.len, .little);
+        try w.writeAll(&.{ 5, 0, 0, 0 });
+        try w.writeAll("a.txt");
+        try w.writeAll(&deflated);
+        const central: u32 = @intCast(zip.written().len);
+        try w.writeInt(u32, central_sig, .little);
+        try w.writeAll(&.{ 20, 0, 20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0 });
+        try w.writeInt(u32, crc, .little);
+        try w.writeInt(u32, deflated.len, .little);
+        try w.writeInt(u32, text.len, .little);
+        try w.writeAll(&.{ 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        try w.writeAll("a.txt");
+        const central_len: u32 = @intCast(zip.written().len - central);
+        try w.writeInt(u32, end_sig, .little);
+        try w.writeAll(&.{ 0, 0, 0, 0, 1, 0, 1, 0 });
+        try w.writeInt(u32, central_len, .little);
+        try w.writeInt(u32, central, .little);
+        try w.writeAll(&.{ 0, 0 });
+
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const back = try read(arena.allocator(), zip.written());
+        try testing.expectEqual(1, back.len);
+        try testing.expectEqualStrings(text, back[0].data);
+    }
+
+    test "what isn't a zip, or is broken, is refused" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectError(error.BadZip, read(testing.allocator, "nope, not a zip at all"));
+        const bytes = try write(arena.allocator(), &.{.{ .path = "a.txt", .data = "hello" }}, .stored);
+        // Whichever byte's wrong, it's read or refused
+        for (bytes) |*b| {
+            const was = b.*;
+            defer b.* = was;
+            for ([_]u8{ 0xFF, 0, was +% 1 }) |to| {
+                b.* = to;
+                _ = read(arena.allocator(), bytes) catch {};
+            }
         }
     }
-    const long: [1 << 20]u8 = @splat('a');
-    const small = try write(arena.allocator(), &.{.{ .path = "long.txt", .data = &long }}, .deflated);
-    try testing.expect(small.len < 10_000);
-    try testing.expectEqualStrings(&long, (try read(arena.allocator(), small))[0].data);
-}
 
-test "deflated files read, as other tools write them" {
-    // `hello hello hello`, deflated by zlib, in a zip with one file `a.txt`
-    const text = "hello hello hello";
-    const deflated = [_]u8{ 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x90, 0x00 };
-    var zip: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer zip.deinit();
-    const w = &zip.writer;
-    const crc = std.hash.Crc32.hash(text);
-    try w.writeInt(u32, local_sig, .little);
-    try w.writeAll(&.{ 20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0 });
-    try w.writeInt(u32, crc, .little);
-    try w.writeInt(u32, deflated.len, .little);
-    try w.writeInt(u32, text.len, .little);
-    try w.writeAll(&.{ 5, 0, 0, 0 });
-    try w.writeAll("a.txt");
-    try w.writeAll(&deflated);
-    const central: u32 = @intCast(zip.written().len);
-    try w.writeInt(u32, central_sig, .little);
-    try w.writeAll(&.{ 20, 0, 20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0 });
-    try w.writeInt(u32, crc, .little);
-    try w.writeInt(u32, deflated.len, .little);
-    try w.writeInt(u32, text.len, .little);
-    try w.writeAll(&.{ 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-    try w.writeAll("a.txt");
-    const central_len: u32 = @intCast(zip.written().len - central);
-    try w.writeInt(u32, end_sig, .little);
-    try w.writeAll(&.{ 0, 0, 0, 0, 1, 0, 1, 0 });
-    try w.writeInt(u32, central_len, .little);
-    try w.writeInt(u32, central, .little);
-    try w.writeAll(&.{ 0, 0 });
-
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const back = try read(arena.allocator(), zip.written());
-    try testing.expectEqual(1, back.len);
-    try testing.expectEqualStrings(text, back[0].data);
-}
-
-test "what isn't a zip, or is broken, is refused" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectError(error.BadZip, read(testing.allocator, "nope, not a zip at all"));
-    const bytes = try write(arena.allocator(), &.{.{ .path = "a.txt", .data = "hello" }}, .stored);
-    // Whichever byte's wrong, it's read or refused
-    for (bytes) |*b| {
-        const was = b.*;
-        defer b.* = was;
-        for ([_]u8{ 0xFF, 0, was +% 1 }) |to| {
-            b.* = to;
-            _ = read(arena.allocator(), bytes) catch {};
-        }
+    test "files added from a reader, some with 64-bit sizes" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const many: [10000][16]u8 = @splat("the same words, ".*);
+        const text: []const u8 = @ptrCast(&many);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        var w: Writer = .{ .a = testing.allocator, .to = &out.writer };
+        defer w.deinit();
+        for ([_]?compression.Level{ null, .normal }) |level| for ([_]?u64{ null, text.len }) |size| {
+            var from: std.Io.Reader = .fixed(text);
+            try w.addFrom("a.txt", &from, size, level);
+        };
+        try w.add("b.txt", "b", .smallest);
+        try w.finish();
+        const all = try read(a, out.written());
+        try testing.expectEqual(5, all.len);
+        for (all[0..4]) |f| try testing.expectEqualStrings(text, f.data);
+        try testing.expectEqualStrings("b", all[4].data);
     }
-}
 
-test "files added from a reader, some with 64-bit sizes" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const many: [10000][16]u8 = @splat("the same words, ".*);
-    const text: []const u8 = @ptrCast(&many);
-    var out: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer out.deinit();
-    var w: Writer = .{ .a = testing.allocator, .to = &out.writer };
-    defer w.deinit();
-    for ([_]?compression.Level{ null, .normal }) |level| for ([_]?u64{ null, text.len }) |size| {
-        var from: std.Io.Reader = .fixed(text);
-        try w.addFrom("a.txt", &from, size, level);
-    };
-    try w.add("b.txt", "b", .smallest);
-    try w.finish();
-    const all = try read(a, out.written());
-    try testing.expectEqual(5, all.len);
-    for (all[0..4]) |f| try testing.expectEqualStrings(text, f.data);
-    try testing.expectEqualStrings("b", all[4].data);
-}
+    test "more files than 16 bits count" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const files = try arena.allocator().alloc(File, 70000);
+        @memset(files, .{ .path = "a", .data = "b" });
+        const all = try read(arena.allocator(), try write(arena.allocator(), files, .stored));
+        try testing.expectEqual(files.len, all.len);
+        try testing.expectEqualStrings("b", all[69999].data);
+    }
+};
 
-test "more files than 16 bits count" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const files = try arena.allocator().alloc(File, 70000);
-    @memset(files, .{ .path = "a", .data = "b" });
-    const all = try read(arena.allocator(), try write(arena.allocator(), files, .stored));
-    try testing.expectEqual(files.len, all.len);
-    try testing.expectEqualStrings("b", all[69999].data);
+test {
+    _ = tests;
 }

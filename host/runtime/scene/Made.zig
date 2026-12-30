@@ -228,29 +228,35 @@ fn unique(a: Allocator, names: *std.StringHashMapUnmanaged(void), name: []const 
     return out;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "names become Skry's" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try testing.expectEqualStrings("Health", try identifier(a, "<Health>k__BackingField"));
-    try testing.expectEqualStrings("_1st", try identifier(a, "1st"));
-    try testing.expectEqualStrings("type_", try identifier(a, "type"));
-    try testing.expectEqualStrings("List_1", try identifier(a, "List`1"));
-    try testing.expect(isName("Game.Enemy") and !isName("Game.Outer+Inner") and !isName("Game.type") and !isName(""));
-}
+    test "names become Skry's" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try testing.expectEqualStrings("Health", try identifier(a, "<Health>k__BackingField"));
+        try testing.expectEqualStrings("_1st", try identifier(a, "1st"));
+        try testing.expectEqualStrings("type_", try identifier(a, "type"));
+        try testing.expectEqualStrings("List_1", try identifier(a, "List`1"));
+        try testing.expect(isName("Game.Enemy") and !isName("Game.Outer+Inner") and !isName("Game.type") and !isName(""));
+    }
 
-test "of fields that overlap, the longest is shown" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Row = struct {
-        fn of(name: []const u8, offset: u32, size: u32) W.TypeRow {
-            return .{ .kind = .field, .name = .from(name), .fullName = .empty, .doc = .empty, .type = .empty, .params = .empty, .offset = .from(offset), .size = size, .holds = .unsigned, .opens = .empty, .pointer = false, .items = .from(null), .bit = 0, .bits = 0, .value = .from(null) };
-        }
-    };
-    var w: Writer = .{ .a = a, .outlines = undefined };
-    const body = try w.fields(&.{ Row.of("r", 0, 1), Row.of("a", 3, 1), Row.of("rgba", 0, 4), Row.of("next", 4, 1) });
-    try testing.expectEqualStrings("    [Offset(0)] rgba: u32,\n    [Offset(4)] next: u8,\n", body);
+    test "of fields that overlap, the longest is shown" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const Row = struct {
+            fn of(name: []const u8, offset: u32, size: u32) W.TypeRow {
+                return .{ .kind = .field, .name = .from(name), .fullName = .empty, .doc = .empty, .type = .empty, .params = .empty, .offset = .from(offset), .size = size, .holds = .unsigned, .opens = .empty, .pointer = false, .items = .from(null), .bit = 0, .bits = 0, .value = .from(null) };
+            }
+        };
+        var w: Writer = .{ .a = a, .outlines = undefined };
+        const body = try w.fields(&.{ Row.of("r", 0, 1), Row.of("a", 3, 1), Row.of("rgba", 0, 4), Row.of("next", 4, 1) });
+        try testing.expectEqualStrings("    [Offset(0)] rgba: u32,\n    [Offset(4)] next: u8,\n", body);
+    }
+};
+
+test {
+    _ = tests;
 }

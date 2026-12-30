@@ -311,110 +311,116 @@ pub const Count = struct {
     }
 };
 
-test "ids differ between threads" {
-    var other: u32 = 0;
-    const t = try spawn("test", &other, struct {
-        fn run(id: *u32) void {
-            if (isOurs()) id.* = currentId();
-        }
-    }.run);
-    t.join();
-    try std.testing.expect(other != 0 and other != currentId() and !isOurs());
-}
-
-test "waits as long as it's asked, and never less" {
-    for ([_]u64{ 0, 200_000, 5_000_000 }) |ns| {
-        const start = time.nanos();
-        waitNanos(ns);
-        try std.testing.expect(time.nanos() - start >= ns);
-    }
-}
-
-test "names, as they're given" {
-    const a = std.testing.allocator;
-    const Named = struct {
-        id: atomic.Value(u32) = .init(0),
-        done: atomic.Value(bool) = .init(false),
-
-        fn run(n: *@This()) void {
-            n.id.store(currentId(), .release);
-            while (!n.done.load(.acquire)) sleepMs(1);
-        }
-    };
-    var named: Named = .{};
-    const t = try spawn("worker", &named, Named.run);
-    defer t.join();
-    defer named.done.store(true, .release);
-    while (named.id.load(.acquire) == 0) sleepMs(1);
-    const name = try nameOf(a, named.id.load(.acquire));
-    defer a.free(name);
-    try std.testing.expectEqualStrings("worker", name);
-}
-
-test "a thread's stack is reserved, not committed" {
-    const process = @import("process.zig");
-    const Parked = struct {
-        go: @import("sync.zig").Signal = .{},
-
-        fn run(p: *@This()) void {
-            _ = p.go.wait(null);
-        }
-    };
-    var parked: [4]Parked = @splat(.{});
-    var threads: [4]Thread = undefined;
-    const before = process.memory().private;
-    for (&parked, &threads) |*p, *t| t.* = try spawn("test", p, Parked.run);
-    const after = process.memory().private;
-    for (&parked, &threads) |*p, t| {
-        p.go.set();
+const tests = struct {
+    test "ids differ between threads" {
+        var other: u32 = 0;
+        const t = try spawn("test", &other, struct {
+            fn run(id: *u32) void {
+                if (isOurs()) id.* = currentId();
+            }
+        }.run);
         t.join();
+        try std.testing.expect(other != 0 and other != currentId() and !isOurs());
     }
-    try std.testing.expect(after -| before < stack_reserve);
-}
 
-test "depths are each thread's own" {
-    var c: Count = .{};
-    try std.testing.expectEqual(1, c.enter());
-    try std.testing.expectEqual(2, c.enter());
-    const Other = struct {
-        count: *Count,
-        ok: bool = false,
-
-        fn run(o: *@This()) void {
-            o.ok = o.count.get() == 0 and o.count.enter() == 1 and o.count.leave() == 0;
+    test "waits as long as it's asked, and never less" {
+        for ([_]u64{ 0, 200_000, 5_000_000 }) |ns| {
+            const start = time.nanos();
+            waitNanos(ns);
+            try std.testing.expect(time.nanos() - start >= ns);
         }
-    };
-    var other: Other = .{ .count = &c };
-    (try spawn("test", &other, Other.run)).join();
-    try std.testing.expect(other.ok);
-    try std.testing.expectEqual(1, c.leave());
-    try std.testing.expectEqual(0, c.leave());
-    try std.testing.expectEqual(0, c.get());
-}
+    }
 
-test "this process's threads, with their stacks" {
-    const Parked = struct {
-        here: atomic.Value(usize) = .init(0),
-        stop: atomic.Value(bool) = .init(false),
+    test "names, as they're given" {
+        const a = std.testing.allocator;
+        const Named = struct {
+            id: atomic.Value(u32) = .init(0),
+            done: atomic.Value(bool) = .init(false),
 
-        fn run(p: *@This()) void {
-            p.here.store(@intFromPtr(&p), .release);
-            while (!p.stop.load(.acquire)) sleepMs(1);
+            fn run(n: *@This()) void {
+                n.id.store(currentId(), .release);
+                while (!n.done.load(.acquire)) sleepMs(1);
+            }
+        };
+        var named: Named = .{};
+        const t = try spawn("worker", &named, Named.run);
+        defer t.join();
+        defer named.done.store(true, .release);
+        while (named.id.load(.acquire) == 0) sleepMs(1);
+        const name = try nameOf(a, named.id.load(.acquire));
+        defer a.free(name);
+        try std.testing.expectEqualStrings("worker", name);
+    }
+
+    test "a thread's stack is reserved, not committed" {
+        const process = @import("process.zig");
+        const Parked = struct {
+            go: @import("sync.zig").Signal = .{},
+
+            fn run(p: *@This()) void {
+                _ = p.go.wait(null);
+            }
+        };
+        var parked: [4]Parked = @splat(.{});
+        var threads: [4]Thread = undefined;
+        const before = process.memory().private;
+        for (&parked, &threads) |*p, *t| t.* = try spawn("test", p, Parked.run);
+        const after = process.memory().private;
+        for (&parked, &threads) |*p, t| {
+            p.go.set();
+            t.join();
         }
-    };
-    var parked: Parked = .{};
-    const t = try spawn("test", &parked, Parked.run);
-    defer t.join();
-    defer parked.stop.store(true, .release);
-    while (parked.here.load(.acquire) == 0) sleepMs(1);
-    var each: Each = .{};
-    defer each.deinit();
-    var both: [2]bool = .{ false, false };
-    const image = @import("module.zig").selfBase();
-    while (each.next()) |f| for ([_]usize{ parked.here.load(.acquire), @intFromPtr(&parked) }, &both) |at, *seen| {
-        if (at -% f.stack.start >= f.stack.len) continue;
-        seen.* = true;
-        if (seen == &both[0]) try std.testing.expectEqual(image, @import("module.zig").containingBase(f.start));
-    };
-    try std.testing.expectEqual([2]bool{ true, true }, both);
+        try std.testing.expect(after -| before < stack_reserve);
+    }
+
+    test "depths are each thread's own" {
+        var c: Count = .{};
+        try std.testing.expectEqual(1, c.enter());
+        try std.testing.expectEqual(2, c.enter());
+        const Other = struct {
+            count: *Count,
+            ok: bool = false,
+
+            fn run(o: *@This()) void {
+                o.ok = o.count.get() == 0 and o.count.enter() == 1 and o.count.leave() == 0;
+            }
+        };
+        var other: Other = .{ .count = &c };
+        (try spawn("test", &other, Other.run)).join();
+        try std.testing.expect(other.ok);
+        try std.testing.expectEqual(1, c.leave());
+        try std.testing.expectEqual(0, c.leave());
+        try std.testing.expectEqual(0, c.get());
+    }
+
+    test "this process's threads, with their stacks" {
+        const Parked = struct {
+            here: atomic.Value(usize) = .init(0),
+            stop: atomic.Value(bool) = .init(false),
+
+            fn run(p: *@This()) void {
+                p.here.store(@intFromPtr(&p), .release);
+                while (!p.stop.load(.acquire)) sleepMs(1);
+            }
+        };
+        var parked: Parked = .{};
+        const t = try spawn("test", &parked, Parked.run);
+        defer t.join();
+        defer parked.stop.store(true, .release);
+        while (parked.here.load(.acquire) == 0) sleepMs(1);
+        var each: Each = .{};
+        defer each.deinit();
+        var both: [2]bool = .{ false, false };
+        const image = @import("module.zig").selfBase();
+        while (each.next()) |f| for ([_]usize{ parked.here.load(.acquire), @intFromPtr(&parked) }, &both) |at, *seen| {
+            if (at -% f.stack.start >= f.stack.len) continue;
+            seen.* = true;
+            if (seen == &both[0]) try std.testing.expectEqual(image, @import("module.zig").containingBase(f.start));
+        };
+        try std.testing.expectEqual([2]bool{ true, true }, both);
+    }
+};
+
+test {
+    _ = tests;
 }

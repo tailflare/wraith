@@ -294,17 +294,6 @@ fn fromDaemon(a: Allocator, url: []const u8) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "{s}{c}source=daemon", .{ url, join });
 }
 
-test "downloads say they're the daemon's" {
-    const a = std.testing.allocator;
-    const plain = try fromDaemon(a, "https://example.com/plugins/x/1.0.0/download");
-    defer a.free(plain);
-    try std.testing.expectEqualStrings("https://example.com/plugins/x/1.0.0/download?source=daemon", plain);
-    const more = try fromDaemon(a, "https://example.com/x?a=1");
-    defer a.free(more);
-    try std.testing.expectEqualStrings("https://example.com/x?a=1&source=daemon", more);
-    try std.testing.expectEqualStrings("C:/plugins/x.wrp", try fromDaemon(a, "C:/plugins/x.wrp"));
-}
-
 /// Where to get `r`, a release of the repository at `address`.
 fn fileOf(a: Allocator, address: []const u8, r: *const W.IndexedRelease, why: *Why) Error![]const u8 {
     const file = r.file.slice();
@@ -478,371 +467,388 @@ pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place
     return .{ .changes = changes.items, .problems = problems.items };
 }
 
-const testing = std.testing;
-
-/// A test catalog of packages it makes in `top`.
-const Site = struct {
-    a: Allocator,
-    api: *const Api,
-    io: std.Io,
-    top: []const u8,
-    releases: std.ArrayList(u8) = .empty,
-    disabled: []const u8 = "",
-    pulled: []const u8 = "",
-
-    /// Whether its files are said by name, as beside the index.
-    is_beside: bool = false,
-
-    /// Packs a plugin called `name` and lists it, with `more` of its `Wraith.Plugin` and its `targets`.
-    fn publish(s: *Site, name: []const u8, version: []const u8, essential: bool, more: []const u8, targets: []const u8) ![]const u8 {
-        const a = s.a;
-        var why: []const u8 = "";
-        const all = [_]files.File{
-            .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace Example.{s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\", version: \"{s}\"{s} }};", .{ name, targets, name, version, more }) },
-        };
-        const bytes = try plugins.Package.pack(a, s.api, &all, &.{}, &why);
-        const id = try std.fmt.allocPrint(a, "example.{s}", .{try std.ascii.allocLowerString(a, name)});
-        const path = try std.fs.path.join(a, &.{ s.top, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
-        try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });
-        var sha: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
-        const hex = std.fmt.bytesToHex(sha, .lower);
-        if (s.releases.items.len > 0) try s.releases.append(a, ',');
-        try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, s.api, &all, null, &why), std.json.fmt(if (s.is_beside) std.fs.path.basename(path) else path, .{}), bytes.len, &hex });
-        return try a.dupe(u8, &hex);
+const tests = struct {
+    test "downloads say they're the daemon's" {
+        const a = std.testing.allocator;
+        const plain = try fromDaemon(a, "https://example.com/plugins/x/1.0.0/download");
+        defer a.free(plain);
+        try std.testing.expectEqualStrings("https://example.com/plugins/x/1.0.0/download?source=daemon", plain);
+        const more = try fromDaemon(a, "https://example.com/x?a=1");
+        defer a.free(more);
+        try std.testing.expectEqualStrings("https://example.com/x?a=1&source=daemon", more);
+        try std.testing.expectEqualStrings("C:/plugins/x.wrp", try fromDaemon(a, "C:/plugins/x.wrp"));
     }
 
-    fn catalogOf(s: *Site) !catalog.Catalog {
-        const text = try std.fmt.allocPrint(s.a, "{{\"plugins\":[{s}],\"disabled\":[{s}],\"pulled\":[{s}]}}", .{ s.releases.items, s.disabled, s.pulled });
-        return .{ .plugins = (try Index.read(s.a, s.api, text)).?, .games = "{}" };
+    const testing = std.testing;
+
+    /// A test catalog of packages it makes in `top`.
+    const Site = struct {
+        a: Allocator,
+        api: *const Api,
+        io: std.Io,
+        top: []const u8,
+        releases: std.ArrayList(u8) = .empty,
+        disabled: []const u8 = "",
+        pulled: []const u8 = "",
+
+        /// Whether its files are said by name, as beside the index.
+        is_beside: bool = false,
+
+        /// Packs a plugin called `name` and lists it, with `more` of its `Wraith.Plugin` and its `targets`.
+        fn publish(s: *Site, name: []const u8, version: []const u8, essential: bool, more: []const u8, targets: []const u8) ![]const u8 {
+            const a = s.a;
+            var why: []const u8 = "";
+            const all = [_]files.File{
+                .{ .path = "plugin.skry", .data = try std.fmt.allocPrint(a, "namespace Example.{s};\nuse Wraith;\n{s}\nconst plugin: Plugin = {{ title: \"{s}\", version: \"{s}\"{s} }};", .{ name, targets, name, version, more }) },
+            };
+            const bytes = try plugins.Package.pack(a, s.api, &all, &.{}, &why);
+            const id = try std.fmt.allocPrint(a, "example.{s}", .{try std.ascii.allocLowerString(a, name)});
+            const path = try std.fs.path.join(a, &.{ s.top, try std.fmt.allocPrint(a, "{s}-{s}.wrp", .{ id, version }) });
+            try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });
+            var sha: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(bytes, &sha, .{});
+            const hex = std.fmt.bytesToHex(sha, .lower);
+            if (s.releases.items.len > 0) try s.releases.append(a, ',');
+            try s.releases.print(a, "{{\"id\":\"{s}\",\"essential\":{},\"releases\":[{{\"manifest\":{s},\"file\":{f},\"size\":{d},\"sha256\":\"{s}\",\"date\":\"2026-12-18T00:00:00Z\"}}]}}", .{ id, essential, try plugins.Package.describe(a, s.api, &all, null, &why), std.json.fmt(if (s.is_beside) std.fs.path.basename(path) else path, .{}), bytes.len, &hex });
+            return try a.dupe(u8, &hex);
+        }
+
+        fn catalogOf(s: *Site) !catalog.Catalog {
+            const text = try std.fmt.allocPrint(s.a, "{{\"plugins\":[{s}],\"disabled\":[{s}],\"pulled\":[{s}]}}", .{ s.releases.items, s.disabled, s.pulled });
+            return .{ .plugins = (try Index.read(s.a, s.api, text)).?, .games = "{}" };
+        }
+    };
+
+    fn versionOf(a: Allocator, io: std.Io, place: Place, id: []const u8) !?[]const u8 {
+        return if (find(try installed(a, place.api, io, place.plugins), id)) |i| i.version else null;
+    }
+
+    test "installed with what it needs, essentials kept, taken down ones taken out, and only what the catalog put there removed" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\", min: \"1.0\" }, { id: \"wraith.shell\" } }", "");
+        _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        var c = try site.catalogOf();
+
+        const added = try add(a, io, &c, place, "example.tools", null, null, false, &why);
+        try testing.expectEqual(2, added.len);
+        try testing.expectEqualStrings("example.base", added[0].id);
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.tools")).?);
+        try testing.expectEqual(0, (try add(a, io, &c, place, "example.tools", null, null, false, &why)).len);
+        try testing.expectError(error.Failed, add(a, io, &c, place, "missing", null, null, false, &why));
+        try testing.expectEqualStrings("missing isn't in the catalog", why.text);
+
+        // One put there by hand stays
+        try tmp.dir.createDirPath(io, "plugins/mine");
+        try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
+        try testing.expectError(error.Failed, remove(a, io, place, "example.mine", &why));
+
+        // A Unity game gets its essential, and again once it's uninstalled
+        const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
+        const outcome = try prepare(a, io, &c, place, here, false);
+        try testing.expectEqual(0, outcome.problems.len);
+        try testing.expectEqual(1, outcome.changes.len);
+        try testing.expectEqualStrings("example.unity", outcome.changes[0].id);
+        try testing.expectEqual(1, (try remove(a, io, place, "example.unity", &why)).len);
+        try testing.expectEqual(null, try versionOf(a, io, place, "example.unity"));
+        try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
+
+        // Updated, with everything else, only when told to
+        site.releases.clearRetainingCapacity();
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Tools", "1.1", false, "", "");
+        _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        c = try site.catalogOf();
+        try testing.expectEqual(0, (try prepare(a, io, &c, place, here, false)).changes.len);
+        try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
+        try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tools")).?);
+
+        // Turned off, so it's updated even when the rest aren't
+        site.releases.clearRetainingCapacity();
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Tools", "1.2", false, "", "");
+        _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
+        c = try site.catalogOf();
+        try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
+        try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "example.tools")).?);
+        site.disabled = "";
+
+        // Pulled, with nothing to replace it
+        site.releases.clearRetainingCapacity();
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
+        c = try site.catalogOf();
+        const gone = try prepare(a, io, &c, place, here, false);
+        try testing.expectEqual(1, gone.changes.len);
+        try testing.expectEqual(null, gone.changes[0].version);
+        try testing.expectEqual(null, try versionOf(a, io, place, "example.tools"));
+
+        _ = try remove(a, io, place, "example.base", &why);
+        try testing.expectEqual(null, try versionOf(a, io, place, "example.base"));
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mine")).?);
+    }
+
+    test "an essential the site no longer has is taken out, read or not, and one that was picked stays" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+        const here: plugins.games.Here = .{ .engine = "unity" };
+
+        for ([_][]const u8{ "Unity", "Needed", "Stays" }) |name| _ = try site.publish(name, "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        _ = try site.publish("Picked", "1.0", false, ", depends: { { id: \"example.needed\" } }", "");
+        var c = try site.catalogOf();
+        try testing.expectEqual(3, (try prepare(a, io, &c, place, here, false)).changes.len);
+        _ = try add(a, io, &c, place, "example.picked", null, null, false, &why);
+        // As one's left by a Wraith whose ids were other
+        try tmp.dir.createDirPath(io, "plugins/unity");
+        try tmp.dir.writeFile(io, .{ .sub_path = "plugins/unity/plugin.skry", .data = "namespace UnityPlugin;\nconst plugin: Wraith.Plugin = { title: \"Unity\", id: \"unity\", version: \"0.5\" };" });
+        try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, "unity" }), .{ .version = "0.5", .sha256 = "", .essential = true }, &why);
+        try testing.expectEqualStrings("0.5", (try versionOf(a, io, place, "unity")).?);
+
+        // Without the site's list nothing goes
+        const none: catalog.Catalog = blk: {
+            var x: catalog.Catalog = .none;
+            x.missing = "offline";
+            break :blk x;
+        };
+        try testing.expectEqual(0, (try prepare(a, io, &none, place, here, true)).changes.len);
+
+        site.releases.clearRetainingCapacity();
+        _ = try site.publish("Stays", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        c = try site.catalogOf();
+        const gone = try prepare(a, io, &c, place, here, false);
+        try testing.expectEqual(0, gone.problems.len);
+        try testing.expectEqual(2, gone.changes.len);
+        for ([_][]const u8{ "unity", "example.unity" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
+        for ([_][]const u8{ "example.stays", "example.picked", "example.needed" }) |id| try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, id)).?);
+    }
+
+    test "what a plugin needs in some game is installed with it, and taking that out takes it out" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{} };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+        _ = try site.publish("One", "1.0", false, "", "");
+        _ = try site.publish("Two", "1.0", false, "", "");
+        _ = try site.publish("Top", "1.0", false, "", "targets Games { [Depends(\"example.one\")] First, [Depends(\"example.two@1.0\")] Second }");
+        var c = try site.catalogOf();
+        try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.two")).?);
+        try testing.expectEqual(2, (try remove(a, io, place, "example.two", &why)).len);
+        try testing.expectEqual(null, try versionOf(a, io, place, "example.top"));
+    }
+
+    test "a library's only updated for a game with a plugin that needs it" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+        const depends = ", depends: { { id: \"example.tiles\" } }";
+        const games = "targets Games { [GameId(\"steam.1\")] Made }";
+        _ = try site.publish("Tiles", "1.0", false, ", library: true", "");
+        _ = try site.publish("Maker", "1.0", false, depends, games);
+        var c = try site.catalogOf();
+        try testing.expectEqual(2, (try add(a, io, &c, place, "example.maker", null, null, false, &why)).len);
+
+        site.releases.clearRetainingCapacity();
+        _ = try site.publish("Tiles", "1.1", false, ", library: true", "");
+        _ = try site.publish("Maker", "1.0", false, depends, games);
+        c = try site.catalogOf();
+        try testing.expectEqual(0, (try prepare(a, io, &c, place, .{ .ids = &.{"steam.2"} }, true)).changes.len);
+        const all = try installed(a, &api, io, place.plugins);
+        const here: plugins.games.Here = .{ .ids = &.{"steam.1"} };
+        try testing.expect(try loadsIn(a, all, find(all, "example.tiles").?, here, &.{}));
+        try testing.expect(!try loadsIn(a, all, find(all, "example.tiles").?, here, &.{"example.maker"}));
+        try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
+        try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tiles")).?);
+    }
+
+    test "a package is installed after what it needs, or nothing is" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
+        _ = try site.publish("Broken", "1.0", false, ", depends: { { id: \"example.gone\" } }", "");
+        const c = try site.catalogOf();
+
+        const cases = [_]struct { []const u8, ?[]const u8 }{
+            .{ "{ id: \"example.mid\" }, { id: \"example.broken\" }", "example.broken needs example.gone, but example.gone isn't in the catalog" },
+            .{ "{ id: \"example.mid\", min: \"2.0\" }", "example.mine needs example.mid 2.0 or newer, and the newest in wraith.io is 1.0" },
+            .{ "{ id: \"example.mid\" }, { id: \"wraith.shell\" }", null },
+        };
+        for (cases) |case| {
+            const p = try packageWith(a, &api, case[0]);
+            if (case[1]) |problem| {
+                try testing.expectError(error.Failed, addPackage(a, io, &c, place, &p, &why));
+                try testing.expectEqualStrings(problem, why.text);
+                try testing.expectEqual(0, (try installed(a, &api, io, place.plugins)).len);
+                continue;
+            }
+            const changes = try addPackage(a, io, &c, place, &p, &why);
+            try testing.expectEqual(3, changes.len);
+            for (changes, [_][]const u8{ "example.base", "example.mid", "example.mine" }) |x, id| try testing.expectEqualStrings(id, x.id);
+            const again = try addPackage(a, io, &c, place, &p, &why);
+            try testing.expectEqual(1, again.len);
+            try testing.expectEqualStrings("1.0", again[0].was.?);
+        }
+
+        // It's from a file, so it's taken out as others are
+        try testing.expectEqual(null, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.mine" }))).?.repository);
+        try testing.expectEqual(1, (try remove(a, io, place, "example.mine", &why)).len);
+
+        const needed = [_]W.Dependency{ .{ .id = .from("example.base") }, .{ .id = .from("example.gone") } };
+        try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &needed, &why));
+        try testing.expectEqualStrings("the project needs example.gone, but example.gone isn't in the catalog", why.text);
+        // A dev build of it counts
+        var dev = place;
+        dev.dev = &.{"example.gone"};
+        try testing.expectEqual(0, (try addNeeded(a, io, &c, dev, "the project", &needed, &why)).len);
+    }
+
+    fn packageWith(a: Allocator, api: *const Api, depends: []const u8) !plugins.Package {
+        const text = try std.fmt.allocPrint(a, "namespace Example.Mine;\nconst plugin: Wraith.Plugin = {{ title: \"Mine\", version: \"1.0\", depends: {{ {s} }} }};", .{depends});
+        return .{ .definition = (try plugins.parse(a, a, api, text)).ok, .files = try a.dupe(files.File, &.{.{ .path = "plugin.skry", .data = text }}) };
+    }
+
+    test "taking one out takes out what depends on it, unless one of those can't be" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
+        var why: Why = .{ .a = a };
+
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
+        _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"example.mid\" }, { id: \"example.base\" } }", "");
+        _ = try site.publish("Other", "1.0", false, "", "");
+        const c = try site.catalogOf();
+        try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
+        try testing.expectEqual(1, (try add(a, io, &c, place, "example.other", null, null, false, &why)).len);
+
+        const gone = try remove(a, io, place, "example.base", &why);
+        try testing.expectEqual(3, gone.len);
+        try testing.expectEqualStrings("example.base", gone[2].id);
+        for (gone) |x| try testing.expectEqual(null, x.version);
+        for ([_][]const u8{ "example.base", "example.mid", "example.top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.other")).?);
+
+        // One put there by hand needs it, so nothing goes
+        _ = try add(a, io, &c, place, "example.mid", null, null, false, &why);
+        try tmp.dir.createDirPath(io, "plugins/mine");
+        try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"example.mid\" } } };" });
+        try testing.expectError(error.Failed, remove(a, io, place, "example.base", &why));
+        try testing.expect(std.mem.startsWith(u8, why.text, "example.mine needs example.base, and example.mine was put there by hand"));
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mid")).?);
+    }
+
+    test "one from another repository only updates from there, and its essentials don't count" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try Api.init(a);
+        const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
+        var why: Why = .{ .a = a };
+        try tmp.dir.createDirPath(io, "site");
+        try tmp.dir.createDirPath(io, "mine");
+        const mine_at = try std.fs.path.join(a, &.{ top, "mine" });
+        var site: Site = .{ .a = a, .api = &api, .io = io, .top = try std.fs.path.join(a, &.{ top, "site" }) };
+        var mine: Site = .{ .a = a, .api = &api, .io = io, .top = mine_at, .is_beside = true };
+        _ = try site.publish("Base", "1.0", false, "", "");
+        _ = try site.publish("Both", "2.0", false, "", "");
+        _ = try mine.publish("Base", "3.0", false, "", "");
+        _ = try mine.publish("Both", "1.0", false, "", "");
+        _ = try mine.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
+        _ = try mine.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
+        var c = try site.catalogOf();
+        const repository = [_]Repository{.{ .added = .{ .address = mine_at }, .plugins = (try mine.catalogOf()).plugins }};
+        c.others = &repository;
+
+        // The site's first, unless one's picked
+        _ = try add(a, io, &c, place, "example.both", null, null, false, &why);
+        try testing.expectEqualStrings("2.0", (try versionOf(a, io, place, "example.both")).?);
+        _ = try add(a, io, &c, place, "example.both", null, mine_at, false, &why);
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.both")).?);
+        try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.both" }))).?.repository.?);
+        // What it needs is from the same repository
+        _ = try add(a, io, &c, place, "example.tools", null, null, false, &why);
+        try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "example.base")).?);
+
+        const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
+        try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
+
+        // Installed from the site, so another's newer one isn't taken for it
+        _ = try remove(a, io, place, "example.base", &why);
+        _ = try add(a, io, &c, place, "example.base", null, Repository.site, false, &why);
+        try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
+        try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
+        const newer = [_]W.Dependency{.{ .id = .from("example.base"), .min = .from("2.0") }};
+        try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &newer, &why));
+        try testing.expectEqualStrings("the project needs example.base 2.0 or newer, and the newest in wraith.io is 1.0", why.text);
+
+        // Its repository's gone, so it stays as it is
+        c.others = &.{};
+        try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
+        try testing.expectError(error.Failed, add(a, io, &c, place, "example.both", null, null, false, &why));
+        try testing.expectError(error.Failed, add(a, io, &c, place, "example.tools", null, mine_at, false, &why));
+        try testing.expect(std.mem.endsWith(u8, why.text, "which isn't one of your repositories"));
     }
 };
 
-fn versionOf(a: Allocator, io: std.Io, place: Place, id: []const u8) !?[]const u8 {
-    return if (find(try installed(a, place.api, io, place.plugins), id)) |i| i.version else null;
-}
-
-test "installed with what it needs, essentials kept, taken down ones taken out, and only what the catalog put there removed" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\", min: \"1.0\" }, { id: \"wraith.shell\" } }", "");
-    _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    var c = try site.catalogOf();
-
-    const added = try add(a, io, &c, place, "example.tools", null, null, false, &why);
-    try testing.expectEqual(2, added.len);
-    try testing.expectEqualStrings("example.base", added[0].id);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.tools")).?);
-    try testing.expectEqual(0, (try add(a, io, &c, place, "example.tools", null, null, false, &why)).len);
-    try testing.expectError(error.Failed, add(a, io, &c, place, "missing", null, null, false, &why));
-    try testing.expectEqualStrings("missing isn't in the catalog", why.text);
-
-    // One put there by hand stays
-    try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
-    try testing.expectError(error.Failed, remove(a, io, place, "example.mine", &why));
-
-    // A Unity game gets its essential, and again once it's uninstalled
-    const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
-    const outcome = try prepare(a, io, &c, place, here, false);
-    try testing.expectEqual(0, outcome.problems.len);
-    try testing.expectEqual(1, outcome.changes.len);
-    try testing.expectEqualStrings("example.unity", outcome.changes[0].id);
-    try testing.expectEqual(1, (try remove(a, io, place, "example.unity", &why)).len);
-    try testing.expectEqual(null, try versionOf(a, io, place, "example.unity"));
-    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
-
-    // Updated, with everything else, only when told to
-    site.releases.clearRetainingCapacity();
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Tools", "1.1", false, "", "");
-    _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    c = try site.catalogOf();
-    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, false)).changes.len);
-    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tools")).?);
-
-    // Turned off, so it's updated even when the rest aren't
-    site.releases.clearRetainingCapacity();
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Tools", "1.2", false, "", "");
-    _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    site.disabled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Broken by a patch\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
-    c = try site.catalogOf();
-    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
-    try testing.expectEqualStrings("1.2", (try versionOf(a, io, place, "example.tools")).?);
-    site.disabled = "";
-
-    // Pulled, with nothing to replace it
-    site.releases.clearRetainingCapacity();
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    site.pulled = try std.fmt.allocPrint(a, "{{\"sha256\":\"{s}\",\"why\":\"Unsafe\"}}", .{(try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.tools" }))).?.sha256});
-    c = try site.catalogOf();
-    const gone = try prepare(a, io, &c, place, here, false);
-    try testing.expectEqual(1, gone.changes.len);
-    try testing.expectEqual(null, gone.changes[0].version);
-    try testing.expectEqual(null, try versionOf(a, io, place, "example.tools"));
-
-    _ = try remove(a, io, place, "example.base", &why);
-    try testing.expectEqual(null, try versionOf(a, io, place, "example.base"));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mine")).?);
-}
-
-test "an essential the site no longer has is taken out, read or not, and one that was picked stays" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-    const here: plugins.games.Here = .{ .engine = "unity" };
-
-    for ([_][]const u8{ "Unity", "Needed", "Stays" }) |name| _ = try site.publish(name, "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    _ = try site.publish("Picked", "1.0", false, ", depends: { { id: \"example.needed\" } }", "");
-    var c = try site.catalogOf();
-    try testing.expectEqual(3, (try prepare(a, io, &c, place, here, false)).changes.len);
-    _ = try add(a, io, &c, place, "example.picked", null, null, false, &why);
-    // As one's left by a Wraith whose ids were other
-    try tmp.dir.createDirPath(io, "plugins/unity");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/unity/plugin.skry", .data = "namespace UnityPlugin;\nconst plugin: Wraith.Plugin = { title: \"Unity\", id: \"unity\", version: \"0.5\" };" });
-    try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, "unity" }), .{ .version = "0.5", .sha256 = "", .essential = true }, &why);
-    try testing.expectEqualStrings("0.5", (try versionOf(a, io, place, "unity")).?);
-
-    // Without the site's list nothing goes
-    const none: catalog.Catalog = blk: {
-        var x: catalog.Catalog = .none;
-        x.missing = "offline";
-        break :blk x;
-    };
-    try testing.expectEqual(0, (try prepare(a, io, &none, place, here, true)).changes.len);
-
-    site.releases.clearRetainingCapacity();
-    _ = try site.publish("Stays", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    c = try site.catalogOf();
-    const gone = try prepare(a, io, &c, place, here, false);
-    try testing.expectEqual(0, gone.problems.len);
-    try testing.expectEqual(2, gone.changes.len);
-    for ([_][]const u8{ "unity", "example.unity" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
-    for ([_][]const u8{ "example.stays", "example.picked", "example.needed" }) |id| try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, id)).?);
-}
-
-test "what a plugin needs in some game is installed with it, and taking that out takes it out" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{} };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-    _ = try site.publish("One", "1.0", false, "", "");
-    _ = try site.publish("Two", "1.0", false, "", "");
-    _ = try site.publish("Top", "1.0", false, "", "targets Games { [Depends(\"example.one\")] First, [Depends(\"example.two@1.0\")] Second }");
-    var c = try site.catalogOf();
-    try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.two")).?);
-    try testing.expectEqual(2, (try remove(a, io, place, "example.two", &why)).len);
-    try testing.expectEqual(null, try versionOf(a, io, place, "example.top"));
-}
-
-test "a library's only updated for a game with a plugin that needs it" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-    const depends = ", depends: { { id: \"example.tiles\" } }";
-    const games = "targets Games { [GameId(\"steam.1\")] Made }";
-    _ = try site.publish("Tiles", "1.0", false, ", library: true", "");
-    _ = try site.publish("Maker", "1.0", false, depends, games);
-    var c = try site.catalogOf();
-    try testing.expectEqual(2, (try add(a, io, &c, place, "example.maker", null, null, false, &why)).len);
-
-    site.releases.clearRetainingCapacity();
-    _ = try site.publish("Tiles", "1.1", false, ", library: true", "");
-    _ = try site.publish("Maker", "1.0", false, depends, games);
-    c = try site.catalogOf();
-    try testing.expectEqual(0, (try prepare(a, io, &c, place, .{ .ids = &.{"steam.2"} }, true)).changes.len);
-    const all = try installed(a, &api, io, place.plugins);
-    const here: plugins.games.Here = .{ .ids = &.{"steam.1"} };
-    try testing.expect(try loadsIn(a, all, find(all, "example.tiles").?, here, &.{}));
-    try testing.expect(!try loadsIn(a, all, find(all, "example.tiles").?, here, &.{"example.maker"}));
-    try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tiles")).?);
-}
-
-test "a package is installed after what it needs, or nothing is" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }), .builtins = &.{"wraith.shell"} };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
-    _ = try site.publish("Broken", "1.0", false, ", depends: { { id: \"example.gone\" } }", "");
-    const c = try site.catalogOf();
-
-    const cases = [_]struct { []const u8, ?[]const u8 }{
-        .{ "{ id: \"example.mid\" }, { id: \"example.broken\" }", "example.broken needs example.gone, but example.gone isn't in the catalog" },
-        .{ "{ id: \"example.mid\", min: \"2.0\" }", "example.mine needs example.mid 2.0 or newer, and the newest in wraith.io is 1.0" },
-        .{ "{ id: \"example.mid\" }, { id: \"wraith.shell\" }", null },
-    };
-    for (cases) |case| {
-        const p = try packageWith(a, &api, case[0]);
-        if (case[1]) |problem| {
-            try testing.expectError(error.Failed, addPackage(a, io, &c, place, &p, &why));
-            try testing.expectEqualStrings(problem, why.text);
-            try testing.expectEqual(0, (try installed(a, &api, io, place.plugins)).len);
-            continue;
-        }
-        const changes = try addPackage(a, io, &c, place, &p, &why);
-        try testing.expectEqual(3, changes.len);
-        for (changes, [_][]const u8{ "example.base", "example.mid", "example.mine" }) |x, id| try testing.expectEqualStrings(id, x.id);
-        const again = try addPackage(a, io, &c, place, &p, &why);
-        try testing.expectEqual(1, again.len);
-        try testing.expectEqualStrings("1.0", again[0].was.?);
-    }
-
-    // It's from a file, so it's taken out as others are
-    try testing.expectEqual(null, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.mine" }))).?.repository);
-    try testing.expectEqual(1, (try remove(a, io, place, "example.mine", &why)).len);
-
-    const needed = [_]W.Dependency{ .{ .id = .from("example.base") }, .{ .id = .from("example.gone") } };
-    try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &needed, &why));
-    try testing.expectEqualStrings("the project needs example.gone, but example.gone isn't in the catalog", why.text);
-    // A dev build of it counts
-    var dev = place;
-    dev.dev = &.{"example.gone"};
-    try testing.expectEqual(0, (try addNeeded(a, io, &c, dev, "the project", &needed, &why)).len);
-}
-
-fn packageWith(a: Allocator, api: *const Api, depends: []const u8) !plugins.Package {
-    const text = try std.fmt.allocPrint(a, "namespace Example.Mine;\nconst plugin: Wraith.Plugin = {{ title: \"Mine\", version: \"1.0\", depends: {{ {s} }} }};", .{depends});
-    return .{ .definition = (try plugins.parse(a, a, api, text)).ok, .files = try a.dupe(files.File, &.{.{ .path = "plugin.skry", .data = text }}) };
-}
-
-test "taking one out takes out what depends on it, unless one of those can't be" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = top };
-    var why: Why = .{ .a = a };
-
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Mid", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
-    _ = try site.publish("Top", "1.0", false, ", depends: { { id: \"example.mid\" }, { id: \"example.base\" } }", "");
-    _ = try site.publish("Other", "1.0", false, "", "");
-    const c = try site.catalogOf();
-    try testing.expectEqual(3, (try add(a, io, &c, place, "example.top", null, null, false, &why)).len);
-    try testing.expectEqual(1, (try add(a, io, &c, place, "example.other", null, null, false, &why)).len);
-
-    const gone = try remove(a, io, place, "example.base", &why);
-    try testing.expectEqual(3, gone.len);
-    try testing.expectEqualStrings("example.base", gone[2].id);
-    for (gone) |x| try testing.expectEqual(null, x.version);
-    for ([_][]const u8{ "example.base", "example.mid", "example.top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.other")).?);
-
-    // One put there by hand needs it, so nothing goes
-    _ = try add(a, io, &c, place, "example.mid", null, null, false, &why);
-    try tmp.dir.createDirPath(io, "plugins/mine");
-    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"example.mid\" } } };" });
-    try testing.expectError(error.Failed, remove(a, io, place, "example.base", &why));
-    try testing.expect(std.mem.startsWith(u8, why.text, "example.mine needs example.base, and example.mine was put there by hand"));
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.mid")).?);
-}
-
-test "one from another repository only updates from there, and its essentials don't count" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try Api.init(a);
-    const place: Place = .{ .api = &api, .plugins = try std.fs.path.join(a, &.{ top, "plugins" }), .downloads = try std.fs.path.join(a, &.{ top, "downloads" }) };
-    var why: Why = .{ .a = a };
-    try tmp.dir.createDirPath(io, "site");
-    try tmp.dir.createDirPath(io, "mine");
-    const mine_at = try std.fs.path.join(a, &.{ top, "mine" });
-    var site: Site = .{ .a = a, .api = &api, .io = io, .top = try std.fs.path.join(a, &.{ top, "site" }) };
-    var mine: Site = .{ .a = a, .api = &api, .io = io, .top = mine_at, .is_beside = true };
-    _ = try site.publish("Base", "1.0", false, "", "");
-    _ = try site.publish("Both", "2.0", false, "", "");
-    _ = try mine.publish("Base", "3.0", false, "", "");
-    _ = try mine.publish("Both", "1.0", false, "", "");
-    _ = try mine.publish("Tools", "1.0", false, ", depends: { { id: \"example.base\" } }", "");
-    _ = try mine.publish("Unity", "1.0", true, "", "targets Games { [Engine(unity)] Made }");
-    var c = try site.catalogOf();
-    const repository = [_]Repository{.{ .added = .{ .address = mine_at }, .plugins = (try mine.catalogOf()).plugins }};
-    c.others = &repository;
-
-    // The site's first, unless one's picked
-    _ = try add(a, io, &c, place, "example.both", null, null, false, &why);
-    try testing.expectEqualStrings("2.0", (try versionOf(a, io, place, "example.both")).?);
-    _ = try add(a, io, &c, place, "example.both", null, mine_at, false, &why);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.both")).?);
-    try testing.expectEqualStrings(mine_at, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.both" }))).?.repository.?);
-    // What it needs is from the same repository
-    _ = try add(a, io, &c, place, "example.tools", null, null, false, &why);
-    try testing.expectEqualStrings("3.0", (try versionOf(a, io, place, "example.base")).?);
-
-    const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
-    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
-
-    // Installed from the site, so another's newer one isn't taken for it
-    _ = try remove(a, io, place, "example.base", &why);
-    _ = try add(a, io, &c, place, "example.base", null, Repository.site, false, &why);
-    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.base")).?);
-    const newer = [_]W.Dependency{.{ .id = .from("example.base"), .min = .from("2.0") }};
-    try testing.expectError(error.Failed, addNeeded(a, io, &c, place, "the project", &newer, &why));
-    try testing.expectEqualStrings("the project needs example.base 2.0 or newer, and the newest in wraith.io is 1.0", why.text);
-
-    // Its repository's gone, so it stays as it is
-    c.others = &.{};
-    try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
-    try testing.expectError(error.Failed, add(a, io, &c, place, "example.both", null, null, false, &why));
-    try testing.expectError(error.Failed, add(a, io, &c, place, "example.tools", null, mine_at, false, &why));
-    try testing.expect(std.mem.endsWith(u8, why.text, "which isn't one of your repositories"));
+test {
+    _ = tests;
 }

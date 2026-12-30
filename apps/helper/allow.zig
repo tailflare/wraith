@@ -14,12 +14,18 @@ pub fn run(a: std.mem.Allocator, io: std.Io, sid: []const u8, exe: []const u8) !
     try os.access.letAdd(a, dir, sid);
 }
 
-test run {
-    const t = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(t.allocator);
-    defer arena.deinit();
-    const windows = try os.path.windowsAlloc(arena.allocator());
-    const cmd = try std.fs.path.join(arena.allocator(), &.{ windows, "System32", "cmd.exe" });
-    try t.expectError(error.NotAGame, run(arena.allocator(), t.io, "S-1-1-0", cmd));
-    try t.expectError(error.NotAnExe, run(arena.allocator(), t.io, "S-1-1-0", "game.exe"));
+const tests = struct {
+    test run {
+        const t = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        const windows = try os.path.windowsAlloc(arena.allocator());
+        const cmd = try std.fs.path.join(arena.allocator(), &.{ windows, "System32", "cmd.exe" });
+        try t.expectError(error.NotAGame, run(arena.allocator(), t.io, "S-1-1-0", cmd));
+        try t.expectError(error.NotAnExe, run(arena.allocator(), t.io, "S-1-1-0", "game.exe"));
+    }
+};
+
+test {
+    _ = tests;
 }

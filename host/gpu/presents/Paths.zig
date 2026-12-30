@@ -2,9 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const hook = @import("host_hook");
 const presents = @import("root.zig");
-const devices = @import("lib_devices");
 const Writer = @import("lib_handover").Writer;
 const Reader = @import("lib_handover").Reader;
 
@@ -322,124 +320,133 @@ const Relay = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const hook = @import("host_hook");
+    const devices = @import("lib_devices");
 
-fn gone(p: *Paths) void {
-    if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
-}
+    const testing = std.testing;
 
-test "what's loaded is hooked, and reported till it's destroyed" {
-    const s: devices.d3d11.SwapChain = try .create();
-    defer s.destroy();
-    var recorder: presents.Recorder = .{};
-    const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
-    {
-        defer gone(p);
-        p.enable();
-        try testing.expect(p.isHooked(.dxgi));
+    fn gone(p: *Paths) void {
+        if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
+    }
+
+    test "what's loaded is hooked, and reported till it's destroyed" {
+        const s: devices.d3d11.SwapChain = try .create();
+        defer s.destroy();
+        var recorder: presents.Recorder = .{};
+        const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
+        {
+            defer gone(p);
+            p.enable();
+            try testing.expect(p.isHooked(.dxgi));
+            s.present();
+            s.present();
+            try testing.expectEqual(1, recorder.attaches);
+            try testing.expectEqual(2, recorder.frames);
+            try testing.expectEqual(2, recorder.shown);
+            try testing.expect(recorder.in_order);
+            try testing.expectEqual(@intFromPtr(s.swap_chain), recorder.last.?.device.get().?.d3d11.swapChain);
+            try testing.expect(s.resize(128, 96));
+            try testing.expectEqual(1, recorder.resizes);
+        }
         s.present();
-        s.present();
-        try testing.expectEqual(1, recorder.attaches);
         try testing.expectEqual(2, recorder.frames);
-        try testing.expectEqual(2, recorder.shown);
-        try testing.expect(recorder.in_order);
-        try testing.expectEqual(@intFromPtr(s.swap_chain), recorder.last.?.device.get().?.d3d11.swapChain);
-        try testing.expect(s.resize(128, 96));
-        try testing.expectEqual(1, recorder.resizes);
     }
-    s.present();
-    try testing.expectEqual(2, recorder.frames);
-}
 
-test "a DLL that loads later is hooked then" {
-    if (os.module.findBase(Kind.vulkan.dll()) != null) return error.SkipZigTest;
-    var recorder: presents.Recorder = .{};
-    const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
-    defer gone(p);
-    p.enable();
-    var game = try devices.vulkan.gameOrSkip(devices.vulkan.Game.srgb);
-    defer game.destroy();
-    var tries: u32 = 0;
-    while (recorder.attaches == 0 and tries < 500) : (tries += 1) {
-        os.thread.sleepMs(10);
-        _ = try game.present();
-    }
-    try testing.expectEqual(1, recorder.attaches);
-    try testing.expectEqual(.vulkan, recorder.last.?.device.tag);
-}
-
-test "a game that made its device before we hooked that is found once its window shows" {
-    const s: devices.d3d11.SwapChain = try .create();
-    defer s.destroy();
-    var recorder: presents.Recorder = .{};
-    const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{ .early = true, .grace_ms = 0 });
-    defer gone(p);
-    p.enable();
-    s.present();
-    try testing.expectEqual(0, recorder.attaches);
-
-    _ = os.sys.Win32.UI.WindowsAndMessaging.ShowWindow(s.window, .SW_SHOWNOACTIVATE);
-    var tries: u32 = 0;
-    while (recorder.attaches == 0 and tries < 500) : (tries += 1) {
-        os.thread.sleepMs(10);
-        s.present();
-    }
-    try testing.expectEqual(1, recorder.attaches);
-    try testing.expectEqual(@intFromPtr(s.swap_chain), recorder.last.?.device.get().?.d3d11.swapChain);
-}
-
-test "D3D9's presents are the game's, and the other paths are unhooked" {
-    // Presenting first, as a driver does D3D9's through DXGI
-    const swap_chain: devices.d3d11.SwapChain = try .create();
-    defer swap_chain.destroy();
-    const device: devices.d3d9.Device = try .create(.{});
-    defer device.destroy();
-    var recorder: presents.Recorder = .{};
-    const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
-    defer gone(p);
-    p.enable();
-    swap_chain.present();
-    try testing.expectEqual(.d3d11, recorder.last.?.device.tag);
-
-    try testing.expect(device.present());
-    try testing.expectEqual(1, recorder.detaches);
-    try testing.expectEqual(2, recorder.attaches);
-    try testing.expectEqual(.d3d9, recorder.last.?.device.tag);
-    try testing.expect(!p.isHooked(.dxgi));
-    swap_chain.present();
-    try testing.expectEqual(2, recorder.frames);
-    try testing.expect(device.reset(128, 96));
-    try testing.expectEqual(1, recorder.resizes);
-    try testing.expect(device.present());
-    try testing.expectEqual(3, recorder.frames);
-}
-
-test "the next runtime hooks only the path the game was known to present through" {
-    const swap_chain: devices.d3d11.SwapChain = try .create();
-    defer swap_chain.destroy();
-    const device: devices.d3d9.Device = try .create(.{});
-    defer device.destroy();
-    var recorder: presents.Recorder = .{};
-    const listener: presents.Listener = .of(presents.Recorder, &recorder);
-    var w: Writer = .init(testing.allocator);
-    defer w.deinit();
-    {
-        const p = try create(testing.allocator, listener, .{});
+    test "a DLL that loads later is hooked then" {
+        if (os.module.findBase(Kind.vulkan.dll()) != null) return error.SkipZigTest;
+        var recorder: presents.Recorder = .{};
+        const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
         defer gone(p);
         p.enable();
-        try testing.expect(device.present());
-        try p.handOver(&w);
+        var game = try devices.vulkan.gameOrSkip(devices.vulkan.Game.srgb);
+        defer game.destroy();
+        var tries: u32 = 0;
+        while (recorder.attaches == 0 and tries < 500) : (tries += 1) {
+            os.thread.sleepMs(10);
+            _ = try game.present();
+        }
+        try testing.expectEqual(1, recorder.attaches);
+        try testing.expectEqual(.vulkan, recorder.last.?.device.tag);
     }
-    const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(@import("lib_handover").alignment), w.size());
-    w.write(block);
-    const p = blk: {
-        defer testing.allocator.free(block);
-        break :blk try create(testing.allocator, listener, .{ .from = Reader.at(@intFromPtr(block.ptr)) });
-    };
-    defer gone(p);
-    p.enable();
-    try testing.expect(p.isHooked(.d3d9) and !p.isHooked(.dxgi) and !p.isHooked(.opengl));
-    try testing.expect(device.present());
-    try testing.expectEqual(2, recorder.frames);
-    try testing.expectEqual(.d3d9, recorder.last.?.device.tag);
+
+    test "a game that made its device before we hooked that is found once its window shows" {
+        const s: devices.d3d11.SwapChain = try .create();
+        defer s.destroy();
+        var recorder: presents.Recorder = .{};
+        const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{ .early = true, .grace_ms = 0 });
+        defer gone(p);
+        p.enable();
+        s.present();
+        try testing.expectEqual(0, recorder.attaches);
+
+        _ = os.sys.Win32.UI.WindowsAndMessaging.ShowWindow(s.window, .SW_SHOWNOACTIVATE);
+        var tries: u32 = 0;
+        while (recorder.attaches == 0 and tries < 500) : (tries += 1) {
+            os.thread.sleepMs(10);
+            s.present();
+        }
+        try testing.expectEqual(1, recorder.attaches);
+        try testing.expectEqual(@intFromPtr(s.swap_chain), recorder.last.?.device.get().?.d3d11.swapChain);
+    }
+
+    test "D3D9's presents are the game's, and the other paths are unhooked" {
+        // Presenting first, as a driver does D3D9's through DXGI
+        const swap_chain: devices.d3d11.SwapChain = try .create();
+        defer swap_chain.destroy();
+        const device: devices.d3d9.Device = try .create(.{});
+        defer device.destroy();
+        var recorder: presents.Recorder = .{};
+        const p = try create(testing.allocator, .of(presents.Recorder, &recorder), .{});
+        defer gone(p);
+        p.enable();
+        swap_chain.present();
+        try testing.expectEqual(.d3d11, recorder.last.?.device.tag);
+
+        try testing.expect(device.present());
+        try testing.expectEqual(1, recorder.detaches);
+        try testing.expectEqual(2, recorder.attaches);
+        try testing.expectEqual(.d3d9, recorder.last.?.device.tag);
+        try testing.expect(!p.isHooked(.dxgi));
+        swap_chain.present();
+        try testing.expectEqual(2, recorder.frames);
+        try testing.expect(device.reset(128, 96));
+        try testing.expectEqual(1, recorder.resizes);
+        try testing.expect(device.present());
+        try testing.expectEqual(3, recorder.frames);
+    }
+
+    test "the next runtime hooks only the path the game was known to present through" {
+        const swap_chain: devices.d3d11.SwapChain = try .create();
+        defer swap_chain.destroy();
+        const device: devices.d3d9.Device = try .create(.{});
+        defer device.destroy();
+        var recorder: presents.Recorder = .{};
+        const listener: presents.Listener = .of(presents.Recorder, &recorder);
+        var w: Writer = .init(testing.allocator);
+        defer w.deinit();
+        {
+            const p = try create(testing.allocator, listener, .{});
+            defer gone(p);
+            p.enable();
+            try testing.expect(device.present());
+            try p.handOver(&w);
+        }
+        const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(@import("lib_handover").alignment), w.size());
+        w.write(block);
+        const p = blk: {
+            defer testing.allocator.free(block);
+            break :blk try create(testing.allocator, listener, .{ .from = Reader.at(@intFromPtr(block.ptr)) });
+        };
+        defer gone(p);
+        p.enable();
+        try testing.expect(p.isHooked(.d3d9) and !p.isHooked(.dxgi) and !p.isHooked(.opengl));
+        try testing.expect(device.present());
+        try testing.expectEqual(2, recorder.frames);
+        try testing.expectEqual(.d3d9, recorder.last.?.device.tag);
+    }
+};
+
+test {
+    _ = tests;
 }

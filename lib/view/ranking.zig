@@ -25,16 +25,22 @@ fn startsWord(name: []const u8, i: usize) bool {
     return std.ascii.isUpper(name[i]) and !std.ascii.isUpper(name[i - 1]);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the nearer a name is to what's typed, the sooner it comes" {
-    const order = [_][]const u8{ "player", "Game.Player", "Game.PlayerState", "Game.OldPlayer.health", "Game.multiplayer" };
-    for (order, 0..) |name, i| try testing.expectEqual(@as(u32, @intCast(i)), of(name, "player"));
-    try testing.expectEqual(null, of("Game.Boss", "player"));
-}
+    test "the nearer a name is to what's typed, the sooner it comes" {
+        const order = [_][]const u8{ "player", "Game.Player", "Game.PlayerState", "Game.OldPlayer.health", "Game.multiplayer" };
+        for (order, 0..) |name, i| try testing.expectEqual(@as(u32, @intCast(i)), of(name, "player"));
+        try testing.expectEqual(null, of("Game.Boss", "player"));
+    }
 
-test "every word has to be there, in any order" {
-    try testing.expect(of("Game.Player:Heal", "heal game") != null);
-    try testing.expectEqual(null, of("Game.Player:Heal", "heal boss"));
-    try testing.expectEqual(0, of("anything", ""));
+    test "every word has to be there, in any order" {
+        try testing.expect(of("Game.Player:Heal", "heal game") != null);
+        try testing.expectEqual(null, of("Game.Player:Heal", "heal boss"));
+        try testing.expectEqual(0, of("anything", ""));
+    }
+};
+
+test {
+    _ = tests;
 }

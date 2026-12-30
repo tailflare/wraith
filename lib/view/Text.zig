@@ -33,13 +33,19 @@ pub fn clear(t: *Text) void {
     t.bytes.allocatedSlice()[0] = 0;
 }
 
-test "it has what it was last given" {
-    var t: Text = .{};
-    defer t.deinit();
-    try std.testing.expectEqualStrings("", t.get());
-    try t.set(std.testing.allocator, "one");
-    try t.set(std.testing.allocator, "other");
-    try std.testing.expectEqualStrings("other", t.get());
-    t.clear();
-    try std.testing.expectEqualStrings("", t.get());
+const tests = struct {
+    test "it has what it was last given" {
+        var t: Text = .{};
+        defer t.deinit();
+        try std.testing.expectEqualStrings("", t.get());
+        try t.set(std.testing.allocator, "one");
+        try t.set(std.testing.allocator, "other");
+        try std.testing.expectEqualStrings("other", t.get());
+        t.clear();
+        try std.testing.expectEqualStrings("", t.get());
+    }
+};
+
+test {
+    _ = tests;
 }

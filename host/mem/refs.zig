@@ -87,38 +87,44 @@ pub fn inCode(arena: std.mem.Allocator, start: usize, len: usize, source: CodeSo
     return find(arena, code, start, try dataOf(arena, start), text, limit);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "text as a string of its own" {
-    const data = "xx\x00fdk::Manager::Load\x00Manager::Load\x00fdk::Manager::LoadLayout\x00";
-    try testing.expectEqual(3, nextText(data, "fdk::Manager::Load", 0).?);
-    // The tail of a longer one doesn't count, nor one that carries on
-    try testing.expectEqual(null, nextText(data, "Load", 0));
-    try testing.expectEqual(22, nextText(data, "Manager::Load", 0).?);
-    try testing.expectEqual(null, nextText(data, "fdk::Manager::Lo", 0));
-}
-
-test "code found by the text it points at" {
-    // Data, then code with a lea rax, [rip+rel] at 4 pointing at "hello"
-    var data: [16]u8 = @splat(0);
-    @memcpy(data[2..7], "hello");
-    var code = [_]u8{ 0x90, 0x90, 0x90, 0x90, 0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3 };
-    const data_base: usize = 0x1000;
-    const code_base: usize = 0x2000;
-    if (@sizeOf(usize) == 8) {
-        const rel: i32 = @intCast(@as(isize, @intCast(data_base + 2)) - @as(isize, @intCast(code_base + 11)));
-        std.mem.writeInt(i32, code[7..11], rel, .little);
-    } else {
-        // x86 has no rip, so it's mov eax, [abs]
-        code = .{ 0x90, 0x90, 0x90, 0x90, 0x90, 0xA1, 0, 0, 0, 0, 0xC3, 0x90 };
-        std.mem.writeInt(u32, code[6..10], @intCast(data_base + 2), .little);
+    test "text as a string of its own" {
+        const data = "xx\x00fdk::Manager::Load\x00Manager::Load\x00fdk::Manager::LoadLayout\x00";
+        try testing.expectEqual(3, nextText(data, "fdk::Manager::Load", 0).?);
+        // The tail of a longer one doesn't count, nor one that carries on
+        try testing.expectEqual(null, nextText(data, "Load", 0));
+        try testing.expectEqual(22, nextText(data, "Manager::Load", 0).?);
+        try testing.expectEqual(null, nextText(data, "fdk::Manager::Lo", 0));
     }
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const datas = [_]Data{.{ .bytes = &data, .base = data_base }};
-    const got = try find(arena.allocator(), &code, code_base, &datas, "hello", 8);
-    try testing.expectEqual(1, got.len);
-    const at = got[0];
-    try testing.expect(pointsAtText(&code, code_base, at, &datas, "hello"));
-    try testing.expect(!pointsAtText(&code, code_base, at, &datas, "help"));
+
+    test "code found by the text it points at" {
+        // Data, then code with a lea rax, [rip+rel] at 4 pointing at "hello"
+        var data: [16]u8 = @splat(0);
+        @memcpy(data[2..7], "hello");
+        var code = [_]u8{ 0x90, 0x90, 0x90, 0x90, 0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3 };
+        const data_base: usize = 0x1000;
+        const code_base: usize = 0x2000;
+        if (@sizeOf(usize) == 8) {
+            const rel: i32 = @intCast(@as(isize, @intCast(data_base + 2)) - @as(isize, @intCast(code_base + 11)));
+            std.mem.writeInt(i32, code[7..11], rel, .little);
+        } else {
+            // x86 has no rip, so it's mov eax, [abs]
+            code = .{ 0x90, 0x90, 0x90, 0x90, 0x90, 0xA1, 0, 0, 0, 0, 0xC3, 0x90 };
+            std.mem.writeInt(u32, code[6..10], @intCast(data_base + 2), .little);
+        }
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const datas = [_]Data{.{ .bytes = &data, .base = data_base }};
+        const got = try find(arena.allocator(), &code, code_base, &datas, "hello", 8);
+        try testing.expectEqual(1, got.len);
+        const at = got[0];
+        try testing.expect(pointsAtText(&code, code_base, at, &datas, "hello"));
+        try testing.expect(!pointsAtText(&code, code_base, at, &datas, "help"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -238,114 +238,120 @@ const Parts = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn infoOf(id: []const u8, origin: W.TypeOrigin) W.TypeSourceInfo {
-    return .{ .id = .from(id), .title = .from(id), .origin = origin };
-}
-
-fn byName(_: void, a: Item, b: Item) bool {
-    return std.ascii.lessThanIgnoreCase(a.is.name.slice(), b.is.name.slice());
-}
-
-/// Checks every node's label, indented by depth, and its count.
-fn expect(t: *const Tree, wanted: []const u8) !void {
-    var out: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer out.deinit();
-    try say(t, &out.writer, 0, 0);
-    try testing.expectEqualStrings(wanted, out.written());
-}
-
-fn say(t: *const Tree, w: *std.Io.Writer, n: u32, depth: usize) !void {
-    var next = t.nodes.items[n].first;
-    while (next) |k| : (next = t.nodes.items[k].next) {
-        const x = t.nodes.items[k];
-        try w.splatByteAll(' ', depth);
-        try w.print("{s}{s} {d}\n", .{ x.label, if (x.item == null) "/" else "", x.count });
-        try say(t, w, k, depth + 1);
+    fn infoOf(id: []const u8, origin: W.TypeOrigin) W.TypeSourceInfo {
+        return .{ .id = .from(id), .title = .from(id), .origin = origin };
     }
-}
 
-test "by where they're from, then namespace, with a type's inside under it" {
-    const mono = infoOf("mono", .runtime);
-    const one = infoOf("one", .plugin);
-    const two = infoOf("two", .plugin);
-    const inside = infoOf("wraith", .wraith);
-    const declared = struct {
-        fn declared(comptime name: []const u8) *const W.Declared {
-            return &struct {
-                const is: W.Declared = .{ .name = .{ .ptr = name.ptr, .len = name.len }, .kind = .structure, .doc = .empty, .file = .empty, .size = .from(null) };
-            }.is;
+    fn byName(_: void, a: Item, b: Item) bool {
+        return std.ascii.lessThanIgnoreCase(a.is.name.slice(), b.is.name.slice());
+    }
+
+    /// Checks every node's label, indented by depth, and its count.
+    fn expect(t: *const Tree, wanted: []const u8) !void {
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try say(t, &out.writer, 0, 0);
+        try testing.expectEqualStrings(wanted, out.written());
+    }
+
+    fn say(t: *const Tree, w: *std.Io.Writer, n: u32, depth: usize) !void {
+        var next = t.nodes.items[n].first;
+        while (next) |k| : (next = t.nodes.items[k].next) {
+            const x = t.nodes.items[k];
+            try w.splatByteAll(' ', depth);
+            try w.print("{s}{s} {d}\n", .{ x.label, if (x.item == null) "/" else "", x.count });
+            try say(t, w, k, depth + 1);
         }
-    }.declared;
-    const items = [_]Item{
-        .{ .from = &one, .is = declared("Shared.A") },
-        .{ .from = &two, .is = declared("Shared.A") },
-        .{ .from = &inside, .is = declared("Wraith.Ui.Button") },
-        .{ .from = &mono, .is = declared("Game.Player.Stats") },
-        .{ .from = &mono, .is = declared("Game.Player") },
-        .{ .from = &mono, .is = declared("Game.Enemy") },
-        .{ .from = &mono, .is = declared("Game.Enemy") },
-        .{ .from = &mono, .is = declared("Game.Items.List<System.Int32>") },
-    };
-    var t: Tree = .{ .a = testing.allocator };
-    defer t.deinit();
-    try t.build(&items, {}, byName);
-    try expect(&t,
-        \\Plugins/ 2
-        \\ one/ 1
-        \\  Shared/ 1
-        \\   A 0
-        \\ two/ 1
-        \\  Shared/ 1
-        \\   A 0
-        \\Wraith/ 1
-        \\ Ui/ 1
-        \\  Button 0
-        \\Runtimes/ 5
-        \\ mono/ 5
-        \\  Game/ 5
-        \\   Items/ 1
-        \\    List<System.Int32> 0
-        \\   Enemy 0
-        \\   Enemy 0
-        \\   Player 1
-        \\    Stats 0
-        \\
-    );
+    }
 
-    // Files of the project's share its namespaces, but each has its own types
-    const public = infoOf("project", .project);
-    const file = infoOf("project/a.wrs", .project);
-    const other = infoOf("project/b.wrs", .project);
-    var project: Tree = .{ .a = testing.allocator };
-    defer project.deinit();
-    try project.build(&.{
-        .{ .from = &public, .is = declared("Game.Player") },
-        .{ .from = &file, .is = declared("Game.Enemy") },
-        .{ .from = &file, .is = declared("Game.Enemy.Stats") },
-        .{ .from = &other, .is = declared("Game.Enemy") },
-        .{ .from = &other, .is = declared("Hello") },
-    }, {}, byName);
-    try expect(&project,
-        \\Project/ 5
-        \\ Game/ 4
-        \\  Enemy 1
-        \\   Stats 0
-        \\  Enemy 0
-        \\  Player 0
-        \\ Hello 0
-        \\
-    );
-    var to_stats: Around = .of(&file, "Game.Enemy.Stats");
-    var found: u32 = 0;
-    while (to_stats.next()) |key| found += @intFromBool(project.by_key.contains(key));
-    try testing.expectEqual(3, found);
+    test "by where they're from, then namespace, with a type's inside under it" {
+        const mono = infoOf("mono", .runtime);
+        const one = infoOf("one", .plugin);
+        const two = infoOf("two", .plugin);
+        const inside = infoOf("wraith", .wraith);
+        const declared = struct {
+            fn declared(comptime name: []const u8) *const W.Declared {
+                return &struct {
+                    const is: W.Declared = .{ .name = .{ .ptr = name.ptr, .len = name.len }, .kind = .structure, .doc = .empty, .file = .empty, .size = .from(null) };
+                }.is;
+            }
+        }.declared;
+        const items = [_]Item{
+            .{ .from = &one, .is = declared("Shared.A") },
+            .{ .from = &two, .is = declared("Shared.A") },
+            .{ .from = &inside, .is = declared("Wraith.Ui.Button") },
+            .{ .from = &mono, .is = declared("Game.Player.Stats") },
+            .{ .from = &mono, .is = declared("Game.Player") },
+            .{ .from = &mono, .is = declared("Game.Enemy") },
+            .{ .from = &mono, .is = declared("Game.Enemy") },
+            .{ .from = &mono, .is = declared("Game.Items.List<System.Int32>") },
+        };
+        var t: Tree = .{ .a = testing.allocator };
+        defer t.deinit();
+        try t.build(&items, {}, byName);
+        try expect(&t,
+            \\Plugins/ 2
+            \\ one/ 1
+            \\  Shared/ 1
+            \\   A 0
+            \\ two/ 1
+            \\  Shared/ 1
+            \\   A 0
+            \\Wraith/ 1
+            \\ Ui/ 1
+            \\  Button 0
+            \\Runtimes/ 5
+            \\ mono/ 5
+            \\  Game/ 5
+            \\   Items/ 1
+            \\    List<System.Int32> 0
+            \\   Enemy 0
+            \\   Enemy 0
+            \\   Player 1
+            \\    Stats 0
+            \\
+        );
 
-    // Its parents are the ones to expand
-    var around: Around = .of(&mono, "Game.Player.Stats");
-    var up: [4]u64 = undefined;
-    for (&up) |*key| key.* = around.next().?;
-    try testing.expectEqual(null, around.next());
-    for (up, [_][]const u8{ "Runtimes", "mono", "Game", "Player" }) |key, label| try testing.expectEqualStrings(label, t.nodes.items[t.by_key.get(key).?].label);
+        // Files of the project's share its namespaces, but each has its own types
+        const public = infoOf("project", .project);
+        const file = infoOf("project/a.wrs", .project);
+        const other = infoOf("project/b.wrs", .project);
+        var project: Tree = .{ .a = testing.allocator };
+        defer project.deinit();
+        try project.build(&.{
+            .{ .from = &public, .is = declared("Game.Player") },
+            .{ .from = &file, .is = declared("Game.Enemy") },
+            .{ .from = &file, .is = declared("Game.Enemy.Stats") },
+            .{ .from = &other, .is = declared("Game.Enemy") },
+            .{ .from = &other, .is = declared("Hello") },
+        }, {}, byName);
+        try expect(&project,
+            \\Project/ 5
+            \\ Game/ 4
+            \\  Enemy 1
+            \\   Stats 0
+            \\  Enemy 0
+            \\  Player 0
+            \\ Hello 0
+            \\
+        );
+        var to_stats: Around = .of(&file, "Game.Enemy.Stats");
+        var found: u32 = 0;
+        while (to_stats.next()) |key| found += @intFromBool(project.by_key.contains(key));
+        try testing.expectEqual(3, found);
+
+        // Its parents are the ones to expand
+        var around: Around = .of(&mono, "Game.Player.Stats");
+        var up: [4]u64 = undefined;
+        for (&up) |*key| key.* = around.next().?;
+        try testing.expectEqual(null, around.next());
+        for (up, [_][]const u8{ "Runtimes", "mono", "Game", "Player" }) |key, label| try testing.expectEqualStrings(label, t.nodes.items[t.by_key.get(key).?].label);
+    }
+};
+
+test {
+    _ = tests;
 }

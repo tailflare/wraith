@@ -323,83 +323,87 @@ pub fn sign(w: *const Widgets, r: Rect, size: f32, icon: ?u21, label: []const u8
     w.p.textIn(style, r, .center, label[0..@min(len, label.len)]);
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    test "tiles go along a line, past a line between groups, and on to the next when it's full" {
+        var b: Bar = .init(testing.allocator);
+        defer b.deinit();
+        const tiles = [_]Tile{ .{ .id = 1, .label = "A" }, .{ .id = 2, .label = "B" }, .{ .id = 3, .label = "C", .group = 1 }, .{ .id = 4, .label = "D", .group = 1 } };
+        try b.wides.appendNTimes(testing.allocator, 50, 4);
+        try testing.expectEqual(4 * 50 + 2 * 10 + 21, try b.arrange(&tiles, 400, 10));
+        try testing.expectEqual(1, b.lines.items.len);
+        try testing.expectEqual(Spot{ .line = 0, .at = 131, .split = true }, b.spots.items[2]);
+        try testing.expectEqual(110, try b.arrange(&tiles, 120, 10));
+        try testing.expectEqual(2, b.lines.items.len);
+        try testing.expectEqual(Spot{ .line = 1, .at = 0, .split = false }, b.spots.items[2]);
+        // No room for any is still one to a line
+        _ = try b.arrange(&tiles, 10, 10);
+        try testing.expectEqual(4, b.lines.items.len);
+    }
 
-test "tiles go along a line, past a line between groups, and on to the next when it's full" {
-    var b: Bar = .init(testing.allocator);
-    defer b.deinit();
-    const tiles = [_]Tile{ .{ .id = 1, .label = "A" }, .{ .id = 2, .label = "B" }, .{ .id = 3, .label = "C", .group = 1 }, .{ .id = 4, .label = "D", .group = 1 } };
-    try b.wides.appendNTimes(testing.allocator, 50, 4);
-    try testing.expectEqual(4 * 50 + 2 * 10 + 21, try b.arrange(&tiles, 400, 10));
-    try testing.expectEqual(1, b.lines.items.len);
-    try testing.expectEqual(Spot{ .line = 0, .at = 131, .split = true }, b.spots.items[2]);
-    try testing.expectEqual(110, try b.arrange(&tiles, 120, 10));
-    try testing.expectEqual(2, b.lines.items.len);
-    try testing.expectEqual(Spot{ .line = 1, .at = 0, .split = false }, b.spots.items[2]);
-    // No room for any is still one to a line
-    _ = try b.arrange(&tiles, 10, 10);
-    try testing.expectEqual(4, b.lines.items.len);
-}
+    test "a tile's pressed wherever the bar is, and not once it's hidden" {
+        const Surface = @import("../surface/Surface.zig");
+        const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine" } };
+        const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
+        // With the second tile's middle
+        const Case = struct { Options, Vec2f };
+        for ([_]Case{
+            .{ .{ .tiles = &tiles }, .{ .x = 433, .y = 530 } },
+            .{ .{ .tiles = &tiles, .place = .left }, .{ .x = 68, .y = 333 } },
+            .{ .{ .tiles = &tiles, .place = .right }, .{ .x = 732, .y = 333 } },
+        }) |case| {
+            var surface: Surface = try .init(testing.allocator, Surface.test_options);
+            defer surface.deinit();
+            var b: Bar = .init(testing.allocator);
+            defer b.deinit();
+            var o = case[0];
+            for ([_]bool{ true, false }) |show| {
+                o.show = show;
+                var got: ?u32 = null;
+                for (0..40) |i| {
+                    surface.mouse(case[1]);
+                    if (i == 20 or i == 21) surface.button(.left, i == 20);
+                    surface.begin(800, 600, 1, 0.02);
+                    defer surface.end();
+                    surface.ui.begin();
+                    if (b.draw(&surface.ui, all, o)) |x| got = got orelse x.tile;
+                }
+                try testing.expectEqual(if (show) @as(?u32, 9) else null, got);
+            }
+        }
+    }
 
-test "a tile's pressed wherever the bar is, and not once it's hidden" {
-    const Surface = @import("../surface/Surface.zig");
-    const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine" } };
-    const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
-    // With the second tile's middle
-    const Case = struct { Options, Vec2f };
-    for ([_]Case{
-        .{ .{ .tiles = &tiles }, .{ .x = 433, .y = 530 } },
-        .{ .{ .tiles = &tiles, .place = .left }, .{ .x = 68, .y = 333 } },
-        .{ .{ .tiles = &tiles, .place = .right }, .{ .x = 732, .y = 333 } },
-    }) |case| {
+    test "a tile's windows are listed while the mouse is on it or them, and pressed there" {
+        const Surface = @import("../surface/Surface.zig");
+        const windows = [_]Window{ .{ .id = 4, .title = "One" }, .{ .id = 5, .title = "Two" } };
+        const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine", .windows = &windows } };
+        const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
         var surface: Surface = try .init(testing.allocator, Surface.test_options);
         defer surface.deinit();
         var b: Bar = .init(testing.allocator);
         defer b.deinit();
-        var o = case[0];
-        for ([_]bool{ true, false }) |show| {
-            o.show = show;
-            var got: ?u32 = null;
-            for (0..40) |i| {
-                surface.mouse(case[1]);
-                if (i == 20 or i == 21) surface.button(.left, i == 20);
+        const on_tile: Vec2f = .{ .x = 433, .y = 530 };
+        var got: ?Pressed = null;
+        // The tile, between it and the list, the second window, and away
+        const Step = struct { Vec2f, ?u32 };
+        for ([_]Step{ .{ .{ .x = 367, .y = 530 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 490 }, 9 }, .{ .{ .x = 433, .y = 453 }, 9 }, .{ .{ .x = 20, .y = 20 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 453 }, null } }, 0..) |step, n| {
+            for (0..30) |i| {
+                surface.mouse(step[0]);
+                // Only the last
+                if (n == 6 and (i == 20 or i == 21)) surface.button(.left, i == 20);
                 surface.begin(800, 600, 1, 0.02);
                 defer surface.end();
                 surface.ui.begin();
-                if (b.draw(&surface.ui, all, o)) |x| got = got orelse x.tile;
+                got = b.draw(&surface.ui, all, .{ .tiles = &tiles }) orelse got;
+                if (got != null) break;
             }
-            try testing.expectEqual(if (show) @as(?u32, 9) else null, got);
+            try testing.expectEqual(step[1], b.listing);
         }
+        try testing.expectEqual(Pressed{ .tile = 9, .window = 5 }, got.?);
     }
-}
+};
 
-test "a tile's windows are listed while the mouse is on it or them, and pressed there" {
-    const Surface = @import("../surface/Surface.zig");
-    const windows = [_]Window{ .{ .id = 4, .title = "One" }, .{ .id = 5, .title = "Two" } };
-    const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine", .windows = &windows } };
-    const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
-    var surface: Surface = try .init(testing.allocator, Surface.test_options);
-    defer surface.deinit();
-    var b: Bar = .init(testing.allocator);
-    defer b.deinit();
-    const on_tile: Vec2f = .{ .x = 433, .y = 530 };
-    var got: ?Pressed = null;
-    // The tile, between it and the list, the second window, and away
-    const Step = struct { Vec2f, ?u32 };
-    for ([_]Step{ .{ .{ .x = 367, .y = 530 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 490 }, 9 }, .{ .{ .x = 433, .y = 453 }, 9 }, .{ .{ .x = 20, .y = 20 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 453 }, null } }, 0..) |step, n| {
-        for (0..30) |i| {
-            surface.mouse(step[0]);
-            // Only the last
-            if (n == 6 and (i == 20 or i == 21)) surface.button(.left, i == 20);
-            surface.begin(800, 600, 1, 0.02);
-            defer surface.end();
-            surface.ui.begin();
-            got = b.draw(&surface.ui, all, .{ .tiles = &tiles }) orelse got;
-            if (got != null) break;
-        }
-        try testing.expectEqual(step[1], b.listing);
-    }
-    try testing.expectEqual(Pressed{ .tile = 9, .window = 5 }, got.?);
+test {
+    _ = tests;
 }

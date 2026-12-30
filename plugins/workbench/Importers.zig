@@ -184,25 +184,31 @@ const Taking = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what an importer gives is copied" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Taking = .{ .a = arena.allocator() };
-    const into: Api.Importing = .from(&t);
-    var text = "a.wrs".*;
-    into.addFile(&text, "one", true);
-    into.addFile("notes.md", "two", false);
-    into.addDependency(.{ .id = .from(&text) });
-    into.addAddresses(&.{.{ .entry = .{ .label = .from(&text) }, .parent = 0, .depth = 0, .fullName = .empty }});
-    into.say("one");
-    into.say("two");
-    @memset(&text, 'x');
-    try testing.expectEqual(2, t.files.items.len);
-    try testing.expectEqual(1, t.wrs.items.len);
-    try testing.expectEqualStrings("a.wrs", t.wrs.items[0]);
-    try testing.expectEqualStrings("a.wrs", t.depends.items[0].id.slice());
-    try testing.expectEqualStrings("a.wrs", t.rows.items[0].entry.label.slice());
-    try testing.expectEqualStrings("one\ntwo", t.said.items);
+    test "what an importer gives is copied" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Taking = .{ .a = arena.allocator() };
+        const into: Api.Importing = .from(&t);
+        var text = "a.wrs".*;
+        into.addFile(&text, "one", true);
+        into.addFile("notes.md", "two", false);
+        into.addDependency(.{ .id = .from(&text) });
+        into.addAddresses(&.{.{ .entry = .{ .label = .from(&text) }, .parent = 0, .depth = 0, .fullName = .empty }});
+        into.say("one");
+        into.say("two");
+        @memset(&text, 'x');
+        try testing.expectEqual(2, t.files.items.len);
+        try testing.expectEqual(1, t.wrs.items.len);
+        try testing.expectEqualStrings("a.wrs", t.wrs.items[0]);
+        try testing.expectEqualStrings("a.wrs", t.depends.items[0].id.slice());
+        try testing.expectEqualStrings("a.wrs", t.rows.items[0].entry.label.slice());
+        try testing.expectEqualStrings("one\ntwo", t.said.items);
+    }
+};
+
+test {
+    _ = tests;
 }

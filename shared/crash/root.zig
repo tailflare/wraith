@@ -200,35 +200,41 @@ fn panicked(message: []const u8, _: ?usize) noreturn {
     @trap();
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test Recent {
-    var r: Recent = .{};
-    try testing.expectEqual(null, r.at(0));
-    const text = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrs";
-    for (0..45) |i| r.add("info", "a", text[i..]);
-    try testing.expectEqual(40, r.at(0).?.message.len);
-    try testing.expectEqual(1, r.at(39).?.message.len);
-    try testing.expectEqual(null, r.at(40));
-    // One that was already dropped, and one that wasn't
-    r.forget(4);
-    try testing.expectEqual(1, r.at(39).?.message.len);
-    r.forget(5);
-    try testing.expectEqual(0, r.at(0).?.message.len);
-}
+    test Recent {
+        var r: Recent = .{};
+        try testing.expectEqual(null, r.at(0));
+        const text = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrs";
+        for (0..45) |i| r.add("info", "a", text[i..]);
+        try testing.expectEqual(40, r.at(0).?.message.len);
+        try testing.expectEqual(1, r.at(39).?.message.len);
+        try testing.expectEqual(null, r.at(40));
+        // One that was already dropped, and one that wasn't
+        r.forget(4);
+        try testing.expectEqual(1, r.at(39).?.message.len);
+        r.forget(5);
+        try testing.expectEqual(0, r.at(0).?.message.len);
+    }
 
-test baseAlloc {
-    const base = try baseAlloc(testing.allocator, "C:\\crashes", "C:\\Games\\Kai.exe", 42);
-    defer testing.allocator.free(base);
-    try testing.expectEqualStrings("C:\\crashes\\Kai-42-crash", base);
-}
+    test baseAlloc {
+        const base = try baseAlloc(testing.allocator, "C:\\crashes", "C:\\Games\\Kai.exe", 42);
+        defer testing.allocator.free(base);
+        try testing.expectEqualStrings("C:\\crashes\\Kai-42-crash", base);
+    }
 
-test What {
-    var buf: [100]u8 = undefined;
-    var touched: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(@bitCast(@as(u32, 0xC0000005))), .NumberParameters = 2 };
-    touched.ExceptionInformation[0..2].* = .{ 8, 0x40 };
-    try testing.expectEqualStrings("access violation executing 0x40", try std.fmt.bufPrint(&buf, "{f}", .{What.of(&touched)}));
-    const other: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(0x1234), .ExceptionFlags = 1 };
-    try testing.expectEqualStrings("exception 0x00001234", try std.fmt.bufPrint(&buf, "{f}", .{What.of(&other)}));
-    try testing.expect(!What.of(&other).continuable);
+    test What {
+        var buf: [100]u8 = undefined;
+        var touched: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(@bitCast(@as(u32, 0xC0000005))), .NumberParameters = 2 };
+        touched.ExceptionInformation[0..2].* = .{ 8, 0x40 };
+        try testing.expectEqualStrings("access violation executing 0x40", try std.fmt.bufPrint(&buf, "{f}", .{What.of(&touched)}));
+        const other: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(0x1234), .ExceptionFlags = 1 };
+        try testing.expectEqualStrings("exception 0x00001234", try std.fmt.bufPrint(&buf, "{f}", .{What.of(&other)}));
+        try testing.expect(!What.of(&other).continuable);
+    }
+};
+
+test {
+    _ = tests;
 }

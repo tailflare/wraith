@@ -403,132 +403,138 @@ pub fn nextChar(t: []const u8, at: u32) u32 {
     return i;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "typing is one undo step, a newline another, and redo puts them back" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("ab");
-    b.move(2, false);
-    try b.insert("c", .typing);
-    try b.insert("d", .typing);
-    try b.newline();
-    try testing.expectEqualStrings("abcd\n", b.text.items);
-    try b.undoOnce();
-    try testing.expectEqualStrings("abcd", b.text.items);
-    try b.undoOnce();
-    try testing.expectEqualStrings("ab", b.text.items);
-    try b.redoOnce();
-    try b.redoOnce();
-    try testing.expectEqualStrings("abcd\n", b.text.items);
-}
+    test "typing is one undo step, a newline another, and redo puts them back" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("ab");
+        b.move(2, false);
+        try b.insert("c", .typing);
+        try b.insert("d", .typing);
+        try b.newline();
+        try testing.expectEqualStrings("abcd\n", b.text.items);
+        try b.undoOnce();
+        try testing.expectEqualStrings("abcd", b.text.items);
+        try b.undoOnce();
+        try testing.expectEqualStrings("ab", b.text.items);
+        try b.redoOnce();
+        try b.redoOnce();
+        try testing.expectEqualStrings("abcd\n", b.text.items);
+    }
 
-test "a rest ends a run, and one whose owner undoes it keeps nothing" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    b.undoes = false;
-    try b.set("");
-    try b.insert("a", .typing);
-    const run = b.run;
-    try b.insert("b", .typing);
-    try testing.expectEqual(run, b.run);
-    b.rest();
-    try b.insert("c", .typing);
-    try testing.expect(b.run != run);
-    try testing.expect(!b.canUndo());
-}
+    test "a rest ends a run, and one whose owner undoes it keeps nothing" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        b.undoes = false;
+        try b.set("");
+        try b.insert("a", .typing);
+        const run = b.run;
+        try b.insert("b", .typing);
+        try testing.expectEqual(run, b.run);
+        b.rest();
+        try b.insert("c", .typing);
+        try testing.expect(b.run != run);
+        try testing.expect(!b.canUndo());
+    }
 
-test "a new line keeps the indent, and adds one after a brace" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("    x {");
-    b.move(b.len(), false);
-    try b.newline();
-    try testing.expectEqualStrings("    x {\n        ", b.text.items);
-    try testing.expectEqual(b.len(), b.cursor);
-}
+    test "a new line keeps the indent, and adds one after a brace" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("    x {");
+        b.move(b.len(), false);
+        try b.newline();
+        try testing.expectEqualStrings("    x {\n        ", b.text.items);
+        try testing.expectEqual(b.len(), b.cursor);
+    }
 
-test "a closing bracket goes out by one" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("x {\n    ");
-    b.move(b.len(), false);
-    try b.typed("}");
-    try testing.expectEqualStrings("x {\n}", b.text.items);
-    try b.typed("}");
-    try testing.expectEqualStrings("x {\n}}", b.text.items);
-}
+    test "a closing bracket goes out by one" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("x {\n    ");
+        b.move(b.len(), false);
+        try b.typed("}");
+        try testing.expectEqualStrings("x {\n}", b.text.items);
+        try b.typed("}");
+        try testing.expectEqualStrings("x {\n}}", b.text.items);
+    }
 
-test "tab indents selected lines, shift-tab takes them out, the selection kept" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("a\nb\nc");
-    b.move(0, false);
-    b.move(3, true);
-    try b.tab(false);
-    try testing.expectEqualStrings("    a\n    b\nc", b.text.items);
-    try testing.expectEqualStrings("    a\n    b", b.selected());
-    try b.tab(true);
-    try testing.expectEqualStrings("a\nb\nc", b.text.items);
-    // With no selection, spaces to the next stop
-    b.move(1, false);
-    try b.tab(false);
-    try testing.expectEqualStrings("a   \nb\nc", b.text.items);
-}
+    test "tab indents selected lines, shift-tab takes them out, the selection kept" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("a\nb\nc");
+        b.move(0, false);
+        b.move(3, true);
+        try b.tab(false);
+        try testing.expectEqualStrings("    a\n    b\nc", b.text.items);
+        try testing.expectEqualStrings("    a\n    b", b.selected());
+        try b.tab(true);
+        try testing.expectEqualStrings("a\nb\nc", b.text.items);
+        // With no selection, spaces to the next stop
+        b.move(1, false);
+        try b.tab(false);
+        try testing.expectEqualStrings("a   \nb\nc", b.text.items);
+    }
 
-test "up and down keep the column, words are skipped whole, tabs count to their stop" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("hello world\nhi\nanother line");
-    b.move(8, false);
-    b.vertical(1, false);
-    try testing.expectEqual(b.lineEnd(1), b.cursor);
-    b.vertical(1, false);
-    try testing.expectEqual(b.lineStart(2) + 8, b.cursor);
-    b.move(0, false);
-    b.right(true, false);
-    try testing.expectEqual(6, b.cursor);
-    try b.backspace(true);
-    try testing.expectEqualStrings("world\nhi\nanother line", b.text.items);
-    try b.set("\tx");
-    try testing.expectEqual(4, b.columnOf(1));
-    try testing.expectEqual(1, b.atColumn(0, 4));
-    try testing.expectEqual(0, b.atColumn(0, 1));
-}
+    test "up and down keep the column, words are skipped whole, tabs count to their stop" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("hello world\nhi\nanother line");
+        b.move(8, false);
+        b.vertical(1, false);
+        try testing.expectEqual(b.lineEnd(1), b.cursor);
+        b.vertical(1, false);
+        try testing.expectEqual(b.lineStart(2) + 8, b.cursor);
+        b.move(0, false);
+        b.right(true, false);
+        try testing.expectEqual(6, b.cursor);
+        try b.backspace(true);
+        try testing.expectEqualStrings("world\nhi\nanother line", b.text.items);
+        try b.set("\tx");
+        try testing.expectEqual(4, b.columnOf(1));
+        try testing.expectEqual(1, b.atColumn(0, 4));
+        try testing.expectEqual(0, b.atColumn(0, 1));
+    }
 
-test "what's changed outside is one edit, and the caret stays by what it was at" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("one two three");
-    b.move(9, false);
-    try b.take("one 2 three");
-    try testing.expectEqualStrings("one 2 three", b.text.items);
-    try testing.expectEqual(7, b.cursor);
-    b.move(2, false);
-    try b.take("one 2 three four");
-    try testing.expectEqual(2, b.cursor);
-    try b.take("one 2 three four");
-    try b.undoOnce();
-    try b.undoOnce();
-    try testing.expectEqualStrings("one two three", b.text.items);
-    try b.take("");
-    try testing.expectEqual(0, b.cursor);
-    try b.take("aa");
-    try b.take("aaa");
-    try testing.expectEqualStrings("aaa", b.text.items);
-}
+    test "what's changed outside is one edit, and the caret stays by what it was at" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("one two three");
+        b.move(9, false);
+        try b.take("one 2 three");
+        try testing.expectEqualStrings("one 2 three", b.text.items);
+        try testing.expectEqual(7, b.cursor);
+        b.move(2, false);
+        try b.take("one 2 three four");
+        try testing.expectEqual(2, b.cursor);
+        try b.take("one 2 three four");
+        try b.undoOnce();
+        try b.undoOnce();
+        try testing.expectEqualStrings("one two three", b.text.items);
+        try b.take("");
+        try testing.expectEqual(0, b.cursor);
+        try b.take("aa");
+        try b.take("aaa");
+        try testing.expectEqualStrings("aaa", b.text.items);
+    }
 
-test "an outside change replaces the text and drops undo; multibyte steps whole" {
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("é!");
-    b.move(b.len(), false);
-    b.left(false, false);
-    b.left(false, false);
-    try testing.expectEqual(0, b.cursor);
-    try b.delete(false);
-    try testing.expectEqualStrings("!", b.text.items);
-    try b.set("new");
-    try b.undoOnce();
-    try testing.expectEqualStrings("new", b.text.items);
+    test "an outside change replaces the text and drops undo; multibyte steps whole" {
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("é!");
+        b.move(b.len(), false);
+        b.left(false, false);
+        b.left(false, false);
+        try testing.expectEqual(0, b.cursor);
+        try b.delete(false);
+        try testing.expectEqualStrings("!", b.text.items);
+        try b.set("new");
+        try b.undoOnce();
+        try testing.expectEqualStrings("new", b.text.items);
+    }
+};
+
+test {
+    _ = tests;
 }

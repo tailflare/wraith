@@ -251,73 +251,79 @@ fn append(io: std.Io, path: []const u8, lines: []const u8) !void {
     try file.writePositionalAll(io, lines, (try file.stat(io)).size);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn hashOf(value: u64) W.AssetId {
-    return .{ .kind = .hash, .scope = .from("chara"), .text = .empty, .value = value };
-}
-
-fn called(kind: W.AssetIdKind, text: []const u8) W.AssetId {
-    return .{ .kind = kind, .scope = .empty, .text = .from(text), .value = 0 };
-}
-
-test "a name that's learned is there in the next run, and a path takes the place of one" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(folder);
-    const path = try std.fs.path.join(testing.allocator, &.{ folder, "games", "example.names" });
-    defer testing.allocator.free(path);
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-    defer fibers.deinit();
-    {
-        var n: Names = .init(testing.allocator);
-        defer n.deinit();
-        // One from before there was a file
-        try n.learn(hashOf(0xAB), called(.name, "a"));
-        try n.open(&fibers, path);
-        defer n.close();
-        try n.learn(hashOf(0xAB), called(.path, "model/a.tex"));
-        try n.learn(hashOf(0xAB), called(.name, "a"));
-        try n.learn(hashOf(0xAB), called(.path, "model/a.tex"));
-        try n.learn(hashOf(1), called(.path, "not\ta line"));
-        const known = n.find(hashOf(0xAB)).?;
-        try testing.expectEqualStrings("model/a.tex", known.name.text.slice());
-        try testing.expect(!known.is_saved);
+    fn hashOf(value: u64) W.AssetId {
+        return .{ .kind = .hash, .scope = .from("chara"), .text = .empty, .value = value };
     }
-    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
-    defer testing.allocator.free(text);
-    try testing.expectEqualStrings("hash\tchara\tAB\tname\t\ta\nhash\tchara\tAB\tpath\t\tmodel/a.tex\n", text);
 
-    // Cut short by the game ending, and then added to
-    try append(testing.io, path, "nothing\nhash\tchara\tCD\tpath\t\tmodel/b");
-    {
-        var n: Names = .init(testing.allocator);
-        defer n.deinit();
-        try n.open(&fibers, path);
-        defer n.close();
-        const known = n.find(hashOf(0xAB)).?;
-        try testing.expectEqualStrings("model/a.tex", known.name.text.slice());
-        try testing.expect(known.is_saved);
-        try testing.expectEqual(null, n.find(hashOf(0xCD)));
-        try n.learn(hashOf(0xEF), called(.path, "model/c.tex"));
+    fn called(kind: W.AssetIdKind, text: []const u8) W.AssetId {
+        return .{ .kind = kind, .scope = .empty, .text = .from(text), .value = 0 };
     }
-    // Forgets one, then all except ones learned after
-    for (0..3) |i| {
-        var n: Names = .init(testing.allocator);
-        defer n.deinit();
-        try n.open(&fibers, path);
-        defer n.close();
-        try testing.expectEqual(i == 0, n.find(hashOf(0xAB)) != null);
-        try testing.expectEqual(i < 2, n.find(hashOf(0xEF)) != null);
-        switch (i) {
-            0 => n.forget(hashOf(0xAB)),
-            1 => {
-                n.forgetAll();
-                try n.learn(hashOf(2), called(.name, "d"));
-            },
-            else => try testing.expectEqualStrings("d", n.find(hashOf(2)).?.name.text.slice()),
+
+    test "a name that's learned is there in the next run, and a path takes the place of one" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(folder);
+        const path = try std.fs.path.join(testing.allocator, &.{ folder, "games", "example.names" });
+        defer testing.allocator.free(path);
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+        defer fibers.deinit();
+        {
+            var n: Names = .init(testing.allocator);
+            defer n.deinit();
+            // One from before there was a file
+            try n.learn(hashOf(0xAB), called(.name, "a"));
+            try n.open(&fibers, path);
+            defer n.close();
+            try n.learn(hashOf(0xAB), called(.path, "model/a.tex"));
+            try n.learn(hashOf(0xAB), called(.name, "a"));
+            try n.learn(hashOf(0xAB), called(.path, "model/a.tex"));
+            try n.learn(hashOf(1), called(.path, "not\ta line"));
+            const known = n.find(hashOf(0xAB)).?;
+            try testing.expectEqualStrings("model/a.tex", known.name.text.slice());
+            try testing.expect(!known.is_saved);
+        }
+        const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings("hash\tchara\tAB\tname\t\ta\nhash\tchara\tAB\tpath\t\tmodel/a.tex\n", text);
+
+        // Cut short by the game ending, and then added to
+        try append(testing.io, path, "nothing\nhash\tchara\tCD\tpath\t\tmodel/b");
+        {
+            var n: Names = .init(testing.allocator);
+            defer n.deinit();
+            try n.open(&fibers, path);
+            defer n.close();
+            const known = n.find(hashOf(0xAB)).?;
+            try testing.expectEqualStrings("model/a.tex", known.name.text.slice());
+            try testing.expect(known.is_saved);
+            try testing.expectEqual(null, n.find(hashOf(0xCD)));
+            try n.learn(hashOf(0xEF), called(.path, "model/c.tex"));
+        }
+        // Forgets one, then all except ones learned after
+        for (0..3) |i| {
+            var n: Names = .init(testing.allocator);
+            defer n.deinit();
+            try n.open(&fibers, path);
+            defer n.close();
+            try testing.expectEqual(i == 0, n.find(hashOf(0xAB)) != null);
+            try testing.expectEqual(i < 2, n.find(hashOf(0xEF)) != null);
+            switch (i) {
+                0 => n.forget(hashOf(0xAB)),
+                1 => {
+                    n.forgetAll();
+                    try n.learn(hashOf(2), called(.name, "d"));
+                },
+                else => try testing.expectEqualStrings("d", n.find(hashOf(2)).?.name.text.slice()),
+            }
         }
     }
+};
+
+test {
+    _ = tests;
 }

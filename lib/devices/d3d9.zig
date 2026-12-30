@@ -121,12 +121,18 @@ pub fn paramsFor(w: window.Handle, width: u32, height: u32) D.D3DPRESENT_PARAMET
     };
 }
 
-test "presents and resets" {
-    for ([_]bool{ false, true }) |ex| {
-        const d: Device = try .create(.{ .ex = ex });
-        defer d.destroy();
-        try std.testing.expect(d.present());
-        try std.testing.expect(d.reset(128, 96));
-        try std.testing.expect(d.present());
+const tests = struct {
+    test "presents and resets" {
+        for ([_]bool{ false, true }) |ex| {
+            const d: Device = try .create(.{ .ex = ex });
+            defer d.destroy();
+            try std.testing.expect(d.present());
+            try std.testing.expect(d.reset(128, 96));
+            try std.testing.expect(d.present());
+        }
     }
+};
+
+test {
+    _ = tests;
 }

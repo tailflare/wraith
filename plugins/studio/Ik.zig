@@ -510,41 +510,47 @@ fn endOne(x: *Ik, one: *const Chained, bakes: bool) !void {
     try pose.set(scene, one.entity, baked orelse pose.editsOf(scene, v, one.entity), left.items);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A leg without a parent.
-const leg = [_]W.Bone{
-    .{ .id = @fromBackingInt(1), .name = .empty, .parent = .none },
-    .{ .id = @fromBackingInt(2), .name = .empty, .parent = .from(0) },
-    .{ .id = @fromBackingInt(3), .name = .empty, .parent = .from(1) },
-    .{ .id = @fromBackingInt(4), .name = .empty, .parent = .from(2) },
+    /// A leg without a parent.
+    const leg = [_]W.Bone{
+        .{ .id = @fromBackingInt(1), .name = .empty, .parent = .none },
+        .{ .id = @fromBackingInt(2), .name = .empty, .parent = .from(0) },
+        .{ .id = @fromBackingInt(3), .name = .empty, .parent = .from(1) },
+        .{ .id = @fromBackingInt(4), .name = .empty, .parent = .from(2) },
+    };
+
+    /// From its hip at 2 down to its foot at 0, with its knee `knee` ahead, all of it moved.
+    fn legAt(knee: f64) [4]Mat4d {
+        const moved: Mat4d = .transform(.init(10, 0, 0), .fromAxisAngle(.unit_y, 1), .one);
+        var out = [_]Mat4d{ .identity, .translation(.init(0, 2, 0)), .translation(.init(0, 1, knee)), .identity };
+        for (&out) |*m| m.* = m.mul(moved);
+        return out;
+    }
+
+    test "a chain starts with its target where its tip is, bending as it does" {
+        for ([_]f64{ 0.2, 0 }) |knee| {
+            const worlds = legAt(knee);
+            const p: Place = .{ .bones = &leg, .worlds = &worlds, .at = 3, .metre = 1 };
+            var c: W.IkChain = .{ .tip = leg[3].id, .target = .zero, .rotation = .none, .pole = .none };
+            p.start(&c, &solvers[0]);
+            try testing.expect(c.target.approxEql(.zero, 1e-4));
+            const pole = c.pole.get().?;
+            if (knee > 0) try testing.expect(pole.approxEql(.init(0, 1, 1.2), 1e-3)) else try testing.expectApproxEqAbs(1, pole.distance(.init(0, 1, 0)), 1e-3);
+        }
+    }
+
+    test "what looks starts looking where it does" {
+        const worlds = legAt(0);
+        const p: Place = .{ .bones = &leg, .worlds = &worlds, .at = 2, .metre = 2 };
+        var c: W.IkChain = .{ .tip = leg[2].id, .target = .zero, .rotation = .none, .pole = .none };
+        p.start(&c, &solvers[3]);
+        try testing.expectEqual(W.IkAxis.minusY, c.axis);
+        try testing.expect(c.target.approxEql(.init(0, -1, 0), 1e-4));
+    }
 };
 
-/// From its hip at 2 down to its foot at 0, with its knee `knee` ahead, all of it moved.
-fn legAt(knee: f64) [4]Mat4d {
-    const moved: Mat4d = .transform(.init(10, 0, 0), .fromAxisAngle(.unit_y, 1), .one);
-    var out = [_]Mat4d{ .identity, .translation(.init(0, 2, 0)), .translation(.init(0, 1, knee)), .identity };
-    for (&out) |*m| m.* = m.mul(moved);
-    return out;
-}
-
-test "a chain starts with its target where its tip is, bending as it does" {
-    for ([_]f64{ 0.2, 0 }) |knee| {
-        const worlds = legAt(knee);
-        const p: Place = .{ .bones = &leg, .worlds = &worlds, .at = 3, .metre = 1 };
-        var c: W.IkChain = .{ .tip = leg[3].id, .target = .zero, .rotation = .none, .pole = .none };
-        p.start(&c, &solvers[0]);
-        try testing.expect(c.target.approxEql(.zero, 1e-4));
-        const pole = c.pole.get().?;
-        if (knee > 0) try testing.expect(pole.approxEql(.init(0, 1, 1.2), 1e-3)) else try testing.expectApproxEqAbs(1, pole.distance(.init(0, 1, 0)), 1e-3);
-    }
-}
-
-test "what looks starts looking where it does" {
-    const worlds = legAt(0);
-    const p: Place = .{ .bones = &leg, .worlds = &worlds, .at = 2, .metre = 2 };
-    var c: W.IkChain = .{ .tip = leg[2].id, .target = .zero, .rotation = .none, .pole = .none };
-    p.start(&c, &solvers[3]);
-    try testing.expectEqual(W.IkAxis.minusY, c.axis);
-    try testing.expect(c.target.approxEql(.init(0, -1, 0), 1e-4));
+test {
+    _ = tests;
 }

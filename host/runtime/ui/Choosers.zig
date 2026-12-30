@@ -655,113 +655,119 @@ const Saved = struct {
     }
 };
 
-const testing = std.testing;
-const kit = @import("lib_ui");
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const kit = @import("lib_ui");
+    const Harness = @import("../Harness.zig");
 
-const Test = struct {
-    h: Harness = undefined,
-    c: *Chooser = undefined,
-    picked: ?u64 = null,
-    picks: u32 = 0,
+    const Test = struct {
+        h: Harness = undefined,
+        c: *Chooser = undefined,
+        picked: ?u64 = null,
+        picks: u32 = 0,
 
-    const items = [_]W.ChooserItem{
-        .{ .id = 1, .name = .from("Wave"), .version = .from("Loop"), .kind = .from("Emotes"), .groups = .from(&[_]skry.String{.from("General")}), .about = .from("emote/wave_loop") },
-        .{ .id = 2, .name = .from("Wave"), .version = .from("Start"), .kind = .from("Emotes"), .about = .from("emote/wave_start") },
-        .{ .id = 3, .name = .from("Heat Wave"), .kind = .from("Actions"), .groups = .from(&[_]skry.String{ .from("BLM"), .from("RDM") }), .words = .from("Calor") },
-        .{ .id = 4, .name = .from("Bow"), .kind = .from("Emotes"), .groups = .from(&[_]skry.String{.from("Special")}) },
-        .{ .id = 5, .name = .from("wave"), .kind = .from("Files"), .isMinor = true },
+        const items = [_]W.ChooserItem{
+            .{ .id = 1, .name = .from("Wave"), .version = .from("Loop"), .kind = .from("Emotes"), .groups = .from(&[_]skry.String{.from("General")}), .about = .from("emote/wave_loop") },
+            .{ .id = 2, .name = .from("Wave"), .version = .from("Start"), .kind = .from("Emotes"), .about = .from("emote/wave_start") },
+            .{ .id = 3, .name = .from("Heat Wave"), .kind = .from("Actions"), .groups = .from(&[_]skry.String{ .from("BLM"), .from("RDM") }), .words = .from("Calor") },
+            .{ .id = 4, .name = .from("Bow"), .kind = .from("Emotes"), .groups = .from(&[_]skry.String{.from("Special")}) },
+            .{ .id = 5, .name = .from("wave"), .kind = .from("Files"), .isMinor = true },
+        };
+
+        fn init(t: *Test) !void {
+            try t.h.init(true);
+            t.c = try .create(&t.h.plugins[0].things, .{ .key = .from("test") }, .init(t, pick), .none);
+            t.c.open("Body", &items);
+        }
+
+        fn pick(t: *Test, id: ?u64) void {
+            t.picked = id;
+            t.picks += 1;
+        }
+
+        fn expect(t: *Test, comptime want: []const []const u8) !void {
+            try testing.expectEqual(want.len, t.c.found.items.len);
+            for (want, t.c.found.items) |name, f| try testing.expectEqualStrings(name, t.c.rows.items[f.row].name);
+        }
     };
 
-    fn init(t: *Test) !void {
-        try t.h.init(true);
-        t.c = try .create(&t.h.plugins[0].things, .{ .key = .from("test") }, .init(t, pick), .none);
-        t.c.open("Body", &items);
+    test "a search finds by every word, the nearest names first and the minor last" {
+        var t: Test = .{};
+        try t.init();
+        defer t.h.deinit();
+        try t.expect(&.{ "Wave", "Heat Wave", "Bow" });
+        try testing.expectEqual(2, t.c.rows.items[0].items.items.len);
+        t.c.typedText("wave");
+        try t.expect(&.{ "Wave", "Heat Wave", "wave" });
+        t.c.typedText("BLM wave");
+        try t.expect(&.{"Heat Wave"});
+        t.c.typedText("calor");
+        try t.expect(&.{"Heat Wave"});
+        t.c.typedText("start");
+        try t.expect(&.{"Wave"});
+        t.c.typedText("");
+        t.c.setTab(0);
+        try t.expect(&.{ "Wave", "Bow" });
+        t.c.setGroup(2);
+        try t.expect(&.{"Bow"});
+        t.c.setTab(2);
+        try t.expect(&.{"wave"});
     }
 
-    fn pick(t: *Test, id: ?u64) void {
-        t.picked = id;
-        t.picks += 1;
+    test "one's tried and put back, and starred and recent ones are there the next time" {
+        var t: Test = .{};
+        try t.init();
+        defer t.h.deinit();
+        t.c.moved(1);
+        try testing.expectEqual(3, t.picked);
+        t.c.escape();
+        try testing.expectEqual(null, t.picked);
+        try testing.expectEqual(2, t.picks);
+        try testing.expect(!t.c.isOpen());
+
+        t.c.open("Body", &Test.items);
+        t.c.star(2);
+        t.c.pickId(2);
+        // Enter on what's picked only closes it
+        t.c.taken(.{ .at = 0, .clicked = false, .ctrl = false });
+        try testing.expectEqual(3, t.picks);
+        t.c.drop();
+        t.c = try .create(&t.h.plugins[0].things, .{ .key = .from("test") }, .init(&t, Test.pick), .none);
+        t.c.open("Body", &Test.items);
+        t.c.setTab(Chooser.saved_tab);
+        try t.expect(&.{"Bow"});
+        t.c.setTab(Chooser.saved_tab + 1);
+        try t.expect(&.{"Wave"});
+        t.c.star(2);
+        t.c.setTab(Chooser.saved_tab);
+        try t.expect(&.{});
     }
 
-    fn expect(t: *Test, comptime want: []const []const u8) !void {
-        try testing.expectEqual(want.len, t.c.found.items.len);
-        for (want, t.c.found.items) |name, f| try testing.expectEqualStrings(name, t.c.rows.items[f.row].name);
+    test "it's shown while it's open, and let go of after" {
+        var t: Test = .{};
+        try t.init();
+        defer t.h.deinit();
+        const Shown = struct {
+            fn build(c: *Chooser, ui: Ui.View) void {
+                c.show(ui, 4);
+            }
+            fn rang(_: *anyopaque) void {}
+        };
+        const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(t.c, Shown.build), .wake = .{ .ctx = &t, .func = Shown.rang } });
+        {
+            defer panel.destroy();
+            panel.run();
+            try testing.expect(t.c.thing.refs.load(.acquire) > 1);
+            // `now` is highlighted
+            try testing.expectEqual(2, t.c.at);
+            t.c.close();
+            panel.changed();
+            panel.run();
+        }
+        try testing.expectEqual(1, t.c.thing.refs.load(.acquire));
     }
 };
 
-test "a search finds by every word, the nearest names first and the minor last" {
-    var t: Test = .{};
-    try t.init();
-    defer t.h.deinit();
-    try t.expect(&.{ "Wave", "Heat Wave", "Bow" });
-    try testing.expectEqual(2, t.c.rows.items[0].items.items.len);
-    t.c.typedText("wave");
-    try t.expect(&.{ "Wave", "Heat Wave", "wave" });
-    t.c.typedText("BLM wave");
-    try t.expect(&.{"Heat Wave"});
-    t.c.typedText("calor");
-    try t.expect(&.{"Heat Wave"});
-    t.c.typedText("start");
-    try t.expect(&.{"Wave"});
-    t.c.typedText("");
-    t.c.setTab(0);
-    try t.expect(&.{ "Wave", "Bow" });
-    t.c.setGroup(2);
-    try t.expect(&.{"Bow"});
-    t.c.setTab(2);
-    try t.expect(&.{"wave"});
-}
-
-test "one's tried and put back, and starred and recent ones are there the next time" {
-    var t: Test = .{};
-    try t.init();
-    defer t.h.deinit();
-    t.c.moved(1);
-    try testing.expectEqual(3, t.picked);
-    t.c.escape();
-    try testing.expectEqual(null, t.picked);
-    try testing.expectEqual(2, t.picks);
-    try testing.expect(!t.c.isOpen());
-
-    t.c.open("Body", &Test.items);
-    t.c.star(2);
-    t.c.pickId(2);
-    // Enter on what's picked only closes it
-    t.c.taken(.{ .at = 0, .clicked = false, .ctrl = false });
-    try testing.expectEqual(3, t.picks);
-    t.c.drop();
-    t.c = try .create(&t.h.plugins[0].things, .{ .key = .from("test") }, .init(&t, Test.pick), .none);
-    t.c.open("Body", &Test.items);
-    t.c.setTab(Chooser.saved_tab);
-    try t.expect(&.{"Bow"});
-    t.c.setTab(Chooser.saved_tab + 1);
-    try t.expect(&.{"Wave"});
-    t.c.star(2);
-    t.c.setTab(Chooser.saved_tab);
-    try t.expect(&.{});
-}
-
-test "it's shown while it's open, and let go of after" {
-    var t: Test = .{};
-    try t.init();
-    defer t.h.deinit();
-    const Shown = struct {
-        fn build(c: *Chooser, ui: Ui.View) void {
-            c.show(ui, 4);
-        }
-        fn rang(_: *anyopaque) void {}
-    };
-    const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(t.c, Shown.build), .wake = .{ .ctx = &t, .func = Shown.rang } });
-    {
-        defer panel.destroy();
-        panel.run();
-        try testing.expect(t.c.thing.refs.load(.acquire) > 1);
-        // `now` is highlighted
-        try testing.expectEqual(2, t.c.at);
-        t.c.close();
-        panel.changed();
-        panel.run();
-    }
-    try testing.expectEqual(1, t.c.thing.refs.load(.acquire));
+test {
+    _ = tests;
 }

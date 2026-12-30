@@ -132,43 +132,49 @@ pub fn drop(comptime R: type, given: R) void {
     if (@typeInfo(V) == .@"struct" and @hasDecl(V, "drop")) value.drop();
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what waits for a call hears of its cancel, and its next wait does too" {
-    const Harness = @import("Harness.zig");
-    const sleepMs = @import("lib_os").thread.sleepMs;
-    const W = wraith.Wraith;
-    const Waiting = struct {
-        tasks: *Tasks,
-        began: atomic.Value(bool) = .init(false),
-        go: atomic.Value(bool) = .init(false),
-        result: W.FilesError.Error!void = {},
-        told_again: bool = false,
+    test "what waits for a call hears of its cancel, and its next wait does too" {
+        const Harness = @import("Harness.zig");
+        const sleepMs = @import("lib_os").thread.sleepMs;
+        const W = wraith.Wraith;
+        const Waiting = struct {
+            tasks: *Tasks,
+            began: atomic.Value(bool) = .init(false),
+            go: atomic.Value(bool) = .init(false),
+            result: W.FilesError.Error!void = {},
+            told_again: bool = false,
 
-        fn run(x: *@This()) void {
-            x.result = wait(x.tasks, W.FilesError.Error, start(x.tasks, W.FilesError, null, .{x}, slow));
-            x.told_again = x.tasks.checkCancel();
-        }
+            fn run(x: *@This()) void {
+                x.result = wait(x.tasks, W.FilesError.Error, start(x.tasks, W.FilesError, null, .{x}, slow));
+                x.told_again = x.tasks.checkCancel();
+            }
 
-        fn slow(x: *@This(), _: std.mem.Allocator) W.FilesError {
-            x.began.store(true, .release);
-            while (!x.go.load(.acquire)) sleepMs(1);
-            return @fromBackingInt(0);
-        }
-    };
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var x: Waiting = .{ .tasks = &h.plugins[0].tasks };
-    defer x.go.store(true, .release);
-    const g = @as(W.Tasks, .from(x.tasks)).group();
-    defer g.drop();
-    try testing.expect(g.start(.init(&x, Waiting.run)));
-    for (0..5000) |_| {
-        if (x.began.load(.acquire)) break;
-        sleepMs(1);
-    } else return error.TestUnexpectedResult;
-    g.cancel();
-    try testing.expectError(error.Failed, x.result);
-    try testing.expect(x.told_again);
+            fn slow(x: *@This(), _: std.mem.Allocator) W.FilesError {
+                x.began.store(true, .release);
+                while (!x.go.load(.acquire)) sleepMs(1);
+                return @fromBackingInt(0);
+            }
+        };
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var x: Waiting = .{ .tasks = &h.plugins[0].tasks };
+        defer x.go.store(true, .release);
+        const g = @as(W.Tasks, .from(x.tasks)).group();
+        defer g.drop();
+        try testing.expect(g.start(.init(&x, Waiting.run)));
+        for (0..5000) |_| {
+            if (x.began.load(.acquire)) break;
+            sleepMs(1);
+        } else return error.TestUnexpectedResult;
+        g.cancel();
+        try testing.expectError(error.Failed, x.result);
+        try testing.expect(x.told_again);
+    }
+};
+
+test {
+    _ = tests;
 }

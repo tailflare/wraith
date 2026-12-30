@@ -101,41 +101,47 @@ pub fn move(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{ Out
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test move {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(dir);
-    const from = try std.fs.path.join(testing.allocator, &.{ dir, "a.txt" });
-    defer testing.allocator.free(from);
-    const to = try std.fs.path.join(testing.allocator, &.{ dir, "b.txt" });
-    defer testing.allocator.free(to);
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "x" });
-    try move(testing.allocator, from, to);
-    try testing.expectError(error.NotFound, move(testing.allocator, from, to));
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "y" });
-    try testing.expectError(error.Taken, move(testing.allocator, from, to));
-}
+    test move {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(dir);
+        const from = try std.fs.path.join(testing.allocator, &.{ dir, "a.txt" });
+        defer testing.allocator.free(from);
+        const to = try std.fs.path.join(testing.allocator, &.{ dir, "b.txt" });
+        defer testing.allocator.free(to);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "x" });
+        try move(testing.allocator, from, to);
+        try testing.expectError(error.NotFound, move(testing.allocator, from, to));
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "y" });
+        try testing.expectError(error.Taken, move(testing.allocator, from, to));
+    }
 
-test within {
-    try testing.expect(within("C:\\Games\\Kai", "c:/games/KAI/bin/kai.exe"));
-    try testing.expect(within("C:\\Games\\Kai\\", "C:\\Games\\Kai\\kai.exe"));
-    try testing.expect(within("\\\\?\\C:\\Games\\Kai", "C:\\Games\\Kai\\kai.exe"));
-    try testing.expect(!within("C:\\Games\\Kai", "C:\\Games\\Kai2\\kai.exe"));
-    try testing.expect(!within("C:\\Games\\Kai", "C:\\Games\\Kai"));
-}
+    test within {
+        try testing.expect(within("C:\\Games\\Kai", "c:/games/KAI/bin/kai.exe"));
+        try testing.expect(within("C:\\Games\\Kai\\", "C:\\Games\\Kai\\kai.exe"));
+        try testing.expect(within("\\\\?\\C:\\Games\\Kai", "C:\\Games\\Kai\\kai.exe"));
+        try testing.expect(!within("C:\\Games\\Kai", "C:\\Games\\Kai2\\kai.exe"));
+        try testing.expect(!within("C:\\Games\\Kai", "C:\\Games\\Kai"));
+    }
 
-test same {
-    try testing.expect(same("C:\\Games\\Kai\\kai.exe", "c:/games/kai/KAI.EXE"));
-    try testing.expect(same("\\\\?\\C:\\a", "C:\\a"));
-    try testing.expect(!same("C:\\a", "C:\\b"));
-}
+    test same {
+        try testing.expect(same("C:\\Games\\Kai\\kai.exe", "c:/games/kai/KAI.EXE"));
+        try testing.expect(same("\\\\?\\C:\\a", "C:\\a"));
+        try testing.expect(!same("C:\\a", "C:\\b"));
+    }
 
-test "a fixed drive" {
-    var buf: [26][3]u8 = undefined;
-    const fixed = fixedDrives(&buf).len;
-    try testing.expect(fixed > 0);
-    try testing.expect(drives(&buf).len >= fixed);
+    test "a fixed drive" {
+        var buf: [26][3]u8 = undefined;
+        const fixed = fixedDrives(&buf).len;
+        try testing.expect(fixed > 0);
+        try testing.expect(drives(&buf).len >= fixed);
+    }
+};
+
+test {
+    _ = tests;
 }

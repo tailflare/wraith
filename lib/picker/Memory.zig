@@ -48,27 +48,33 @@ pub fn save(a: Allocator, io: std.Io, path: []const u8, tag: []const u8, folder:
     try cwd.writeFile(io, .{ .sub_path = path, .data = text });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "each tag has its last folder, and the recent ones are every tag's" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(testing.io, ".", a), "new", "folders.json" });
-    try testing.expectEqual(null, (try read(a, testing.io, path)).of("import"));
-    try save(a, testing.io, path, "import", "C:\\one");
-    try save(a, testing.io, path, "", "C:\\two");
-    try save(a, testing.io, path, "import", "C:\\three");
-    try save(a, testing.io, path, "export", "c:\\TWO");
-    const m = try read(a, testing.io, path);
-    try testing.expectEqualStrings("C:\\three", m.of("import").?);
-    try testing.expectEqualStrings("C:\\two", m.of("").?);
-    try testing.expectEqualStrings("c:\\TWO", m.of("export").?);
-    try testing.expectEqual(3, m.recent.len);
-    try testing.expectEqualStrings("c:\\TWO", m.recent[0]);
-    try testing.expectEqualStrings("C:\\one", m.recent[2]);
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "new/folders.json", .data = "{ not json" });
-    try testing.expectEqual(0, (try read(a, testing.io, path)).recent.len);
+    test "each tag has its last folder, and the recent ones are every tag's" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(testing.io, ".", a), "new", "folders.json" });
+        try testing.expectEqual(null, (try read(a, testing.io, path)).of("import"));
+        try save(a, testing.io, path, "import", "C:\\one");
+        try save(a, testing.io, path, "", "C:\\two");
+        try save(a, testing.io, path, "import", "C:\\three");
+        try save(a, testing.io, path, "export", "c:\\TWO");
+        const m = try read(a, testing.io, path);
+        try testing.expectEqualStrings("C:\\three", m.of("import").?);
+        try testing.expectEqualStrings("C:\\two", m.of("").?);
+        try testing.expectEqualStrings("c:\\TWO", m.of("export").?);
+        try testing.expectEqual(3, m.recent.len);
+        try testing.expectEqualStrings("c:\\TWO", m.recent[0]);
+        try testing.expectEqualStrings("C:\\one", m.recent[2]);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "new/folders.json", .data = "{ not json" });
+        try testing.expectEqual(0, (try read(a, testing.io, path)).recent.len);
+    }
+};
+
+test {
+    _ = tests;
 }

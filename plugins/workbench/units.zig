@@ -50,25 +50,31 @@ pub fn say(a: std.mem.Allocator, comptime fmt: []const u8, args: anytype) []cons
     return std.fmt.allocPrint(a, fmt, args) catch "";
 }
 
-test "in the unit that suits them" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try std.testing.expectEqualStrings("640 ns", time(a, 640));
-    try std.testing.expectEqualStrings("12.5 us", time(a, 12_500));
-    try std.testing.expectEqualStrings("3.25 ms", time(a, 3_250_000));
-    try std.testing.expectEqualStrings("512 B", size(a, 512));
-    try std.testing.expectEqualStrings("38.4 MB", size(a, 40_265_318));
-}
+const tests = struct {
+    test "in the unit that suits them" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try std.testing.expectEqualStrings("640 ns", time(a, 640));
+        try std.testing.expectEqualStrings("12.5 us", time(a, 12_500));
+        try std.testing.expectEqualStrings("3.25 ms", time(a, 3_250_000));
+        try std.testing.expectEqualStrings("512 B", size(a, 512));
+        try std.testing.expectEqualStrings("38.4 MB", size(a, 40_265_318));
+    }
 
-test since {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    for ([_]f64{ -1, 12.34, 245, 7500 }, [_][]const u8{ "0.0s", "12.3s", "4m 05s", "2h 05m" }) |s, said| try std.testing.expectEqualStrings(said, since(arena.allocator(), s));
-}
+    test since {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        for ([_]f64{ -1, 12.34, 245, 7500 }, [_][]const u8{ "0.0s", "12.3s", "4m 05s", "2h 05m" }) |s, said| try std.testing.expectEqualStrings(said, since(arena.allocator(), s));
+    }
 
-test nth {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    for ([_]u32{ 1, 2, 3, 4, 11, 12, 22, 113 }, [_][]const u8{ "1st", "2nd", "3rd", "4th", "11th", "12th", "22nd", "113th" }) |n, said| try std.testing.expectEqualStrings(said, nth(arena.allocator(), n));
+    test nth {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        for ([_]u32{ 1, 2, 3, 4, 11, 12, 22, 113 }, [_][]const u8{ "1st", "2nd", "3rd", "4th", "11th", "12th", "22nd", "113th" }) |n, said| try std.testing.expectEqualStrings(said, nth(arena.allocator(), n));
+    }
+};
+
+test {
+    _ = tests;
 }

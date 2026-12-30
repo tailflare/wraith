@@ -89,41 +89,47 @@ fn deleteFrom(io: std.Io, path: []const u8, kind: Kind, before: i96) !usize {
     return n;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "old logs and crash reports go, with the folders they leave empty, and nothing else does" {
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const roots: Roots = .in(try tmp.dir.realPathFileAlloc(io, ".", a));
-    try testing.expectEqual(0, try deleteIn(a, io, roots, 0));
+    test "old logs and crash reports go, with the folders they leave empty, and nothing else does" {
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const roots: Roots = .in(try tmp.dir.realPathFileAlloc(io, ".", a));
+        try testing.expectEqual(0, try deleteIn(a, io, roots, 0));
 
-    const old = [_][]const u8{
-        "logs/wraith/wraith-daemon-1.log",
-        "logs/games/old/old-1.log",
-        "logs/games/played/played-1.log",
-        "crashes/old/old-1-crash.txt",
-        "crashes/old/old-1-crash.json",
-        "crashes/old/old-1-crash.dmp",
-    };
-    const not_ours = [_][]const u8{ "logs/games/played/notes.txt", "elsewhere/old-1.log" };
-    const new = [_][]const u8{ "logs/wraith/wraith-daemon-2.log", "logs/games/played/played-2.log", "crashes/played/played-1-crash.dmp" };
-    for (old ++ not_ours) |f| try write(tmp.dir, f);
-    // Files' times are only as fine as Windows' clock ticks
-    os.thread.sleepMs(50);
-    const between = std.Io.Clock.real.now(io).nanoseconds;
-    os.thread.sleepMs(50);
-    for (new) |f| try write(tmp.dir, f);
+        const old = [_][]const u8{
+            "logs/wraith/wraith-daemon-1.log",
+            "logs/games/old/old-1.log",
+            "logs/games/played/played-1.log",
+            "crashes/old/old-1-crash.txt",
+            "crashes/old/old-1-crash.json",
+            "crashes/old/old-1-crash.dmp",
+        };
+        const not_ours = [_][]const u8{ "logs/games/played/notes.txt", "elsewhere/old-1.log" };
+        const new = [_][]const u8{ "logs/wraith/wraith-daemon-2.log", "logs/games/played/played-2.log", "crashes/played/played-1-crash.dmp" };
+        for (old ++ not_ours) |f| try write(tmp.dir, f);
+        // Files' times are only as fine as Windows' clock ticks
+        os.thread.sleepMs(50);
+        const between = std.Io.Clock.real.now(io).nanoseconds;
+        os.thread.sleepMs(50);
+        for (new) |f| try write(tmp.dir, f);
 
-    try testing.expectEqual(old.len, try deleteIn(a, io, roots, between));
-    for (old ++ [_][]const u8{ "logs/games/old", "crashes/old" }) |f| try testing.expectError(error.FileNotFound, tmp.dir.access(io, f, .{}));
-    for (not_ours ++ new) |f| try tmp.dir.access(io, f, .{});
-}
+        try testing.expectEqual(old.len, try deleteIn(a, io, roots, between));
+        for (old ++ [_][]const u8{ "logs/games/old", "crashes/old" }) |f| try testing.expectError(error.FileNotFound, tmp.dir.access(io, f, .{}));
+        for (not_ours ++ new) |f| try tmp.dir.access(io, f, .{});
+    }
 
-fn write(dir: std.Io.Dir, path: []const u8) !void {
-    try dir.createDirPath(testing.io, std.fs.path.dirname(path).?);
-    try dir.writeFile(testing.io, .{ .sub_path = path, .data = "" });
+    fn write(dir: std.Io.Dir, path: []const u8) !void {
+        try dir.createDirPath(testing.io, std.fs.path.dirname(path).?);
+        try dir.writeFile(testing.io, .{ .sub_path = path, .data = "" });
+    }
+};
+
+test {
+    _ = tests;
 }

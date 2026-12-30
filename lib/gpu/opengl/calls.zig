@@ -101,8 +101,14 @@ fn versionOf(text: ?[*:0]const u8) u32 {
     return @as(u32, major) * 10 + minor;
 }
 
-test versionOf {
-    try std.testing.expectEqual(46, versionOf("4.6.0 NVIDIA 560.94"));
-    try std.testing.expectEqual(11, versionOf("1.1.0"));
-    try std.testing.expectEqual(11, versionOf(null));
+const tests = struct {
+    test versionOf {
+        try std.testing.expectEqual(46, versionOf("4.6.0 NVIDIA 560.94"));
+        try std.testing.expectEqual(11, versionOf("1.1.0"));
+        try std.testing.expectEqual(11, versionOf(null));
+    }
+};
+
+test {
+    _ = tests;
 }

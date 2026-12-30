@@ -37,7 +37,13 @@ fn nameOf(scope: []const u8) []const u8 {
     return if (std.mem.startsWith(u8, scope, ours)) scope[ours.len..] else scope;
 }
 
-test nameOf {
-    try std.testing.expectEqualStrings("hook", nameOf("wraith.hook"));
-    try std.testing.expectEqualStrings("example.plugin", nameOf("example.plugin"));
+const tests = struct {
+    test nameOf {
+        try std.testing.expectEqualStrings("hook", nameOf("wraith.hook"));
+        try std.testing.expectEqualStrings("example.plugin", nameOf("example.plugin"));
+    }
+};
+
+test {
+    _ = tests;
 }

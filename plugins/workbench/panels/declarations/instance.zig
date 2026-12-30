@@ -69,34 +69,40 @@ fn fitOf(r: *const W.TypeRow, name: []const u8) u32 {
     return 1 + named + @intFromBool(!called);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn rowOf(kind: W.TypeRowKind, name: []const u8, opens: []const u8, pointer: bool) W.TypeRow {
-    return .{ .kind = kind, .name = .from(name), .fullName = .from(name), .doc = .empty, .type = .empty, .params = .empty, .offset = .from(null), .size = 8, .holds = .structure, .opens = .from(opens), .pointer = pointer, .items = .from(null), .bit = 0, .bits = 0, .value = .from(null) };
-}
-
-test "a static called instance is likelier than its getter, and either than others" {
-    const all = [_]W.TypeRow{
-        rowOf(.variable, "<Instance>k__BackingField", "Game", true),
-        rowOf(.function, "get_Instance", "Game", true),
-        rowOf(.variable, "last", "Game", true),
-        rowOf(.function, "Clone", "Game", true),
-        rowOf(.variable, "instance", "Other", true),
-    };
-    var before: u32 = 100;
-    for (&all) |*r| {
-        const fit = fitOf(r, "Game");
-        try testing.expect(fit < before);
-        before = fit;
+    fn rowOf(kind: W.TypeRowKind, name: []const u8, opens: []const u8, pointer: bool) W.TypeRow {
+        return .{ .kind = kind, .name = .from(name), .fullName = .from(name), .doc = .empty, .type = .empty, .params = .empty, .offset = .from(null), .size = 8, .holds = .structure, .opens = .from(opens), .pointer = pointer, .items = .from(null), .bit = 0, .bits = 0, .value = .from(null) };
     }
-    try testing.expectEqual(0, before);
-}
 
-test "location text has what's more than a name in quotes" {
-    const a = testing.allocator;
-    for ([_][2][]const u8{ .{ "Game.Player:instance", "[Game.Player:instance]" }, .{ "Single<Game>:it", "['Single<Game>:it']" } }) |x| {
-        const text = try (Instance{ .full = x[0], .called = false }).location(a);
-        defer a.free(text);
-        try testing.expectEqualStrings(x[1], text);
+    test "a static called instance is likelier than its getter, and either than others" {
+        const all = [_]W.TypeRow{
+            rowOf(.variable, "<Instance>k__BackingField", "Game", true),
+            rowOf(.function, "get_Instance", "Game", true),
+            rowOf(.variable, "last", "Game", true),
+            rowOf(.function, "Clone", "Game", true),
+            rowOf(.variable, "instance", "Other", true),
+        };
+        var before: u32 = 100;
+        for (&all) |*r| {
+            const fit = fitOf(r, "Game");
+            try testing.expect(fit < before);
+            before = fit;
+        }
+        try testing.expectEqual(0, before);
     }
+
+    test "location text has what's more than a name in quotes" {
+        const a = testing.allocator;
+        for ([_][2][]const u8{ .{ "Game.Player:instance", "[Game.Player:instance]" }, .{ "Single<Game>:it", "['Single<Game>:it']" } }) |x| {
+            const text = try (Instance{ .full = x[0], .called = false }).location(a);
+            defer a.free(text);
+            try testing.expectEqualStrings(x[1], text);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

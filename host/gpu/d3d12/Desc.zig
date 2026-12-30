@@ -100,29 +100,35 @@ pub fn add(stream: []align(@alignOf(*anyopaque)) u8, end: *usize, kind: T, value
     end.* = inner + @sizeOf(@TypeOf(value));
 }
 
-test "a stream's pieces" {
-    const Shader = extern struct { kind: T align(@alignOf(*anyopaque)), code: D.D3D12_SHADER_BYTECODE };
-    const Mask = extern struct { kind: T align(@alignOf(*anyopaque)) = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, mask: u32 = 1 };
-    const Blend = extern struct { kind: T align(@alignOf(*anyopaque)) = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, blend: D.D3D12_BLEND_DESC = .{} };
-    const Stream = extern struct { mask: Mask = .{}, mesh: Shader, blend: Blend = .{}, pixel: Shader };
-    var stream: Stream = .{
-        .mesh = .{ .kind = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, .code = .{ .BytecodeLength = 3 } },
-        .pixel = .{ .kind = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, .code = .{ .BytecodeLength = 5 } },
-    };
-    var desc: D.D3D12_PIPELINE_STATE_STREAM_DESC = .{ .SizeInBytes = @sizeOf(Stream), .pPipelineStateSubobjectStream = &stream };
-    const Got = struct {
-        mesh: usize = 0,
-        pixel: usize = 0,
-        blends: usize = 0,
+const tests = struct {
+    test "a stream's pieces" {
+        const Shader = extern struct { kind: T align(@alignOf(*anyopaque)), code: D.D3D12_SHADER_BYTECODE };
+        const Mask = extern struct { kind: T align(@alignOf(*anyopaque)) = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, mask: u32 = 1 };
+        const Blend = extern struct { kind: T align(@alignOf(*anyopaque)) = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, blend: D.D3D12_BLEND_DESC = .{} };
+        const Stream = extern struct { mask: Mask = .{}, mesh: Shader, blend: Blend = .{}, pixel: Shader };
+        var stream: Stream = .{
+            .mesh = .{ .kind = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, .code = .{ .BytecodeLength = 3 } },
+            .pixel = .{ .kind = .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, .code = .{ .BytecodeLength = 5 } },
+        };
+        var desc: D.D3D12_PIPELINE_STATE_STREAM_DESC = .{ .SizeInBytes = @sizeOf(Stream), .pPipelineStateSubobjectStream = &stream };
+        const Got = struct {
+            mesh: usize = 0,
+            pixel: usize = 0,
+            blends: usize = 0,
 
-        fn add(g: *@This(), comptime piece: Piece, x: anytype) error{}!void {
-            if (piece == .blend) g.blends += 1;
-            if (piece != .shader) return;
-            if (piece.shader == .mesh) g.mesh = x.BytecodeLength;
-            if (piece.shader == .pixel) g.pixel = x.BytecodeLength;
-        }
-    };
-    var got: Got = .{};
-    try std.testing.expect(try walk(&desc, &got, Got.add));
-    try std.testing.expectEqual(Got{ .mesh = 3, .pixel = 5, .blends = 1 }, got);
+            fn add(g: *@This(), comptime piece: Piece, x: anytype) error{}!void {
+                if (piece == .blend) g.blends += 1;
+                if (piece != .shader) return;
+                if (piece.shader == .mesh) g.mesh = x.BytecodeLength;
+                if (piece.shader == .pixel) g.pixel = x.BytecodeLength;
+            }
+        };
+        var got: Got = .{};
+        try std.testing.expect(try walk(&desc, &got, Got.add));
+        try std.testing.expectEqual(Got{ .mesh = 3, .pixel = 5, .blends = 1 }, got);
+    }
+};
+
+test {
+    _ = tests;
 }

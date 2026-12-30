@@ -620,109 +620,115 @@ pub const Mat4d = Mat4(f64);
 pub const Vec2d = Vec2(f64);
 pub const Vec4d = Vec4(f64);
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a colour as screens have it" {
-    const grey: Color = .fromSrgb(0.5, 0, 1);
-    try testing.expectApproxEqAbs(0.214, grey.r, 1e-3);
-    for (grey.toSrgb(), [3]f32{ 0.5, 0, 1 }) |x, want| try testing.expectApproxEqAbs(want, x, 1e-4);
-}
-
-fn expectVec(want: Vec3f, got: Vec3f) !void {
-    if (!want.approxEql(got, 1e-4)) {
-        std.debug.print("want {any}, got {any}\n", .{ want, got });
-        return error.TestUnexpectedResult;
+    test "a colour as screens have it" {
+        const grey: Color = .fromSrgb(0.5, 0, 1);
+        try testing.expectApproxEqAbs(0.214, grey.r, 1e-3);
+        for (grey.toSrgb(), [3]f32{ 0.5, 0, 1 }) |x, want| try testing.expectApproxEqAbs(want, x, 1e-4);
     }
-}
 
-test "vectors" {
-    const a: Vec3f = .init(1, 2, 3);
-    try expectVec(.init(5, 7, 9), a.add(.init(4, 5, 6)));
-    try testing.expectEqual(32, a.dot(.init(4, 5, 6)));
-    try expectVec(.unit_z, Vec3f.unit_x.cross(.unit_y));
-    try testing.expectApproxEqAbs(1, a.normalize().length(), 1e-6);
-    try expectVec(.zero, Vec3f.zero.normalize());
-    try expectVec(.init(2.5, 3.5, 4.5), a.lerp(.init(4, 5, 6), 0.5));
-    try testing.expectEqual(5, Vec2f.init(3, 4).length());
-    try testing.expect(Vec4f.init(1, 2, 3, 4).approxEql(.from(.{ 1, 2, 3, 4 }), 0));
-    try testing.expectEqual(2, Vec2f.init(5, 2).toLine(.zero, .init(10, 0)));
-    try testing.expectEqual(5, Vec2f.init(13, 4).toLine(.zero, .init(10, 0)));
-    try testing.expectEqual(5, Vec2f.init(3, 4).toLine(.zero, .zero));
-}
-
-test "angles" {
-    try testing.expectApproxEqAbs(-pi / 2.0, wrapAngle(@as(f32, 3 * pi / 2.0)), 1e-5);
-    try testing.expectApproxEqAbs(0.5, wrapAngle(@as(f64, 0.5 + 4 * pi)), 1e-9);
-}
-
-test "quaternions turn the way the right hand curls" {
-    const quarter = Quatf.fromAxisAngle(.unit_y, pi / 2.0);
-    // Around y, x goes to -z
-    try expectVec(.init(0, 0, -1), quarter.rotate(.unit_x));
-    // `a`, then `b`
-    const turned_x = Quatf.fromAxisAngle(.unit_x, pi / 2.0);
-    try expectVec(turned_x.rotate(quarter.rotate(.unit_z)), quarter.mul(turned_x).rotate(.unit_z));
-    try expectVec(.unit_x, quarter.inverse().rotate(quarter.rotate(.unit_x)));
-    try expectVec(.init(0, 0, -1), Quatf.between(.unit_x, .init(0, 0, -1)).rotate(.unit_x));
-    try expectVec(.init(-1, 0, 0), Quatf.between(.unit_x, .init(-1, 0, 0)).rotate(.unit_x));
-    const half = Quatf.identity.slerp(quarter, 0.5);
-    try testing.expect(half.approxEql(.fromAxisAngle(.unit_y, pi / 4.0), 1e-5));
-}
-
-test "a rotation's angles make it again" {
-    for ([_]Vec3f{ .{}, .{ .x = 0.5, .y = -1, .z = 2 }, .{ .x = -1.2, .y = 3, .z = -3 }, .{ .x = pi / 2.0, .z = 1 }, .{ .x = -pi / 2.0, .y = 1 } }) |by| {
-        const q: Quatf = .fromAngles(by);
-        try std.testing.expect(@abs(q.dot(.fromAngles(q.angles()))) > 0.9999);
+    fn expectVec(want: Vec3f, got: Vec3f) !void {
+        if (!want.approxEql(got, 1e-4)) {
+            std.debug.print("want {any}, got {any}\n", .{ want, got });
+            return error.TestUnexpectedResult;
+        }
     }
-    try std.testing.expect(Quatf.fromAngles(.{ .y = pi / 2.0 }).rotate(.unit_z).approxEql(.unit_x, 1e-5));
-    try std.testing.expect(Quatf.fromAngles(.{ .x = 0.5, .y = -1, .z = 2 }).angles().approxEql(.{ .x = 0.5, .y = -1, .z = 2 }, 1e-4));
-}
 
-test "matrices and quaternions agree" {
-    const q = Quatf.fromAxisAngle(Vec3f.init(1, 2, 3).normalize(), 0.7);
-    const m = q.toMat4();
-    for ([_]Vec3f{ .unit_x, .unit_y, .unit_z, .init(1, -2, 0.5) }) |v| try expectVec(q.rotate(v), m.transformDir(v));
-    const back = m.rotation();
-    try testing.expect(back.approxEql(q, 1e-5) or back.approxEql(.init(-q.x, -q.y, -q.z, -q.w), 1e-5));
-
-    const t = Mat4f.transform(.init(1, 2, 3), q, .init(2, 2, 2));
-    try expectVec(q.rotate(.init(2, 0, 0)).add(.init(1, 2, 3)), t.transformPoint(.unit_x));
-    try expectVec(.init(1, 2, 3), t.getTranslation());
-    try testing.expect(t.mul(t.inverse().?).approxEql(.identity, 1e-5));
-    try testing.expectEqual(null, Mat4f.scaling(.zero).inverse());
-    try testing.expect(t.transpose().transpose().approxEql(t, 0));
-}
-
-test "views and projections" {
-    for ([_]Hand{ .left, .right }) |hand| {
-        const view = Mat4f.lookAt(.init(0, 0, -5), .zero, .unit_y, hand);
-        const ahead = view.transformPoint(.zero);
-        // In front is +z for left-handed views and -z for right-handed ones
-        try testing.expectApproxEqAbs(@as(f32, if (hand == .left) 5 else -5), ahead.z, 1e-5);
-        try testing.expectApproxEqAbs(0, ahead.x, 1e-5);
-        const proj = Mat4f.perspective(std.math.degreesToRadians(60), 16.0 / 9.0, 0.1, 100, hand);
-        const near = proj.transformPoint(.init(0, 0, if (hand == .left) 0.1 else -0.1));
-        const far = proj.transformPoint(.init(0, 0, if (hand == .left) 100 else -100));
-        try testing.expectApproxEqAbs(0, near.z, 1e-4);
-        try testing.expectApproxEqAbs(1, far.z, 1e-4);
+    test "vectors" {
+        const a: Vec3f = .init(1, 2, 3);
+        try expectVec(.init(5, 7, 9), a.add(.init(4, 5, 6)));
+        try testing.expectEqual(32, a.dot(.init(4, 5, 6)));
+        try expectVec(.unit_z, Vec3f.unit_x.cross(.unit_y));
+        try testing.expectApproxEqAbs(1, a.normalize().length(), 1e-6);
+        try expectVec(.zero, Vec3f.zero.normalize());
+        try expectVec(.init(2.5, 3.5, 4.5), a.lerp(.init(4, 5, 6), 0.5));
+        try testing.expectEqual(5, Vec2f.init(3, 4).length());
+        try testing.expect(Vec4f.init(1, 2, 3, 4).approxEql(.from(.{ 1, 2, 3, 4 }), 0));
+        try testing.expectEqual(2, Vec2f.init(5, 2).toLine(.zero, .init(10, 0)));
+        try testing.expectEqual(5, Vec2f.init(13, 4).toLine(.zero, .init(10, 0)));
+        try testing.expectEqual(5, Vec2f.init(3, 4).toLine(.zero, .zero));
     }
-}
 
-test "an orthographic projection fits its size, whatever the depth" {
-    const m = Mat4f.orthographic(200, 100, 10, 110, .left);
-    try std.testing.expect(m.transformPoint(.init(100, -50, 10)).approxEql(.init(1, -1, 0), 1e-5));
-    try std.testing.expect(m.transformPoint(.init(100, 50, 110)).approxEql(.init(1, 1, 1), 1e-5));
-    try std.testing.expect(Mat4f.orthographic(200, 100, 10, 110, .right).transformPoint(.init(0, 0, -110)).approxEql(.init(0, 0, 1), 1e-5));
-}
+    test "angles" {
+        try testing.expectApproxEqAbs(-pi / 2.0, wrapAngle(@as(f32, 3 * pi / 2.0)), 1e-5);
+        try testing.expectApproxEqAbs(0.5, wrapAngle(@as(f64, 0.5 + 4 * pi)), 1e-9);
+    }
 
-test "doubles and their casts" {
-    const far: Vec3d = .init(123456789.25, -0.5, 1e-3);
-    try testing.expectEqual(@as(f64, 123456789.25), far.add(.zero).x);
-    const near = Vec3f.init(1.5, -2, 3).cast(f64);
-    try testing.expectEqual(Vec3d.init(1.5, -2, 3), near);
-    try testing.expectEqual(Vec3f.init(1.5, -2, 3), near.cast(f32));
-    const turn = Quatd.fromAxisAngle(.unit_y, pi / 2.0);
-    const m = Mat4d.transform(far, turn, .one);
-    try testing.expectEqual(far, m.getTranslation());
-    try testing.expect(turn.toMat4().cast(f32).approxEql(turn.cast(f32).toMat4(), 1e-6));
+    test "quaternions turn the way the right hand curls" {
+        const quarter = Quatf.fromAxisAngle(.unit_y, pi / 2.0);
+        // Around y, x goes to -z
+        try expectVec(.init(0, 0, -1), quarter.rotate(.unit_x));
+        // `a`, then `b`
+        const turned_x = Quatf.fromAxisAngle(.unit_x, pi / 2.0);
+        try expectVec(turned_x.rotate(quarter.rotate(.unit_z)), quarter.mul(turned_x).rotate(.unit_z));
+        try expectVec(.unit_x, quarter.inverse().rotate(quarter.rotate(.unit_x)));
+        try expectVec(.init(0, 0, -1), Quatf.between(.unit_x, .init(0, 0, -1)).rotate(.unit_x));
+        try expectVec(.init(-1, 0, 0), Quatf.between(.unit_x, .init(-1, 0, 0)).rotate(.unit_x));
+        const half = Quatf.identity.slerp(quarter, 0.5);
+        try testing.expect(half.approxEql(.fromAxisAngle(.unit_y, pi / 4.0), 1e-5));
+    }
+
+    test "a rotation's angles make it again" {
+        for ([_]Vec3f{ .{}, .{ .x = 0.5, .y = -1, .z = 2 }, .{ .x = -1.2, .y = 3, .z = -3 }, .{ .x = pi / 2.0, .z = 1 }, .{ .x = -pi / 2.0, .y = 1 } }) |by| {
+            const q: Quatf = .fromAngles(by);
+            try std.testing.expect(@abs(q.dot(.fromAngles(q.angles()))) > 0.9999);
+        }
+        try std.testing.expect(Quatf.fromAngles(.{ .y = pi / 2.0 }).rotate(.unit_z).approxEql(.unit_x, 1e-5));
+        try std.testing.expect(Quatf.fromAngles(.{ .x = 0.5, .y = -1, .z = 2 }).angles().approxEql(.{ .x = 0.5, .y = -1, .z = 2 }, 1e-4));
+    }
+
+    test "matrices and quaternions agree" {
+        const q = Quatf.fromAxisAngle(Vec3f.init(1, 2, 3).normalize(), 0.7);
+        const m = q.toMat4();
+        for ([_]Vec3f{ .unit_x, .unit_y, .unit_z, .init(1, -2, 0.5) }) |v| try expectVec(q.rotate(v), m.transformDir(v));
+        const back = m.rotation();
+        try testing.expect(back.approxEql(q, 1e-5) or back.approxEql(.init(-q.x, -q.y, -q.z, -q.w), 1e-5));
+
+        const t = Mat4f.transform(.init(1, 2, 3), q, .init(2, 2, 2));
+        try expectVec(q.rotate(.init(2, 0, 0)).add(.init(1, 2, 3)), t.transformPoint(.unit_x));
+        try expectVec(.init(1, 2, 3), t.getTranslation());
+        try testing.expect(t.mul(t.inverse().?).approxEql(.identity, 1e-5));
+        try testing.expectEqual(null, Mat4f.scaling(.zero).inverse());
+        try testing.expect(t.transpose().transpose().approxEql(t, 0));
+    }
+
+    test "views and projections" {
+        for ([_]Hand{ .left, .right }) |hand| {
+            const view = Mat4f.lookAt(.init(0, 0, -5), .zero, .unit_y, hand);
+            const ahead = view.transformPoint(.zero);
+            // In front is +z for left-handed views and -z for right-handed ones
+            try testing.expectApproxEqAbs(@as(f32, if (hand == .left) 5 else -5), ahead.z, 1e-5);
+            try testing.expectApproxEqAbs(0, ahead.x, 1e-5);
+            const proj = Mat4f.perspective(std.math.degreesToRadians(60), 16.0 / 9.0, 0.1, 100, hand);
+            const near = proj.transformPoint(.init(0, 0, if (hand == .left) 0.1 else -0.1));
+            const far = proj.transformPoint(.init(0, 0, if (hand == .left) 100 else -100));
+            try testing.expectApproxEqAbs(0, near.z, 1e-4);
+            try testing.expectApproxEqAbs(1, far.z, 1e-4);
+        }
+    }
+
+    test "an orthographic projection fits its size, whatever the depth" {
+        const m = Mat4f.orthographic(200, 100, 10, 110, .left);
+        try std.testing.expect(m.transformPoint(.init(100, -50, 10)).approxEql(.init(1, -1, 0), 1e-5));
+        try std.testing.expect(m.transformPoint(.init(100, 50, 110)).approxEql(.init(1, 1, 1), 1e-5));
+        try std.testing.expect(Mat4f.orthographic(200, 100, 10, 110, .right).transformPoint(.init(0, 0, -110)).approxEql(.init(0, 0, 1), 1e-5));
+    }
+
+    test "doubles and their casts" {
+        const far: Vec3d = .init(123456789.25, -0.5, 1e-3);
+        try testing.expectEqual(@as(f64, 123456789.25), far.add(.zero).x);
+        const near = Vec3f.init(1.5, -2, 3).cast(f64);
+        try testing.expectEqual(Vec3d.init(1.5, -2, 3), near);
+        try testing.expectEqual(Vec3f.init(1.5, -2, 3), near.cast(f32));
+        const turn = Quatd.fromAxisAngle(.unit_y, pi / 2.0);
+        const m = Mat4d.transform(far, turn, .one);
+        try testing.expectEqual(far, m.getTranslation());
+        try testing.expect(turn.toMat4().cast(f32).approxEql(turn.cast(f32).toMat4(), 1e-6));
+    }
+};
+
+test {
+    _ = tests;
 }

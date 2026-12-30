@@ -35,24 +35,30 @@ fn exists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-test "the newest hostfxr wins, previews and all" {
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    for ([_][]const u8{ "8.0.11", "10.0.0-rc.2", "10.0.1", "9.0.0", "not-a-version" }) |v| {
-        const sub = try std.fs.path.join(a, &.{ "host", "fxr", v });
-        defer a.free(sub);
-        try tmp.dir.createDirPath(io, sub);
-        const file = try std.fs.path.join(a, &.{ sub, fxr.library_name });
-        defer a.free(file);
-        try tmp.dir.writeFile(io, .{ .sub_path = file, .data = "" });
+const tests = struct {
+    test "the newest hostfxr wins, previews and all" {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        for ([_][]const u8{ "8.0.11", "10.0.0-rc.2", "10.0.1", "9.0.0", "not-a-version" }) |v| {
+            const sub = try std.fs.path.join(a, &.{ "host", "fxr", v });
+            defer a.free(sub);
+            try tmp.dir.createDirPath(io, sub);
+            const file = try std.fs.path.join(a, &.{ sub, fxr.library_name });
+            defer a.free(file);
+            try tmp.dir.writeFile(io, .{ .sub_path = file, .data = "" });
+        }
+        const dotnet_root = try tmp.dir.realPathFileAlloc(io, ".", a);
+        defer a.free(dotnet_root);
+        const got = (try hostfxr(a, io, dotnet_root)).?;
+        defer a.free(got);
+        const want = try std.fs.path.join(a, &.{ dotnet_root, "host", "fxr", "10.0.1", fxr.library_name });
+        defer a.free(want);
+        try std.testing.expectEqualStrings(want, got);
     }
-    const dotnet_root = try tmp.dir.realPathFileAlloc(io, ".", a);
-    defer a.free(dotnet_root);
-    const got = (try hostfxr(a, io, dotnet_root)).?;
-    defer a.free(got);
-    const want = try std.fs.path.join(a, &.{ dotnet_root, "host", "fxr", "10.0.1", fxr.library_name });
-    defer a.free(want);
-    try std.testing.expectEqualStrings(want, got);
+};
+
+test {
+    _ = tests;
 }

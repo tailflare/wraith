@@ -380,97 +380,103 @@ const X86 = struct {
     };
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn gone(p: *Path) void {
-    if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
-}
+    fn gone(p: *Path) void {
+        if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
+    }
 
-test "presents and resets, till it's destroyed" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    const d: devices.Device = try .create(null);
-    defer d.destroy();
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-    {
+    test "presents and resets, till it's destroyed" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        const d: devices.Device = try .create(null);
+        defer d.destroy();
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+        {
+            defer gone(p);
+            p.enable();
+            try testing.expect(d.present() and d.present());
+            try testing.expectEqual(1, recorder.attaches);
+            try testing.expectEqual(2, recorder.frames);
+            try testing.expect(recorder.in_order and recorder.shown == 2);
+            const f = recorder.last.?;
+            try testing.expectEqual(d.window, presents.windowOf(&f));
+            try testing.expectEqual(@intFromPtr(d.device), f.device.get().?.d3d8.device);
+            try testing.expectEqual(64, f.size.width);
+            try testing.expect(!f.fullscreen);
+
+            // Fails if anything in its default pool is still held
+            try testing.expect(d.reset(128, 96));
+            try testing.expectEqual(1, recorder.resizes);
+            try testing.expect(d.present());
+            try testing.expectEqual(96, recorder.last.?.size.height);
+        }
+        try testing.expect(d.present());
+        try testing.expectEqual(3, recorder.frames);
+    }
+
+    test "devices are hooked as they're made, and one taking over a window is reported" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        _ = try os.module.systemBase("d3d8.dll");
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .createEarly(testing.allocator, .of(presents.Recorder, &recorder));
         defer gone(p);
         p.enable();
-        try testing.expect(d.present() and d.present());
-        try testing.expectEqual(1, recorder.attaches);
-        try testing.expectEqual(2, recorder.frames);
-        try testing.expect(recorder.in_order and recorder.shown == 2);
-        const f = recorder.last.?;
-        try testing.expectEqual(d.window, presents.windowOf(&f));
-        try testing.expectEqual(@intFromPtr(d.device), f.device.get().?.d3d8.device);
-        try testing.expectEqual(64, f.size.width);
-        try testing.expect(!f.fullscreen);
+        try testing.expect(!p.watching());
+        const first: devices.Device = try .create(null);
+        defer first.destroy();
+        try testing.expect(p.watching());
+        try testing.expect(first.present());
+        try testing.expectEqual(@intFromPtr(first.device), recorder.last.?.device.get().?.d3d8.device);
+        try testing.expectEqual(first.window, presents.windowOf(&recorder.last.?));
 
-        // Fails if anything in its default pool is still held
+        const next: devices.Device = try .createOn(first.window, null);
+        defer next.destroy();
+        try testing.expect(next.present());
+        try testing.expectEqual(1, recorder.detaches);
+        try testing.expectEqual(@intFromPtr(next.device), recorder.last.?.device.get().?.d3d8.device);
+    }
+
+    test "fullscreen parameters are made a borderless window's" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        const d: devices.Device = try .create(null);
+        defer d.destroy();
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+        defer gone(p);
+        p.enable();
+        var params = devices.paramsFor(d.window, 640, 480, .D3DFMT_R5G6B5);
+        params.Windowed = sys.of(false);
+        params.FullScreen_RefreshRateInHz = 60;
+        try testing.expect(com.ok(d.device.Reset(&params)));
+        try testing.expect(sys.ok(params.Windowed));
+        try testing.expectEqual(.D3DSWAPEFFECT_COPY_VSYNC, params.SwapEffect);
+        try testing.expect(d.present());
+        try testing.expect(!recorder.last.?.fullscreen);
+    }
+
+    test "the next runtime hooks where this did, and knows a device's window" {
+        if (builtin.cpu.arch != .x86) return error.SkipZigTest;
+        _ = try os.module.systemBase("d3d8.dll");
+        var recorder: presents.Recorder = .{};
+        const listener: presents.Listener = .of(presents.Recorder, &recorder);
+        var p: *Path = try .createEarly(testing.allocator, listener);
+        defer gone(p);
+        p.enable();
+        const d: devices.Device = try .create(null);
+        defer d.destroy();
+        try testing.expect(d.present());
+        p = try handed.reloaded(p, listener);
+        p.enable();
+        try testing.expect(d.present());
+        try testing.expectEqual(2, recorder.attaches);
+        try testing.expectEqual(d.window, presents.windowOf(&recorder.last.?));
         try testing.expect(d.reset(128, 96));
         try testing.expectEqual(1, recorder.resizes);
-        try testing.expect(d.present());
-        try testing.expectEqual(96, recorder.last.?.size.height);
     }
-    try testing.expect(d.present());
-    try testing.expectEqual(3, recorder.frames);
-}
+};
 
-test "devices are hooked as they're made, and one taking over a window is reported" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    _ = try os.module.systemBase("d3d8.dll");
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .createEarly(testing.allocator, .of(presents.Recorder, &recorder));
-    defer gone(p);
-    p.enable();
-    try testing.expect(!p.watching());
-    const first: devices.Device = try .create(null);
-    defer first.destroy();
-    try testing.expect(p.watching());
-    try testing.expect(first.present());
-    try testing.expectEqual(@intFromPtr(first.device), recorder.last.?.device.get().?.d3d8.device);
-    try testing.expectEqual(first.window, presents.windowOf(&recorder.last.?));
-
-    const next: devices.Device = try .createOn(first.window, null);
-    defer next.destroy();
-    try testing.expect(next.present());
-    try testing.expectEqual(1, recorder.detaches);
-    try testing.expectEqual(@intFromPtr(next.device), recorder.last.?.device.get().?.d3d8.device);
-}
-
-test "fullscreen parameters are made a borderless window's" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    const d: devices.Device = try .create(null);
-    defer d.destroy();
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-    defer gone(p);
-    p.enable();
-    var params = devices.paramsFor(d.window, 640, 480, .D3DFMT_R5G6B5);
-    params.Windowed = sys.of(false);
-    params.FullScreen_RefreshRateInHz = 60;
-    try testing.expect(com.ok(d.device.Reset(&params)));
-    try testing.expect(sys.ok(params.Windowed));
-    try testing.expectEqual(.D3DSWAPEFFECT_COPY_VSYNC, params.SwapEffect);
-    try testing.expect(d.present());
-    try testing.expect(!recorder.last.?.fullscreen);
-}
-
-test "the next runtime hooks where this did, and knows a device's window" {
-    if (builtin.cpu.arch != .x86) return error.SkipZigTest;
-    _ = try os.module.systemBase("d3d8.dll");
-    var recorder: presents.Recorder = .{};
-    const listener: presents.Listener = .of(presents.Recorder, &recorder);
-    var p: *Path = try .createEarly(testing.allocator, listener);
-    defer gone(p);
-    p.enable();
-    const d: devices.Device = try .create(null);
-    defer d.destroy();
-    try testing.expect(d.present());
-    p = try handed.reloaded(p, listener);
-    p.enable();
-    try testing.expect(d.present());
-    try testing.expectEqual(2, recorder.attaches);
-    try testing.expectEqual(d.window, presents.windowOf(&recorder.last.?));
-    try testing.expect(d.reset(128, 96));
-    try testing.expectEqual(1, recorder.resizes);
+test {
+    _ = tests;
 }

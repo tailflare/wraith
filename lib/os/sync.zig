@@ -84,24 +84,30 @@ pub const Signal = struct {
     }
 };
 
-test "a signal lets one wait through per set, and wakes a waiting thread" {
-    var s: Signal = .{};
-    try std.testing.expect(!s.wait(0));
-    s.set();
-    s.set();
-    try std.testing.expect(s.wait(0));
-    try std.testing.expect(!s.wait(1));
-    const t = try std.Thread.spawn(.{}, Signal.set, .{&s});
-    try std.testing.expect(s.wait(5000));
-    t.join();
-}
+const tests = struct {
+    test "a signal lets one wait through per set, and wakes a waiting thread" {
+        var s: Signal = .{};
+        try std.testing.expect(!s.wait(0));
+        s.set();
+        s.set();
+        try std.testing.expect(s.wait(0));
+        try std.testing.expect(!s.wait(1));
+        const t = try std.Thread.spawn(.{}, Signal.set, .{&s});
+        try std.testing.expect(s.wait(5000));
+        t.join();
+    }
 
-test "a reader/writer lock" {
-    var l: RwLock = .{};
-    try std.testing.expect(l.tryLock());
-    try std.testing.expect(!l.tryLockShared());
-    l.unlock();
-    try std.testing.expect(l.tryLockShared());
-    try std.testing.expect(!l.tryLock());
-    l.unlockShared();
+    test "a reader/writer lock" {
+        var l: RwLock = .{};
+        try std.testing.expect(l.tryLock());
+        try std.testing.expect(!l.tryLockShared());
+        l.unlock();
+        try std.testing.expect(l.tryLockShared());
+        try std.testing.expect(!l.tryLock());
+        l.unlockShared();
+    }
+};
+
+test {
+    _ = tests;
 }

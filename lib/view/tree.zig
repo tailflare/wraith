@@ -65,15 +65,21 @@ pub fn Tree(comptime Row: type) type {
     };
 }
 
-test "found by key, until it's cut" {
-    const testing = std.testing;
-    var t: Tree(u8) = .init(testing.allocator);
-    defer t.deinit();
-    try t.add('a', 10, .{ .folds = true });
-    try t.add('b', 20, .{ .depth = 1 });
-    try testing.expectEqual('b', t.find(20).?.*);
-    try testing.expect(t.folds(10) and !t.folds(20) and !t.folds(30));
-    t.cut(1);
-    try testing.expectEqual(null, t.placeOf(20));
-    try testing.expect(t.at(1) == null and t.at(0).?.* == 'a');
+const tests = struct {
+    test "found by key, until it's cut" {
+        const testing = std.testing;
+        var t: Tree(u8) = .init(testing.allocator);
+        defer t.deinit();
+        try t.add('a', 10, .{ .folds = true });
+        try t.add('b', 20, .{ .depth = 1 });
+        try testing.expectEqual('b', t.find(20).?.*);
+        try testing.expect(t.folds(10) and !t.folds(20) and !t.folds(30));
+        t.cut(1);
+        try testing.expectEqual(null, t.placeOf(20));
+        try testing.expect(t.at(1) == null and t.at(0).?.* == 'a');
+    }
+};
+
+test {
+    _ = tests;
 }

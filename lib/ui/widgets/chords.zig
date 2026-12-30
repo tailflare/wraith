@@ -1,9 +1,6 @@
 //! `Wraith.Ui`'s keys as ImGui's.
-
-const std = @import("std");
 const c = @import("lib_imgui").c;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const fixed = @import("lib_view").keys.fixed;
 
 /// ImGui's for one, or 0 for a controller's or an axis.
 pub fn of(chord: Ui.Chord) c.ImGuiKeyChord {
@@ -45,11 +42,6 @@ pub fn isTyping(chord: c.ImGuiKeyChord) bool {
         c.ImGuiKey_A, c.ImGuiKey_C, c.ImGuiKey_F, c.ImGuiKey_V, c.ImGuiKey_X, c.ImGuiKey_Y, c.ImGuiKey_Z => true,
         else => false,
     };
-}
-
-test isTyping {
-    inline for (.{ "A", "Enter", "Escape", "Delete", "Ctrl+A", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Left", "Ctrl+Space", "Ctrl+Alt+E", "F3" }) |keys| try std.testing.expect(isTyping(of(fixed(keys).slice()[0])));
-    inline for (.{ "Ctrl+S", "Ctrl+L", "Ctrl+Enter", "Ctrl+Shift+A", "Alt+Enter", "Ctrl+1", "F5", "Ctrl+F8" }) |keys| try std.testing.expect(!isTyping(of(fixed(keys).slice()[0])));
 }
 
 pub fn keyOf(key: Ui.Key) c.ImGuiKey {
@@ -121,15 +113,29 @@ pub fn keyOf(key: Ui.Key) c.ImGuiKey {
     };
 }
 
-test "every key has its own" {
-    var seen: std.hash_map.Auto(c.ImGuiKey, Ui.Key) = .empty;
-    defer seen.deinit(std.testing.allocator);
-    for (std.enums.values(Ui.Key)) |k| {
-        try std.testing.expect(keyOf(k) != c.ImGuiKey_None);
-        const got = try seen.getOrPut(std.testing.allocator, keyOf(k));
-        try std.testing.expect(!got.found_existing);
+const tests = struct {
+    const std = @import("std");
+    const fixed = @import("lib_view").keys.fixed;
+
+    test isTyping {
+        inline for (.{ "A", "Enter", "Escape", "Delete", "Ctrl+A", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Left", "Ctrl+Space", "Ctrl+Alt+E", "F3" }) |keys| try std.testing.expect(isTyping(of(fixed(keys).slice()[0])));
+        inline for (.{ "Ctrl+S", "Ctrl+L", "Ctrl+Enter", "Ctrl+Shift+A", "Alt+Enter", "Ctrl+1", "F5", "Ctrl+F8" }) |keys| try std.testing.expect(!isTyping(of(fixed(keys).slice()[0])));
     }
-    try std.testing.expectEqual(c.ImGuiKey_F12, keyOf(.f12));
-    try std.testing.expectEqual(c.ImGuiMod_Ctrl | c.ImGuiKey_S, of(fixed("Ctrl+S").slice()[0]));
-    try std.testing.expectEqual(0, of(fixed("Pad1.A").slice()[0]));
+
+    test "every key has its own" {
+        var seen: std.hash_map.Auto(c.ImGuiKey, Ui.Key) = .empty;
+        defer seen.deinit(std.testing.allocator);
+        for (std.enums.values(Ui.Key)) |k| {
+            try std.testing.expect(keyOf(k) != c.ImGuiKey_None);
+            const got = try seen.getOrPut(std.testing.allocator, keyOf(k));
+            try std.testing.expect(!got.found_existing);
+        }
+        try std.testing.expectEqual(c.ImGuiKey_F12, keyOf(.f12));
+        try std.testing.expectEqual(c.ImGuiMod_Ctrl | c.ImGuiKey_S, of(fixed("Ctrl+S").slice()[0]));
+        try std.testing.expectEqual(0, of(fixed("Pad1.A").slice()[0]));
+    }
+};
+
+test {
+    _ = tests;
 }

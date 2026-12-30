@@ -1118,25 +1118,31 @@ fn problemOf(path: []const u8, why: []const u8) Problem {
     return .{ .message = message, .rest = rest };
 }
 
-test Place {
-    const t = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(t.allocator);
-    defer arena.deinit();
-    for ([_][]const u8{ "scripts/a.wrs", "example.tools:scripts/a.wrs" }, [_][]const u8{ Place.project, "example.tools" }) |key, id| {
-        const x: Place = .of(key);
-        try t.expectEqualStrings(id, x.plugin);
-        try t.expectEqualStrings("scripts/a.wrs", x.path);
-        try t.expectEqualStrings(key, try x.keyIn(arena.allocator()));
+const tests = struct {
+    test Place {
+        const t = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        for ([_][]const u8{ "scripts/a.wrs", "example.tools:scripts/a.wrs" }, [_][]const u8{ Place.project, "example.tools" }) |key, id| {
+            const x: Place = .of(key);
+            try t.expectEqualStrings(id, x.plugin);
+            try t.expectEqualStrings("scripts/a.wrs", x.path);
+            try t.expectEqualStrings(key, try x.keyIn(arena.allocator()));
+        }
     }
-}
 
-test problemOf {
-    const t = std.testing;
-    const lua = problemOf("a/x.wrs", "a/x.wrs:12: oh no\nstack traceback:\n\ta/x.wrs:15: in main");
-    try t.expect(lua.line == 12 and lua.column == 0);
-    try t.expectEqualStrings("oh no", lua.message);
-    const js = problemOf("x.wrs", "oh no: 3\n    at f (x.wrs:4:9)\n    at x.wrs:7:1");
-    try t.expect(js.line == 4 and js.column == 9);
-    try t.expectEqualStrings("oh no: 3", js.message);
-    try t.expectEqual(0, problemOf("x.wrs", "out of memory").line);
+    test problemOf {
+        const t = std.testing;
+        const lua = problemOf("a/x.wrs", "a/x.wrs:12: oh no\nstack traceback:\n\ta/x.wrs:15: in main");
+        try t.expect(lua.line == 12 and lua.column == 0);
+        try t.expectEqualStrings("oh no", lua.message);
+        const js = problemOf("x.wrs", "oh no: 3\n    at f (x.wrs:4:9)\n    at x.wrs:7:1");
+        try t.expect(js.line == 4 and js.column == 9);
+        try t.expectEqualStrings("oh no: 3", js.message);
+        try t.expectEqual(0, problemOf("x.wrs", "out of memory").line);
+    }
+};
+
+test {
+    _ = tests;
 }

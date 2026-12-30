@@ -133,27 +133,33 @@ fn CopyMemory(comptime source: CodeSource) type {
     };
 }
 
-test "sources" {
-    var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("Sources(live, disk)", try std.fmt.bufPrint(&buf, "{f}", .{Sources{ .snapshot = false }}));
-    try std.testing.expect(Sources.only(.disk).has(.disk) and !Sources.only(.disk).has(.live));
-    try std.testing.expectEqual(.snapshot, parseLabel("snapshot").?);
-    try std.testing.expectEqual(null, find(.live, 0, 1));
-}
+const tests = struct {
+    test "sources" {
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("Sources(live, disk)", try std.fmt.bufPrint(&buf, "{f}", .{Sources{ .snapshot = false }}));
+        try std.testing.expect(Sources.only(.disk).has(.disk) and !Sources.only(.disk).has(.live));
+        try std.testing.expectEqual(.snapshot, parseLabel("snapshot").?);
+        try std.testing.expectEqual(null, find(.live, 0, 1));
+    }
 
-test "copies read as memory" {
-    const Copy = struct {
-        const bytes = [_]u8{ 1, 2, 3, 4 };
-        fn provide(start: usize, len: usize) ?[*]const u8 {
-            if (start < 0x1000 or start + len > 0x1000 + bytes.len) return null;
-            return bytes[start - 0x1000 ..].ptr;
-        }
-    };
-    const previous = setProvider(.disk, Copy.provide);
-    defer _ = setProvider(.disk, previous);
-    const disk = memory(.disk).?;
-    try std.testing.expectEqual(0x0302, try disk.load(u16, 0x1001));
-    try std.testing.expectError(error.Unreadable, disk.load(u32, 0x1002));
-    try std.testing.expectError(error.Unwritable, disk.store(u8, 0x1000, 9));
-    try std.testing.expectEqual(null, memory(.live));
+    test "copies read as memory" {
+        const Copy = struct {
+            const bytes = [_]u8{ 1, 2, 3, 4 };
+            fn provide(start: usize, len: usize) ?[*]const u8 {
+                if (start < 0x1000 or start + len > 0x1000 + bytes.len) return null;
+                return bytes[start - 0x1000 ..].ptr;
+            }
+        };
+        const previous = setProvider(.disk, Copy.provide);
+        defer _ = setProvider(.disk, previous);
+        const disk = memory(.disk).?;
+        try std.testing.expectEqual(0x0302, try disk.load(u16, 0x1001));
+        try std.testing.expectError(error.Unreadable, disk.load(u32, 0x1002));
+        try std.testing.expectError(error.Unwritable, disk.store(u8, 0x1000, 9));
+        try std.testing.expectEqual(null, memory(.live));
+    }
+};
+
+test {
+    _ = tests;
 }

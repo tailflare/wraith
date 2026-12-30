@@ -16,8 +16,14 @@ pub fn say(buf: []u8, value: f64, by: f64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.[1]}", .{ value, places }) catch "";
 }
 
-test step {
-    try std.testing.expectApproxEqAbs(10, step(3, 24), 0.001);
-    try std.testing.expectApproxEqAbs(0.2, step(15, 2.6), 0.001);
-    try std.testing.expectApproxEqAbs(5, step(4, 20), 0.001);
+const tests = struct {
+    test step {
+        try std.testing.expectApproxEqAbs(10, step(3, 24), 0.001);
+        try std.testing.expectApproxEqAbs(0.2, step(15, 2.6), 0.001);
+        try std.testing.expectApproxEqAbs(5, step(4, 20), 0.001);
+    }
+};
+
+test {
+    _ = tests;
 }

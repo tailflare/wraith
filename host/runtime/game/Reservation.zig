@@ -109,63 +109,69 @@ pub fn free(r: *Reservation) void {
     a.destroy(r);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "places are claimed before buffers and jumps are found room, and all go together" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const c = h.game.code();
-    const page = try os.memory.allocAny(64);
-    defer os.memory.free(page);
-    const at = @intFromPtr(page.ptr);
-    const r = try h.get(c.reserve(&.{.{ .address = at, .size = 5 }}, &.{ .{ .size = 100 }, .{ .size = 100, .near = @intFromPtr(&Game.Harness.init) } }));
-    const claimed = h.game.claims().at(at + 4, 1);
-    try testing.expectEqual(1, claimed.len);
-    try testing.expectEqual(.reserved, claimed[0].kind);
-    try testing.expectEqualStrings(h.game.owner.id, claimed[0].plugin.slice());
+    test "places are claimed before buffers and jumps are found room, and all go together" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const c = h.game.code();
+        const page = try os.memory.allocAny(64);
+        defer os.memory.free(page);
+        const at = @intFromPtr(page.ptr);
+        const r = try h.get(c.reserve(&.{.{ .address = at, .size = 5 }}, &.{ .{ .size = 100 }, .{ .size = 100, .near = @intFromPtr(&Game.Harness.init) } }));
+        const claimed = h.game.claims().at(at + 4, 1);
+        try testing.expectEqual(1, claimed.len);
+        try testing.expectEqual(.reserved, claimed[0].kind);
+        try testing.expectEqualStrings(h.game.owner.id, claimed[0].plugin.slice());
 
-    var starts: [2]usize = undefined;
-    @memcpy(&starts, r.buffers());
-    for (starts) |start| {
-        try testing.expect(std.mem.allEqual(u8, @as([*]const u8, @ptrFromInt(start))[0..100], 0));
-        var found = false;
-        for (h.game.claims().at(start, 1)) |x| found = found or x.kind == .memory;
-        try testing.expect(found);
+        var starts: [2]usize = undefined;
+        @memcpy(&starts, r.buffers());
+        for (starts) |start| {
+            try testing.expect(std.mem.allEqual(u8, @as([*]const u8, @ptrFromInt(start))[0..100], 0));
+            var found = false;
+            for (h.game.claims().at(start, 1)) |x| found = found or x.kind == .memory;
+            try testing.expect(found);
+        }
+
+        // Its own plugin writes there, and nobody else
+        (try h.get(c.patchBytes(@ptrFromInt(at), &.{ 1, 2, 3, 4, 5 }, .{}))).drop();
+        try testing.expect(claims.refuses(.patch, at, 5, .of("example.other")));
+        const other = try claims.add(.reserved, at + 32, 4, .of("example.other"));
+        try testing.expectError(error.AlreadyPatched, c.reserve(&.{ .{ .address = at + 16, .size = 4 }, .{ .address = at + 32, .size = 4 } }, &.{}));
+        claims.drop(other);
+        try testing.expect(claims.isFree(at + 16, 20));
+
+        r.drop();
+        try testing.expect(claims.isFree(at, 64));
+        try testing.expectEqual(0, h.game.claims().at(starts[0], 1).len);
     }
 
-    // Its own plugin writes there, and nobody else
-    (try h.get(c.patchBytes(@ptrFromInt(at), &.{ 1, 2, 3, 4, 5 }, .{}))).drop();
-    try testing.expect(claims.refuses(.patch, at, 5, .of("example.other")));
-    const other = try claims.add(.reserved, at + 32, 4, .of("example.other"));
-    try testing.expectError(error.AlreadyPatched, c.reserve(&.{ .{ .address = at + 16, .size = 4 }, .{ .address = at + 32, .size = 4 } }, &.{}));
-    claims.drop(other);
-    try testing.expect(claims.isFree(at + 16, 20));
+    test "a jump to somewhere far is claimed, shared, and goes with its reservation" {
+        if (@sizeOf(usize) != 8) return error.SkipZigTest;
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const from = @intFromPtr(&Game.Harness.init);
+        // Apart from the exe on every run
+        const to = try os.memory.allocAny(64);
+        defer os.memory.free(to);
+        // mov eax, 43 then ret
+        @memcpy(to[0..6], &[_]u8{ 0xB8, 43, 0, 0, 0, 0xC3 });
+        if (isNear(from, @intFromPtr(to.ptr))) return error.SkipZigTest;
+        const r = try h.get(h.game.code().reserve(&.{}, &.{}));
+        try testing.expectEqual(from + 64, try h.get(r.relay(from, from + 64)));
+        const through = try h.get(r.relay(from, @intFromPtr(to.ptr)));
+        try testing.expect(isNear(from, through));
+        try testing.expectEqual(43, @as(*const fn () callconv(.c) u32, @ptrFromInt(through))());
+        try testing.expectEqual(through, try h.get(r.relay(from + 8, @intFromPtr(to.ptr))));
+        try testing.expectEqual(.relay, h.game.claims().at(through, 1)[0].kind);
+        r.drop();
+        try testing.expectEqual(0, h.game.claims().at(through, 1).len);
+    }
+};
 
-    r.drop();
-    try testing.expect(claims.isFree(at, 64));
-    try testing.expectEqual(0, h.game.claims().at(starts[0], 1).len);
-}
-
-test "a jump to somewhere far is claimed, shared, and goes with its reservation" {
-    if (@sizeOf(usize) != 8) return error.SkipZigTest;
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const from = @intFromPtr(&Game.Harness.init);
-    // Apart from the exe on every run
-    const to = try os.memory.allocAny(64);
-    defer os.memory.free(to);
-    // mov eax, 43 then ret
-    @memcpy(to[0..6], &[_]u8{ 0xB8, 43, 0, 0, 0, 0xC3 });
-    if (isNear(from, @intFromPtr(to.ptr))) return error.SkipZigTest;
-    const r = try h.get(h.game.code().reserve(&.{}, &.{}));
-    try testing.expectEqual(from + 64, try h.get(r.relay(from, from + 64)));
-    const through = try h.get(r.relay(from, @intFromPtr(to.ptr)));
-    try testing.expect(isNear(from, through));
-    try testing.expectEqual(43, @as(*const fn () callconv(.c) u32, @ptrFromInt(through))());
-    try testing.expectEqual(through, try h.get(r.relay(from + 8, @intFromPtr(to.ptr))));
-    try testing.expectEqual(.relay, h.game.claims().at(through, 1)[0].kind);
-    r.drop();
-    try testing.expectEqual(0, h.game.claims().at(through, 1).len);
+test {
+    _ = tests;
 }

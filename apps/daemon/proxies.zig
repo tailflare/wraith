@@ -152,40 +152,46 @@ pub fn stage(a: std.mem.Allocator, dir: std.Io.Dir, top: []const u8) ![]const u8
     return exe;
 }
 
-test "they go in beside a game, never over another's, and come out" {
-    const testing = std.testing;
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const exe = try stage(a, tmp.dir, top);
-    try tmp.dir.writeFile(io, .{ .sub_path = "game/version.dll", .data = "another mod's" });
-    const f: Folder = .{ .a = a, .io = io, .exe = exe };
-    const bin = try std.fs.path.join(a, &.{ top, "wraith" });
+const tests = struct {
+    test "they go in beside a game, never over another's, and come out" {
+        const testing = std.testing;
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const exe = try stage(a, tmp.dir, top);
+        try tmp.dir.writeFile(io, .{ .sub_path = "game/version.dll", .data = "another mod's" });
+        const f: Folder = .{ .a = a, .io = io, .exe = exe };
+        const bin = try std.fs.path.join(a, &.{ top, "wraith" });
 
-    try testing.expectEqual(null, try f.find());
-    // version's taken, so winmm
-    const log = try std.fs.path.join(a, &.{ top, "logs", "proxy.log" });
-    const tell: Tell = .{ .where = "C:\\example", .log = log };
-    const p = try f.put(bin, .{ .where = "C:\\example", .pipe = "a-pipe", .log = log }, null);
-    try testing.expectEqual(.winmm, p.dll);
-    try testing.expectEqualStrings(bits, @tagName(p.arch));
-    var buf: [4096]u8 = undefined;
-    const said = try tmp.dir.readFile(io, "game/wraith_path.txt", &buf);
-    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "C:\\example\r\na-pipe\r\n{s}\r\n", .{log}), said);
-    try testing.expectError(error.NotOurs, f.put(bin, tell, .version));
-    try testing.expectEqual(.winmm, (try f.find()).?.dll);
+        try testing.expectEqual(null, try f.find());
+        // version's taken, so winmm
+        const log = try std.fs.path.join(a, &.{ top, "logs", "proxy.log" });
+        const tell: Tell = .{ .where = "C:\\example", .log = log };
+        const p = try f.put(bin, .{ .where = "C:\\example", .pipe = "a-pipe", .log = log }, null);
+        try testing.expectEqual(.winmm, p.dll);
+        try testing.expectEqualStrings(bits, @tagName(p.arch));
+        var buf: [4096]u8 = undefined;
+        const said = try tmp.dir.readFile(io, "game/wraith_path.txt", &buf);
+        try testing.expectEqualStrings(try std.fmt.allocPrint(a, "C:\\example\r\na-pipe\r\n{s}\r\n", .{log}), said);
+        try testing.expectError(error.NotOurs, f.put(bin, tell, .version));
+        try testing.expectEqual(.winmm, (try f.find()).?.dll);
 
-    // Using another name replaces the old one
-    _ = try f.put(bin, tell, .dsound);
-    try testing.expectEqual(.dsound, (try f.find()).?.dll);
-    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/winmm.dll", .{}));
+        // Using another name replaces the old one
+        _ = try f.put(bin, tell, .dsound);
+        try testing.expectEqual(.dsound, (try f.find()).?.dll);
+        try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/winmm.dll", .{}));
 
-    try testing.expect(try f.remove());
-    try testing.expect(!try f.remove());
-    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/wraith_path.txt", .{}));
-    try testing.expectEqualStrings("another mod's", try tmp.dir.readFile(io, "game/version.dll", &buf));
+        try testing.expect(try f.remove());
+        try testing.expect(!try f.remove());
+        try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/wraith_path.txt", .{}));
+        try testing.expectEqualStrings("another mod's", try tmp.dir.readFile(io, "game/version.dll", &buf));
+    }
+};
+
+test {
+    _ = tests;
 }

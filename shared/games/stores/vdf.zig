@@ -124,26 +124,32 @@ const Parser = struct {
     }
 };
 
-test parse {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const root = try parse(arena.allocator(),
-        \\// Steam's library folders
-        \\"libraryfolders"
-        \\{
-        \\    "0"
-        \\    {
-        \\        "path"        "C:\\Program Files (x86)\\Steam"
-        \\        "label"        "say \"hi\""
-        \\        "apps" { "228980" "1234" } [$WIN32]
-        \\    }
-        \\    bare word
-        \\}
-    );
-    const library = root.object("LibraryFolders").?.object("0").?;
-    try std.testing.expectEqualStrings("C:\\Program Files (x86)\\Steam", library.string("path").?);
-    try std.testing.expectEqualStrings("say \"hi\"", library.string("label").?);
-    try std.testing.expectEqualStrings("1234", library.object("apps").?.string("228980").?);
-    try std.testing.expectEqualStrings("word", root.object("libraryfolders").?.string("bare").?);
-    try std.testing.expectError(error.InvalidVdf, parse(arena.allocator(), "\"unclosed\" { \"a\" \"b\""));
+const tests = struct {
+    test parse {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const root = try parse(arena.allocator(),
+            \\// Steam's library folders
+            \\"libraryfolders"
+            \\{
+            \\    "0"
+            \\    {
+            \\        "path"        "C:\\Program Files (x86)\\Steam"
+            \\        "label"        "say \"hi\""
+            \\        "apps" { "228980" "1234" } [$WIN32]
+            \\    }
+            \\    bare word
+            \\}
+        );
+        const library = root.object("LibraryFolders").?.object("0").?;
+        try std.testing.expectEqualStrings("C:\\Program Files (x86)\\Steam", library.string("path").?);
+        try std.testing.expectEqualStrings("say \"hi\"", library.string("label").?);
+        try std.testing.expectEqualStrings("1234", library.object("apps").?.string("228980").?);
+        try std.testing.expectEqualStrings("word", root.object("libraryfolders").?.string("bare").?);
+        try std.testing.expectError(error.InvalidVdf, parse(arena.allocator(), "\"unclosed\" { \"a\" \"b\""));
+    }
+};
+
+test {
+    _ = tests;
 }

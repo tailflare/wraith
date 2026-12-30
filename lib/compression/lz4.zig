@@ -373,28 +373,34 @@ fn addLength(a: Allocator, out: *std.ArrayList(u8), n: usize) error{OutOfMemory}
     try out.append(a, @intCast(left));
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a frame from elsewhere, as far as it's wanted" {
-    // abc, then 20 more of it, then xy, then a plain block, with checksums and a size
-    const data = "\x04\x22\x4D\x18\x7C\x40" ++ "\x1C\x00\x00\x00\x00\x00\x00\x00" ++ "?" ++
-        "\x0A\x00\x00\x00" ++ "\x3Fabc\x03\x00\x01\x20xy" ++ "----" ++
-        "\x03\x00\x00\x80" ++ "123" ++ "----" ++ "\x00\x00\x00\x00";
-    const whole = "abcabcabcabcabcabcabcabxy123";
-    try testing.expectEqual(whole.len, sizeSaid(data).?);
-    try testing.expectEqual(whole.len, try frameSize(data));
-    var out: [64]u8 = undefined;
-    for (0..whole.len + 1) |n| {
-        try testing.expectEqual(n, try frame(data, out[0..n]));
-        try testing.expectEqualStrings(whole[0..n], out[0..n]);
+    test "a frame from elsewhere, as far as it's wanted" {
+        // abc, then 20 more of it, then xy, then a plain block, with checksums and a size
+        const data = "\x04\x22\x4D\x18\x7C\x40" ++ "\x1C\x00\x00\x00\x00\x00\x00\x00" ++ "?" ++
+            "\x0A\x00\x00\x00" ++ "\x3Fabc\x03\x00\x01\x20xy" ++ "----" ++
+            "\x03\x00\x00\x80" ++ "123" ++ "----" ++ "\x00\x00\x00\x00";
+        const whole = "abcabcabcabcabcabcabcabxy123";
+        try testing.expectEqual(whole.len, sizeSaid(data).?);
+        try testing.expectEqual(whole.len, try frameSize(data));
+        var out: [64]u8 = undefined;
+        for (0..whole.len + 1) |n| {
+            try testing.expectEqual(n, try frame(data, out[0..n]));
+            try testing.expectEqualStrings(whole[0..n], out[0..n]);
+        }
+        try testing.expectEqual(whole.len, try frame(data, &out));
+        try testing.expectError(error.Corrupt, frame(data[0..30], &out));
+        try testing.expectError(error.Corrupt, frame("not a frame", &out));
+        try testing.expectError(error.Unsupported, frame("\x04\x22\x4D\x18\x61\x40?????", &out));
     }
-    try testing.expectEqual(whole.len, try frame(data, &out));
-    try testing.expectError(error.Corrupt, frame(data[0..30], &out));
-    try testing.expectError(error.Corrupt, frame("not a frame", &out));
-    try testing.expectError(error.Unsupported, frame("\x04\x22\x4D\x18\x61\x40?????", &out));
-}
 
-test "blocks that are cut short or wrong" {
-    var out: [8]u8 = undefined;
-    for ([_][]const u8{ &.{ 0x10, 'a', 2, 0 }, &.{0xF0}, &.{ 0x10, 'a', 1 }, &.{ 0x10, 'a', 1, 0 }, "" }) |data| try testing.expectError(error.Corrupt, block(data, &out));
+    test "blocks that are cut short or wrong" {
+        var out: [8]u8 = undefined;
+        for ([_][]const u8{ &.{ 0x10, 'a', 2, 0 }, &.{0xF0}, &.{ 0x10, 'a', 1 }, &.{ 0x10, 'a', 1, 0 }, "" }) |data| try testing.expectError(error.Corrupt, block(data, &out));
+    }
+};
+
+test {
+    _ = tests;
 }

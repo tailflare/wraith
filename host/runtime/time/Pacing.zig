@@ -208,29 +208,35 @@ const Point = opaque {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a late frame doesn't put off the next, unless it's more than a whole one" {
-    var b: Beat = .{};
-    try testing.expectEqual(1000, b.next(1000, 50));
-    try testing.expectEqual(1050, b.next(1010, 50));
-    // 20 late
-    try testing.expectEqual(1100, b.next(1120, 50));
-    try testing.expectEqual(1150, b.next(1125, 50));
-    // 100 late
-    try testing.expectEqual(1300, b.next(1300, 50));
-    try testing.expectEqual(1350, b.next(1300, 50));
-    // A shorter step
-    try testing.expectEqual(1310, b.next(1310, 10));
-}
+    test "a late frame doesn't put off the next, unless it's more than a whole one" {
+        var b: Beat = .{};
+        try testing.expectEqual(1000, b.next(1000, 50));
+        try testing.expectEqual(1050, b.next(1010, 50));
+        // 20 late
+        try testing.expectEqual(1100, b.next(1120, 50));
+        try testing.expectEqual(1150, b.next(1125, 50));
+        // 100 late
+        try testing.expectEqual(1300, b.next(1300, 50));
+        try testing.expectEqual(1350, b.next(1300, 50));
+        // A shorter step
+        try testing.expectEqual(1310, b.next(1310, 10));
+    }
 
-test "a frame's given the longest of the last ones, and room, once there are enough" {
-    var w: Work = .{};
-    for (0..31) |_| w.add(1000);
-    try testing.expectEqual(std.math.maxInt(u64), w.needs());
-    w.add(8000);
-    try testing.expectEqual(9000 + std.time.ns_per_ms, w.needs());
-    // It's forgotten in time
-    for (0..32) |_| w.add(800);
-    try testing.expectEqual(900 + std.time.ns_per_ms, w.needs());
+    test "a frame's given the longest of the last ones, and room, once there are enough" {
+        var w: Work = .{};
+        for (0..31) |_| w.add(1000);
+        try testing.expectEqual(std.math.maxInt(u64), w.needs());
+        w.add(8000);
+        try testing.expectEqual(9000 + std.time.ns_per_ms, w.needs());
+        // It's forgotten in time
+        for (0..32) |_| w.add(800);
+        try testing.expectEqual(900 + std.time.ns_per_ms, w.needs());
+    }
+};
+
+test {
+    _ = tests;
 }

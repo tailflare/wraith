@@ -168,40 +168,46 @@ fn write(s: *const Slot) void {
     if (logged.load(.monotonic) == most) log.warn("too many faults, not logging any more", .{});
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Takes calls to what isn't code, as another tool's handler would.
-fn takeCall(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
-    if (info.ExceptionRecord.?.ExceptionCode != os.sys.Win32.Foundation.STATUS_ACCESS_VIOLATION) return Debug.EXCEPTION_CONTINUE_SEARCH;
-    const context = info.ContextRecord.?;
-    // Returns to the caller
-    if (builtin.cpu.arch == .x86) {
-        context.Eip = @as(*const u32, @ptrFromInt(context.Esp)).*;
-        context.Esp += 4;
-    } else {
-        context.Rip = @as(*const u64, @ptrFromInt(context.Rsp)).*;
-        context.Rsp += 8;
-    }
-    return Debug.EXCEPTION_CONTINUE_EXECUTION;
-}
-
-test "logs a fault in the exe that another handler takes, but not one elsewhere" {
-    const level = testing.log_level;
-    testing.log_level = .err;
-    defer testing.log_level = level;
-    const theirs = Debug.AddVectoredExceptionHandler(1, takeCall) orelse return error.CantInstall;
-    defer _ = Debug.RemoveVectoredExceptionHandler(theirs);
-    const page = try testing.allocator.alloc(u8, 16);
-    defer testing.allocator.free(page);
-    for ([_]usize{ os.module.mainBase(), @intFromPtr(page.ptr) }, [_]u32{ 1, 0 }) |at, expected| {
-        {
-            try start();
-            defer stop();
-            var target = at;
-            const call: *const fn () callconv(.c) void = @ptrFromInt(@as(*volatile usize, &target).*);
-            call();
+    /// Takes calls to what isn't code, as another tool's handler would.
+    fn takeCall(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
+        if (info.ExceptionRecord.?.ExceptionCode != os.sys.Win32.Foundation.STATUS_ACCESS_VIOLATION) return Debug.EXCEPTION_CONTINUE_SEARCH;
+        const context = info.ContextRecord.?;
+        // Returns to the caller
+        if (builtin.cpu.arch == .x86) {
+            context.Eip = @as(*const u32, @ptrFromInt(context.Esp)).*;
+            context.Esp += 4;
+        } else {
+            context.Rip = @as(*const u64, @ptrFromInt(context.Rsp)).*;
+            context.Rsp += 8;
         }
-        flush();
-        try testing.expectEqual(expected, logged.load(.monotonic));
+        return Debug.EXCEPTION_CONTINUE_EXECUTION;
     }
+
+    test "logs a fault in the exe that another handler takes, but not one elsewhere" {
+        const level = testing.log_level;
+        testing.log_level = .err;
+        defer testing.log_level = level;
+        const theirs = Debug.AddVectoredExceptionHandler(1, takeCall) orelse return error.CantInstall;
+        defer _ = Debug.RemoveVectoredExceptionHandler(theirs);
+        const page = try testing.allocator.alloc(u8, 16);
+        defer testing.allocator.free(page);
+        for ([_]usize{ os.module.mainBase(), @intFromPtr(page.ptr) }, [_]u32{ 1, 0 }) |at, expected| {
+            {
+                try start();
+                defer stop();
+                var target = at;
+                const call: *const fn () callconv(.c) void = @ptrFromInt(@as(*volatile usize, &target).*);
+                call();
+            }
+            flush();
+            try testing.expectEqual(expected, logged.load(.monotonic));
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

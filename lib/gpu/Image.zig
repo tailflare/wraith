@@ -92,30 +92,34 @@ pub fn size(image: *const Image) math.Vec2f {
     return .{ .x = @floatFromInt(image.levels[0].width), .y = @floatFromInt(image.levels[0].height) };
 }
 
-// Tests
+pub const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    /// A PNG, its left half red and its right blue.
+    pub fn testFile(width: u32, height: u32) ![]u8 {
+        const raw = try Raw.init(testing.allocator, .{ .width = width, .height = height });
+        defer raw.deinit();
+        for (raw.data, 0..) |*p, i| p.* = if (i % width < width / 2) .{ .r = 255 } else .{ .b = 255 };
+        return texzel.writeFile(testing.allocator, .png, Rgba, raw, .{});
+    }
 
-/// A PNG, its left half red and its right blue.
-pub fn testFile(width: u32, height: u32) ![]u8 {
-    const raw = try Raw.init(testing.allocator, .{ .width = width, .height = height });
-    defer raw.deinit();
-    for (raw.data, 0..) |*p, i| p.* = if (i % width < width / 2) .{ .r = 255 } else .{ .b = 255 };
-    return texzel.writeFile(testing.allocator, .png, Rgba, raw, .{});
-}
+    test "kept no bigger than it's drawn, and nothing without the memory" {
+        const file = try testFile(64, 32);
+        defer testing.allocator.free(file);
+        const image = try read(testing.allocator, file, .{ .width = 16, .height = 5 });
+        defer image.release();
+        try testing.expectEqual(math.Vec2f{ .x = 16, .y = 8 }, image.size());
+        try testing.expectEqual(5, image.levels.len);
+        try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, image.levels[1].data[0..4].*);
+        try testing.expectError(error.Unreadable, read(testing.allocator, "nothing", null));
+        try testing.checkAllAllocationFailures(testing.allocator, struct {
+            fn go(a: std.mem.Allocator, bytes: []const u8) !void {
+                (try read(a, bytes, .{ .width = 16, .height = 8 })).release();
+            }
+        }.go, .{file});
+    }
+};
 
-test "kept no bigger than it's drawn, and nothing without the memory" {
-    const file = try testFile(64, 32);
-    defer testing.allocator.free(file);
-    const image = try read(testing.allocator, file, .{ .width = 16, .height = 5 });
-    defer image.release();
-    try testing.expectEqual(math.Vec2f{ .x = 16, .y = 8 }, image.size());
-    try testing.expectEqual(5, image.levels.len);
-    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, image.levels[1].data[0..4].*);
-    try testing.expectError(error.Unreadable, read(testing.allocator, "nothing", null));
-    try testing.checkAllAllocationFailures(testing.allocator, struct {
-        fn go(a: std.mem.Allocator, bytes: []const u8) !void {
-            (try read(a, bytes, .{ .width = 16, .height = 8 })).release();
-        }
-    }.go, .{file});
+test {
+    _ = tests;
 }

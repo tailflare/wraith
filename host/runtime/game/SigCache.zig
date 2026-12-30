@@ -179,61 +179,67 @@ fn write(io: std.Io, path: []const u8, text: []const u8) !void {
     try file.replace(io);
 }
 
-const testing = std.testing;
-
 fn find(text: mem.Range, pattern: []const u8) !usize {
     var buf: [64]?u8 = undefined;
     return text.scanPatternFirst("example", try mem.pattern.parseInto(pattern, &buf)).unwrap();
 }
 
-test "what's found is kept for the next run, as it changes, unless its module's build isn't the same" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-    defer testing.allocator.free(folder);
-    const path = try std.fs.path.join(testing.allocator, &.{ folder, "games", "example.sigs" });
-    defer testing.allocator.free(path);
-    try mem.probe.init();
-    defer mem.probe.deinit();
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-    defer fibers.deinit();
+const tests = struct {
+    const testing = std.testing;
 
-    const text = try mem.Module.main().code();
-    const at = at: {
+    test "what's found is kept for the next run, as it changes, unless its module's build isn't the same" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(folder);
+        const path = try std.fs.path.join(testing.allocator, &.{ folder, "games", "example.sigs" });
+        defer testing.allocator.free(path);
+        try mem.probe.init();
+        defer mem.probe.deinit();
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+        defer fibers.deinit();
+
+        const text = try mem.Module.main().code();
+        const at = at: {
+            var c: SigCache = undefined;
+            try c.open(testing.allocator, &fibers, path);
+            defer c.close();
+            break :at try find(text, "C3 ?? ?? ??");
+        };
+        const module = mem.Module.main();
+        const build = Build.of(module.base).?;
+        const name = (try module.name(testing.allocator)).?;
+        defer testing.allocator.free(name);
+        const file = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
+        defer testing.allocator.free(file);
+        const expected = try std.fmt.allocPrint(testing.allocator, "{s}\n{x} live {s}\t{x}\t{x}\t{x}\t{x}\t1\tC3 ?? ?? ??\n", .{ header, at - module.base, name, build.stamp, build.size, text.start - module.base, text.len });
+        defer testing.allocator.free(expected);
+        try testing.expectEqualStrings(expected, file);
+
+        // Another build's is dropped, and what isn't a line skipped
+        const more = try std.fmt.allocPrint(testing.allocator, "{s}10 live {s}\t{x}\t{x}\t0\t10\t1\t90\nnothing\n10 live absent.dll\t1\t2\t0\t10\t1\t90\n11 live cut", .{ file, name, build.stamp +% 1, build.size });
+        defer testing.allocator.free(more);
+        try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = path, .data = more });
         var c: SigCache = undefined;
         try c.open(testing.allocator, &fibers, path);
         defer c.close();
-        break :at try find(text, "C3 ?? ?? ??");
-    };
-    const module = mem.Module.main();
-    const build = Build.of(module.base).?;
-    const name = (try module.name(testing.allocator)).?;
-    defer testing.allocator.free(name);
-    const file = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
-    defer testing.allocator.free(file);
-    const expected = try std.fmt.allocPrint(testing.allocator, "{s}\n{x} live {s}\t{x}\t{x}\t{x}\t{x}\t1\tC3 ?? ?? ??\n", .{ header, at - module.base, name, build.stamp, build.size, text.start - module.base, text.len });
-    defer testing.allocator.free(expected);
-    try testing.expectEqualStrings(expected, file);
+        try testing.expectEqual(2, c.hits.count());
+        const hit = mem.scans.cached(text.start, text.len, "C3 ?? ?? ??", true).?;
+        try testing.expectEqual(at, hit.at);
+        try testing.expectEqual(.live, hit.source);
+        try testing.expectEqual(null, mem.scans.cached(text.start, text.len, "C3 ?? ?? ??", false));
 
-    // Another build's is dropped, and what isn't a line skipped
-    const more = try std.fmt.allocPrint(testing.allocator, "{s}10 live {s}\t{x}\t{x}\t0\t10\t1\t90\nnothing\n10 live absent.dll\t1\t2\t0\t10\t1\t90\n11 live cut", .{ file, name, build.stamp +% 1, build.size });
-    defer testing.allocator.free(more);
-    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = path, .data = more });
-    var c: SigCache = undefined;
-    try c.open(testing.allocator, &fibers, path);
-    defer c.close();
-    try testing.expectEqual(2, c.hits.count());
-    const hit = mem.scans.cached(text.start, text.len, "C3 ?? ?? ??", true).?;
-    try testing.expectEqual(at, hit.at);
-    try testing.expectEqual(.live, hit.source);
-    try testing.expectEqual(null, mem.scans.cached(text.start, text.len, "C3 ?? ?? ??", false));
+        // A spot that stopped matching is looked for again
+        mem.scans.remember(text.start, text.len, "C3 ?? ?? ??", true, .{ .at = at + 1 });
+        if (@as(*const u8, @ptrFromInt(at + 1)).* != 0xC3) try testing.expectEqual(at, try find(text, "C3 ?? ?? ??"));
+        c.save();
+        const again = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
+        defer testing.allocator.free(again);
+        try testing.expectEqual(3, std.mem.countScalar(u8, again, '\n'));
+    }
+};
 
-    // A spot that stopped matching is looked for again
-    mem.scans.remember(text.start, text.len, "C3 ?? ?? ??", true, .{ .at = at + 1 });
-    if (@as(*const u8, @ptrFromInt(at + 1)).* != 0xC3) try testing.expectEqual(at, try find(text, "C3 ?? ?? ??"));
-    c.save();
-    const again = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .unlimited);
-    defer testing.allocator.free(again);
-    try testing.expectEqual(3, std.mem.countScalar(u8, again, '\n'));
+test {
+    _ = tests;
 }

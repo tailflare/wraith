@@ -412,218 +412,224 @@ fn isTypeBefore(next: []const u8) bool {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Checks each of `text`'s lines comes to the letters under it, one for each kind.
-fn expect(path: []const u8, comptime text: []const u8) !void {
-    const letters = "._\"en#koTf@,";
-    const a = testing.allocator;
-    var all: Languages = try .init(a);
-    defer all.deinit();
-    var spans: std.ArrayList(Span) = .empty;
-    defer spans.deinit(a);
-    var got: std.ArrayList(u8) = .empty;
-    defer got.deinit(a);
-    var state: State = .{};
-    var bad = false;
-    var it = std.mem.splitScalar(u8, text, '\n');
-    while (it.next()) |x| {
-        const want = it.next().?;
-        state = try line(a, &all, all.of(path).?, x, state, &spans);
-        got.clearRetainingCapacity();
-        for (spans.items) |s| try got.appendNTimes(a, letters[@backingInt(s.kind)], s.end - got.items.len);
-        if (std.mem.eql(u8, want, got.items)) continue;
-        std.debug.print("{s}\n{s}\n{s} is wanted\n", .{ x, got.items, want });
-        bad = true;
-    }
-    try testing.expect(!bad);
-    try testing.expectEqual(0, state.len);
-}
-
-test "Skry" {
-    try expect("a.skry",
-        \\/// A car.
-        \\__________
-        \\[Size(0x40), Plain]
-        \\,@@@@,nnnn,,.@@@@@,
-        \\struct Car { speed: f32, next: ?*Car }
-        \\kkkkkk.TTT.,......,.TTT,.....,.ooTTT.,
-        \\fn steer(angle: f64, type: [Wheel; 4]) bool;
-        \\kk.fffff,.....,.TTT,.....,.,TTTTT,.n,,.TTTT,
-        \\[Export("a.dll!b\n")] static gear: u8;
-        \\,@@@@@@,""""""""ee",,.kkkkkk.....,.TT,
-    );
-}
-
-test "Lua" {
-    try expect("a.lua",
-        \\local t = [==[ a
-        \\kkkkk...o.""""""
-        \\ ]] still
-        \\"""""""""
-        \\]==] -- done
-        \\""""._______
-        \\return print("x\n", 0x10 .. t[1])
-        \\kkkkkk.fffff,""ee",.nnnn.,,..,n,,
-        \\--[[ a
-        \\______
-        \\]] mob:hurt('a\
-        \\__....,ffff,""e
-        \\b')
-        \\"",
-    );
-}
-
-test "JavaScript, with code in a string" {
-    try expect("a.js",
-        \\const a = `x ${f({b: 1}) + `${2}`} y
-        \\kkkkk...o."""eef,,.,.n,,.o."eene"e""
-        \\` / 2; /* on
-        \\".o.n,._____
-        \\ and */ function go(n) { return n / 2 / 1 }
-        \\_______.kkkkkkkk.ff,.,.,.kkkkkk...o.n.o.n.,
-        \\if (/a[/]b/g.test(s)) new Map().go('q
-        \\kk.,"""""""",ffff,.,,.kkk.TTT,,,ff,""
-        \\let x
-        \\kkk..
-    );
-}
-
-test "assembly" {
-    try expect("a.asm",
-        \\@again: LOCK xadd DWORD ptr fs:[rax+8*RCX-10h], r8d ; more
-        \\ffffff,.kkkk.kkkk.TTTTT.kkk.##,,###ono###onnn,,.###.______
-        \\original
-        \\kkkkkkkk
-        \\call kernel32.dll!Sleep // it
-        \\kkkk...................._____
-        \\  vaddps zmm1{k1}{z}, zmm2, [game.exe+0x10]
-        \\..kkkkkk.####,##,,.,,.####,.,........onnnn,
-        \\x: db "a;b", x"12 FF"
-        \\f,.TT.""""",.""""""""
-        \\dd (float)1.5
-        \\TT.,TTTTT,nnn
-        \\fld st(0)
-        \\kkk.##,n,
-        \\jmp @again
-        \\kkk.......
-    );
-}
-
-test "others' code in Skry's" {
-    try expect("a.wrs",
-        \\[Key("F5")] namespace A;
-        \\,@@@,"""",,.kkkkkkkkk.T,
-        \\code js { let a = {}; } // it
-        \\kkkk.kk.,.kkk...o.,,,.,._____
-        \\fn f(a: i32 = 2) void lua {
-        \\kk.f,.,.TTT.o.n,.TTTT.kkk.,
-        \\    if a then -- b
-        \\....kk...kkkk.____
-        \\    }
-        \\....,
-        \\    x = [[
-        \\......o.""
-        \\}
-        \\,
-        \\code bytes {
-        \\kkkk.kkkkk.,
-        \\  if "a
-        \\.......
-        \\}
-        \\,
-        \\struct js { code: i32 }
-        \\kkkkkk.TT.,.....,.TTT.,
-    );
-}
-
-test "C#" {
-    try expect("a.cs",
-        \\public sealed class Mob : Thing {
-        \\kkkkkk.kkkkkk.kkkkk.TTT.,.TTTTT.,
-        \\    [Range(1, 2)] string Name => $"{hp} {{of\t{Max()}";
-        \\....,@@@@@,n,.n,,.TTTTTT......oo.""e..e"ee""eeefff,,e",
-        \\    #if DEBUG
-        \\....kkk......
-        \\    async Task<int> Go() => await Get<int>(@"c:\x""", 1.5f); /* on
-        \\....kkkkk.TTTToTTTo.ff,,.oo.kkkkk.fffoTTTo,""""""ee",.nnnn,,._____
-        \\ */ a = $$"""{b} {{c}}
-        \\___...o."""""""""ee.ee
-        \\""";
-        \\""",
-    );
-}
-
-test "Slang and HLSL" {
-    try expect("a.slang",
-        \\#include "tint.slang"
-        \\kkkkkkkk.""""""""""""
-        \\[shader("pixel")] float4 psMain(Car car, float2 uv : TEXCOORD0) : SV_Target {
-        \\,@@@@@@,""""""",,.TTTTTT.ffffff,TTT....,.TTTTTT....,.TTTTTTTTT,.,.TTTTTTTTT.,
-        \\    return tex.Sample(wrap, uv).xyzz * 0.5f; /* it
-        \\....kkkkkk....,ffffff,....,...,,.....o.nnnn,._____
-        \\ is */ let m = mul(World, float4x4(1));
-        \\______.kkk...o.fff,.....,.TTTTTTTT,n,,,
-        \\}
-        \\,
-    );
-    try expect("a.hlsl",
-        \\cbuffer Frame : register(b0) { row_major float4x4 view; };
-        \\kkkkkkk.TTTTT.,.kkkkkkkk,..,.,.kkkkkkkkk.TTTTTTTT.....,.,,
-        \\Texture2D<float4> tex;
-        \\TTTTTTTTToTTTTTTo....,
-        \\[numthreads(8, 8, 1)]
-        \\,@@@@@@@@@@,n,.n,.n,,
-        \\struct Car { float4 at : SV_Position; };
-        \\kkkkkk.TTT.,.TTTTTT....,.TTTTTTTTTTT,.,,
-    );
-}
-
-test "JSON" {
-    try expect("a.json",
-        \\{ "name": "a\n", "on": [true, 1.5e-3] }
-        \\,.@@@@@@,.""ee",.@@@@,.,####,.nnnnnn,.,
-    );
-}
-
-test "what's not finished ends with its line, unless it goes on" {
-    const a = testing.allocator;
-    var all: Languages = try .init(a);
-    defer all.deinit();
-    const js = all.of("a.js").?;
-    const cs = all.of("a.cs").?;
-    var spans: std.ArrayList(Span) = .empty;
-    defer spans.deinit(a);
-    try testing.expectEqual(0, (try line(a, &all, cs, "x = $\"{a + \"b", .{}, &spans)).len);
-    try testing.expectEqual(1, (try line(a, &all, cs, "x = @\"a", .{}, &spans)).len);
-    try testing.expectEqual(2, (try line(a, &all, js, "x = `${a", .{}, &spans)).len);
-    // Nested too deep
-    var state: State = .{};
-    for (0..20) |_| state = try line(a, &all, js, "`${/*", state, &spans);
-    try testing.expect(state.len <= State.deepest);
-}
-
-test "any text at all" {
-    const a = testing.allocator;
-    var all: Languages = try .init(a);
-    defer all.deinit();
-    var random: std.Random.DefaultPrng = .init(1);
-    var spans: std.ArrayList(Span) = .empty;
-    defer spans.deinit(a);
-    const words = [_][]const u8{ "code ", "js {", "lua {", "x {" };
-    const letters = "\"'`$@{}[]()=\\/*-#:.,<>u{x0aA \xc3\xa9";
-    for (all.all.items) |l| {
+    /// Checks each of `text`'s lines comes to the letters under it, one for each kind.
+    fn expect(path: []const u8, comptime text: []const u8) !void {
+        const letters = "._\"en#koTf@,";
+        const a = testing.allocator;
+        var all: Languages = try .init(a);
+        defer all.deinit();
+        var spans: std.ArrayList(Span) = .empty;
+        defer spans.deinit(a);
+        var got: std.ArrayList(u8) = .empty;
+        defer got.deinit(a);
         var state: State = .{};
-        for (0..5000) |_| {
-            var buf: [40]u8 = undefined;
-            const text = buf[0..random.random().uintAtMost(usize, buf.len)];
-            for (text) |*c| c.* = letters[random.random().uintLessThan(usize, letters.len)];
-            if (text.len > 10 and random.random().boolean()) {
-                const word = words[random.random().uintLessThan(usize, words.len)];
-                @memcpy(text[0..word.len], word);
+        var bad = false;
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |x| {
+            const want = it.next().?;
+            state = try line(a, &all, all.of(path).?, x, state, &spans);
+            got.clearRetainingCapacity();
+            for (spans.items) |s| try got.appendNTimes(a, letters[@backingInt(s.kind)], s.end - got.items.len);
+            if (std.mem.eql(u8, want, got.items)) continue;
+            std.debug.print("{s}\n{s}\n{s} is wanted\n", .{ x, got.items, want });
+            bad = true;
+        }
+        try testing.expect(!bad);
+        try testing.expectEqual(0, state.len);
+    }
+
+    test "Skry" {
+        try expect("a.skry",
+            \\/// A car.
+            \\__________
+            \\[Size(0x40), Plain]
+            \\,@@@@,nnnn,,.@@@@@,
+            \\struct Car { speed: f32, next: ?*Car }
+            \\kkkkkk.TTT.,......,.TTT,.....,.ooTTT.,
+            \\fn steer(angle: f64, type: [Wheel; 4]) bool;
+            \\kk.fffff,.....,.TTT,.....,.,TTTTT,.n,,.TTTT,
+            \\[Export("a.dll!b\n")] static gear: u8;
+            \\,@@@@@@,""""""""ee",,.kkkkkk.....,.TT,
+        );
+    }
+
+    test "Lua" {
+        try expect("a.lua",
+            \\local t = [==[ a
+            \\kkkkk...o.""""""
+            \\ ]] still
+            \\"""""""""
+            \\]==] -- done
+            \\""""._______
+            \\return print("x\n", 0x10 .. t[1])
+            \\kkkkkk.fffff,""ee",.nnnn.,,..,n,,
+            \\--[[ a
+            \\______
+            \\]] mob:hurt('a\
+            \\__....,ffff,""e
+            \\b')
+            \\"",
+        );
+    }
+
+    test "JavaScript, with code in a string" {
+        try expect("a.js",
+            \\const a = `x ${f({b: 1}) + `${2}`} y
+            \\kkkkk...o."""eef,,.,.n,,.o."eene"e""
+            \\` / 2; /* on
+            \\".o.n,._____
+            \\ and */ function go(n) { return n / 2 / 1 }
+            \\_______.kkkkkkkk.ff,.,.,.kkkkkk...o.n.o.n.,
+            \\if (/a[/]b/g.test(s)) new Map().go('q
+            \\kk.,"""""""",ffff,.,,.kkk.TTT,,,ff,""
+            \\let x
+            \\kkk..
+        );
+    }
+
+    test "assembly" {
+        try expect("a.asm",
+            \\@again: LOCK xadd DWORD ptr fs:[rax+8*RCX-10h], r8d ; more
+            \\ffffff,.kkkk.kkkk.TTTTT.kkk.##,,###ono###onnn,,.###.______
+            \\original
+            \\kkkkkkkk
+            \\call kernel32.dll!Sleep // it
+            \\kkkk...................._____
+            \\  vaddps zmm1{k1}{z}, zmm2, [game.exe+0x10]
+            \\..kkkkkk.####,##,,.,,.####,.,........onnnn,
+            \\x: db "a;b", x"12 FF"
+            \\f,.TT.""""",.""""""""
+            \\dd (float)1.5
+            \\TT.,TTTTT,nnn
+            \\fld st(0)
+            \\kkk.##,n,
+            \\jmp @again
+            \\kkk.......
+        );
+    }
+
+    test "others' code in Skry's" {
+        try expect("a.wrs",
+            \\[Key("F5")] namespace A;
+            \\,@@@,"""",,.kkkkkkkkk.T,
+            \\code js { let a = {}; } // it
+            \\kkkk.kk.,.kkk...o.,,,.,._____
+            \\fn f(a: i32 = 2) void lua {
+            \\kk.f,.,.TTT.o.n,.TTTT.kkk.,
+            \\    if a then -- b
+            \\....kk...kkkk.____
+            \\    }
+            \\....,
+            \\    x = [[
+            \\......o.""
+            \\}
+            \\,
+            \\code bytes {
+            \\kkkk.kkkkk.,
+            \\  if "a
+            \\.......
+            \\}
+            \\,
+            \\struct js { code: i32 }
+            \\kkkkkk.TT.,.....,.TTT.,
+        );
+    }
+
+    test "C#" {
+        try expect("a.cs",
+            \\public sealed class Mob : Thing {
+            \\kkkkkk.kkkkkk.kkkkk.TTT.,.TTTTT.,
+            \\    [Range(1, 2)] string Name => $"{hp} {{of\t{Max()}";
+            \\....,@@@@@,n,.n,,.TTTTTT......oo.""e..e"ee""eeefff,,e",
+            \\    #if DEBUG
+            \\....kkk......
+            \\    async Task<int> Go() => await Get<int>(@"c:\x""", 1.5f); /* on
+            \\....kkkkk.TTTToTTTo.ff,,.oo.kkkkk.fffoTTTo,""""""ee",.nnnn,,._____
+            \\ */ a = $$"""{b} {{c}}
+            \\___...o."""""""""ee.ee
+            \\""";
+            \\""",
+        );
+    }
+
+    test "Slang and HLSL" {
+        try expect("a.slang",
+            \\#include "tint.slang"
+            \\kkkkkkkk.""""""""""""
+            \\[shader("pixel")] float4 psMain(Car car, float2 uv : TEXCOORD0) : SV_Target {
+            \\,@@@@@@,""""""",,.TTTTTT.ffffff,TTT....,.TTTTTT....,.TTTTTTTTT,.,.TTTTTTTTT.,
+            \\    return tex.Sample(wrap, uv).xyzz * 0.5f; /* it
+            \\....kkkkkk....,ffffff,....,...,,.....o.nnnn,._____
+            \\ is */ let m = mul(World, float4x4(1));
+            \\______.kkk...o.fff,.....,.TTTTTTTT,n,,,
+            \\}
+            \\,
+        );
+        try expect("a.hlsl",
+            \\cbuffer Frame : register(b0) { row_major float4x4 view; };
+            \\kkkkkkk.TTTTT.,.kkkkkkkk,..,.,.kkkkkkkkk.TTTTTTTT.....,.,,
+            \\Texture2D<float4> tex;
+            \\TTTTTTTTToTTTTTTo....,
+            \\[numthreads(8, 8, 1)]
+            \\,@@@@@@@@@@,n,.n,.n,,
+            \\struct Car { float4 at : SV_Position; };
+            \\kkkkkk.TTT.,.TTTTTT....,.TTTTTTTTTTT,.,,
+        );
+    }
+
+    test "JSON" {
+        try expect("a.json",
+            \\{ "name": "a\n", "on": [true, 1.5e-3] }
+            \\,.@@@@@@,.""ee",.@@@@,.,####,.nnnnnn,.,
+        );
+    }
+
+    test "what's not finished ends with its line, unless it goes on" {
+        const a = testing.allocator;
+        var all: Languages = try .init(a);
+        defer all.deinit();
+        const js = all.of("a.js").?;
+        const cs = all.of("a.cs").?;
+        var spans: std.ArrayList(Span) = .empty;
+        defer spans.deinit(a);
+        try testing.expectEqual(0, (try line(a, &all, cs, "x = $\"{a + \"b", .{}, &spans)).len);
+        try testing.expectEqual(1, (try line(a, &all, cs, "x = @\"a", .{}, &spans)).len);
+        try testing.expectEqual(2, (try line(a, &all, js, "x = `${a", .{}, &spans)).len);
+        // Nested too deep
+        var state: State = .{};
+        for (0..20) |_| state = try line(a, &all, js, "`${/*", state, &spans);
+        try testing.expect(state.len <= State.deepest);
+    }
+
+    test "any text at all" {
+        const a = testing.allocator;
+        var all: Languages = try .init(a);
+        defer all.deinit();
+        var random: std.Random.DefaultPrng = .init(1);
+        var spans: std.ArrayList(Span) = .empty;
+        defer spans.deinit(a);
+        const words = [_][]const u8{ "code ", "js {", "lua {", "x {" };
+        const letters = "\"'`$@{}[]()=\\/*-#:.,<>u{x0aA \xc3\xa9";
+        for (all.all.items) |l| {
+            var state: State = .{};
+            for (0..5000) |_| {
+                var buf: [40]u8 = undefined;
+                const text = buf[0..random.random().uintAtMost(usize, buf.len)];
+                for (text) |*c| c.* = letters[random.random().uintLessThan(usize, letters.len)];
+                if (text.len > 10 and random.random().boolean()) {
+                    const word = words[random.random().uintLessThan(usize, words.len)];
+                    @memcpy(text[0..word.len], word);
+                }
+                state = try line(a, &all, l, text, state, &spans);
+                try testing.expectEqual(text.len, if (spans.items.len == 0) 0 else spans.items[spans.items.len - 1].end);
             }
-            state = try line(a, &all, l, text, state, &spans);
-            try testing.expectEqual(text.len, if (spans.items.len == 0) 0 else spans.items[spans.items.len - 1].end);
         }
     }
+};
+
+test {
+    _ = tests;
 }

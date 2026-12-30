@@ -54,42 +54,48 @@ pub fn say(a: std.mem.Allocator, bytes: []const u8) []const u8 {
     return if (isLikelyFloat(f)) units.say(a, "{d}  {d:.3}f", .{ x, f }) else units.say(a, "{d}", .{x});
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "gaps are what's between fields, in pieces to each 8 bytes" {
-    var f: Finder = .{ .size = 0x20 };
-    try testing.expectEqual(null, f.before(0, 4));
-    try testing.expectEqual(Gap{ .at = 4, .len = 5 }, f.before(9, 3));
-    // Over another
-    try testing.expectEqual(null, f.before(8, 1));
-    const last = f.before(0x20, 0).?;
-    try testing.expectEqual(Gap{ .at = 12, .len = 20 }, last);
-    try testing.expectEqual(null, f.before(0x20, 0));
-    try testing.expectEqual(Gap{ .at = 12, .len = 4 }, last.piece(12));
-    try testing.expectEqual(Gap{ .at = 16, .len = 8 }, last.piece(16));
-    var past: Finder = .{ .size = 4 };
-    try testing.expectEqual(Gap{ .at = 0, .len = 4 }, past.before(8, 4));
-    try testing.expectEqual(null, past.before(4, 0));
-}
-
-test "what bytes could be" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Names = struct {
-        fn has(_: @This(), at: usize) bool {
-            return at == 0x1122;
-        }
-    };
-    for ([_]struct { []const u8, []const u8, []const u8 }{
-        .{ &.{ 0, 0, 0xC0, 0x3F }, "f32", "1069547520  1.500f" },
-        .{ &.{ 5, 0, 0, 0 }, "i32", "5" },
-        .{ &.{ 5, 1 }, "u16", "261" },
-        .{ &.{5}, "u8", "5" },
-        .{ &.{ 0x22, 0x11, 0, 0, 0, 0, 0, 0 }, "usize", "4386" },
-    }) |x| {
-        try testing.expectEqualStrings(x[1], typeOf(x[0], Names{}));
-        try testing.expectEqualStrings(x[2], say(a, x[0]));
+    test "gaps are what's between fields, in pieces to each 8 bytes" {
+        var f: Finder = .{ .size = 0x20 };
+        try testing.expectEqual(null, f.before(0, 4));
+        try testing.expectEqual(Gap{ .at = 4, .len = 5 }, f.before(9, 3));
+        // Over another
+        try testing.expectEqual(null, f.before(8, 1));
+        const last = f.before(0x20, 0).?;
+        try testing.expectEqual(Gap{ .at = 12, .len = 20 }, last);
+        try testing.expectEqual(null, f.before(0x20, 0));
+        try testing.expectEqual(Gap{ .at = 12, .len = 4 }, last.piece(12));
+        try testing.expectEqual(Gap{ .at = 16, .len = 8 }, last.piece(16));
+        var past: Finder = .{ .size = 4 };
+        try testing.expectEqual(Gap{ .at = 0, .len = 4 }, past.before(8, 4));
+        try testing.expectEqual(null, past.before(4, 0));
     }
-    try testing.expectEqualStrings("05 AB", hex(a, &.{ 5, 0xAB }));
+
+    test "what bytes could be" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const Names = struct {
+            fn has(_: @This(), at: usize) bool {
+                return at == 0x1122;
+            }
+        };
+        for ([_]struct { []const u8, []const u8, []const u8 }{
+            .{ &.{ 0, 0, 0xC0, 0x3F }, "f32", "1069547520  1.500f" },
+            .{ &.{ 5, 0, 0, 0 }, "i32", "5" },
+            .{ &.{ 5, 1 }, "u16", "261" },
+            .{ &.{5}, "u8", "5" },
+            .{ &.{ 0x22, 0x11, 0, 0, 0, 0, 0, 0 }, "usize", "4386" },
+        }) |x| {
+            try testing.expectEqualStrings(x[1], typeOf(x[0], Names{}));
+            try testing.expectEqualStrings(x[2], say(a, x[0]));
+        }
+        try testing.expectEqualStrings("05 AB", hex(a, &.{ 5, 0xAB }));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -235,33 +235,39 @@ fn entriesOf(l: *const Lists, head: usize) Entries {
     return .{ .l = l, .at = l.words[head] };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "which draws wrote a pixel, by its block and its tile" {
-    const a = testing.allocator;
-    const room: Room = .{ .heads = 300, .entries = 4 };
-    const l = try Lists.create(a, room);
-    defer l.release();
-    const one = try l.add(70, 6, 1);
-    try testing.expectEqual([2]u32{ 2, 1 }, one.groups);
-    _ = try l.add(70, 6, 1);
-    try testing.expectEqual(258, l.heads);
-    // The next size has no room, but is told of
-    try testing.expectError(error.Unsupported, l.add(64, 64, 1));
-    var words: [301 + 4 * entry_words]u32 = @splat(0);
-    words[0] = 2;
-    words[one.how.blocks + 1] = 1;
-    words[one.how.tiles] = 2;
-    words[301..][0..6].* = .{ 0, 1 << 9, 1, 0, 0xFFFFFFFF, 0 };
-    try l.give(std.mem.sliceAsBytes(&words));
-    for ([_][2]u32{ .{ 9, 1 }, .{ 8, 1 }, .{ 65, 1 } }, [_][2]bool{ .{ true, true }, .{ true, false }, .{ false, false } }) |p, wanted| {
-        var out: std.DynamicBitSetUnmanaged = try .initEmpty(a, l.draws);
-        defer out.deinit(a);
-        l.at(.{ .width = 70, .height = 6, .x = p[0], .y = p[1] }, &out);
-        for (wanted, 0..) |x, i| try testing.expectEqual(x, out.isSet(i));
+    test "which draws wrote a pixel, by its block and its tile" {
+        const a = testing.allocator;
+        const room: Room = .{ .heads = 300, .entries = 4 };
+        const l = try Lists.create(a, room);
+        defer l.release();
+        const one = try l.add(70, 6, 1);
+        try testing.expectEqual([2]u32{ 2, 1 }, one.groups);
+        _ = try l.add(70, 6, 1);
+        try testing.expectEqual(258, l.heads);
+        // The next size has no room, but is told of
+        try testing.expectError(error.Unsupported, l.add(64, 64, 1));
+        var words: [301 + 4 * entry_words]u32 = @splat(0);
+        words[0] = 2;
+        words[one.how.blocks + 1] = 1;
+        words[one.how.tiles] = 2;
+        words[301..][0..6].* = .{ 0, 1 << 9, 1, 0, 0xFFFFFFFF, 0 };
+        try l.give(std.mem.sliceAsBytes(&words));
+        for ([_][2]u32{ .{ 9, 1 }, .{ 8, 1 }, .{ 65, 1 } }, [_][2]bool{ .{ true, true }, .{ true, false }, .{ false, false } }) |p, wanted| {
+            var out: std.DynamicBitSetUnmanaged = try .initEmpty(a, l.draws);
+            defer out.deinit(a);
+            l.at(.{ .width = 70, .height = 6, .x = p[0], .y = p[1] }, &out);
+            for (wanted, 0..) |x, i| try testing.expectEqual(x, out.isSet(i));
+        }
+        const wrote = try l.pixels(a);
+        defer a.free(wrote);
+        try testing.expectEqualSlices(u32, &.{ 64 * 6, 1 }, wrote);
+        try testing.expectEqual(387 + 387 / 4, l.needed().?.heads);
     }
-    const wrote = try l.pixels(a);
-    defer a.free(wrote);
-    try testing.expectEqualSlices(u32, &.{ 64 * 6, 1 }, wrote);
-    try testing.expectEqual(387 + 387 / 4, l.needed().?.heads);
+};
+
+test {
+    _ = tests;
 }

@@ -88,29 +88,35 @@ pub fn sayFlags(a: std.mem.Allocator, x: usize) []const u8 {
     return out.items;
 }
 
-test "two columns have each of them once" {
-    var seen: [2][names.len / 2]bool = @splat(@splat(false));
-    for (0..names.len) |i| {
-        const at = place(i);
-        try std.testing.expect(!seen[at.column][at.row]);
-        seen[at.column][at.row] = true;
+const tests = struct {
+    test "two columns have each of them once" {
+        var seen: [2][names.len / 2]bool = @splat(@splat(false));
+        for (0..names.len) |i| {
+            const at = place(i);
+            try std.testing.expect(!seen[at.column][at.row]);
+            seen[at.column][at.row] = true;
+        }
     }
-}
 
-test "each said, and changed by what's typed" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var cpu = std.mem.zeroes(W.Cpu);
-    for ([_][]const u8{ "1A2B", " 0x1a2b " }) |text| {
-        try read(&cpu, ip, text);
-        try testing.expectEqualStrings("1A2B", say(a, &cpu, ip));
+    test "each said, and changed by what's typed" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var cpu = std.mem.zeroes(W.Cpu);
+        for ([_][]const u8{ "1A2B", " 0x1a2b " }) |text| {
+            try read(&cpu, ip, text);
+            try testing.expectEqualStrings("1A2B", say(a, &cpu, ip));
+        }
+        try testing.expectError(error.NotOne, read(&cpu, 0, "rbx"));
+        const first = indexOf("xmm0");
+        try read(&cpu, first, "87.5");
+        try testing.expectEqual(87.5, cpu.xmm0.f32x4[0]);
+        try testing.expectEqualStrings("87.5", say(a, &cpu, first));
+        try testing.expectEqualStrings("PF ZF", sayFlags(a, 0x246));
     }
-    try testing.expectError(error.NotOne, read(&cpu, 0, "rbx"));
-    const first = indexOf("xmm0");
-    try read(&cpu, first, "87.5");
-    try testing.expectEqual(87.5, cpu.xmm0.f32x4[0]);
-    try testing.expectEqualStrings("87.5", say(a, &cpu, first));
-    try testing.expectEqualStrings("PF ZF", sayFlags(a, 0x246));
+};
+
+test {
+    _ = tests;
 }

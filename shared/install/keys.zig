@@ -46,14 +46,20 @@ pub fn verify(body: []const u8, signature: []const u8, key: []const u8) error{Ba
     Ed.Signature.fromBytes(signature_bytes).verify(body, public) catch return error.BadSignature;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "signed, checked, and refused once changed or by another key" {
-    const pair = generate(testing.io);
-    const signature = try sign("example", &pair.secret);
-    try verify("example", &signature, &pair.public);
-    try testing.expectEqualStrings(&pair.public, &try publicOf(&pair.secret));
-    try testing.expectError(error.BadSignature, verify("example!", &signature, &pair.public));
-    try testing.expectError(error.BadSignature, verify("example", &signature, &generate(testing.io).public));
-    try testing.expectError(error.Invalid, publicOf("not hex"));
+    test "signed, checked, and refused once changed or by another key" {
+        const pair = generate(testing.io);
+        const signature = try sign("example", &pair.secret);
+        try verify("example", &signature, &pair.public);
+        try testing.expectEqualStrings(&pair.public, &try publicOf(&pair.secret));
+        try testing.expectError(error.BadSignature, verify("example!", &signature, &pair.public));
+        try testing.expectError(error.BadSignature, verify("example", &signature, &generate(testing.io).public));
+        try testing.expectError(error.Invalid, publicOf("not hex"));
+    }
+};
+
+test {
+    _ = tests;
 }

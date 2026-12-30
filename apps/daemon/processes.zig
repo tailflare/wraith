@@ -102,21 +102,27 @@ fn inspect(arena: std.mem.Allocator, io: std.Io, pid: u32, name: []const u8, tit
     return .{ .process = p, .score = detect.hints.score(clues) };
 }
 
-test "this session's processes, the likely first, without ourselves" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const found = try list(arena.allocator(), std.testing.io, true);
-    var unlikely = false;
-    for (found) |p| {
-        try std.testing.expect(p.pid != std.os.windows.GetCurrentProcessId());
-        if (!p.likely) unlikely = true else try std.testing.expect(!unlikely);
+const tests = struct {
+    test "this session's processes, the likely first, without ourselves" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const found = try list(arena.allocator(), std.testing.io, true);
+        var unlikely = false;
+        for (found) |p| {
+            try std.testing.expect(p.pid != std.os.windows.GetCurrentProcessId());
+            if (!p.likely) unlikely = true else try std.testing.expect(!unlikely);
+        }
+        for (try list(arena.allocator(), std.testing.io, false)) |p| try std.testing.expect(p.title.optional() != null);
     }
-    for (try list(arena.allocator(), std.testing.io, false)) |p| try std.testing.expect(p.title.optional() != null);
-}
 
-test titleOf {
-    const windows = [_]os.process.Window{ .{ .pid = 1, .title = "" }, .{ .pid = 2, .title = "" }, .{ .pid = 1, .title = "Kai" } };
-    try std.testing.expectEqualStrings("Kai", titleOf(&windows, 1).?);
-    try std.testing.expectEqualStrings("", titleOf(&windows, 2).?);
-    try std.testing.expectEqual(null, titleOf(&windows, 3));
+    test titleOf {
+        const windows = [_]os.process.Window{ .{ .pid = 1, .title = "" }, .{ .pid = 2, .title = "" }, .{ .pid = 1, .title = "Kai" } };
+        try std.testing.expectEqualStrings("Kai", titleOf(&windows, 1).?);
+        try std.testing.expectEqualStrings("", titleOf(&windows, 2).?);
+        try std.testing.expectEqual(null, titleOf(&windows, 3));
+    }
+};
+
+test {
+    _ = tests;
 }

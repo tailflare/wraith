@@ -294,22 +294,28 @@ fn free(s: *Swaps, all: bool) void {
     }
 }
 
-test Made {
-    const testing = std.testing;
-    var desc: Desc = .{ .Format = .DXGI_FORMAT_BC7_UNORM_SRGB, .ViewDimension = .D3D12_SRV_DIMENSION_TEXTURE2D, .Shader4ComponentMapping = 0x1688 };
-    desc.Anonymous = .{ .Texture2D = .{ .MostDetailedMip = 2, .MipLevels = std.math.maxInt(u32), .ResourceMinLODClamp = 1.5 } };
-    const flat = Made.of(0x1_0000_0007, &desc).?;
-    try testing.expectEqual(7, flat.number);
-    try testing.expectEqual(desc.Anonymous.Texture2D, @as(D.D3D12_TEX2D_SRV, flat.theirs().?.Anonymous.Texture2D));
-    try testing.expectEqual(desc.Format, flat.theirs().?.Format);
-    try testing.expectEqual(0x1688, flat.theirs().?.Shader4ComponentMapping);
+const tests = struct {
+    test Made {
+        const testing = std.testing;
+        var desc: Desc = .{ .Format = .DXGI_FORMAT_BC7_UNORM_SRGB, .ViewDimension = .D3D12_SRV_DIMENSION_TEXTURE2D, .Shader4ComponentMapping = 0x1688 };
+        desc.Anonymous = .{ .Texture2D = .{ .MostDetailedMip = 2, .MipLevels = std.math.maxInt(u32), .ResourceMinLODClamp = 1.5 } };
+        const flat = Made.of(0x1_0000_0007, &desc).?;
+        try testing.expectEqual(7, flat.number);
+        try testing.expectEqual(desc.Anonymous.Texture2D, @as(D.D3D12_TEX2D_SRV, flat.theirs().?.Anonymous.Texture2D));
+        try testing.expectEqual(desc.Format, flat.theirs().?.Format);
+        try testing.expectEqual(0x1688, flat.theirs().?.Shader4ComponentMapping);
 
-    desc.ViewDimension = .D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-    desc.Anonymous = .{ .Texture2DArray = .{ .MipLevels = 3, .ArraySize = 1 } };
-    const array = Made.of(8, &desc).?;
-    try testing.expectEqual(desc.Anonymous.Texture2DArray, array.theirs().?.Anonymous.Texture2DArray);
+        desc.ViewDimension = .D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        desc.Anonymous = .{ .Texture2DArray = .{ .MipLevels = 3, .ArraySize = 1 } };
+        const array = Made.of(8, &desc).?;
+        try testing.expectEqual(desc.Anonymous.Texture2DArray, array.theirs().?.Anonymous.Texture2DArray);
 
-    try testing.expect(Made.of(9, null).?.theirs() == null);
-    desc.ViewDimension = .D3D12_SRV_DIMENSION_TEXTURECUBE;
-    try testing.expectEqual(null, Made.of(9, &desc));
+        try testing.expect(Made.of(9, null).?.theirs() == null);
+        desc.ViewDimension = .D3D12_SRV_DIMENSION_TEXTURECUBE;
+        try testing.expectEqual(null, Made.of(9, &desc));
+    }
+};
+
+test {
+    _ = tests;
 }

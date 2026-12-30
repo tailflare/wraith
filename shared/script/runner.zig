@@ -256,14 +256,20 @@ pub fn fileBeside(a: Allocator, from: []const u8, name: []const u8, extension: [
     return try std.mem.concatWithSentinel(a, u8, &.{ from[0..plugin], path }, 0);
 }
 
-test fileBeside {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "main.lua", "./util", ".lua")).?);
-    try std.testing.expectEqualStrings("more/inner.lua", (try fileBeside(a, "main.lua", "./more/inner.lua", ".lua")).?);
-    try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "more/inner.lua", "../util", ".lua")).?);
-    try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:init.lua", "./util", ".lua")).?);
-    try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:lua/init.lua", "../util", ".lua")).?);
-    try std.testing.expectEqual(null, try fileBeside(a, "main.lua", "example.lib", ".lua"));
+const tests = struct {
+    test fileBeside {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "main.lua", "./util", ".lua")).?);
+        try std.testing.expectEqualStrings("more/inner.lua", (try fileBeside(a, "main.lua", "./more/inner.lua", ".lua")).?);
+        try std.testing.expectEqualStrings("util.lua", (try fileBeside(a, "more/inner.lua", "../util", ".lua")).?);
+        try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:init.lua", "./util", ".lua")).?);
+        try std.testing.expectEqualStrings("example.tools:util.lua", (try fileBeside(a, "example.tools:lua/init.lua", "../util", ".lua")).?);
+        try std.testing.expectEqual(null, try fileBeside(a, "main.lua", "example.lib", ".lua"));
+    }
+};
+
+test {
+    _ = tests;
 }

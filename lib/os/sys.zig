@@ -40,20 +40,26 @@ pub fn wide(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}!?[:0]u16 
     return std.unicode.wtf8ToWtf16LeAllocZ(a, text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-test wide {
-    const a = std.testing.allocator;
-    const lone = (try wide(a, "a\xED\xA0\x80")).?;
-    defer a.free(lone);
-    try std.testing.expectEqualSlices(u16, &.{ 'a', 0xD800 }, lone);
-    try std.testing.expectEqual(null, try wide(a, "\xFF"));
-}
+const tests = struct {
+    test wide {
+        const a = std.testing.allocator;
+        const lone = (try wide(a, "a\xED\xA0\x80")).?;
+        defer a.free(lone);
+        try std.testing.expectEqualSlices(u16, &.{ 'a', 0xD800 }, lone);
+        try std.testing.expectEqual(null, try wide(a, "\xFF"));
+    }
 
-test "thin values" {
-    try std.testing.expect(ok(of(true)) and !ok(of(false)));
-    try std.testing.expect(isNull(none(F.HWND)));
-    try std.testing.expectEqual(null, opt(none(F.HANDLE)));
-}
+    test "thin values" {
+        try std.testing.expect(ok(of(true)) and !ok(of(false)));
+        try std.testing.expect(isNull(none(F.HWND)));
+        try std.testing.expectEqual(null, opt(none(F.HANDLE)));
+    }
 
-test "calls go through the linked exports" {
-    try std.testing.expectEqual(std.os.windows.GetCurrentProcessId(), Win32.System.Threading.GetCurrentProcessId());
+    test "calls go through the linked exports" {
+        try std.testing.expectEqual(std.os.windows.GetCurrentProcessId(), Win32.System.Threading.GetCurrentProcessId());
+    }
+};
+
+test {
+    _ = tests;
 }

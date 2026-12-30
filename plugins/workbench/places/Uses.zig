@@ -188,15 +188,21 @@ fn seemsFloat(x: anytype) bool {
     return std.math.isFinite(x) and @abs(x) >= 1e-4 and @abs(x) < 1e9;
 }
 
-test "what bytes look most like" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const eq = std.testing.expectEqualStrings;
-    try eq("87.5", guess(a, std.mem.asBytes(&@as(f32, 87.5))));
-    try eq("-3", guess(a, std.mem.asBytes(&@as(i32, -3))));
-    try eq("1200", guess(a, std.mem.asBytes(&@as(u32, 1200))));
-    try eq("0", guess(a, &@as([4]u8, @splat(0))));
-    try eq("0.25", guess(a, std.mem.asBytes(&@as(f64, 0.25))));
-    try eq("7", guess(a, &.{7}));
+const tests = struct {
+    test "what bytes look most like" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const eq = std.testing.expectEqualStrings;
+        try eq("87.5", guess(a, std.mem.asBytes(&@as(f32, 87.5))));
+        try eq("-3", guess(a, std.mem.asBytes(&@as(i32, -3))));
+        try eq("1200", guess(a, std.mem.asBytes(&@as(u32, 1200))));
+        try eq("0", guess(a, &@as([4]u8, @splat(0))));
+        try eq("0.25", guess(a, std.mem.asBytes(&@as(f64, 0.25))));
+        try eq("7", guess(a, &.{7}));
+    }
+};
+
+test {
+    _ = tests;
 }

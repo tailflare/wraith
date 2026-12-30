@@ -136,29 +136,35 @@ fn tell() !L.AfterCrash {
     return answer;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a helper that dies, or won't start, hands crashes back" {
-    const recent: shared.Recent = .{};
-    const details: shared.Details = .{};
-    var unit = try @import("shared_link").unit(testing.allocator);
-    defer unit.deinit();
-    var info: Debug.EXCEPTION_POINTERS = .{};
-    const windows = (try os.process.envAlloc(testing.allocator, "SystemRoot")).?;
-    defer testing.allocator.free(windows);
-    const ends = try std.fs.path.join(testing.allocator, &.{ windows, "System32", "whoami.exe" });
-    defer testing.allocator.free(ends);
-    for (0..2) |_| {
-        try start(&recent, &details, &unit);
-        defer stop();
-        try testing.expectEqual(.handBack, report(1, &info));
-        try reportIn("C:\\example\\none.exe", "C:\\example\\crash");
-        try testing.expectEqual(.handBack, report(1, &info));
-        try testing.expect(theirs != null);
-        try reportIn(ends, "C:\\example\\crash");
-        try testing.expectEqual(.handBack, report(1, &info));
-        try testing.expectEqual(null, theirs);
-        // The next crash too
-        try testing.expectEqual(.handBack, report(1, &info));
+    test "a helper that dies, or won't start, hands crashes back" {
+        const recent: shared.Recent = .{};
+        const details: shared.Details = .{};
+        var unit = try @import("shared_link").unit(testing.allocator);
+        defer unit.deinit();
+        var info: Debug.EXCEPTION_POINTERS = .{};
+        const windows = (try os.process.envAlloc(testing.allocator, "SystemRoot")).?;
+        defer testing.allocator.free(windows);
+        const ends = try std.fs.path.join(testing.allocator, &.{ windows, "System32", "whoami.exe" });
+        defer testing.allocator.free(ends);
+        for (0..2) |_| {
+            try start(&recent, &details, &unit);
+            defer stop();
+            try testing.expectEqual(.handBack, report(1, &info));
+            try reportIn("C:\\example\\none.exe", "C:\\example\\crash");
+            try testing.expectEqual(.handBack, report(1, &info));
+            try testing.expect(theirs != null);
+            try reportIn(ends, "C:\\example\\crash");
+            try testing.expectEqual(.handBack, report(1, &info));
+            try testing.expectEqual(null, theirs);
+            // The next crash too
+            try testing.expectEqual(.handBack, report(1, &info));
+        }
     }
+};
+
+test {
+    _ = tests;
 }

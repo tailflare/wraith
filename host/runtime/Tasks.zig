@@ -13,7 +13,6 @@ const Scopes = @import("Scopes.zig");
 const parks = @import("parks.zig");
 const Progress = @import("Progress.zig");
 const Things = @import("Things.zig");
-const Usage = @import("Usage.zig");
 const Phases = @import("graphics/Phases.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig").PluginPhases;
 const W = wraith.Wraith;
@@ -796,494 +795,502 @@ const Delay = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const Usage = @import("Usage.zig");
 
-/// A plugin's tasks, with nothing but them.
-const Harness = struct {
-    fibers: Fibers,
-    runtime: rt.Runtime,
-    tasks: Tasks,
+    const testing = std.testing;
 
-    fn init(h: *Harness, on_fibers: bool) !void {
-        h.runtime = .from(try skry_rt.Runtime.create(testing.allocator));
-        try h.fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-        h.tasks = .{ .a = testing.allocator, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = on_fibers, .time = try usage.timing.find("example.tasks", .task, "") };
+    /// A plugin's tasks, with nothing but them.
+    const Harness = struct {
+        fibers: Fibers,
+        runtime: rt.Runtime,
+        tasks: Tasks,
+
+        fn init(h: *Harness, on_fibers: bool) !void {
+            h.runtime = .from(try skry_rt.Runtime.create(testing.allocator));
+            try h.fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+            h.tasks = .{ .a = testing.allocator, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = on_fibers, .time = try usage.timing.find("example.tasks", .task, "") };
+        }
+
+        fn deinit(h: *Harness) void {
+            h.tasks.cancel();
+            h.tasks.wait();
+            h.fibers.deinit();
+            h.runtime.drop();
+        }
+    };
+
+    /// What tests' tasks do, counted.
+    const Doing = struct {
+        tasks: W.Tasks,
+        did: atomic.Value(u32) = .init(0),
+        cancelled: atomic.Value(u32) = .init(0),
+        dropped: atomic.Value(u32) = .init(0),
+        word: u32 = 0,
+
+        fn once(d: *Doing) void {
+            _ = d.did.fetchAdd(1, .acq_rel);
+        }
+
+        fn forever(d: *Doing) void {
+            d.once();
+            if (!d.tasks.sleep(-1)) _ = d.cancelled.fetchAdd(1, .acq_rel);
+        }
+
+        fn drop(d: *Doing) void {
+            _ = d.dropped.fetchAdd(1, .acq_rel);
+        }
+
+        fn reached(d: *Doing, n: u32) !void {
+            for (0..500) |_| {
+                if (d.did.load(.acquire) == n) return;
+                os.thread.sleepMs(10);
+            }
+            return error.TestUnexpectedResult;
+        }
+    };
+
+    test "closing cancels what's running, waits for it and refuses more, on fibers or threads" {
+        for ([_]bool{ true, false }) |on_fibers| {
+            var h: Harness = undefined;
+            try h.init(on_fibers);
+            const w: W.Tasks = .from(&h.tasks);
+            var d: Doing = .{ .tasks = w };
+            // More than there are workers or blocking threads
+            for (0..20) |_| try testing.expect(w.spawn(.owned(&d, Doing.forever, Doing.drop)));
+            // One group left for it to free
+            const g = w.group();
+            for (0..5) |_| try testing.expect(g.start(.owned(&d, Doing.forever, Doing.drop)));
+            try d.reached(25);
+            h.tasks.cancel();
+            h.tasks.wait();
+            try testing.expectEqual(25, d.cancelled.load(.acquire));
+            try testing.expectEqual(25, d.dropped.load(.acquire));
+            try testing.expect(!w.spawn(.owned(&d, Doing.forever, Doing.drop)));
+            try testing.expectEqual(26, d.dropped.load(.acquire));
+            try testing.expectEqual(null, w.group().table);
+            h.deinit();
+        }
     }
 
-    fn deinit(h: *Harness) void {
-        h.tasks.cancel();
-        h.tasks.wait();
-        h.fibers.deinit();
-        h.runtime.drop();
-    }
-};
-
-/// What tests' tasks do, counted.
-const Doing = struct {
-    tasks: W.Tasks,
-    did: atomic.Value(u32) = .init(0),
-    cancelled: atomic.Value(u32) = .init(0),
-    dropped: atomic.Value(u32) = .init(0),
-    word: u32 = 0,
-
-    fn once(d: *Doing) void {
-        _ = d.did.fetchAdd(1, .acq_rel);
-    }
-
-    fn forever(d: *Doing) void {
-        d.once();
-        if (!d.tasks.sleep(-1)) _ = d.cancelled.fetchAdd(1, .acq_rel);
+    test "a group's waited for and cancelled, and used again" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const w: W.Tasks = .from(&h.tasks);
+        var d: Doing = .{ .tasks = w };
+        const g = w.group();
+        for (0..10) |_| try testing.expect(g.start(.init(&d, Doing.once)));
+        try testing.expect(g.wait());
+        try testing.expectEqual(10, d.did.load(.acquire));
+        for (0..3) |_| try testing.expect(g.start(.init(&d, Doing.forever)));
+        try d.reached(13);
+        g.cancel();
+        try testing.expectEqual(3, d.cancelled.load(.acquire));
+        try testing.expect(g.start(.init(&d, Doing.once)));
+        g.drop();
+        try testing.expectEqual(14, d.did.load(.acquire));
     }
 
-    fn drop(d: *Doing) void {
-        _ = d.dropped.fetchAdd(1, .acq_rel);
-    }
+    /// A group's task that drops its group once the others run.
+    const Dropper = struct {
+        group: W.TaskGroup,
+        doing: *Doing,
+        after: os.atomic.Value(u32) = .init(std.math.maxInt(u32)),
 
-    fn reached(d: *Doing, n: u32) !void {
+        fn run(x: *Dropper) void {
+            x.doing.reached(3) catch return;
+            x.group.drop();
+            x.after.store(x.doing.cancelled.load(.acquire), .release);
+        }
+    };
+
+    test "a group dropped from one of its tasks cancels and waits for the rest, and goes as that one ends" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const w: W.Tasks = .from(&h.tasks);
+        var d: Doing = .{ .tasks = w };
+        const g = w.group();
+        for (0..3) |_| try testing.expect(g.start(.init(&d, Doing.forever)));
+        var x: Dropper = .{ .group = g, .doing = &d };
+        try testing.expect(g.start(.init(&x, Dropper.run)));
         for (0..500) |_| {
-            if (d.did.load(.acquire) == n) return;
+            if (x.after.load(.acquire) != std.math.maxInt(u32)) break;
+            os.thread.sleepMs(10);
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(3, x.after.load(.acquire));
+    }
+
+    test "delays settle in time, end when given up on, and are gone as it closes" {
+        var h: Harness = undefined;
+        try h.init(true);
+        const w: W.Tasks = .from(&h.tasks);
+        const before = os.time.nanos();
+        try rt.await(testing.io, w.delayAsync(20));
+        try testing.expect(os.time.nanos() - before >= 20 * std.time.ns_per_ms);
+        try testing.expect(!w.delayAsync(60_000).cancel());
+        // The first is still ending itself, and the second ended when cancelled
+        for (0..500) |_| {
+            if (h.tasks.live.load(.acquire) == 0) break;
+            os.thread.sleepMs(10);
+        } else return error.TestUnexpectedResult;
+
+        // Its waiter carries on as a task
+        var d: Doing = .{ .tasks = w };
+        const short = w.delayAsync(1);
+        short.then(.init(&d, Doing.once), .none);
+        try d.reached(1);
+        try short.take();
+        short.drop();
+
+        const long = w.delayAsync(60_000);
+        h.deinit();
+        try testing.expect(long.settled());
+        try testing.expectError(error.gone, long.take());
+        long.drop();
+    }
+
+    test "what takes longer than its time's cancelled, and what's done in it isn't, on fibers or threads" {
+        for ([_]bool{ true, false }) |on_fibers| {
+            var h: Harness = undefined;
+            try h.init(on_fibers);
+            const w: W.Tasks = .from(&h.tasks);
+            var d: Doing = .{ .tasks = w };
+            try w.timeout(.owned(&d, Doing.once, Doing.drop), 60_000);
+            try testing.expectEqual(0, d.cancelled.load(.acquire));
+            try testing.expectError(error.TimedOut, w.timeout(.owned(&d, Doing.forever, Doing.drop), 10));
+            try testing.expectEqual(1, d.cancelled.load(.acquire));
+            // In a task, which is cancelled with it
+            var l: Limited = .{ .doing = &d };
+            try testing.expect(w.spawn(.init(&l, Limited.run)));
+            try d.reached(3);
+            h.tasks.cancel();
+            h.tasks.wait();
+            try testing.expectError(error.Cancelled, l.result);
+            try testing.expectEqual(2, d.cancelled.load(.acquire));
+            try testing.expectError(error.Cancelled, w.timeout(.owned(&d, Doing.once, Doing.drop), 10));
+            try testing.expectEqual([2]u32{ 3, 4 }, .{ d.did.load(.acquire), d.dropped.load(.acquire) });
+            h.deinit();
+        }
+    }
+
+    const Limited = struct {
+        doing: *Doing,
+        result: anyerror!void = {},
+
+        fn run(l: *Limited) void {
+            l.result = l.doing.tasks.timeout(.owned(l.doing, Doing.forever, Doing.drop), 60_000);
+        }
+    };
+
+    const Waiter = struct {
+        doing: Doing,
+        heard: bool = false,
+        told_again: bool = false,
+        protected: bool = false,
+
+        fn run(x: *Waiter) void {
+            const w = x.doing.tasks;
+            x.doing.once();
+            while (@atomicLoad(u32, &x.doing.word, .acquire) == 0) _ = w.futexWait(&x.doing.word, 0, -1, false);
+            // Cancelled by now, but not told while it's protected
+            _ = w.protect(true);
+            x.protected = w.sleep(1_000_000) and !w.checkCancel();
+            _ = w.protect(false);
+            x.heard = w.checkCancel() and !w.checkCancel();
+            w.recancel();
+            // `delay` ends early, and says it again
+            w.recancel();
+            w.delay(60_000);
+            x.told_again = w.checkCancel();
+        }
+    };
+
+    test "what waits has an async version, begun once it's waited on, which ends as it closes" {
+        for ([_]bool{ true, false }) |on_fibers| {
+            var h: Harness = undefined;
+            try h.init(on_fibers);
+            const w: W.Tasks = .from(&h.tasks);
+            try testing.expect(try rt.await(testing.io, w.sleepAsync(1)));
+            const unwanted = w.sleepAsync(-1);
+            try testing.expect(!unwanted.settled());
+            unwanted.drop();
+            var given_up: Later = .{};
+            const first = w.sleepAsync(-1);
+            first.then(.owned(&given_up, Later.run, Later.dropped), .none);
+            try testing.expect(!first.cancel());
+            var later: Later = .{};
+            const last = w.sleepAsync(-1);
+            last.then(.owned(&later, Later.run, Later.dropped), .none);
+            h.tasks.cancel();
+            h.tasks.wait();
+            try testing.expectEqual(Later{ .drops = 1 }, given_up);
+            try testing.expectEqual(Later{ .runs = 1, .drops = 1 }, later);
+            var slept = true;
+            try last.take(&slept);
+            try testing.expect(!slept);
+            last.drop();
+            try testing.expectError(error.gone, rt.await(testing.io, w.sleepAsync(1)));
+            h.deinit();
+        }
+    }
+
+    /// A pending call, and how often it ran.
+    const Later = struct {
+        runs: u32 = 0,
+        drops: u32 = 0,
+
+        fn run(l: *Later) void {
+            l.runs += 1;
+        }
+
+        fn dropped(l: *Later) void {
+            l.drops += 1;
+        }
+    };
+
+    test "a task waits on a word, and is told it's cancelled once" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const w: W.Tasks = .from(&h.tasks);
+        var x: Waiter = .{ .doing = .{ .tasks = w } };
+        try testing.expect(w.spawn(.init(&x, Waiter.run)));
+        try x.doing.reached(1);
+        h.tasks.cancel();
+        @atomicStore(u32, &x.doing.word, 1, .release);
+        w.futexWake(&x.doing.word, 1);
+        h.tasks.wait();
+        try testing.expect(x.protected and x.heard and x.told_again);
+    }
+
+    /// Takes a lock the test holds, to count once it has it.
+    const Locker = struct {
+        doing: Doing,
+        lock: W.Lock = .{},
+        counted: u32 = 0,
+
+        fn run(x: *Locker) void {
+            x.doing.once();
+            if (!x.doing.tasks.lock(&x.lock, false)) return;
+            defer x.doing.tasks.unlock(&x.lock);
+            x.counted += 1;
+        }
+    };
+
+    test "tasks waiting for a lock free their threads, and each takes it once it's let go" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const w: W.Tasks = .from(&h.tasks);
+        var x: Locker = .{ .doing = .{ .tasks = w } };
+        try testing.expect(w.lock(&x.lock, false));
+        var held = true;
+        // Else what waits for it can't finish
+        defer if (held) w.unlock(&x.lock);
+        // More than there are workers
+        for (0..20) |_| try testing.expect(w.spawn(.init(&x, Locker.run)));
+        try x.doing.reached(20);
+        var other: Doing = .{ .tasks = w };
+        try testing.expect(w.spawn(.init(&other, Doing.once)));
+        try other.reached(1);
+        w.unlock(&x.lock);
+        held = false;
+        for (0..500) |_| {
+            if (w.lock(&x.lock, false)) {
+                defer w.unlock(&x.lock);
+                if (x.counted == 20) break;
+            }
             os.thread.sleepMs(10);
         }
-        return error.TestUnexpectedResult;
-    }
-};
-
-test "closing cancels what's running, waits for it and refuses more, on fibers or threads" {
-    for ([_]bool{ true, false }) |on_fibers| {
-        var h: Harness = undefined;
-        try h.init(on_fibers);
-        const w: W.Tasks = .from(&h.tasks);
-        var d: Doing = .{ .tasks = w };
-        // More than there are workers or blocking threads
-        for (0..20) |_| try testing.expect(w.spawn(.owned(&d, Doing.forever, Doing.drop)));
-        // One group left for it to free
-        const g = w.group();
-        for (0..5) |_| try testing.expect(g.start(.owned(&d, Doing.forever, Doing.drop)));
-        try d.reached(25);
-        h.tasks.cancel();
-        h.tasks.wait();
-        try testing.expectEqual(25, d.cancelled.load(.acquire));
-        try testing.expectEqual(25, d.dropped.load(.acquire));
-        try testing.expect(!w.spawn(.owned(&d, Doing.forever, Doing.drop)));
-        try testing.expectEqual(26, d.dropped.load(.acquire));
-        try testing.expectEqual(null, w.group().table);
-        h.deinit();
-    }
-}
-
-test "a group's waited for and cancelled, and used again" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const w: W.Tasks = .from(&h.tasks);
-    var d: Doing = .{ .tasks = w };
-    const g = w.group();
-    for (0..10) |_| try testing.expect(g.start(.init(&d, Doing.once)));
-    try testing.expect(g.wait());
-    try testing.expectEqual(10, d.did.load(.acquire));
-    for (0..3) |_| try testing.expect(g.start(.init(&d, Doing.forever)));
-    try d.reached(13);
-    g.cancel();
-    try testing.expectEqual(3, d.cancelled.load(.acquire));
-    try testing.expect(g.start(.init(&d, Doing.once)));
-    g.drop();
-    try testing.expectEqual(14, d.did.load(.acquire));
-}
-
-/// A group's task that drops its group once the others run.
-const Dropper = struct {
-    group: W.TaskGroup,
-    doing: *Doing,
-    after: os.atomic.Value(u32) = .init(std.math.maxInt(u32)),
-
-    fn run(x: *Dropper) void {
-        x.doing.reached(3) catch return;
-        x.group.drop();
-        x.after.store(x.doing.cancelled.load(.acquire), .release);
-    }
-};
-
-test "a group dropped from one of its tasks cancels and waits for the rest, and goes as that one ends" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const w: W.Tasks = .from(&h.tasks);
-    var d: Doing = .{ .tasks = w };
-    const g = w.group();
-    for (0..3) |_| try testing.expect(g.start(.init(&d, Doing.forever)));
-    var x: Dropper = .{ .group = g, .doing = &d };
-    try testing.expect(g.start(.init(&x, Dropper.run)));
-    for (0..500) |_| {
-        if (x.after.load(.acquire) != std.math.maxInt(u32)) break;
-        os.thread.sleepMs(10);
-    } else return error.TestUnexpectedResult;
-    try testing.expectEqual(3, x.after.load(.acquire));
-}
-
-test "delays settle in time, end when given up on, and are gone as it closes" {
-    var h: Harness = undefined;
-    try h.init(true);
-    const w: W.Tasks = .from(&h.tasks);
-    const before = os.time.nanos();
-    try rt.await(testing.io, w.delayAsync(20));
-    try testing.expect(os.time.nanos() - before >= 20 * std.time.ns_per_ms);
-    try testing.expect(!w.delayAsync(60_000).cancel());
-    // The first is still ending itself, and the second ended when cancelled
-    for (0..500) |_| {
-        if (h.tasks.live.load(.acquire) == 0) break;
-        os.thread.sleepMs(10);
-    } else return error.TestUnexpectedResult;
-
-    // Its waiter carries on as a task
-    var d: Doing = .{ .tasks = w };
-    const short = w.delayAsync(1);
-    short.then(.init(&d, Doing.once), .none);
-    try d.reached(1);
-    try short.take();
-    short.drop();
-
-    const long = w.delayAsync(60_000);
-    h.deinit();
-    try testing.expect(long.settled());
-    try testing.expectError(error.gone, long.take());
-    long.drop();
-}
-
-test "what takes longer than its time's cancelled, and what's done in it isn't, on fibers or threads" {
-    for ([_]bool{ true, false }) |on_fibers| {
-        var h: Harness = undefined;
-        try h.init(on_fibers);
-        const w: W.Tasks = .from(&h.tasks);
-        var d: Doing = .{ .tasks = w };
-        try w.timeout(.owned(&d, Doing.once, Doing.drop), 60_000);
-        try testing.expectEqual(0, d.cancelled.load(.acquire));
-        try testing.expectError(error.TimedOut, w.timeout(.owned(&d, Doing.forever, Doing.drop), 10));
-        try testing.expectEqual(1, d.cancelled.load(.acquire));
-        // In a task, which is cancelled with it
-        var l: Limited = .{ .doing = &d };
-        try testing.expect(w.spawn(.init(&l, Limited.run)));
-        try d.reached(3);
-        h.tasks.cancel();
-        h.tasks.wait();
-        try testing.expectError(error.Cancelled, l.result);
-        try testing.expectEqual(2, d.cancelled.load(.acquire));
-        try testing.expectError(error.Cancelled, w.timeout(.owned(&d, Doing.once, Doing.drop), 10));
-        try testing.expectEqual([2]u32{ 3, 4 }, .{ d.did.load(.acquire), d.dropped.load(.acquire) });
-        h.deinit();
-    }
-}
-
-const Limited = struct {
-    doing: *Doing,
-    result: anyerror!void = {},
-
-    fn run(l: *Limited) void {
-        l.result = l.doing.tasks.timeout(.owned(l.doing, Doing.forever, Doing.drop), 60_000);
-    }
-};
-
-const Waiter = struct {
-    doing: Doing,
-    heard: bool = false,
-    told_again: bool = false,
-    protected: bool = false,
-
-    fn run(x: *Waiter) void {
-        const w = x.doing.tasks;
-        x.doing.once();
-        while (@atomicLoad(u32, &x.doing.word, .acquire) == 0) _ = w.futexWait(&x.doing.word, 0, -1, false);
-        // Cancelled by now, but not told while it's protected
-        _ = w.protect(true);
-        x.protected = w.sleep(1_000_000) and !w.checkCancel();
-        _ = w.protect(false);
-        x.heard = w.checkCancel() and !w.checkCancel();
-        w.recancel();
-        // `delay` ends early, and says it again
-        w.recancel();
-        w.delay(60_000);
-        x.told_again = w.checkCancel();
-    }
-};
-
-test "what waits has an async version, begun once it's waited on, which ends as it closes" {
-    for ([_]bool{ true, false }) |on_fibers| {
-        var h: Harness = undefined;
-        try h.init(on_fibers);
-        const w: W.Tasks = .from(&h.tasks);
-        try testing.expect(try rt.await(testing.io, w.sleepAsync(1)));
-        const unwanted = w.sleepAsync(-1);
-        try testing.expect(!unwanted.settled());
-        unwanted.drop();
-        var given_up: Later = .{};
-        const first = w.sleepAsync(-1);
-        first.then(.owned(&given_up, Later.run, Later.dropped), .none);
-        try testing.expect(!first.cancel());
-        var later: Later = .{};
-        const last = w.sleepAsync(-1);
-        last.then(.owned(&later, Later.run, Later.dropped), .none);
-        h.tasks.cancel();
-        h.tasks.wait();
-        try testing.expectEqual(Later{ .drops = 1 }, given_up);
-        try testing.expectEqual(Later{ .runs = 1, .drops = 1 }, later);
-        var slept = true;
-        try last.take(&slept);
-        try testing.expect(!slept);
-        last.drop();
-        try testing.expectError(error.gone, rt.await(testing.io, w.sleepAsync(1)));
-        h.deinit();
-    }
-}
-
-/// A pending call, and how often it ran.
-const Later = struct {
-    runs: u32 = 0,
-    drops: u32 = 0,
-
-    fn run(l: *Later) void {
-        l.runs += 1;
+        try testing.expectEqual(20, x.counted);
     }
 
-    fn dropped(l: *Later) void {
-        l.drops += 1;
-    }
-};
+    /// Takes a `std.Io.Mutex` over the SDK's `Io`, which the test holds, to count once it has it.
+    const IoLocker = struct {
+        doing: Doing,
+        io: @import("wraith_sdk").Io,
+        lock: std.Io.Mutex = .init,
+        counted: u32 = 0,
 
-test "a task waits on a word, and is told it's cancelled once" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const w: W.Tasks = .from(&h.tasks);
-    var x: Waiter = .{ .doing = .{ .tasks = w } };
-    try testing.expect(w.spawn(.init(&x, Waiter.run)));
-    try x.doing.reached(1);
-    h.tasks.cancel();
-    @atomicStore(u32, &x.doing.word, 1, .release);
-    w.futexWake(&x.doing.word, 1);
-    h.tasks.wait();
-    try testing.expect(x.protected and x.heard and x.told_again);
-}
-
-/// Takes a lock the test holds, to count once it has it.
-const Locker = struct {
-    doing: Doing,
-    lock: W.Lock = .{},
-    counted: u32 = 0,
-
-    fn run(x: *Locker) void {
-        x.doing.once();
-        if (!x.doing.tasks.lock(&x.lock, false)) return;
-        defer x.doing.tasks.unlock(&x.lock);
-        x.counted += 1;
-    }
-};
-
-test "tasks waiting for a lock free their threads, and each takes it once it's let go" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const w: W.Tasks = .from(&h.tasks);
-    var x: Locker = .{ .doing = .{ .tasks = w } };
-    try testing.expect(w.lock(&x.lock, false));
-    var held = true;
-    // Else what waits for it can't finish
-    defer if (held) w.unlock(&x.lock);
-    // More than there are workers
-    for (0..20) |_| try testing.expect(w.spawn(.init(&x, Locker.run)));
-    try x.doing.reached(20);
-    var other: Doing = .{ .tasks = w };
-    try testing.expect(w.spawn(.init(&other, Doing.once)));
-    try other.reached(1);
-    w.unlock(&x.lock);
-    held = false;
-    for (0..500) |_| {
-        if (w.lock(&x.lock, false)) {
-            defer w.unlock(&x.lock);
-            if (x.counted == 20) break;
+        fn run(x: *IoLocker) void {
+            x.doing.once();
+            x.lock.lockUncancelable(x.io.io());
+            defer x.lock.unlock(x.io.io());
+            x.counted += 1;
         }
-        os.thread.sleepMs(10);
-    }
-    try testing.expectEqual(20, x.counted);
-}
+    };
 
-/// Takes a `std.Io.Mutex` over the SDK's `Io`, which the test holds, to count once it has it.
-const IoLocker = struct {
-    doing: Doing,
-    io: @import("wraith_sdk").Io,
-    lock: std.Io.Mutex = .init,
-    counted: u32 = 0,
-
-    fn run(x: *IoLocker) void {
-        x.doing.once();
+    test "the SDK's Io suspends tasks waiting on a std.Io.Mutex, so their threads are free" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const w: W.Tasks = .from(&h.tasks);
+        var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() } };
         x.lock.lockUncancelable(x.io.io());
-        defer x.lock.unlock(x.io.io());
-        x.counted += 1;
-    }
-};
-
-test "the SDK's Io suspends tasks waiting on a std.Io.Mutex, so their threads are free" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const w: W.Tasks = .from(&h.tasks);
-    var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() } };
-    x.lock.lockUncancelable(x.io.io());
-    var held = true;
-    // Else what waits for it can't finish
-    defer if (held) x.lock.unlock(x.io.io());
-    // More than there are workers
-    for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoLocker.run)));
-    try x.doing.reached(20);
-    var other: Doing = .{ .tasks = w };
-    try testing.expect(w.spawn(.init(&other, Doing.once)));
-    try other.reached(1);
-    x.lock.unlock(x.io.io());
-    held = false;
-    for (0..500) |_| {
-        x.lock.lockUncancelable(x.io.io());
-        const counted = x.counted;
+        var held = true;
+        // Else what waits for it can't finish
+        defer if (held) x.lock.unlock(x.io.io());
+        // More than there are workers
+        for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoLocker.run)));
+        try x.doing.reached(20);
+        var other: Doing = .{ .tasks = w };
+        try testing.expect(w.spawn(.init(&other, Doing.once)));
+        try other.reached(1);
         x.lock.unlock(x.io.io());
-        if (counted == 20) break;
-        os.thread.sleepMs(10);
-    }
-    try testing.expectEqual(20, x.counted);
-}
-
-/// A file round trip through the SDK's `Io`.
-const IoFiler = struct {
-    doing: Doing,
-    io: @import("wraith_sdk").Io,
-    dir: std.Io.Dir,
-    right: atomic.Value(u32) = .init(0),
-    next: atomic.Value(u32) = .init(0),
-
-    fn run(x: *IoFiler) void {
-        defer x.doing.once();
-        const io = x.io.io();
-        var name_buffer: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buffer, "{d}.txt", .{x.next.fetchAdd(1, .monotonic)}) catch return;
-        x.dir.writeFile(io, .{ .sub_path = name, .data = name }) catch return;
-        var into: [32]u8 = undefined;
-        const got = x.dir.readFile(io, name, &into) catch return;
-        if (std.mem.eql(u8, got, name)) _ = x.right.fetchAdd(1, .acq_rel);
-    }
-};
-
-test "the SDK's Io reads and writes files from tasks, on threads that can block" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const w: W.Tasks = .from(&h.tasks);
-    var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() }, .dir = tmp.dir };
-    // More than there are workers
-    for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoFiler.run)));
-    try x.doing.reached(20);
-    try testing.expectEqual(20, x.right.load(.acquire));
-}
-
-/// What the SDK's `Io` holds its tasks in.
-fn ioHeap() !W.Heap {
-    return Usage.heapOf(try usage.heap.find("example.tasks", "io"));
-}
-
-/// Runs futures and a group through the SDK's `Io`, from a task.
-const IoSpawner = struct {
-    doing: Doing,
-    io: @import("wraith_sdk").Io,
-    sum: atomic.Value(u32) = .init(0),
-    never: std.Io.Event = .unset,
-    right: bool = false,
-
-    fn run(x: *IoSpawner) void {
-        defer x.doing.once();
-        const io = x.io.io();
-        var a = io.concurrent(double, .{21}) catch return;
-        var b = io.async(double, .{4});
-        var members: std.Io.Group = .init;
-        for (1..5) |n| members.concurrent(io, add, .{ x, @as(u32, @intCast(n)) }) catch return;
-        members.await(io) catch return;
-        var stuck = io.concurrent(waitForever, .{x}) catch return;
-        const cancelled = stuck.cancel(io);
-        x.right = a.await(io) == 42 and b.await(io) == 8 and x.sum.load(.acquire) == 10 and cancelled == error.Canceled;
+        held = false;
+        for (0..500) |_| {
+            x.lock.lockUncancelable(x.io.io());
+            const counted = x.counted;
+            x.lock.unlock(x.io.io());
+            if (counted == 20) break;
+            os.thread.sleepMs(10);
+        }
+        try testing.expectEqual(20, x.counted);
     }
 
-    fn double(n: u32) u32 {
-        return n * 2;
-    }
+    /// A file round trip through the SDK's `Io`.
+    const IoFiler = struct {
+        doing: Doing,
+        io: @import("wraith_sdk").Io,
+        dir: std.Io.Dir,
+        right: atomic.Value(u32) = .init(0),
+        next: atomic.Value(u32) = .init(0),
 
-    fn add(x: *IoSpawner, n: u32) void {
-        _ = x.sum.fetchAdd(n, .acq_rel);
-    }
+        fn run(x: *IoFiler) void {
+            defer x.doing.once();
+            const io = x.io.io();
+            var name_buffer: [32]u8 = undefined;
+            const name = std.fmt.bufPrint(&name_buffer, "{d}.txt", .{x.next.fetchAdd(1, .monotonic)}) catch return;
+            x.dir.writeFile(io, .{ .sub_path = name, .data = name }) catch return;
+            var into: [32]u8 = undefined;
+            const got = x.dir.readFile(io, name, &into) catch return;
+            if (std.mem.eql(u8, got, name)) _ = x.right.fetchAdd(1, .acq_rel);
+        }
+    };
 
-    fn waitForever(x: *IoSpawner) std.Io.Cancelable!void {
-        return x.never.wait(x.io.io());
-    }
-};
-
-test "the SDK's Io runs futures and groups as tasks, and cancels them, on fibers or threads" {
-    for ([_]bool{ true, false }) |on_fibers| {
+    test "the SDK's Io reads and writes files from tasks, on threads that can block" {
         var h: Harness = undefined;
-        try h.init(on_fibers);
+        try h.init(true);
         defer h.deinit();
-        const r = try usage.heap.find("example.tasks", "io");
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
         const w: W.Tasks = .from(&h.tasks);
-        var x: IoSpawner = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = Usage.heapOf(r) } };
-        try testing.expect(w.spawn(.init(&x, IoSpawner.run)));
-        try x.doing.reached(1);
-        try testing.expect(x.right);
-        try testing.expectEqual(0, r.live_bytes.load(.monotonic));
-    }
-}
-
-/// Runs in a scope's task and passes the scope on in every way possible.
-const InScope = struct {
-    tasks: W.Tasks,
-    scope: *Scopes.Record,
-    right: atomic.Value(u32) = .init(0),
-
-    fn run(x: *InScope) void {
-        x.look();
-        x.tasks.blocking(.init(x, look));
-        const g = x.tasks.group();
-        defer g.drop();
-        if (g.start(.init(x, look))) _ = g.wait();
-        const other = (Scopes.find("example.tasks", "other") catch return).api();
-        const entered = other.enter();
-        _ = g.start(.init(x, inOther)) and g.wait();
-        other.leave(entered);
-        x.look();
+        var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() }, .dir = tmp.dir };
+        // More than there are workers
+        for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoFiler.run)));
+        try x.doing.reached(20);
+        try testing.expectEqual(20, x.right.load(.acquire));
     }
 
-    fn look(x: *InScope) void {
-        if (Scopes.currentOf("example.tasks") == x.scope) _ = x.right.fetchAdd(1, .acq_rel);
+    /// What the SDK's `Io` holds its tasks in.
+    fn ioHeap() !W.Heap {
+        return Usage.heapOf(try usage.heap.find("example.tasks", "io"));
     }
 
-    fn inOther(x: *InScope) void {
-        const r = Scopes.currentOf("example.tasks") orelse return;
-        if (std.mem.eql(u8, r.name, "other")) _ = x.right.fetchAdd(1, .acq_rel);
+    /// Runs futures and a group through the SDK's `Io`, from a task.
+    const IoSpawner = struct {
+        doing: Doing,
+        io: @import("wraith_sdk").Io,
+        sum: atomic.Value(u32) = .init(0),
+        never: std.Io.Event = .unset,
+        right: bool = false,
+
+        fn run(x: *IoSpawner) void {
+            defer x.doing.once();
+            const io = x.io.io();
+            var a = io.concurrent(double, .{21}) catch return;
+            var b = io.async(double, .{4});
+            var members: std.Io.Group = .init;
+            for (1..5) |n| members.concurrent(io, add, .{ x, @as(u32, @intCast(n)) }) catch return;
+            members.await(io) catch return;
+            var stuck = io.concurrent(waitForever, .{x}) catch return;
+            const cancelled = stuck.cancel(io);
+            x.right = a.await(io) == 42 and b.await(io) == 8 and x.sum.load(.acquire) == 10 and cancelled == error.Canceled;
+        }
+
+        fn double(n: u32) u32 {
+            return n * 2;
+        }
+
+        fn add(x: *IoSpawner, n: u32) void {
+            _ = x.sum.fetchAdd(n, .acq_rel);
+        }
+
+        fn waitForever(x: *IoSpawner) std.Io.Cancelable!void {
+            return x.never.wait(x.io.io());
+        }
+    };
+
+    test "the SDK's Io runs futures and groups as tasks, and cancels them, on fibers or threads" {
+        for ([_]bool{ true, false }) |on_fibers| {
+            var h: Harness = undefined;
+            try h.init(on_fibers);
+            defer h.deinit();
+            const r = try usage.heap.find("example.tasks", "io");
+            const w: W.Tasks = .from(&h.tasks);
+            var x: IoSpawner = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = Usage.heapOf(r) } };
+            try testing.expect(w.spawn(.init(&x, IoSpawner.run)));
+            try x.doing.reached(1);
+            try testing.expect(x.right);
+            try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+        }
+    }
+
+    /// Runs in a scope's task and passes the scope on in every way possible.
+    const InScope = struct {
+        tasks: W.Tasks,
+        scope: *Scopes.Record,
+        right: atomic.Value(u32) = .init(0),
+
+        fn run(x: *InScope) void {
+            x.look();
+            x.tasks.blocking(.init(x, look));
+            const g = x.tasks.group();
+            defer g.drop();
+            if (g.start(.init(x, look))) _ = g.wait();
+            const other = (Scopes.find("example.tasks", "other") catch return).api();
+            const entered = other.enter();
+            _ = g.start(.init(x, inOther)) and g.wait();
+            other.leave(entered);
+            x.look();
+        }
+
+        fn look(x: *InScope) void {
+            if (Scopes.currentOf("example.tasks") == x.scope) _ = x.right.fetchAdd(1, .acq_rel);
+        }
+
+        fn inOther(x: *InScope) void {
+            const r = Scopes.currentOf("example.tasks") orelse return;
+            if (std.mem.eql(u8, r.name, "other")) _ = x.right.fetchAdd(1, .acq_rel);
+        }
+    };
+
+    test "a scope goes with what's started in it, on fibers or threads" {
+        for ([_]bool{ true, false }) |on_fibers| {
+            var h: Harness = undefined;
+            try h.init(on_fibers);
+            defer h.deinit();
+            const w: W.Tasks = .from(&h.tasks);
+            const scope = try Scopes.find("example.tasks", "scoped");
+            var x: InScope = .{ .tasks = w, .scope = scope };
+            const g = w.group();
+            defer g.drop();
+            const entered = scope.enter();
+            try testing.expect(g.start(.init(&x, InScope.run)));
+            scope.leave(entered);
+            try testing.expect(g.wait());
+            try testing.expectEqual(5, x.right.load(.acquire));
+            // Nothing's left of it for the next on the same stack
+            for (0..4) |_| try testing.expect(g.start(.init(&x, InScope.look)));
+            try testing.expect(g.wait());
+            try testing.expectEqual(5, x.right.load(.acquire));
+        }
+        try testing.expect((try usage.timing.find("example.tasks", .task, "scoped")).get().calls > 0);
     }
 };
 
-test "a scope goes with what's started in it, on fibers or threads" {
-    for ([_]bool{ true, false }) |on_fibers| {
-        var h: Harness = undefined;
-        try h.init(on_fibers);
-        defer h.deinit();
-        const w: W.Tasks = .from(&h.tasks);
-        const scope = try Scopes.find("example.tasks", "scoped");
-        var x: InScope = .{ .tasks = w, .scope = scope };
-        const g = w.group();
-        defer g.drop();
-        const entered = scope.enter();
-        try testing.expect(g.start(.init(&x, InScope.run)));
-        scope.leave(entered);
-        try testing.expect(g.wait());
-        try testing.expectEqual(5, x.right.load(.acquire));
-        // Nothing's left of it for the next on the same stack
-        for (0..4) |_| try testing.expect(g.start(.init(&x, InScope.look)));
-        try testing.expect(g.wait());
-        try testing.expectEqual(5, x.right.load(.acquire));
-    }
-    try testing.expect((try usage.timing.find("example.tasks", .task, "scoped")).get().calls > 0);
+test {
+    _ = tests;
 }

@@ -163,29 +163,35 @@ const Slot = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a heap counts what it holds, found again by owner and name" {
-    const r = try find("example.counted", "things");
-    try testing.expectEqual(r, try find("example.counted", "things"));
-    try testing.expect(r != try find("example.counted", ""));
-    try testing.expect(r != try find("example.other", "things"));
-    const a = r.allocator();
-    const xs = try a.alloc(u8, 100);
-    const more = try a.realloc(xs, 300);
-    try testing.expectEqual(300, r.live_bytes.load(.monotonic));
-    try testing.expect(r.live_allocs.load(.monotonic) == 1);
-    a.free(more);
-    try testing.expectEqual(0, r.live_bytes.load(.monotonic));
-    try testing.expectEqual(0, r.live_allocs.load(.monotonic));
-    try testing.expect(r.peak_bytes.load(.monotonic) >= 300);
-}
+    test "a heap counts what it holds, found again by owner and name" {
+        const r = try find("example.counted", "things");
+        try testing.expectEqual(r, try find("example.counted", "things"));
+        try testing.expect(r != try find("example.counted", ""));
+        try testing.expect(r != try find("example.other", "things"));
+        const a = r.allocator();
+        const xs = try a.alloc(u8, 100);
+        const more = try a.realloc(xs, 300);
+        try testing.expectEqual(300, r.live_bytes.load(.monotonic));
+        try testing.expect(r.live_allocs.load(.monotonic) == 1);
+        a.free(more);
+        try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+        try testing.expectEqual(0, r.live_allocs.load(.monotonic));
+        try testing.expect(r.peak_bytes.load(.monotonic) >= 300);
+    }
 
-test "our own, found as it's first used" {
-    const a = named("example");
-    const p = try a.create(u64);
-    const r = try find("", "example");
-    try testing.expectEqual(8, r.live_bytes.load(.monotonic));
-    a.destroy(p);
-    try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+    test "our own, found as it's first used" {
+        const a = named("example");
+        const p = try a.create(u64);
+        const r = try find("", "example");
+        try testing.expectEqual(8, r.live_bytes.load(.monotonic));
+        a.destroy(p);
+        try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+    }
+};
+
+test {
+    _ = tests;
 }

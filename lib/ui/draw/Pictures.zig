@@ -200,51 +200,55 @@ pub fn deinit(t: *Pictures, a: std.mem.Allocator) void {
     t.all.deinit(a);
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
+    const Surface = @import("../surface/Surface.zig");
 
-const testing = std.testing;
-const Surface = @import("../surface/Surface.zig");
-
-test "drawn filling its room inside a shape, made again on another device, and let go once unseen" {
-    const D3d = gpu.d3d11.drawing;
-    const file = try Image.testFile(64, 32);
-    defer testing.allocator.free(file);
-    const p = try Image.read(testing.allocator, file, null);
-    defer p.release();
-    try testing.expectEqual(p, of(.from(p)).?.image);
-    try testing.expectEqual(null, of(.none));
-    var s: Surface = try .init(testing.allocator, Surface.test_options);
-    defer s.deinit();
-    for (0..2) |_| {
+    test "drawn filling its room inside a shape, made again on another device, and let go once unseen" {
+        const D3d = gpu.d3d11.drawing;
+        const file = try Image.tests.testFile(64, 32);
+        defer testing.allocator.free(file);
+        const p = try Image.read(testing.allocator, file, null);
+        defer p.release();
+        try testing.expectEqual(p, of(.from(p)).?.image);
+        try testing.expectEqual(null, of(.none));
+        var s: Surface = try .init(testing.allocator, Surface.test_options);
+        defer s.deinit();
+        for (0..2) |_| {
+            const device: D3d.On = try .create();
+            defer device.release();
+            var drawer: D3d.Drawer = try .init(device);
+            defer drawer.deinit();
+            var seen: D3d.Picture = try .init(device, 40, 40);
+            defer seen.deinit();
+            defer s.release(&drawer);
+            s.begin(40, 40, 1, 0.01);
+            s.ui.p = s.ui.painter(c.ImGui_GetForegroundDrawList().?);
+            // A square, so its sides are cut off, without its bottom right corner
+            s.ui.picture(s.ui.p, .{ .image = p }, &.{ .{ .x = 10, .y = 10 }, .{ .x = 30, .y = 10 }, .{ .x = 30, .y = 20 }, .{ .x = 20, .y = 30 }, .{ .x = 10, .y = 30 } }, .{ .x = 10, .y = 10, .w = 20, .h = 20 }, 0xFFFFFFFF, false);
+            s.end();
+            drawer.clear(seen.target, .{ 0, 0, 0, 1 });
+            try s.draw(&drawer, seen.target);
+            const pixels = try seen.read(testing.allocator);
+            defer testing.allocator.free(pixels);
+            // BGR
+            for ([_][3]usize{ .{ 10, 10, 0x0000ff }, .{ 10, 29, 0x0000ff }, .{ 29, 10, 0xff0000 }, .{ 28, 28, 0 }, .{ 9, 10, 0 }, .{ 10, 30, 0 } }) |at| {
+                const got = pixels[(at[1] * 40 + at[0]) * 4 ..][0..3];
+                const want: [3]u8 = .{ @truncate(at[2] >> 16), @truncate(at[2] >> 8), @truncate(at[2]) };
+                for (got, want) |g, w| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(w)), @as(f32, @floatFromInt(g)), 3);
+            }
+        }
+        try testing.expectEqual(2, p.refs.holders());
         const device: D3d.On = try .create();
         defer device.release();
         var drawer: D3d.Drawer = try .init(device);
         defer drawer.deinit();
-        var seen: D3d.Picture = try .init(device, 40, 40);
-        defer seen.deinit();
         defer s.release(&drawer);
-        s.begin(40, 40, 1, 0.01);
-        s.ui.p = s.ui.painter(c.ImGui_GetForegroundDrawList().?);
-        // A square, so its sides are cut off, without its bottom right corner
-        s.ui.picture(s.ui.p, .{ .image = p }, &.{ .{ .x = 10, .y = 10 }, .{ .x = 30, .y = 10 }, .{ .x = 30, .y = 20 }, .{ .x = 20, .y = 30 }, .{ .x = 10, .y = 30 } }, .{ .x = 10, .y = 10, .w = 20, .h = 20 }, 0xFFFFFFFF, false);
-        s.end();
-        drawer.clear(seen.target, .{ 0, 0, 0, 1 });
-        try s.draw(&drawer, seen.target);
-        const pixels = try seen.read(testing.allocator);
-        defer testing.allocator.free(pixels);
-        // BGR
-        for ([_][3]usize{ .{ 10, 10, 0x0000ff }, .{ 10, 29, 0x0000ff }, .{ 29, 10, 0xff0000 }, .{ 28, 28, 0 }, .{ 9, 10, 0 }, .{ 10, 30, 0 } }) |at| {
-            const got = pixels[(at[1] * 40 + at[0]) * 4 ..][0..3];
-            const want: [3]u8 = .{ @truncate(at[2] >> 16), @truncate(at[2] >> 8), @truncate(at[2]) };
-            for (got, want) |g, w| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(w)), @as(f32, @floatFromInt(g)), 3);
-        }
+        for (0..lasts_for + 2) |_| try s.ui.pictures.upload(testing.allocator, &drawer);
+        try testing.expectEqual(1, p.refs.holders());
     }
-    try testing.expectEqual(2, p.refs.holders());
-    const device: D3d.On = try .create();
-    defer device.release();
-    var drawer: D3d.Drawer = try .init(device);
-    defer drawer.deinit();
-    defer s.release(&drawer);
-    for (0..lasts_for + 2) |_| try s.ui.pictures.upload(testing.allocator, &drawer);
-    try testing.expectEqual(1, p.refs.holders());
+};
+
+test {
+    _ = tests;
 }

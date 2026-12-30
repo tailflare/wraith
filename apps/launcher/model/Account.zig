@@ -136,10 +136,16 @@ fn done(acc: *Account, _: ?void) void {
     acc.m.changed();
 }
 
-test "a link's code" {
-    try std.testing.expectEqualStrings("ab12", codeOf("wraith://connect?code=ab12").?);
-    try std.testing.expectEqualStrings("ab12", codeOf("WRAITH:connect/?code=ab12&x=1").?);
-    try std.testing.expectEqual(null, codeOf("wraith://connect?code="));
-    try std.testing.expectEqual(null, codeOf("wraith://connect?code=a%20b"));
-    try std.testing.expectEqual(null, codeOf("wraith://install/tools"));
+const tests = struct {
+    test "a link's code" {
+        try std.testing.expectEqualStrings("ab12", codeOf("wraith://connect?code=ab12").?);
+        try std.testing.expectEqualStrings("ab12", codeOf("WRAITH:connect/?code=ab12&x=1").?);
+        try std.testing.expectEqual(null, codeOf("wraith://connect?code="));
+        try std.testing.expectEqual(null, codeOf("wraith://connect?code=a%20b"));
+        try std.testing.expectEqual(null, codeOf("wraith://install/tools"));
+    }
+};
+
+test {
+    _ = tests;
 }

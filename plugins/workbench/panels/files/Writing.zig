@@ -476,14 +476,17 @@ fn goTo(w: *Writing, i: usize) void {
     w.shared.edit = .{ .path = w.file.get(), .place = part.start };
 }
 
-test unused {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const all = [_]W.SyntaxPart{ .{ .kind = .variable, .name = .from("A.value"), .doc = .empty, .start = 0, .end = 0, .attributes = .empty, .value = .none }, .{ .kind = .variable, .name = .from("A.value2"), .doc = .empty, .start = 0, .end = 0, .attributes = .empty, .value = .none } };
-    try std.testing.expectEqualStrings("value3", try unused(arena.allocator(), &all, "value"));
-    try std.testing.expectEqualStrings("speed", try unused(arena.allocator(), &all, "speed"));
-}
+const tests = struct {
+    test unused {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const all = [_]W.SyntaxPart{ .{ .kind = .variable, .name = .from("A.value"), .doc = .empty, .start = 0, .end = 0, .attributes = .empty, .value = .none }, .{ .kind = .variable, .name = .from("A.value2"), .doc = .empty, .start = 0, .end = 0, .attributes = .empty, .value = .none } };
+        try std.testing.expectEqualStrings("value3", try unused(arena.allocator(), &all, "value"));
+        try std.testing.expectEqualStrings("speed", try unused(arena.allocator(), &all, "speed"));
+    }
+};
 
 test {
+    _ = tests;
     _ = attributes;
 }

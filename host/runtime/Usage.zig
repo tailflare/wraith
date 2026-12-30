@@ -3,7 +3,6 @@
 const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
-const Scopes = @import("Scopes.zig");
 const StringPool = @import("lib_memory").StringPool;
 const Fibers = @import("host_fibers").Fibers;
 const hook = @import("host_hook");
@@ -301,97 +300,105 @@ fn bytesOf(memory: *anyopaque, size: usize) []u8 {
     return @as([*]u8, @ptrCast(memory))[0..@max(size, 1)];
 }
 
-const testing = std.testing;
-
-test "a heap holds what it's asked for, counted" {
-    const r = try usage.heap.find("example.usage", "things");
-    const h = heapOf(r);
-    const p = h.alloc(100, 64, 0).?;
-    try testing.expect(@intFromPtr(p) % 64 == 0);
-    const nothing = h.alloc(0, 1, 0).?;
-    try testing.expectEqual(101, r.live_bytes.load(.monotonic));
-    try testing.expectEqual(null, h.alloc(8, 3, 0));
-    h.free(nothing, 0, 1, 0);
-    h.free(p, 100, 64, 0);
-    try testing.expectEqual(0, r.live_bytes.load(.monotonic));
-}
-
-test "a plugin's allocation is traced to the caller it gives" {
-    const r = try usage.heap.find("example.usage", "traced");
-    const Picked = struct {
-        fn only(want: *const usage.heap.Record, x: *const usage.heap.Record) bool {
-            return x == want;
-        }
-    };
-    usage.traces.follow(@as(*const usage.heap.Record, r), Picked.only);
-    defer usage.traces.stop();
-    const h = heapOf(r);
-    // Not on the stack, so it's last
-    const p = h.alloc(16, 8, 0x1234).?;
-    defer h.free(p, 16, 8, 0x1234);
-    var all: std.ArrayList(usage.traces.Trace) = .empty;
-    defer all.deinit(testing.allocator);
-    try usage.traces.copy(testing.allocator, &all);
-    try testing.expectEqual(1, all.items.len);
-    const callers = all.items[0].callers();
-    try testing.expectEqual(0x1234, callers[callers.len - 1]);
-}
-
-test "figures, by owner and name" {
-    const skry_rt = @import("skry_rt");
-    const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(testing.allocator));
-    defer runtime.drop();
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
-    defer fibers.deinit();
-    var u: Usage = .{ .runtime = runtime, .fibers = &fibers };
-    defer u.deinit();
-    const w: W.Usage = .from(&u);
-    const r = try usage.heap.find("example.figures", "");
-    const bytes = try r.allocator().alloc(u8, 10);
-    defer r.allocator().free(bytes);
-    const scope = (try Scopes.find("example.figures", "drawing")).api();
-    scope.leave(scope.enter());
-
-    defer skry_rt.letGo();
-    const f = try rt.await(testing.io, w.figures());
-    const heap = for (f.heaps.slice()) |h| {
-        if (std.mem.eql(u8, h.owner.slice(), "example.figures")) break h;
-    } else return error.TestUnexpectedResult;
-    try testing.expectEqual(10, heap.liveBytes);
-    try testing.expectEqual(1, heap.allocs);
-    try testing.expectEqual(1, calls(f, "example.figures"));
-    // Parents come first
-    for (f.timings.slice(), 0..) |t, i| if (t.within != 0) {
-        for (f.timings.slice()[0..i]) |x| {
-            if (x.id == t.within) break;
-        } else return error.TestUnexpectedResult;
-    };
-    try testing.expect(f.process.privateBytes > 0);
-
-    try rt.await(testing.io, w.resetTimings());
-    try testing.expectEqual(null, calls(try rt.await(testing.io, w.figures()), "example.figures"));
-
-    // Traces allocations until told to stop, and times calls while asked to
-    try rt.await(testing.io, w.trace(&[_]W.HeapName{.{ .owner = .from("example.figures"), .name = .empty }}));
-    try rt.await(testing.io, w.timeCalls(true));
-    const more = try r.allocator().alloc(u8, 30);
-    defer r.allocator().free(more);
-    try rt.await(testing.io, w.timeCalls(false));
-    const found = (try rt.await(testing.io, w.traces()));
-    try testing.expectEqual(1, found.len);
-    try testing.expectEqualStrings("example.figures", found[0].heap.owner.slice());
-    try testing.expectEqual(30, found[0].liveBytes);
-    const said = for (found[0].frames.slice()) |frame| {
-        if (std.mem.find(u8, frame.slice(), " Usage.zig:") != null) break true;
-    } else false;
-    try testing.expect(said);
-    try testing.expectEqual(1, calls(try rt.await(testing.io, w.figures()), "example.figures"));
-    try rt.await(testing.io, w.trace(&.{}));
-    try testing.expectEqual(0, (try rt.await(testing.io, w.traces())).len);
-}
-
 fn calls(f: W.UsageFigures, owner: []const u8) ?u64 {
     for (f.timings.slice()) |t| if (std.mem.eql(u8, t.owner.slice(), owner)) return t.calls;
     return null;
+}
+
+const tests = struct {
+    const Scopes = @import("Scopes.zig");
+
+    const testing = std.testing;
+
+    test "a heap holds what it's asked for, counted" {
+        const r = try usage.heap.find("example.usage", "things");
+        const h = heapOf(r);
+        const p = h.alloc(100, 64, 0).?;
+        try testing.expect(@intFromPtr(p) % 64 == 0);
+        const nothing = h.alloc(0, 1, 0).?;
+        try testing.expectEqual(101, r.live_bytes.load(.monotonic));
+        try testing.expectEqual(null, h.alloc(8, 3, 0));
+        h.free(nothing, 0, 1, 0);
+        h.free(p, 100, 64, 0);
+        try testing.expectEqual(0, r.live_bytes.load(.monotonic));
+    }
+
+    test "a plugin's allocation is traced to the caller it gives" {
+        const r = try usage.heap.find("example.usage", "traced");
+        const Picked = struct {
+            fn only(want: *const usage.heap.Record, x: *const usage.heap.Record) bool {
+                return x == want;
+            }
+        };
+        usage.traces.follow(@as(*const usage.heap.Record, r), Picked.only);
+        defer usage.traces.stop();
+        const h = heapOf(r);
+        // Not on the stack, so it's last
+        const p = h.alloc(16, 8, 0x1234).?;
+        defer h.free(p, 16, 8, 0x1234);
+        var all: std.ArrayList(usage.traces.Trace) = .empty;
+        defer all.deinit(testing.allocator);
+        try usage.traces.copy(testing.allocator, &all);
+        try testing.expectEqual(1, all.items.len);
+        const callers = all.items[0].callers();
+        try testing.expectEqual(0x1234, callers[callers.len - 1]);
+    }
+
+    test "figures, by owner and name" {
+        const skry_rt = @import("skry_rt");
+        const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(testing.allocator));
+        defer runtime.drop();
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 2, .stack = 1 << 20 });
+        defer fibers.deinit();
+        var u: Usage = .{ .runtime = runtime, .fibers = &fibers };
+        defer u.deinit();
+        const w: W.Usage = .from(&u);
+        const r = try usage.heap.find("example.figures", "");
+        const bytes = try r.allocator().alloc(u8, 10);
+        defer r.allocator().free(bytes);
+        const scope = (try Scopes.find("example.figures", "drawing")).api();
+        scope.leave(scope.enter());
+
+        defer skry_rt.letGo();
+        const f = try rt.await(testing.io, w.figures());
+        const heap = for (f.heaps.slice()) |h| {
+            if (std.mem.eql(u8, h.owner.slice(), "example.figures")) break h;
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(10, heap.liveBytes);
+        try testing.expectEqual(1, heap.allocs);
+        try testing.expectEqual(1, calls(f, "example.figures"));
+        // Parents come first
+        for (f.timings.slice(), 0..) |t, i| if (t.within != 0) {
+            for (f.timings.slice()[0..i]) |x| {
+                if (x.id == t.within) break;
+            } else return error.TestUnexpectedResult;
+        };
+        try testing.expect(f.process.privateBytes > 0);
+
+        try rt.await(testing.io, w.resetTimings());
+        try testing.expectEqual(null, calls(try rt.await(testing.io, w.figures()), "example.figures"));
+
+        // Traces allocations until told to stop, and times calls while asked to
+        try rt.await(testing.io, w.trace(&[_]W.HeapName{.{ .owner = .from("example.figures"), .name = .empty }}));
+        try rt.await(testing.io, w.timeCalls(true));
+        const more = try r.allocator().alloc(u8, 30);
+        defer r.allocator().free(more);
+        try rt.await(testing.io, w.timeCalls(false));
+        const found = (try rt.await(testing.io, w.traces()));
+        try testing.expectEqual(1, found.len);
+        try testing.expectEqualStrings("example.figures", found[0].heap.owner.slice());
+        try testing.expectEqual(30, found[0].liveBytes);
+        const said = for (found[0].frames.slice()) |frame| {
+            if (std.mem.find(u8, frame.slice(), " Usage.zig:") != null) break true;
+        } else false;
+        try testing.expect(said);
+        try testing.expectEqual(1, calls(try rt.await(testing.io, w.figures()), "example.figures"));
+        try rt.await(testing.io, w.trace(&.{}));
+        try testing.expectEqual(0, (try rt.await(testing.io, w.traces())).len);
+    }
+};
+
+test {
+    _ = tests;
 }

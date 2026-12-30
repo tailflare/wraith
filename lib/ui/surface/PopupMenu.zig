@@ -151,11 +151,17 @@ fn along(at: i32, size: u32, from: i32, room: u32) i32 {
     return @max(if (at + n > end) @min(at, end) - n else at, from);
 }
 
-test placed {
-    const area: math.Rect = .{ .x = 100, .y = 0, .width = 1000, .height = 500 };
-    const size: math.Size = .{ .width = 200, .height = 60 };
-    try std.testing.expectEqual(math.Rect{ .x = 300, .y = 40, .width = 200, .height = 60 }, placed(.{ .x = 300, .y = 40 }, size, area));
-    // By the tray
-    try std.testing.expectEqual(math.Rect{ .x = 850, .y = 430, .width = 200, .height = 60 }, placed(.{ .x = 1050, .y = 490 }, size, area));
-    try std.testing.expectEqual(math.Rect{ .x = 100, .y = 30, .width = 2000, .height = 60 }, placed(.{ .x = 1050, .y = 30 }, .{ .width = 2000, .height = 60 }, area));
+const tests = struct {
+    test placed {
+        const area: math.Rect = .{ .x = 100, .y = 0, .width = 1000, .height = 500 };
+        const size: math.Size = .{ .width = 200, .height = 60 };
+        try std.testing.expectEqual(math.Rect{ .x = 300, .y = 40, .width = 200, .height = 60 }, placed(.{ .x = 300, .y = 40 }, size, area));
+        // By the tray
+        try std.testing.expectEqual(math.Rect{ .x = 850, .y = 430, .width = 200, .height = 60 }, placed(.{ .x = 1050, .y = 490 }, size, area));
+        try std.testing.expectEqual(math.Rect{ .x = 100, .y = 30, .width = 2000, .height = 60 }, placed(.{ .x = 1050, .y = 30 }, .{ .width = 2000, .height = 60 }, area));
+    }
+};
+
+test {
+    _ = tests;
 }

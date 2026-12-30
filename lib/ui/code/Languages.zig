@@ -185,23 +185,29 @@ pub fn named(l: *Languages, name: []const u8) ?*const Language {
     return null;
 }
 
-test "a language is added by its file" {
-    const a = std.testing.allocator;
-    var l: Languages = try .init(a);
-    defer l.deinit();
-    try std.testing.expectEqualStrings("C#", l.of("a/B.CS").?.is.name);
-    try std.testing.expectEqual(null, l.of("a/b.txt"));
-    const json =
-        \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
-    ;
-    const added = try l.add(json);
-    try std.testing.expectEqualStrings("Example", l.of("x.example").?.is.name);
-    try std.testing.expectEqual(added, l.named("example").?);
-    l.remove(added);
-    try std.testing.expectEqual(null, l.of("x.example"));
-    try std.testing.expectEqual(added, try l.add(json));
-    try std.testing.expectEqual(added, l.of("x.example").?);
-    try std.testing.expectError(error.BadLanguage, l.add(
-        \\{ "name": "Bad", "extensions": [], "strings": [{ "begin": "" }] }
-    ));
+const tests = struct {
+    test "a language is added by its file" {
+        const a = std.testing.allocator;
+        var l: Languages = try .init(a);
+        defer l.deinit();
+        try std.testing.expectEqualStrings("C#", l.of("a/B.CS").?.is.name);
+        try std.testing.expectEqual(null, l.of("a/b.txt"));
+        const json =
+            \\{ "name": "Example", "extensions": ["example"], "comments": [{ "begin": ";" }] }
+        ;
+        const added = try l.add(json);
+        try std.testing.expectEqualStrings("Example", l.of("x.example").?.is.name);
+        try std.testing.expectEqual(added, l.named("example").?);
+        l.remove(added);
+        try std.testing.expectEqual(null, l.of("x.example"));
+        try std.testing.expectEqual(added, try l.add(json));
+        try std.testing.expectEqual(added, l.of("x.example").?);
+        try std.testing.expectError(error.BadLanguage, l.add(
+            \\{ "name": "Bad", "extensions": [], "strings": [{ "begin": "" }] }
+        ));
+    }
+};
+
+test {
+    _ = tests;
 }

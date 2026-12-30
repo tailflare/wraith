@@ -1,6 +1,4 @@
 //! Text in columns of characters, as hex and disassembly are drawn.
-
-const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Code = @This();
@@ -36,6 +34,14 @@ pub fn faded(color: u32, by: f32) u32 {
     return (color & 0xFFFFFF00) | alpha;
 }
 
-test faded {
-    try std.testing.expectEqual(0x12345666, faded(0x123456FF, 0.4));
+const tests = struct {
+    const std = @import("std");
+
+    test faded {
+        try std.testing.expectEqual(0x12345666, faded(0x123456FF, 0.4));
+    }
+};
+
+test {
+    _ = tests;
 }

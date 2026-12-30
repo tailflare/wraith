@@ -179,7 +179,13 @@ fn within(space: []const u8, full: []const u8) ?[]const u8 {
     return if (std.mem.indexOfScalar(u8, name, '.') == null) name else null;
 }
 
-test within {
-    try std.testing.expectEqualStrings("Mob", within("Game", "Game.Mob").?);
-    for ([_][]const u8{ "Game", "Game.Mob.at", "Games.Mob", "Other.Mob" }) |n| try std.testing.expectEqual(null, within("Game", n));
+const tests = struct {
+    test within {
+        try std.testing.expectEqualStrings("Mob", within("Game", "Game.Mob").?);
+        for ([_][]const u8{ "Game", "Game.Mob.at", "Games.Mob", "Other.Mob" }) |n| try std.testing.expectEqual(null, within("Game", n));
+    }
+};
+
+test {
+    _ = tests;
 }

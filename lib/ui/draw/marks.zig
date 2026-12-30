@@ -28,14 +28,20 @@ pub fn first(text: []const u8) ?Mark {
     } };
 }
 
-test "keys and icons, and anything else is text" {
-    const key = first("[[key:Ctrl+F8]] hides it").?;
-    try std.testing.expectEqual("[[key:Ctrl+F8]]".len, key.len);
-    try std.testing.expect(key.what.key.mods.ctrl and key.what.key.control.get().?.key == .f8);
-    try std.testing.expect(first("[[key:Ctrl]] adds").?.what.key.mods.ctrl);
-    try std.testing.expectEqual(icon.named("ghost"), first("[[icon:ghost]]").?.what.icon);
-    try std.testing.expectEqual(icon.named("github"), first("[[icon:github]]").?.what.icon);
-    try std.testing.expectEqual(icon.named("home"), first("[[icon:home]]").?.what.icon);
-    try std.testing.expect(first("[[key:home]]").?.what.key.control.get().?.key == .home);
-    for ([_][]const u8{ "", "[", "[[", "[[]]", "[[home]]", "[[key:nothing]]", "[[icon:nothing]]", "[[sound:ghost]]", "[[key:Ctrl + F8]]", "[[key:Home", " [[key:Home]]" }) |text| try std.testing.expect(first(text) == null);
+const tests = struct {
+    test "keys and icons, and anything else is text" {
+        const key = first("[[key:Ctrl+F8]] hides it").?;
+        try std.testing.expectEqual("[[key:Ctrl+F8]]".len, key.len);
+        try std.testing.expect(key.what.key.mods.ctrl and key.what.key.control.get().?.key == .f8);
+        try std.testing.expect(first("[[key:Ctrl]] adds").?.what.key.mods.ctrl);
+        try std.testing.expectEqual(icon.named("ghost"), first("[[icon:ghost]]").?.what.icon);
+        try std.testing.expectEqual(icon.named("github"), first("[[icon:github]]").?.what.icon);
+        try std.testing.expectEqual(icon.named("home"), first("[[icon:home]]").?.what.icon);
+        try std.testing.expect(first("[[key:home]]").?.what.key.control.get().?.key == .home);
+        for ([_][]const u8{ "", "[", "[[", "[[]]", "[[home]]", "[[key:nothing]]", "[[icon:nothing]]", "[[sound:ghost]]", "[[key:Ctrl + F8]]", "[[key:Home", " [[key:Home]]" }) |text| try std.testing.expect(first(text) == null);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -254,8 +254,14 @@ pub fn behind(m: *Managed, at: usize, why: *Problem) ?usize {
     return m.ask("entry", method, why);
 }
 
-test isMember {
-    try std.testing.expect(isMember("Game.Player:Heal"));
-    try std.testing.expect(isMember("UnityEngine.Time::get_deltaTime"));
-    for ([_][]const u8{ "kernel32.dll!Sleep", ":Heal", "Player:" }) |n| try std.testing.expect(!isMember(n));
+const tests = struct {
+    test isMember {
+        try std.testing.expect(isMember("Game.Player:Heal"));
+        try std.testing.expect(isMember("UnityEngine.Time::get_deltaTime"));
+        for ([_][]const u8{ "kernel32.dll!Sleep", ":Heal", "Player:" }) |n| try std.testing.expect(!isMember(n));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -526,163 +526,169 @@ pub fn list(n: *Names, a: std.mem.Allocator, part: []const u8) error{OutOfMemory
     return out.items;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Harness = struct {
-    names: Names = undefined,
-    owner: Owner = .{ .id = "example.one" },
-    other: Owner = .{ .id = "example.two" },
-    why: Problem = .init(testing.allocator),
-    slot: usize = 0,
+    const Harness = struct {
+        names: Names = undefined,
+        owner: Owner = .{ .id = "example.one" },
+        other: Owner = .{ .id = "example.two" },
+        why: Problem = .init(testing.allocator),
+        slot: usize = 0,
 
-    fn at(h: *Harness, name: []const u8) Error!usize {
-        return h.names.get(&h.owner, name, &h.why);
+        fn at(h: *Harness, name: []const u8) Error!usize {
+            return h.names.get(&h.owner, name, &h.why);
+        }
+
+        fn eval(h: *Harness, text: []const u8) Error!usize {
+            return h.names.eval(&h.owner, text, &.{}, &h.why);
+        }
+
+        fn locate(h: *Harness, name: []const u8, text: []const u8) Located {
+            return h.names.locate(&h.owner, name, text, &h.slot, &h.why);
+        }
+
+        fn module(h: *Harness, loaded: bool) void {
+            moduleChanged(&h.names, .{ .loaded = loaded, .base = 0, .size = 0 });
+        }
+    };
+
+    test "names are places, through each other and memory, a plugin's own first, till they go with it" {
+        var h: Harness = .{};
+        defer h.why.deinit();
+        try h.names.init(testing.allocator);
+        defer h.names.deinit();
+        const n = &h.names;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var value: u32 = 7;
+        var pointer: usize = @intFromPtr(&value);
+        var buf: [64]u8 = undefined;
+        try n.put(&h.owner, "Game.through", try std.fmt.bufPrint(&buf, "[0x{x}]", .{@intFromPtr(&pointer)}));
+        try n.put(&h.owner, "Game.next", "Game.through + 4");
+        try testing.expectEqual(@intFromPtr(&value) + 4, try h.at("Game.next"));
+        // It reads memory, so it and anything using it are looked up every time
+        pointer += 8;
+        try testing.expectEqual(@intFromPtr(&value) + 12, try h.at("Game.next"));
+        const k32 = os.module.findBase("kernel32.dll").?;
+        try testing.expectEqual(k32 + 0x10, try h.eval("kernel32.dll + 0x10"));
+        try testing.expectEqual(k32, n.resolve(&h.owner, "kernel32.dll"));
+
+        try n.put(&h.other, "Game.next", "0x5000");
+        try n.put(&h.other, "Game.fixed", "0x1000");
+        try testing.expectEqual(0x5000, try n.get(&h.other, "Game.next", &h.why));
+        try testing.expectEqual(@intFromPtr(&value) + 12, try h.at("Game.next"));
+        try testing.expectEqual(0x1008, try h.eval("Game.fixed + 8"));
+        try testing.expectEqual(0x2008, try n.eval(&h.owner, "Game.fixed + 8", &.{.{ .name = .from("Game.fixed"), .address = 0x2000 }}, &h.why));
+        try testing.expectEqualStrings("Game.fixed", (try n.nameOf(a, 0x1000)).?);
+        try testing.expectEqual(null, try n.nameOf(a, 0x1001));
+        try testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll+0x10", (try n.nameOf(a, k32 + 0x10)).?));
+        try n.put(&h.other, "Game.fixed", "0x3000");
+        try testing.expectEqual(0x3000, try h.at("Game.fixed"));
+
+        n.remove(&h.owner, "Game.next");
+        try testing.expectEqual(0x5000, try h.at("Game.next"));
+        n.removeOwner(&h.other);
+        try testing.expectError(error.UnknownName, h.at("Game.next"));
+        try testing.expectEqualStrings("can't find Game.next", h.why.message());
+        _ = try h.at("Game.through");
     }
 
-    fn eval(h: *Harness, text: []const u8) Error!usize {
-        return h.names.eval(&h.owner, text, &.{}, &h.why);
+    test "what isn't anywhere says why, through the names on the way" {
+        var h: Harness = .{};
+        defer h.why.deinit();
+        try h.names.init(testing.allocator);
+        defer h.names.deinit();
+        const n = &h.names;
+        try n.put(&h.owner, "Game.bad", "[0x10]");
+        try n.put(&h.owner, "Game.worse", "Game.bad + 4");
+        try testing.expectError(error.Unreadable, h.at("Game.worse"));
+        try testing.expectEqualStrings("Game.bad: can't read [0x10]", h.why.message());
+        try n.put(&h.owner, "Game.one", "Game.two + 1");
+        try testing.expectError(error.UnknownName, h.at("Game.one"));
+        // What it needed came
+        try n.put(&h.owner, "Game.two", "0x10");
+        try testing.expectEqual(0x11, try h.at("Game.one"));
+        try n.put(&h.owner, "Game.two", "Game.one + 1");
+        try testing.expectError(error.InvalidAddress, h.at("Game.one"));
+        try testing.expectEqualStrings("Game.two: Game.one: Game.one refers to itself", h.why.message());
+        try testing.expectError(error.InvalidAddress, h.eval("1 +"));
     }
 
-    fn locate(h: *Harness, name: []const u8, text: []const u8) Located {
-        return h.names.locate(&h.owner, name, text, &h.slot, &h.why);
+    test "a slot's kept while it holds: a miss till a module loads, a find till one unloads" {
+        var h: Harness = .{};
+        defer h.why.deinit();
+        try h.names.init(testing.allocator);
+        defer h.names.deinit();
+        const n = &h.names;
+        const Scans = struct {
+            var count: u32 = 0;
+
+            fn record(_: *const mem.scans.Record) void {
+                count += 1;
+            }
+        };
+        const previous = mem.scans.setRecorder(Scans.record);
+        defer _ = mem.scans.setRecorder(previous);
+        const sig = "Sig('DE AD BE EF 13 37 C0 DE F0 0D 42 24')";
+
+        try testing.expectEqual(Located{ .at = 0, .lost = true }, h.locate("Game.heal", sig));
+        try testing.expectEqual(Addresses.missing, h.slot);
+        const scans = Scans.count;
+        try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
+        try testing.expectError(error.NotFound, h.eval(sig ++ " + 4"));
+        try testing.expectEqual(scans, Scans.count);
+        const before = n.changes.load(.acquire);
+        h.module(true);
+        try testing.expect(n.changes.load(.acquire) != before);
+        try testing.expectEqual(0, h.slot);
+        // Said once
+        try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
+        try testing.expect(Scans.count > scans);
+
+        // Another build's, of the same name
+        try testing.expectEqual(Located{ .at = 0x1000 }, h.locate("Game.heal", "0x1000"));
+        try testing.expectEqual(0x1000, h.slot);
+        h.module(true);
+        try testing.expectEqual(0x1000, h.slot);
+        h.module(false);
+        try testing.expectEqual(0, h.slot);
+
+        // Results that read memory aren't saved
+        const pointer: usize = 0x2000;
+        var buf: [64]u8 = undefined;
+        try testing.expectEqual(Located{ .at = 0x2000 }, h.locate("Game.player", try std.fmt.bufPrint(&buf, "[0x{x}]", .{@intFromPtr(&pointer)})));
+        try testing.expectEqual(0, h.slot);
+
+        _ = h.locate("Game.heal", "0x1000");
+        n.removeOwner(&h.owner);
+        try testing.expectEqual(0, h.slot);
+        h.slot = 5;
+        h.module(false);
+        try testing.expectEqual(5, h.slot);
     }
 
-    fn module(h: *Harness, loaded: bool) void {
-        moduleChanged(&h.names, .{ .loaded = loaded, .base = 0, .size = 0 });
+    test "names are listed by part, each looked for" {
+        var h: Harness = .{};
+        defer h.why.deinit();
+        try h.names.init(testing.allocator);
+        defer h.names.deinit();
+        const n = &h.names;
+        try n.put(&h.owner, "Game.zoom", "0x1000");
+        try n.put(&h.other, "Game.camera", "nowhere.dll+0x10");
+        try n.put(&h.other, "other", "0x10");
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try testing.expectEqual(3, (try n.list(a, "")).len);
+        const game = try n.list(a, "game.");
+        try testing.expectEqual(2, game.len);
+        try testing.expectEqualDeep(Listed{ .name = "Game.camera", .text = "nowhere.dll+0x10", .owner = "example.two", .problem = "can't find nowhere.dll" }, game[0]);
+        try testing.expectEqualDeep(Listed{ .name = "Game.zoom", .text = "0x1000", .owner = "example.one", .address = 0x1000 }, game[1]);
     }
 };
 
-test "names are places, through each other and memory, a plugin's own first, till they go with it" {
-    var h: Harness = .{};
-    defer h.why.deinit();
-    try h.names.init(testing.allocator);
-    defer h.names.deinit();
-    const n = &h.names;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var value: u32 = 7;
-    var pointer: usize = @intFromPtr(&value);
-    var buf: [64]u8 = undefined;
-    try n.put(&h.owner, "Game.through", try std.fmt.bufPrint(&buf, "[0x{x}]", .{@intFromPtr(&pointer)}));
-    try n.put(&h.owner, "Game.next", "Game.through + 4");
-    try testing.expectEqual(@intFromPtr(&value) + 4, try h.at("Game.next"));
-    // It reads memory, so it and anything using it are looked up every time
-    pointer += 8;
-    try testing.expectEqual(@intFromPtr(&value) + 12, try h.at("Game.next"));
-    const k32 = os.module.findBase("kernel32.dll").?;
-    try testing.expectEqual(k32 + 0x10, try h.eval("kernel32.dll + 0x10"));
-    try testing.expectEqual(k32, n.resolve(&h.owner, "kernel32.dll"));
-
-    try n.put(&h.other, "Game.next", "0x5000");
-    try n.put(&h.other, "Game.fixed", "0x1000");
-    try testing.expectEqual(0x5000, try n.get(&h.other, "Game.next", &h.why));
-    try testing.expectEqual(@intFromPtr(&value) + 12, try h.at("Game.next"));
-    try testing.expectEqual(0x1008, try h.eval("Game.fixed + 8"));
-    try testing.expectEqual(0x2008, try n.eval(&h.owner, "Game.fixed + 8", &.{.{ .name = .from("Game.fixed"), .address = 0x2000 }}, &h.why));
-    try testing.expectEqualStrings("Game.fixed", (try n.nameOf(a, 0x1000)).?);
-    try testing.expectEqual(null, try n.nameOf(a, 0x1001));
-    try testing.expect(std.ascii.eqlIgnoreCase("kernel32.dll+0x10", (try n.nameOf(a, k32 + 0x10)).?));
-    try n.put(&h.other, "Game.fixed", "0x3000");
-    try testing.expectEqual(0x3000, try h.at("Game.fixed"));
-
-    n.remove(&h.owner, "Game.next");
-    try testing.expectEqual(0x5000, try h.at("Game.next"));
-    n.removeOwner(&h.other);
-    try testing.expectError(error.UnknownName, h.at("Game.next"));
-    try testing.expectEqualStrings("can't find Game.next", h.why.message());
-    _ = try h.at("Game.through");
-}
-
-test "what isn't anywhere says why, through the names on the way" {
-    var h: Harness = .{};
-    defer h.why.deinit();
-    try h.names.init(testing.allocator);
-    defer h.names.deinit();
-    const n = &h.names;
-    try n.put(&h.owner, "Game.bad", "[0x10]");
-    try n.put(&h.owner, "Game.worse", "Game.bad + 4");
-    try testing.expectError(error.Unreadable, h.at("Game.worse"));
-    try testing.expectEqualStrings("Game.bad: can't read [0x10]", h.why.message());
-    try n.put(&h.owner, "Game.one", "Game.two + 1");
-    try testing.expectError(error.UnknownName, h.at("Game.one"));
-    // What it needed came
-    try n.put(&h.owner, "Game.two", "0x10");
-    try testing.expectEqual(0x11, try h.at("Game.one"));
-    try n.put(&h.owner, "Game.two", "Game.one + 1");
-    try testing.expectError(error.InvalidAddress, h.at("Game.one"));
-    try testing.expectEqualStrings("Game.two: Game.one: Game.one refers to itself", h.why.message());
-    try testing.expectError(error.InvalidAddress, h.eval("1 +"));
-}
-
-test "a slot's kept while it holds: a miss till a module loads, a find till one unloads" {
-    var h: Harness = .{};
-    defer h.why.deinit();
-    try h.names.init(testing.allocator);
-    defer h.names.deinit();
-    const n = &h.names;
-    const Scans = struct {
-        var count: u32 = 0;
-
-        fn record(_: *const mem.scans.Record) void {
-            count += 1;
-        }
-    };
-    const previous = mem.scans.setRecorder(Scans.record);
-    defer _ = mem.scans.setRecorder(previous);
-    const sig = "Sig('DE AD BE EF 13 37 C0 DE F0 0D 42 24')";
-
-    try testing.expectEqual(Located{ .at = 0, .lost = true }, h.locate("Game.heal", sig));
-    try testing.expectEqual(Addresses.missing, h.slot);
-    const scans = Scans.count;
-    try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
-    try testing.expectError(error.NotFound, h.eval(sig ++ " + 4"));
-    try testing.expectEqual(scans, Scans.count);
-    const before = n.changes.load(.acquire);
-    h.module(true);
-    try testing.expect(n.changes.load(.acquire) != before);
-    try testing.expectEqual(0, h.slot);
-    // Said once
-    try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
-    try testing.expect(Scans.count > scans);
-
-    // Another build's, of the same name
-    try testing.expectEqual(Located{ .at = 0x1000 }, h.locate("Game.heal", "0x1000"));
-    try testing.expectEqual(0x1000, h.slot);
-    h.module(true);
-    try testing.expectEqual(0x1000, h.slot);
-    h.module(false);
-    try testing.expectEqual(0, h.slot);
-
-    // Results that read memory aren't saved
-    const pointer: usize = 0x2000;
-    var buf: [64]u8 = undefined;
-    try testing.expectEqual(Located{ .at = 0x2000 }, h.locate("Game.player", try std.fmt.bufPrint(&buf, "[0x{x}]", .{@intFromPtr(&pointer)})));
-    try testing.expectEqual(0, h.slot);
-
-    _ = h.locate("Game.heal", "0x1000");
-    n.removeOwner(&h.owner);
-    try testing.expectEqual(0, h.slot);
-    h.slot = 5;
-    h.module(false);
-    try testing.expectEqual(5, h.slot);
-}
-
-test "names are listed by part, each looked for" {
-    var h: Harness = .{};
-    defer h.why.deinit();
-    try h.names.init(testing.allocator);
-    defer h.names.deinit();
-    const n = &h.names;
-    try n.put(&h.owner, "Game.zoom", "0x1000");
-    try n.put(&h.other, "Game.camera", "nowhere.dll+0x10");
-    try n.put(&h.other, "other", "0x10");
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try testing.expectEqual(3, (try n.list(a, "")).len);
-    const game = try n.list(a, "game.");
-    try testing.expectEqual(2, game.len);
-    try testing.expectEqualDeep(Listed{ .name = "Game.camera", .text = "nowhere.dll+0x10", .owner = "example.two", .problem = "can't find nowhere.dll" }, game[0]);
-    try testing.expectEqualDeep(Listed{ .name = "Game.zoom", .text = "0x1000", .owner = "example.one", .address = 0x1000 }, game[1]);
+test {
+    _ = tests;
 }

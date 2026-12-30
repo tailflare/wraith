@@ -297,87 +297,93 @@ fn staying(t: *const Tree, ids: []const u64, before: u64) Error!u64 {
     return rows[i].entry.id;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn named(label: []const u8, group: bool) Entry {
-    return .{ .label = .from(label), .group = group };
-}
-
-/// Compares labels, with a dash for each group they're in.
-fn expect(t: *const Tree, want: []const u8) !void {
-    var out: std.ArrayList(u8) = .empty;
-    for (t.rows.items, 0..) |r, i| {
-        if (i > 0) try out.append(t.a, ' ');
-        try out.appendNTimes(t.a, '-', r.depth);
-        try out.appendSlice(t.a, r.entry.label.slice());
+    fn named(label: []const u8, group: bool) Entry {
+        return .{ .label = .from(label), .group = group };
     }
-    try testing.expectEqualStrings(want, out.items);
-}
 
-test "entries are added in groups, named by them, changed and removed, and read back" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Tree = .{ .a = arena.allocator() };
-    const player = (try t.add(&.{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0))[0];
-    const hp = (try t.add(&.{.{ .label = .from("Health"), .name = .from("hp"), .location = .from("0x1000"), .kind = .f32 }}, player, 0))[0];
-    const others = try t.add(&.{ .{ .label = .from("Gold"), .name = .from("gold"), .location = .from("0x2000"), .hex = true, .bigEndian = true }, named("Plain", false) }, 0, 0);
-    try expect(&t, "Player -Health Gold Plain");
-    try testing.expectEqualStrings("player.hp", nameOf(t.rows.items[1]).?);
-    try testing.expectEqual(null, nameOf(t.rows.items[0]));
+    /// Compares labels, with a dash for each group they're in.
+    fn expect(t: *const Tree, want: []const u8) !void {
+        var out: std.ArrayList(u8) = .empty;
+        for (t.rows.items, 0..) |r, i| {
+            if (i > 0) try out.append(t.a, ' ');
+            try out.appendNTimes(t.a, '-', r.depth);
+            try out.appendSlice(t.a, r.entry.label.slice());
+        }
+        try testing.expectEqualStrings(want, out.items);
+    }
 
-    const back = try parse(t.a, try t.toText());
-    try testing.expectEqual(t.rows.items.len, back.rows.items.len);
-    try testing.expectEqualStrings(try t.toText(), try back.toText());
-    try testing.expectEqual(.f32, back.rows.items[1].entry.kind);
-    try testing.expectEqual(hp, back.rows.items[1].entry.id);
-    try testing.expectEqual(player, back.rows.items[1].parent);
-    try testing.expect(back.rows.items[2].entry.hex and back.rows.items[2].entry.bigEndian and back.rows.items[1].entry.expanded);
+    test "entries are added in groups, named by them, changed and removed, and read back" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Tree = .{ .a = arena.allocator() };
+        const player = (try t.add(&.{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0))[0];
+        const hp = (try t.add(&.{.{ .label = .from("Health"), .name = .from("hp"), .location = .from("0x1000"), .kind = .f32 }}, player, 0))[0];
+        const others = try t.add(&.{ .{ .label = .from("Gold"), .name = .from("gold"), .location = .from("0x2000"), .hex = true, .bigEndian = true }, named("Plain", false) }, 0, 0);
+        try expect(&t, "Player -Health Gold Plain");
+        try testing.expectEqualStrings("player.hp", nameOf(t.rows.items[1]).?);
+        try testing.expectEqual(null, nameOf(t.rows.items[0]));
 
-    _ = try t.add(&.{named("Mana", false)}, player, hp);
-    try expect(&t, "Player -Health -Mana Gold Plain");
-    try t.update(.{ .id = player, .label = .from("Me"), .name = .from("me") });
-    try testing.expect(t.rows.items[0].entry.group);
-    try testing.expectEqualStrings("me.hp", nameOf(t.rows.items[1]).?);
-    try testing.expectError(error.InvalidPlace, t.add(&.{named("X", false)}, hp, 0));
-    try testing.expectError(error.NotFound, t.add(&.{named("X", false)}, 0, hp));
-    try testing.expect(try t.remove(&.{ player, others[1] }));
-    try testing.expect(!try t.remove(&.{player}));
-    try expect(&t, "Gold");
-    try testing.expectError(error.InvalidName, t.add(&.{.{ .name = .from("gold"), .location = .from("0x3000") }}, 0, 0));
-    try testing.expectError(error.InvalidName, t.add(&.{.{ .name = .from("9lives") }}, 0, 0));
-}
+        const back = try parse(t.a, try t.toText());
+        try testing.expectEqual(t.rows.items.len, back.rows.items.len);
+        try testing.expectEqualStrings(try t.toText(), try back.toText());
+        try testing.expectEqual(.f32, back.rows.items[1].entry.kind);
+        try testing.expectEqual(hp, back.rows.items[1].entry.id);
+        try testing.expectEqual(player, back.rows.items[1].parent);
+        try testing.expect(back.rows.items[2].entry.hex and back.rows.items[2].entry.bigEndian and back.rows.items[1].entry.expanded);
 
-test "several move together in their order, what's in a group with it" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Tree = .{ .a = arena.allocator() };
-    const all = try t.add(&.{ named("A", false), named("G", true), named("B", false), named("C", false), named("D", true) }, 0, 0);
-    const in = (try t.add(&.{named("g", false)}, all[1], 0))[0];
-    try expect(&t, "A G -g B C D");
-    // Selected out of order, with a group and its contents, and dropped before one that's moving too
-    try testing.expectError(error.NotFound, t.move(&.{ all[3], in, all[1], all[0] }, all[4], all[3]));
-    try t.move(&.{ all[3], in, all[1], all[0] }, all[4], 0);
-    try expect(&t, "B D -A -G --g -C");
-    try t.move(&.{ all[0], all[3] }, 0, all[2]);
-    try expect(&t, "A C B D -G --g");
-    // It stays before the first that does
-    try t.move(&.{ all[0], all[3] }, 0, all[0]);
-    try expect(&t, "A C B D -G --g");
-    try testing.expectError(error.InvalidPlace, t.move(&.{all[4]}, all[1], 0));
-    try testing.expectError(error.InvalidPlace, t.move(&.{all[4]}, all[4], 0));
-    try testing.expectError(error.InvalidPlace, t.move(&.{all[0]}, all[2], 0));
-    try testing.expectError(error.NotFound, t.move(&.{99}, 0, 0));
-}
+        _ = try t.add(&.{named("Mana", false)}, player, hp);
+        try expect(&t, "Player -Health -Mana Gold Plain");
+        try t.update(.{ .id = player, .label = .from("Me"), .name = .from("me") });
+        try testing.expect(t.rows.items[0].entry.group);
+        try testing.expectEqualStrings("me.hp", nameOf(t.rows.items[1]).?);
+        try testing.expectError(error.InvalidPlace, t.add(&.{named("X", false)}, hp, 0));
+        try testing.expectError(error.NotFound, t.add(&.{named("X", false)}, 0, hp));
+        try testing.expect(try t.remove(&.{ player, others[1] }));
+        try testing.expect(!try t.remove(&.{player}));
+        try expect(&t, "Gold");
+        try testing.expectError(error.InvalidName, t.add(&.{.{ .name = .from("gold"), .location = .from("0x3000") }}, 0, 0));
+        try testing.expectError(error.InvalidName, t.add(&.{.{ .name = .from("9lives") }}, 0, 0));
+    }
 
-test "what's broken is made whole or refused" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const t = try parse(a,
-        \\{ "entries": [{ "depth": 5, "label": "a", "id": 3, "later": [1] }, { "label": "b", "id": 3, "depth": 1 }, { "label": "c", "id": 18446744073709 }, { "id": 99999999999999999 }] }
-    );
-    try expect(&t, "a b c ");
-    var ids: Ids = .empty;
-    for (t.rows.items) |r| try ids.putNoClobber(a, r.entry.id, {});
-    for ([_][]const u8{ "", "[]", "{}", "{\"entries\": {}}", "{\"entries\": [1]}", "{\"entries\": [{\"kind\": \"i128\"}]}", "{\"entries\": [{\"length\": -1}]}", "{\"entries\": [{\"label\": 1}]}" }) |bad| try testing.expectError(error.Broken, parse(a, bad));
+    test "several move together in their order, what's in a group with it" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Tree = .{ .a = arena.allocator() };
+        const all = try t.add(&.{ named("A", false), named("G", true), named("B", false), named("C", false), named("D", true) }, 0, 0);
+        const in = (try t.add(&.{named("g", false)}, all[1], 0))[0];
+        try expect(&t, "A G -g B C D");
+        // Selected out of order, with a group and its contents, and dropped before one that's moving too
+        try testing.expectError(error.NotFound, t.move(&.{ all[3], in, all[1], all[0] }, all[4], all[3]));
+        try t.move(&.{ all[3], in, all[1], all[0] }, all[4], 0);
+        try expect(&t, "B D -A -G --g -C");
+        try t.move(&.{ all[0], all[3] }, 0, all[2]);
+        try expect(&t, "A C B D -G --g");
+        // It stays before the first that does
+        try t.move(&.{ all[0], all[3] }, 0, all[0]);
+        try expect(&t, "A C B D -G --g");
+        try testing.expectError(error.InvalidPlace, t.move(&.{all[4]}, all[1], 0));
+        try testing.expectError(error.InvalidPlace, t.move(&.{all[4]}, all[4], 0));
+        try testing.expectError(error.InvalidPlace, t.move(&.{all[0]}, all[2], 0));
+        try testing.expectError(error.NotFound, t.move(&.{99}, 0, 0));
+    }
+
+    test "what's broken is made whole or refused" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const t = try parse(a,
+            \\{ "entries": [{ "depth": 5, "label": "a", "id": 3, "later": [1] }, { "label": "b", "id": 3, "depth": 1 }, { "label": "c", "id": 18446744073709 }, { "id": 99999999999999999 }] }
+        );
+        try expect(&t, "a b c ");
+        var ids: Ids = .empty;
+        for (t.rows.items) |r| try ids.putNoClobber(a, r.entry.id, {});
+        for ([_][]const u8{ "", "[]", "{}", "{\"entries\": {}}", "{\"entries\": [1]}", "{\"entries\": [{\"kind\": \"i128\"}]}", "{\"entries\": [{\"length\": -1}]}", "{\"entries\": [{\"label\": 1}]}" }) |bad| try testing.expectError(error.Broken, parse(a, bad));
+    }
+};
+
+test {
+    _ = tests;
 }

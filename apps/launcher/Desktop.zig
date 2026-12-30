@@ -250,31 +250,35 @@ fn bottomOf(r: math.Rect) i32 {
     return r.y + @as(i32, @intCast(r.height));
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
-
-test "two displays in one picture, one turned and one brighter, and only what's wanted of them" {
-    // 2 by 1, and a rotated one that's shown as 1 by 2 but sent as 2 by 1
-    const first = [_][4]f16{ .{ 1, 0, 0, 0 }, .{ 2, 0, 0, 0 } };
-    const second = [_][4]f16{ .{ 4, 0, 0, 0 }, .{ 8, 0, 0, 0 } };
-    const at = [_]math.Rect{ .{ .x = -2, .y = 0, .width = 2, .height = 1 }, .{ .x = 0, .y = 0, .width = 1, .height = 2 } };
-    const all = around(at[0], at[1]);
-    try testing.expectEqual(math.Rect{ .x = -2, .y = 0, .width = 3, .height = 2 }, all);
-    const right: math.Rect = .{ .x = -1, .y = 0, .width = 2, .height = 2 };
-    for ([_]math.Rect{ all, right }, [_][]const f16{ &.{ 1, 2, 2, 0, 0, 4 }, &.{ 2, 2, 0, 4 } }) |want, red| {
-        var pixels: [6][4]f16 = @splat(.{ 0, 0, 0, 1 });
-        const out: Desktop = .{ .a = testing.failing_allocator, .width = want.width, .height = want.height, .pixels = pixels[0 .. want.width * want.height] };
-        put(&out, want, at[0], .not, 1, @ptrCast(&first), 16);
-        put(&out, want, at[1], .right, 0.5, @ptrCast(&second), 16);
-        for (red, out.pixels) |r, p| try testing.expectEqual([4]f16{ r, 0, 0, 1 }, p);
+    test "two displays in one picture, one turned and one brighter, and only what's wanted of them" {
+        // 2 by 1, and a rotated one that's shown as 1 by 2 but sent as 2 by 1
+        const first = [_][4]f16{ .{ 1, 0, 0, 0 }, .{ 2, 0, 0, 0 } };
+        const second = [_][4]f16{ .{ 4, 0, 0, 0 }, .{ 8, 0, 0, 0 } };
+        const at = [_]math.Rect{ .{ .x = -2, .y = 0, .width = 2, .height = 1 }, .{ .x = 0, .y = 0, .width = 1, .height = 2 } };
+        const all = around(at[0], at[1]);
+        try testing.expectEqual(math.Rect{ .x = -2, .y = 0, .width = 3, .height = 2 }, all);
+        const right: math.Rect = .{ .x = -1, .y = 0, .width = 2, .height = 2 };
+        for ([_]math.Rect{ all, right }, [_][]const f16{ &.{ 1, 2, 2, 0, 0, 4 }, &.{ 2, 2, 0, 4 } }) |want, red| {
+            var pixels: [6][4]f16 = @splat(.{ 0, 0, 0, 1 });
+            const out: Desktop = .{ .a = testing.failing_allocator, .width = want.width, .height = want.height, .pixels = pixels[0 .. want.width * want.height] };
+            put(&out, want, at[0], .not, 1, @ptrCast(&first), 16);
+            put(&out, want, at[1], .right, 0.5, @ptrCast(&second), 16);
+            for (red, out.pixels) |r, p| try testing.expectEqual([4]f16{ r, 0, 0, 1 }, p);
+        }
+        try testing.expectEqual(null, shared(at[0], at[1]));
     }
-    try testing.expectEqual(null, shared(at[0], at[1]));
-}
 
-test "each way a display's turned is undone" {
-    // As shown, 2 wide and 3 high
-    for ([_]Turned{ .not, .right, .over, .left }, [_][2]usize{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 2 }, .{ 2, 0 } }) |t, corner| {
-        try testing.expectEqual(corner, t.sent(0, 0, 2, 3));
+    test "each way a display's turned is undone" {
+        // As shown, 2 wide and 3 high
+        for ([_]Turned{ .not, .right, .over, .left }, [_][2]usize{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 2 }, .{ 2, 0 } }) |t, corner| {
+            try testing.expectEqual(corner, t.sent(0, 0, 2, 3));
+        }
     }
+};
+
+test {
+    _ = tests;
 }

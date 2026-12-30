@@ -74,13 +74,19 @@ fn comparison(x: W.Comparison) []const u8 {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test ofDraw {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const c: W.DrawnCommand = .{ .kind = .draw, .name = .from("DrawIndexed"), .count = 1200, .pixels = .from(1), .nanos = .from(500) };
-    try testing.expectEqualStrings("DrawIndexed, 1,200 indices, 1 pixel, 500 ns (50.0% of the frame)", try ofDraw(a, &c, null, 1000));
-    try testing.expectEqualStrings("Draw, 3 vertices, culls nothing, depth not tested, blends", try ofDraw(a, &.{ .kind = .draw, .name = .from("Draw"), .count = 3 }, .{ .writesDepth = false, .blends = true }, 0));
+    test ofDraw {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const c: W.DrawnCommand = .{ .kind = .draw, .name = .from("DrawIndexed"), .count = 1200, .pixels = .from(1), .nanos = .from(500) };
+        try testing.expectEqualStrings("DrawIndexed, 1,200 indices, 1 pixel, 500 ns (50.0% of the frame)", try ofDraw(a, &c, null, 1000));
+        try testing.expectEqualStrings("Draw, 3 vertices, culls nothing, depth not tested, blends", try ofDraw(a, &.{ .kind = .draw, .name = .from("Draw"), .count = 3 }, .{ .writesDepth = false, .blends = true }, 0));
+    }
+};
+
+test {
+    _ = tests;
 }

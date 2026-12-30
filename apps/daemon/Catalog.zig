@@ -749,51 +749,57 @@ pub fn updateFor(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     }
 }
 
-test "a game's engine is the site's, else a tag's, by any of its ids, else the one found" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text = "{\"games\":{\"one\":{\"engine\":\"fdk\"},\"two\":{}},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"two\",\"gog.4\":\"two\"}}";
-    var list = [1]W.Install{std.mem.zeroes(W.Install)};
-    list[0].id = .from("gog.2");
-    try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
-    list[0].id = .from("local.one-1");
-    try std.testing.expectEqual(null, try siteEngine(a, text, &list[0]));
-    list[0].game = .from("steam.1");
-    try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
-    list[0].id = .from("gog.2");
-    list[0].game = .from(null);
-    const tags = [_]plugins.games.Tag{.{ .name = "One", .platforms = .full, .ids = &.{ "steam.1", "steam.3" }, .engine = "nts" }};
-    const unity: W.EngineInfo = .{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .from("2021.3"), .file = .empty };
-    for ([_][]const u8{ "gog.2", "gog.4", "steam.5" }, [_][]const u8{ "fdk", "nts", "unity" }) |id, engine| {
-        list[0].id = .from(id);
-        list[0].engine = .from(unity);
-        try stateEngine(a, &tags, text, &list[0]);
-        try std.testing.expectEqualStrings(engine, list[0].engine.get().?.id.slice());
+const tests = struct {
+    test "a game's engine is the site's, else a tag's, by any of its ids, else the one found" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text = "{\"games\":{\"one\":{\"engine\":\"fdk\"},\"two\":{}},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"two\",\"gog.4\":\"two\"}}";
+        var list = [1]W.Install{std.mem.zeroes(W.Install)};
+        list[0].id = .from("gog.2");
+        try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
+        list[0].id = .from("local.one-1");
+        try std.testing.expectEqual(null, try siteEngine(a, text, &list[0]));
+        list[0].game = .from("steam.1");
+        try std.testing.expectEqualStrings("fdk", (try siteEngine(a, text, &list[0])).?);
+        list[0].id = .from("gog.2");
+        list[0].game = .from(null);
+        const tags = [_]plugins.games.Tag{.{ .name = "One", .platforms = .full, .ids = &.{ "steam.1", "steam.3" }, .engine = "nts" }};
+        const unity: W.EngineInfo = .{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .from("2021.3"), .file = .empty };
+        for ([_][]const u8{ "gog.2", "gog.4", "steam.5" }, [_][]const u8{ "fdk", "nts", "unity" }) |id, engine| {
+            list[0].id = .from(id);
+            list[0].engine = .from(unity);
+            try stateEngine(a, &tags, text, &list[0]);
+            try std.testing.expectEqualStrings(engine, list[0].engine.get().?.id.slice());
+        }
+        try std.testing.expectEqualStrings("2021.3", list[0].engine.get().?.version.optional().?);
     }
-    try std.testing.expectEqualStrings("2021.3", list[0].engine.get().?.version.optional().?);
-}
 
-test "a game has every id it's known by but this PC's" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var one = std.mem.zeroes(W.Install);
-    one.id = .from("steam.1");
-    one.launch.gameExe = .from("C:\\Games\\One\\one.exe");
-    one.engine = .from(W.EngineInfo{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .empty, .file = .empty });
-    var mine = std.mem.zeroes(W.Install);
-    mine.id = .from("local.mine-1");
-    mine.name = .from("Mine");
-    const c: catalog.Catalog = .{ .plugins = catalog.Catalog.none.plugins, .games = "{\"games\":{},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"other\"}}" };
-    const found = (try asPluginGames(a, a, &c, &.{ one, mine }, "local.mine-1")).slice();
-    try std.testing.expectEqualStrings("Mine", found[0].name.slice());
-    try std.testing.expectEqual(0, found[0].ids.len);
-    try std.testing.expectEqualStrings("one", found[1].name.slice());
-    try std.testing.expectEqualStrings("one.exe", found[1].exes.slice()[0].slice());
-    try std.testing.expectEqualStrings("one", found[1].ids.slice()[0].slice());
-    try std.testing.expectEqualStrings("gog.2", found[1].ids.slice()[1].slice());
-    try std.testing.expectEqualStrings("steam.1", found[1].ids.slice()[2].slice());
-    try std.testing.expectEqual(3, found[1].ids.len);
-    try std.testing.expectEqualStrings("unity", found[1].engine.slice());
+    test "a game has every id it's known by but this PC's" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var one = std.mem.zeroes(W.Install);
+        one.id = .from("steam.1");
+        one.launch.gameExe = .from("C:\\Games\\One\\one.exe");
+        one.engine = .from(W.EngineInfo{ .id = .from("unity"), .label = .empty, .variant = .empty, .version = .empty, .file = .empty });
+        var mine = std.mem.zeroes(W.Install);
+        mine.id = .from("local.mine-1");
+        mine.name = .from("Mine");
+        const c: catalog.Catalog = .{ .plugins = catalog.Catalog.none.plugins, .games = "{\"games\":{},\"ids\":{\"steam.1\":\"one\",\"gog.2\":\"one\",\"steam.3\":\"other\"}}" };
+        const found = (try asPluginGames(a, a, &c, &.{ one, mine }, "local.mine-1")).slice();
+        try std.testing.expectEqualStrings("Mine", found[0].name.slice());
+        try std.testing.expectEqual(0, found[0].ids.len);
+        try std.testing.expectEqualStrings("one", found[1].name.slice());
+        try std.testing.expectEqualStrings("one.exe", found[1].exes.slice()[0].slice());
+        try std.testing.expectEqualStrings("one", found[1].ids.slice()[0].slice());
+        try std.testing.expectEqualStrings("gog.2", found[1].ids.slice()[1].slice());
+        try std.testing.expectEqualStrings("steam.1", found[1].ids.slice()[2].slice());
+        try std.testing.expectEqual(3, found[1].ids.len);
+        try std.testing.expectEqualStrings("unity", found[1].engine.slice());
+    }
+};
+
+test {
+    _ = tests;
 }

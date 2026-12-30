@@ -165,30 +165,36 @@ pub noinline fn callers(out: []usize, skip: u32) []usize {
     return out[0..D.RtlCaptureStackBackTrace(skip + 1, @intCast(out.len), @ptrCast(out.ptr), null)];
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a function of ours has its file and line, again once it's let go" {
-    defer release();
-    for (0..2) |_| {
-        const text = (try describe(testing.allocator, @intFromPtr(&describe))).?;
-        defer testing.allocator.free(text);
-        errdefer std.debug.print("{s}\n", .{text});
-        try testing.expect(std.mem.find(u8, text, "describe") != null);
-        try testing.expect(std.mem.find(u8, text, "symbols.zig:") != null);
-        release();
+    test "a function of ours has its file and line, again once it's let go" {
+        defer release();
+        for (0..2) |_| {
+            const text = (try describe(testing.allocator, @intFromPtr(&describe))).?;
+            defer testing.allocator.free(text);
+            errdefer std.debug.print("{s}\n", .{text});
+            try testing.expect(std.mem.find(u8, text, "describe") != null);
+            try testing.expect(std.mem.find(u8, text, "symbols.zig:") != null);
+            release();
+        }
     }
-}
 
-test "an address in no module is nothing" {
-    try testing.expectEqual(null, try describe(testing.allocator, 0x10));
-}
+    test "an address in no module is nothing" {
+        try testing.expectEqual(null, try describe(testing.allocator, 0x10));
+    }
 
-test "this test calls itself" {
-    var buf: [16]usize = undefined;
-    const found = callers(&buf, 0);
-    try testing.expect(found.len > 1);
-    defer release();
-    const text = (try describe(testing.allocator, found[0])).?;
-    defer testing.allocator.free(text);
-    try testing.expect(std.mem.find(u8, text, "this test calls itself") != null);
+    test "this test calls itself" {
+        var buf: [16]usize = undefined;
+        const found = callers(&buf, 0);
+        try testing.expect(found.len > 1);
+        defer release();
+        const text = (try describe(testing.allocator, found[0])).?;
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.find(u8, text, "this test calls itself") != null);
+    }
+};
+
+test {
+    _ = tests;
 }

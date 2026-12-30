@@ -79,39 +79,45 @@ pub const Named = struct {
     }
 };
 
-test "one's for every game till it's flipped, each keeps its own, and they're all put back" {
-    const testing = std.testing;
-    const Fibers = @import("host_fibers").Fibers;
-    const Log = @import("shared_log");
-    var fibers: Fibers = undefined;
-    try fibers.init(testing.allocator, .{ .workers = 1, .stack = 1 << 20 });
-    defer fibers.deinit();
-    var log: Log = .init(testing.allocator);
-    defer log.deinit();
-    var chosen: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
-    defer chosen.deinit();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var places: Places = .{};
-    const n: Named = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "window" };
-    const other: Named = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "other" };
-    const At = struct { x: i32 };
-    try testing.expectEqual(null, n.read(a, At));
-    n.save(At{ .x = 1 });
-    try testing.expectEqual(1, n.read(a, At).?.x);
-    try testing.expectEqual(null, other.read(a, At));
+const tests = struct {
+    test "one's for every game till it's flipped, each keeps its own, and they're all put back" {
+        const testing = std.testing;
+        const Fibers = @import("host_fibers").Fibers;
+        const Log = @import("shared_log");
+        var fibers: Fibers = undefined;
+        try fibers.init(testing.allocator, .{ .workers = 1, .stack = 1 << 20 });
+        defer fibers.deinit();
+        var log: Log = .init(testing.allocator);
+        defer log.deinit();
+        var chosen: Chosen = .{ .a = testing.allocator, .fibers = &fibers, .log = &log };
+        defer chosen.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var places: Places = .{};
+        const n: Named = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "window" };
+        const other: Named = .{ .places = &places, .chosen = &chosen, .plugin = "example.a", .key = "other" };
+        const At = struct { x: i32 };
+        try testing.expectEqual(null, n.read(a, At));
+        n.save(At{ .x = 1 });
+        try testing.expectEqual(1, n.read(a, At).?.x);
+        try testing.expectEqual(null, other.read(a, At));
 
-    try testing.expect(!n.flip(At{ .x = 1 }));
-    try testing.expect(n.inGame() and !other.inGame());
-    n.save(At{ .x = 2 });
-    try testing.expect(n.flip(At{ .x = 2 }));
-    try testing.expectEqual(1, n.read(a, At).?.x);
-    try testing.expect(n.flip(At{ .x = 1 }));
-    try testing.expectEqual(2, n.read(a, At).?.x);
+        try testing.expect(!n.flip(At{ .x = 1 }));
+        try testing.expect(n.inGame() and !other.inGame());
+        n.save(At{ .x = 2 });
+        try testing.expect(n.flip(At{ .x = 2 }));
+        try testing.expectEqual(1, n.read(a, At).?.x);
+        try testing.expect(n.flip(At{ .x = 1 }));
+        try testing.expectEqual(2, n.read(a, At).?.x);
 
-    places.reset(&chosen);
-    try testing.expectEqual(1, places.resets.load(.acquire));
-    try testing.expect(!n.inGame());
-    try testing.expectEqual(null, n.read(a, At));
+        places.reset(&chosen);
+        try testing.expectEqual(1, places.resets.load(.acquire));
+        try testing.expect(!n.inGame());
+        try testing.expectEqual(null, n.read(a, At));
+    }
+};
+
+test {
+    _ = tests;
 }

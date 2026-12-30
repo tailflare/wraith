@@ -110,45 +110,51 @@ fn applied(a: Allocator, source: []const u8, edits: []const Edit) error{OutOfMem
     return out.items;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a tag gets every id of its games, slugs first, and nothing else changes" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const index =
-        \\{"games":{"kai":{},"far":{}},"ids":{"kai":"kai","old-kai":"kai","steam.1":"kai","gog.7":"kai","epic.ab":"kai","far":"far","steam.2":"far"}}
-    ;
-    const source =
-        \\namespace Tools {
-        \\    targets Games {
-        \\        // The first
-        \\        [Engine({ custom: "fdk" }), GameId("steam.1"), Exes("kai.exe")]
-        \\        Kai: windows-x64,
-        \\        [Wraith.GameId({ "steam.99", "old-kai", "steam.2" })] Both,
-        \\        [GameId("steam.99")] Unknown,
-        \\        [GameId("far", "steam.2")] Done,
-        \\    }
-        \\}
-    ;
-    const wanted =
-        \\namespace Tools {
-        \\    targets Games {
-        \\        // The first
-        \\        [Engine({ custom: "fdk" }), GameId("kai", "epic.ab", "gog.7", "steam.1"), Exes("kai.exe")]
-        \\        Kai: windows-x64,
-        \\        [Wraith.GameId("far", "kai", "epic.ab", "gog.7", "steam.1", "steam.2", "steam.99")] Both,
-        \\        [GameId("steam.99")] Unknown,
-        \\        [GameId("far", "steam.2")] Done,
-        \\    }
-        \\}
-    ;
-    var edits: std.ArrayList(Edit) = .empty;
-    try collect(a, source, (try lang.parse(a, source, null)).items, index, &edits);
-    try testing.expectEqualStrings(wanted, try applied(a, source, edits.items));
+    test "a tag gets every id of its games, slugs first, and nothing else changes" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const index =
+            \\{"games":{"kai":{},"far":{}},"ids":{"kai":"kai","old-kai":"kai","steam.1":"kai","gog.7":"kai","epic.ab":"kai","far":"far","steam.2":"far"}}
+        ;
+        const source =
+            \\namespace Tools {
+            \\    targets Games {
+            \\        // The first
+            \\        [Engine({ custom: "fdk" }), GameId("steam.1"), Exes("kai.exe")]
+            \\        Kai: windows-x64,
+            \\        [Wraith.GameId({ "steam.99", "old-kai", "steam.2" })] Both,
+            \\        [GameId("steam.99")] Unknown,
+            \\        [GameId("far", "steam.2")] Done,
+            \\    }
+            \\}
+        ;
+        const wanted =
+            \\namespace Tools {
+            \\    targets Games {
+            \\        // The first
+            \\        [Engine({ custom: "fdk" }), GameId("kai", "epic.ab", "gog.7", "steam.1"), Exes("kai.exe")]
+            \\        Kai: windows-x64,
+            \\        [Wraith.GameId("far", "kai", "epic.ab", "gog.7", "steam.1", "steam.2", "steam.99")] Both,
+            \\        [GameId("steam.99")] Unknown,
+            \\        [GameId("far", "steam.2")] Done,
+            \\    }
+            \\}
+        ;
+        var edits: std.ArrayList(Edit) = .empty;
+        try collect(a, source, (try lang.parse(a, source, null)).items, index, &edits);
+        try testing.expectEqualStrings(wanted, try applied(a, source, edits.items));
 
-    // Again changes nothing
-    var more: std.ArrayList(Edit) = .empty;
-    try collect(a, wanted, (try lang.parse(a, wanted, null)).items, index, &more);
-    try testing.expectEqual(0, more.items.len);
+        // Again changes nothing
+        var more: std.ArrayList(Edit) = .empty;
+        try collect(a, wanted, (try lang.parse(a, wanted, null)).items, index, &more);
+        try testing.expectEqual(0, more.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

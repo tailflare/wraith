@@ -167,35 +167,39 @@ fn corner(area: math.Rect, of: math.Size) math.Rect {
     return .{ .x = area.x + @as(i32, @intCast(area.width - of.width)), .y = area.y + @as(i32, @intCast(area.height - of.height)), .width = of.width, .height = of.height };
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
-
-test "it's up while there's a toast, without taking the keyboard, and gone after" {
-    const theme = struct {
-        fn of(_: *anyopaque) *const Theme {
-            return &Surface.test_options.theme;
-        }
-    }.of;
-    var nothing: u8 = 0;
-    const t = try open(testing.allocator, .{ .surface = Surface.test_options, .theme = .{ .ctx = &nothing, .func = theme } });
-    defer t.close();
-    try testing.expect(!native.isVisible(t.on.handle));
-    const id = t.push(.{ .text = .from("Saving..."), .seconds = 0 });
-    try until(t, true);
-    try testing.expect(!t.on.isFocused());
-    t.update(id, .{ .kind = .success, .text = .from("Saved."), .seconds = 0.1 });
-    try until(t, false);
-    // Another brings it back
-    _ = t.push(.{ .text = .from("Again"), .seconds = 0.1 });
-    try until(t, true);
-    try until(t, false);
-}
-
-fn until(t: *ToastWindow, up: bool) !void {
-    for (0..2000) |_| {
-        if (native.isVisible(t.on.handle) == up) return;
-        os.thread.sleepMs(5);
+    test "it's up while there's a toast, without taking the keyboard, and gone after" {
+        const theme = struct {
+            fn of(_: *anyopaque) *const Theme {
+                return &Surface.test_options.theme;
+            }
+        }.of;
+        var nothing: u8 = 0;
+        const t = try open(testing.allocator, .{ .surface = Surface.test_options, .theme = .{ .ctx = &nothing, .func = theme } });
+        defer t.close();
+        try testing.expect(!native.isVisible(t.on.handle));
+        const id = t.push(.{ .text = .from("Saving..."), .seconds = 0 });
+        try until(t, true);
+        try testing.expect(!t.on.isFocused());
+        t.update(id, .{ .kind = .success, .text = .from("Saved."), .seconds = 0.1 });
+        try until(t, false);
+        // Another brings it back
+        _ = t.push(.{ .text = .from("Again"), .seconds = 0.1 });
+        try until(t, true);
+        try until(t, false);
     }
-    return error.TimedOut;
+
+    fn until(t: *ToastWindow, up: bool) !void {
+        for (0..2000) |_| {
+            if (native.isVisible(t.on.handle) == up) return;
+            os.thread.sleepMs(5);
+        }
+        return error.TimedOut;
+    }
+};
+
+test {
+    _ = tests;
 }

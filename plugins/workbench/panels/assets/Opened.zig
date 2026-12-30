@@ -683,31 +683,37 @@ fn copied(p: *Opened) !void {
     p.shared.copy(out.written());
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "read again as what's shown nears the end of what's there" {
-    const k = 1 << 10;
-    // From its start, and all of a small one
-    try testing.expect(covers(0, part, 1000 * k, 0, 4 * k));
-    try testing.expect(covers(0, 100, 100, 0, 4 * k));
-    try testing.expect(!covers(0, part, null, part - 4 * k, 4 * k));
-    try testing.expect(covers(100 * k, part, 1000 * k, 200 * k, 4 * k));
-    try testing.expect(!covers(100 * k, part, 1000 * k, 110 * k, 4 * k));
-    try testing.expect(!covers(100 * k, part, 1000 * k, 50 * k, 4 * k));
-    try testing.expect(!covers(100 * k, part, 1000 * k, 345 * k, 4 * k));
-    try testing.expect(covers(800 * k, 200 * k, 1000 * k, 996 * k, 4 * k));
-}
+    test "read again as what's shown nears the end of what's there" {
+        const k = 1 << 10;
+        // From its start, and all of a small one
+        try testing.expect(covers(0, part, 1000 * k, 0, 4 * k));
+        try testing.expect(covers(0, 100, 100, 0, 4 * k));
+        try testing.expect(!covers(0, part, null, part - 4 * k, 4 * k));
+        try testing.expect(covers(100 * k, part, 1000 * k, 200 * k, 4 * k));
+        try testing.expect(!covers(100 * k, part, 1000 * k, 110 * k, 4 * k));
+        try testing.expect(!covers(100 * k, part, 1000 * k, 50 * k, 4 * k));
+        try testing.expect(!covers(100 * k, part, 1000 * k, 345 * k, 4 * k));
+        try testing.expect(covers(800 * k, 200 * k, 1000 * k, 996 * k, 4 * k));
+    }
 
-test isText {
-    try testing.expect(isText("<a b=\"1\">\r\n\t\xC3\xA9</a>", false));
-    try testing.expect(isText("\xFF\xFEa\x00\n\x00", false));
-    // Cut in the middle of a letter
-    try testing.expect(isText("a\xC3", true));
-    try testing.expect(isText("a\xC3\xA9", true));
-    try testing.expect(!isText("a\xC3", false));
-    for ([_][]const u8{ "DDS \x00", "a\x01", "\x89PNG", "\xFF\xFE\x01\x00" }) |x| try testing.expect(!isText(x, false));
-}
+    test isText {
+        try testing.expect(isText("<a b=\"1\">\r\n\t\xC3\xA9</a>", false));
+        try testing.expect(isText("\xFF\xFEa\x00\n\x00", false));
+        // Cut in the middle of a letter
+        try testing.expect(isText("a\xC3", true));
+        try testing.expect(isText("a\xC3\xA9", true));
+        try testing.expect(!isText("a\xC3", false));
+        for ([_][]const u8{ "DDS \x00", "a\x01", "\x89PNG", "\xFF\xFE\x01\x00" }) |x| try testing.expect(!isText(x, false));
+    }
 
-test offsetIn {
-    for ([_][]const u8{ "0x1F0", " 496 ", "1F0" }, [_]?usize{ 496, 496, null }) |text, at| try testing.expectEqual(at, offsetIn(text));
+    test offsetIn {
+        for ([_][]const u8{ "0x1F0", " 496 ", "1F0" }, [_]?usize{ 496, 496, null }) |text, at| try testing.expectEqual(at, offsetIn(text));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -794,72 +794,78 @@ fn meet(origin: Vec3d, normal: Vec3d, ray: W.Ray) ?Vec3d {
     return if (t > 0) ray.from.add(ray.direction.scale(t)) else null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a ray meets an axis where it passes nearest, and a plane where it goes through" {
-    const ray: W.Ray = .{ .from = .init(0, 0, -10), .direction = .init(0, 0, 1) };
-    try testing.expectApproxEqAbs(2, closest(.init(-2, 0, 0), .init(1, 0, 0), ray).?, 1e-5);
-    try testing.expectEqual(null, closest(.init(0, 0, 0), .init(0, 0, 1), ray));
-    try testing.expect(meet(.init(0, 0, 3), .init(0, 0, 1), ray).?.approxEql(.init(0, 0, 3), 1e-5));
-    try testing.expectEqual(null, meet(.init(0, 0, -20), .init(0, 0, 1), ray));
-}
-
-test "several things go with the gizmo, round its pivot or each in its place, all the same way" {
-    const quarter = Quatd.fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
-    const one: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .{} };
-    const other: W.Transform = .{ .position = .init(3, 0, 0), .rotation = quarter };
-    const middle_ = middleOf(&.{ other, one }, .middle).?;
-    try testing.expect(middle_.position.approxEql(.init(2, 0, 0), 1e-5));
-    try testing.expectEqual(quarter, middleOf(&.{ one, other }, .each).?.rotation);
-    try testing.expectEqual(quarter, middleOf(&.{other}, .each).?.rotation);
-    try testing.expectEqual(null, middleOf(&.{}, .active));
-
-    var x: Drag = .{ .handle = 2, .mode = .rotate, .pivot = .active, .start = one, .now = one, .from = .{}, .last = .{}, .centre = .{}, .origin = one.position, .axis = .init(0, 0, 1), .angle = std.math.pi / 2.0 };
-    const round = dragged(&x, other);
-    try testing.expect(round.position.approxEql(one.position.add(quarter.rotate(.init(2, 0, 0))), 1e-5));
-    x.pivot = .each;
-    const turned = dragged(&x, other);
-    try testing.expect(turned.position.approxEql(other.position, 1e-5) and turned.rotation.approxEql(quarter.mul(quarter), 1e-5));
-
-    x.mode = .move;
-    x.now.position = .init(2, 0, 0);
-    try testing.expect(dragged(&x, other).position.approxEql(.init(4, 0, 0), 1e-5));
-
-    x = .{ .handle = 6, .mode = .scale, .pivot = .active, .start = one, .now = one, .from = .{}, .last = .{}, .centre = .{}, .origin = one.position, .axis = .{ .x = 1 } };
-    x.now.scale = .splat(2);
-    const bigger = dragged(&x, other);
-    try testing.expect(bigger.position.approxEql(.init(5, 0, 0), 1e-5) and bigger.scale.approxEql(.splat(2), 1e-5));
-}
-
-test "a hull goes round the outside, without what's within" {
-    var points = [_]Vec2f{ .init(0, 0), .init(2, 0), .init(1, 1), .init(2, 2), .init(0, 2), .init(1, 0.5) };
-    var out: [32]Vec2f = undefined;
-    const shape = hull(&points, &out);
-    try testing.expectEqual(4, shape.len);
-    for (shape) |p| try testing.expect(!(p.x == 1));
-}
-
-test "snapping and colours" {
-    try testing.expectEqual(0.5, snap(0.6, 0.25, true));
-    try testing.expectEqual(0.6, snap(0.6, 0.25, false));
-    try testing.expectEqual(0xFF000080, fade(0xFF0000FF, 0.5));
-    try testing.expectEqual(0x808080FF, mix(0x000000FF, 0xFFFFFF00, 0.5016));
-}
-
-test "a ring's front is one half of it, however it's turned, and all of it seen from straight on" {
-    for (0..40) |i| {
-        const f: f64 = @floatFromInt(i);
-        const axis = Vec3d.init(@sin(f * 1.3), @cos(f * 0.7), @sin(f * 2.1) + 0.1).normalize();
-        const toward = Vec3d.init(@cos(f * 0.9), @sin(f * 1.7), 0.4).normalize();
-        const u = across(axis);
-        const v = axis.cross(u);
-        const run = halves(u, v, toward);
-        try testing.expect(run.front >= 31 and run.front <= 34);
-        for (0..run.front) |n| try testing.expect(point(u, v, 1, run.first + n).dot(toward) > -2e-3);
-        // Everything before and after it is behind
-        try testing.expect(point(u, v, 1, run.first + run.front).dot(toward) < 0);
-        try testing.expect(point(u, v, 1, run.first + 63).dot(toward) < 0);
+    test "a ray meets an axis where it passes nearest, and a plane where it goes through" {
+        const ray: W.Ray = .{ .from = .init(0, 0, -10), .direction = .init(0, 0, 1) };
+        try testing.expectApproxEqAbs(2, closest(.init(-2, 0, 0), .init(1, 0, 0), ray).?, 1e-5);
+        try testing.expectEqual(null, closest(.init(0, 0, 0), .init(0, 0, 1), ray));
+        try testing.expect(meet(.init(0, 0, 3), .init(0, 0, 1), ray).?.approxEql(.init(0, 0, 3), 1e-5));
+        try testing.expectEqual(null, meet(.init(0, 0, -20), .init(0, 0, 1), ray));
     }
-    const u = across(.unit_z);
-    try testing.expectEqual(64, halves(u, Vec3d.unit_z.cross(u), .unit_z).front);
+
+    test "several things go with the gizmo, round its pivot or each in its place, all the same way" {
+        const quarter = Quatd.fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
+        const one: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .{} };
+        const other: W.Transform = .{ .position = .init(3, 0, 0), .rotation = quarter };
+        const middle_ = middleOf(&.{ other, one }, .middle).?;
+        try testing.expect(middle_.position.approxEql(.init(2, 0, 0), 1e-5));
+        try testing.expectEqual(quarter, middleOf(&.{ one, other }, .each).?.rotation);
+        try testing.expectEqual(quarter, middleOf(&.{other}, .each).?.rotation);
+        try testing.expectEqual(null, middleOf(&.{}, .active));
+
+        var x: Drag = .{ .handle = 2, .mode = .rotate, .pivot = .active, .start = one, .now = one, .from = .{}, .last = .{}, .centre = .{}, .origin = one.position, .axis = .init(0, 0, 1), .angle = std.math.pi / 2.0 };
+        const round = dragged(&x, other);
+        try testing.expect(round.position.approxEql(one.position.add(quarter.rotate(.init(2, 0, 0))), 1e-5));
+        x.pivot = .each;
+        const turned = dragged(&x, other);
+        try testing.expect(turned.position.approxEql(other.position, 1e-5) and turned.rotation.approxEql(quarter.mul(quarter), 1e-5));
+
+        x.mode = .move;
+        x.now.position = .init(2, 0, 0);
+        try testing.expect(dragged(&x, other).position.approxEql(.init(4, 0, 0), 1e-5));
+
+        x = .{ .handle = 6, .mode = .scale, .pivot = .active, .start = one, .now = one, .from = .{}, .last = .{}, .centre = .{}, .origin = one.position, .axis = .{ .x = 1 } };
+        x.now.scale = .splat(2);
+        const bigger = dragged(&x, other);
+        try testing.expect(bigger.position.approxEql(.init(5, 0, 0), 1e-5) and bigger.scale.approxEql(.splat(2), 1e-5));
+    }
+
+    test "a hull goes round the outside, without what's within" {
+        var points = [_]Vec2f{ .init(0, 0), .init(2, 0), .init(1, 1), .init(2, 2), .init(0, 2), .init(1, 0.5) };
+        var out: [32]Vec2f = undefined;
+        const shape = hull(&points, &out);
+        try testing.expectEqual(4, shape.len);
+        for (shape) |p| try testing.expect(!(p.x == 1));
+    }
+
+    test "snapping and colours" {
+        try testing.expectEqual(0.5, snap(0.6, 0.25, true));
+        try testing.expectEqual(0.6, snap(0.6, 0.25, false));
+        try testing.expectEqual(0xFF000080, fade(0xFF0000FF, 0.5));
+        try testing.expectEqual(0x808080FF, mix(0x000000FF, 0xFFFFFF00, 0.5016));
+    }
+
+    test "a ring's front is one half of it, however it's turned, and all of it seen from straight on" {
+        for (0..40) |i| {
+            const f: f64 = @floatFromInt(i);
+            const axis = Vec3d.init(@sin(f * 1.3), @cos(f * 0.7), @sin(f * 2.1) + 0.1).normalize();
+            const toward = Vec3d.init(@cos(f * 0.9), @sin(f * 1.7), 0.4).normalize();
+            const u = across(axis);
+            const v = axis.cross(u);
+            const run = halves(u, v, toward);
+            try testing.expect(run.front >= 31 and run.front <= 34);
+            for (0..run.front) |n| try testing.expect(point(u, v, 1, run.first + n).dot(toward) > -2e-3);
+            // Everything before and after it is behind
+            try testing.expect(point(u, v, 1, run.first + run.front).dot(toward) < 0);
+            try testing.expect(point(u, v, 1, run.first + 63).dot(toward) < 0);
+        }
+        const u = across(.unit_z);
+        try testing.expectEqual(64, halves(u, Vec3d.unit_z.cross(u), .unit_z).front);
+    }
+};
+
+test {
+    _ = tests;
 }

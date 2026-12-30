@@ -110,50 +110,56 @@ pub fn command(line: []const u8) struct { []const u8, []const u8 } {
     return .{ typed[0..end], typed[end..] };
 }
 
-test "an exe's path and what's after it" {
-    const exe = "C:\\My Games\\a.exe";
-    for ([_][3][]const u8{
-        .{ "", "", "" },
-        .{ " \"" ++ exe ++ "\" -x", exe, " -x" },
-        .{ "\"" ++ exe, exe, "" },
-        .{ exe ++ " -x b.exe", exe, " -x b.exe" },
-        .{ "C:\\a.exes\\b.EXE", "C:\\a.exes\\b.EXE", "" },
-        .{ "game -x", "game", " -x" },
-    }) |one| {
-        const path, const rest = command(one[0]);
-        try std.testing.expectEqualStrings(one[1], path);
-        try std.testing.expectEqualStrings(one[2], rest);
+const tests = struct {
+    test "an exe's path and what's after it" {
+        const exe = "C:\\My Games\\a.exe";
+        for ([_][3][]const u8{
+            .{ "", "", "" },
+            .{ " \"" ++ exe ++ "\" -x", exe, " -x" },
+            .{ "\"" ++ exe, exe, "" },
+            .{ exe ++ " -x b.exe", exe, " -x b.exe" },
+            .{ "C:\\a.exes\\b.EXE", "C:\\a.exes\\b.EXE", "" },
+            .{ "game -x", "game", " -x" },
+        }) |one| {
+            const path, const rest = command(one[0]);
+            try std.testing.expectEqualStrings(one[1], path);
+            try std.testing.expectEqualStrings(one[2], rest);
+        }
     }
-}
 
-test "names in order" {
-    const t = std.testing;
-    try t.expectEqual(.lt, orderNames("Portal 2", "portal 10"));
-    try t.expectEqual(.lt, orderNames("Portal", "Portal 2"));
-    try t.expectEqual(.eq, orderNames("Half-Life 02", "half-life 2"));
-    try t.expectEqual(.gt, orderNames("b", "A"));
-}
+    test "names in order" {
+        const t = std.testing;
+        try t.expectEqual(.lt, orderNames("Portal 2", "portal 10"));
+        try t.expectEqual(.lt, orderNames("Portal", "Portal 2"));
+        try t.expectEqual(.eq, orderNames("Half-Life 02", "half-life 2"));
+        try t.expectEqual(.gt, orderNames("b", "A"));
+    }
 
-test "how long ago" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_]struct { i64, []const u8 }{ .{ -5, "just now" }, .{ 3599, "just now" }, .{ 3600, "1 hour ago" }, .{ 86400 * 13, "1 week ago" }, .{ 86400 * 800, "2 years ago" } }) |one| try std.testing.expectEqualStrings(one[1], try since(a, one[0]));
-}
+    test "how long ago" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_]struct { i64, []const u8 }{ .{ -5, "just now" }, .{ 3599, "just now" }, .{ 3600, "1 hour ago" }, .{ 86400 * 13, "1 week ago" }, .{ 86400 * 800, "2 years ago" } }) |one| try std.testing.expectEqualStrings(one[1], try since(a, one[0]));
+    }
 
-test "what's typed, a game's files and sizes" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const t = std.testing;
-    const line = try split(a, "\"C:\\My Games\\a.exe\"  -windowed \"\" -x");
-    try t.expectEqual(4, line.len);
-    try t.expectEqualStrings("C:\\My Games\\a.exe", line[0]);
-    try t.expectEqualStrings("-windowed", line[1]);
-    try t.expectEqualStrings("", line[2]);
-    try t.expectEqualStrings("bin\\a.exe", within("C:\\Game\\", "c:\\game\\bin\\a.exe"));
-    try t.expectEqualStrings("C:\\Games\\a.exe", within("C:\\Game", "C:\\Games\\a.exe"));
-    try t.expectEqualStrings("1 KB", try size(a, 3));
-    try t.expectEqualStrings("12 MB", try size(a, 12 << 20));
-    try t.expectEqualStrings("1.5 GB", try size(a, 3 << 29));
+    test "what's typed, a game's files and sizes" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const t = std.testing;
+        const line = try split(a, "\"C:\\My Games\\a.exe\"  -windowed \"\" -x");
+        try t.expectEqual(4, line.len);
+        try t.expectEqualStrings("C:\\My Games\\a.exe", line[0]);
+        try t.expectEqualStrings("-windowed", line[1]);
+        try t.expectEqualStrings("", line[2]);
+        try t.expectEqualStrings("bin\\a.exe", within("C:\\Game\\", "c:\\game\\bin\\a.exe"));
+        try t.expectEqualStrings("C:\\Games\\a.exe", within("C:\\Game", "C:\\Games\\a.exe"));
+        try t.expectEqualStrings("1 KB", try size(a, 3));
+        try t.expectEqualStrings("12 MB", try size(a, 12 << 20));
+        try t.expectEqualStrings("1.5 GB", try size(a, 3 << 29));
+    }
+};
+
+test {
+    _ = tests;
 }

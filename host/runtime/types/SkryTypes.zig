@@ -620,172 +620,178 @@ fn methodOf(w: *const Whole, d: *const Unit.Decl) ?[]const u8 {
     return (at.arg(0, w.variant) orelse return null).string;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "text says how it's written, on each target" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const unit = try lang.check(a, &.{
-        .{ .path = "wraith.skry", .source =
-        \\namespace Wraith;
-        \\enum TextEncoding { utf8, latin1, cp1252, shiftJis }
-        \\[On(field, static)] attribute Encoding { encoding: TextEncoding }
-        },
-        .{ .path = "game.skry", .source =
-        \\namespace Game;
-        \\use Wraith;
-        \\struct Person { [Encoding(shiftJis)] name: [8]utf8, [Encoding(x86: cp1252)] title: cstring, [Encoding(shiftJis)] age: i32 }
-        },
-    }, .{}, &diagnostics);
-    for ([_]Unit.Platform{ .windows_x64, .windows_x86 }, [_]W.TextEncoding{ .utf8, .cp1252 }) |platform, title| {
-        const w: Whole = .{ .unit = &unit, .variant = unit.variant(platform, &.{}).?, .list = &.{} };
-        const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.Person").?))).rows.slice();
-        try testing.expectEqual(.shiftJis, rows[0].items.get().?.encoding);
-        try testing.expectEqual(title, rows[1].items.get().?.encoding);
-        try testing.expectEqual(null, rows[2].items.get());
-    }
-}
-
-test "a field an extend adds says which file that's in" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const unit = try lang.check(a, &.{
-        .{ .path = "a.skry", .source = "namespace Game { [Size(16)] struct S { a: u8, [Offset(4)] b: u32 } extend struct S { [Offset(8)] c: u32 } }" },
-        .{ .path = "b.skry", .source = "namespace Game;\nextend struct S { [Offset(2)] d: u16 }" },
-    }, .{}, &diagnostics);
-    const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
-    const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.S").?))).rows.slice();
-    for (rows, [_][2][]const u8{ .{ "a", "" }, .{ "d", "b.skry" }, .{ "b", "" }, .{ "c", "a.skry" } }) |r, want| {
-        try testing.expectEqualStrings(want[0], r.name.slice());
-        try testing.expectEqualStrings(want[1], r.extendedIn.slice());
-    }
-}
-
-test "types and fields have their attributes" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const unit = try lang.check(a, &.{.{ .path = "a.skry", .source =
-        \\namespace Game;
-        \\[On(field)] attribute Link { to: []name }
-        \\[On(struct)] attribute Shows { column: name }
-        \\[On(field)] attribute Icon {}
-        \\enum How { a, b }
-        \\[On(field)] attribute Most { most: i32, why: string, how: How }
-        \\[Shows(S.b)] struct S { [Link(S, T)] a: u8, [Icon, Most(-3, "it's full", b)] b: u32 }
-        \\struct T { x: u8 }
-    }}, .{}, &diagnostics);
-    const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
-    const s = try w.outlineOf(a, unit.decl(unit.find("Game.S").?));
-    var text: std.Io.Writer.Allocating = .init(a);
-    const rows = s.rows.slice();
-    for ([_]skry.ConstSlice(W.TypeAttribute){ s.attributes, rows[0].attributes, rows[1].attributes }) |all| {
-        for (all.slice()) |one| {
-            try text.writer.writeAll(one.name.slice());
-            for (one.values.slice()) |v| try text.writer.print(" {s}", .{v.slice()});
-            try text.writer.writeAll("\n");
+    test "text says how it's written, on each target" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const unit = try lang.check(a, &.{
+            .{ .path = "wraith.skry", .source =
+            \\namespace Wraith;
+            \\enum TextEncoding { utf8, latin1, cp1252, shiftJis }
+            \\[On(field, static)] attribute Encoding { encoding: TextEncoding }
+            },
+            .{ .path = "game.skry", .source =
+            \\namespace Game;
+            \\use Wraith;
+            \\struct Person { [Encoding(shiftJis)] name: [8]utf8, [Encoding(x86: cp1252)] title: cstring, [Encoding(shiftJis)] age: i32 }
+            },
+        }, .{}, &diagnostics);
+        for ([_]Unit.Platform{ .windows_x64, .windows_x86 }, [_]W.TextEncoding{ .utf8, .cp1252 }) |platform, title| {
+            const w: Whole = .{ .unit = &unit, .variant = unit.variant(platform, &.{}).?, .list = &.{} };
+            const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.Person").?))).rows.slice();
+            try testing.expectEqual(.shiftJis, rows[0].items.get().?.encoding);
+            try testing.expectEqual(title, rows[1].items.get().?.encoding);
+            try testing.expectEqual(null, rows[2].items.get());
         }
     }
-    try testing.expectEqualStrings("Game.Shows Game.S.b\nGame.Link Game.S Game.T\nGame.Icon\nGame.Most -3 it's full b\n", text.written());
-}
 
-test "fields, members and functions say where they are and how they're read" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    const unit = try lang.check(a, &.{.{ .path = "some/game.skry", .source =
-        \\namespace Game;
-        \\enum Side: u8 { left, right = 5 }
-        \\bitfield Flags: u32 { alive: bool, level: u8: 7 }
-        \\struct Spot { x: f32, y: f32 }
-        \\/// Who's played.
-        \\struct Player {
-        \\    /// Till it's over.
-        \\    health: i32,
-        \\    side: Side,
-        \\    flags: Flags,
-        \\    at: Spot,
-        \\    trail: [4]Spot,
-        \\    name: string,
-        \\    title: cstring,
-        \\    rivals: []*Player,
-        \\    next: ?*Player,
-        \\    [Export("game.dll")] fn heal(by: i32) void;
-        \\}
-        \\struct Boss: Player { rage: f64 }
-        \\[BigEndian] struct Saved { id: u32, parts: [2]u16, kind: u8 }
-        \\struct Box<T> { value: T, more: []T }
-        \\const most: u32 = 100;
-        \\[Export("game.dll")] fn spawn(health: i32, side: Side) ?*Player;
-    }}, .{}, &diagnostics);
-    var w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
-    w.list = try listOf(a, &unit, w.variant, .local);
-    try testing.expectEqual(10, w.list.len);
-    for (w.list) |x| try testing.expectEqualStrings("some/game.skry", x.file.slice());
-
-    const player = try w.outlineOf(a, unit.decl(unit.find("Game.Player").?));
-    try testing.expectEqualStrings("Who's played.", player.doc.slice());
-    const rows = player.rows.slice();
-    const Field = struct { []const u8, []const u8, u32, W.TypeHolds, []const u8, bool };
-    for ([_]Field{
-        .{ "health", "i32", 0, .signed, "", false },
-        .{ "side", "Game.Side", 4, .unsigned, "Game.Side", false },
-        .{ "flags", "Game.Flags", 8, .structure, "Game.Flags", false },
-        .{ "at", "Game.Spot", 12, .structure, "Game.Spot", false },
-        .{ "trail", "[4]Game.Spot", 20, .structure, "Game.Spot", false },
-        .{ "name", "string", 56, .character, "", false },
-        .{ "title", "cstring", 72, .character, "", false },
-        .{ "rivals", "[]*Game.Player", 80, .structure, "Game.Player", true },
-        .{ "next", "?*Game.Player", 96, .structure, "Game.Player", true },
-    }, rows) |wanted, r| {
-        errdefer std.debug.print("{s}\n", .{r.name.slice()});
-        try testing.expectEqualStrings(wanted[0], r.name.slice());
-        try testing.expectEqualStrings(wanted[1], r.type.slice());
-        try testing.expectEqual(wanted[2], r.offset.get().?);
-        try testing.expectEqual(wanted[3], r.holds);
-        try testing.expectEqualStrings(wanted[4], r.opens.slice());
-        try testing.expectEqual(wanted[5], r.pointer);
+    test "a field an extend adds says which file that's in" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const unit = try lang.check(a, &.{
+            .{ .path = "a.skry", .source = "namespace Game { [Size(16)] struct S { a: u8, [Offset(4)] b: u32 } extend struct S { [Offset(8)] c: u32 } }" },
+            .{ .path = "b.skry", .source = "namespace Game;\nextend struct S { [Offset(2)] d: u16 }" },
+        }, .{}, &diagnostics);
+        const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
+        const rows = (try w.outlineOf(a, unit.decl(unit.find("Game.S").?))).rows.slice();
+        for (rows, [_][2][]const u8{ .{ "a", "" }, .{ "d", "b.skry" }, .{ "b", "" }, .{ "c", "a.skry" } }) |r, want| {
+            try testing.expectEqualStrings(want[0], r.name.slice());
+            try testing.expectEqualStrings(want[1], r.extendedIn.slice());
+        }
     }
-    try testing.expectEqualStrings("Till it's over.", rows[0].doc.slice());
-    try testing.expectEqual(null, rows[3].items.get());
-    const trail = rows[4].items.get().?;
-    try testing.expect(!trail.pointed and trail.stride == 8 and trail.count.get().?.fixed == 4);
-    const name = rows[5].items.get().?;
-    try testing.expect(name.pointed and name.stride == 1 and name.count.get().?.beside == 8);
-    try testing.expectEqual(W.TypeCountKind.ended, rows[6].items.get().?.count.tag);
-    try testing.expectEqual(8, rows[7].items.get().?.stride);
 
-    const flags = (try w.outlineOf(a, unit.decl(unit.find("Game.Flags").?))).rows.slice();
-    try testing.expect(flags[1].bit == 1 and flags[1].bits == 7 and flags[1].holds == .unsigned);
-    try testing.expectEqual(5, (try w.outlineOf(a, unit.decl(unit.find("Game.Side").?))).rows.slice()[1].value.get().?);
-    try testing.expectEqualStrings("Game.Player", (try w.outlineOf(a, unit.decl(unit.find("Game.Boss").?))).base.slice());
-    try testing.expectEqual(100, (try w.outlineOf(a, unit.decl(unit.find("Game.most").?))).rows.slice()[0].value.get().?);
-    const spawn = (try w.outlineOf(a, unit.decl(unit.find("Game.spawn").?))).rows.slice()[0];
-    try testing.expectEqualStrings("(health: i32, side: Game.Side) ?*Game.Player", spawn.type.slice());
-    try testing.expectEqualStrings("side", spawn.params.slice()[1].name.slice());
-    const side = spawn.params.slice()[1];
-    try testing.expectEqualStrings("Game.Side", side.type.slice());
-    try testing.expect(side.holds == .unsigned and std.mem.eql(u8, side.opens.slice(), "Game.Side"));
-    try testing.expect(spawn.pointer and std.mem.eql(u8, spawn.opens.slice(), "Game.Player"));
-
-    // A big-endian one says so, as the type it's written with
-    const saved = (try w.outlineOf(a, unit.decl(unit.find("Game.Saved").?))).rows.slice();
-    for (saved, [_][]const u8{ "u32", "[2]u16", "u8" }, [_]bool{ true, true, false }) |r, wanted, big| {
-        try testing.expectEqualStrings(wanted, r.type.slice());
-        try testing.expect(r.bigEndian == big and r.holds == .unsigned);
+    test "types and fields have their attributes" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const unit = try lang.check(a, &.{.{ .path = "a.skry", .source =
+            \\namespace Game;
+            \\[On(field)] attribute Link { to: []name }
+            \\[On(struct)] attribute Shows { column: name }
+            \\[On(field)] attribute Icon {}
+            \\enum How { a, b }
+            \\[On(field)] attribute Most { most: i32, why: string, how: How }
+            \\[Shows(S.b)] struct S { [Link(S, T)] a: u8, [Icon, Most(-3, "it's full", b)] b: u32 }
+            \\struct T { x: u8 }
+        }}, .{}, &diagnostics);
+        const w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
+        const s = try w.outlineOf(a, unit.decl(unit.find("Game.S").?));
+        var text: std.Io.Writer.Allocating = .init(a);
+        const rows = s.rows.slice();
+        for ([_]skry.ConstSlice(W.TypeAttribute){ s.attributes, rows[0].attributes, rows[1].attributes }) |all| {
+            for (all.slice()) |one| {
+                try text.writer.writeAll(one.name.slice());
+                for (one.values.slice()) |v| try text.writer.print(" {s}", .{v.slice()});
+                try text.writer.writeAll("\n");
+            }
+        }
+        try testing.expectEqualStrings("Game.Shows Game.S.b\nGame.Link Game.S Game.T\nGame.Icon\nGame.Most -3 it's full b\n", text.written());
     }
-    var why: Problem = .init(a);
-    try testing.expectEqualStrings("Game.Player.heal", (try w.find("Game.Boss.heal", &why)).name);
 
-    // A generic has its fields, nowhere
-    const box = try w.outlineOf(a, unit.decl(unit.find("Game.Box").?));
-    try testing.expectEqual(null, box.size.get());
-    try testing.expectEqual(null, box.rows.slice()[0].offset.get());
-    try testing.expectEqualStrings("[]T", box.rows.slice()[1].type.slice());
+    test "fields, members and functions say where they are and how they're read" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        const unit = try lang.check(a, &.{.{ .path = "some/game.skry", .source =
+            \\namespace Game;
+            \\enum Side: u8 { left, right = 5 }
+            \\bitfield Flags: u32 { alive: bool, level: u8: 7 }
+            \\struct Spot { x: f32, y: f32 }
+            \\/// Who's played.
+            \\struct Player {
+            \\    /// Till it's over.
+            \\    health: i32,
+            \\    side: Side,
+            \\    flags: Flags,
+            \\    at: Spot,
+            \\    trail: [4]Spot,
+            \\    name: string,
+            \\    title: cstring,
+            \\    rivals: []*Player,
+            \\    next: ?*Player,
+            \\    [Export("game.dll")] fn heal(by: i32) void;
+            \\}
+            \\struct Boss: Player { rage: f64 }
+            \\[BigEndian] struct Saved { id: u32, parts: [2]u16, kind: u8 }
+            \\struct Box<T> { value: T, more: []T }
+            \\const most: u32 = 100;
+            \\[Export("game.dll")] fn spawn(health: i32, side: Side) ?*Player;
+        }}, .{}, &diagnostics);
+        var w: Whole = .{ .unit = &unit, .variant = unit.variant(.windows_x64, &.{}).?, .list = &.{} };
+        w.list = try listOf(a, &unit, w.variant, .local);
+        try testing.expectEqual(10, w.list.len);
+        for (w.list) |x| try testing.expectEqualStrings("some/game.skry", x.file.slice());
+
+        const player = try w.outlineOf(a, unit.decl(unit.find("Game.Player").?));
+        try testing.expectEqualStrings("Who's played.", player.doc.slice());
+        const rows = player.rows.slice();
+        const Field = struct { []const u8, []const u8, u32, W.TypeHolds, []const u8, bool };
+        for ([_]Field{
+            .{ "health", "i32", 0, .signed, "", false },
+            .{ "side", "Game.Side", 4, .unsigned, "Game.Side", false },
+            .{ "flags", "Game.Flags", 8, .structure, "Game.Flags", false },
+            .{ "at", "Game.Spot", 12, .structure, "Game.Spot", false },
+            .{ "trail", "[4]Game.Spot", 20, .structure, "Game.Spot", false },
+            .{ "name", "string", 56, .character, "", false },
+            .{ "title", "cstring", 72, .character, "", false },
+            .{ "rivals", "[]*Game.Player", 80, .structure, "Game.Player", true },
+            .{ "next", "?*Game.Player", 96, .structure, "Game.Player", true },
+        }, rows) |wanted, r| {
+            errdefer std.debug.print("{s}\n", .{r.name.slice()});
+            try testing.expectEqualStrings(wanted[0], r.name.slice());
+            try testing.expectEqualStrings(wanted[1], r.type.slice());
+            try testing.expectEqual(wanted[2], r.offset.get().?);
+            try testing.expectEqual(wanted[3], r.holds);
+            try testing.expectEqualStrings(wanted[4], r.opens.slice());
+            try testing.expectEqual(wanted[5], r.pointer);
+        }
+        try testing.expectEqualStrings("Till it's over.", rows[0].doc.slice());
+        try testing.expectEqual(null, rows[3].items.get());
+        const trail = rows[4].items.get().?;
+        try testing.expect(!trail.pointed and trail.stride == 8 and trail.count.get().?.fixed == 4);
+        const name = rows[5].items.get().?;
+        try testing.expect(name.pointed and name.stride == 1 and name.count.get().?.beside == 8);
+        try testing.expectEqual(W.TypeCountKind.ended, rows[6].items.get().?.count.tag);
+        try testing.expectEqual(8, rows[7].items.get().?.stride);
+
+        const flags = (try w.outlineOf(a, unit.decl(unit.find("Game.Flags").?))).rows.slice();
+        try testing.expect(flags[1].bit == 1 and flags[1].bits == 7 and flags[1].holds == .unsigned);
+        try testing.expectEqual(5, (try w.outlineOf(a, unit.decl(unit.find("Game.Side").?))).rows.slice()[1].value.get().?);
+        try testing.expectEqualStrings("Game.Player", (try w.outlineOf(a, unit.decl(unit.find("Game.Boss").?))).base.slice());
+        try testing.expectEqual(100, (try w.outlineOf(a, unit.decl(unit.find("Game.most").?))).rows.slice()[0].value.get().?);
+        const spawn = (try w.outlineOf(a, unit.decl(unit.find("Game.spawn").?))).rows.slice()[0];
+        try testing.expectEqualStrings("(health: i32, side: Game.Side) ?*Game.Player", spawn.type.slice());
+        try testing.expectEqualStrings("side", spawn.params.slice()[1].name.slice());
+        const side = spawn.params.slice()[1];
+        try testing.expectEqualStrings("Game.Side", side.type.slice());
+        try testing.expect(side.holds == .unsigned and std.mem.eql(u8, side.opens.slice(), "Game.Side"));
+        try testing.expect(spawn.pointer and std.mem.eql(u8, spawn.opens.slice(), "Game.Player"));
+
+        // A big-endian one says so, as the type it's written with
+        const saved = (try w.outlineOf(a, unit.decl(unit.find("Game.Saved").?))).rows.slice();
+        for (saved, [_][]const u8{ "u32", "[2]u16", "u8" }, [_]bool{ true, true, false }) |r, wanted, big| {
+            try testing.expectEqualStrings(wanted, r.type.slice());
+            try testing.expect(r.bigEndian == big and r.holds == .unsigned);
+        }
+        var why: Problem = .init(a);
+        try testing.expectEqualStrings("Game.Player.heal", (try w.find("Game.Boss.heal", &why)).name);
+
+        // A generic has its fields, nowhere
+        const box = try w.outlineOf(a, unit.decl(unit.find("Game.Box").?));
+        try testing.expectEqual(null, box.size.get());
+        try testing.expectEqual(null, box.rows.slice()[0].offset.get());
+        try testing.expectEqualStrings("[]T", box.rows.slice()[1].type.slice());
+    }
+};
+
+test {
+    _ = tests;
 }

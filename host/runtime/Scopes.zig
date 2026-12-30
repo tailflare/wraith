@@ -110,20 +110,26 @@ pub fn Carried(comptime C: type, comptime function: fn (C) void) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "scopes nest, and are only their owner's" {
-    defer skry_rt.releaseAll();
-    const outer = try find("example.scopes", "outer");
-    const inner = try find("example.scopes", "inner");
-    try testing.expectEqual(outer, try find("example.scopes", "outer"));
-    const a = outer.enter();
-    const b = inner.enter();
-    try testing.expectEqual(inner, currentOf("example.scopes"));
-    try testing.expectEqual(null, currentOf("example.other"));
-    inner.leave(b);
-    try testing.expectEqual(outer, currentOf("example.scopes"));
-    outer.leave(a);
-    try testing.expectEqual(null, currentOf("example.scopes"));
-    try testing.expectEqual(1, (try usage.timing.find("example.scopes", .scope, "inner")).get().calls);
+    test "scopes nest, and are only their owner's" {
+        defer skry_rt.releaseAll();
+        const outer = try find("example.scopes", "outer");
+        const inner = try find("example.scopes", "inner");
+        try testing.expectEqual(outer, try find("example.scopes", "outer"));
+        const a = outer.enter();
+        const b = inner.enter();
+        try testing.expectEqual(inner, currentOf("example.scopes"));
+        try testing.expectEqual(null, currentOf("example.other"));
+        inner.leave(b);
+        try testing.expectEqual(outer, currentOf("example.scopes"));
+        outer.leave(a);
+        try testing.expectEqual(null, currentOf("example.scopes"));
+        try testing.expectEqual(1, (try usage.timing.find("example.scopes", .scope, "inner")).get().calls);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -1,6 +1,4 @@
 //! A window's client area, with its own swap chain.
-
-const std = @import("std");
 const os = @import("lib_os");
 const root = @import("../root.zig");
 const drawing = @import("drawing.zig");
@@ -171,25 +169,33 @@ pub fn present(s: *Screen, wait: bool) Error!bool {
     return true;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const std = @import("std");
 
-test "a window's shown, and drawn on again at another size, whether or not it's clear" {
-    const window = @import("lib_window");
-    const device: On = try .create();
-    defer device.release();
-    for ([_]bool{ false, true }) |clear| {
-        const w = try window.createHidden();
-        defer window.destroy(w);
-        var s: Screen = try .init(device, w, .{ .width = 64, .height = 64, .clear = clear });
-        defer s.deinit();
-        for ([_]u32{ 64, 64, 96, 0 }) |size| {
-            try s.resize(size, size);
-            var d: drawing.Drawer = try .init(device);
-            defer d.deinit();
-            try testing.expect(s.ready(1000));
-            d.clear(try s.target(), .{ 0.5, 0, 0, 0.5 });
-            _ = try s.present(false);
+    const testing = std.testing;
+
+    test "a window's shown, and drawn on again at another size, whether or not it's clear" {
+        const window = @import("lib_window");
+        const device: On = try .create();
+        defer device.release();
+        for ([_]bool{ false, true }) |clear| {
+            const w = try window.createHidden();
+            defer window.destroy(w);
+            var s: Screen = try .init(device, w, .{ .width = 64, .height = 64, .clear = clear });
+            defer s.deinit();
+            for ([_]u32{ 64, 64, 96, 0 }) |size| {
+                try s.resize(size, size);
+                var d: drawing.Drawer = try .init(device);
+                defer d.deinit();
+                try testing.expect(s.ready(1000));
+                d.clear(try s.target(), .{ 0.5, 0, 0, 0.5 });
+                _ = try s.present(false);
+            }
+            try testing.expectEqual(1, s.width);
         }
-        try testing.expectEqual(1, s.width);
     }
+};
+
+test {
+    _ = tests;
 }

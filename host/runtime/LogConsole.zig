@@ -68,8 +68,14 @@ fn line(gpa: std.mem.Allocator, e: W.LogEntry) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(gpa, "\x1b[{s}m{s:>5}\x1b[0m  \x1b[90m{s}\x1b[0m  {s}\n", .{ colour, std.enums.tagName(W.Level, e.level) orelse "?", e.scope.slice(), e.message.slice() });
 }
 
-test line {
-    const text = try line(std.testing.allocator, .{ .level = .warn, .at = 0, .scope = .from("example.plugin"), .message = .from("hello") });
-    defer std.testing.allocator.free(text);
-    try std.testing.expectEqualStrings("\x1b[33m warn\x1b[0m  \x1b[90mexample.plugin\x1b[0m  hello\n", text);
+const tests = struct {
+    test line {
+        const text = try line(std.testing.allocator, .{ .level = .warn, .at = 0, .scope = .from("example.plugin"), .message = .from("hello") });
+        defer std.testing.allocator.free(text);
+        try std.testing.expectEqualStrings("\x1b[33m warn\x1b[0m  \x1b[90mexample.plugin\x1b[0m  hello\n", text);
+    }
+};
+
+test {
+    _ = tests;
 }

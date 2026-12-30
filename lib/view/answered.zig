@@ -1,6 +1,4 @@
 //! Answers still on their way, looked at each frame instead of waited for.
-
-const std = @import("std");
 const wraith_ui = @import("wraith_ui");
 const skry = wraith_ui.skry;
 const Failure = wraith_ui.Skry.Failure.Error;
@@ -34,40 +32,48 @@ fn Answer(comptime Slot: type) type {
     };
 }
 
-const Fake = struct {
-    table: ?*State,
+const tests = struct {
+    const std = @import("std");
 
-    const State = struct { is_settled: bool = false, drops: u32 = 0, value: Failure!u32 = 7 };
+    const Fake = struct {
+        table: ?*State,
 
-    const none: Fake = .{ .table = null };
+        const State = struct { is_settled: bool = false, drops: u32 = 0, value: Failure!u32 = 7 };
 
-    fn settled(f: Fake) bool {
-        return f.table.?.is_settled;
-    }
+        const none: Fake = .{ .table = null };
 
-    fn take(f: Fake, out: *u32) Failure!void {
-        out.* = try f.table.?.value;
-    }
+        fn settled(f: Fake) bool {
+            return f.table.?.is_settled;
+        }
 
-    fn drop(f: Fake) void {
-        f.table.?.drops += 1;
+        fn take(f: Fake, out: *u32) Failure!void {
+            out.* = try f.table.?.value;
+        }
+
+        fn drop(f: Fake) void {
+            f.table.?.drops += 1;
+        }
+    };
+
+    test "given once, as it's settled, and dropped" {
+        const testing = std.testing;
+        var state: Fake.State = .{};
+        var slot: Fake = .{ .table = &state };
+        try testing.expect(answered(&slot) == null);
+        try testing.expect(slot.table != null);
+        state.is_settled = true;
+        try testing.expectEqual(7, try answered(&slot).?);
+        try testing.expect(answered(&slot) == null);
+        try testing.expectEqual(1, state.drops);
+
+        state.value = error.gone;
+        var maybe: ?Fake = .{ .table = &state };
+        try testing.expectError(error.gone, answered(&maybe).?);
+        try testing.expect(maybe == null and answered(&maybe) == null);
+        try testing.expectEqual(2, state.drops);
     }
 };
 
-test "given once, as it's settled, and dropped" {
-    const testing = std.testing;
-    var state: Fake.State = .{};
-    var slot: Fake = .{ .table = &state };
-    try testing.expect(answered(&slot) == null);
-    try testing.expect(slot.table != null);
-    state.is_settled = true;
-    try testing.expectEqual(7, try answered(&slot).?);
-    try testing.expect(answered(&slot) == null);
-    try testing.expectEqual(1, state.drops);
-
-    state.value = error.gone;
-    var maybe: ?Fake = .{ .table = &state };
-    try testing.expectError(error.gone, answered(&maybe).?);
-    try testing.expect(maybe == null and answered(&maybe) == null);
-    try testing.expectEqual(2, state.drops);
+test {
+    _ = tests;
 }

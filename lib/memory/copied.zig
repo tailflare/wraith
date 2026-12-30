@@ -35,51 +35,57 @@ pub fn copied(a: std.mem.Allocator, x: anytype) error{OutOfMemory}!@TypeOf(x) {
     return out;
 }
 
-const Text = struct {
-    ptr: ?[*]const u8,
-    len: usize,
+const tests = struct {
+    const Text = struct {
+        ptr: ?[*]const u8,
+        len: usize,
 
-    pub fn from(x: []const u8) Text {
-        return .{ .ptr = x.ptr, .len = x.len };
-    }
+        pub fn from(x: []const u8) Text {
+            return .{ .ptr = x.ptr, .len = x.len };
+        }
 
-    pub fn slice(x: Text) []const u8 {
-        return x.optional() orelse "";
-    }
+        pub fn slice(x: Text) []const u8 {
+            return x.optional() orelse "";
+        }
 
-    pub fn optional(x: Text) ?[]const u8 {
-        return if (x.ptr) |p| p[0..x.len] else null;
+        pub fn optional(x: Text) ?[]const u8 {
+            return if (x.ptr) |p| p[0..x.len] else null;
+        }
+    };
+
+    const Held = struct {
+        is: Value,
+
+        pub const Value = union(enum) { text: Text, none };
+
+        pub fn get(x: Held) ?Value {
+            return x.is;
+        }
+
+        pub fn of(x: Value) Held {
+            return .{ .is = x };
+        }
+    };
+
+    test copied {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var buf = "before".*;
+        const One = struct { name: Text, none: Text, held: Held, other: Held, n: u32 };
+        const x = try copied(arena.allocator(), One{ .name = .from(&buf), .none = .{ .ptr = null, .len = 0 }, .held = .{ .is = .{ .text = .from(&buf) } }, .other = .{ .is = .none }, .n = 3 });
+        buf = "after!".*;
+        try std.testing.expectEqualStrings("before", x.name.slice());
+        try std.testing.expectEqualStrings("before", x.held.is.text.slice());
+        try std.testing.expectEqual(null, x.none.optional());
+        try std.testing.expect(x.other.is == .none and x.n == 3);
+
+        const names: []const Text = &.{.from(&buf)};
+        const many = try copied(arena.allocator(), @as(?[]const Text, names));
+        buf = "again!".*;
+        try std.testing.expectEqualStrings("after!", many.?[0].slice());
     }
 };
 
-const Held = struct {
-    is: Value,
-
-    pub const Value = union(enum) { text: Text, none };
-
-    pub fn get(x: Held) ?Value {
-        return x.is;
-    }
-
-    pub fn of(x: Value) Held {
-        return .{ .is = x };
-    }
-};
-
-test copied {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var buf = "before".*;
-    const One = struct { name: Text, none: Text, held: Held, other: Held, n: u32 };
-    const x = try copied(arena.allocator(), One{ .name = .from(&buf), .none = .{ .ptr = null, .len = 0 }, .held = .{ .is = .{ .text = .from(&buf) } }, .other = .{ .is = .none }, .n = 3 });
-    buf = "after!".*;
-    try std.testing.expectEqualStrings("before", x.name.slice());
-    try std.testing.expectEqualStrings("before", x.held.is.text.slice());
-    try std.testing.expectEqual(null, x.none.optional());
-    try std.testing.expect(x.other.is == .none and x.n == 3);
-
-    const names: []const Text = &.{.from(&buf)};
-    const many = try copied(arena.allocator(), @as(?[]const Text, names));
-    buf = "again!".*;
-    try std.testing.expectEqualStrings("after!", many.?[0].slice());
+test {
+    _ = tests;
 }

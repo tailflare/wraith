@@ -21,17 +21,23 @@ pub fn nameOf(a: std.mem.Allocator, what: []const u8, at: W.Date, n: u32) error{
     return std.fmt.allocPrint(a, "{s} ({d})", .{ name, n });
 }
 
-test folderOf {
-    try std.testing.expectEqualStrings("Wraith", folderOf(" "));
-    try std.testing.expectEqualStrings("C:\\Shots", folderOf("\"C:\\Shots\""));
-}
-
-test nameOf {
-    const a = std.testing.allocator;
-    const at: W.Date = .{ .year = 2026, .month = 1, .day = 2, .hour = 3, .minute = 4, .second = 5, .millisecond = 6 };
-    for ([_]u32{ 1, 2 }, [_][]const u8{ "Example_ Two 2026-01-02 03-04-05", "Example_ Two 2026-01-02 03-04-05 (2)" }) |n, want| {
-        const name = try nameOf(a, "Example: Two", at, n);
-        defer a.free(name);
-        try std.testing.expectEqualStrings(want, name);
+const tests = struct {
+    test folderOf {
+        try std.testing.expectEqualStrings("Wraith", folderOf(" "));
+        try std.testing.expectEqualStrings("C:\\Shots", folderOf("\"C:\\Shots\""));
     }
+
+    test nameOf {
+        const a = std.testing.allocator;
+        const at: W.Date = .{ .year = 2026, .month = 1, .day = 2, .hour = 3, .minute = 4, .second = 5, .millisecond = 6 };
+        for ([_]u32{ 1, 2 }, [_][]const u8{ "Example_ Two 2026-01-02 03-04-05", "Example_ Two 2026-01-02 03-04-05 (2)" }) |n, want| {
+            const name = try nameOf(a, "Example: Two", at, n);
+            defer a.free(name);
+            try std.testing.expectEqualStrings(want, name);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

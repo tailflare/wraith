@@ -327,19 +327,25 @@ pub const World = struct {
     }
 };
 
-test "the world is drawn where it's seen, and not from behind the camera" {
-    const testing = std.testing;
-    const hand: math.Hand = .right;
-    const view: math.Mat4d = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), hand);
-    const w: World = .init(.none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
-    try testing.expect(w.projected(.init(0, 0, 0)).?.approxEql(.{ .x = 100, .y = 50 }, 1e-3));
-    // The top of it, moved up as it hides
-    try testing.expect(w.projected(.init(0, 10, 0)).?.approxEql(.{ .x = 100, .y = 0 }, 1e-3));
-    try testing.expect(w.projected(.init(20, 0, 0)).?.approxEql(.{ .x = 200, .y = 50 }, 1e-3));
-    try testing.expectEqual(null, w.projected(.init(0, 0, 11)));
-    try testing.expect(w.from.approxEql(.init(0, 0, 10), 1e-4));
-    var same = w;
-    try testing.expect(same.ray(.{ .x = 100, .y = 0 }).direction.approxEql(Vec3d.init(0, 1, -1).normalize(), 1e-4));
-    const at = World.cut(w.clipped(.init(0, 0, 20)), w.clipped(.init(0, 0, 0)));
-    try testing.expect(at.w == World.front);
+const tests = struct {
+    test "the world is drawn where it's seen, and not from behind the camera" {
+        const testing = std.testing;
+        const hand: math.Hand = .right;
+        const view: math.Mat4d = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), hand);
+        const w: World = .init(.none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
+        try testing.expect(w.projected(.init(0, 0, 0)).?.approxEql(.{ .x = 100, .y = 50 }, 1e-3));
+        // The top of it, moved up as it hides
+        try testing.expect(w.projected(.init(0, 10, 0)).?.approxEql(.{ .x = 100, .y = 0 }, 1e-3));
+        try testing.expect(w.projected(.init(20, 0, 0)).?.approxEql(.{ .x = 200, .y = 50 }, 1e-3));
+        try testing.expectEqual(null, w.projected(.init(0, 0, 11)));
+        try testing.expect(w.from.approxEql(.init(0, 0, 10), 1e-4));
+        var same = w;
+        try testing.expect(same.ray(.{ .x = 100, .y = 0 }).direction.approxEql(Vec3d.init(0, 1, -1).normalize(), 1e-4));
+        const at = World.cut(w.clipped(.init(0, 0, 20)), w.clipped(.init(0, 0, 0)));
+        try testing.expect(at.w == World.front);
+    }
+};
+
+test {
+    _ = tests;
 }

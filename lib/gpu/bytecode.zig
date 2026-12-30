@@ -364,131 +364,137 @@ const Spirv = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A container of one part.
-fn container(comptime name: *const [4]u8, comptime data: []const u32) [44 + data.len * 4]u8 {
-    var out: [44 + data.len * 4]u8 = @splat(0);
-    out[0..4].* = "DXBC".*;
-    out[28] = 1;
-    out[32] = 36;
-    out[36..40].* = name.*;
-    std.mem.writeInt(u32, out[40..44], data.len * 4, .little);
-    for (data, 0..) |x, i| std.mem.writeInt(u32, out[44 + i * 4 ..][0..4], x, .little);
-    return out;
-}
+    /// A container of one part.
+    fn container(comptime name: *const [4]u8, comptime data: []const u32) [44 + data.len * 4]u8 {
+        var out: [44 + data.len * 4]u8 = @splat(0);
+        out[0..4].* = "DXBC".*;
+        out[28] = 1;
+        out[32] = 36;
+        out[36..40].* = name.*;
+        std.mem.writeInt(u32, out[40..44], data.len * 4, .little);
+        for (data, 0..) |x, i| std.mem.writeInt(u32, out[44 + i * 4 ..][0..4], x, .little);
+        return out;
+    }
 
-fn expectBindings(want: ?[]const Binding, code: []const u8) !void {
-    const got = try bindingsOf(testing.allocator, code);
-    defer if (got) |x| testing.allocator.free(x);
-    if (want == null) return testing.expectEqual(null, got);
-    try testing.expectEqualSlices(Binding, want.?, got orelse return error.NotTold);
-}
+    fn expectBindings(want: ?[]const Binding, code: []const u8) !void {
+        const got = try bindingsOf(testing.allocator, code);
+        defer if (got) |x| testing.allocator.free(x);
+        if (want == null) return testing.expectEqual(null, got);
+        try testing.expectEqualSlices(Binding, want.?, got orelse return error.NotTold);
+    }
 
-test "what a shader reads, from DXBC of 5.0 and 5.1, and DXIL" {
-    try expectBindings(&.{
-        .{ .kind = .constants, .first = 1, .last = 1 },
-        .{ .kind = .sampler, .first = 2, .last = 2 },
-        .{ .kind = .shader, .first = 7, .last = 7 },
-    }, &container("SHEX", &.{
-        0x50,       15,
-        // cb1[4], s2, then t7 as a 2D texture of floats
-        0x04000059, 0x00208E46,
-        1,          4,
-        0x0300005A, 0x00106000,
-        2,          0x04001858,
-        0x00107000, 7,
-        0x5555,     0x0100003E,
-    }));
-    try expectBindings(&.{
-        .{ .kind = .shader, .space = 3, .first = 5, .last = Binding.open },
-    }, &container("SHEX", &.{
-        0x51,       11,
-        0x07001858, 0x00307E46,
-        0,          5,
-        0xFFFFFFFF, 0x5555,
-        3,          0x0100003E,
-        0,
-    }));
-    try expectBindings(&.{
-        .{ .kind = .shader, .space = 2, .first = 4, .last = 6 },
-        .{ .kind = .unordered, .first = 0, .last = 0 },
-    }, &container("PSV0", &.{ 4, 0, 2, 24, 3, 2, 4, 6, 0, 0, 7, 0, 0, 0, 0, 0 }));
-    try expectBindings(&.{}, &container("PSV0", &.{ 4, 0, 0 }));
-    try expectBindings(null, &container("DXIL", &.{0}));
-    try expectBindings(null, "short");
-    // Cut off anywhere, it's never read past
-    const whole = container("PSV0", &.{ 4, 0, 2, 24, 3, 2, 4, 6, 0, 0, 7, 0, 0, 0, 0, 0 });
-    for (0..whole.len) |n| if (try bindingsOf(testing.allocator, whole[0..n])) |x| testing.allocator.free(x);
-}
+    test "what a shader reads, from DXBC of 5.0 and 5.1, and DXIL" {
+        try expectBindings(&.{
+            .{ .kind = .constants, .first = 1, .last = 1 },
+            .{ .kind = .sampler, .first = 2, .last = 2 },
+            .{ .kind = .shader, .first = 7, .last = 7 },
+        }, &container("SHEX", &.{
+            0x50,       15,
+            // cb1[4], s2, then t7 as a 2D texture of floats
+            0x04000059, 0x00208E46,
+            1,          4,
+            0x0300005A, 0x00106000,
+            2,          0x04001858,
+            0x00107000, 7,
+            0x5555,     0x0100003E,
+        }));
+        try expectBindings(&.{
+            .{ .kind = .shader, .space = 3, .first = 5, .last = Binding.open },
+        }, &container("SHEX", &.{
+            0x51,       11,
+            0x07001858, 0x00307E46,
+            0,          5,
+            0xFFFFFFFF, 0x5555,
+            3,          0x0100003E,
+            0,
+        }));
+        try expectBindings(&.{
+            .{ .kind = .shader, .space = 2, .first = 4, .last = 6 },
+            .{ .kind = .unordered, .first = 0, .last = 0 },
+        }, &container("PSV0", &.{ 4, 0, 2, 24, 3, 2, 4, 6, 0, 0, 7, 0, 0, 0, 0, 0 }));
+        try expectBindings(&.{}, &container("PSV0", &.{ 4, 0, 0 }));
+        try expectBindings(null, &container("DXIL", &.{0}));
+        try expectBindings(null, "short");
+        // Cut off anywhere, it's never read past
+        const whole = container("PSV0", &.{ 4, 0, 2, 24, 3, 2, 4, 6, 0, 0, 7, 0, 0, 0, 0, 0 });
+        for (0..whole.len) |n| if (try bindingsOf(testing.allocator, whole[0..n])) |x| testing.allocator.free(x);
+    }
 
-test "what a shader reads, from D3D9's" {
-    // ps_2_0 with a comment, t0, s0 and s3
-    try expectBindings(&.{ .{ .kind = .shader, .first = 0, .last = 0 }, .{ .kind = .shader, .first = 3, .last = 3 } }, std.mem.sliceAsBytes(&[_]u32{
-        0xFFFF0200, 0x0002FFFE, 0x0200001F, 0xA00F0801, 0x0200001F, 0x80000000, 0xB0030000, 0x0200001F, 0x90000000, 0xA00F0800,
-        0x0200001F, 0x90000000, 0xA00F0803, 0x02000001, 0x800F0800, 0x80E40000, 0x0000FFFF,
-    }));
-    // ps_1_1: def c0, tex t0, tex t2, then mul r0, t0, t2
-    try expectBindings(&.{ .{ .kind = .shader, .first = 0, .last = 0 }, .{ .kind = .shader, .first = 2, .last = 2 } }, std.mem.sliceAsBytes(&[_]u32{
-        0xFFFF0101, 0x00000051, 0xA00F0000, 0x42,       0xBF800000, 0x42, 0x42, 0x00000042, 0xB00F0000, 0x00000042, 0xB00F0002,
-        0x00000005, 0x800F0000, 0xB0E40000, 0xB0E40002, 0x0000FFFF,
-    }));
-    // vs_3_0 with s1, and vs_1_1
-    try expectBindings(&.{.{ .kind = .shader, .first = 1, .last = 1 }}, std.mem.sliceAsBytes(&[_]u32{ 0xFFFE0300, 0x0200001F, 0x90000000, 0xA00F0801, 0x0000FFFF }));
-    try expectBindings(&.{}, std.mem.sliceAsBytes(&[_]u32{ 0xFFFE0101, 0x00000001, 0xC00F0000, 0x90E40000, 0x0000FFFF }));
-}
+    test "what a shader reads, from D3D9's" {
+        // ps_2_0 with a comment, t0, s0 and s3
+        try expectBindings(&.{ .{ .kind = .shader, .first = 0, .last = 0 }, .{ .kind = .shader, .first = 3, .last = 3 } }, std.mem.sliceAsBytes(&[_]u32{
+            0xFFFF0200, 0x0002FFFE, 0x0200001F, 0xA00F0801, 0x0200001F, 0x80000000, 0xB0030000, 0x0200001F, 0x90000000, 0xA00F0800,
+            0x0200001F, 0x90000000, 0xA00F0803, 0x02000001, 0x800F0800, 0x80E40000, 0x0000FFFF,
+        }));
+        // ps_1_1: def c0, tex t0, tex t2, then mul r0, t0, t2
+        try expectBindings(&.{ .{ .kind = .shader, .first = 0, .last = 0 }, .{ .kind = .shader, .first = 2, .last = 2 } }, std.mem.sliceAsBytes(&[_]u32{
+            0xFFFF0101, 0x00000051, 0xA00F0000, 0x42,       0xBF800000, 0x42, 0x42, 0x00000042, 0xB00F0000, 0x00000042, 0xB00F0002,
+            0x00000005, 0x800F0000, 0xB0E40000, 0xB0E40002, 0x0000FFFF,
+        }));
+        // vs_3_0 with s1, and vs_1_1
+        try expectBindings(&.{.{ .kind = .shader, .first = 1, .last = 1 }}, std.mem.sliceAsBytes(&[_]u32{ 0xFFFE0300, 0x0200001F, 0x90000000, 0xA00F0801, 0x0000FFFF }));
+        try expectBindings(&.{}, std.mem.sliceAsBytes(&[_]u32{ 0xFFFE0101, 0x00000001, 0xC00F0000, 0x90E40000, 0x0000FFFF }));
+    }
 
-test "what a shader reads, from SPIR-V" {
-    const bytes = std.mem.sliceAsBytes(&[_]u32{
-        0x07230203, 0x00010300, 0,          32,         0,
-        // Set 1's binding 4, and what's only read in 5
-        0x00040047, 20,         34,         1,          0x00040047,
-        20,         33,         4,          0x00040047, 21,
-        33,         5,          0x00030047, 21,         24,
-        0x00040047, 22,         33,         6,          0x00040047,
-        23,         33,         7,
-        // Float, then an image that's read and one that's written
-                 0x00030016, 2,
-        32,         0x00090019, 3,          2,          1,
-        0,          0,          0,          1,          0,
-        0x00090019, 4,          2,          1,          0,
-        0,          0,          2,          4,          0x0003001B,
-        5,          3,
-        // 3 of the first with samplers, and any number of samplers
-                 0x00040015, 6,          32,
-        0,          0x0004002B, 6,          7,          3,
-        0x0004001C, 8,          5,          7,          0x0002001A,
-        9,          0x0003001D, 10,         9,          0x00040020,
-        11,         0,          8,          0x00040020, 12,
-        0,          4,          0x00040020, 13,         0,
-        10,
-        // The last has nothing said of it
-                0x0004003B, 11,         20,         0,
-        0x0004003B, 12,         21,         0,          0x0004003B,
-        12,         22,         0,          0x0004003B, 13,
-        23,         0,          0x0004003B, 12,         24,
-        0,
-    });
-    try testing.expect(isSpirv(bytes) and !isDxil(bytes));
-    try expectBindings(&.{
-        .{ .kind = .shader, .space = 1, .first = 4, .last = 4, .count = 3 },
-        .{ .kind = .shader, .first = 5, .last = 5 },
-        .{ .kind = .unordered, .first = 6, .last = 6 },
-        .{ .kind = .sampler, .first = 7, .last = 7, .count = Binding.open },
-    }, bytes);
-    var n: usize = 0;
-    while (n < bytes.len) : (n += 4) if (try bindingsOf(testing.allocator, bytes[0..n])) |x| testing.allocator.free(x);
-}
+    test "what a shader reads, from SPIR-V" {
+        const bytes = std.mem.sliceAsBytes(&[_]u32{
+            0x07230203, 0x00010300, 0,          32,         0,
+            // Set 1's binding 4, and what's only read in 5
+            0x00040047, 20,         34,         1,          0x00040047,
+            20,         33,         4,          0x00040047, 21,
+            33,         5,          0x00030047, 21,         24,
+            0x00040047, 22,         33,         6,          0x00040047,
+            23,         33,         7,
+            // Float, then an image that's read and one that's written
+                     0x00030016, 2,
+            32,         0x00090019, 3,          2,          1,
+            0,          0,          0,          1,          0,
+            0x00090019, 4,          2,          1,          0,
+            0,          0,          2,          4,          0x0003001B,
+            5,          3,
+            // 3 of the first with samplers, and any number of samplers
+                     0x00040015, 6,          32,
+            0,          0x0004002B, 6,          7,          3,
+            0x0004001C, 8,          5,          7,          0x0002001A,
+            9,          0x0003001D, 10,         9,          0x00040020,
+            11,         0,          8,          0x00040020, 12,
+            0,          4,          0x00040020, 13,         0,
+            10,
+            // The last has nothing said of it
+                    0x0004003B, 11,         20,         0,
+            0x0004003B, 12,         21,         0,          0x0004003B,
+            12,         22,         0,          0x0004003B, 13,
+            23,         0,          0x0004003B, 12,         24,
+            0,
+        });
+        try testing.expect(isSpirv(bytes) and !isDxil(bytes));
+        try expectBindings(&.{
+            .{ .kind = .shader, .space = 1, .first = 4, .last = 4, .count = 3 },
+            .{ .kind = .shader, .first = 5, .last = 5 },
+            .{ .kind = .unordered, .first = 6, .last = 6 },
+            .{ .kind = .sampler, .first = 7, .last = 7, .count = Binding.open },
+        }, bytes);
+        var n: usize = 0;
+        while (n < bytes.len) : (n += 4) if (try bindingsOf(testing.allocator, bytes[0..n])) |x| testing.allocator.free(x);
+    }
 
-test "which targets a SPIR-V shader writes" {
-    const shaders = @import("root.zig").shaders.spirv;
-    try testing.expectEqual(1, outputsOf(shaders.psFlat));
-    try testing.expectEqual(null, outputsOf(shaders.vsWhole));
-    try testing.expectEqual(null, outputsOf(shaders.csSpots));
-}
+    test "which targets a SPIR-V shader writes" {
+        const shaders = @import("root.zig").shaders.spirv;
+        try testing.expectEqual(1, outputsOf(shaders.psFlat));
+        try testing.expectEqual(null, outputsOf(shaders.vsWhole));
+        try testing.expectEqual(null, outputsOf(shaders.csSpots));
+    }
 
-test isDxil {
-    try testing.expect(isDxil(&container("DXIL", &.{0})));
-    try testing.expect(!isDxil(&container("SHEX", &.{0})));
-    try testing.expect(!isDxil("short"));
+    test isDxil {
+        try testing.expect(isDxil(&container("DXIL", &.{0})));
+        try testing.expect(!isDxil(&container("SHEX", &.{0})));
+        try testing.expect(!isDxil("short"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -50,8 +50,14 @@ fn lineAt(seconds: f32) []const u8 {
     return lines[@intCast(n % lines.len)];
 }
 
-test "each line has its turn" {
-    try std.testing.expectEqualStrings(lines[0], lineAt(1));
-    try std.testing.expectEqualStrings(lines[1], lineAt(each_s));
-    try std.testing.expectEqualStrings(lines[0], lineAt(each_s * @as(f32, lines.len)));
+const tests = struct {
+    test "each line has its turn" {
+        try std.testing.expectEqualStrings(lines[0], lineAt(1));
+        try std.testing.expectEqualStrings(lines[1], lineAt(each_s));
+        try std.testing.expectEqualStrings(lines[0], lineAt(each_s * @as(f32, lines.len)));
+    }
+};
+
+test {
+    _ = tests;
 }

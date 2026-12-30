@@ -438,86 +438,92 @@ fn write(w: *std.Io.Writer, arch: Arch, address: usize, end: usize) std.Io.Write
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a call into one that's starting gives its answer with no thread callbacks" {
-    // Only a thread's end with callbacks frees its fiber-local values
-    const Called = struct {
-        var freed: os.atomic.Value(u32) = .init(0);
-        var index: u32 = 0;
+    test "a call into one that's starting gives its answer with no thread callbacks" {
+        // Only a thread's end with callbacks frees its fiber-local values
+        const Called = struct {
+            var freed: os.atomic.Value(u32) = .init(0);
+            var index: u32 = 0;
 
-        fn free(_: ?*anyopaque) callconv(.winapi) void {
-            _ = freed.fetchAdd(1, .monotonic);
-        }
+            fn free(_: ?*anyopaque) callconv(.winapi) void {
+                _ = freed.fetchAdd(1, .monotonic);
+            }
 
-        fn run(arg: ?*anyopaque) callconv(.winapi) u32 {
-            _ = Threading.FlsSetValue(index, arg);
-            return @truncate(@intFromPtr(arg) + 1);
-        }
-    };
-    Called.index = Threading.FlsAlloc(Called.free);
-    var p = try Process.open(std.os.windows.GetCurrentProcessId());
-    defer p.close();
-    try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
-    try testing.expectEqual(1, Called.freed.load(.monotonic));
-    p.is_starting = true;
-    try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
-    try testing.expectEqual(1, Called.freed.load(.monotonic));
-}
+            fn run(arg: ?*anyopaque) callconv(.winapi) u32 {
+                _ = Threading.FlsSetValue(index, arg);
+                return @truncate(@intFromPtr(arg) + 1);
+            }
+        };
+        Called.index = Threading.FlsAlloc(Called.free);
+        var p = try Process.open(std.os.windows.GetCurrentProcessId());
+        defer p.close();
+        try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
+        try testing.expectEqual(1, Called.freed.load(.monotonic));
+        p.is_starting = true;
+        try testing.expectEqual(42, try p.call(@intFromPtr(&Called.run), 41));
+        try testing.expectEqual(1, Called.freed.load(.monotonic));
+    }
 
-test "it finds modules and exports as Windows does" {
-    const p = try Process.open(std.os.windows.GetCurrentProcessId());
-    defer p.close();
-    try testing.expectEqual(self_arch, p.arch);
-    const k32 = (try p.findModule("KERNEL32.dll")).?;
-    const Loader = sys.Win32.System.LibraryLoader;
-    const module = Loader.GetModuleHandleW(std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll"));
-    try testing.expectEqual(@as(usize, @bitCast(@backingInt(module))), k32);
-    try testing.expectEqual(@intFromPtr(Loader.GetProcAddress(module, "LoadLibraryW").?), try p.findExport(testing.allocator, k32, "LoadLibraryW"));
-    // Forwarded to ntdll
-    try testing.expectEqual(@intFromPtr(Loader.GetProcAddress(module, "HeapAlloc").?), try p.findExport(testing.allocator, k32, "HeapAlloc"));
-    try testing.expectEqual(null, try p.findModule("not_loaded_zz.dll"));
-}
+    test "it finds modules and exports as Windows does" {
+        const p = try Process.open(std.os.windows.GetCurrentProcessId());
+        defer p.close();
+        try testing.expectEqual(self_arch, p.arch);
+        const k32 = (try p.findModule("KERNEL32.dll")).?;
+        const Loader = sys.Win32.System.LibraryLoader;
+        const module = Loader.GetModuleHandleW(std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll"));
+        try testing.expectEqual(@as(usize, @bitCast(@backingInt(module))), k32);
+        try testing.expectEqual(@intFromPtr(Loader.GetProcAddress(module, "LoadLibraryW").?), try p.findExport(testing.allocator, k32, "LoadLibraryW"));
+        // Forwarded to ntdll
+        try testing.expectEqual(@intFromPtr(Loader.GetProcAddress(module, "HeapAlloc").?), try p.findExport(testing.allocator, k32, "HeapAlloc"));
+        try testing.expectEqual(null, try p.findModule("not_loaded_zz.dll"));
+    }
 
-test "a process that isn't there" {
-    // Pids are multiples of four, so this is never one
-    try testing.expectError(error.NotFound, Process.open(3));
-}
+    test "a process that isn't there" {
+        // Pids are multiples of four, so this is never one
+        try testing.expectError(error.NotFound, Process.open(3));
+    }
 
-test "one held at its entry point goes on as it was" {
-    const Round = struct {
-        fn run(failed: *os.atomic.Value(u32)) void {
-            for (0..held_rounds) |_| once() catch {
-                _ = failed.fetchAdd(1, .monotonic);
-            };
-        }
+    test "one held at its entry point goes on as it was" {
+        const Round = struct {
+            fn run(failed: *os.atomic.Value(u32)) void {
+                for (0..held_rounds) |_| once() catch {
+                    _ = failed.fetchAdd(1, .monotonic);
+                };
+            }
 
-        fn once() !void {
-            const child = try os.process.spawn(std.heap.page_allocator, "C:\\Windows\\System32\\cmd.exe", &.{ "/c", "exit", "7" }, .{ .paused = true, .detached = true });
-            defer child.close();
-            defer child.kill();
-            const p = try Process.open(child.pid);
-            defer p.close();
-            const held = try p.holdAtEntry();
-            child.go();
-            // It's spinning by then
-            os.thread.sleepMs(30);
-            p.release(held);
-            if (!os.process.exitsWithin(child.pid, 10_000)) return error.StillHeld;
-            try testing.expectEqual(7, child.exitCode());
-        }
-    };
-    var failed: os.atomic.Value(u32) = .init(0);
-    var threads: [4]std.Thread = undefined;
-    for (&threads) |*t| t.* = try .spawn(.{}, Round.run, .{&failed});
-    for (threads) |t| t.join();
-    try testing.expectEqual(0, failed.load(.monotonic));
-}
+            fn once() !void {
+                const child = try os.process.spawn(std.heap.page_allocator, "C:\\Windows\\System32\\cmd.exe", &.{ "/c", "exit", "7" }, .{ .paused = true, .detached = true });
+                defer child.close();
+                defer child.kill();
+                const p = try Process.open(child.pid);
+                defer p.close();
+                const held = try p.holdAtEntry();
+                child.go();
+                // It's spinning by then
+                os.thread.sleepMs(30);
+                p.release(held);
+                if (!os.process.exitsWithin(child.pid, 10_000)) return error.StillHeld;
+                try testing.expectEqual(7, child.exitCode());
+            }
+        };
+        var failed: os.atomic.Value(u32) = .init(0);
+        var threads: [4]std.Thread = undefined;
+        for (&threads) |*t| t.* = try .spawn(.{}, Round.run, .{&failed});
+        for (threads) |t| t.join();
+        try testing.expectEqual(0, failed.load(.monotonic));
+    }
 
-const held_rounds = 4;
+    const held_rounds = 4;
 
-test "stdcall names" {
-    try testing.expect(nameMatches("wraith_init@4", "wraith_init"));
-    try testing.expect(nameMatches("_wraith_init@4", "wraith_init"));
-    try testing.expect(!nameMatches("wraith_initx", "wraith_init"));
+    test "stdcall names" {
+        try testing.expect(nameMatches("wraith_init@4", "wraith_init"));
+        try testing.expect(nameMatches("_wraith_init@4", "wraith_init"));
+        try testing.expect(!nameMatches("wraith_initx", "wraith_init"));
+    }
+};
+
+test {
+    _ = tests;
 }

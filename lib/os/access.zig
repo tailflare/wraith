@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const sys = @import("sys.zig");
-const user = @import("user.zig");
 const F = sys.Win32.Foundation;
 const Security = sys.Win32.Security;
 const Authorization = Security.Authorization;
@@ -96,56 +95,64 @@ fn free(p: anytype) void {
     _ = F.LocalFree(@fromBackingInt(@backingInt(p)));
 }
 
-const testing = std.testing;
+pub const tests = struct {
+    const user = @import("user.zig");
 
-/// For tests: everyone can only read `path`, administrators too, until `unlock`.
-pub fn lock(path: []const u8) !void {
-    try protect(path, std.unicode.utf8ToUtf16LeStringLiteral("D:P(A;OICI;GRGX;;;WD)"));
-}
+    const testing = std.testing;
 
-/// Else the test's folder can't be deleted.
-pub fn unlock(path: []const u8) void {
-    protect(path, std.unicode.utf8ToUtf16LeStringLiteral("D:(A;OICI;GA;;;WD)")) catch |err| std.log.err("{s} stays locked: {t}", .{ path, err });
-}
-
-fn protect(path: []const u8, access: [:0]const u16) !void {
-    const wide = (try sys.wide(testing.allocator, path)).?;
-    defer testing.allocator.free(wide);
-    var to: Security.PSECURITY_DESCRIPTOR = @fromBackingInt(0);
-    try testing.expect(sys.ok(Authorization.ConvertStringSecurityDescriptorToSecurityDescriptorW(access, Authorization.SDDL_REVISION_1, &to, null)));
-    defer free(to);
-    try testing.expect(sys.ok(Security.SetFileSecurityW(wide, .{ .DACL_SECURITY_INFORMATION = true }, to)));
-}
-
-test letAdd {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(testing.io, "game");
-    const dir = try tmp.dir.realPathFileAlloc(testing.io, "game", testing.allocator);
-    defer testing.allocator.free(dir);
-    try testing.expect(try canAdd(testing.allocator, dir));
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/theirs.txt", .data = "x" });
-    const theirs = try tmp.dir.realPathFileAlloc(testing.io, "game/theirs.txt", testing.allocator);
-    defer testing.allocator.free(theirs);
-    {
-        try lock(theirs);
-        defer unlock(theirs);
-        try lock(dir);
-        defer unlock(dir);
-        try testing.expect(!try canAdd(testing.allocator, dir));
-        try testing.expectError(error.AccessDenied, tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "x" }));
-
-        const sid = try user.sidAlloc(testing.allocator);
-        defer testing.allocator.free(sid);
-        try letAdd(testing.allocator, dir, sid);
-        try testing.expect(try canAdd(testing.allocator, dir));
-        try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "x" });
-        try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "y" });
-        try tmp.dir.deleteFile(testing.io, "game/ours.txt");
-        // Not what was there
-        try testing.expectError(error.AccessDenied, tmp.dir.writeFile(testing.io, .{ .sub_path = "game/theirs.txt", .data = "y" }));
-        try testing.expectError(error.NotFound, canAdd(testing.allocator, "C:\\no such folder\\at all"));
+    /// For tests: everyone can only read `path`, administrators too, until `unlock`.
+    pub fn lock(path: []const u8) !void {
+        try protect(path, std.unicode.utf8ToUtf16LeStringLiteral("D:P(A;OICI;GRGX;;;WD)"));
     }
-    // It'd be left behind
-    try tmp.dir.deleteTree(testing.io, "game");
+
+    /// Else the test's folder can't be deleted.
+    pub fn unlock(path: []const u8) void {
+        protect(path, std.unicode.utf8ToUtf16LeStringLiteral("D:(A;OICI;GA;;;WD)")) catch |err| std.log.err("{s} stays locked: {t}", .{ path, err });
+    }
+
+    fn protect(path: []const u8, access: [:0]const u16) !void {
+        const wide = (try sys.wide(testing.allocator, path)).?;
+        defer testing.allocator.free(wide);
+        var to: Security.PSECURITY_DESCRIPTOR = @fromBackingInt(0);
+        try testing.expect(sys.ok(Authorization.ConvertStringSecurityDescriptorToSecurityDescriptorW(access, Authorization.SDDL_REVISION_1, &to, null)));
+        defer free(to);
+        try testing.expect(sys.ok(Security.SetFileSecurityW(wide, .{ .DACL_SECURITY_INFORMATION = true }, to)));
+    }
+
+    test letAdd {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDirPath(testing.io, "game");
+        const dir = try tmp.dir.realPathFileAlloc(testing.io, "game", testing.allocator);
+        defer testing.allocator.free(dir);
+        try testing.expect(try canAdd(testing.allocator, dir));
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/theirs.txt", .data = "x" });
+        const theirs = try tmp.dir.realPathFileAlloc(testing.io, "game/theirs.txt", testing.allocator);
+        defer testing.allocator.free(theirs);
+        {
+            try lock(theirs);
+            defer unlock(theirs);
+            try lock(dir);
+            defer unlock(dir);
+            try testing.expect(!try canAdd(testing.allocator, dir));
+            try testing.expectError(error.AccessDenied, tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "x" }));
+
+            const sid = try user.sidAlloc(testing.allocator);
+            defer testing.allocator.free(sid);
+            try letAdd(testing.allocator, dir, sid);
+            try testing.expect(try canAdd(testing.allocator, dir));
+            try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "x" });
+            try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "y" });
+            try tmp.dir.deleteFile(testing.io, "game/ours.txt");
+            // Not what was there
+            try testing.expectError(error.AccessDenied, tmp.dir.writeFile(testing.io, .{ .sub_path = "game/theirs.txt", .data = "y" }));
+            try testing.expectError(error.NotFound, canAdd(testing.allocator, "C:\\no such folder\\at all"));
+        }
+        // It'd be left behind
+        try tmp.dir.deleteTree(testing.io, "game");
+    }
+};
+
+test {
+    _ = tests;
 }

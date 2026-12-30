@@ -150,16 +150,22 @@ const Opened = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a picture's bitmap is a BMP file with its header" {
-    const a = testing.allocator;
-    const pixels = [_]u8{ 0, 0, 255, 9, 255, 0, 0, 7 };
-    const dib = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&headerOf(1, 2, pixels.len)), &pixels });
-    defer a.free(dib);
-    const file = try bmpOf(a, dib);
-    defer a.free(file);
-    try testing.expectEqual(14 + 124, std.mem.readInt(u32, file[10..14], .little));
-    try testing.expectEqualSlices(u8, &pixels, file[14 + 124 ..]);
-    try testing.expectError(error.Failed, bmpOf(a, dib[0..20]));
+    test "a picture's bitmap is a BMP file with its header" {
+        const a = testing.allocator;
+        const pixels = [_]u8{ 0, 0, 255, 9, 255, 0, 0, 7 };
+        const dib = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&headerOf(1, 2, pixels.len)), &pixels });
+        defer a.free(dib);
+        const file = try bmpOf(a, dib);
+        defer a.free(file);
+        try testing.expectEqual(14 + 124, std.mem.readInt(u32, file[10..14], .little));
+        try testing.expectEqualSlices(u8, &pixels, file[14 + 124 ..]);
+        try testing.expectError(error.Failed, bmpOf(a, dib[0..20]));
+    }
+};
+
+test {
+    _ = tests;
 }

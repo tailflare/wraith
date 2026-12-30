@@ -76,36 +76,42 @@ fn isJunkExe(name: []const u8) bool {
     return false;
 }
 
-test list {
-    const testing = std.testing;
-    const Tree = @import("tests.zig").Tree;
-    var tree: Tree = try .init(&.{});
-    defer tree.deinit();
-    const files = [_]struct { []const u8, usize }{
-        .{ "Launcher\\GameLauncher.exe", 10 },
-        .{ "bin\\game.exe", 300 },
-        .{ "bin\\game_dx11.exe", 200 },
-        .{ "bin\\UnityCrashHandler64.exe", 400 },
-        .{ "bin\\start_protected_game.exe", 400 },
-        .{ "unins000.exe", 400 },
-        .{ "_CommonRedist\\vcredist\\setup.exe", 400 },
-        .{ "EasyAntiCheat\\EasyAntiCheat_EOS_Setup.exe", 400 },
-        .{ "readme.txt", 400 },
-    };
-    for (files) |f| try tree.write(f[0], try tree.arena().alloc(u8, f[1]));
+const tests = struct {
+    test list {
+        const testing = std.testing;
+        const Tree = @import("tests.zig").Tree;
+        var tree: Tree = try .init(&.{});
+        defer tree.deinit();
+        const files = [_]struct { []const u8, usize }{
+            .{ "Launcher\\GameLauncher.exe", 10 },
+            .{ "bin\\game.exe", 300 },
+            .{ "bin\\game_dx11.exe", 200 },
+            .{ "bin\\UnityCrashHandler64.exe", 400 },
+            .{ "bin\\start_protected_game.exe", 400 },
+            .{ "unins000.exe", 400 },
+            .{ "_CommonRedist\\vcredist\\setup.exe", 400 },
+            .{ "EasyAntiCheat\\EasyAntiCheat_EOS_Setup.exe", 400 },
+            .{ "readme.txt", 400 },
+        };
+        for (files) |f| try tree.write(f[0], try tree.arena().alloc(u8, f[1]));
 
-    const launcher = tree.path("Launcher\\GameLauncher.exe");
-    const exes = try list(tree.arena(), testing.io, tree.root, launcher);
-    try testing.expectEqual(3, exes.len);
-    try testing.expectEqualStrings(launcher, exes[0].path.slice());
-    try testing.expect(exes[0].store);
-    try testing.expect(std.mem.endsWith(u8, exes[1].path.slice(), "game.exe"));
-    try testing.expect(std.mem.endsWith(u8, exes[2].path.slice(), "game_dx11.exe"));
-    for (files) |f| {
-        const path = tree.path(f[0]);
-        const listed = for (exes) |e| {
-            if (std.mem.eql(u8, e.path.slice(), path)) break true;
-        } else false;
-        try testing.expectEqual(listed, isIn(tree.root, path));
+        const launcher = tree.path("Launcher\\GameLauncher.exe");
+        const exes = try list(tree.arena(), testing.io, tree.root, launcher);
+        try testing.expectEqual(3, exes.len);
+        try testing.expectEqualStrings(launcher, exes[0].path.slice());
+        try testing.expect(exes[0].store);
+        try testing.expect(std.mem.endsWith(u8, exes[1].path.slice(), "game.exe"));
+        try testing.expect(std.mem.endsWith(u8, exes[2].path.slice(), "game_dx11.exe"));
+        for (files) |f| {
+            const path = tree.path(f[0]);
+            const listed = for (exes) |e| {
+                if (std.mem.eql(u8, e.path.slice(), path)) break true;
+            } else false;
+            try testing.expectEqual(listed, isIn(tree.root, path));
+        }
     }
+};
+
+test {
+    _ = tests;
 }

@@ -113,36 +113,42 @@ pub fn release() void {
     spans.clearAndFree(blocks.paged);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn has(at: usize, len: usize) !bool {
-    const all = try copy(testing.allocator);
-    defer testing.allocator.free(all);
-    return for (all) |s| {
-        if (at >= s.start and at + len <= s.start + s.len) break true;
-    } else false;
-}
-
-test "what heaps have is in their pages, till they give them back" {
-    for ([_]Allocator{ allocator, small }) |a| {
-        // Either side of the size where they stop being cut from a block
-        for ([_]usize{ 1, 8, 24, 100, 4096, 5000, block / 4, block / 2 - 1, block / 2, block / 2 + 1, block - 1, block, block + 1, 10 * block }) |len| {
-            errdefer std.debug.print("{d} bytes\n", .{len});
-            // Enough for more than one block
-            var all: [40][]u8 = undefined;
-            for (&all) |*x| x.* = try a.alloc(u8, len);
-            for (all) |x| try testing.expect(try has(@intFromPtr(x.ptr), x.len));
-            for (all) |x| a.free(x);
-            const gone = a.vtable == allocator.vtable or len > block / 2;
-            for (all) |x| try testing.expectEqual(!gone, try has(@intFromPtr(x.ptr), x.len));
-        }
-        const big = try a.alignedAlloc(u8, .fromByteUnits(block), 10);
-        try testing.expect(try has(@intFromPtr(big.ptr), 10));
-        a.free(big);
-        try testing.expect(!try has(@intFromPtr(big.ptr), 10));
+    fn has(at: usize, len: usize) !bool {
+        const all = try copy(testing.allocator);
+        defer testing.allocator.free(all);
+        return for (all) |s| {
+            if (at >= s.start and at + len <= s.start + s.len) break true;
+        } else false;
     }
-    var grown = try small.alloc(u8, block * 2);
-    grown = try small.realloc(grown, block * 9);
-    try testing.expect(try has(@intFromPtr(grown.ptr), grown.len));
-    small.free(grown);
+
+    test "what heaps have is in their pages, till they give them back" {
+        for ([_]Allocator{ allocator, small }) |a| {
+            // Either side of the size where they stop being cut from a block
+            for ([_]usize{ 1, 8, 24, 100, 4096, 5000, block / 4, block / 2 - 1, block / 2, block / 2 + 1, block - 1, block, block + 1, 10 * block }) |len| {
+                errdefer std.debug.print("{d} bytes\n", .{len});
+                // Enough for more than one block
+                var all: [40][]u8 = undefined;
+                for (&all) |*x| x.* = try a.alloc(u8, len);
+                for (all) |x| try testing.expect(try has(@intFromPtr(x.ptr), x.len));
+                for (all) |x| a.free(x);
+                const gone = a.vtable == allocator.vtable or len > block / 2;
+                for (all) |x| try testing.expectEqual(!gone, try has(@intFromPtr(x.ptr), x.len));
+            }
+            const big = try a.alignedAlloc(u8, .fromByteUnits(block), 10);
+            try testing.expect(try has(@intFromPtr(big.ptr), 10));
+            a.free(big);
+            try testing.expect(!try has(@intFromPtr(big.ptr), 10));
+        }
+        var grown = try small.alloc(u8, block * 2);
+        grown = try small.realloc(grown, block * 9);
+        try testing.expect(try has(@intFromPtr(grown.ptr), grown.len));
+        small.free(grown);
+    }
+};
+
+test {
+    _ = tests;
 }

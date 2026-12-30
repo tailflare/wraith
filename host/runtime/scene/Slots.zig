@@ -141,33 +141,39 @@ pub fn Slots(comptime P: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn e(n: u64) W.EntityId {
-    return @fromBackingInt(n);
-}
-
-test "slots are reused, and walked in storage order" {
-    const a = testing.allocator;
-    const Data = struct { n: u32 = 0 };
-    var s: Slots(Data) = .{};
-    defer s.deinit(a);
-    for (1..301) |n| _ = try s.add(a, e(n), .{ .n = @intCast(n) });
-    try testing.expectEqual(@as(u32, 7), s.get(e(7)).?.n);
-    try testing.expectEqual(@as(u32, 7), s.remove(e(7)).?.n);
-    try testing.expect(s.remove(e(7)) == null);
-    _ = try s.add(a, e(400), .{ .n = 400 });
-    const shared = s.share();
-    defer shared.done();
-    try testing.expectEqual(@as(usize, 300), shared.count());
-    var it = shared.each();
-    var seen: usize = 0;
-    var sum: u64 = 0;
-    while (it.next()) |one| {
-        seen += 1;
-        sum += one[1].n;
+    fn e(n: u64) W.EntityId {
+        return @fromBackingInt(n);
     }
-    try testing.expectEqual(@as(usize, 300), seen);
-    try testing.expectEqual(@as(u64, 300 * 301 / 2 - 7 + 400), sum);
-    try testing.expectEqual(@as(usize, 2), s.chunks.items.len);
+
+    test "slots are reused, and walked in storage order" {
+        const a = testing.allocator;
+        const Data = struct { n: u32 = 0 };
+        var s: Slots(Data) = .{};
+        defer s.deinit(a);
+        for (1..301) |n| _ = try s.add(a, e(n), .{ .n = @intCast(n) });
+        try testing.expectEqual(@as(u32, 7), s.get(e(7)).?.n);
+        try testing.expectEqual(@as(u32, 7), s.remove(e(7)).?.n);
+        try testing.expect(s.remove(e(7)) == null);
+        _ = try s.add(a, e(400), .{ .n = 400 });
+        const shared = s.share();
+        defer shared.done();
+        try testing.expectEqual(@as(usize, 300), shared.count());
+        var it = shared.each();
+        var seen: usize = 0;
+        var sum: u64 = 0;
+        while (it.next()) |one| {
+            seen += 1;
+            sum += one[1].n;
+        }
+        try testing.expectEqual(@as(usize, 300), seen);
+        try testing.expectEqual(@as(u64, 300 * 301 / 2 - 7 + 400), sum);
+        try testing.expectEqual(@as(usize, 2), s.chunks.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -382,173 +382,179 @@ pub const Path = struct {
     };
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn gone(p: *Path) void {
-    if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
-}
+    fn gone(p: *Path) void {
+        if (!p.destroy() or !hook.deinit()) @panic("a call never left a hook");
+    }
 
-test "presents and resets, till it's destroyed" {
-    for ([_]bool{ false, true }) |ex| {
-        const d: Device = try .create(.{ .ex = ex });
-        defer d.destroy();
-        var recorder: presents.Recorder = .{};
-        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-        {
+    test "presents and resets, till it's destroyed" {
+        for ([_]bool{ false, true }) |ex| {
+            const d: Device = try .create(.{ .ex = ex });
+            defer d.destroy();
+            var recorder: presents.Recorder = .{};
+            const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+            {
+                defer gone(p);
+                p.enable();
+                try testing.expect(d.present());
+                const again = if (ex) com.ok(@as(*D.IDirect3DDevice9Ex, @ptrCast(d.device)).PresentEx(null, null, sys.none(F.HWND), null, 0)) else d.present();
+                try testing.expect(again);
+                try testing.expectEqual(1, recorder.attaches);
+                try testing.expectEqual(2, recorder.frames);
+                try testing.expect(recorder.in_order and recorder.shown == 2);
+                const f = recorder.last.?;
+                try testing.expectEqual(d.window, presents.windowOf(&f));
+                try testing.expectEqual(@intFromPtr(d.device), f.device.get().?.d3d9.device);
+                try testing.expectEqual(ex, f.device.get().?.d3d9.isEx);
+                try testing.expectEqual(64, f.size.width);
+
+                // Fails if anything in its default pool is still held
+                try testing.expect(d.reset(128, 96));
+                try testing.expectEqual(1, recorder.resizes);
+                try testing.expect(d.present());
+                try testing.expectEqual(96, recorder.last.?.size.height);
+            }
+            try testing.expect(d.present());
+            try testing.expectEqual(3, recorder.frames);
+        }
+    }
+
+    test "devices are hooked as they're made, without any of ours" {
+        _ = try os.module.systemBase("d3d9.dll");
+        for ([_]bool{ false, true }) |ex| {
+            var recorder: presents.Recorder = .{};
+            const p: *Path = try .createEarly(testing.allocator, .of(presents.Recorder, &recorder));
             defer gone(p);
             p.enable();
+            try testing.expect(!p.watching());
+            const d: Device = try .create(.{ .ex = ex });
+            defer d.destroy();
+            try testing.expect(p.watching());
             try testing.expect(d.present());
-            const again = if (ex) com.ok(@as(*D.IDirect3DDevice9Ex, @ptrCast(d.device)).PresentEx(null, null, sys.none(F.HWND), null, 0)) else d.present();
-            try testing.expect(again);
             try testing.expectEqual(1, recorder.attaches);
-            try testing.expectEqual(2, recorder.frames);
-            try testing.expect(recorder.in_order and recorder.shown == 2);
-            const f = recorder.last.?;
-            try testing.expectEqual(d.window, presents.windowOf(&f));
-            try testing.expectEqual(@intFromPtr(d.device), f.device.get().?.d3d9.device);
-            try testing.expectEqual(ex, f.device.get().?.d3d9.isEx);
-            try testing.expectEqual(64, f.size.width);
-
-            // Fails if anything in its default pool is still held
+            try testing.expectEqual(@intFromPtr(d.device), recorder.last.?.device.get().?.d3d9.device);
             try testing.expect(d.reset(128, 96));
             try testing.expectEqual(1, recorder.resizes);
-            try testing.expect(d.present());
-            try testing.expectEqual(96, recorder.last.?.size.height);
         }
-        try testing.expect(d.present());
-        try testing.expectEqual(3, recorder.frames);
     }
-}
 
-test "devices are hooked as they're made, without any of ours" {
-    _ = try os.module.systemBase("d3d9.dll");
-    for ([_]bool{ false, true }) |ex| {
+    test "the next runtime hooks where this did, without a device of ours" {
+        _ = try os.module.systemBase("d3d9.dll");
         var recorder: presents.Recorder = .{};
-        const p: *Path = try .createEarly(testing.allocator, .of(presents.Recorder, &recorder));
+        const listener: presents.Listener = .of(presents.Recorder, &recorder);
+        var p: *Path = try .createEarly(testing.allocator, listener);
         defer gone(p);
         p.enable();
-        try testing.expect(!p.watching());
-        const d: Device = try .create(.{ .ex = ex });
+        const d: Device = try .create(.{});
         defer d.destroy();
-        try testing.expect(p.watching());
         try testing.expect(d.present());
-        try testing.expectEqual(1, recorder.attaches);
-        try testing.expectEqual(@intFromPtr(d.device), recorder.last.?.device.get().?.d3d9.device);
+        p = try handed.reloaded(p, listener);
+        p.enable();
+        // Our own device wouldn't have had this hooked
+        try testing.expectEqual(1, CreateDevice.count());
+        try testing.expect(d.present());
+        try testing.expectEqual(2, recorder.attaches);
         try testing.expect(d.reset(128, 96));
         try testing.expectEqual(1, recorder.resizes);
     }
-}
 
-test "the next runtime hooks where this did, without a device of ours" {
-    _ = try os.module.systemBase("d3d9.dll");
-    var recorder: presents.Recorder = .{};
-    const listener: presents.Listener = .of(presents.Recorder, &recorder);
-    var p: *Path = try .createEarly(testing.allocator, listener);
-    defer gone(p);
-    p.enable();
-    const d: Device = try .create(.{});
-    defer d.destroy();
-    try testing.expect(d.present());
-    p = try handed.reloaded(p, listener);
-    p.enable();
-    // Our own device wouldn't have had this hooked
-    try testing.expectEqual(1, CreateDevice.count());
-    try testing.expect(d.present());
-    try testing.expectEqual(2, recorder.attaches);
-    try testing.expect(d.reset(128, 96));
-    try testing.expectEqual(1, recorder.resizes);
-}
+    /// A device with its own Reset, which only records its arguments.
+    const Shimmed = struct {
+        d: Device,
+        real: @FieldType(IDevice, "vtbl"),
+        table: D.IDirect3DDevice9Ex.VTable,
 
-/// A device with its own Reset, which only records its arguments.
-const Shimmed = struct {
-    d: Device,
-    real: @FieldType(IDevice, "vtbl"),
-    table: D.IDirect3DDevice9Ex.VTable,
+        var count: u32 = 0;
+        var given: Params = undefined;
 
-    var count: u32 = 0;
-    var given: Params = undefined;
+        /// Till `undo`, where it stays.
+        fn do(s: *Shimmed, d: Device) void {
+            count = 0;
+            s.* = .{ .d = d, .real = d.device.vtbl, .table = @as(*const D.IDirect3DDevice9Ex.VTable, @ptrCast(d.device.vtbl)).* };
+            @as(*IDevice.VTable, @ptrCast(&s.table)).Reset = &reset;
+            d.device.vtbl = @ptrCast(&s.table);
+        }
 
-    /// Till `undo`, where it stays.
-    fn do(s: *Shimmed, d: Device) void {
-        count = 0;
-        s.* = .{ .d = d, .real = d.device.vtbl, .table = @as(*const D.IDirect3DDevice9Ex.VTable, @ptrCast(d.device.vtbl)).* };
-        @as(*IDevice.VTable, @ptrCast(&s.table)).Reset = &reset;
-        d.device.vtbl = @ptrCast(&s.table);
+        fn undo(s: *Shimmed) void {
+            s.d.device.vtbl = s.real;
+        }
+
+        noinline fn reset(device: *IDevice, params: *Params) callconv(.winapi) HRESULT {
+            std.mem.doNotOptimizeAway(device);
+            given = params.*;
+            count += 1;
+            return sys.none(HRESULT);
+        }
+    };
+
+    test "a device's own Reset, like a compatibility shim's, is hooked once it presents" {
+        const d: Device = try .create(.{});
+        defer d.destroy();
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+        defer gone(p);
+        p.enable();
+
+        var shimmed: Shimmed = undefined;
+        shimmed.do(d);
+        defer shimmed.undo();
+
+        try testing.expect(d.present());
+        try testing.expect(d.reset(128, 96));
+        try testing.expectEqual(1, Shimmed.count);
+        try testing.expectEqual(1, recorder.resizes);
     }
 
-    fn undo(s: *Shimmed) void {
-        s.d.device.vtbl = s.real;
+    test "a device taking over a window is the one that's reported, and another window's isn't" {
+        const first: Device = try .create(.{});
+        defer first.destroy();
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+        defer gone(p);
+        p.enable();
+        try testing.expect(first.present());
+        const next: Device = try .createOn(first.window, .{});
+        defer next.destroy();
+        try testing.expect(next.present());
+        try testing.expectEqual(1, recorder.detaches);
+        try testing.expectEqual(2, recorder.attaches);
+        try testing.expectEqual(@intFromPtr(next.device), recorder.last.?.device.get().?.d3d9.device);
+
+        const elsewhere: Device = try .create(.{});
+        defer elsewhere.destroy();
+        try testing.expect(elsewhere.present());
+        try testing.expectEqual(2, recorder.frames);
     }
 
-    noinline fn reset(device: *IDevice, params: *Params) callconv(.winapi) HRESULT {
-        std.mem.doNotOptimizeAway(device);
-        given = params.*;
-        count += 1;
-        return sys.none(HRESULT);
+    test "fullscreen parameters are made a borderless window's" {
+        const devices = @import("lib_devices").d3d9;
+        const d: Device = try .create(.{});
+        defer d.destroy();
+        var recorder: presents.Recorder = .{};
+        const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
+        defer gone(p);
+        p.enable();
+        // Whether a real one works depends on the driver
+        var shimmed: Shimmed = undefined;
+        shimmed.do(d);
+        defer shimmed.undo();
+        try testing.expect(d.present());
+        var params = devices.paramsFor(d.window, 640, 480);
+        params.Windowed = sys.of(false);
+        params.FullScreen_RefreshRateInHz = 60;
+        params.BackBufferFormat = .D3DFMT_R5G6B5;
+        try testing.expect(com.ok(d.device.Reset(&params)));
+        try testing.expectEqual(1, Shimmed.count);
+        try testing.expect(sys.ok(Shimmed.given.Windowed));
+        try testing.expectEqual(0, Shimmed.given.FullScreen_RefreshRateInHz);
+        try testing.expectEqual(.D3DFMT_UNKNOWN, Shimmed.given.BackBufferFormat);
+        const Ui = sys.Win32.UI.WindowsAndMessaging;
+        try testing.expect(@as(Ui.WINDOW_STYLE, @bitCast(Ui.GetWindowLongW(d.window, .GWL_STYLE))).WS_POPUP);
     }
 };
 
-test "a device's own Reset, like a compatibility shim's, is hooked once it presents" {
-    const d: Device = try .create(.{});
-    defer d.destroy();
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-    defer gone(p);
-    p.enable();
-
-    var shimmed: Shimmed = undefined;
-    shimmed.do(d);
-    defer shimmed.undo();
-
-    try testing.expect(d.present());
-    try testing.expect(d.reset(128, 96));
-    try testing.expectEqual(1, Shimmed.count);
-    try testing.expectEqual(1, recorder.resizes);
-}
-
-test "a device taking over a window is the one that's reported, and another window's isn't" {
-    const first: Device = try .create(.{});
-    defer first.destroy();
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-    defer gone(p);
-    p.enable();
-    try testing.expect(first.present());
-    const next: Device = try .createOn(first.window, .{});
-    defer next.destroy();
-    try testing.expect(next.present());
-    try testing.expectEqual(1, recorder.detaches);
-    try testing.expectEqual(2, recorder.attaches);
-    try testing.expectEqual(@intFromPtr(next.device), recorder.last.?.device.get().?.d3d9.device);
-
-    const elsewhere: Device = try .create(.{});
-    defer elsewhere.destroy();
-    try testing.expect(elsewhere.present());
-    try testing.expectEqual(2, recorder.frames);
-}
-
-test "fullscreen parameters are made a borderless window's" {
-    const devices = @import("lib_devices").d3d9;
-    const d: Device = try .create(.{});
-    defer d.destroy();
-    var recorder: presents.Recorder = .{};
-    const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
-    defer gone(p);
-    p.enable();
-    // Whether a real one works depends on the driver
-    var shimmed: Shimmed = undefined;
-    shimmed.do(d);
-    defer shimmed.undo();
-    try testing.expect(d.present());
-    var params = devices.paramsFor(d.window, 640, 480);
-    params.Windowed = sys.of(false);
-    params.FullScreen_RefreshRateInHz = 60;
-    params.BackBufferFormat = .D3DFMT_R5G6B5;
-    try testing.expect(com.ok(d.device.Reset(&params)));
-    try testing.expectEqual(1, Shimmed.count);
-    try testing.expect(sys.ok(Shimmed.given.Windowed));
-    try testing.expectEqual(0, Shimmed.given.FullScreen_RefreshRateInHz);
-    try testing.expectEqual(.D3DFMT_UNKNOWN, Shimmed.given.BackBufferFormat);
-    const Ui = sys.Win32.UI.WindowsAndMessaging;
-    try testing.expect(@as(Ui.WINDOW_STYLE, @bitCast(Ui.GetWindowLongW(d.window, .GWL_STYLE))).WS_POPUP);
+test {
+    _ = tests;
 }

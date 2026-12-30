@@ -395,159 +395,165 @@ fn ours(a: std.mem.Allocator, images: []const Span) ![]Span {
     return out.items;
 }
 
-const testing = std.testing;
-const test_io = std.Io.Threaded.global_single_threaded.io();
+const tests = struct {
+    const testing = std.testing;
+    const test_io = std.Io.Threaded.global_single_threaded.io();
 
-/// A plugin that searches, and a value of the game's.
-const Trial = struct {
-    h: @import("../Harness.zig"),
-    tmp: testing.TmpDir,
-    path: [:0]const u8,
-    values: []u32,
+    /// A plugin that searches, and a value of the game's.
+    const Trial = struct {
+        h: @import("../Harness.zig"),
+        tmp: testing.TmpDir,
+        path: [:0]const u8,
+        values: []u32,
 
-    fn init(t: *Trial) !void {
-        t.tmp = testing.tmpDir(.{});
-        t.path = try t.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
-        try t.h.init(true);
-        t.h.chosen.roots = .in(t.path);
-        try mem.probe.init();
-        t.values = try testing.allocator.alloc(u32, 1 << 16);
-        @memset(t.values, 0);
-    }
-
-    fn deinit(t: *Trial) void {
-        testing.allocator.free(t.values);
-        t.h.deinit();
-        mem.probe.deinit();
-        testing.allocator.free(t.path);
-        t.tmp.cleanup();
-    }
-
-    fn open(t: *Trial, options: W.SearchOptions) !W.Search {
-        return t.h.plugins[0].searches().open(options);
-    }
-
-    fn got(t: *Trial, p: anytype) !u64 {
-        return rt.await(test_io, p) catch |err| {
-            std.debug.print("{t}: {s}\n", .{ err, rt.explanation(t.h.runtime, err) });
-            return err;
-        };
-    }
-
-    /// What `s` read at `value`, if it found it.
-    fn find(_: *Trial, s: W.Search, value: *const u32) ?u64 {
-        var from: u64 = 0;
-        while (true) {
-            const some = s.hits(from, 10_000);
-            if (some.len == 0) return null;
-            for (some) |x| if (x.address == @intFromPtr(value)) return x.value;
-            from += some.len;
+        fn init(t: *Trial) !void {
+            t.tmp = testing.tmpDir(.{});
+            t.path = try t.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+            try t.h.init(true);
+            t.h.chosen.roots = .in(t.path);
+            try mem.probe.init();
+            t.values = try testing.allocator.alloc(u32, 1 << 16);
+            @memset(t.values, 0);
         }
+
+        fn deinit(t: *Trial) void {
+            testing.allocator.free(t.values);
+            t.h.deinit();
+            mem.probe.deinit();
+            testing.allocator.free(t.path);
+            t.tmp.cleanup();
+        }
+
+        fn open(t: *Trial, options: W.SearchOptions) !W.Search {
+            return t.h.plugins[0].searches().open(options);
+        }
+
+        fn got(t: *Trial, p: anytype) !u64 {
+            return rt.await(test_io, p) catch |err| {
+                std.debug.print("{t}: {s}\n", .{ err, rt.explanation(t.h.runtime, err) });
+                return err;
+            };
+        }
+
+        /// What `s` read at `value`, if it found it.
+        fn find(_: *Trial, s: W.Search, value: *const u32) ?u64 {
+            var from: u64 = 0;
+            while (true) {
+                const some = s.hits(from, 10_000);
+                if (some.len == 0) return null;
+                for (some) |x| if (x.address == @intFromPtr(value)) return x.value;
+                from += some.len;
+            }
+        }
+    };
+
+    test "a value is searched for as it changes, with the game stopped or not, and undone" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const value = &t.values[40_000];
+        for ([_]bool{ false, true }) |pause| {
+            value.* = 0x5EA2C411;
+            const s = try t.open(.{ .kind = .u32, .pause = pause });
+            defer s.drop();
+            try testing.expectEqual(0, s.state().passes);
+            const found = try t.got(s.first(.equal, "0x5EA2C411", ""));
+            try testing.expectEqual(0x5EA2C411, t.find(s, value));
+            // Straight after, as it isn't busy once it's told
+            value.* += 1;
+            try testing.expect(try t.got(s.next(.increasedBy, "1", "")) >= 1);
+            try testing.expectEqual(0x5EA2C412, t.find(s, value));
+            const now = s.state();
+            try testing.expect(!now.running and now.passes == 2 and now.size == 4 and now.undoes and now.took > 0);
+            try testing.expect(s.undo());
+            try testing.expectEqual(found, s.state().count);
+            try testing.expectEqual(0x5EA2C411, t.find(s, value));
+        }
+        try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5)), false));
+    }
+
+    test "a big endian value is searched for as it changes, and shown" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const value = &t.values[40_000];
+        value.* = @byteSwap(@as(u32, 0x5EA2C4FF));
+        const s = try t.open(.{ .kind = .u32, .bigEndian = true });
+        defer s.drop();
+        _ = try t.got(s.first(.equal, "0x5EA2C4FF", ""));
+        try testing.expectEqual(value.*, t.find(s, value));
+        // It carries into the next byte
+        value.* = @byteSwap(@as(u32, 0x5EA2C500));
+        _ = try t.got(s.next(.increasedBy, "1", ""));
+        try testing.expectEqual(value.*, t.find(s, value));
+        try testing.expectEqualStrings("258", t.h.plugins[0].searches().show(.u16, &.{ 1, 2 }, true));
+    }
+
+    test "only the memory asked for is searched" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const start = @intFromPtr(t.values.ptr);
+        const s = try t.open(.{ .kind = .u32, .from = start + 4 * 100, .to = start + 4 * 200 });
+        defer s.drop();
+        @memset(t.values, 0x5EA2C413);
+        try testing.expectEqual(100, try t.got(s.first(.equal, "0x5EA2C413", "")));
+        try testing.expectEqual(start + 4 * 100, s.hits(0, 1)[0].address);
+    }
+
+    test "an unknown value is found by how it changes" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const s = try t.open(.{ .kind = .i32 });
+        defer s.drop();
+        const value = &t.values[123];
+        value.* = 100;
+        try testing.expect(try t.got(s.first(.unknown, "", "")) >= t.values.len);
+        value.* = 93;
+        _ = try t.got(s.next(.decreasedBy, "7", ""));
+        try testing.expectEqual(93, t.find(s, value));
+        _ = try t.got(s.next(.unchanged, "", ""));
+        value.* = 94;
+        _ = try t.got(s.next(.between, "90", "95"));
+        try testing.expectEqual(94, t.find(s, value));
+    }
+
+    test "what it can't do is said, and one under way stops as it's cancelled, dropped or its plugin unloads" {
+        var t: Trial = undefined;
+        try t.init();
+        defer t.deinit();
+        const r = t.h.runtime;
+        const s = try t.open(.{ .kind = .i8 });
+        const expect = struct {
+            fn expect(runtime: rt.Runtime, err: anyerror, why: []const u8, p: Pass.Promise) !void {
+                try testing.expectError(err, rt.await(test_io, p));
+                try testing.expectEqualStrings(why, rt.explanation(runtime, err));
+            }
+        }.expect;
+        try expect(r, error.Unsuited, "start with a first search", s.next(.equal, "1", ""));
+        try expect(r, error.Unsuited, "start with a first search", s.first(.changed, "", ""));
+        try expect(r, error.InvalidValue, "not an i8", s.first(.equal, "one", ""));
+        try expect(r, error.InvalidValue, "too big for an i8", s.first(.equal, "256", ""));
+        try expect(r, error.InvalidValue, "it needs a value", s.first(.between, "1", ""));
+        try testing.expectError(error.Unsuited, t.h.plugins[0].searches().open(.{ .kind = @fromBackingInt(99) }));
+
+        const first = s.first(.unknown, "", "");
+        try expect(r, error.Busy, "still searching", s.first(.unknown, "", ""));
+        try testing.expectEqual(0, s.hits(0, 10).len);
+        _ = first.cancel();
+        while (s.state().running) os.thread.sleepMs(1);
+        const was = s.state();
+        try testing.expect(was.passes == 0 and was.count == 0);
+        s.first(.unknown, "", "").drop();
+        s.drop();
+
+        // Left running, and open
+        const left = try t.open(.{ .kind = .u8 });
+        left.first(.unknown, "", "").drop();
     }
 };
 
-test "a value is searched for as it changes, with the game stopped or not, and undone" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const value = &t.values[40_000];
-    for ([_]bool{ false, true }) |pause| {
-        value.* = 0x5EA2C411;
-        const s = try t.open(.{ .kind = .u32, .pause = pause });
-        defer s.drop();
-        try testing.expectEqual(0, s.state().passes);
-        const found = try t.got(s.first(.equal, "0x5EA2C411", ""));
-        try testing.expectEqual(0x5EA2C411, t.find(s, value));
-        // Straight after, as it isn't busy once it's told
-        value.* += 1;
-        try testing.expect(try t.got(s.next(.increasedBy, "1", "")) >= 1);
-        try testing.expectEqual(0x5EA2C412, t.find(s, value));
-        const now = s.state();
-        try testing.expect(!now.running and now.passes == 2 and now.size == 4 and now.undoes and now.took > 0);
-        try testing.expect(s.undo());
-        try testing.expectEqual(found, s.state().count);
-        try testing.expectEqual(0x5EA2C411, t.find(s, value));
-    }
-    try testing.expectEqualStrings("1.5", t.h.plugins[0].searches().show(.f32, std.mem.asBytes(&@as(f32, 1.5)), false));
-}
-
-test "a big endian value is searched for as it changes, and shown" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const value = &t.values[40_000];
-    value.* = @byteSwap(@as(u32, 0x5EA2C4FF));
-    const s = try t.open(.{ .kind = .u32, .bigEndian = true });
-    defer s.drop();
-    _ = try t.got(s.first(.equal, "0x5EA2C4FF", ""));
-    try testing.expectEqual(value.*, t.find(s, value));
-    // It carries into the next byte
-    value.* = @byteSwap(@as(u32, 0x5EA2C500));
-    _ = try t.got(s.next(.increasedBy, "1", ""));
-    try testing.expectEqual(value.*, t.find(s, value));
-    try testing.expectEqualStrings("258", t.h.plugins[0].searches().show(.u16, &.{ 1, 2 }, true));
-}
-
-test "only the memory asked for is searched" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const start = @intFromPtr(t.values.ptr);
-    const s = try t.open(.{ .kind = .u32, .from = start + 4 * 100, .to = start + 4 * 200 });
-    defer s.drop();
-    @memset(t.values, 0x5EA2C413);
-    try testing.expectEqual(100, try t.got(s.first(.equal, "0x5EA2C413", "")));
-    try testing.expectEqual(start + 4 * 100, s.hits(0, 1)[0].address);
-}
-
-test "an unknown value is found by how it changes" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const s = try t.open(.{ .kind = .i32 });
-    defer s.drop();
-    const value = &t.values[123];
-    value.* = 100;
-    try testing.expect(try t.got(s.first(.unknown, "", "")) >= t.values.len);
-    value.* = 93;
-    _ = try t.got(s.next(.decreasedBy, "7", ""));
-    try testing.expectEqual(93, t.find(s, value));
-    _ = try t.got(s.next(.unchanged, "", ""));
-    value.* = 94;
-    _ = try t.got(s.next(.between, "90", "95"));
-    try testing.expectEqual(94, t.find(s, value));
-}
-
-test "what it can't do is said, and one under way stops as it's cancelled, dropped or its plugin unloads" {
-    var t: Trial = undefined;
-    try t.init();
-    defer t.deinit();
-    const r = t.h.runtime;
-    const s = try t.open(.{ .kind = .i8 });
-    const expect = struct {
-        fn expect(runtime: rt.Runtime, err: anyerror, why: []const u8, p: Pass.Promise) !void {
-            try testing.expectError(err, rt.await(test_io, p));
-            try testing.expectEqualStrings(why, rt.explanation(runtime, err));
-        }
-    }.expect;
-    try expect(r, error.Unsuited, "start with a first search", s.next(.equal, "1", ""));
-    try expect(r, error.Unsuited, "start with a first search", s.first(.changed, "", ""));
-    try expect(r, error.InvalidValue, "not an i8", s.first(.equal, "one", ""));
-    try expect(r, error.InvalidValue, "too big for an i8", s.first(.equal, "256", ""));
-    try expect(r, error.InvalidValue, "it needs a value", s.first(.between, "1", ""));
-    try testing.expectError(error.Unsuited, t.h.plugins[0].searches().open(.{ .kind = @fromBackingInt(99) }));
-
-    const first = s.first(.unknown, "", "");
-    try expect(r, error.Busy, "still searching", s.first(.unknown, "", ""));
-    try testing.expectEqual(0, s.hits(0, 10).len);
-    _ = first.cancel();
-    while (s.state().running) os.thread.sleepMs(1);
-    const was = s.state();
-    try testing.expect(was.passes == 0 and was.count == 0);
-    s.first(.unknown, "", "").drop();
-    s.drop();
-
-    // Left running, and open
-    const left = try t.open(.{ .kind = .u8 });
-    left.first(.unknown, "", "").drop();
+test {
+    _ = tests;
 }

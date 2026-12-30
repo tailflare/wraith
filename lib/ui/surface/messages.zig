@@ -167,16 +167,22 @@ fn keyOf(w: usize, l: isize) c.ImGuiKey {
     };
 }
 
-test keyOf {
-    for ([_]struct { usize, isize, c.ImGuiKey }{
-        .{ 'Q', 16 << 16, c.ImGuiKey_Q },
-        .{ 0x7B, 88 << 16, c.ImGuiKey_F12 },
-        .{ 0x69, 73 << 16, c.ImGuiKey_Keypad9 },
-        .{ 0x0D, (28 << 16) | (1 << 24), c.ImGuiKey_KeypadEnter },
-        .{ 0x10, 0x36 << 16, c.ImGuiKey_RightShift },
-        .{ 0x11, 1 << 24, c.ImGuiKey_RightCtrl },
-        // The key left of 1, whatever it types
-        .{ 0xDE, 41 << 16, c.ImGuiKey_GraveAccent },
-        .{ 0xFF, 0, c.ImGuiKey_None },
-    }) |k| try std.testing.expectEqual(k[2], keyOf(k[0], k[1]));
+const tests = struct {
+    test keyOf {
+        for ([_]struct { usize, isize, c.ImGuiKey }{
+            .{ 'Q', 16 << 16, c.ImGuiKey_Q },
+            .{ 0x7B, 88 << 16, c.ImGuiKey_F12 },
+            .{ 0x69, 73 << 16, c.ImGuiKey_Keypad9 },
+            .{ 0x0D, (28 << 16) | (1 << 24), c.ImGuiKey_KeypadEnter },
+            .{ 0x10, 0x36 << 16, c.ImGuiKey_RightShift },
+            .{ 0x11, 1 << 24, c.ImGuiKey_RightCtrl },
+            // The key left of 1, whatever it types
+            .{ 0xDE, 41 << 16, c.ImGuiKey_GraveAccent },
+            .{ 0xFF, 0, c.ImGuiKey_None },
+        }) |k| try std.testing.expectEqual(k[2], keyOf(k[0], k[1]));
+    }
+};
+
+test {
+    _ = tests;
 }

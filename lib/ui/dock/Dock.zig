@@ -1083,468 +1083,472 @@ pub fn draw(d: *Dock, w: *Widgets, all: Rect) void {
     painting.draw(d, w);
 }
 
-// Tests
+const tests = struct {
+    const testing = std.testing;
 
-const testing = std.testing;
+    const Test = struct {
+        d: Dock,
+        pages: [4]Page,
 
-const Test = struct {
-    d: Dock,
-    pages: [4]Page,
+        const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{"a"} }, .second = &.{ .down = .{ .part = 0.5, .first = &.{ .tabs = &.{ "b", "gone", "c" } }, .second = &.{ .tabs = &.{"gone"} } } } } };
 
-    const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{"a"} }, .second = &.{ .down = .{ .part = 0.5, .first = &.{ .tabs = &.{ "b", "gone", "c" } }, .second = &.{ .tabs = &.{"gone"} } } } } };
+        fn open(t: *Test) !void {
+            t.d = .init(testing.allocator);
+            for (&t.pages, [_][]const u8{ "a", "b", "c", "d" }) |*p, id| p.* = .{ .id = id, .title = id, .draw = undefined };
+            try t.d.set(&plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] });
+            t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 600 });
+        }
 
-    fn open(t: *Test) !void {
-        t.d = .init(testing.allocator);
-        for (&t.pages, [_][]const u8{ "a", "b", "c", "d" }) |*p, id| p.* = .{ .id = id, .title = id, .draw = undefined };
-        try t.d.set(&plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] });
-        t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 600 });
-    }
+        fn expect(t: *Test, i: usize, r: [4]f32) !void {
+            t.d.place(t.d.all);
+            const found = t.d.find(&t.pages[i]).?.at;
+            try testing.expectEqual(r, [4]f32{ found.x, found.y, found.w, found.h });
+        }
 
-    fn expect(t: *Test, i: usize, r: [4]f32) !void {
-        t.d.place(t.d.all);
-        const found = t.d.find(&t.pages[i]).?.at;
-        try testing.expectEqual(r, [4]f32{ found.x, found.y, found.w, found.h });
-    }
-
-    fn drag(t: *Test, i: usize, to: Vec2f) void {
-        t.d.grab(&t.pages[i]);
-        t.d.dragged(to);
-        t.d.dropped();
-    }
-};
-
-test "as planned, less what isn't there" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    try t.expect(0, .{ 0, 0, 250, 600 });
-    // Nothing's under it, so it has the room
-    try t.expect(1, .{ 257, 0, 750, 600 });
-    try testing.expect(t.d.isShown(&t.pages[1]) and !t.d.isShown(&t.pages[2]));
-    try testing.expectEqual(null, t.d.find(&t.pages[3]));
-}
-
-test "opened with the one in use, and closed till none's left" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    // In the biggest space, as none is in use
-    try t.d.open(&t.pages[3]);
-    try testing.expectEqual(t.d.find(&t.pages[1]), t.d.find(&t.pages[3]));
-    t.d.close(&t.pages[0]);
-    try t.expect(3, .{ 0, 0, 1007, 600 });
-    try t.d.open(&t.pages[2]);
-    t.d.close(&t.pages[2]);
-    try testing.expect(t.d.used != null and t.d.used != &t.pages[2]);
-    for ([_]usize{ 1, 3 }) |i| t.d.close(&t.pages[i]);
-    try testing.expect(t.d.root == null and t.d.used == null);
-    try t.d.open(&t.pages[0]);
-    try t.expect(0, .{ 0, 0, 1007, 600 });
-}
-
-const Docs = struct {
-    d: Dock,
-    pages: [6]Page,
-    closed: usize = 0,
-
-    /// The active one that isn't floating, as that's being closed.
-    asks: ?*Page = null,
-
-    const ids = [_][]const u8{ "side", "other", "low", "one", "two", "three" };
-    const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{ "side", "other" } }, .second = &.{ .down = .{ .part = 0.5, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{"low"} } } } } };
-
-    fn open(t: *Docs) !void {
-        t.* = .{ .d = .init(testing.allocator), .pages = undefined };
-        for (&t.pages, ids, 0..) |*p, id, i| p.* = .{ .id = id, .title = id, .draw = undefined, .document = if (i >= 3) .{ .ctx = t, .closed = shut } else null };
-        try t.put();
-    }
-
-    fn put(t: *Docs) !void {
-        try t.d.set(&plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
-        t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 607 });
-    }
-
-    fn shut(ctx: *anyopaque, p: *Page) void {
-        const t: *Docs = @ptrCast(@alignCast(ctx));
-        t.closed += 1;
-        if (p != t.asks) t.d.remove(p);
-    }
-
-    fn at(t: *Docs, i: usize) [4]f32 {
-        t.d.place(t.d.all);
-        const r = t.d.find(&t.pages[i]).?.at;
-        return .{ r.x, r.y, r.w, r.h };
-    }
-};
-
-test "documents go in their place, which is there with none, and their owner's told as they close" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
-    try t.d.open(&t.pages[0]);
-    for (3..6) |i| try t.d.open(&t.pages[i]);
-    for (3..6) |i| try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(i));
-    // With the last in use, wherever that is, though a panel's in use since
-    t.d.splitOff(&t.pages[4], .right);
-    t.d.close(&t.pages[5]);
-    try t.d.open(&t.pages[4]);
-    try t.d.open(&t.pages[0]);
-    try t.d.open(&t.pages[5]);
-    try testing.expectEqual([4]f32{ 636, 0, 371, 300 }, t.at(5));
-    // Only the last place for them stays
-    for ([_]usize{ 4, 5 }) |i| t.d.close(&t.pages[i]);
-    try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(3));
-    t.d.close(&t.pages[3]);
-    try testing.expectEqual(4, t.closed);
-    try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
-    try testing.expectEqual(null, t.d.document);
-    try t.d.open(&t.pages[3]);
-    try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(3));
-}
-
-test "a document whose owner doesn't have it out stays, as the others go" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    for (3..6) |i| try t.d.open(&t.pages[i]);
-    t.asks = &t.pages[4];
-    t.d.closeOthers(&t.pages[5]);
-    try testing.expectEqual(2, t.closed);
-    try testing.expect(t.d.find(&t.pages[3]) == null and t.d.find(&t.pages[4]) != null and t.d.isShown(&t.pages[5]));
-    t.d.takeOut(&t.pages[4]);
-    t.d.outs.items[0].viewport = 7;
-    t.d.closeIn(7);
-    try testing.expectEqual(3, t.closed);
-    try testing.expect(t.d.outOf(&t.pages[4]) != null);
-}
-
-test "one that's there only later goes where it's planned, behind what's shown" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    try t.d.set(&Docs.plan, &.{&t.pages[0]});
-    t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 607 });
-    try t.d.add(&t.pages[1]);
-    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&t.pages[1]));
-    try testing.expect(t.d.isShown(&t.pages[0]));
-    try t.d.add(&t.pages[2]);
-    try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
-    var more: Page = .{ .id = "more", .title = "more", .draw = undefined };
-    try t.d.add(&more);
-    try testing.expectEqual(null, t.d.find(&more));
-}
-
-test "what's over the documents is over all of them, wherever they're split" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    t.d.documents = .{ .ctx = &t, .menu = undefined, .empty = undefined, .top = .{ .high = 33, .draw = undefined } };
-    for (3..6) |i| try t.d.open(&t.pages[i]);
-    try testing.expectEqual([4]f32{ 257, 40, 750, 260 }, t.at(3));
-    t.d.splitOff(&t.pages[4], .right);
-    try testing.expectEqual([4]f32{ 636, 40, 371, 260 }, t.at(4));
-    try testing.expectEqual(Rect{ .x = 257, .y = 0, .w = 750, .h = 33 }, t.d.documents.?.top.?.at);
-    // Nothing under them changed
-    try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
-    t.d.documents.?.top.?.high = 0;
-    try testing.expectEqual([4]f32{ 257, 0, 372, 300 }, t.at(3));
-}
-
-test "documents are still open as the panels are put back, wherever they were" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    for (3..6) |i| try t.d.open(&t.pages[i]);
-    t.d.takeOut(&t.pages[3]);
-    t.d.splitOff(&t.pages[5], .bottom);
-    t.d.use(&t.pages[4]);
-    try t.put();
-    for (3..6) |i| try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(i));
-    try testing.expect(t.d.isShown(&t.pages[4]));
-    try testing.expectEqual(0, t.closed);
-}
-
-test "what's out goes with whoever's shown, and isn't in both" {
-    var work: Docs = undefined;
-    try work.open();
-    defer work.d.deinit();
-    var other: Dock = .init(testing.allocator);
-    defer other.deinit();
-    const p = &work.pages;
-    const tabs: Plan = .{ .across = .{ .part = 0.5, .first = &.{ .tabs = &.{"low"} }, .second = &.{ .tabs = &.{"other"} } } };
-    try other.set(&tabs, &.{ &p[1], &p[2] });
-    other.place(work.d.all);
-    try work.d.open(&p[3]);
-    try work.d.open(&p[4]);
-    work.d.takeOut(&p[3]);
-    work.d.takeOut(&p[2]);
-    const id = work.d.outOf(&p[2]).?.id;
-    try work.d.handOver(&other);
-    try testing.expectEqual(0, work.d.outs.items.len);
-    try testing.expectEqual(id, other.outOf(&p[2]).?.id);
-    try testing.expect(other.used == &p[2] and work.d.find(&p[2]) == null);
-    // It was docked here too
-    try testing.expect(within(other.root.?, &p[2]) == null);
-    try testing.expect(other.outOf(&p[3]) != null);
-    // So another's window is never mistaken for one of these
-    other.takeOut(&p[1]);
-    try testing.expect(other.outOf(&p[1]).?.id > id);
-    // As the panels here are put back
-    try other.giveDocuments(&work.d);
-    try other.set(&tabs, &.{ &p[1], &p[2] });
-    try testing.expect(other.find(&p[3]) == null and work.d.find(&p[3]) != null);
-    try testing.expectEqual(0, work.closed);
-}
-
-test "one that's nowhere opens out, and one that no plan has goes with panels" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    var more: Page = .{ .id = "more", .title = "more", .draw = undefined };
-    const r: Rect = .{ .x = 50, .y = 60, .w = 400, .h = 300 };
-    try t.d.openOut(&more, r);
-    try testing.expectEqual(r, t.d.outOf(&more).?.at);
-    try t.d.openOut(&more, .{ .x = 0, .y = 0, .w = 1, .h = 1 });
-    try testing.expectEqual(1, t.d.outs.items.len);
-    t.d.close(&more);
-    try t.d.open(&more);
-    try testing.expectEqual(t.d.find(&t.pages[2]), t.d.find(&more));
-}
-
-test "one no plan has is with the one it's beside" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    var more: Page = .{ .id = "more", .title = "more", .draw = undefined, .beside = "side" };
-    try testing.expect(Docs.plan.nameOf(&more) != null);
-    try t.d.add(&more);
-    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
-    try testing.expect(t.d.isShown(&t.pages[0]) and !t.d.isShown(&more));
-    try t.d.set(&Docs.plan, &.{ &more, &t.pages[0], &t.pages[2] });
-    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
-    // With nothing there
-    t.d.close(&t.pages[0]);
-    t.d.close(&more);
-    try t.d.open(&more);
-    try testing.expect(t.d.find(&more) != null and t.d.find(&more) != t.d.find(&t.pages[2]));
-}
-
-test "a panel that was closed opens where it's planned" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    // With the other there
-    t.d.close(&t.pages[0]);
-    try t.d.open(&t.pages[0]);
-    try testing.expectEqual(t.d.find(&t.pages[1]), t.d.find(&t.pages[0]));
-    // With nothing there
-    for ([_]usize{ 0, 1, 2 }) |i| t.d.close(&t.pages[i]);
-    try t.d.open(&t.pages[2]);
-    try testing.expectEqual([4]f32{ 0, 307, 1007, 300 }, t.at(2));
-    try t.d.open(&t.pages[1]);
-    try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
-    try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
-    t.d.takeOut(&t.pages[1]);
-    t.d.putIn(&t.pages[1]);
-    try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
-}
-
-test "put away, panels leave their names, till one's opened" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    const side = t.d.find(&t.pages[0]).?;
-    const low = t.d.find(&t.pages[2]).?;
-    t.d.setAway(side, true);
-    t.d.setAway(low, true);
-    try testing.expectEqual([4]f32{ 0, 0, rail_w, 607 }, t.at(0));
-    try testing.expectEqual([4]f32{ rail_w + gap, 607 - strip_h, 1007 - rail_w - gap, strip_h }, t.at(2));
-    try testing.expect(!t.d.isShown(&t.pages[0]));
-    try t.d.open(&t.pages[1]);
-    try testing.expect(t.d.isShown(&t.pages[1]));
-    try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
-    // The documents' place can't be collapsed, or the only one
-    const place_ = forDocuments(t.d.root.?).?;
-    t.d.setAway(place_, true);
-    try testing.expect(!place_.isAway());
-}
-
-test "sized by what's between them" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    t.d.grabSplit(t.d.root.?, .{ .x = 252, .y = 300 });
-    t.d.dragged(.{ .x = 402, .y = 300 });
-    try t.expect(0, .{ 0, 0, 400, 600 });
-    t.d.dragged(.{ .x = -50, .y = 300 });
-    t.d.dropped();
-    try t.expect(0, .{ 0, 0, least, 600 });
-}
-
-test "a page dragged beside others, and with them" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    // Where it is already
-    t.drag(0, .{ .x = 100, .y = 300 });
-    t.drag(1, .{ .x = 600, .y = 300 });
-    try t.expect(1, .{ 257, 0, 750, 600 });
-    // Under the one it was with
-    t.drag(2, .{ .x = 600, .y = 590 });
-    try t.expect(1, .{ 257, 0, 750, 297 });
-    try t.expect(2, .{ 257, 304, 750, 296 });
-    try testing.expectEqual(&t.pages[2], t.d.used.?);
-    // Remove places it left empty
-    t.drag(2, .{ .x = 100, .y = 10 });
-    try t.expect(1, .{ 257, 0, 750, 600 });
-    try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&t.pages[2]));
-    try testing.expect(t.d.isShown(&t.pages[2]));
-    t.drag(0, .{ .x = 1000, .y = 300 });
-    try t.expect(0, .{ 636, 0, 371, 600 });
-}
-
-fn noBar(_: *anyopaque, _: *Widgets, _: *Out, _: Rect) void {}
-
-test "a page dragged off its window has one of its own, which others join, till it's dragged back" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    // Nowhere to go
-    t.drag(0, .{ .x = -300, .y = 300 });
-    try testing.expectEqual(0, t.d.outs.items.len);
-    t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
-    // On its window's title bar
-    t.drag(0, .{ .x = 300, .y = -20 });
-    try testing.expectEqual(0, t.d.outs.items.len);
-    t.drag(0, .{ .x = -600, .y = 300 });
-    try testing.expectEqual(1, t.d.outs.items.len);
-    const o = t.d.outs.items[0];
-    try testing.expectEqual(o, t.d.outOf(&t.pages[0]));
-    try testing.expectEqual(Rect{ .x = -640, .y = 249, .w = 320, .h = 630 }, o.at);
-    try t.expect(0, .{ -633, 286, 306, 586 });
-    try t.expect(1, .{ 0, 0, 1007, 600 });
-
-    // Moved, then split as another's dragged to its bottom
-    t.drag(0, .{ .x = -700, .y = 200 });
-    try testing.expectEqual(Rect{ .x = -740, .y = 149, .w = 320, .h = 630 }, o.at);
-    t.d.place(t.d.all);
-    t.drag(1, .{ .x = -600, .y = 750 });
-    try testing.expectEqual(o, t.d.outOf(&t.pages[1]));
-    try testing.expect(o.root.what == .split);
-
-    // It stays where it is on the screen
-    t.d.rebase(.{ .x = 2, .y = 2 }, .{ .x = 5, .y = 0 });
-    try testing.expectEqual(Rect{ .x = -1475, .y = 298, .w = 640, .h = 1260 }, o.at);
-    t.d.rebase(.{ .x = 0.5, .y = 0.5 }, .{ .x = 0, .y = 0 });
-
-    // The dock's last one goes too, then one is put back
-    t.d.place(t.d.all);
-    t.d.takeOut(&t.pages[2]);
-    try testing.expect(t.d.root == null and t.d.outs.items.len == 2);
-    t.d.place(t.d.all);
-    t.drag(0, .{ .x = 900, .y = 20 });
-    try t.expect(0, .{ 0, 0, 1007, 600 });
-    t.d.putIn(&t.pages[1]);
-    try testing.expectEqual(1, t.d.outs.items.len);
-    // Where it's planned
-    try t.expect(1, .{ 257, 0, 750, 600 });
-}
-
-test "as it was left, through JSON, with pages that weren't there then as planned" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
-    t.d.find(&t.pages[0]).?.over.?.what.split.part = 0.4;
-    t.d.takeOut(&t.pages[1]);
-    try t.d.open(&t.pages[3]);
-    t.d.splitOff(&t.pages[3], .bottom);
-    t.d.close(&t.pages[2]);
-    const was = t.d.signature();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const text = try std.json.Stringify.valueAlloc(a, try t.d.save(a, &.{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] }), .{});
-    const saved = try std.json.parseFromSliceLeaky(Saved, a, text, .{});
-
-    try t.d.set(&Test.plan, &.{&t.pages[0]});
-    try testing.expect(t.d.signature() != was);
-    try t.d.restore(&saved, &Test.plan, &.{ &t.pages[3], &t.pages[2], &t.pages[1], &t.pages[0] });
-    try testing.expectEqual(was, t.d.signature());
-    try testing.expect(t.d.outOf(&t.pages[1]) != null);
-    try testing.expectEqual(null, t.d.find(&t.pages[2]));
-
-    // It said nothing of this one
-    const less: Saved = .{ .root = .{ .tabs = .{ .ids = &.{"d"} } } };
-    try t.d.restore(&less, &Test.plan, &.{ &t.pages[0], &t.pages[3] });
-    try testing.expect(t.d.find(&t.pages[0]) != null and t.d.outs.items.len == 0);
-}
-
-test "one that isn't there as it's saved keeps its place, with what it was with or beside" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    const all = [_]*Page{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] };
-    try t.d.set(&Test.plan, &all);
-    t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for (all, 0..) |gone, i| for ([_]bool{ false, true }) |out| {
-        // The plan doesn't have it, so it's only ever out
-        if (i == 3 and !out) continue;
-        try t.d.set(&Test.plan, &all);
-        if (out) try t.d.openOut(gone, .{ .x = 1100, .y = 10, .w = 200, .h = 100 });
-        if (out) t.d.takeOut(gone);
-        const was = t.d.signature();
-        const first = try t.d.save(a, &all);
-        var rest = all;
-        std.mem.swap(*Page, &rest[i], &rest[3]);
-        t.d.remove(gone);
-        var now = try t.d.save(a, rest[0..3]);
-        try testing.expect(!now.opens(gone.id) and !now.closes(gone.id));
-        try now.addAbsent(a, &first, rest[0..3]);
-        try testing.expect(now.opens(gone.id));
-        try t.d.restore(&now, &Test.plan, &all);
-        try testing.expect(t.d.find(gone) != null);
-        try testing.expectEqual(out, t.d.outOf(gone) != null);
-        // Its order among its tabs may have changed
-        if (out) try testing.expectEqual(was, t.d.signature());
+        fn drag(t: *Test, i: usize, to: Vec2f) void {
+            t.d.grab(&t.pages[i]);
+            t.d.dragged(to);
+            t.d.dropped();
+        }
     };
-}
 
-test "documents stay open as a layout's restored, and have their place in it" {
-    var t: Docs = undefined;
-    try t.open();
-    defer t.d.deinit();
-    for (3..5) |i| try t.d.open(&t.pages[i]);
-    t.d.close(&t.pages[2]);
-    const was = t.d.signature();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const saved = try t.d.save(arena.allocator(), &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
-    try t.put();
-    try t.d.restore(&saved, &Docs.plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
-    try testing.expectEqual(was, t.d.signature());
-    try testing.expectEqual([4]f32{ 257, 0, 750, 607 }, t.at(3));
-    try testing.expectEqual(t.d.find(&t.pages[3]), t.d.find(&t.pages[4]));
-}
+    test "as planned, less what isn't there" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        try t.expect(0, .{ 0, 0, 250, 600 });
+        // Nothing's under it, so it has the room
+        try t.expect(1, .{ 257, 0, 750, 600 });
+        try testing.expect(t.d.isShown(&t.pages[1]) and !t.d.isShown(&t.pages[2]));
+        try testing.expectEqual(null, t.d.find(&t.pages[3]));
+    }
 
-test "a window's closed with all its pages" {
-    var t: Test = undefined;
-    try t.open();
-    defer t.d.deinit();
-    t.d.takeOut(&t.pages[0]);
-    const o = t.d.outs.items[0];
-    o.viewport = 7;
-    try t.d.move(&t.pages[1], .{ .beside = .{ .node = o.root, .side = .left } });
-    t.d.moved(7, .{ .x = 5, .y = 6, .w = 400, .h = 300 });
-    try testing.expectEqual(5, o.at.x);
-    t.d.closeIn(8);
-    try testing.expectEqual(1, t.d.outs.items.len);
-    t.d.closeIn(7);
-    try testing.expectEqual(0, t.d.outs.items.len);
-    for (0..2) |i| try testing.expectEqual(null, t.d.find(&t.pages[i]));
-    try testing.expect(t.d.find(&t.pages[2]) != null);
+    test "opened with the one in use, and closed till none's left" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        // In the biggest space, as none is in use
+        try t.d.open(&t.pages[3]);
+        try testing.expectEqual(t.d.find(&t.pages[1]), t.d.find(&t.pages[3]));
+        t.d.close(&t.pages[0]);
+        try t.expect(3, .{ 0, 0, 1007, 600 });
+        try t.d.open(&t.pages[2]);
+        t.d.close(&t.pages[2]);
+        try testing.expect(t.d.used != null and t.d.used != &t.pages[2]);
+        for ([_]usize{ 1, 3 }) |i| t.d.close(&t.pages[i]);
+        try testing.expect(t.d.root == null and t.d.used == null);
+        try t.d.open(&t.pages[0]);
+        try t.expect(0, .{ 0, 0, 1007, 600 });
+    }
+
+    const Docs = struct {
+        d: Dock,
+        pages: [6]Page,
+        closed: usize = 0,
+
+        /// The active one that isn't floating, as that's being closed.
+        asks: ?*Page = null,
+
+        const ids = [_][]const u8{ "side", "other", "low", "one", "two", "three" };
+        const plan: Plan = .{ .across = .{ .part = 0.25, .first = &.{ .tabs = &.{ "side", "other" } }, .second = &.{ .down = .{ .part = 0.5, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{"low"} } } } } };
+
+        fn open(t: *Docs) !void {
+            t.* = .{ .d = .init(testing.allocator), .pages = undefined };
+            for (&t.pages, ids, 0..) |*p, id, i| p.* = .{ .id = id, .title = id, .draw = undefined, .document = if (i >= 3) .{ .ctx = t, .closed = shut } else null };
+            try t.put();
+        }
+
+        fn put(t: *Docs) !void {
+            try t.d.set(&plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
+            t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 607 });
+        }
+
+        fn shut(ctx: *anyopaque, p: *Page) void {
+            const t: *Docs = @ptrCast(@alignCast(ctx));
+            t.closed += 1;
+            if (p != t.asks) t.d.remove(p);
+        }
+
+        fn at(t: *Docs, i: usize) [4]f32 {
+            t.d.place(t.d.all);
+            const r = t.d.find(&t.pages[i]).?.at;
+            return .{ r.x, r.y, r.w, r.h };
+        }
+    };
+
+    test "documents go in their place, which is there with none, and their owner's told as they close" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
+        try t.d.open(&t.pages[0]);
+        for (3..6) |i| try t.d.open(&t.pages[i]);
+        for (3..6) |i| try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(i));
+        // With the last in use, wherever that is, though a panel's in use since
+        t.d.splitOff(&t.pages[4], .right);
+        t.d.close(&t.pages[5]);
+        try t.d.open(&t.pages[4]);
+        try t.d.open(&t.pages[0]);
+        try t.d.open(&t.pages[5]);
+        try testing.expectEqual([4]f32{ 636, 0, 371, 300 }, t.at(5));
+        // Only the last place for them stays
+        for ([_]usize{ 4, 5 }) |i| t.d.close(&t.pages[i]);
+        try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(3));
+        t.d.close(&t.pages[3]);
+        try testing.expectEqual(4, t.closed);
+        try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
+        try testing.expectEqual(null, t.d.document);
+        try t.d.open(&t.pages[3]);
+        try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(3));
+    }
+
+    test "a document whose owner doesn't have it out stays, as the others go" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        for (3..6) |i| try t.d.open(&t.pages[i]);
+        t.asks = &t.pages[4];
+        t.d.closeOthers(&t.pages[5]);
+        try testing.expectEqual(2, t.closed);
+        try testing.expect(t.d.find(&t.pages[3]) == null and t.d.find(&t.pages[4]) != null and t.d.isShown(&t.pages[5]));
+        t.d.takeOut(&t.pages[4]);
+        t.d.outs.items[0].viewport = 7;
+        t.d.closeIn(7);
+        try testing.expectEqual(3, t.closed);
+        try testing.expect(t.d.outOf(&t.pages[4]) != null);
+    }
+
+    test "one that's there only later goes where it's planned, behind what's shown" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        try t.d.set(&Docs.plan, &.{&t.pages[0]});
+        t.d.place(.{ .x = 0, .y = 0, .w = 1007, .h = 607 });
+        try t.d.add(&t.pages[1]);
+        try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&t.pages[1]));
+        try testing.expect(t.d.isShown(&t.pages[0]));
+        try t.d.add(&t.pages[2]);
+        try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
+        var more: Page = .{ .id = "more", .title = "more", .draw = undefined };
+        try t.d.add(&more);
+        try testing.expectEqual(null, t.d.find(&more));
+    }
+
+    test "what's over the documents is over all of them, wherever they're split" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        t.d.documents = .{ .ctx = &t, .menu = undefined, .empty = undefined, .top = .{ .high = 33, .draw = undefined } };
+        for (3..6) |i| try t.d.open(&t.pages[i]);
+        try testing.expectEqual([4]f32{ 257, 40, 750, 260 }, t.at(3));
+        t.d.splitOff(&t.pages[4], .right);
+        try testing.expectEqual([4]f32{ 636, 40, 371, 260 }, t.at(4));
+        try testing.expectEqual(Rect{ .x = 257, .y = 0, .w = 750, .h = 33 }, t.d.documents.?.top.?.at);
+        // Nothing under them changed
+        try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
+        t.d.documents.?.top.?.high = 0;
+        try testing.expectEqual([4]f32{ 257, 0, 372, 300 }, t.at(3));
+    }
+
+    test "documents are still open as the panels are put back, wherever they were" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        for (3..6) |i| try t.d.open(&t.pages[i]);
+        t.d.takeOut(&t.pages[3]);
+        t.d.splitOff(&t.pages[5], .bottom);
+        t.d.use(&t.pages[4]);
+        try t.put();
+        for (3..6) |i| try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(i));
+        try testing.expect(t.d.isShown(&t.pages[4]));
+        try testing.expectEqual(0, t.closed);
+    }
+
+    test "what's out goes with whoever's shown, and isn't in both" {
+        var work: Docs = undefined;
+        try work.open();
+        defer work.d.deinit();
+        var other: Dock = .init(testing.allocator);
+        defer other.deinit();
+        const p = &work.pages;
+        const tabs: Plan = .{ .across = .{ .part = 0.5, .first = &.{ .tabs = &.{"low"} }, .second = &.{ .tabs = &.{"other"} } } };
+        try other.set(&tabs, &.{ &p[1], &p[2] });
+        other.place(work.d.all);
+        try work.d.open(&p[3]);
+        try work.d.open(&p[4]);
+        work.d.takeOut(&p[3]);
+        work.d.takeOut(&p[2]);
+        const id = work.d.outOf(&p[2]).?.id;
+        try work.d.handOver(&other);
+        try testing.expectEqual(0, work.d.outs.items.len);
+        try testing.expectEqual(id, other.outOf(&p[2]).?.id);
+        try testing.expect(other.used == &p[2] and work.d.find(&p[2]) == null);
+        // It was docked here too
+        try testing.expect(within(other.root.?, &p[2]) == null);
+        try testing.expect(other.outOf(&p[3]) != null);
+        // So another's window is never mistaken for one of these
+        other.takeOut(&p[1]);
+        try testing.expect(other.outOf(&p[1]).?.id > id);
+        // As the panels here are put back
+        try other.giveDocuments(&work.d);
+        try other.set(&tabs, &.{ &p[1], &p[2] });
+        try testing.expect(other.find(&p[3]) == null and work.d.find(&p[3]) != null);
+        try testing.expectEqual(0, work.closed);
+    }
+
+    test "one that's nowhere opens out, and one that no plan has goes with panels" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        var more: Page = .{ .id = "more", .title = "more", .draw = undefined };
+        const r: Rect = .{ .x = 50, .y = 60, .w = 400, .h = 300 };
+        try t.d.openOut(&more, r);
+        try testing.expectEqual(r, t.d.outOf(&more).?.at);
+        try t.d.openOut(&more, .{ .x = 0, .y = 0, .w = 1, .h = 1 });
+        try testing.expectEqual(1, t.d.outs.items.len);
+        t.d.close(&more);
+        try t.d.open(&more);
+        try testing.expectEqual(t.d.find(&t.pages[2]), t.d.find(&more));
+    }
+
+    test "one no plan has is with the one it's beside" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        var more: Page = .{ .id = "more", .title = "more", .draw = undefined, .beside = "side" };
+        try testing.expect(Docs.plan.nameOf(&more) != null);
+        try t.d.add(&more);
+        try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
+        try testing.expect(t.d.isShown(&t.pages[0]) and !t.d.isShown(&more));
+        try t.d.set(&Docs.plan, &.{ &more, &t.pages[0], &t.pages[2] });
+        try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&more));
+        // With nothing there
+        t.d.close(&t.pages[0]);
+        t.d.close(&more);
+        try t.d.open(&more);
+        try testing.expect(t.d.find(&more) != null and t.d.find(&more) != t.d.find(&t.pages[2]));
+    }
+
+    test "a panel that was closed opens where it's planned" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        // With the other there
+        t.d.close(&t.pages[0]);
+        try t.d.open(&t.pages[0]);
+        try testing.expectEqual(t.d.find(&t.pages[1]), t.d.find(&t.pages[0]));
+        // With nothing there
+        for ([_]usize{ 0, 1, 2 }) |i| t.d.close(&t.pages[i]);
+        try t.d.open(&t.pages[2]);
+        try testing.expectEqual([4]f32{ 0, 307, 1007, 300 }, t.at(2));
+        try t.d.open(&t.pages[1]);
+        try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
+        try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
+        t.d.takeOut(&t.pages[1]);
+        t.d.putIn(&t.pages[1]);
+        try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
+    }
+
+    test "put away, panels leave their names, till one's opened" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        const side = t.d.find(&t.pages[0]).?;
+        const low = t.d.find(&t.pages[2]).?;
+        t.d.setAway(side, true);
+        t.d.setAway(low, true);
+        try testing.expectEqual([4]f32{ 0, 0, rail_w, 607 }, t.at(0));
+        try testing.expectEqual([4]f32{ rail_w + gap, 607 - strip_h, 1007 - rail_w - gap, strip_h }, t.at(2));
+        try testing.expect(!t.d.isShown(&t.pages[0]));
+        try t.d.open(&t.pages[1]);
+        try testing.expect(t.d.isShown(&t.pages[1]));
+        try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
+        // The documents' place can't be collapsed, or the only one
+        const place_ = forDocuments(t.d.root.?).?;
+        t.d.setAway(place_, true);
+        try testing.expect(!place_.isAway());
+    }
+
+    test "sized by what's between them" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        t.d.grabSplit(t.d.root.?, .{ .x = 252, .y = 300 });
+        t.d.dragged(.{ .x = 402, .y = 300 });
+        try t.expect(0, .{ 0, 0, 400, 600 });
+        t.d.dragged(.{ .x = -50, .y = 300 });
+        t.d.dropped();
+        try t.expect(0, .{ 0, 0, least, 600 });
+    }
+
+    test "a page dragged beside others, and with them" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        // Where it is already
+        t.drag(0, .{ .x = 100, .y = 300 });
+        t.drag(1, .{ .x = 600, .y = 300 });
+        try t.expect(1, .{ 257, 0, 750, 600 });
+        // Under the one it was with
+        t.drag(2, .{ .x = 600, .y = 590 });
+        try t.expect(1, .{ 257, 0, 750, 297 });
+        try t.expect(2, .{ 257, 304, 750, 296 });
+        try testing.expectEqual(&t.pages[2], t.d.used.?);
+        // Remove places it left empty
+        t.drag(2, .{ .x = 100, .y = 10 });
+        try t.expect(1, .{ 257, 0, 750, 600 });
+        try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&t.pages[2]));
+        try testing.expect(t.d.isShown(&t.pages[2]));
+        t.drag(0, .{ .x = 1000, .y = 300 });
+        try t.expect(0, .{ 636, 0, 371, 600 });
+    }
+
+    fn noBar(_: *anyopaque, _: *Widgets, _: *Out, _: Rect) void {}
+
+    test "a page dragged off its window has one of its own, which others join, till it's dragged back" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        // Nowhere to go
+        t.drag(0, .{ .x = -300, .y = 300 });
+        try testing.expectEqual(0, t.d.outs.items.len);
+        t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
+        // On its window's title bar
+        t.drag(0, .{ .x = 300, .y = -20 });
+        try testing.expectEqual(0, t.d.outs.items.len);
+        t.drag(0, .{ .x = -600, .y = 300 });
+        try testing.expectEqual(1, t.d.outs.items.len);
+        const o = t.d.outs.items[0];
+        try testing.expectEqual(o, t.d.outOf(&t.pages[0]));
+        try testing.expectEqual(Rect{ .x = -640, .y = 249, .w = 320, .h = 630 }, o.at);
+        try t.expect(0, .{ -633, 286, 306, 586 });
+        try t.expect(1, .{ 0, 0, 1007, 600 });
+
+        // Moved, then split as another's dragged to its bottom
+        t.drag(0, .{ .x = -700, .y = 200 });
+        try testing.expectEqual(Rect{ .x = -740, .y = 149, .w = 320, .h = 630 }, o.at);
+        t.d.place(t.d.all);
+        t.drag(1, .{ .x = -600, .y = 750 });
+        try testing.expectEqual(o, t.d.outOf(&t.pages[1]));
+        try testing.expect(o.root.what == .split);
+
+        // It stays where it is on the screen
+        t.d.rebase(.{ .x = 2, .y = 2 }, .{ .x = 5, .y = 0 });
+        try testing.expectEqual(Rect{ .x = -1475, .y = 298, .w = 640, .h = 1260 }, o.at);
+        t.d.rebase(.{ .x = 0.5, .y = 0.5 }, .{ .x = 0, .y = 0 });
+
+        // The dock's last one goes too, then one is put back
+        t.d.place(t.d.all);
+        t.d.takeOut(&t.pages[2]);
+        try testing.expect(t.d.root == null and t.d.outs.items.len == 2);
+        t.d.place(t.d.all);
+        t.drag(0, .{ .x = 900, .y = 20 });
+        try t.expect(0, .{ 0, 0, 1007, 600 });
+        t.d.putIn(&t.pages[1]);
+        try testing.expectEqual(1, t.d.outs.items.len);
+        // Where it's planned
+        try t.expect(1, .{ 257, 0, 750, 600 });
+    }
+
+    test "as it was left, through JSON, with pages that weren't there then as planned" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
+        t.d.find(&t.pages[0]).?.over.?.what.split.part = 0.4;
+        t.d.takeOut(&t.pages[1]);
+        try t.d.open(&t.pages[3]);
+        t.d.splitOff(&t.pages[3], .bottom);
+        t.d.close(&t.pages[2]);
+        const was = t.d.signature();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const text = try std.json.Stringify.valueAlloc(a, try t.d.save(a, &.{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] }), .{});
+        const saved = try std.json.parseFromSliceLeaky(Saved, a, text, .{});
+
+        try t.d.set(&Test.plan, &.{&t.pages[0]});
+        try testing.expect(t.d.signature() != was);
+        try t.d.restore(&saved, &Test.plan, &.{ &t.pages[3], &t.pages[2], &t.pages[1], &t.pages[0] });
+        try testing.expectEqual(was, t.d.signature());
+        try testing.expect(t.d.outOf(&t.pages[1]) != null);
+        try testing.expectEqual(null, t.d.find(&t.pages[2]));
+
+        // It said nothing of this one
+        const less: Saved = .{ .root = .{ .tabs = .{ .ids = &.{"d"} } } };
+        try t.d.restore(&less, &Test.plan, &.{ &t.pages[0], &t.pages[3] });
+        try testing.expect(t.d.find(&t.pages[0]) != null and t.d.outs.items.len == 0);
+    }
+
+    test "one that isn't there as it's saved keeps its place, with what it was with or beside" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        const all = [_]*Page{ &t.pages[0], &t.pages[1], &t.pages[2], &t.pages[3] };
+        try t.d.set(&Test.plan, &all);
+        t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for (all, 0..) |gone, i| for ([_]bool{ false, true }) |out| {
+            // The plan doesn't have it, so it's only ever out
+            if (i == 3 and !out) continue;
+            try t.d.set(&Test.plan, &all);
+            if (out) try t.d.openOut(gone, .{ .x = 1100, .y = 10, .w = 200, .h = 100 });
+            if (out) t.d.takeOut(gone);
+            const was = t.d.signature();
+            const first = try t.d.save(a, &all);
+            var rest = all;
+            std.mem.swap(*Page, &rest[i], &rest[3]);
+            t.d.remove(gone);
+            var now = try t.d.save(a, rest[0..3]);
+            try testing.expect(!now.opens(gone.id) and !now.closes(gone.id));
+            try now.addAbsent(a, &first, rest[0..3]);
+            try testing.expect(now.opens(gone.id));
+            try t.d.restore(&now, &Test.plan, &all);
+            try testing.expect(t.d.find(gone) != null);
+            try testing.expectEqual(out, t.d.outOf(gone) != null);
+            // Its order among its tabs may have changed
+            if (out) try testing.expectEqual(was, t.d.signature());
+        };
+    }
+
+    test "documents stay open as a layout's restored, and have their place in it" {
+        var t: Docs = undefined;
+        try t.open();
+        defer t.d.deinit();
+        for (3..5) |i| try t.d.open(&t.pages[i]);
+        t.d.close(&t.pages[2]);
+        const was = t.d.signature();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const saved = try t.d.save(arena.allocator(), &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
+        try t.put();
+        try t.d.restore(&saved, &Docs.plan, &.{ &t.pages[0], &t.pages[1], &t.pages[2] });
+        try testing.expectEqual(was, t.d.signature());
+        try testing.expectEqual([4]f32{ 257, 0, 750, 607 }, t.at(3));
+        try testing.expectEqual(t.d.find(&t.pages[3]), t.d.find(&t.pages[4]));
+    }
+
+    test "a window's closed with all its pages" {
+        var t: Test = undefined;
+        try t.open();
+        defer t.d.deinit();
+        t.d.takeOut(&t.pages[0]);
+        const o = t.d.outs.items[0];
+        o.viewport = 7;
+        try t.d.move(&t.pages[1], .{ .beside = .{ .node = o.root, .side = .left } });
+        t.d.moved(7, .{ .x = 5, .y = 6, .w = 400, .h = 300 });
+        try testing.expectEqual(5, o.at.x);
+        t.d.closeIn(8);
+        try testing.expectEqual(1, t.d.outs.items.len);
+        t.d.closeIn(7);
+        try testing.expectEqual(0, t.d.outs.items.len);
+        for (0..2) |i| try testing.expectEqual(null, t.d.find(&t.pages[i]));
+        try testing.expect(t.d.find(&t.pages[2]) != null);
+    }
+};
+
+test {
+    _ = tests;
 }

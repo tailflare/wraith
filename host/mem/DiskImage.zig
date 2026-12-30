@@ -207,32 +207,38 @@ const Headers = struct {
     }
 };
 
-test "laid out like it's loaded" {
-    const root = @import("root.zig");
-    const io = std.testing.io;
-    const gpa = std.testing.allocator;
-    const main = root.Module.main();
-    const path = (try main.path(gpa)).?;
-    defer gpa.free(path);
-    const file = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited);
-    defer gpa.free(file);
+const tests = struct {
+    test "laid out like it's loaded" {
+        const root = @import("root.zig");
+        const io = std.testing.io;
+        const gpa = std.testing.allocator;
+        const main = root.Module.main();
+        const path = (try main.path(gpa)).?;
+        defer gpa.free(path);
+        const file = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited);
+        defer gpa.free(file);
 
-    var image = try fromFile(gpa, file, main.base);
-    defer image.deinit();
-    const text = try main.code();
-    const copy = image.find(text.start, text.len).?[0..text.len];
-    // Nothing in a test hooks its own code, so with relocations done it's the same as live
-    const live = @as([*]const u8, @ptrFromInt(text.start))[0..text.len];
-    var differ: usize = 0;
-    for (copy, live) |a, b| differ += @intFromBool(a != b);
-    try std.testing.expectEqual(0, differ);
+        var image = try fromFile(gpa, file, main.base);
+        defer image.deinit();
+        const text = try main.code();
+        const copy = image.find(text.start, text.len).?[0..text.len];
+        // Nothing in a test hooks its own code, so with relocations done it's the same as live
+        const live = @as([*]const u8, @ptrFromInt(text.start))[0..text.len];
+        var differ: usize = 0;
+        for (copy, live) |a, b| differ += @intFromBool(a != b);
+        try std.testing.expectEqual(0, differ);
 
-    image.install();
-    defer image.uninstall();
-    const Range = @import("Range.zig");
-    const range: Range = .{ .start = text.start, .len = text.len };
-    try std.testing.expect(originals.find(.disk, text.start, 16) != null);
-    try std.testing.expectEqual(text.start, try range.from(.disk).scanPatternFirst("start", root.pattern.parse("??")).unwrap());
+        image.install();
+        defer image.uninstall();
+        const Range = @import("Range.zig");
+        const range: Range = .{ .start = text.start, .len = text.len };
+        try std.testing.expect(originals.find(.disk, text.start, 16) != null);
+        try std.testing.expectEqual(text.start, try range.from(.disk).scanPatternFirst("start", root.pattern.parse("??")).unwrap());
 
-    try std.testing.expectError(error.NotAnImage, fromFile(gpa, "not a PE file at all, nope, really not at all, no MZ in front", main.base));
+        try std.testing.expectError(error.NotAnImage, fromFile(gpa, "not a PE file at all, nope, really not at all, no MZ in front", main.base));
+    }
+};
+
+test {
+    _ = tests;
 }

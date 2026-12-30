@@ -77,47 +77,53 @@ fn takenDown(list: []const W.TakenDown, sha256: []const u8) ?*const W.TakenDown 
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "read, picked by API level and version, and what's taken down" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const release =
-        \\{"manifest":{"id":"tools","name":"Tools","apiLevel":LEVEL,"plugin":{"title":"Tools","version":"VERSION","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},
-        \\ "file":"https://example.com/tools-VERSION.wrp","size":3,"sha256":"SHA","date":"2026-12-18T00:00:00Z"}
-    ;
-    var releases: std.ArrayList(u8) = .empty;
-    for ([_][3][]const u8{ .{ "1.2.0", "0", "aa" }, .{ "1.10.0", "LEVEL", "bb" }, .{ "1.9.0", "LEVEL", "cc" } }, 0..) |r, i| {
-        if (i > 0) try releases.append(a, ',');
-        var text: []const u8 = try std.mem.replaceOwned(u8, a, release, "VERSION", r[0]);
-        text = try std.mem.replaceOwned(u8, a, text, "SHA", r[2]);
-        text = try std.mem.replaceOwned(u8, a, text, "LEVEL", if (std.mem.eql(u8, r[1], "0")) "0" else try std.fmt.allocPrint(a, "{d}", .{W.api_level}));
-        try releases.appendSlice(a, text);
+    test "read, picked by API level and version, and what's taken down" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const release =
+            \\{"manifest":{"id":"tools","name":"Tools","apiLevel":LEVEL,"plugin":{"title":"Tools","version":"VERSION","summary":null,"author":null,"native":null,"dotnet":null},"games":[],"files":[]},
+            \\ "file":"https://example.com/tools-VERSION.wrp","size":3,"sha256":"SHA","date":"2026-12-18T00:00:00Z"}
+        ;
+        var releases: std.ArrayList(u8) = .empty;
+        for ([_][3][]const u8{ .{ "1.2.0", "0", "aa" }, .{ "1.10.0", "LEVEL", "bb" }, .{ "1.9.0", "LEVEL", "cc" } }, 0..) |r, i| {
+            if (i > 0) try releases.append(a, ',');
+            var text: []const u8 = try std.mem.replaceOwned(u8, a, release, "VERSION", r[0]);
+            text = try std.mem.replaceOwned(u8, a, text, "SHA", r[2]);
+            text = try std.mem.replaceOwned(u8, a, text, "LEVEL", if (std.mem.eql(u8, r[1], "0")) "0" else try std.fmt.allocPrint(a, "{d}", .{W.api_level}));
+            try releases.appendSlice(a, text);
+        }
+        const text = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"releases\":[{s}]}}],\"disabled\":[{{\"sha256\":\"DD\",\"why\":\"Broken by a patch\"}}],\"pulled\":[{{\"sha256\":\"EE\",\"why\":\"Unsafe\"}}]}}", .{releases.items});
+        const api = try Api.init(a);
+        const index = (try read(a, &api, text)) orelse return error.TestUnexpectedResult;
+        const p = find(&index, "tools") orelse return error.TestUnexpectedResult;
+        try testing.expect(p.essential and find(&index, "other") == null);
+        try testing.expectEqualStrings("1.10.0", pick(p, null).?.manifest.plugin.version.slice());
+        try testing.expectEqualStrings("1.2.0", pick(p, "1.2.0").?.manifest.plugin.version.slice());
+        try testing.expectEqual(null, pick(p, "3.0.0"));
+        try testing.expectEqualStrings("Broken by a patch", disabled(&index, "dd").?.why.slice());
+        try testing.expect(disabled(&index, "ee") == null and disabled(&index, "aa") == null);
+        try testing.expectEqualStrings("Unsafe", pulled(&index, "ee").?.why.slice());
+        try testing.expect(pulled(&index, "dd") == null);
+        try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
+
+        // Fields this Wraith doesn't know are ignored, everywhere
+        var newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
+        newer = try std.mem.replaceOwned(u8, a, newer, "\"essential\":true", "\"essential\":true,\"added\":[1]");
+        newer = try std.mem.replaceOwned(u8, a, newer, "\"disabled\":", "\"added\":{},\"disabled\":");
+        const known = (try read(a, &api, newer)) orelse return error.TestUnexpectedResult;
+        try testing.expectEqualStrings("1.10.0", pick(find(&known, "tools").?, null).?.manifest.plugin.version.slice());
+
+        // The newest can't be read, so the one before it's picked
+        const bad = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":110");
+        const rest = (try read(a, &api, bad)) orelse return error.TestUnexpectedResult;
+        try testing.expectEqualStrings("1.9.0", pick(find(&rest, "tools").?, null).?.manifest.plugin.version.slice());
     }
-    const text = try std.fmt.allocPrint(a, "{{\"plugins\":[{{\"id\":\"tools\",\"essential\":true,\"releases\":[{s}]}}],\"disabled\":[{{\"sha256\":\"DD\",\"why\":\"Broken by a patch\"}}],\"pulled\":[{{\"sha256\":\"EE\",\"why\":\"Unsafe\"}}]}}", .{releases.items});
-    const api = try Api.init(a);
-    const index = (try read(a, &api, text)) orelse return error.TestUnexpectedResult;
-    const p = find(&index, "tools") orelse return error.TestUnexpectedResult;
-    try testing.expect(p.essential and find(&index, "other") == null);
-    try testing.expectEqualStrings("1.10.0", pick(p, null).?.manifest.plugin.version.slice());
-    try testing.expectEqualStrings("1.2.0", pick(p, "1.2.0").?.manifest.plugin.version.slice());
-    try testing.expectEqual(null, pick(p, "3.0.0"));
-    try testing.expectEqualStrings("Broken by a patch", disabled(&index, "dd").?.why.slice());
-    try testing.expect(disabled(&index, "ee") == null and disabled(&index, "aa") == null);
-    try testing.expectEqualStrings("Unsafe", pulled(&index, "ee").?.why.slice());
-    try testing.expect(pulled(&index, "dd") == null);
-    try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
+};
 
-    // Fields this Wraith doesn't know are ignored, everywhere
-    var newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
-    newer = try std.mem.replaceOwned(u8, a, newer, "\"essential\":true", "\"essential\":true,\"added\":[1]");
-    newer = try std.mem.replaceOwned(u8, a, newer, "\"disabled\":", "\"added\":{},\"disabled\":");
-    const known = (try read(a, &api, newer)) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualStrings("1.10.0", pick(find(&known, "tools").?, null).?.manifest.plugin.version.slice());
-
-    // The newest can't be read, so the one before it's picked
-    const bad = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":110");
-    const rest = (try read(a, &api, bad)) orelse return error.TestUnexpectedResult;
-    try testing.expectEqualStrings("1.9.0", pick(find(&rest, "tools").?, null).?.manifest.plugin.version.slice());
+test {
+    _ = tests;
 }

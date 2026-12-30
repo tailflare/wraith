@@ -23,9 +23,15 @@ pub fn themeCalled(name: []const u8) *const Theme {
     return &themes[0];
 }
 
+const tests = struct {
+    test {
+        for (themes) |t| try std.testing.expect(std.mem.startsWith(u8, t.json, "{"));
+        try std.testing.expectEqualStrings("ember", themeCalled("ember").name);
+        try std.testing.expectEqualStrings("neon", themeCalled("gone").name);
+        try std.testing.expect(std.mem.endsWith(u8, logo_txt, "\n"));
+    }
+};
+
 test {
-    for (themes) |t| try std.testing.expect(std.mem.startsWith(u8, t.json, "{"));
-    try std.testing.expectEqualStrings("ember", themeCalled("ember").name);
-    try std.testing.expectEqualStrings("neon", themeCalled("gone").name);
-    try std.testing.expect(std.mem.endsWith(u8, logo_txt, "\n"));
+    _ = tests;
 }

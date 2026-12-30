@@ -99,43 +99,49 @@ pub fn of(x: *const Colours, line: usize) []const Span {
     return if (line < x.lines.items.len) x.lines.items[line].spans.items else &.{};
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn all(x: *Colours, b: *const Buffer) !void {
-    try x.follow(b, 0);
-    while (x.known < x.lines.items.len) try x.follow(b, x.lines.items.len);
-}
+    fn all(x: *Colours, b: *const Buffer) !void {
+        try x.follow(b, 0);
+        while (x.known < x.lines.items.len) try x.follow(b, x.lines.items.len);
+    }
 
-test "an edit works out only what it changes" {
-    var languages: Languages = try .init(testing.allocator);
-    defer languages.deinit();
-    var x = init(testing.allocator, &languages, languages.of("a.js").?);
-    defer x.deinit();
-    var b: Buffer = .init(testing.allocator);
-    defer b.deinit();
-    try b.set("let a\nlet b\nlet c\nlet d");
-    try all(&x, &b);
-    const first = x.lines.items[0].spans.items.ptr;
-    const c = x.lines.items[2].spans.items.ptr;
+    test "an edit works out only what it changes" {
+        var languages: Languages = try .init(testing.allocator);
+        defer languages.deinit();
+        var x = init(testing.allocator, &languages, languages.of("a.js").?);
+        defer x.deinit();
+        var b: Buffer = .init(testing.allocator);
+        defer b.deinit();
+        try b.set("let a\nlet b\nlet c\nlet d");
+        try all(&x, &b);
+        const first = x.lines.items[0].spans.items.ptr;
+        const c = x.lines.items[2].spans.items.ptr;
 
-    // An added line moves the rest
-    b.move(5, false);
-    try b.insert("\n1", .other);
-    try all(&x, &b);
-    try testing.expectEqual(first, x.of(0).ptr);
-    try testing.expectEqual(c, x.of(3).ptr);
-    try testing.expectEqual(.number, x.of(1)[0].kind);
+        // An added line moves the rest
+        b.move(5, false);
+        try b.insert("\n1", .other);
+        try all(&x, &b);
+        try testing.expectEqual(first, x.of(0).ptr);
+        try testing.expectEqual(c, x.of(3).ptr);
+        try testing.expectEqual(.number, x.of(1)[0].kind);
 
-    // One that opens a comment changes all after it, and closing it changes them back
-    try b.insert(" /*", .other);
-    try all(&x, &b);
-    for (2..5) |i| try testing.expectEqual(.comment, x.of(i)[0].kind);
-    try b.undoOnce();
-    try all(&x, &b);
-    for (2..5) |i| try testing.expectEqual(.keyword, x.of(i)[0].kind);
+        // One that opens a comment changes all after it, and closing it changes them back
+        try b.insert(" /*", .other);
+        try all(&x, &b);
+        for (2..5) |i| try testing.expectEqual(.comment, x.of(i)[0].kind);
+        try b.undoOnce();
+        try all(&x, &b);
+        for (2..5) |i| try testing.expectEqual(.keyword, x.of(i)[0].kind);
 
-    try b.set("");
-    try x.follow(&b, 1);
-    try testing.expectEqual(1, x.lines.items.len);
-    try testing.expectEqual(0, x.of(0).len);
+        try b.set("");
+        try x.follow(&b, 1);
+        try testing.expectEqual(1, x.lines.items.len);
+        try testing.expectEqual(0, x.of(0).len);
+    }
+};
+
+test {
+    _ = tests;
 }

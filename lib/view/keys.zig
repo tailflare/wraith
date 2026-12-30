@@ -156,28 +156,34 @@ fn named(comptime E: type, text: []const u8) ?E {
     return null;
 }
 
-test "keys as text, and back" {
-    const a = std.testing.allocator;
-    for ([_][]const u8{ "Ctrl+F8", "Shift+Alt+1", "MouseX1", "Pad2.Start", "Super+PageUp", "Pad1.LeftX", "MouseWheelY" }) |text| {
-        const out = try listed(a, &.{parse(text).?});
+const tests = struct {
+    test "keys as text, and back" {
+        const a = std.testing.allocator;
+        for ([_][]const u8{ "Ctrl+F8", "Shift+Alt+1", "MouseX1", "Pad2.Start", "Super+PageUp", "Pad1.LeftX", "MouseWheelY" }) |text| {
+            const out = try listed(a, &.{parse(text).?});
+            defer a.free(out);
+            try std.testing.expectEqualStrings(text, out);
+        }
+        for ([_][]const u8{ "Ctrl+", "Hyper+F8", "Pad9.A", "Nope", "" }) |text| try std.testing.expect(parse(text) == null);
+        const out = try listed(a, fixed("ctrl + f8, Escape").slice());
         defer a.free(out);
-        try std.testing.expectEqualStrings(text, out);
+        try std.testing.expectEqualStrings("Ctrl+F8, Escape", out);
     }
-    for ([_][]const u8{ "Ctrl+", "Hyper+F8", "Pad9.A", "Nope", "" }) |text| try std.testing.expect(parse(text) == null);
-    const out = try listed(a, fixed("ctrl + f8, Escape").slice());
-    defer a.free(out);
-    try std.testing.expectEqualStrings("Ctrl+F8, Escape", out);
-}
 
-test "a tip has its keys after what it says" {
-    const a = std.testing.allocator;
-    const keys = fixed("Ctrl+F8, Escape").slice();
-    for ([_][]const u8{ "Run", "" }, [_][]const Ui.Chord{ keys, keys[1..] }, [_][]const u8{ "Run [[key:Ctrl+F8]] [[key:Escape]]", "[[key:Escape]]" }) |text, all, wanted| {
-        const out = try tipped(a, text, all);
-        defer a.free(out);
-        try std.testing.expectEqualStrings(wanted, out);
+    test "a tip has its keys after what it says" {
+        const a = std.testing.allocator;
+        const keys = fixed("Ctrl+F8, Escape").slice();
+        for ([_][]const u8{ "Run", "" }, [_][]const Ui.Chord{ keys, keys[1..] }, [_][]const u8{ "Run [[key:Ctrl+F8]] [[key:Escape]]", "[[key:Escape]]" }) |text, all, wanted| {
+            const out = try tipped(a, text, all);
+            defer a.free(out);
+            try std.testing.expectEqualStrings(wanted, out);
+        }
+        const held = parseHeld("Ctrl+shift").?;
+        try std.testing.expect(held.mods.ctrl and held.mods.shift and held.control.get() == null);
+        try std.testing.expect(parseHeld("Ctrl+F8") == null);
     }
-    const held = parseHeld("Ctrl+shift").?;
-    try std.testing.expect(held.mods.ctrl and held.mods.shift and held.control.get() == null);
-    try std.testing.expect(parseHeld("Ctrl+F8") == null);
+};
+
+test {
+    _ = tests;
 }

@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const os = @import("lib_os");
-const hook = @import("host_hook");
 const wraith = @import("wraith");
 const Things = @import("../Things.zig");
 const Mute = @import("Mute.zig");
@@ -322,106 +321,111 @@ const Muting = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const hook = @import("host_hook");
 
-/// A tenth of a second of silence.
-const quiet = Wav.made(1, 16, 8000, &@as([1600]u8, @splat(0)));
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-fn till(sound: W.Sound) !void {
-    for (0..5000) |_| {
-        if (!sound.isPlaying()) return;
-        os.thread.sleepMs(1);
+    /// A tenth of a second of silence.
+    const quiet = Wav.made(1, 16, 8000, &@as([1600]u8, @splat(0)));
+
+    fn till(sound: W.Sound) !void {
+        for (0..5000) |_| {
+            if (!sound.isPlaying()) return;
+            os.thread.sleepMs(1);
+        }
+        return error.NeverEnded;
     }
-    return error.NeverEnded;
-}
+
+    test "sounds play over each other, stop, play on once dropped, and stop as their plugin unloads" {
+        // The machine may have no speakers, which is logged
+        testing.log_level = .err;
+        defer testing.log_level = .warn;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        try testing.expectError(error.InvalidSound, x.play("not a wav", 1));
+        const first = try x.play(quiet, 1);
+        const second = try x.play(quiet, 0.5);
+        second.stop();
+        try testing.expect(!second.isPlaying());
+        second.drop();
+        try till(first);
+        first.drop();
+        (try x.play(quiet, 1)).drop();
+        _ = try x.play(quiet, 1);
+        h.plugins[0].unload();
+        try testing.expectError(error.Failed, h.plugins[0].audio().play(quiet, 1));
+    }
+
+    test "the game's muted while anyone has it so, and is back as they unload" {
+        testing.log_level = .err;
+        defer testing.log_level = .warn;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        const y = h.plugins[1].audio();
+        const first = x.mute();
+        const second = y.mute();
+        try testing.expect(first.table != null and second.table != null and x.isMuted());
+        first.drop();
+        try testing.expect(x.isMuted());
+        h.plugins[1].unload();
+        try testing.expect(!x.isMuted());
+        try testing.expect(y.mute().table == null and !x.isMuted());
+    }
+
+    test "unmuting ends every mute, and one from before doesn't end a new one" {
+        testing.log_level = .err;
+        defer testing.log_level = .warn;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const x = h.plugins[0].audio();
+        const y = h.plugins[1].audio();
+        const before = x.mute();
+        y.unmute();
+        try testing.expect(!x.isMuted());
+        const after = y.mute();
+        before.drop();
+        try testing.expect(x.isMuted());
+        after.drop();
+        try testing.expect(!x.isMuted());
+    }
+
+    test "what Windows plays through is hooked, where there are speakers" {
+        const Finding = struct {
+            m: Mute = .{ .a = testing.allocator },
+            result: anyerror!void = error.NoAudio,
+
+            fn run(f: *@This()) void {
+                if (!wasapi.begin()) return;
+                defer wasapi.end();
+                f.result = f.m.install();
+            }
+        };
+        var f: Finding = .{};
+        (try os.thread.spawn("Finding", &f, Finding.run)).join();
+        const clear = f.m.deinit();
+        try testing.expect(hook.deinit() and clear);
+        f.result catch |err| return if (err == error.NoAudio) error.SkipZigTest else err;
+        try testing.expect(f.m.hooked);
+    }
+
+    test "a system sound is read, or there's none" {
+        const a = std.testing.allocator;
+        var v: Voice = .{ .refs = .init(1), .things = null, .sound = .{ .system = .default }, .volume = 1 };
+        if (!v.load(a)) return;
+        defer a.free(v.sound.wav);
+        _ = try Wav.parse(v.sound.wav);
+    }
+};
 
 test {
+    _ = tests;
     _ = Wav;
     _ = Mute;
-}
-
-test "sounds play over each other, stop, play on once dropped, and stop as their plugin unloads" {
-    // The machine may have no speakers, which is logged
-    testing.log_level = .err;
-    defer testing.log_level = .warn;
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const x = h.plugins[0].audio();
-    try testing.expectError(error.InvalidSound, x.play("not a wav", 1));
-    const first = try x.play(quiet, 1);
-    const second = try x.play(quiet, 0.5);
-    second.stop();
-    try testing.expect(!second.isPlaying());
-    second.drop();
-    try till(first);
-    first.drop();
-    (try x.play(quiet, 1)).drop();
-    _ = try x.play(quiet, 1);
-    h.plugins[0].unload();
-    try testing.expectError(error.Failed, h.plugins[0].audio().play(quiet, 1));
-}
-
-test "the game's muted while anyone has it so, and is back as they unload" {
-    testing.log_level = .err;
-    defer testing.log_level = .warn;
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const x = h.plugins[0].audio();
-    const y = h.plugins[1].audio();
-    const first = x.mute();
-    const second = y.mute();
-    try testing.expect(first.table != null and second.table != null and x.isMuted());
-    first.drop();
-    try testing.expect(x.isMuted());
-    h.plugins[1].unload();
-    try testing.expect(!x.isMuted());
-    try testing.expect(y.mute().table == null and !x.isMuted());
-}
-
-test "unmuting ends every mute, and one from before doesn't end a new one" {
-    testing.log_level = .err;
-    defer testing.log_level = .warn;
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const x = h.plugins[0].audio();
-    const y = h.plugins[1].audio();
-    const before = x.mute();
-    y.unmute();
-    try testing.expect(!x.isMuted());
-    const after = y.mute();
-    before.drop();
-    try testing.expect(x.isMuted());
-    after.drop();
-    try testing.expect(!x.isMuted());
-}
-
-test "what Windows plays through is hooked, where there are speakers" {
-    const Finding = struct {
-        m: Mute = .{ .a = testing.allocator },
-        result: anyerror!void = error.NoAudio,
-
-        fn run(f: *@This()) void {
-            if (!wasapi.begin()) return;
-            defer wasapi.end();
-            f.result = f.m.install();
-        }
-    };
-    var f: Finding = .{};
-    (try os.thread.spawn("Finding", &f, Finding.run)).join();
-    const clear = f.m.deinit();
-    try testing.expect(hook.deinit() and clear);
-    f.result catch |err| return if (err == error.NoAudio) error.SkipZigTest else err;
-    try testing.expect(f.m.hooked);
-}
-
-test "a system sound is read, or there's none" {
-    const a = std.testing.allocator;
-    var v: Voice = .{ .refs = .init(1), .things = null, .sound = .{ .system = .default }, .volume = 1 };
-    if (!v.load(a)) return;
-    defer a.free(v.sound.wav);
-    _ = try Wav.parse(v.sound.wav);
 }

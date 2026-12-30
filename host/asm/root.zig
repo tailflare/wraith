@@ -82,18 +82,21 @@ pub fn encodeJmpThrough(from: usize, cell: usize) ?[jmp_through_len]u8 {
     return out;
 }
 
+const tests = struct {
+    test "encodeJmp near or absolute" {
+        const near = encodeJmp(0x1000, 0x2000);
+        try std.testing.expectEqual(near_jmp_len, near.len);
+        try std.testing.expectEqual(0xE9, near.bytes[0]);
+        try std.testing.expectEqual(0x2000 - 0x1005, std.mem.readInt(i32, near.bytes[1..5], .little));
+        const far = encodeJmp(0x1000, std.math.maxInt(usize) - 0x1000);
+        try std.testing.expectEqual(if (near_reaches_all) near_jmp_len else abs_jmp_len, far.len);
+    }
+};
+
 test {
+    _ = tests;
     std.testing.refAllDecls(@This());
     _ = @import("code_tests.zig");
     _ = intel;
     _ = native;
-}
-
-test "encodeJmp near or absolute" {
-    const near = encodeJmp(0x1000, 0x2000);
-    try std.testing.expectEqual(near_jmp_len, near.len);
-    try std.testing.expectEqual(0xE9, near.bytes[0]);
-    try std.testing.expectEqual(0x2000 - 0x1005, std.mem.readInt(i32, near.bytes[1..5], .little));
-    const far = encodeJmp(0x1000, std.math.maxInt(usize) - 0x1000);
-    try std.testing.expectEqual(if (near_reaches_all) near_jmp_len else abs_jmp_len, far.len);
 }

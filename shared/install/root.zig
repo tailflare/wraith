@@ -23,12 +23,15 @@ pub fn isNewer(version: []const u8, than: []const u8) bool {
     return x.order(y) == .gt;
 }
 
-test isNewer {
-    try std.testing.expect(isNewer("0.10.0", "0.9.9") and isNewer("1.0.0", "1.0.0-alpha.1"));
-    try std.testing.expect(!isNewer("1.0.0", "1.0.0") and !isNewer("0.9.0", "0.10.0"));
-}
+const tests = struct {
+    test isNewer {
+        try std.testing.expect(isNewer("0.10.0", "0.9.9") and isNewer("1.0.0", "1.0.0-alpha.1"));
+        try std.testing.expect(!isNewer("1.0.0", "1.0.0") and !isNewer("0.9.0", "0.10.0"));
+    }
+};
 
 test {
+    _ = tests;
     _ = Install;
     _ = @import("current.zig");
     _ = keys;

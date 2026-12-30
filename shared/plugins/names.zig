@@ -110,44 +110,50 @@ pub fn nameFor(a: std.mem.Allocator, author: []const u8, title: []const u8) erro
     return out.toOwnedSlice(a);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a name is made of the author and title" {
-    for ([_][3][]const u8{ .{ "ann", "Fun tools", "AnnFunTools" }, .{ "", "2 swords", "P2Swords" }, .{ "Ann", "Bob's HUD", "AnnBobsHUD" }, .{ "", "-", "" } }) |x| {
-        const name = try nameFor(testing.allocator, x[0], x[1]);
-        defer testing.allocator.free(name);
-        try testing.expectEqualStrings(x[2], name);
+    test "a name is made of the author and title" {
+        for ([_][3][]const u8{ .{ "ann", "Fun tools", "AnnFunTools" }, .{ "", "2 swords", "P2Swords" }, .{ "Ann", "Bob's HUD", "AnnBobsHUD" }, .{ "", "-", "" } }) |x| {
+            const name = try nameFor(testing.allocator, x[0], x[1]);
+            defer testing.allocator.free(name);
+            try testing.expectEqualStrings(x[2], name);
+        }
     }
-}
 
-test "versions" {
-    try testing.expect(older("1.2", "1.10"));
-    try testing.expect(!older("1.10", "1.2"));
-    try testing.expect(!older("1.2", "1.2.0"));
-    try testing.expect(older("1", "1.0.1"));
-    try testing.expect(isVersion("1") and isVersion("1.2.0"));
-    try testing.expect(!isVersion("1.2.0.0") and !isVersion("1..2") and !isVersion("v1") and !isVersion(""));
-}
+    test "versions" {
+        try testing.expect(older("1.2", "1.10"));
+        try testing.expect(!older("1.10", "1.2"));
+        try testing.expect(!older("1.2", "1.2.0"));
+        try testing.expect(older("1", "1.0.1"));
+        try testing.expect(isVersion("1") and isVersion("1.2.0"));
+        try testing.expect(!isVersion("1.2.0.0") and !isVersion("1..2") and !isVersion("v1") and !isVersion(""));
+    }
 
-test "ids" {
-    try testing.expect(isId("example.tools") and isId("example.free-cam2") and isId("local.x"));
-    try testing.expect(isPublic("example.tools") and !isPublic("local.tools") and isPublic("locals.tools"));
-    for ([_][]const u8{ "", "tools", "Example.x", ".x", "x.", "x..y", "x-.y", "x y.z", "x_y.z", "x.y.z" }) |id| {
-        if (isId(id)) return error.TestUnexpectedResult;
+    test "ids" {
+        try testing.expect(isId("example.tools") and isId("example.free-cam2") and isId("local.x"));
+        try testing.expect(isPublic("example.tools") and !isPublic("local.tools") and isPublic("locals.tools"));
+        for ([_][]const u8{ "", "tools", "Example.x", ".x", "x.", "x..y", "x-.y", "x y.z", "x_y.z", "x.y.z" }) |id| {
+            if (isId(id)) return error.TestUnexpectedResult;
+        }
+        try testing.expect(isPath("posing") and isPath("posing.ik.left-arm") and !isPath("posing.") and !isPath("Posing"));
     }
-    try testing.expect(isPath("posing") and isPath("posing.ik.left-arm") and !isPath("posing.") and !isPath("Posing"));
-}
 
-test "an id is made of the owner and title, or the library's name" {
-    const a = testing.allocator;
-    for ([_][3][]const u8{ .{ "Ann", "Fun tools", "ann.fun-tools" }, .{ "", "2 swords!", "local.2-swords" }, .{ "Ann-B", "Bob's HUD", "ann-b.bobs-hud" }, .{ "Ann", "-", "" } }) |x| {
-        const id = try idFor(a, x[0], x[1]);
-        defer a.free(id);
-        try testing.expectEqualStrings(x[2], id);
+    test "an id is made of the owner and title, or the library's name" {
+        const a = testing.allocator;
+        for ([_][3][]const u8{ .{ "Ann", "Fun tools", "ann.fun-tools" }, .{ "", "2 swords!", "local.2-swords" }, .{ "Ann-B", "Bob's HUD", "ann-b.bobs-hud" }, .{ "Ann", "-", "" } }) |x| {
+            const id = try idFor(a, x[0], x[1]);
+            defer a.free(id);
+            try testing.expectEqualStrings(x[2], id);
+        }
+        for ([_][2][]const u8{ .{ "Example.Tools", "example.tools" }, .{ "ExampleTools", "local.exampletools" }, .{ "Example.Tools.More", "local.example-tools-more" } }) |x| {
+            const id = try idOf(a, x[0]);
+            defer a.free(id);
+            try testing.expectEqualStrings(x[1], id);
+        }
     }
-    for ([_][2][]const u8{ .{ "Example.Tools", "example.tools" }, .{ "ExampleTools", "local.exampletools" }, .{ "Example.Tools.More", "local.example-tools-more" } }) |x| {
-        const id = try idOf(a, x[0]);
-        defer a.free(id);
-        try testing.expectEqualStrings(x[1], id);
-    }
+};
+
+test {
+    _ = tests;
 }

@@ -108,44 +108,50 @@ pub fn takesAlong(a: Allocator, all: []const W.PluginListing, title: []const u8,
     return std.fmt.allocPrint(a, "{s} {s} on {s} and won't start without it, so {s} uninstalled too.", .{ try joined(a, names), if (one) "relies" else "rely", title, if (one) "it's" else "they're" });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "essentials are first, then featured, each for some games before every one, then libraries and built-ins" {
-    const Made = struct {
-        var games = [_]W.PluginGame{undefined};
-        var featured = [_]W.PluginTag{.{ .id = .from("featured"), .title = .from("Featured"), .tone = .main }};
+    test "essentials are first, then featured, each for some games before every one, then libraries and built-ins" {
+        const Made = struct {
+            var games = [_]W.PluginGame{undefined};
+            var featured = [_]W.PluginTag{.{ .id = .from("featured"), .title = .from("Featured"), .tone = .main }};
 
-        fn of(id: []const u8, how: struct { essential: bool = false, featured: bool = false, any: bool = false, library: bool = false, builtin: bool = false }) W.PluginListing {
-            var l: W.PluginListing = undefined;
-            l.id = .from(id);
-            l.essential = how.essential;
-            l.builtin = how.builtin;
-            l.tags = if (how.featured) .from(&featured) else .empty;
-            l.manifest.games = if (how.any) .empty else .from(&games);
-            l.manifest.plugin.library = how.library;
-            return l;
-        }
-    };
-    var all = [_]W.PluginListing{
-        Made.of("shell", .{ .any = true, .builtin = true }),
-        Made.of("library", .{ .any = true, .library = true, .featured = true }),
-        Made.of("any", .{ .any = true }),
-        Made.of("some", .{}),
-        Made.of("featured_any", .{ .any = true, .featured = true }),
-        Made.of("featured", .{ .featured = true }),
-        Made.of("essential", .{ .essential = true, .featured = true }),
-    };
-    std.mem.sort(W.PluginListing, &all, {}, isBefore);
-    for (all, [_][]const u8{ "essential", "featured", "featured_any", "some", "any", "library", "shell" }) |l, id| try testing.expectEqualStrings(id, l.id.slice());
-    try testing.expectEqual(@backingInt(Rank.some), rankIn(&all, "missing"));
-}
+            fn of(id: []const u8, how: struct { essential: bool = false, featured: bool = false, any: bool = false, library: bool = false, builtin: bool = false }) W.PluginListing {
+                var l: W.PluginListing = undefined;
+                l.id = .from(id);
+                l.essential = how.essential;
+                l.builtin = how.builtin;
+                l.tags = if (how.featured) .from(&featured) else .empty;
+                l.manifest.games = if (how.any) .empty else .from(&games);
+                l.manifest.plugin.library = how.library;
+                return l;
+            }
+        };
+        var all = [_]W.PluginListing{
+            Made.of("shell", .{ .any = true, .builtin = true }),
+            Made.of("library", .{ .any = true, .library = true, .featured = true }),
+            Made.of("any", .{ .any = true }),
+            Made.of("some", .{}),
+            Made.of("featured_any", .{ .any = true, .featured = true }),
+            Made.of("featured", .{ .featured = true }),
+            Made.of("essential", .{ .essential = true, .featured = true }),
+        };
+        std.mem.sort(W.PluginListing, &all, {}, isBefore);
+        for (all, [_][]const u8{ "essential", "featured", "featured_any", "some", "any", "library", "shell" }) |l, id| try testing.expectEqualStrings(id, l.id.slice());
+        try testing.expectEqual(@backingInt(Rank.some), rankIn(&all, "missing"));
+    }
 
-test "what goes along is said by name" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try testing.expectEqualStrings("", try joined(a, &.{}));
-    try testing.expectEqualStrings("A, B and C", try joined(a, &.{ "A", "B", "C" }));
-    try testing.expectEqualStrings("one relies on Granite and won't start without it, so it's uninstalled too.", try takesAlong(a, &.{}, "Granite", &.{.from("one")}));
-    try testing.expectEqualStrings("one and two rely on Granite and won't start without it, so they're uninstalled too.", try takesAlong(a, &.{}, "Granite", &.{ .from("one"), .from("two") }));
+    test "what goes along is said by name" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try testing.expectEqualStrings("", try joined(a, &.{}));
+        try testing.expectEqualStrings("A, B and C", try joined(a, &.{ "A", "B", "C" }));
+        try testing.expectEqualStrings("one relies on Granite and won't start without it, so it's uninstalled too.", try takesAlong(a, &.{}, "Granite", &.{.from("one")}));
+        try testing.expectEqualStrings("one and two rely on Granite and won't start without it, so they're uninstalled too.", try takesAlong(a, &.{}, "Granite", &.{ .from("one"), .from("two") }));
+    }
+};
+
+test {
+    _ = tests;
 }

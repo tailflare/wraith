@@ -131,39 +131,45 @@ fn prune(gpa: std.mem.Allocator, dir_path: []const u8, except: []const u8) !void
     for (logs.items[keep - 1 ..]) |old| dir.deleteFile(io, old.name) catch {};
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "writes what's queued, whole, and keeps the newest" {
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
-    defer testing.allocator.free(root);
-    const dir = try std.fs.path.join(testing.allocator, &.{ root, "logs", "example" });
-    defer testing.allocator.free(dir);
-    try std.Io.Dir.cwd().createDirPath(io, dir);
-    for (0..keep + 2) |i| {
-        const name = try std.fmt.allocPrint(testing.allocator, "{s}\\old-{d}.log", .{ dir, i });
-        defer testing.allocator.free(name);
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = name, .data = "" });
+    test "writes what's queued, whole, and keeps the newest" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+        defer testing.allocator.free(root);
+        const dir = try std.fs.path.join(testing.allocator, &.{ root, "logs", "example" });
+        defer testing.allocator.free(dir);
+        try std.Io.Dir.cwd().createDirPath(io, dir);
+        for (0..keep + 2) |i| {
+            const name = try std.fmt.allocPrint(testing.allocator, "{s}\\old-{d}.log", .{ dir, i });
+            defer testing.allocator.free(name);
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = name, .data = "" });
+        }
+
+        const f = try open(testing.allocator, dir, "example-1.log");
+        const long: [10_000]u8 = @splat('x');
+        f.write(.info, 0, "example", "one");
+        f.write(.err, 0, "example.plugin", &long);
+        f.close();
+
+        var opened = try std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true });
+        defer opened.close(io);
+        const text = try opened.readFileAlloc(io, "example-1.log", testing.allocator, .unlimited);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.indexOf(u8, text, "info  (example): one\n") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "error (example.plugin): " ++ long ++ "\n") != null);
+
+        var logs: usize = 0;
+        var it = opened.iterate();
+        while (try it.next(io)) |e| {
+            if (std.mem.endsWith(u8, e.name, ".log")) logs += 1;
+        }
+        try testing.expectEqual(keep, logs);
     }
+};
 
-    const f = try open(testing.allocator, dir, "example-1.log");
-    const long: [10_000]u8 = @splat('x');
-    f.write(.info, 0, "example", "one");
-    f.write(.err, 0, "example.plugin", &long);
-    f.close();
-
-    var opened = try std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true });
-    defer opened.close(io);
-    const text = try opened.readFileAlloc(io, "example-1.log", testing.allocator, .unlimited);
-    defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "info  (example): one\n") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "error (example.plugin): " ++ long ++ "\n") != null);
-
-    var logs: usize = 0;
-    var it = opened.iterate();
-    while (try it.next(io)) |e| {
-        if (std.mem.endsWith(u8, e.name, ".log")) logs += 1;
-    }
-    try testing.expectEqual(keep, logs);
+test {
+    _ = tests;
 }

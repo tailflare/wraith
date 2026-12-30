@@ -1,6 +1,4 @@
 //! Helpers for COM objects from skry-libs: checking results, getting other interfaces and reference counting.
-
-const std = @import("std");
 const sys = @import("sys.zig");
 const HRESULT = sys.Win32.Foundation.HRESULT;
 const IUnknown = sys.Win32.System.Com.IUnknown;
@@ -38,15 +36,23 @@ pub fn unknown(object: *anyopaque) *IUnknown {
     return @ptrCast(@alignCast(object));
 }
 
-test "one interface from another" {
-    const Dxgi = sys.Win32.Graphics.Dxgi;
-    const create = @import("module.zig").lazy("dxgi.dll", "CreateDXGIFactory1", Dxgi.CreateDXGIFactory1_fn) orelse return error.SkipZigTest;
-    var out: *anyopaque = undefined;
-    const hr = create(@constCast(&Dxgi.IDXGIFactory1.IID), &out);
-    try std.testing.expect(ok(hr));
-    try std.testing.expectEqual(0, code(hr));
-    defer release(out);
-    const factory = query(Dxgi.IDXGIFactory, out).?;
-    defer release(factory);
-    try std.testing.expect(!is(Dxgi.IDXGISwapChain, factory));
+const tests = struct {
+    const std = @import("std");
+
+    test "one interface from another" {
+        const Dxgi = sys.Win32.Graphics.Dxgi;
+        const create = @import("module.zig").lazy("dxgi.dll", "CreateDXGIFactory1", Dxgi.CreateDXGIFactory1_fn) orelse return error.SkipZigTest;
+        var out: *anyopaque = undefined;
+        const hr = create(@constCast(&Dxgi.IDXGIFactory1.IID), &out);
+        try std.testing.expect(ok(hr));
+        try std.testing.expectEqual(0, code(hr));
+        defer release(out);
+        const factory = query(Dxgi.IDXGIFactory, out).?;
+        defer release(factory);
+        try std.testing.expect(!is(Dxgi.IDXGISwapChain, factory));
+    }
+};
+
+test {
+    _ = tests;
 }

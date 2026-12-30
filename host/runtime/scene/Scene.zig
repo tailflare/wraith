@@ -2605,16 +2605,6 @@ fn axes(v: anytype) [3]f64 {
     return .{ v.x, v.y, v.z };
 }
 
-test "a ray is in what's ahead of it, not behind, beside or around it" {
-    const testing = std.testing;
-    const b: W.Bounds = .{ .min = .init(-1, -1, 4), .max = .init(1, 1, 6) };
-    try testing.expectEqual(4, reach(.{ .from = .init(0, 0, 0), .direction = .init(0, 0, 1) }, b));
-    try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = .init(0, 0, -1) }, b));
-    try testing.expectEqual(null, reach(.{ .from = .init(3, 0, 0), .direction = .init(0, 0, 1) }, b));
-    try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 5), .direction = .init(0, 0, 1) }, b));
-    try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = Vec3d.init(1, 0, 1).normalize() }, b));
-}
-
 /// `entity`'s components, in `a`. Their values last until the caller's view closes.
 pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.ComponentInfo {
     const span = usage.timing.begin(s.timed.components);
@@ -2908,7 +2898,20 @@ fn typeOf(_: *History.System, of: History.Of) []const u8 {
     return @as(*const Kind, @ptrCast(@alignCast(of.component.kind))).name;
 }
 
+const tests = struct {
+    test "a ray is in what's ahead of it, not behind, beside or around it" {
+        const testing = std.testing;
+        const b: W.Bounds = .{ .min = .init(-1, -1, 4), .max = .init(1, 1, 6) };
+        try testing.expectEqual(4, reach(.{ .from = .init(0, 0, 0), .direction = .init(0, 0, 1) }, b));
+        try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = .init(0, 0, -1) }, b));
+        try testing.expectEqual(null, reach(.{ .from = .init(3, 0, 0), .direction = .init(0, 0, 1) }, b));
+        try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 5), .direction = .init(0, 0, 1) }, b));
+        try testing.expectEqual(null, reach(.{ .from = .init(0, 0, 0), .direction = Vec3d.init(1, 0, 1).normalize() }, b));
+    }
+};
+
 test {
+    _ = tests;
     _ = @import("PluginScene.zig");
     _ = Stored;
     _ = Difference;

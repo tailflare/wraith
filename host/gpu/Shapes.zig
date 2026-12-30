@@ -92,39 +92,45 @@ fn area(s: Size) u64 {
     return @as(u64, s.width) * s.height;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's stretched to the screen is found from the finished picture back" {
-    const screen: Size = .{ .width = 256, .height = 144 };
-    const wide: Size = .{ .width = 384, .height = 108 };
-    const square: Size = .{ .width = 512, .height = 512 };
-    const f: *Frame = try .create(testing.allocator);
-    defer f.destroy();
-    const Making = struct {
-        f: *Frame,
+    test "what's stretched to the screen is found from the finished picture back" {
+        const screen: Size = .{ .width = 256, .height = 144 };
+        const wide: Size = .{ .width = 384, .height = 108 };
+        const square: Size = .{ .width = 512, .height = 512 };
+        const f: *Frame = try .create(testing.allocator);
+        defer f.destroy();
+        const Making = struct {
+            f: *Frame,
 
-        fn add(m: @This(), kind: W.DrawnKind, into: ?struct { u64, Size }, reads: []const u64, blends: bool) !void {
-            const a = m.f.arena.allocator();
-            const first: u32 = @intCast(m.f.textures.items.len);
-            for (reads) |h| try m.f.textures.append(a, .{ .handle = h });
-            const targets: []const W.DrawnTarget = if (into) |x| &.{.{ .handle = x[0], .size = x[1], .format = .from("") }} else &.{};
-            try m.f.commands.append(a, .{ .it = .{ .kind = kind, .name = .from("") }, .targets = try m.f.intoOf(targets), .textures = .{ .first = first, .count = @intCast(reads.len) }, .state = .{ .blends = blends } });
-        }
-    };
-    const m: Making = .{ .f = f };
-    try m.add(.draw, .{ 1, square }, &.{}, false);
-    try m.add(.draw, .{ 2, wide }, &.{ 1, 9 }, false);
-    // A mirror's in the picture, which doesn't cover it
-    try m.add(.draw, .{ 3, screen }, &.{1}, false);
-    try m.add(.draw, .{ 3, screen }, &.{2}, false);
-    // What's over it blends
-    try m.add(.draw, .{ 4, screen }, &.{}, false);
-    try m.add(.draw, .{ 3, screen }, &.{4}, true);
-    const covers = [_]bool{ false, false, false, true, false, true };
-    try testing.expectEqual(wide, try stretched(testing.allocator, f, &.{screen}, &covers, null));
-    try testing.expectEqual(null, try stretched(testing.allocator, f, &.{screen}, &@as([6]bool, @splat(false)), null));
-    // And no further, as the wide one isn't covered
-    try testing.expectEqual(null, try stretched(testing.allocator, f, &.{ screen, wide }, &covers, null));
-    try testing.expect(has(&.{ screen, wide }, .{ .width = 128, .height = 72 }));
-    try testing.expect(!has(&.{ screen, wide }, square));
+            fn add(m: @This(), kind: W.DrawnKind, into: ?struct { u64, Size }, reads: []const u64, blends: bool) !void {
+                const a = m.f.arena.allocator();
+                const first: u32 = @intCast(m.f.textures.items.len);
+                for (reads) |h| try m.f.textures.append(a, .{ .handle = h });
+                const targets: []const W.DrawnTarget = if (into) |x| &.{.{ .handle = x[0], .size = x[1], .format = .from("") }} else &.{};
+                try m.f.commands.append(a, .{ .it = .{ .kind = kind, .name = .from("") }, .targets = try m.f.intoOf(targets), .textures = .{ .first = first, .count = @intCast(reads.len) }, .state = .{ .blends = blends } });
+            }
+        };
+        const m: Making = .{ .f = f };
+        try m.add(.draw, .{ 1, square }, &.{}, false);
+        try m.add(.draw, .{ 2, wide }, &.{ 1, 9 }, false);
+        // A mirror's in the picture, which doesn't cover it
+        try m.add(.draw, .{ 3, screen }, &.{1}, false);
+        try m.add(.draw, .{ 3, screen }, &.{2}, false);
+        // What's over it blends
+        try m.add(.draw, .{ 4, screen }, &.{}, false);
+        try m.add(.draw, .{ 3, screen }, &.{4}, true);
+        const covers = [_]bool{ false, false, false, true, false, true };
+        try testing.expectEqual(wide, try stretched(testing.allocator, f, &.{screen}, &covers, null));
+        try testing.expectEqual(null, try stretched(testing.allocator, f, &.{screen}, &@as([6]bool, @splat(false)), null));
+        // And no further, as the wide one isn't covered
+        try testing.expectEqual(null, try stretched(testing.allocator, f, &.{ screen, wide }, &covers, null));
+        try testing.expect(has(&.{ screen, wide }, .{ .width = 128, .height = 72 }));
+        try testing.expect(!has(&.{ screen, wide }, square));
+    }
+};
+
+test {
+    _ = tests;
 }

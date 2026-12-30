@@ -630,112 +630,118 @@ pub const Output = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-test "blobs are read and written, and copied from one to another" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const b: W.Bytes = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
-    const text = "one two three";
-    const r = try b.reader(.{ .bytes = .from(text), .owner = .none });
-    defer r.drop();
-    try testing.expectEqual(text.len, r.size().?);
-    const part = try r.read(4, 3);
-    defer part.owner.drop();
-    try testing.expectEqualStrings("two", part.bytes.slice());
-    const last = try rt.await(h.fibers.io(), r.readAsync(8, 100));
-    defer last.owner.drop();
-    try testing.expectEqualStrings("three", last.bytes.slice());
-    const past = try r.read(100, 1);
-    defer past.owner.drop();
-    try testing.expectEqual(0, past.bytes.slice().len);
+    test "blobs are read and written, and copied from one to another" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const b: W.Bytes = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
+        const text = "one two three";
+        const r = try b.reader(.{ .bytes = .from(text), .owner = .none });
+        defer r.drop();
+        try testing.expectEqual(text.len, r.size().?);
+        const part = try r.read(4, 3);
+        defer part.owner.drop();
+        try testing.expectEqualStrings("two", part.bytes.slice());
+        const last = try rt.await(h.fibers.io(), r.readAsync(8, 100));
+        defer last.owner.drop();
+        try testing.expectEqualStrings("three", last.bytes.slice());
+        const past = try r.read(100, 1);
+        defer past.owner.drop();
+        try testing.expectEqual(0, past.bytes.slice().len);
 
-    const middle = try b.part(try b.reader(.{ .bytes = .from(text), .owner = .none }), 4, 5);
-    defer middle.drop();
-    try testing.expectEqual(5, middle.size().?);
-    const two = try middle.read(1, 100);
-    defer two.owner.drop();
-    try testing.expectEqualStrings("wo t", two.bytes.slice());
-    const none = try b.part(try b.reader(.{ .bytes = .from(text), .owner = .none }), 100, 5);
-    defer none.drop();
-    try testing.expectEqual(0, none.size().?);
+        const middle = try b.part(try b.reader(.{ .bytes = .from(text), .owner = .none }), 4, 5);
+        defer middle.drop();
+        try testing.expectEqual(5, middle.size().?);
+        const two = try middle.read(1, 100);
+        defer two.owner.drop();
+        try testing.expectEqualStrings("wo t", two.bytes.slice());
+        const none = try b.part(try b.reader(.{ .bytes = .from(text), .owner = .none }), 100, 5);
+        defer none.drop();
+        try testing.expectEqual(0, none.size().?);
 
-    const buffer = try b.buffer();
-    defer buffer.drop();
-    const w = try buffer.writer();
-    try testing.expectEqual(text.len, try b.copy(r, w));
-    const before = try buffer.blob();
-    defer before.owner.drop();
-    try testing.expectEqual(0, before.bytes.slice().len);
-    try w.finish();
-    try testing.expectError(error.Failed, w.write("more"));
-    w.drop();
-    // Never finished
-    const again = try buffer.writer();
-    try again.write("other");
-    again.drop();
-    const blob = try buffer.blob();
-    defer blob.owner.drop();
-    try testing.expectEqualStrings(text, blob.bytes.slice());
-    const whole = try b.readAll(r);
-    defer whole.owner.drop();
-    try testing.expectEqualStrings(text, whole.bytes.slice());
-}
-
-test "a stream reads on from where it was, and from memory what it's read ahead" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const things = &h.plugins[0].things;
-    const b: W.Bytes = .from(@as(*Api, @ptrCast(things)));
-    const Counted = struct {
-        reads: *u32,
-
-        const len = 3 * ahead;
-
-        pub fn size(_: *const @This()) ?u64 {
-            return len;
-        }
-
-        pub fn close(_: *@This(), _: *Things) void {}
-
-        /// Each is its offset's low byte.
-        pub fn readInto(c: *@This(), _: *Things, offset: u64, into: []u8) Error!usize {
-            c.reads.* += 1;
-            for (into, 0..) |*to, i| to.* = @truncate(offset + i);
-            return into.len;
-        }
-    };
-    var reads: u32 = 0;
-    const s = try b.stream(try Reader(Counted).create(things, .{ .reads = &reads }));
-    defer s.drop();
-    try testing.expectEqual(Counted.len, s.size().?);
-    for (0..100) |i| {
-        const one = try s.read(3);
-        defer one.owner.drop();
-        const at: u8 = @truncate(i * 3);
-        try testing.expectEqualSlices(u8, &.{ at, at +% 1, at +% 2 }, one.bytes.slice());
+        const buffer = try b.buffer();
+        defer buffer.drop();
+        const w = try buffer.writer();
+        try testing.expectEqual(text.len, try b.copy(r, w));
+        const before = try buffer.blob();
+        defer before.owner.drop();
+        try testing.expectEqual(0, before.bytes.slice().len);
+        try w.finish();
+        try testing.expectError(error.Failed, w.write("more"));
+        w.drop();
+        // Never finished
+        const again = try buffer.writer();
+        try again.write("other");
+        again.drop();
+        const blob = try buffer.blob();
+        defer blob.owner.drop();
+        try testing.expectEqualStrings(text, blob.bytes.slice());
+        const whole = try b.readAll(r);
+        defer whole.owner.drop();
+        try testing.expectEqualStrings(text, whole.bytes.slice());
     }
-    try testing.expectEqual(300, s.position());
-    try testing.expectEqual(1, reads);
-    // Back, then more than it reads ahead
-    s.seek(1);
-    const big = try rt.await(h.fibers.io(), s.readAsync(ahead + 1));
-    defer big.owner.drop();
-    try testing.expectEqual(ahead + 1, big.bytes.slice().len);
-    try testing.expectEqual(1, big.bytes.slice()[0]);
-    try testing.expectEqual(ahead + 2, s.position());
-    // Up to the end, then past it
-    s.seek(Counted.len - 2);
-    const last = try s.read(5);
-    defer last.owner.drop();
-    try testing.expectEqual(2, last.bytes.slice().len);
-    try testing.expectEqual(Counted.len, s.position());
-    s.seek(Counted.len + 10);
-    const none = try s.read(5);
-    defer none.owner.drop();
-    try testing.expectEqual(0, none.bytes.slice().len);
-    try testing.expectEqual(Counted.len + 10, s.position());
+
+    test "a stream reads on from where it was, and from memory what it's read ahead" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const things = &h.plugins[0].things;
+        const b: W.Bytes = .from(@as(*Api, @ptrCast(things)));
+        const Counted = struct {
+            reads: *u32,
+
+            const len = 3 * ahead;
+
+            pub fn size(_: *const @This()) ?u64 {
+                return len;
+            }
+
+            pub fn close(_: *@This(), _: *Things) void {}
+
+            /// Each is its offset's low byte.
+            pub fn readInto(c: *@This(), _: *Things, offset: u64, into: []u8) Error!usize {
+                c.reads.* += 1;
+                for (into, 0..) |*to, i| to.* = @truncate(offset + i);
+                return into.len;
+            }
+        };
+        var reads: u32 = 0;
+        const s = try b.stream(try Reader(Counted).create(things, .{ .reads = &reads }));
+        defer s.drop();
+        try testing.expectEqual(Counted.len, s.size().?);
+        for (0..100) |i| {
+            const one = try s.read(3);
+            defer one.owner.drop();
+            const at: u8 = @truncate(i * 3);
+            try testing.expectEqualSlices(u8, &.{ at, at +% 1, at +% 2 }, one.bytes.slice());
+        }
+        try testing.expectEqual(300, s.position());
+        try testing.expectEqual(1, reads);
+        // Back, then more than it reads ahead
+        s.seek(1);
+        const big = try rt.await(h.fibers.io(), s.readAsync(ahead + 1));
+        defer big.owner.drop();
+        try testing.expectEqual(ahead + 1, big.bytes.slice().len);
+        try testing.expectEqual(1, big.bytes.slice()[0]);
+        try testing.expectEqual(ahead + 2, s.position());
+        // Up to the end, then past it
+        s.seek(Counted.len - 2);
+        const last = try s.read(5);
+        defer last.owner.drop();
+        try testing.expectEqual(2, last.bytes.slice().len);
+        try testing.expectEqual(Counted.len, s.position());
+        s.seek(Counted.len + 10);
+        const none = try s.read(5);
+        defer none.owner.drop();
+        try testing.expectEqual(0, none.bytes.slice().len);
+        try testing.expectEqual(Counted.len + 10, s.position());
+    }
+};
+
+test {
+    _ = tests;
 }

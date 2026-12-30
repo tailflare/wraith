@@ -187,25 +187,31 @@ pub fn list(p: *Programs, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShade
     return Program.listAll(&p.all, a, p.frame.load(.monotonic));
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a program's replaced as it's linked again, and its code goes with it" {
-    var p: Programs = .init(testing.allocator);
-    defer p.deinit();
-    try p.put(5, &.{ .{ .stage = .vertex, .code = try p.shaders.take("one") }, .{ .stage = .pixel, .code = try p.shaders.take("two") } });
-    try testing.expectEqual(.yes, p.knows(5));
-    p.setSamplers(5, try testing.allocator.dupe(Sampler, &.{.{ .from = .{ .unit = 1 }, .target = 2, .stage = .pixel }}), false);
-    try testing.expect(!p.isFixed(&.{ 5, 0 }) and p.isFixed(&.{ 0, 6 }));
-    try testing.expectEqual(.with_samplers, p.knows(5));
-    p.drew(&.{ 5, 0, 5, 6 });
-    const all = try p.list(testing.allocator);
-    defer testing.allocator.free(all);
-    try testing.expectEqual(2, all.len);
-    for (all) |s| try testing.expectEqual(1, s.uses);
-    try p.put(5, &.{.{ .stage = .vertex, .code = try p.shaders.take("one") }});
-    try testing.expectEqual(.yes, p.knows(5));
-    try testing.expectEqual(1, p.shaders.all.count());
-    p.gone(5);
-    try testing.expectEqual(.no, p.knows(5));
-    try testing.expectEqual(0, p.shaders.all.count());
+    test "a program's replaced as it's linked again, and its code goes with it" {
+        var p: Programs = .init(testing.allocator);
+        defer p.deinit();
+        try p.put(5, &.{ .{ .stage = .vertex, .code = try p.shaders.take("one") }, .{ .stage = .pixel, .code = try p.shaders.take("two") } });
+        try testing.expectEqual(.yes, p.knows(5));
+        p.setSamplers(5, try testing.allocator.dupe(Sampler, &.{.{ .from = .{ .unit = 1 }, .target = 2, .stage = .pixel }}), false);
+        try testing.expect(!p.isFixed(&.{ 5, 0 }) and p.isFixed(&.{ 0, 6 }));
+        try testing.expectEqual(.with_samplers, p.knows(5));
+        p.drew(&.{ 5, 0, 5, 6 });
+        const all = try p.list(testing.allocator);
+        defer testing.allocator.free(all);
+        try testing.expectEqual(2, all.len);
+        for (all) |s| try testing.expectEqual(1, s.uses);
+        try p.put(5, &.{.{ .stage = .vertex, .code = try p.shaders.take("one") }});
+        try testing.expectEqual(.yes, p.knows(5));
+        try testing.expectEqual(1, p.shaders.all.count());
+        p.gone(5);
+        try testing.expectEqual(.no, p.knows(5));
+        try testing.expectEqual(0, p.shaders.all.count());
+    }
+};
+
+test {
+    _ = tests;
 }

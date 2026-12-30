@@ -96,28 +96,34 @@ pub fn place(s: *const Source, p: W.FileProblem) Ui.TextRange {
     return .{ .start = start + in, .end = end };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test place {
-    var s: Source = .{ .a = testing.allocator, .editor = .none };
-    defer s.deinit();
-    try s.set("one\n  two\n");
-    const eql = testing.expectEqualDeep;
-    try eql(Ui.TextRange{ .start = 6, .end = 9 }, s.place(.{ .file = .empty, .line = 2, .message = .empty }));
-    try eql(Ui.TextRange{ .start = 7, .end = 7 }, s.place(.{ .file = .empty, .line = 2, .column = 4, .message = .empty }));
-    try eql(Ui.TextRange{ .start = 10, .end = 10 }, s.place(.{ .file = .empty, .line = 99, .column = 4, .message = .empty }));
-}
-
-test differs {
-    for ([_][4][]const u8{
-        .{ "one two", "one 2 two", "one ", "two" },
-        .{ "one", "one two", "one", "" },
-        .{ "aaa", "aaaa", "aaa", "" },
-        .{ "", "new", "", "" },
-        .{ "a\u{e9}b", "a\u{ea}b", "a", "b" },
-    }) |x| {
-        const start, const end = differs(x[0], x[1]);
-        try testing.expectEqualStrings(x[2], x[0][0..start]);
-        try testing.expectEqualStrings(x[3], x[0][x[0].len - end ..]);
+    test place {
+        var s: Source = .{ .a = testing.allocator, .editor = .none };
+        defer s.deinit();
+        try s.set("one\n  two\n");
+        const eql = testing.expectEqualDeep;
+        try eql(Ui.TextRange{ .start = 6, .end = 9 }, s.place(.{ .file = .empty, .line = 2, .message = .empty }));
+        try eql(Ui.TextRange{ .start = 7, .end = 7 }, s.place(.{ .file = .empty, .line = 2, .column = 4, .message = .empty }));
+        try eql(Ui.TextRange{ .start = 10, .end = 10 }, s.place(.{ .file = .empty, .line = 99, .column = 4, .message = .empty }));
     }
+
+    test differs {
+        for ([_][4][]const u8{
+            .{ "one two", "one 2 two", "one ", "two" },
+            .{ "one", "one two", "one", "" },
+            .{ "aaa", "aaaa", "aaa", "" },
+            .{ "", "new", "", "" },
+            .{ "a\u{e9}b", "a\u{ea}b", "a", "b" },
+        }) |x| {
+            const start, const end = differs(x[0], x[1]);
+            try testing.expectEqualStrings(x[2], x[0][0..start]);
+            try testing.expectEqualStrings(x[3], x[0][x[0].len - end ..]);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

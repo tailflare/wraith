@@ -58,12 +58,6 @@ pub fn isCompressed(f: Format) bool {
     return block.width > 1;
 }
 
-test withSrgb {
-    try std.testing.expectEqual(.bc1_rgba_srgb, withSrgb(.bc1_rgba_unorm, true));
-    try std.testing.expectEqual(.r8g8b8a8_unorm, withSrgb(.r8g8b8a8_srgb, false));
-    try std.testing.expectEqual(.bc5_unorm, withSrgb(.bc5_unorm, true));
-}
-
 pub const Failure = error{
     OutOfMemory,
 
@@ -402,12 +396,6 @@ pub fn fitted(width: u32, height: u32, side: u32) [2]u32 {
     return out;
 }
 
-test fitted {
-    try std.testing.expectEqual([2]u32{ 64, 1 }, fitted(4096, 4, 64));
-    try std.testing.expectEqual([2]u32{ 128, 72 }, fitted(3840, 2160, 128));
-    try std.testing.expectEqual([2]u32{ 16, 8 }, fitted(16, 8, 64));
-}
-
 /// Why something gave `Unsupported`, said as `it isn't a 2D texture`.
 pub const Unsupported = union(enum) {
     not_2d,
@@ -509,25 +497,43 @@ pub const Rows = struct {
     }
 };
 
+const tests = struct {
+    test withSrgb {
+        try std.testing.expectEqual(.bc1_rgba_srgb, withSrgb(.bc1_rgba_unorm, true));
+        try std.testing.expectEqual(.r8g8b8a8_unorm, withSrgb(.r8g8b8a8_srgb, false));
+        try std.testing.expectEqual(.bc5_unorm, withSrgb(.bc5_unorm, true));
+    }
+
+    test fitted {
+        try std.testing.expectEqual([2]u32{ 64, 1 }, fitted(4096, 4, 64));
+        try std.testing.expectEqual([2]u32{ 128, 72 }, fitted(3840, 2160, 128));
+        try std.testing.expectEqual([2]u32{ 16, 8 }, fitted(16, 8, 64));
+    }
+
+    test {
+        _ = bytecode;
+        if (has_d3d8) _ = d3d8;
+        _ = d3d9;
+        _ = d3d11;
+        _ = d3d12;
+        _ = @import("d3d12/views_tests.zig");
+        _ = drawing;
+        _ = @import("inputs.zig");
+        _ = d3d11.drawing.Screen;
+        _ = d3d11.drawing.Picture;
+        _ = Image;
+        _ = Shared;
+        _ = Cube;
+        _ = @import("views_tests.zig");
+        _ = @import("d3d9/views_tests.zig");
+        _ = @import("vulkan/views_tests.zig");
+        _ = @import("opengl/views_tests.zig");
+        _ = opengl;
+        _ = vulkan;
+        _ = @import("tests.zig");
+    }
+};
+
 test {
-    _ = bytecode;
-    if (has_d3d8) _ = d3d8;
-    _ = d3d9;
-    _ = d3d11;
-    _ = d3d12;
-    _ = @import("d3d12/views_tests.zig");
-    _ = drawing;
-    _ = @import("inputs.zig");
-    _ = d3d11.drawing.Screen;
-    _ = d3d11.drawing.Picture;
-    _ = Image;
-    _ = Shared;
-    _ = Cube;
-    _ = @import("views_tests.zig");
-    _ = @import("d3d9/views_tests.zig");
-    _ = @import("vulkan/views_tests.zig");
-    _ = @import("opengl/views_tests.zig");
-    _ = opengl;
-    _ = vulkan;
-    _ = @import("tests.zig");
+    _ = tests;
 }

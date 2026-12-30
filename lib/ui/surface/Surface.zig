@@ -316,10 +316,6 @@ pub fn frameOf(s: *Surface, data: *c.ImDrawData, names: ?*const Names) !drawing.
     };
 }
 
-// Tests
-
-const testing = std.testing;
-
 /// Every colour white.
 pub const test_options: Options = .{
     .system = &.{},
@@ -330,72 +326,80 @@ pub const test_options: Options = .{
     } },
 };
 
-test "text's copied to and pasted from what it's given" {
-    const Board = struct {
-        text: std.ArrayList(u8) = .empty,
+const tests = struct {
+    const testing = std.testing;
 
-        fn get(ctx: *anyopaque) ?[]const u8 {
-            const b: *@This() = @ptrCast(@alignCast(ctx));
-            return if (b.text.items.len > 0) b.text.items else null;
-        }
+    test "text's copied to and pasted from what it's given" {
+        const Board = struct {
+            text: std.ArrayList(u8) = .empty,
 
-        fn set(ctx: *anyopaque, text: []const u8) void {
-            const b: *@This() = @ptrCast(@alignCast(ctx));
-            b.text.clearRetainingCapacity();
-            b.text.appendSlice(testing.allocator, text) catch {};
-        }
-    };
-    var board: Board = .{};
-    defer board.text.deinit(testing.allocator);
-    var options = test_options;
-    options.clipboard = .{ .ctx = &board, .get = Board.get, .set = Board.set };
-    var s: Surface = try .init(testing.allocator, options);
-    defer s.deinit();
-    s.begin(64, 64, 1, 1.0 / 60.0);
-    defer s.end();
-    try testing.expectEqual(null, c.ImGui_GetClipboardText());
-    c.ImGui_SetClipboardText("one");
-    try testing.expectEqualStrings("one", board.text.items);
-    try testing.expectEqualStrings("one", std.mem.span(c.ImGui_GetClipboardText().?));
-}
+            fn get(ctx: *anyopaque) ?[]const u8 {
+                const b: *@This() = @ptrCast(@alignCast(ctx));
+                return if (b.text.items.len > 0) b.text.items else null;
+            }
 
-fn testFrame(s: *Surface, width: u32, height: u32, scale: f32) void {
-    s.begin(width, height, scale, 1.0 / 60.0);
-    defer s.end();
-    s.ui.p = s.ui.painter(c.ImGui_GetForegroundDrawList().?);
-    _ = s.ui.p.text(s.ui.body(16), 4, 4, "Wraith");
-}
-
-test "drawn the same on another device, sharper at twice the scale, beside another on its thread" {
-    const D3d = gpu.d3d11.drawing;
-    var s: Surface = try .init(testing.allocator, test_options);
-    defer s.deinit();
-    var other: Surface = try .init(testing.allocator, test_options);
-    defer other.deinit();
-    var seen: [3][]u8 = @splat(&.{});
-    defer for (seen) |p| testing.allocator.free(p);
-    for (&seen, [_]f32{ 1, 1, 2 }) |*out, scale| {
-        const device: D3d.On = try .create();
-        defer device.release();
-        var drawer: D3d.Drawer = try .init(device);
-        defer drawer.deinit();
-        const size: u32 = @intFromFloat(64 * scale);
-        var picture: D3d.Picture = try .init(device, size, size / 2);
-        defer picture.deinit();
-        defer s.release(&drawer);
-        testFrame(&s, size, size / 2, scale);
-        testFrame(&other, 10, 10, 1);
-        drawer.clear(picture.target, .{ 0, 0, 0, 1 });
-        try s.draw(&drawer, picture.target);
-        out.* = try picture.read(testing.allocator);
+            fn set(ctx: *anyopaque, text: []const u8) void {
+                const b: *@This() = @ptrCast(@alignCast(ctx));
+                b.text.clearRetainingCapacity();
+                b.text.appendSlice(testing.allocator, text) catch {};
+            }
+        };
+        var board: Board = .{};
+        defer board.text.deinit(testing.allocator);
+        var options = test_options;
+        options.clipboard = .{ .ctx = &board, .get = Board.get, .set = Board.set };
+        var s: Surface = try .init(testing.allocator, options);
+        defer s.deinit();
+        s.begin(64, 64, 1, 1.0 / 60.0);
+        defer s.end();
+        try testing.expectEqual(null, c.ImGui_GetClipboardText());
+        c.ImGui_SetClipboardText("one");
+        try testing.expectEqualStrings("one", board.text.items);
+        try testing.expectEqualStrings("one", std.mem.span(c.ImGui_GetClipboardText().?));
     }
-    var lit: [3]u64 = @splat(0);
-    for (seen, &lit) |p, *sum| for (0..p.len / 4) |i| {
-        sum.* += p[i * 4];
-    };
-    try testing.expect(lit[0] > 1000);
-    try testing.expectEqualSlices(u8, seen[0], seen[1]);
-    // Four times the pixels
-    const ratio = @as(f64, @floatFromInt(lit[2])) / @as(f64, @floatFromInt(lit[0]));
-    try testing.expect(ratio > 3 and ratio < 5);
+
+    fn testFrame(s: *Surface, width: u32, height: u32, scale: f32) void {
+        s.begin(width, height, scale, 1.0 / 60.0);
+        defer s.end();
+        s.ui.p = s.ui.painter(c.ImGui_GetForegroundDrawList().?);
+        _ = s.ui.p.text(s.ui.body(16), 4, 4, "Wraith");
+    }
+
+    test "drawn the same on another device, sharper at twice the scale, beside another on its thread" {
+        const D3d = gpu.d3d11.drawing;
+        var s: Surface = try .init(testing.allocator, test_options);
+        defer s.deinit();
+        var other: Surface = try .init(testing.allocator, test_options);
+        defer other.deinit();
+        var seen: [3][]u8 = @splat(&.{});
+        defer for (seen) |p| testing.allocator.free(p);
+        for (&seen, [_]f32{ 1, 1, 2 }) |*out, scale| {
+            const device: D3d.On = try .create();
+            defer device.release();
+            var drawer: D3d.Drawer = try .init(device);
+            defer drawer.deinit();
+            const size: u32 = @intFromFloat(64 * scale);
+            var picture: D3d.Picture = try .init(device, size, size / 2);
+            defer picture.deinit();
+            defer s.release(&drawer);
+            testFrame(&s, size, size / 2, scale);
+            testFrame(&other, 10, 10, 1);
+            drawer.clear(picture.target, .{ 0, 0, 0, 1 });
+            try s.draw(&drawer, picture.target);
+            out.* = try picture.read(testing.allocator);
+        }
+        var lit: [3]u64 = @splat(0);
+        for (seen, &lit) |p, *sum| for (0..p.len / 4) |i| {
+            sum.* += p[i * 4];
+        };
+        try testing.expect(lit[0] > 1000);
+        try testing.expectEqualSlices(u8, seen[0], seen[1]);
+        // Four times the pixels
+        const ratio = @as(f64, @floatFromInt(lit[2])) / @as(f64, @floatFromInt(lit[0]));
+        try testing.expect(ratio > 3 and ratio < 5);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -374,18 +374,24 @@ fn skryString(a: std.mem.Allocator, text: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "{f}", .{std.zig.fmtString(text)});
 }
 
-test "a name from a folder or title" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("ExampleTools", try nameOf(arena.allocator(), "example-tools"));
-    try std.testing.expectEqualStrings("G7Days", try nameOf(arena.allocator(), "7 days"));
-}
+const tests = struct {
+    test "a name from a folder or title" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        try std.testing.expectEqualStrings("ExampleTools", try nameOf(arena.allocator(), "example-tools"));
+        try std.testing.expectEqualStrings("G7Days", try nameOf(arena.allocator(), "7 days"));
+    }
 
-test "its code names only the architectures asked for" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("    native: { x64: \"tools_x64.dll\", x86: \"tools_x86.dll\" },", try codeOf(arena.allocator(), "tools", .both, null));
-    try std.testing.expectEqualStrings("    native: { x86: \"tools_x86.dll\" },", try codeOf(arena.allocator(), "tools", .x86, null));
-    try std.testing.expectEqualStrings("    native: { x64: \"tools_x64.dll\", unloads: false, fibers: false },", try codeOf(arena.allocator(), "tools", .x64, .aot));
-    try std.testing.expectEqualStrings("    dotnet: { x64: \"x64/tools.dll\", x86: \"x86/tools.dll\" },", try codeOf(arena.allocator(), "tools", .both, .clr));
+    test "its code names only the architectures asked for" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        try std.testing.expectEqualStrings("    native: { x64: \"tools_x64.dll\", x86: \"tools_x86.dll\" },", try codeOf(arena.allocator(), "tools", .both, null));
+        try std.testing.expectEqualStrings("    native: { x86: \"tools_x86.dll\" },", try codeOf(arena.allocator(), "tools", .x86, null));
+        try std.testing.expectEqualStrings("    native: { x64: \"tools_x64.dll\", unloads: false, fibers: false },", try codeOf(arena.allocator(), "tools", .x64, .aot));
+        try std.testing.expectEqualStrings("    dotnet: { x64: \"x64/tools.dll\", x86: \"x86/tools.dll\" },", try codeOf(arena.allocator(), "tools", .both, .clr));
+    }
+};
+
+test {
+    _ = tests;
 }

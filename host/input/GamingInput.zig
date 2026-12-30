@@ -253,32 +253,38 @@ fn MethodOf(comptime interface: []const u8, comptime method: []const u8) type {
     return @FieldType(@field(G, interface).VTable, method);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "readings in our terms, and stripped" {
-    var r: Reading = .{ .Buttons = .{ .A = true, .Menu = true, .DPadUp = true }, .LeftTrigger = 1, .LeftThumbstickX = -1 };
-    const p = padOf(r);
-    try testing.expectEqual(input.padBitOf(.a) | input.padBitOf(.start) | input.padBitOf(.dpadUp) | input.padBitOf(.leftTrigger), p.buttons);
-    try testing.expectEqual(-1, p.leftX);
-    strip(&r, input.padBitOf(.start) | input.padBitOf(.leftTrigger), false);
-    try testing.expectEqual(Reading{ .Buttons = .{ .A = true, .DPadUp = true }, .LeftThumbstickX = -1 }, r);
-    strip(&r, 0, true);
-    try testing.expectEqual(0, r.LeftThumbstickX);
-}
+    test "readings in our terms, and stripped" {
+        var r: Reading = .{ .Buttons = .{ .A = true, .Menu = true, .DPadUp = true }, .LeftTrigger = 1, .LeftThumbstickX = -1 };
+        const p = padOf(r);
+        try testing.expectEqual(input.padBitOf(.a) | input.padBitOf(.start) | input.padBitOf(.dpadUp) | input.padBitOf(.leftTrigger), p.buttons);
+        try testing.expectEqual(-1, p.leftX);
+        strip(&r, input.padBitOf(.start) | input.padBitOf(.leftTrigger), false);
+        try testing.expectEqual(Reading{ .Buttons = .{ .A = true, .DPadUp = true }, .LeftThumbstickX = -1 }, r);
+        strip(&r, 0, true);
+        try testing.expectEqual(0, r.LeftThumbstickX);
+    }
 
-test "the game's list is hooked" {
-    defer testing.expect(hook.deinit()) catch @panic("a call never left a hook");
-    var router: Router = .for_tests;
-    const self = create(testing.allocator, &router) catch return error.SkipZigTest;
-    defer testing.expect(self.destroy(testing.allocator)) catch @panic("a call never left a hook");
-    try testing.expectEqual(1, Lists.count());
-    // The call goes through the hook, with or without controllers
-    const initialized = initialize();
-    defer if (initialized) WinRT.RoUninitialize();
-    const s = statics().?;
-    defer _ = s.Release();
-    for (gamepads(s)) |pad| if (pad) |p| {
-        try testing.expect(Readings.covers(@intFromPtr(p.vtbl.GetCurrentReading)));
-        _ = p.Release();
-    };
+    test "the game's list is hooked" {
+        defer testing.expect(hook.deinit()) catch @panic("a call never left a hook");
+        var router: Router = .for_tests;
+        const self = create(testing.allocator, &router) catch return error.SkipZigTest;
+        defer testing.expect(self.destroy(testing.allocator)) catch @panic("a call never left a hook");
+        try testing.expectEqual(1, Lists.count());
+        // The call goes through the hook, with or without controllers
+        const initialized = initialize();
+        defer if (initialized) WinRT.RoUninitialize();
+        const s = statics().?;
+        defer _ = s.Release();
+        for (gamepads(s)) |pad| if (pad) |p| {
+            try testing.expect(Readings.covers(@intFromPtr(p.vtbl.GetCurrentReading)));
+            _ = p.Release();
+        };
+    }
+};
+
+test {
+    _ = tests;
 }

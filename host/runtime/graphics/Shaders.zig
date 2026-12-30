@@ -209,149 +209,155 @@ fn targetOf(s: *const Shaders, api: ?W.GraphicsApi) Error!W.ShaderTarget {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a shader's asked of the daemon by its whole path, for the game's graphics API" {
-    const Harness = @import("../Harness.zig");
-    const a = testing.allocator;
-    const Daemon = struct {
-        runtime: rt.Runtime,
-        arena: std.heap.ArenaAllocator,
-        asked: W.ShaderSource = undefined,
+    test "a shader's asked of the daemon by its whole path, for the game's graphics API" {
+        const Harness = @import("../Harness.zig");
+        const a = testing.allocator;
+        const Daemon = struct {
+            runtime: rt.Runtime,
+            arena: std.heap.ArenaAllocator,
+            asked: W.ShaderSource = undefined,
 
-        pub fn compileShader(d: *@This(), source: W.ShaderSource, _: []const u8) Skry.Promise(Compiled) {
-            const x = d.arena.allocator();
-            d.asked = source;
-            d.asked.file = .from(x.dupe(u8, source.file.slice()) catch unreachable);
-            d.asked.profile = .from(x.dupe(u8, source.profile.slice()) catch unreachable);
-            if (std.mem.eql(u8, source.entry.slice(), "gone")) return .ready(d.runtime, rt.explain(d.runtime, error.NotFound, "no such file", .{}));
-            return .ready(d.runtime, W.ShaderCompiled{ .bytecode = .from("bytes"), .messages = .from(&.{}), .registers = .from(&.{}) });
-        }
+            pub fn compileShader(d: *@This(), source: W.ShaderSource, _: []const u8) Skry.Promise(Compiled) {
+                const x = d.arena.allocator();
+                d.asked = source;
+                d.asked.file = .from(x.dupe(u8, source.file.slice()) catch unreachable);
+                d.asked.profile = .from(x.dupe(u8, source.profile.slice()) catch unreachable);
+                if (std.mem.eql(u8, source.entry.slice(), "gone")) return .ready(d.runtime, rt.explain(d.runtime, error.NotFound, "no such file", .{}));
+                return .ready(d.runtime, W.ShaderCompiled{ .bytecode = .from("bytes"), .messages = .from(&.{}), .registers = .from(&.{}) });
+            }
 
-        pub fn disassembleShader(d: *@This(), bytecode: []const u8) Skry.Promise(Disassembled) {
-            return .ready(d.runtime, @as([]const u8, if (bytecode[0] == 3) "; SPIR-V" else "; DXIL"));
-        }
+            pub fn disassembleShader(d: *@This(), bytecode: []const u8) Skry.Promise(Disassembled) {
+                return .ready(d.runtime, @as([]const u8, if (bytecode[0] == 3) "; SPIR-V" else "; DXIL"));
+            }
 
-        // Not asked here
-        pub fn available(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) {
-            return .none;
-        }
-        pub fn games(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
-            return .none;
-        }
-        pub fn updateGameIds(_: *@This(), _: []const W.PluginGame) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
-            return .none;
-        }
-        pub fn install(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
-            return .none;
-        }
-        pub fn installNeeded(_: *@This(), _: []const W.Dependency) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
-            return .none;
-        }
-        pub fn installPackage(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
-            return .none;
-        }
-        pub fn update(_: *@This(), _: ?[]const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
-            return .none;
-        }
-        pub fn uninstall(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
-            return .none;
-        }
-        pub fn pluginWork(_: *@This()) Skry.Promise(W.PluginWork) {
-            return .none;
-        }
-        pub fn pluginChanges(_: *@This(), _: u64) Skry.Promise(W.PluginsChanged) {
-            return .none;
-        }
-        pub fn pluginsChanged(_: *@This()) Skry.Done {
-            return .none;
-        }
+            // Not asked here
+            pub fn available(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) {
+                return .none;
+            }
+            pub fn games(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
+                return .none;
+            }
+            pub fn updateGameIds(_: *@This(), _: []const W.PluginGame) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginGame))) {
+                return .none;
+            }
+            pub fn install(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+                return .none;
+            }
+            pub fn installNeeded(_: *@This(), _: []const W.Dependency) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+                return .none;
+            }
+            pub fn installPackage(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+                return .none;
+            }
+            pub fn update(_: *@This(), _: ?[]const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+                return .none;
+            }
+            pub fn uninstall(_: *@This(), _: []const u8) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) {
+                return .none;
+            }
+            pub fn pluginWork(_: *@This()) Skry.Promise(W.PluginWork) {
+                return .none;
+            }
+            pub fn pluginChanges(_: *@This(), _: u64) Skry.Promise(W.PluginsChanged) {
+                return .none;
+            }
+            pub fn pluginsChanged(_: *@This()) Skry.Done {
+                return .none;
+            }
 
-        pub fn join(_: *@This(), _: L.Session) Skry.Promise(L.Joined) {
-            return .none;
-        }
+            pub fn join(_: *@This(), _: L.Session) Skry.Promise(L.Joined) {
+                return .none;
+            }
 
-        pub fn setPlugin(_: *@This(), _: []const u8, _: bool) Skry.Done {
-            return .none;
-        }
+            pub fn setPlugin(_: *@This(), _: []const u8, _: bool) Skry.Done {
+                return .none;
+            }
 
-        pub fn reloadPlugins(_: *@This(), _: ?[]const u8) Skry.Promise(W.PluginError) {
-            return .none;
-        }
-    };
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var api: Api = try .init(a);
-    defer api.deinit();
-    var served: Daemon = .{ .runtime = h.runtime, .arena = .init(a) };
-    defer served.arena.deinit();
-    const daemon: L.Daemon = .from(&served);
-    const p = &h.plugins[0];
-    var files: Files = .{ .tasks = &p.tasks, .id = "example.first", .folder = "C:\\plugin", .about = null };
-    var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
-    defer project.deinit();
-    var it: Shaders = .{ .things = &p.things, .files = &files, .plugin = "example.first", .api = &api, .daemon = &daemon };
-    const s: W.Shaders = .from(&it);
-    var source: W.ShaderSource = .{ .file = .from("fx/a.slang"), .entry = .from("psMain") };
+            pub fn reloadPlugins(_: *@This(), _: ?[]const u8) Skry.Promise(W.PluginError) {
+                return .none;
+            }
+        };
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var api: Api = try .init(a);
+        defer api.deinit();
+        var served: Daemon = .{ .runtime = h.runtime, .arena = .init(a) };
+        defer served.arena.deinit();
+        const daemon: L.Daemon = .from(&served);
+        const p = &h.plugins[0];
+        var files: Files = .{ .tasks = &p.tasks, .id = "example.first", .folder = "C:\\plugin", .about = null };
+        var project: Project = .{ .a = a, .fibers = &h.fibers, .log = &h.log };
+        defer project.deinit();
+        var it: Shaders = .{ .things = &p.things, .files = &files, .plugin = "example.first", .api = &api, .daemon = &daemon };
+        const s: W.Shaders = .from(&it);
+        var source: W.ShaderSource = .{ .file = .from("fx/a.slang"), .entry = .from("psMain") };
 
-    try testing.expectError(error.Unsupported, s.compile(source));
-    h.display.graphics.api = .d3d8;
-    try testing.expectError(error.Unsupported, s.compile(source));
-    try testing.expectEqualStrings("can't compile shaders for d3d8", rt.explanation(h.runtime, error.Unsupported));
-    h.display.graphics.api = .d3d10;
-    const made = try s.compile(source);
-    try testing.expectEqualStrings("bytes", made.bytecode.optional().?);
-    try testing.expectEqualStrings("C:\\plugin\\fx\\a.slang", served.asked.file.slice());
-    try testing.expectEqual(.dxbc, served.asked.target.get().?);
-    try testing.expectEqualStrings("sm_4_0", served.asked.profile.slice());
+        try testing.expectError(error.Unsupported, s.compile(source));
+        h.display.graphics.api = .d3d8;
+        try testing.expectError(error.Unsupported, s.compile(source));
+        try testing.expectEqualStrings("can't compile shaders for d3d8", rt.explanation(h.runtime, error.Unsupported));
+        h.display.graphics.api = .d3d10;
+        const made = try s.compile(source);
+        try testing.expectEqualStrings("bytes", made.bytecode.optional().?);
+        try testing.expectEqualStrings("C:\\plugin\\fx\\a.slang", served.asked.file.slice());
+        try testing.expectEqual(.dxbc, served.asked.target.get().?);
+        try testing.expectEqualStrings("sm_4_0", served.asked.profile.slice());
 
-    source.target = .from(.spirv);
-    _ = try s.compile(source);
-    try testing.expectEqual(.spirv, served.asked.target.get().?);
-    source.entry = .from("gone");
-    try testing.expectError(error.NotFound, s.compile(source));
-    try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
+        source.target = .from(.spirv);
+        _ = try s.compile(source);
+        try testing.expectEqual(.spirv, served.asked.target.get().?);
+        source.entry = .from("gone");
+        try testing.expectError(error.NotFound, s.compile(source));
+        try testing.expectEqualStrings("no such file", rt.explanation(h.runtime, error.NotFound));
 
-    try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").shaders.dxbc.psFlat), "ps_4_0") != null);
-    try testing.expectError(error.Unsupported, s.disassemble("not one"));
-    // Only the daemon can read these
-    try testing.expectEqualStrings("; SPIR-V", try s.disassemble("\x03\x02\x23\x07"));
-    try testing.expectEqualStrings("; DXIL", try s.disassemble("DXBC, but not one FXC reads"));
+        try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").shaders.dxbc.psFlat), "ps_4_0") != null);
+        try testing.expectError(error.Unsupported, s.disassemble("not one"));
+        // Only the daemon can read these
+        try testing.expectEqualStrings("; SPIR-V", try s.disassemble("\x03\x02\x23\x07"));
+        try testing.expectEqualStrings("; DXIL", try s.disassemble("DXBC, but not one FXC reads"));
 
-    source.file = .from("../a.slang");
-    try testing.expectError(error.Failed, s.compile(source));
+        source.file = .from("../a.slang");
+        try testing.expectError(error.Failed, s.compile(source));
 
-    // The project, which has no folder
-    files.folder = null;
-    files.project = &project;
-    project.folder = try a.dupe(u8, "C:\\projects\\kai");
-    source.entry = .from("psMain");
-    try testing.expectError(error.Failed, s.compile(source));
-    source.file = .from("fx/b.slang");
-    _ = try s.compile(source);
-    try testing.expectEqualStrings("C:\\projects\\kai\\fx\\b.slang", served.asked.file.slice());
-}
+        // The project, which has no folder
+        files.folder = null;
+        files.project = &project;
+        project.folder = try a.dupe(u8, "C:\\projects\\kai");
+        source.entry = .from("psMain");
+        try testing.expectError(error.Failed, s.compile(source));
+        source.file = .from("fx/b.slang");
+        _ = try s.compile(source);
+        try testing.expectEqualStrings("C:\\projects\\kai\\fx\\b.slang", served.asked.file.slice());
+    }
 
-test "the project's files are read from memory, and the rest from disk" {
-    const Harness = @import("../Harness.zig");
-    const io = testing.io;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
-    try tmp.dir.writeFile(io, .{ .sub_path = "a.slang", .data = "on disk" });
-    var project: Project = .{ .a = testing.allocator, .fibers = &h.fibers, .log = &h.log };
-    defer project.deinit();
-    project.folder = try testing.allocator.dupe(u8, "C:\\projects\\kai");
-    try project.write("fx/b.slang", "in memory");
-    try testing.expectEqualStrings("in memory", try readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\fx\\b.slang"));
-    try testing.expectEqualStrings("on disk", try readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "a.slang" })));
-    try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\a.slang"));
-    try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "b.slang" })));
+    test "the project's files are read from memory, and the rest from disk" {
+        const Harness = @import("../Harness.zig");
+        const io = testing.io;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+        try tmp.dir.writeFile(io, .{ .sub_path = "a.slang", .data = "on disk" });
+        var project: Project = .{ .a = testing.allocator, .fibers = &h.fibers, .log = &h.log };
+        defer project.deinit();
+        project.folder = try testing.allocator.dupe(u8, "C:\\projects\\kai");
+        try project.write("fx/b.slang", "in memory");
+        try testing.expectEqualStrings("in memory", try readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\fx\\b.slang"));
+        try testing.expectEqualStrings("on disk", try readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "a.slang" })));
+        try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, "C:\\projects\\kai\\a.slang"));
+        try testing.expectError(error.NotFound, readFile(&project, h.runtime, io, a, try std.fs.path.join(a, &.{ root, "b.slang" })));
+    }
+};
+
+test {
+    _ = tests;
 }

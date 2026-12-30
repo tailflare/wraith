@@ -280,243 +280,249 @@ fn mayLock(ntdll: CodeRange, ip: usize) bool {
     return true;
 }
 
-const testing = std.testing;
-const memory = @import("memory.zig");
+const tests = struct {
+    const testing = std.testing;
+    const memory = @import("memory.zig");
 
-fn dummyTarget(x: u32) callconv(.c) u32 {
-    return x + 42;
-}
-
-/// Up to two seconds, since a busy machine can be slow.
-fn eventually(check: anytype, args: anytype) !void {
-    for (0..2000) |_| {
-        if (@call(.auto, check, args)) return;
-        thread.sleepMs(1);
+    fn dummyTarget(x: u32) callconv(.c) u32 {
+        return x + 42;
     }
-    return error.TimedOut;
-}
 
-/// Retries for up to two seconds.
-fn expectCollision(options: Avoid) !void {
-    for (0..2000) |_| {
-        if (threads(testing.allocator, options)) |frozen| {
-            var guard = frozen;
-            guard.deinit();
-        } else |err| {
-            if (err == error.ThreadCollision) return;
-            return err;
+    /// Up to two seconds, since a busy machine can be slow.
+    fn eventually(check: anytype, args: anytype) !void {
+        for (0..2000) |_| {
+            if (@call(.auto, check, args)) return;
+            thread.sleepMs(1);
         }
-        thread.sleepMs(1);
-    }
-    return error.TestExpectedError;
-}
-
-const Spinner = struct {
-    id: atomic.Value(u32) = .init(0),
-    ticks: atomic.Value(u32) = .init(0),
-    stop: atomic.Value(bool) = .init(false),
-
-    fn run(self: *Spinner) void {
-        self.id.store(thread.currentId(), .release);
-        while (!self.stop.load(.acquire)) _ = self.ticks.fetchAdd(1, .monotonic);
+        return error.TimedOut;
     }
 
-    fn moved(s: *const Spinner, before: u32) bool {
-        return s.ticks.load(.monotonic) != before;
+    /// Retries for up to two seconds.
+    fn expectCollision(options: Avoid) !void {
+        for (0..2000) |_| {
+            if (threads(testing.allocator, options)) |frozen| {
+                var guard = frozen;
+                guard.deinit();
+            } else |err| {
+                if (err == error.ThreadCollision) return;
+                return err;
+            }
+            thread.sleepMs(1);
+        }
+        return error.TestExpectedError;
+    }
+
+    const Spinner = struct {
+        id: atomic.Value(u32) = .init(0),
+        ticks: atomic.Value(u32) = .init(0),
+        stop: atomic.Value(bool) = .init(false),
+
+        fn run(self: *Spinner) void {
+            self.id.store(thread.currentId(), .release);
+            while (!self.stop.load(.acquire)) _ = self.ticks.fetchAdd(1, .monotonic);
+        }
+
+        fn moved(s: *const Spinner, before: u32) bool {
+            return s.ticks.load(.monotonic) != before;
+        }
+    };
+
+    test "freeze and resume" {
+        var spinner: Spinner = .{};
+        const t = try thread.spawn("test", &spinner, Spinner.run);
+        defer {
+            spinner.stop.store(true, .release);
+            t.join();
+        }
+        while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
+        {
+            var guard = try threads(testing.allocator, .{ .executing = &.{.{ .start = @intFromPtr(&dummyTarget), .len = 16 }} });
+            defer guard.deinit();
+            try testing.expect(guard.count() >= 1);
+            const a = spinner.ticks.load(.monotonic);
+            thread.sleepMs(2);
+            try testing.expectEqual(a, spinner.ticks.load(.monotonic));
+        }
+        try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
+    }
+
+    test "one thread's held, and goes on" {
+        var spinner: Spinner = .{};
+        const t = try thread.spawn("test", &spinner, Spinner.run);
+        defer {
+            spinner.stop.store(true, .release);
+            t.join();
+        }
+        while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
+        {
+            const held = try one(spinner.id.load(.acquire));
+            defer held.let();
+            try testing.expect(memory.isExecutable(@intCast(@field(held.ctx, Registers.ip))));
+            const a = spinner.ticks.load(.monotonic);
+            thread.sleepMs(2);
+            try testing.expectEqual(a, spinner.ticks.load(.monotonic));
+        }
+        try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
+        try testing.expectError(error.Gone, one(thread.currentId()));
+        try testing.expectError(error.Gone, one(1));
+    }
+
+    test "many freeze at once, each in turn" {
+        const Freezer = struct {
+            fn run(failed: *atomic.Value(bool)) void {
+                for (0..200) |_| {
+                    var guard = threads(std.heap.page_allocator, .{}) catch return failed.store(true, .release);
+                    guard.deinit();
+                }
+            }
+        };
+        var failed: atomic.Value(bool) = .init(false);
+        var all: [4]thread.Thread = undefined;
+        for (&all) |*t| t.* = try thread.spawn("test", &failed, Freezer.run);
+        for (all) |t| t.join();
+        try testing.expect(!failed.load(.acquire));
+    }
+
+    test "grows room for more threads" {
+        const Idle = struct {
+            fn run(stop: *atomic.Value(bool)) void {
+                while (!stop.load(.acquire)) thread.sleepMs(1);
+            }
+        };
+        var stop: atomic.Value(bool) = .init(false);
+        var idle: [40]thread.Thread = undefined;
+        for (&idle) |*t| t.* = try thread.spawn("test", &stop, Idle.run);
+        defer {
+            stop.store(true, .release);
+            for (idle) |t| t.join();
+        }
+        last_thread_count.store(0, .monotonic);
+        var guard = try threads(testing.allocator, .{});
+        defer guard.deinit();
+        try testing.expect(guard.count() >= idle.len);
+        try testing.expectEqual(guard.count(), last_thread_count.load(.monotonic));
+    }
+
+    test "keeps threads it's told to" {
+        const Sparing = struct {
+            fn except(ctx: ?*anyopaque, info: Info) bool {
+                const s: *Spinner = @ptrCast(@alignCast(ctx.?));
+                return info.id == s.id.load(.acquire) and info.start != 0;
+            }
+        };
+        var spinner: Spinner = .{};
+        const t = try thread.spawn("test", &spinner, Spinner.run);
+        defer {
+            spinner.stop.store(true, .release);
+            t.join();
+        }
+        while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
+        var guard = try threads(testing.allocator, .{ .except = .{ .ctx = &spinner, .func = Sparing.except }, .loader_lock = true });
+        defer guard.deinit();
+        try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
+    }
+
+    test "collision in executing range" {
+        // `jmp $` spins in this page until it's patched to `ret`
+        const page = try memory.allocAny(64);
+        defer memory.free(page);
+        _ = try memory.protect(@intFromPtr(page.ptr), page.len, .read_write_execute);
+        page[0..2].* = .{ 0xEB, 0xFE };
+        const t = try thread.spawn("test", page.ptr, struct {
+            fn run(p: [*]align(memory.page_size) u8) void {
+                @as(*const fn () callconv(.c) void, @ptrCast(p))();
+            }
+        }.run);
+        defer {
+            @as(*volatile u8, &page[0]).* = 0xC3;
+            t.join();
+        }
+        try expectCollision(.{ .executing = &.{.{ .start = @intFromPtr(page.ptr), .len = page.len }} });
+        var guard = try threads(testing.allocator, .{ .executing = &.{.{ .start = @intFromPtr(&dummyTarget), .len = 16 }} });
+        guard.deinit();
+    }
+
+    /// Keeps `p` in a callee-saved register until `stop`.
+    fn holdInRegister(p: usize, stop: *const bool) void {
+        switch (builtin.cpu.arch) {
+            .x86_64 => asm volatile (
+                \\1:
+                \\  pause
+                \\  cmpb $0, (%[stop])
+                \\  je 1b
+                :
+                : [ptr] "{r12}" (p),
+                  [stop] "r" (stop),
+                : .{ .memory = true }),
+            .x86 => asm volatile (
+                \\1:
+                \\  pause
+                \\  cmpb $0, (%[stop])
+                \\  je 1b
+                :
+                : [ptr] "{esi}" (p),
+                  [stop] "r" (stop),
+                : .{ .memory = true }),
+            else => unreachable,
+        }
+    }
+
+    test "collision on referenced pointer" {
+        var target: [64]u8 = undefined;
+        const range: CodeRange = .{ .start = @intFromPtr(&target), .len = target.len };
+        var stop: atomic.Value(bool) = .init(false);
+        var ready: atomic.Value(bool) = .init(false);
+        const Holder = struct {
+            p: usize,
+            stop: *atomic.Value(bool),
+            ready: *atomic.Value(bool),
+
+            fn run(h: *@This()) void {
+                h.ready.store(true, .release);
+                holdInRegister(h.p, @ptrCast(h.stop));
+            }
+        };
+        var holder: Holder = .{ .p = range.start + 8, .stop = &stop, .ready = &ready };
+        const t = try thread.spawn("test", &holder, Holder.run);
+        defer {
+            stop.store(true, .release);
+            t.join();
+        }
+        while (!ready.load(.acquire)) std.atomic.spinLoopHint();
+        try expectCollision(.{ .referenced = &.{range} });
+        // `executing` alone doesn't check registers
+        var guard = try threads(testing.allocator, .{ .executing = &.{range} });
+        guard.deinit();
+    }
+
+    test "collision on an address on a stack" {
+        const Holder = struct {
+            address: usize,
+            stop: atomic.Value(bool) = .init(false),
+            ready: atomic.Value(bool) = .init(false),
+
+            fn run(h: *@This()) void {
+                var held: [4]usize = @splat(h.address);
+                std.mem.doNotOptimizeAway(&held);
+                h.ready.store(true, .release);
+                while (!h.stop.load(.acquire)) thread.sleepMs(1);
+                std.mem.doNotOptimizeAway(&held);
+            }
+        };
+        const page = try memory.allocAny(64);
+        defer memory.free(page);
+        const range: CodeRange = .{ .start = @intFromPtr(page.ptr), .len = page.len };
+        var holder: Holder = .{ .address = range.start + 8 };
+        const t = try thread.spawn("test", &holder, Holder.run);
+        while (!holder.ready.load(.acquire)) std.atomic.spinLoopHint();
+        try expectCollision(.{ .returning = &.{range} });
+        holder.stop.store(true, .release);
+        t.join();
+        var guard = try threads(testing.allocator, .{ .returning = &.{range} });
+        guard.deinit();
     }
 };
 
-test "freeze and resume" {
-    var spinner: Spinner = .{};
-    const t = try thread.spawn("test", &spinner, Spinner.run);
-    defer {
-        spinner.stop.store(true, .release);
-        t.join();
-    }
-    while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
-    {
-        var guard = try threads(testing.allocator, .{ .executing = &.{.{ .start = @intFromPtr(&dummyTarget), .len = 16 }} });
-        defer guard.deinit();
-        try testing.expect(guard.count() >= 1);
-        const a = spinner.ticks.load(.monotonic);
-        thread.sleepMs(2);
-        try testing.expectEqual(a, spinner.ticks.load(.monotonic));
-    }
-    try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
-}
-
-test "one thread's held, and goes on" {
-    var spinner: Spinner = .{};
-    const t = try thread.spawn("test", &spinner, Spinner.run);
-    defer {
-        spinner.stop.store(true, .release);
-        t.join();
-    }
-    while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
-    {
-        const held = try one(spinner.id.load(.acquire));
-        defer held.let();
-        try testing.expect(memory.isExecutable(@intCast(@field(held.ctx, Registers.ip))));
-        const a = spinner.ticks.load(.monotonic);
-        thread.sleepMs(2);
-        try testing.expectEqual(a, spinner.ticks.load(.monotonic));
-    }
-    try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
-    try testing.expectError(error.Gone, one(thread.currentId()));
-    try testing.expectError(error.Gone, one(1));
-}
-
-test "many freeze at once, each in turn" {
-    const Freezer = struct {
-        fn run(failed: *atomic.Value(bool)) void {
-            for (0..200) |_| {
-                var guard = threads(std.heap.page_allocator, .{}) catch return failed.store(true, .release);
-                guard.deinit();
-            }
-        }
-    };
-    var failed: atomic.Value(bool) = .init(false);
-    var all: [4]thread.Thread = undefined;
-    for (&all) |*t| t.* = try thread.spawn("test", &failed, Freezer.run);
-    for (all) |t| t.join();
-    try testing.expect(!failed.load(.acquire));
-}
-
-test "grows room for more threads" {
-    const Idle = struct {
-        fn run(stop: *atomic.Value(bool)) void {
-            while (!stop.load(.acquire)) thread.sleepMs(1);
-        }
-    };
-    var stop: atomic.Value(bool) = .init(false);
-    var idle: [40]thread.Thread = undefined;
-    for (&idle) |*t| t.* = try thread.spawn("test", &stop, Idle.run);
-    defer {
-        stop.store(true, .release);
-        for (idle) |t| t.join();
-    }
-    last_thread_count.store(0, .monotonic);
-    var guard = try threads(testing.allocator, .{});
-    defer guard.deinit();
-    try testing.expect(guard.count() >= idle.len);
-    try testing.expectEqual(guard.count(), last_thread_count.load(.monotonic));
-}
-
-test "keeps threads it's told to" {
-    const Sparing = struct {
-        fn except(ctx: ?*anyopaque, info: Info) bool {
-            const s: *Spinner = @ptrCast(@alignCast(ctx.?));
-            return info.id == s.id.load(.acquire) and info.start != 0;
-        }
-    };
-    var spinner: Spinner = .{};
-    const t = try thread.spawn("test", &spinner, Spinner.run);
-    defer {
-        spinner.stop.store(true, .release);
-        t.join();
-    }
-    while (spinner.id.load(.acquire) == 0) std.atomic.spinLoopHint();
-    var guard = try threads(testing.allocator, .{ .except = .{ .ctx = &spinner, .func = Sparing.except }, .loader_lock = true });
-    defer guard.deinit();
-    try eventually(Spinner.moved, .{ &spinner, spinner.ticks.load(.monotonic) });
-}
-
-test "collision in executing range" {
-    // `jmp $` spins in this page until it's patched to `ret`
-    const page = try memory.allocAny(64);
-    defer memory.free(page);
-    _ = try memory.protect(@intFromPtr(page.ptr), page.len, .read_write_execute);
-    page[0..2].* = .{ 0xEB, 0xFE };
-    const t = try thread.spawn("test", page.ptr, struct {
-        fn run(p: [*]align(memory.page_size) u8) void {
-            @as(*const fn () callconv(.c) void, @ptrCast(p))();
-        }
-    }.run);
-    defer {
-        @as(*volatile u8, &page[0]).* = 0xC3;
-        t.join();
-    }
-    try expectCollision(.{ .executing = &.{.{ .start = @intFromPtr(page.ptr), .len = page.len }} });
-    var guard = try threads(testing.allocator, .{ .executing = &.{.{ .start = @intFromPtr(&dummyTarget), .len = 16 }} });
-    guard.deinit();
-}
-
-/// Keeps `p` in a callee-saved register until `stop`.
-fn holdInRegister(p: usize, stop: *const bool) void {
-    switch (builtin.cpu.arch) {
-        .x86_64 => asm volatile (
-            \\1:
-            \\  pause
-            \\  cmpb $0, (%[stop])
-            \\  je 1b
-            :
-            : [ptr] "{r12}" (p),
-              [stop] "r" (stop),
-            : .{ .memory = true }),
-        .x86 => asm volatile (
-            \\1:
-            \\  pause
-            \\  cmpb $0, (%[stop])
-            \\  je 1b
-            :
-            : [ptr] "{esi}" (p),
-              [stop] "r" (stop),
-            : .{ .memory = true }),
-        else => unreachable,
-    }
-}
-
-test "collision on referenced pointer" {
-    var target: [64]u8 = undefined;
-    const range: CodeRange = .{ .start = @intFromPtr(&target), .len = target.len };
-    var stop: atomic.Value(bool) = .init(false);
-    var ready: atomic.Value(bool) = .init(false);
-    const Holder = struct {
-        p: usize,
-        stop: *atomic.Value(bool),
-        ready: *atomic.Value(bool),
-
-        fn run(h: *@This()) void {
-            h.ready.store(true, .release);
-            holdInRegister(h.p, @ptrCast(h.stop));
-        }
-    };
-    var holder: Holder = .{ .p = range.start + 8, .stop = &stop, .ready = &ready };
-    const t = try thread.spawn("test", &holder, Holder.run);
-    defer {
-        stop.store(true, .release);
-        t.join();
-    }
-    while (!ready.load(.acquire)) std.atomic.spinLoopHint();
-    try expectCollision(.{ .referenced = &.{range} });
-    // `executing` alone doesn't check registers
-    var guard = try threads(testing.allocator, .{ .executing = &.{range} });
-    guard.deinit();
-}
-
-test "collision on an address on a stack" {
-    const Holder = struct {
-        address: usize,
-        stop: atomic.Value(bool) = .init(false),
-        ready: atomic.Value(bool) = .init(false),
-
-        fn run(h: *@This()) void {
-            var held: [4]usize = @splat(h.address);
-            std.mem.doNotOptimizeAway(&held);
-            h.ready.store(true, .release);
-            while (!h.stop.load(.acquire)) thread.sleepMs(1);
-            std.mem.doNotOptimizeAway(&held);
-        }
-    };
-    const page = try memory.allocAny(64);
-    defer memory.free(page);
-    const range: CodeRange = .{ .start = @intFromPtr(page.ptr), .len = page.len };
-    var holder: Holder = .{ .address = range.start + 8 };
-    const t = try thread.spawn("test", &holder, Holder.run);
-    while (!holder.ready.load(.acquire)) std.atomic.spinLoopHint();
-    try expectCollision(.{ .returning = &.{range} });
-    holder.stop.store(true, .release);
-    t.join();
-    var guard = try threads(testing.allocator, .{ .returning = &.{range} });
-    guard.deinit();
+test {
+    _ = tests;
 }

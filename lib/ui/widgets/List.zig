@@ -251,15 +251,21 @@ fn draw(l: List, w: *Widgets, r: Rect, rows: []const usize, other: ?[]const u8) 
     return clicked;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the best fit comes first, and those that fit as well stay in order" {
-    const l: List = .{ .names = &.{ "u32", "Half32", "f32x4", "f32", "Game.f32y" } };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3, 4 }, try l.found(arena.allocator(), ""));
-    try testing.expectEqualSlices(usize, &.{ 3, 2, 4, 1 }, try l.found(arena.allocator(), "F32"));
-    try testing.expectEqual(0, (try l.found(arena.allocator(), "*Enemy")).len);
-    const numbered: List = .{ .names = &.{ "Potion", "Tear Balm" }, .values = &.{ 12, 60 } };
-    try testing.expectEqualSlices(usize, &.{1}, try numbered.found(arena.allocator(), "60"));
+    test "the best fit comes first, and those that fit as well stay in order" {
+        const l: List = .{ .names = &.{ "u32", "Half32", "f32x4", "f32", "Game.f32y" } };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3, 4 }, try l.found(arena.allocator(), ""));
+        try testing.expectEqualSlices(usize, &.{ 3, 2, 4, 1 }, try l.found(arena.allocator(), "F32"));
+        try testing.expectEqual(0, (try l.found(arena.allocator(), "*Enemy")).len);
+        const numbered: List = .{ .names = &.{ "Potion", "Tear Balm" }, .values = &.{ 12, 60 } };
+        try testing.expectEqualSlices(usize, &.{1}, try numbered.found(arena.allocator(), "60"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -410,106 +410,109 @@ pub const Text = struct {
     }
 };
 
+const tests = struct {
+    const testing = std.testing;
+
+    const example =
+        \\use Wraith;
+        \\[Group("Fun")] namespace Fun {
+        \\    /// How fast.
+        \\    [Tweak] namespace Top {
+        \\        [Label("Most"), Range(50, max: 400)] static most: f32 = 260;
+        \\        static bare: string = "a \"b\"";
+        \\        enum Who { player, rivals }
+        \\        code lua {
+        \\            x = 1
+        \\        }
+        \\    }
+        \\}
+        \\
+    ;
+
+    fn find(text: []const u8, what: []const u8) u32 {
+        return @intCast(std.mem.find(u8, text, what).?);
+    }
+
+    test "what the cursor's in, the outermost first" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = example };
+        for ([_]struct { []const u8, []const []const u8 }{
+            .{ "use", &.{} },
+            .{ "[Group", &.{"Fun"} },
+            .{ "/// How", &.{ "Fun", "Fun.Top" } },
+            .{ "    [Tweak]", &.{ "Fun", "Fun.Top" } },
+            .{ "260", &.{ "Fun", "Fun.Top", "Fun.Top.most" } },
+            .{ "\n        static bare", &.{ "Fun", "Fun.Top", "Fun.Top.most" } },
+            .{ "rivals", &.{ "Fun", "Fun.Top", "Fun.Top.Who", "Fun.Top.Who.rivals" } },
+            .{ "x = 1", &.{ "Fun", "Fun.Top", "lua" } },
+        }) |x| {
+            errdefer std.debug.print("at {s}\n", .{x[0]});
+            const found = try t.around(find(example, x[0]));
+            try testing.expectEqual(x[1].len, found.len);
+            for (x[1], found) |name, p| try testing.expectEqualStrings(name, p.name.slice());
+        }
+        const most = (try t.around(find(example, "260")))[2];
+        try testing.expectEqualStrings("260", most.value.get().?.text.slice());
+        const range = most.attributes.slice()[1].arguments.slice();
+        try testing.expectEqualStrings("50", range[0].value.text.slice());
+        try testing.expectEqualStrings("max", range[1].name.slice());
+        try testing.expectEqualStrings("400", range[1].value.text.slice());
+        const bare = (try t.around(find(example, "bare")))[2].value.get().?;
+        try testing.expect(bare.quoted);
+        try testing.expectEqualStrings("a \"b\"", bare.text.slice());
+
+        t.source = "namespace A;\nstruct B { c: u8 = 1, d: u8 }\n";
+        const c = try t.around(find(t.source, "1,"));
+        try testing.expectEqual(3, c.len);
+        try testing.expectEqualStrings("A.B.c", c[2].name.slice());
+        try testing.expectEqualStrings("1", c[2].value.get().?.text.slice());
+
+        t.source = "struct {";
+        try testing.expectError(error.Unreadable, t.around(0));
+        try testing.expect(t.why.len > 0);
+    }
+
+    test "an edit changes only what it's of" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const number = struct {
+            fn of(text: []const u8) W.SyntaxValue {
+                return .{ .text = .from(text) };
+            }
+        }.of;
+        const label: W.SyntaxAttribute = .{ .name = .from("Label"), .arguments = .from(&[_]W.SyntaxArgument{.{ .value = .{ .text = .from("a \"b\""), .quoted = true } }}) };
+        const range: W.SyntaxAttribute = .{ .name = .from("Range"), .arguments = .from(&[_]W.SyntaxArgument{.{ .name = .from("max"), .value = number("9") }}) };
+        for ([_]struct { []const u8, Text.Change, []const u8 }{
+            .{ "static a: i32 = 5;", .{ .value = number(" 6 ") }, "static a: i32 = 6;" },
+            .{ "static a: i32 = 5;", .{ .attribute = label }, "[Label(\"a \\\"b\\\"\")] static a: i32 = 5;" },
+            .{ "/// Doc\nstatic a: i32 = 5;", .{ .attribute = range }, "/// Doc\n[Range(max: 9)] static a: i32 = 5;" },
+            .{ "[Wraith.Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .attribute = label }, "[Wraith.Label(\"a \\\"b\\\"\"), Step(5)] static a: i32 = 5;" },
+            .{ "[Step(5)] static a: i32 = 5;", .{ .attribute = range }, "[Step(5), Range(max: 9)] static a: i32 = 5;" },
+            .{ "[Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .remove = "Label" }, "[Step(5)] static a: i32 = 5;" },
+            .{ "[Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .remove = "Step" }, "[Label(\"x\")] static a: i32 = 5;" },
+            .{ "[Step(5)] static a: i32 = 5;", .{ .remove = "Step" }, "static a: i32 = 5;" },
+            .{ "/// Doc\n[Hidden]\n[Step(5)]\nstatic a: i32 = 5;", .{ .remove = "Step" }, "/// Doc\n[Hidden]\nstatic a: i32 = 5;" },
+        }) |x| {
+            var t: Text = .{ .a = a, .source = x[0] };
+            const e = try t.edit(0, x[1]);
+            try testing.expectEqualStrings(x[2], try std.mem.concat(a, u8, &.{ x[0][0..e.start], e.text.slice(), x[0][e.end..] }));
+        }
+        var t: Text = .{ .a = a, .source = "static a: i32 = 5;" };
+        try testing.expectError(error.InvalidValue, t.edit(0, .{ .value = number("") }));
+        try testing.expectError(error.InvalidValue, t.edit(0, .{ .value = number("5; static b: i32 = 1") }));
+        try testing.expectError(error.NotFound, t.edit(0, .{ .remove = "Step" }));
+        try testing.expectError(error.NotFound, t.edit(4, .{ .remove = "Step" }));
+        // In a namespace
+        t.source = example;
+        const most = find(example, "[Label");
+        try testing.expectEqual(find(example, "260"), (try t.edit(most, .{ .value = number("300") })).start);
+    }
+};
+
 test {
+    _ = tests;
     _ = members;
     _ = parts;
-}
-
-const testing = std.testing;
-
-const example =
-    \\use Wraith;
-    \\[Group("Fun")] namespace Fun {
-    \\    /// How fast.
-    \\    [Tweak] namespace Top {
-    \\        [Label("Most"), Range(50, max: 400)] static most: f32 = 260;
-    \\        static bare: string = "a \"b\"";
-    \\        enum Who { player, rivals }
-    \\        code lua {
-    \\            x = 1
-    \\        }
-    \\    }
-    \\}
-    \\
-;
-
-fn find(text: []const u8, what: []const u8) u32 {
-    return @intCast(std.mem.find(u8, text, what).?);
-}
-
-test "what the cursor's in, the outermost first" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = example };
-    for ([_]struct { []const u8, []const []const u8 }{
-        .{ "use", &.{} },
-        .{ "[Group", &.{"Fun"} },
-        .{ "/// How", &.{ "Fun", "Fun.Top" } },
-        .{ "    [Tweak]", &.{ "Fun", "Fun.Top" } },
-        .{ "260", &.{ "Fun", "Fun.Top", "Fun.Top.most" } },
-        .{ "\n        static bare", &.{ "Fun", "Fun.Top", "Fun.Top.most" } },
-        .{ "rivals", &.{ "Fun", "Fun.Top", "Fun.Top.Who", "Fun.Top.Who.rivals" } },
-        .{ "x = 1", &.{ "Fun", "Fun.Top", "lua" } },
-    }) |x| {
-        errdefer std.debug.print("at {s}\n", .{x[0]});
-        const found = try t.around(find(example, x[0]));
-        try testing.expectEqual(x[1].len, found.len);
-        for (x[1], found) |name, p| try testing.expectEqualStrings(name, p.name.slice());
-    }
-    const most = (try t.around(find(example, "260")))[2];
-    try testing.expectEqualStrings("260", most.value.get().?.text.slice());
-    const range = most.attributes.slice()[1].arguments.slice();
-    try testing.expectEqualStrings("50", range[0].value.text.slice());
-    try testing.expectEqualStrings("max", range[1].name.slice());
-    try testing.expectEqualStrings("400", range[1].value.text.slice());
-    const bare = (try t.around(find(example, "bare")))[2].value.get().?;
-    try testing.expect(bare.quoted);
-    try testing.expectEqualStrings("a \"b\"", bare.text.slice());
-
-    t.source = "namespace A;\nstruct B { c: u8 = 1, d: u8 }\n";
-    const c = try t.around(find(t.source, "1,"));
-    try testing.expectEqual(3, c.len);
-    try testing.expectEqualStrings("A.B.c", c[2].name.slice());
-    try testing.expectEqualStrings("1", c[2].value.get().?.text.slice());
-
-    t.source = "struct {";
-    try testing.expectError(error.Unreadable, t.around(0));
-    try testing.expect(t.why.len > 0);
-}
-
-test "an edit changes only what it's of" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const number = struct {
-        fn of(text: []const u8) W.SyntaxValue {
-            return .{ .text = .from(text) };
-        }
-    }.of;
-    const label: W.SyntaxAttribute = .{ .name = .from("Label"), .arguments = .from(&[_]W.SyntaxArgument{.{ .value = .{ .text = .from("a \"b\""), .quoted = true } }}) };
-    const range: W.SyntaxAttribute = .{ .name = .from("Range"), .arguments = .from(&[_]W.SyntaxArgument{.{ .name = .from("max"), .value = number("9") }}) };
-    for ([_]struct { []const u8, Text.Change, []const u8 }{
-        .{ "static a: i32 = 5;", .{ .value = number(" 6 ") }, "static a: i32 = 6;" },
-        .{ "static a: i32 = 5;", .{ .attribute = label }, "[Label(\"a \\\"b\\\"\")] static a: i32 = 5;" },
-        .{ "/// Doc\nstatic a: i32 = 5;", .{ .attribute = range }, "/// Doc\n[Range(max: 9)] static a: i32 = 5;" },
-        .{ "[Wraith.Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .attribute = label }, "[Wraith.Label(\"a \\\"b\\\"\"), Step(5)] static a: i32 = 5;" },
-        .{ "[Step(5)] static a: i32 = 5;", .{ .attribute = range }, "[Step(5), Range(max: 9)] static a: i32 = 5;" },
-        .{ "[Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .remove = "Label" }, "[Step(5)] static a: i32 = 5;" },
-        .{ "[Label(\"x\"), Step(5)] static a: i32 = 5;", .{ .remove = "Step" }, "[Label(\"x\")] static a: i32 = 5;" },
-        .{ "[Step(5)] static a: i32 = 5;", .{ .remove = "Step" }, "static a: i32 = 5;" },
-        .{ "/// Doc\n[Hidden]\n[Step(5)]\nstatic a: i32 = 5;", .{ .remove = "Step" }, "/// Doc\n[Hidden]\nstatic a: i32 = 5;" },
-    }) |x| {
-        var t: Text = .{ .a = a, .source = x[0] };
-        const e = try t.edit(0, x[1]);
-        try testing.expectEqualStrings(x[2], try std.mem.concat(a, u8, &.{ x[0][0..e.start], e.text.slice(), x[0][e.end..] }));
-    }
-    var t: Text = .{ .a = a, .source = "static a: i32 = 5;" };
-    try testing.expectError(error.InvalidValue, t.edit(0, .{ .value = number("") }));
-    try testing.expectError(error.InvalidValue, t.edit(0, .{ .value = number("5; static b: i32 = 1") }));
-    try testing.expectError(error.NotFound, t.edit(0, .{ .remove = "Step" }));
-    try testing.expectError(error.NotFound, t.edit(4, .{ .remove = "Step" }));
-    // In a namespace
-    t.source = example;
-    const most = find(example, "[Label");
-    try testing.expectEqual(find(example, "260"), (try t.edit(most, .{ .value = number("300") })).start);
 }

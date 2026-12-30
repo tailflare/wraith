@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const hook = @import("host_hook");
-const gpu = @import("lib_gpu");
 const os = @import("lib_os");
 const W = @import("wraith").Wraith;
 
@@ -72,34 +71,42 @@ pub fn isDrivers(a: std.mem.Allocator) bool {
     return os.module.isDrivers(path);
 }
 
+const tests = struct {
+    const gpu = @import("lib_gpu");
+
+    test {
+        // First, as a test of a DLL that loads later needs it not to be yet
+        _ = presents;
+        _ = @import("States.zig");
+        _ = @import("Shaders.zig");
+        _ = Point;
+        _ = Shapes;
+        _ = @import("d3d12/Desc.zig");
+        _ = Frame;
+        _ = Observer;
+        _ = Textures;
+        _ = Replaced;
+        _ = @import("d3d12/Swaps.zig");
+        _ = @import("Program.zig");
+        _ = @import("vulkan/Pipelines.zig");
+        _ = @import("vulkan/Twin.zig");
+        _ = @import("vulkan/Bindings.zig");
+        _ = @import("vulkan/Uses.zig");
+        _ = @import("Released.zig");
+        _ = @import("d3d9/tests.zig");
+        if (gpu.has_d3d8) _ = @import("d3d9/tests8.zig");
+        _ = @import("d3d9/spots_tests.zig");
+        _ = @import("d3d11/tests.zig");
+        _ = @import("d3d11/tests10.zig");
+        _ = @import("d3d12/tests.zig");
+        _ = @import("opengl/Programs.zig");
+        _ = @import("opengl/samplers.zig");
+        _ = @import("opengl/Uses.zig");
+        _ = @import("opengl/tests.zig");
+        _ = @import("vulkan/tests.zig");
+    }
+};
+
 test {
-    // First, as a test of a DLL that loads later needs it not to be yet
-    _ = presents;
-    _ = @import("States.zig");
-    _ = @import("Shaders.zig");
-    _ = Point;
-    _ = Shapes;
-    _ = @import("d3d12/Desc.zig");
-    _ = Frame;
-    _ = Observer;
-    _ = Textures;
-    _ = Replaced;
-    _ = @import("d3d12/Swaps.zig");
-    _ = @import("Program.zig");
-    _ = @import("vulkan/Pipelines.zig");
-    _ = @import("vulkan/Twin.zig");
-    _ = @import("vulkan/Bindings.zig");
-    _ = @import("vulkan/Uses.zig");
-    _ = @import("Released.zig");
-    _ = @import("d3d9/tests.zig");
-    if (gpu.has_d3d8) _ = @import("d3d9/tests8.zig");
-    _ = @import("d3d9/spots_tests.zig");
-    _ = @import("d3d11/tests.zig");
-    _ = @import("d3d11/tests10.zig");
-    _ = @import("d3d12/tests.zig");
-    _ = @import("opengl/Programs.zig");
-    _ = @import("opengl/samplers.zig");
-    _ = @import("opengl/Uses.zig");
-    _ = @import("opengl/tests.zig");
-    _ = @import("vulkan/tests.zig");
+    _ = tests;
 }

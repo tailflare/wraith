@@ -28,29 +28,35 @@ fn find(shapes: []const W.BlendShape, id: W.PartId, start: usize) ?usize {
     return null;
 }
 
-const testing = std.testing;
-
 fn shape(id: u64, toggle: bool) W.BlendShape {
     return .{ .id = @fromBackingInt(id), .name = .empty, .mesh = .empty, .toggle = toggle };
 }
 
-fn edit(id: u64, weight: f64) W.BlendShapeOverride {
-    return .{ .shape = @fromBackingInt(id), .weight = weight };
-}
+const tests = struct {
+    const testing = std.testing;
 
-test "overridden weights are set, a toggle's to on or off, and the rest stay the game's" {
-    const shapes = [_]W.BlendShape{ shape(1, false), shape(2, true), shape(3, false) };
-    var weights = [_]f64{ 0.25, 0, 0.5 };
-    try testing.expect(apply(&shapes, &.{ edit(2, 0.8), edit(1, 0.75), edit(99, 1) }, &weights));
-    try testing.expectEqual([_]f64{ 0.75, 1, 0.5 }, weights);
-}
+    fn edit(id: u64, weight: f64) W.BlendShapeOverride {
+        return .{ .shape = @fromBackingInt(id), .weight = weight };
+    }
 
-test "nothing to change is said" {
-    const shapes = [_]W.BlendShape{ shape(1, false), shape(2, true) };
-    var weights = [_]f64{ 0.5, 1 };
-    try testing.expect(!apply(&shapes, &.{}, &weights));
-    try testing.expect(!apply(&shapes, &.{ edit(1, 0.5), edit(2, 0.9) }, &weights));
-    try testing.expect(!apply(&shapes, &.{edit(1, std.math.nan(f64))}, &weights));
-    try testing.expect(!apply(shapes[0..1], &.{edit(1, 1)}, &weights));
-    try testing.expectEqual([_]f64{ 0.5, 1 }, weights);
+    test "overridden weights are set, a toggle's to on or off, and the rest stay the game's" {
+        const shapes = [_]W.BlendShape{ shape(1, false), shape(2, true), shape(3, false) };
+        var weights = [_]f64{ 0.25, 0, 0.5 };
+        try testing.expect(apply(&shapes, &.{ edit(2, 0.8), edit(1, 0.75), edit(99, 1) }, &weights));
+        try testing.expectEqual([_]f64{ 0.75, 1, 0.5 }, weights);
+    }
+
+    test "nothing to change is said" {
+        const shapes = [_]W.BlendShape{ shape(1, false), shape(2, true) };
+        var weights = [_]f64{ 0.5, 1 };
+        try testing.expect(!apply(&shapes, &.{}, &weights));
+        try testing.expect(!apply(&shapes, &.{ edit(1, 0.5), edit(2, 0.9) }, &weights));
+        try testing.expect(!apply(&shapes, &.{edit(1, std.math.nan(f64))}, &weights));
+        try testing.expect(!apply(shapes[0..1], &.{edit(1, 1)}, &weights));
+        try testing.expectEqual([_]f64{ 0.5, 1 }, weights);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -124,12 +124,18 @@ const diagnostics: Plan = .{ .across = .{
     .second = &.{ .tabs = &.{ "game_files", "asset_use", "input", "modules", "claims", "phases", "scene_debug", "environment", "game" } },
 } };
 
-test "each panel's in the modes it's for" {
-    try std.testing.expect(all[0].has("addresses") and !all[3].has("addresses"));
-    try std.testing.expect(all[3].has("claims") and !all[0].has("claims"));
-    try std.testing.expect(all[explore].has("scene") and !all[workspace].has("scene"));
-    try std.testing.expect(all[0].has("log") and all[3].has("log"));
-    try std.testing.expect(all[explore].has("history") and all[workspace].has("history"));
-    try std.testing.expect(all[rendering].has("steps") and all[rendering].has("frame") and all[rendering].has("game"));
-    try std.testing.expect(all[explore].has("inspector") and all[workspace].has("inspector"));
+const tests = struct {
+    test "each panel's in the modes it's for" {
+        try std.testing.expect(all[0].has("addresses") and !all[3].has("addresses"));
+        try std.testing.expect(all[3].has("claims") and !all[0].has("claims"));
+        try std.testing.expect(all[explore].has("scene") and !all[workspace].has("scene"));
+        try std.testing.expect(all[0].has("log") and all[3].has("log"));
+        try std.testing.expect(all[explore].has("history") and all[workspace].has("history"));
+        try std.testing.expect(all[rendering].has("steps") and all[rendering].has("frame") and all[rendering].has("game"));
+        try std.testing.expect(all[explore].has("inspector") and all[workspace].has("inspector"));
+    }
+};
+
+test {
+    _ = tests;
 }

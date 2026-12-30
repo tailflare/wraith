@@ -101,119 +101,125 @@ fn against(a: std.mem.Allocator, api: *const Api, older: *Older, why: *[]const u
     return refuse(a, why, "Wraith's API has changed. Rebuild it: {s}", .{try std.mem.join(in, ", ", changes.breaks)});
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A library with `main`'s export.
-const Fake = struct {
-    main: ?W.entry.Fn,
+    /// A library with `main`'s export.
+    const Fake = struct {
+        main: ?W.entry.Fn,
 
-    fn find(f: Fake, comptime T: type, name: [*:0]const u8) ?T {
-        _ = name;
-        return if (T == W.entry.Fn) f.main else null;
-    }
-};
-
-const TestMain = struct {
-    pub fn start(_: *TestMain, _: W.Api) @import("wraith").Skry.Promise(W.StartError) {
-        return .none;
-    }
-
-    pub fn stop(_: *TestMain) @import("wraith").Skry.Done {
-        return .none;
-    }
-};
-
-var test_main: TestMain = .{};
-
-fn testEntry() callconv(.c) W.PluginMain {
-    return .from(&test_main);
-}
-
-/// The API's own files with `from` replaced by `to`, checked in `a`.
-fn changed(a: std.mem.Allocator, from: []const u8, to: []const u8) !lang.Unit {
-    const used = try Api.librariesOf(a, try Api.read(a, a));
-    const wraith = used[used.len - 1].unit;
-    var inputs: std.ArrayList(lang.CheckInput) = .empty;
-    var found: usize = 0;
-    for (wraith.files) |f| if (f.library == null) {
-        found += std.mem.count(u8, f.source, from);
-        try inputs.append(a, .{ .path = f.path, .source = try std.mem.replaceOwned(u8, a, f.source, from, to) });
+        fn find(f: Fake, comptime T: type, name: [*:0]const u8) ?T {
+            _ = name;
+            return if (T == W.entry.Fn) f.main else null;
+        }
     };
-    try testing.expectEqual(1, found);
-    var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
-    return lang.check(a, inputs.items, .{ .name = "Wraith", .libraries = used[0 .. used.len - 1] }, &diagnostics);
-}
 
-test "a plugin of another level isn't started, nor one that can't say what it was built with" {
-    var api: Api = try .init(testing.allocator);
-    defer api.deinit();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    // The API as built, and of the levels either side, each with the libraries it uses
-    const levels = [_][]const u8{ "same", "older", "newer" };
-    for (levels, [_]i128{ 0, -1, 1 }) |name, by| {
-        const dir = try tmp.dir.createDirPathOpen(testing.io, name, .{});
-        defer dir.close(testing.io);
-        for (Api.skbs) |l| try dir.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
-        if (by == 0) continue;
-        const level = "const api_level: u32 = ";
-        const unit = try changed(a, try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level }), try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level + by }));
-        var text: std.Io.Writer.Allocating = .init(a);
-        try lang.skb.write(a, unit, &text.writer);
-        try dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
-    }
-    // Another API of the same level, which is refused only once it's been compared
-    const other = try tmp.dir.createDirPathOpen(testing.io, "other", .{});
-    defer other.close(testing.io);
-    for (Api.skbs) |l| try other.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
-    var text: std.Io.Writer.Allocating = .init(a);
-    try lang.skb.write(a, try changed(a, "fn about() About;", "fn about() About; fn another() u32;"), &text.writer);
-    try other.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
-    const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
-    for ([_]struct { ?[]const u8, []const u8 }{
-        .{ try std.fs.path.join(a, &.{ folder, "same" }), "" },
-        .{ try std.fs.path.join(a, &.{ folder, "older" }), needs_update },
-        .{ try std.fs.path.join(a, &.{ folder, "newer" }), needs_wraith },
-        .{ try std.fs.path.join(a, &.{ folder, "other" }), needs_wraith },
-        .{ null, no_info },
-        .{ "example-missing", no_info },
-    }) |x| {
-        var why: []const u8 = "";
-        defer testing.allocator.free(why);
-        if (find(testing.allocator, testing.io, &api, Fake{ .main = testEntry }, x[0], &why)) |_| {} else |err| try testing.expectEqual(error.OtherApi, err);
-        try testing.expectEqualStrings(x[1], why);
-    }
-    var why: []const u8 = "";
-    try testing.expectError(error.NotAPlugin, find(testing.allocator, testing.io, &api, Fake{ .main = null }, try std.fs.path.join(a, &.{ folder, "same" }), &why));
-}
+    const TestMain = struct {
+        pub fn start(_: *TestMain, _: W.Api) @import("wraith").Skry.Promise(W.StartError) {
+            return .none;
+        }
 
-test "one built with another API of the level is told what it needs" {
-    var api: Api = try .init(testing.allocator);
-    defer api.deinit();
-    for ([_][3][]const u8{
-        .{ "fn about() About;", "fn about() About; // the same", "" },
-        .{ "fn about() About;", "", "" },
-        .{ "fn about() About;", "fn about() About; fn another() u32;", needs_wraith },
-        .{ "fn about() About;", "fn about(n: u32) u32;", "Wraith's API has changed. Rebuild it: `Wraith.Api.about` takes other arguments, `Wraith.Api.about` gives something else" },
-    }) |x| {
-        const older = try testing.allocator.create(Older);
-        older.* = .{ .a = testing.allocator, .arena = .init(testing.allocator), .unit = undefined, .bridge = undefined };
-        var is_bridged = false;
-        defer if (is_bridged) older.destroy() else {
-            older.arena.deinit();
-            testing.allocator.destroy(older);
+        pub fn stop(_: *TestMain) @import("wraith").Skry.Done {
+            return .none;
+        }
+    };
+
+    var test_main: TestMain = .{};
+
+    fn testEntry() callconv(.c) W.PluginMain {
+        return .from(&test_main);
+    }
+
+    /// The API's own files with `from` replaced by `to`, checked in `a`.
+    fn changed(a: std.mem.Allocator, from: []const u8, to: []const u8) !lang.Unit {
+        const used = try Api.librariesOf(a, try Api.read(a, a));
+        const wraith = used[used.len - 1].unit;
+        var inputs: std.ArrayList(lang.CheckInput) = .empty;
+        var found: usize = 0;
+        for (wraith.files) |f| if (f.library == null) {
+            found += std.mem.count(u8, f.source, from);
+            try inputs.append(a, .{ .path = f.path, .source = try std.mem.replaceOwned(u8, a, f.source, from, to) });
         };
-        older.unit = try changed(older.arena.allocator(), x[0], x[1]);
-        var why: []const u8 = "";
-        defer testing.allocator.free(why);
-        if (against(testing.allocator, &api, older, &why)) |needed| {
-            // Only one with less needs one
-            is_bridged = needed;
-            try testing.expectEqual(x[1].len == 0, needed);
-        } else |err| try testing.expectEqual(error.OtherApi, err);
-        try testing.expectEqualStrings(x[2], why);
+        try testing.expectEqual(1, found);
+        var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
+        return lang.check(a, inputs.items, .{ .name = "Wraith", .libraries = used[0 .. used.len - 1] }, &diagnostics);
     }
+
+    test "a plugin of another level isn't started, nor one that can't say what it was built with" {
+        var api: Api = try .init(testing.allocator);
+        defer api.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        // The API as built, and of the levels either side, each with the libraries it uses
+        const levels = [_][]const u8{ "same", "older", "newer" };
+        for (levels, [_]i128{ 0, -1, 1 }) |name, by| {
+            const dir = try tmp.dir.createDirPathOpen(testing.io, name, .{});
+            defer dir.close(testing.io);
+            for (Api.skbs) |l| try dir.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
+            if (by == 0) continue;
+            const level = "const api_level: u32 = ";
+            const unit = try changed(a, try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level }), try std.fmt.allocPrint(a, "{s}{d};", .{ level, W.api_level + by }));
+            var text: std.Io.Writer.Allocating = .init(a);
+            try lang.skb.write(a, unit, &text.writer);
+            try dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
+        }
+        // Another API of the same level, which is refused only once it's been compared
+        const other = try tmp.dir.createDirPathOpen(testing.io, "other", .{});
+        defer other.close(testing.io);
+        for (Api.skbs) |l| try other.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
+        var text: std.Io.Writer.Allocating = .init(a);
+        try lang.skb.write(a, try changed(a, "fn about() About;", "fn about() About; fn another() u32;"), &text.writer);
+        try other.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
+        const folder = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+        for ([_]struct { ?[]const u8, []const u8 }{
+            .{ try std.fs.path.join(a, &.{ folder, "same" }), "" },
+            .{ try std.fs.path.join(a, &.{ folder, "older" }), needs_update },
+            .{ try std.fs.path.join(a, &.{ folder, "newer" }), needs_wraith },
+            .{ try std.fs.path.join(a, &.{ folder, "other" }), needs_wraith },
+            .{ null, no_info },
+            .{ "example-missing", no_info },
+        }) |x| {
+            var why: []const u8 = "";
+            defer testing.allocator.free(why);
+            if (find(testing.allocator, testing.io, &api, Fake{ .main = testEntry }, x[0], &why)) |_| {} else |err| try testing.expectEqual(error.OtherApi, err);
+            try testing.expectEqualStrings(x[1], why);
+        }
+        var why: []const u8 = "";
+        try testing.expectError(error.NotAPlugin, find(testing.allocator, testing.io, &api, Fake{ .main = null }, try std.fs.path.join(a, &.{ folder, "same" }), &why));
+    }
+
+    test "one built with another API of the level is told what it needs" {
+        var api: Api = try .init(testing.allocator);
+        defer api.deinit();
+        for ([_][3][]const u8{
+            .{ "fn about() About;", "fn about() About; // the same", "" },
+            .{ "fn about() About;", "", "" },
+            .{ "fn about() About;", "fn about() About; fn another() u32;", needs_wraith },
+            .{ "fn about() About;", "fn about(n: u32) u32;", "Wraith's API has changed. Rebuild it: `Wraith.Api.about` takes other arguments, `Wraith.Api.about` gives something else" },
+        }) |x| {
+            const older = try testing.allocator.create(Older);
+            older.* = .{ .a = testing.allocator, .arena = .init(testing.allocator), .unit = undefined, .bridge = undefined };
+            var is_bridged = false;
+            defer if (is_bridged) older.destroy() else {
+                older.arena.deinit();
+                testing.allocator.destroy(older);
+            };
+            older.unit = try changed(older.arena.allocator(), x[0], x[1]);
+            var why: []const u8 = "";
+            defer testing.allocator.free(why);
+            if (against(testing.allocator, &api, older, &why)) |needed| {
+                // Only one with less needs one
+                is_bridged = needed;
+                try testing.expectEqual(x[1].len == 0, needed);
+            } else |err| try testing.expectEqual(error.OtherApi, err);
+            try testing.expectEqualStrings(x[2], why);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

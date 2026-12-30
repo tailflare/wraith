@@ -111,11 +111,17 @@ pub fn setFormat(dc: Gdi.HDC) !void {
     if (index == 0 or !sys.ok(Gl.SetPixelFormat(dc, index, &format))) return error.NoPixelFormat;
 }
 
-test "swaps, and a second context on the same window" {
-    const c: Context = try .create();
-    defer c.destroy();
-    try std.testing.expect(c.swap());
-    const next: Context = try .createOn(c.window);
-    defer next.destroy();
-    try std.testing.expect(next.swap());
+const tests = struct {
+    test "swaps, and a second context on the same window" {
+        const c: Context = try .create();
+        defer c.destroy();
+        try std.testing.expect(c.swap());
+        const next: Context = try .createOn(c.window);
+        defer next.destroy();
+        try std.testing.expect(next.swap());
+    }
+};
+
+test {
+    _ = tests;
 }

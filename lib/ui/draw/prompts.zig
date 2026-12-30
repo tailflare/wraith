@@ -1,10 +1,7 @@
 //! Mouse and controller buttons from Kenney's Input Prompts (CC0), by name. The build makes their font from the SVGs in `prompts`. Our own key caps are in `caps.zig`.
-
-const std = @import("std");
 const made = @import("prompts_made");
 const os = @import("lib_os");
 const icons = @import("icons.zig");
-const brands = @import("brands.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 pub const ttf = made.ttf;
@@ -96,22 +93,31 @@ pub fn isGuideCap(b: Ui.PadButton) bool {
     return b == .guide and brand.load(.monotonic) == .playstation;
 }
 
-test "sorted, and clear of the other icons" {
-    for (all[0 .. all.len - 1], all[1..]) |a, b| try std.testing.expect(std.mem.order(u8, a.name, b.name) == .lt);
-    for (all) |one| {
-        for (icons.all) |other| try std.testing.expect(one.codepoint != other.codepoint and !std.mem.eql(u8, one.name, other.name));
-        for (brands.all) |other| try std.testing.expect(one.codepoint != other.codepoint and !std.mem.eql(u8, one.name, other.name));
-    }
-}
+const tests = struct {
+    const std = @import("std");
+    const brands = @import("brands.zig");
 
-test "every button has a picture, for either controller" {
-    const find = @import("icon.zig").find;
-    defer show(.xbox);
-    for ([_]Brand{ .xbox, .playstation }) |b| {
-        show(b);
-        for (std.enums.values(Ui.PadButton)) |x| try std.testing.expect(find(ofPad(x)) != null);
-        for (std.enums.values(Ui.PadAxis)) |x| try std.testing.expect(find(ofPadAxis(x)) != null);
+    test "sorted, and clear of the other icons" {
+        for (all[0 .. all.len - 1], all[1..]) |a, b| try std.testing.expect(std.mem.order(u8, a.name, b.name) == .lt);
+        for (all) |one| {
+            for (icons.all) |other| try std.testing.expect(one.codepoint != other.codepoint and !std.mem.eql(u8, one.name, other.name));
+            for (brands.all) |other| try std.testing.expect(one.codepoint != other.codepoint and !std.mem.eql(u8, one.name, other.name));
+        }
     }
-    for (std.enums.values(Ui.MouseButton)) |x| try std.testing.expect(find(ofMouse(x)) != null);
-    for (std.enums.values(Ui.MouseAxis)) |x| try std.testing.expect(find(ofMouseAxis(x)) != null);
+
+    test "every button has a picture, for either controller" {
+        const find = @import("icon.zig").find;
+        defer show(.xbox);
+        for ([_]Brand{ .xbox, .playstation }) |b| {
+            show(b);
+            for (std.enums.values(Ui.PadButton)) |x| try std.testing.expect(find(ofPad(x)) != null);
+            for (std.enums.values(Ui.PadAxis)) |x| try std.testing.expect(find(ofPadAxis(x)) != null);
+        }
+        for (std.enums.values(Ui.MouseButton)) |x| try std.testing.expect(find(ofMouse(x)) != null);
+        for (std.enums.values(Ui.MouseAxis)) |x| try std.testing.expect(find(ofMouseAxis(x)) != null);
+    }
+};
+
+test {
+    _ = tests;
 }

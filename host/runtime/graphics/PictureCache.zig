@@ -181,122 +181,128 @@ fn put(c: *PictureCache, wanted: Wanted, picture: Ui.Picture) void {
     picture.drop();
 }
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-const Test = struct {
-    h: Harness = undefined,
+    const Test = struct {
+        h: Harness = undefined,
 
-    /// Loaded, by key, and pictures there are.
-    loaded: [4]os.atomic.Value(u32) = @splat(.init(0)),
-    alive: os.atomic.Value(i32) = .init(0),
+        /// Loaded, by key, and pictures there are.
+        loaded: [4]os.atomic.Value(u32) = @splat(.init(0)),
+        alive: os.atomic.Value(i32) = .init(0),
 
-    /// What `load` waits for.
-    goes: os.atomic.Value(bool) = .init(true),
+        /// What `load` waits for.
+        goes: os.atomic.Value(bool) = .init(true),
 
-    const Fake = struct {
-        of: *Test,
+        const Fake = struct {
+            of: *Test,
 
-        pub fn drop(x: *Fake) void {
-            // So one dropped too late is noticed
-            os.thread.sleepMs(5);
-            _ = x.of.alive.fetchSub(1, .acq_rel);
-            testing.allocator.destroy(x);
+            pub fn drop(x: *Fake) void {
+                // So one dropped too late is noticed
+                os.thread.sleepMs(5);
+                _ = x.of.alive.fetchSub(1, .acq_rel);
+                testing.allocator.destroy(x);
+            }
+
+            pub fn size(_: *Fake) Vec2f {
+                return .{ .x = 4, .y = 4 };
+            }
+        };
+
+        fn make(t: *Test, key: u64) Ui.Picture {
+            while (!t.goes.load(.acquire)) os.thread.sleepMs(1);
+            _ = t.loaded[@intCast(key)].fetchAdd(1, .acq_rel);
+            const x = testing.allocator.create(Fake) catch return .none;
+            x.* = .{ .of = t };
+            _ = t.alive.fetchAdd(1, .acq_rel);
+            return .from(x);
         }
 
-        pub fn size(_: *Fake) Vec2f {
-            return .{ .x = 4, .y = 4 };
+        fn cache(t: *Test) !*PictureCache {
+            const made = try create(&t.h.plugins[0].things, .init(t, make));
+            return @ptrCast(@alignCast(made.self));
+        }
+
+        fn see(c: *PictureCache, key: u64, now: u64) bool {
+            c.lock.lock();
+            defer c.lock.unlock();
+            return c.find(key, now).table != null;
+        }
+
+        fn settle(c: *PictureCache) !void {
+            for (0..2000) |_| {
+                {
+                    c.lock.lock();
+                    defer c.lock.unlock();
+                    if (!c.is_loading) return;
+                }
+                os.thread.sleepMs(1);
+            }
+            return error.StillLoading;
+        }
+
+        fn expect(t: *Test, alive: i32, loaded: [4]u32) !void {
+            try testing.expectEqual(alive, t.alive.load(.acquire));
+            for (loaded, &t.loaded) |want, *got| try testing.expectEqual(want, got.load(.acquire));
         }
     };
 
-    fn make(t: *Test, key: u64) Ui.Picture {
-        while (!t.goes.load(.acquire)) os.thread.sleepMs(1);
-        _ = t.loaded[@intCast(key)].fetchAdd(1, .acq_rel);
-        const x = testing.allocator.create(Fake) catch return .none;
-        x.* = .{ .of = t };
-        _ = t.alive.fetchAdd(1, .acq_rel);
-        return .from(x);
+    test "pictures are loaded once as they're drawn, and go when they aren't" {
+        var t: Test = .{};
+        try t.h.init(true);
+        defer t.h.deinit();
+        const c = try t.cache();
+        const now = os.time.nanos();
+        try testing.expect(!Test.see(c, 1, now));
+        try Test.settle(c);
+        try testing.expect(Test.see(c, 1, now));
+        try testing.expect(!Test.see(c, 2, now));
+        try Test.settle(c);
+        try t.expect(2, .{ 0, 1, 1, 0 });
+
+        // Only 1 is still drawn
+        try testing.expect(Test.see(c, 1, now + 9 * std.time.ns_per_s));
+        try testing.expect(Test.see(c, 1, now + 11 * std.time.ns_per_s));
+        try t.expect(1, .{ 0, 1, 1, 0 });
+
+        c.forget(1);
+        try t.expect(0, .{ 0, 1, 1, 0 });
+        try testing.expect(!Test.see(c, 1, os.time.nanos()));
+        try Test.settle(c);
+        try t.expect(1, .{ 0, 2, 1, 0 });
+        c.drop();
+        try t.expect(0, .{ 0, 2, 1, 0 });
     }
 
-    fn cache(t: *Test) !*PictureCache {
-        const made = try create(&t.h.plugins[0].things, .init(t, make));
-        return @ptrCast(@alignCast(made.self));
-    }
+    test "a picture forgotten as it loads is dropped, and so is one loading as its cache is" {
+        var t: Test = .{ .goes = .init(false) };
+        try t.h.init(true);
+        defer t.h.deinit();
+        const c = try t.cache();
+        try testing.expect(!Test.see(c, 1, os.time.nanos()));
+        c.forget(1);
+        try testing.expect(!Test.see(c, 1, os.time.nanos()));
+        t.goes.store(true, .release);
+        try Test.settle(c);
+        try testing.expect(Test.see(c, 1, os.time.nanos()));
+        try testing.expectEqual(1, t.alive.load(.acquire));
 
-    fn see(c: *PictureCache, key: u64, now: u64) bool {
-        c.lock.lock();
-        defer c.lock.unlock();
-        return c.find(key, now).table != null;
-    }
-
-    fn settle(c: *PictureCache) !void {
-        for (0..2000) |_| {
-            {
-                c.lock.lock();
-                defer c.lock.unlock();
-                if (!c.is_loading) return;
+        t.goes.store(false, .release);
+        try testing.expect(!Test.see(c, 2, os.time.nanos()));
+        const Letting = struct {
+            fn run(x: *Test) void {
+                os.thread.sleepMs(20);
+                x.goes.store(true, .release);
             }
-            os.thread.sleepMs(1);
-        }
-        return error.StillLoading;
-    }
-
-    fn expect(t: *Test, alive: i32, loaded: [4]u32) !void {
-        try testing.expectEqual(alive, t.alive.load(.acquire));
-        for (loaded, &t.loaded) |want, *got| try testing.expectEqual(want, got.load(.acquire));
+        };
+        const thread = try os.thread.spawn("letting", &t, Letting.run);
+        c.drop();
+        thread.join();
+        try testing.expectEqual(0, t.alive.load(.acquire));
     }
 };
 
-test "pictures are loaded once as they're drawn, and go when they aren't" {
-    var t: Test = .{};
-    try t.h.init(true);
-    defer t.h.deinit();
-    const c = try t.cache();
-    const now = os.time.nanos();
-    try testing.expect(!Test.see(c, 1, now));
-    try Test.settle(c);
-    try testing.expect(Test.see(c, 1, now));
-    try testing.expect(!Test.see(c, 2, now));
-    try Test.settle(c);
-    try t.expect(2, .{ 0, 1, 1, 0 });
-
-    // Only 1 is still drawn
-    try testing.expect(Test.see(c, 1, now + 9 * std.time.ns_per_s));
-    try testing.expect(Test.see(c, 1, now + 11 * std.time.ns_per_s));
-    try t.expect(1, .{ 0, 1, 1, 0 });
-
-    c.forget(1);
-    try t.expect(0, .{ 0, 1, 1, 0 });
-    try testing.expect(!Test.see(c, 1, os.time.nanos()));
-    try Test.settle(c);
-    try t.expect(1, .{ 0, 2, 1, 0 });
-    c.drop();
-    try t.expect(0, .{ 0, 2, 1, 0 });
-}
-
-test "a picture forgotten as it loads is dropped, and so is one loading as its cache is" {
-    var t: Test = .{ .goes = .init(false) };
-    try t.h.init(true);
-    defer t.h.deinit();
-    const c = try t.cache();
-    try testing.expect(!Test.see(c, 1, os.time.nanos()));
-    c.forget(1);
-    try testing.expect(!Test.see(c, 1, os.time.nanos()));
-    t.goes.store(true, .release);
-    try Test.settle(c);
-    try testing.expect(Test.see(c, 1, os.time.nanos()));
-    try testing.expectEqual(1, t.alive.load(.acquire));
-
-    t.goes.store(false, .release);
-    try testing.expect(!Test.see(c, 2, os.time.nanos()));
-    const Letting = struct {
-        fn run(x: *Test) void {
-            os.thread.sleepMs(20);
-            x.goes.store(true, .release);
-        }
-    };
-    const thread = try os.thread.spawn("letting", &t, Letting.run);
-    c.drop();
-    thread.join();
-    try testing.expectEqual(0, t.alive.load(.acquire));
+test {
+    _ = tests;
 }

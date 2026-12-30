@@ -65,11 +65,6 @@ const big_labels: [all.len][]const u8 = labels: {
     break :labels out;
 };
 
-test labelOf {
-    try std.testing.expectEqualStrings("i32 BE", labelOf(.i32, true));
-    try std.testing.expectEqualStrings("u8", labelOf(.u8, true));
-}
-
 /// The one called `label`, as it can be typed.
 pub fn called(label: []const u8) ?W.ValueKind {
     const t = std.mem.trim(u8, label, " ");
@@ -102,4 +97,15 @@ pub fn sizeOf(e: *const W.ListEntry) usize {
 /// Of text and bytes.
 pub fn lengthOf(e: *const W.ListEntry) u32 {
     return if (e.length == 0) 32 else e.length;
+}
+
+const tests = struct {
+    test labelOf {
+        try std.testing.expectEqualStrings("i32 BE", labelOf(.i32, true));
+        try std.testing.expectEqualStrings("u8", labelOf(.u8, true));
+    }
+};
+
+test {
+    _ = tests;
 }

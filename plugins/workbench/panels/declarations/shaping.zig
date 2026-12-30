@@ -201,8 +201,14 @@ fn failed(x: *Inspector, err: anyerror) void {
     x.problem = x.refused.get();
 }
 
-test "arrays of bytes can be text" {
-    try std.testing.expectEqualStrings("utf8", asText("[16]u8").?);
-    try std.testing.expectEqualStrings("utf16", asText("[16]u16").?);
-    for ([_][]const u8{ "u8", "[4]*u8", "[4]utf8", "" }) |is| try std.testing.expectEqual(null, asText(is));
+const tests = struct {
+    test "arrays of bytes can be text" {
+        try std.testing.expectEqualStrings("utf8", asText("[16]u8").?);
+        try std.testing.expectEqualStrings("utf16", asText("[16]u16").?);
+        for ([_][]const u8{ "u8", "[4]*u8", "[4]utf8", "" }) |is| try std.testing.expectEqual(null, asText(is));
+    }
+};
+
+test {
+    _ = tests;
 }

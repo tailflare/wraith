@@ -229,7 +229,13 @@ fn within(path: []const u8) bool {
     return true;
 }
 
-test within {
-    for ([_][]const u8{ "main.lua", "lib/util.lua", "./x" }) |p| try std.testing.expect(within(p));
-    for ([_][]const u8{ "", "../x", "a/../../x", "C:\\x", "C:x", "/x", "a\\..\\x" }) |p| try std.testing.expect(!within(p));
+const tests = struct {
+    test within {
+        for ([_][]const u8{ "main.lua", "lib/util.lua", "./x" }) |p| try std.testing.expect(within(p));
+        for ([_][]const u8{ "", "../x", "a/../../x", "C:\\x", "C:x", "/x", "a\\..\\x" }) |p| try std.testing.expect(!within(p));
+    }
+};
+
+test {
+    _ = tests;
 }

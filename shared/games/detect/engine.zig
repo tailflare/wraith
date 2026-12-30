@@ -126,91 +126,98 @@ pub fn unrealExe(arena: std.mem.Allocator, io: std.Io, dir: []const u8, starter:
 }
 
 const exes = @import("exes.zig");
-const testing = std.testing;
-const Tree = @import("tests.zig").Tree;
 
-fn ofTree(tree: *Tree, exe: []const u8) !?W.EngineInfo {
-    return ofGame(tree.arena(), testing.io, tree.path(exe));
-}
+const tests = struct {
+    const testing = std.testing;
+    const Tree = @import("tests.zig").Tree;
 
-test "Unity, IL2CPP or Mono" {
-    var il2cpp: Tree = try .init(&.{ "Kai.exe", "UnityPlayer.dll", "GameAssembly.dll", "Kai_Data\\il2cpp_data\\Metadata\\global-metadata.dat" });
-    defer il2cpp.deinit();
-    const a = (try ofTree(&il2cpp, "Kai.exe")).?;
-    try testing.expectEqualStrings("unity", a.id.slice());
-    try testing.expectEqualStrings("IL2CPP", a.variant.optional().?);
-
-    // Old Unity, with the engine in the exe
-    var mono: Tree = try .init(&.{ "Old.exe", "Old_Data\\Managed\\Assembly-CSharp.dll" });
-    defer mono.deinit();
-    const b = (try ofTree(&mono, "Old.exe")).?;
-    try testing.expectEqualStrings("unity", b.id.slice());
-    try testing.expectEqualStrings("Mono", b.variant.optional().?);
-    try testing.expectEqualStrings("Old_Data", b.file.optional().?);
-}
-
-test "Unreal, from Binaries or the install" {
-    var tree: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\", "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", "Kai\\Content\\Paks\\Kai.pak" });
-    defer tree.deinit();
-    try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe")).?.id.slice());
-    try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai.exe")).?.id.slice());
-    try testing.expectEqualStrings("unreal", (try ofInstall(tree.arena(), testing.io, tree.root)).?.id.slice());
-}
-
-test "an Unreal game's Shipping exe, not the one that starts it" {
-    var tree: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\", "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", "Tool\\Binaries\\Win64\\Tool-Win64-Shipping.exe", "Kai\\Content\\Paks\\Kai.pak" });
-    defer tree.deinit();
-    const shipping = (try unrealExe(tree.arena(), testing.io, tree.root, tree.path("Kai.exe"))).?;
-    try testing.expect(std.ascii.endsWithIgnoreCase(shipping, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"));
-    try testing.expect(try unrealExe(tree.arena(), testing.io, tree.root, null) != null);
-
-    var renamed: Tree = try .init(&.{ "kai.exe", "Engine\\Binaries\\Win64\\Tool.exe", "End\\Binaries\\Win64\\kai_.exe", "End\\Content\\Paks\\Kai.pak" });
-    defer renamed.deinit();
-    const found = (try unrealExe(renamed.arena(), testing.io, renamed.root, renamed.path("kai.exe"))).?;
-    try testing.expect(std.ascii.endsWithIgnoreCase(found, "End\\Binaries\\Win64\\kai_.exe"));
-
-    var none: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\" });
-    defer none.deinit();
-    try testing.expectEqual(null, try unrealExe(none.arena(), testing.io, none.root, null));
-}
-
-test "the engine beats what it runs in" {
-    var tree: Tree = try .init(&.{ "Game.exe", "nw.dll", "www\\js\\rpg_core.js" });
-    defer tree.deinit();
-    const f = (try ofTree(&tree, "Game.exe")).?;
-    try testing.expectEqualStrings("rpg_maker", f.id.slice());
-    try testing.expectEqualStrings("MV", f.variant.optional().?);
-}
-
-test "the rest, by their files" {
-    const cases = [_]struct { []const []const u8, []const u8, ?[]const u8 }{
-        .{ &.{ "Kai.exe", "Kai.pck" }, "godot", null },
-        .{ &.{ "Kai.exe", "data.win" }, "gamemaker", null },
-        .{ &.{ "Game.exe", "System\\RGSS301.dll" }, "rpg_maker", "VX Ace" },
-        .{ &.{ "Game.exe", "RGSS104E.dll" }, "rpg_maker", "XP" },
-        .{ &.{ "Kai.exe", "renpy\\" }, "renpy", null },
-        .{ &.{ "hl2.exe", "bin\\engine.dll" }, "source", null },
-        .{ &.{ "cs2.exe", "engine2.dll" }, "source2", null },
-        .{ &.{ "re4.exe", "re_chunk_000.pak" }, "re_engine", null },
-        .{ &.{ "Kai.exe", "FNA.dll" }, "fna", null },
-        .{ &.{ "Kai.exe", "Microsoft.Xna.Framework.Game.dll" }, "xna", null },
-        .{ &.{ "Kai.exe", "resources\\app.asar" }, "electron", null },
-    };
-    for (cases) |case| {
-        var tree: Tree = try .init(case[0]);
-        defer tree.deinit();
-        const f = (try ofTree(&tree, case[0][0])) orelse {
-            std.debug.print("missing {s}\n", .{case[1]});
-            return error.TestMissing;
-        };
-        try testing.expectEqualStrings(case[1], f.id.slice());
-        if (case[2]) |v| try testing.expectEqualStrings(v, f.variant.optional().?);
+    fn ofTree(tree: *Tree, exe: []const u8) !?W.EngineInfo {
+        return ofGame(tree.arena(), testing.io, tree.path(exe));
     }
-}
 
-test "not an engine" {
-    // A Wwise bank isn't Godot's pack, and an Engine folder needs Binaries in it
-    var tree: Tree = try .init(&.{ "Kai.exe", "Init.pck", "Engine\\Config\\", "readme.txt" });
-    defer tree.deinit();
-    try testing.expectEqual(null, try ofTree(&tree, "Kai.exe"));
+    test "Unity, IL2CPP or Mono" {
+        var il2cpp: Tree = try .init(&.{ "Kai.exe", "UnityPlayer.dll", "GameAssembly.dll", "Kai_Data\\il2cpp_data\\Metadata\\global-metadata.dat" });
+        defer il2cpp.deinit();
+        const a = (try ofTree(&il2cpp, "Kai.exe")).?;
+        try testing.expectEqualStrings("unity", a.id.slice());
+        try testing.expectEqualStrings("IL2CPP", a.variant.optional().?);
+
+        // Old Unity, with the engine in the exe
+        var mono: Tree = try .init(&.{ "Old.exe", "Old_Data\\Managed\\Assembly-CSharp.dll" });
+        defer mono.deinit();
+        const b = (try ofTree(&mono, "Old.exe")).?;
+        try testing.expectEqualStrings("unity", b.id.slice());
+        try testing.expectEqualStrings("Mono", b.variant.optional().?);
+        try testing.expectEqualStrings("Old_Data", b.file.optional().?);
+    }
+
+    test "Unreal, from Binaries or the install" {
+        var tree: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\", "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", "Kai\\Content\\Paks\\Kai.pak" });
+        defer tree.deinit();
+        try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe")).?.id.slice());
+        try testing.expectEqualStrings("unreal", (try ofTree(&tree, "Kai.exe")).?.id.slice());
+        try testing.expectEqualStrings("unreal", (try ofInstall(tree.arena(), testing.io, tree.root)).?.id.slice());
+    }
+
+    test "an Unreal game's Shipping exe, not the one that starts it" {
+        var tree: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\", "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", "Tool\\Binaries\\Win64\\Tool-Win64-Shipping.exe", "Kai\\Content\\Paks\\Kai.pak" });
+        defer tree.deinit();
+        const shipping = (try unrealExe(tree.arena(), testing.io, tree.root, tree.path("Kai.exe"))).?;
+        try testing.expect(std.ascii.endsWithIgnoreCase(shipping, "Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe"));
+        try testing.expect(try unrealExe(tree.arena(), testing.io, tree.root, null) != null);
+
+        var renamed: Tree = try .init(&.{ "kai.exe", "Engine\\Binaries\\Win64\\Tool.exe", "End\\Binaries\\Win64\\kai_.exe", "End\\Content\\Paks\\Kai.pak" });
+        defer renamed.deinit();
+        const found = (try unrealExe(renamed.arena(), testing.io, renamed.root, renamed.path("kai.exe"))).?;
+        try testing.expect(std.ascii.endsWithIgnoreCase(found, "End\\Binaries\\Win64\\kai_.exe"));
+
+        var none: Tree = try .init(&.{ "Kai.exe", "Engine\\Binaries\\ThirdParty\\" });
+        defer none.deinit();
+        try testing.expectEqual(null, try unrealExe(none.arena(), testing.io, none.root, null));
+    }
+
+    test "the engine beats what it runs in" {
+        var tree: Tree = try .init(&.{ "Game.exe", "nw.dll", "www\\js\\rpg_core.js" });
+        defer tree.deinit();
+        const f = (try ofTree(&tree, "Game.exe")).?;
+        try testing.expectEqualStrings("rpg_maker", f.id.slice());
+        try testing.expectEqualStrings("MV", f.variant.optional().?);
+    }
+
+    test "the rest, by their files" {
+        const cases = [_]struct { []const []const u8, []const u8, ?[]const u8 }{
+            .{ &.{ "Kai.exe", "Kai.pck" }, "godot", null },
+            .{ &.{ "Kai.exe", "data.win" }, "gamemaker", null },
+            .{ &.{ "Game.exe", "System\\RGSS301.dll" }, "rpg_maker", "VX Ace" },
+            .{ &.{ "Game.exe", "RGSS104E.dll" }, "rpg_maker", "XP" },
+            .{ &.{ "Kai.exe", "renpy\\" }, "renpy", null },
+            .{ &.{ "hl2.exe", "bin\\engine.dll" }, "source", null },
+            .{ &.{ "cs2.exe", "engine2.dll" }, "source2", null },
+            .{ &.{ "re4.exe", "re_chunk_000.pak" }, "re_engine", null },
+            .{ &.{ "Kai.exe", "FNA.dll" }, "fna", null },
+            .{ &.{ "Kai.exe", "Microsoft.Xna.Framework.Game.dll" }, "xna", null },
+            .{ &.{ "Kai.exe", "resources\\app.asar" }, "electron", null },
+        };
+        for (cases) |case| {
+            var tree: Tree = try .init(case[0]);
+            defer tree.deinit();
+            const f = (try ofTree(&tree, case[0][0])) orelse {
+                std.debug.print("missing {s}\n", .{case[1]});
+                return error.TestMissing;
+            };
+            try testing.expectEqualStrings(case[1], f.id.slice());
+            if (case[2]) |v| try testing.expectEqualStrings(v, f.variant.optional().?);
+        }
+    }
+
+    test "not an engine" {
+        // A Wwise bank isn't Godot's pack, and an Engine folder needs Binaries in it
+        var tree: Tree = try .init(&.{ "Kai.exe", "Init.pck", "Engine\\Config\\", "readme.txt" });
+        defer tree.deinit();
+        try testing.expectEqual(null, try ofTree(&tree, "Kai.exe"));
+    }
+};
+
+test {
+    _ = tests;
 }

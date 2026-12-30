@@ -94,11 +94,17 @@ fn inside(at: math.Point, monitors: []const W.Monitor) math.Point {
     return at;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "it's held away from its monitor's edges" {
-    const monitors = [_]W.Monitor{.{ .area = .{ .x = -1000, .y = 0, .width = 1000, .height = 800 }, .work = .{}, .dpiScale = 1, .primary = false, .hdr = false, .handle = 0 }};
-    try testing.expectEqual(math.Point{ .x = -100, .y = 100 }, inside(.{ .x = -1, .y = 5 }, &monitors));
-    try testing.expectEqual(math.Point{ .x = -500, .y = 400 }, inside(.{ .x = -500, .y = 400 }, &monitors));
-    try testing.expectEqual(math.Point{ .x = 5, .y = 5 }, inside(.{ .x = 5, .y = 5 }, &monitors));
+    test "it's held away from its monitor's edges" {
+        const monitors = [_]W.Monitor{.{ .area = .{ .x = -1000, .y = 0, .width = 1000, .height = 800 }, .work = .{}, .dpiScale = 1, .primary = false, .hdr = false, .handle = 0 }};
+        try testing.expectEqual(math.Point{ .x = -100, .y = 100 }, inside(.{ .x = -1, .y = 5 }, &monitors));
+        try testing.expectEqual(math.Point{ .x = -500, .y = 400 }, inside(.{ .x = -500, .y = 400 }, &monitors));
+        try testing.expectEqual(math.Point{ .x = 5, .y = 5 }, inside(.{ .x = 5, .y = 5 }, &monitors));
+    }
+};
+
+test {
+    _ = tests;
 }

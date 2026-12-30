@@ -1,6 +1,4 @@
 //! Holds a thread that has loaded a DLL until ours is in it.
-
-const std = @import("std");
 const os = @import("lib_os");
 const Heard = @import("Method.zig").Heard;
 
@@ -31,22 +29,30 @@ fn loaded(within: *const Within, _: anytype, _: i32) void {
     os.Loads.settle();
 }
 
-test "a DLL's told of before whoever loads it carries on" {
-    const testing = std.testing;
-    const name = for ([_][]const u8{ "mscms.dll", "hid.dll", "winmm.dll", "xinput9_1_0.dll" }) |n| {
-        if (os.module.findBase(n) == null) break n;
-    } else return error.SkipZigTest;
-    var told: os.atomic.Value(bool) = .init(false);
-    const loads = try os.Loads.create(testing.allocator, &told, &.{.{ .name = name, .ready = struct {
-        fn ready(ctx: *anyopaque, _: usize) void {
-            os.thread.sleepMs(50);
-            @as(*os.atomic.Value(bool), @ptrCast(@alignCast(ctx))).store(true, .release);
-        }
-    }.ready }});
-    const l = try start();
-    defer if (!l.stop() or !@import("root.zig").deinit()) @panic("a call never left a hook");
-    defer loads.destroy();
-    const dll = try os.Library.open(testing.allocator, name);
-    defer dll.close();
-    try testing.expect(told.load(.acquire));
+const tests = struct {
+    const std = @import("std");
+
+    test "a DLL's told of before whoever loads it carries on" {
+        const testing = std.testing;
+        const name = for ([_][]const u8{ "mscms.dll", "hid.dll", "winmm.dll", "xinput9_1_0.dll" }) |n| {
+            if (os.module.findBase(n) == null) break n;
+        } else return error.SkipZigTest;
+        var told: os.atomic.Value(bool) = .init(false);
+        const loads = try os.Loads.create(testing.allocator, &told, &.{.{ .name = name, .ready = struct {
+            fn ready(ctx: *anyopaque, _: usize) void {
+                os.thread.sleepMs(50);
+                @as(*os.atomic.Value(bool), @ptrCast(@alignCast(ctx))).store(true, .release);
+            }
+        }.ready }});
+        const l = try start();
+        defer if (!l.stop() or !@import("root.zig").deinit()) @panic("a call never left a hook");
+        defer loads.destroy();
+        const dll = try os.Library.open(testing.allocator, name);
+        defer dll.close();
+        try testing.expect(told.load(.acquire));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -67,23 +67,29 @@ fn isNear(a: usize, b: usize) bool {
     return dist <= arch.near_range;
 }
 
-fn caveTarget(x: u32) callconv(.c) u32 {
-    return x + 42;
-}
-
-test "padding and slack, skipping what's turned down" {
-    const testing = std.testing;
-    const target = @intFromPtr(&caveTarget);
-    const cave = findCodeCave(target, 14, null) orelse return error.SkipZigTest;
-    try testing.expect(isNear(cave, target));
-    for (@as([*]const u8, @ptrFromInt(cave))[0..14]) |b| try testing.expect(b == 0x00 or b == 0xCC);
-
-    if (findCodeCave(target, 14, .{ .context = &cave, .accept = struct {
-        fn f(context: ?*const anyopaque, at: usize, len: usize) bool {
-            const taken: *const usize = @ptrCast(@alignCast(context.?));
-            return at + len <= taken.* or at >= taken.* + 14;
-        }
-    }.f })) |other| {
-        try testing.expect(other + 14 <= cave or other >= cave + 14);
+const tests = struct {
+    fn caveTarget(x: u32) callconv(.c) u32 {
+        return x + 42;
     }
+
+    test "padding and slack, skipping what's turned down" {
+        const testing = std.testing;
+        const target = @intFromPtr(&caveTarget);
+        const cave = findCodeCave(target, 14, null) orelse return error.SkipZigTest;
+        try testing.expect(isNear(cave, target));
+        for (@as([*]const u8, @ptrFromInt(cave))[0..14]) |b| try testing.expect(b == 0x00 or b == 0xCC);
+
+        if (findCodeCave(target, 14, .{ .context = &cave, .accept = struct {
+            fn f(context: ?*const anyopaque, at: usize, len: usize) bool {
+                const taken: *const usize = @ptrCast(@alignCast(context.?));
+                return at + len <= taken.* or at >= taken.* + 14;
+            }
+        }.f })) |other| {
+            try testing.expect(other + 14 <= cave or other >= cave + 14);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

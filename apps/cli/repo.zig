@@ -154,52 +154,58 @@ fn dateOf(a: std.mem.Allocator, seconds: i64) ![]const u8 {
     return std.fmt.allocPrint(a, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{ year.year, month.month.numeric(), month.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's published is found where it's put, signed, and only with its key after" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const api = try @import("shared_units").init(a);
-    var out: std.Io.Writer.Allocating = .init(a);
-    var wrong: std.Io.Writer.Allocating = .init(a);
-    const s: Sdk = .{ .a = a, .io = io, .out = &out.writer, .wrong = &wrong.writer, .api = &api };
-    const repository = try std.fs.path.join(a, &.{ top, "plugins" });
-    const key = try std.fs.path.join(a, &.{ top, "secret.key" });
-    try testing.expect(try makeKey(io, &out.writer, &wrong.writer, key));
-    try testing.expect(!try makeKey(io, &out.writer, &wrong.writer, key));
+    test "what's published is found where it's put, signed, and only with its key after" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const api = try @import("shared_units").init(a);
+        var out: std.Io.Writer.Allocating = .init(a);
+        var wrong: std.Io.Writer.Allocating = .init(a);
+        const s: Sdk = .{ .a = a, .io = io, .out = &out.writer, .wrong = &wrong.writer, .api = &api };
+        const repository = try std.fs.path.join(a, &.{ top, "plugins" });
+        const key = try std.fs.path.join(a, &.{ top, "secret.key" });
+        try testing.expect(try makeKey(io, &out.writer, &wrong.writer, key));
+        try testing.expect(!try makeKey(io, &out.writer, &wrong.writer, key));
 
-    for ([_][]const u8{ "1.2.0", "1.10.0", "1.3.0" }) |version| {
-        var f = (try Folder.open(s, repository, key)).?;
-        try testing.expect(!f.has("tools", version));
-        var why: []const u8 = "";
-        const text = try std.fmt.allocPrint(a, "namespace Tools;\nconst plugin: Wraith.Plugin = {{ title: \"Tools\", version: \"{s}\" }};", .{version});
-        const wrp = plugins.Package.pack(a, &api, &.{.{ .path = plugins.file_name, .data = text }}, &.{}, &why) catch |err| {
-            std.debug.print("{s}\n", .{why});
-            return err;
-        };
-        try testing.expect(try f.add(.{ .id = "tools", .version = version, .wrp = wrp }));
-        try testing.expect(f.has("tools", version));
+        for ([_][]const u8{ "1.2.0", "1.10.0", "1.3.0" }) |version| {
+            var f = (try Folder.open(s, repository, key)).?;
+            try testing.expect(!f.has("tools", version));
+            var why: []const u8 = "";
+            const text = try std.fmt.allocPrint(a, "namespace Tools;\nconst plugin: Wraith.Plugin = {{ title: \"Tools\", version: \"{s}\" }};", .{version});
+            const wrp = plugins.Package.pack(a, &api, &.{.{ .path = plugins.file_name, .data = text }}, &.{}, &why) catch |err| {
+                std.debug.print("{s}\n", .{why});
+                return err;
+            };
+            try testing.expect(try f.add(.{ .id = "tools", .version = version, .wrp = wrp }));
+            try testing.expect(f.has("tools", version));
+        }
+        try testing.expectEqual(null, try Folder.open(s, repository, null));
+        const other = try std.fs.path.join(a, &.{ top, "other.key" });
+        try testing.expect(try makeKey(io, &out.writer, &wrong.writer, other));
+        try testing.expectEqual(null, try Folder.open(s, repository, other));
+
+        var why: installing.Why = .{ .a = a };
+        const found = try catalog.Repository.look(a, &api, io, repository, &why);
+        try testing.expect(found.added.key != null);
+        const releases = found.plugins.plugins.slice()[0].releases.slice();
+        for ([_][]const u8{ "1.10.0", "1.3.0", "1.2.0" }, releases) |version, *r| try testing.expectEqualStrings(version, r.manifest.plugin.version.slice());
+        try testing.expectEqualStrings("tools-1.10.0.wrp", releases[0].file.slice());
     }
-    try testing.expectEqual(null, try Folder.open(s, repository, null));
-    const other = try std.fs.path.join(a, &.{ top, "other.key" });
-    try testing.expect(try makeKey(io, &out.writer, &wrong.writer, other));
-    try testing.expectEqual(null, try Folder.open(s, repository, other));
 
-    var why: installing.Why = .{ .a = a };
-    const found = try catalog.Repository.look(a, &api, io, repository, &why);
-    try testing.expect(found.added.key != null);
-    const releases = found.plugins.plugins.slice()[0].releases.slice();
-    for ([_][]const u8{ "1.10.0", "1.3.0", "1.2.0" }, releases) |version, *r| try testing.expectEqualStrings(version, r.manifest.plugin.version.slice());
-    try testing.expectEqualStrings("tools-1.10.0.wrp", releases[0].file.slice());
-}
+    test "dates are like the site's" {
+        const text = try dateOf(testing.allocator, 1797573220);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings("2026-12-18T05:53:40Z", text);
+    }
+};
 
-test "dates are like the site's" {
-    const text = try dateOf(testing.allocator, 1797573220);
-    defer testing.allocator.free(text);
-    try testing.expectEqualStrings("2026-12-18T05:53:40Z", text);
+test {
+    _ = tests;
 }

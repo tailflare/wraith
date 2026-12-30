@@ -440,50 +440,53 @@ fn setScope(s: *Settings, at: At, to: W.SettingScope) void {
     done(at.name, s.api.settings().setScope(at.name, to));
 }
 
-test "Wraith's page is first, with the shell's after its own" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var all: [4]W.SettingGroup = undefined;
-    for (&all, [_][]const u8{ "wraith.shell", "wraith.studio", "wraith", "wraith.workbench" }) |*g, id| g.* = .{
-        .plugin = .from(id),
-        .pluginTitle = .from(id),
-        .name = .from(id),
-        .label = .from("Overlay"),
-        .help = .empty,
-        .order = 0,
-        .settings = .empty,
-    };
-    const out = try arranged(arena.allocator(), &all);
-    for ([_][]const u8{ "wraith", "wraith.shell", "wraith.studio", "wraith.workbench" }, out) |want, g| try std.testing.expectEqualStrings(want, g.plugin.slice());
-    try std.testing.expectEqualStrings("Wraith", out[1].pluginTitle.slice());
-    try std.testing.expect(sameLabel(out[0..1], &out[1]) and !sameLabel(out[0..2], &out[2]));
-}
+const tests = struct {
+    test "Wraith's page is first, with the shell's after its own" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        var all: [4]W.SettingGroup = undefined;
+        for (&all, [_][]const u8{ "wraith.shell", "wraith.studio", "wraith", "wraith.workbench" }) |*g, id| g.* = .{
+            .plugin = .from(id),
+            .pluginTitle = .from(id),
+            .name = .from(id),
+            .label = .from("Overlay"),
+            .help = .empty,
+            .order = 0,
+            .settings = .empty,
+        };
+        const out = try arranged(arena.allocator(), &all);
+        for ([_][]const u8{ "wraith", "wraith.shell", "wraith.studio", "wraith.workbench" }, out) |want, g| try std.testing.expectEqualStrings(want, g.plugin.slice());
+        try std.testing.expectEqualStrings("Wraith", out[1].pluginTitle.slice());
+        try std.testing.expect(sameLabel(out[0..1], &out[1]) and !sameLabel(out[0..2], &out[2]));
+    }
 
-test "the tree has a plugin's sections once it's unfolded, in their order" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var all: [5]W.SettingGroup = undefined;
-    for (&all, [_][3][]const u8{ .{ "wraith", "Undo", "1" }, .{ "wraith", "Overlay", "-5" }, .{ "wraith.shell", "Audio", "-4" }, .{ "wraith.shell", "Overlay", "-5" }, .{ "wraith.studio", "Keys", "0" } }) |*g, x| g.* = .{
-        .plugin = .from(x[0]),
-        .pluginTitle = .from(x[0]),
-        .name = .from(x[1]),
-        .label = .from(x[1]),
-        .help = .empty,
-        .order = try std.fmt.parseInt(i32, x[2], 10),
-        .settings = .empty,
-    };
-    const list_ = try arranged(a, &all);
-    var open: std.hash_map.Auto(u64, void) = .empty;
-    defer open.deinit(std.testing.allocator);
-    const closed = try rowsOf(a, list_, &open);
-    try std.testing.expectEqual(3, closed.len);
-    try std.testing.expect(closed[0].folds and !closed[1].folds);
-    try open.put(std.testing.allocator, closed[0].key(), {});
-    const rows = try rowsOf(a, list_, &open);
-    for ([_][]const u8{ "wraith", "Overlay", "Audio", "Undo", "wraith.studio", "All keys" }, rows) |want, row| try std.testing.expectEqualStrings(want, row.label);
-}
+    test "the tree has a plugin's sections once it's unfolded, in their order" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var all: [5]W.SettingGroup = undefined;
+        for (&all, [_][3][]const u8{ .{ "wraith", "Undo", "1" }, .{ "wraith", "Overlay", "-5" }, .{ "wraith.shell", "Audio", "-4" }, .{ "wraith.shell", "Overlay", "-5" }, .{ "wraith.studio", "Keys", "0" } }) |*g, x| g.* = .{
+            .plugin = .from(x[0]),
+            .pluginTitle = .from(x[0]),
+            .name = .from(x[1]),
+            .label = .from(x[1]),
+            .help = .empty,
+            .order = try std.fmt.parseInt(i32, x[2], 10),
+            .settings = .empty,
+        };
+        const list_ = try arranged(a, &all);
+        var open: std.hash_map.Auto(u64, void) = .empty;
+        defer open.deinit(std.testing.allocator);
+        const closed = try rowsOf(a, list_, &open);
+        try std.testing.expectEqual(3, closed.len);
+        try std.testing.expect(closed[0].folds and !closed[1].folds);
+        try open.put(std.testing.allocator, closed[0].key(), {});
+        const rows = try rowsOf(a, list_, &open);
+        for ([_][]const u8{ "wraith", "Overlay", "Audio", "Undo", "wraith.studio", "All keys" }, rows) |want, row| try std.testing.expectEqualStrings(want, row.label);
+    }
+};
 
 test {
+    _ = tests;
     _ = value;
 }

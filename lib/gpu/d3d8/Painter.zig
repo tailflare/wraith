@@ -176,11 +176,17 @@ pub fn setPipeline(d: *D.IDirect3DDevice8) void {
     }) |s| _ = d.SetTextureStageState(0, s[0], s[1]);
 }
 
-test projectionOver {
-    const m = projectionOver(.{ 10, 20, 30, 60 });
-    // Its corners land on clip space's
-    for ([_][4]f32{ .{ 10, 0, -1, 0 }, .{ 30, 0, 1, 0 }, .{ 20, 1, 1, 0 }, .{ 60, 1, -1, 0 } }) |c| {
-        const axis: usize = @intFromFloat(c[1]);
-        try std.testing.expectApproxEqAbs(c[2], c[0] * m[axis][axis] + m[3][axis], 1e-6);
+const tests = struct {
+    test projectionOver {
+        const m = projectionOver(.{ 10, 20, 30, 60 });
+        // Its corners land on clip space's
+        for ([_][4]f32{ .{ 10, 0, -1, 0 }, .{ 30, 0, 1, 0 }, .{ 20, 1, 1, 0 }, .{ 60, 1, -1, 0 } }) |c| {
+            const axis: usize = @intFromFloat(c[1]);
+            try std.testing.expectApproxEqAbs(c[2], c[0] * m[axis][axis] + m[3][axis], 1e-6);
+        }
     }
+};
+
+test {
+    _ = tests;
 }

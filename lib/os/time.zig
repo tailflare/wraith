@@ -73,14 +73,20 @@ fn ofFile(time: sys.Win32.Foundation.FILETIME) i64 {
     return @divFloor(n - unix_start, 10_000);
 }
 
-test "the clock moves forward" {
-    const a = nanos();
-    sys.Win32.System.Threading.Sleep(2);
-    try std.testing.expect(nanos() > a);
-    try std.testing.expect(local().hour < 24 and local().minute < 60);
-    // After 2025, and no zone's more than 14 hours from it
-    try std.testing.expect(unix() > 1735689600000);
-    try std.testing.expect(@abs(localOf(unix()) - unix()) <= 14 * std.time.ms_per_hour + 1000);
-    const day = @mod(@divFloor(localOf(unix()), std.time.ms_per_min), 24 * 60);
-    try std.testing.expect(@abs(day - (@as(i64, local().hour) * 60 + local().minute)) <= 1 or day == 0);
+const tests = struct {
+    test "the clock moves forward" {
+        const a = nanos();
+        sys.Win32.System.Threading.Sleep(2);
+        try std.testing.expect(nanos() > a);
+        try std.testing.expect(local().hour < 24 and local().minute < 60);
+        // After 2025, and no zone's more than 14 hours from it
+        try std.testing.expect(unix() > 1735689600000);
+        try std.testing.expect(@abs(localOf(unix()) - unix()) <= 14 * std.time.ms_per_hour + 1000);
+        const day = @mod(@divFloor(localOf(unix()), std.time.ms_per_min), 24 * 60);
+        try std.testing.expect(@abs(day - (@as(i64, local().hour) * 60 + local().minute)) <= 1 or day == 0);
+    }
+};
+
+test {
+    _ = tests;
 }

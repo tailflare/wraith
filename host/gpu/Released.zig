@@ -105,39 +105,45 @@ pub fn Released(comptime Handle: type, comptime Known: type) type {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "one that's let go of is known while it's set, and another with its handle is another" {
-    const Known = struct {
-        drops: *u32,
+    test "one that's let go of is known while it's set, and another with its handle is another" {
+        const Known = struct {
+            drops: *u32,
 
-        pub fn placed(_: *@This(), _: ?*const anyopaque) void {}
+            pub fn placed(_: *@This(), _: ?*const anyopaque) void {}
 
-        pub fn gone(k: *@This(), _: ?*const anyopaque) void {
-            k.drops.* += 1;
-        }
-    };
-    var drops: u32 = 0;
-    var x: Released(u64, Known) = .{ .a = testing.allocator };
-    defer _ = x.deinit("things");
-    const at = 16;
-    try x.add(at, .{ .drops = &drops });
-    const first = x.numberOf(at);
-    // The same again
-    try x.add(at, .{ .drops = &drops });
-    try testing.expectEqual(first, x.numberOf(at));
-    try testing.expectEqual(1, drops);
-    x.released(at, first);
-    x.sweep(&.{at});
-    try testing.expect(x.find(at) != null);
-    try x.add(at, .{ .drops = &drops });
-    try testing.expect(x.numberOf(at) != first);
-    // It was the first that was
-    x.released(at, first);
-    x.sweep(&.{});
-    try testing.expect(x.find(at) != null);
-    x.released(at, x.numberOf(at));
-    x.sweep(&.{});
-    try testing.expectEqual(null, x.find(at));
-    try testing.expectEqual(3, drops);
+            pub fn gone(k: *@This(), _: ?*const anyopaque) void {
+                k.drops.* += 1;
+            }
+        };
+        var drops: u32 = 0;
+        var x: Released(u64, Known) = .{ .a = testing.allocator };
+        defer _ = x.deinit("things");
+        const at = 16;
+        try x.add(at, .{ .drops = &drops });
+        const first = x.numberOf(at);
+        // The same again
+        try x.add(at, .{ .drops = &drops });
+        try testing.expectEqual(first, x.numberOf(at));
+        try testing.expectEqual(1, drops);
+        x.released(at, first);
+        x.sweep(&.{at});
+        try testing.expect(x.find(at) != null);
+        try x.add(at, .{ .drops = &drops });
+        try testing.expect(x.numberOf(at) != first);
+        // It was the first that was
+        x.released(at, first);
+        x.sweep(&.{});
+        try testing.expect(x.find(at) != null);
+        x.released(at, x.numberOf(at));
+        x.sweep(&.{});
+        try testing.expectEqual(null, x.find(at));
+        try testing.expectEqual(3, drops);
+    }
+};
+
+test {
+    _ = tests;
 }

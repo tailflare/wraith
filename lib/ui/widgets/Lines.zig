@@ -402,75 +402,81 @@ fn copy(l: *const Lines, only_picked: bool) !void {
     c.ImGui_SetClipboardText(out.items[0 .. out.items.len - 1 :0]);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn filled(texts: []const []const u8) Lines {
-    var l: Lines = .init(testing.allocator);
-    for (texts) |text| l.add(.{ .at = 0, .text = text });
-    return l;
-}
+    fn filled(texts: []const []const u8) Lines {
+        var l: Lines = .init(testing.allocator);
+        for (texts) |text| l.add(.{ .at = 0, .text = text });
+        return l;
+    }
 
-test "wrapped at spaces, at line breaks, and in the middle of what's too long" {
-    var l = filled(&.{ "one two three", "a\r\nb\n", "", "abcdefghijkl" });
-    defer l.deinit();
-    l.times = false;
-    try l.lay(8);
-    // Too narrow to show what's before the text
-    const said = [_][]const u8{ "one two", "three", "a", "b", "", "abcdefgh", "ijkl" };
-    try testing.expectEqual(said.len, l.rows.items.len);
-    for (said, l.rows.items) |text, row| try testing.expectEqualStrings(text, l.textOf(l.all.items[row.line])[row.start..][0..row.len]);
-}
+    test "wrapped at spaces, at line breaks, and in the middle of what's too long" {
+        var l = filled(&.{ "one two three", "a\r\nb\n", "", "abcdefghijkl" });
+        defer l.deinit();
+        l.times = false;
+        try l.lay(8);
+        // Too narrow to show what's before the text
+        const said = [_][]const u8{ "one two", "three", "a", "b", "", "abcdefgh", "ijkl" };
+        try testing.expectEqual(said.len, l.rows.items.len);
+        for (said, l.rows.items) |text, row| try testing.expectEqualStrings(text, l.textOf(l.all.items[row.line])[row.start..][0..row.len]);
+    }
 
-test "new ones are laid out after the rest, if they pass" {
-    var l = filled(&.{"first"});
-    defer l.deinit();
-    try l.lay(80);
-    l.add(.{ .level = .err, .at = 0, .from = "hook", .text = "second" });
-    try l.lay(80);
-    try testing.expectEqual(2, l.keys.items.len);
-    try testing.expectEqual(1, l.errors);
-    l.level = @backingInt(Level.warn);
-    l.stale = true;
-    try l.lay(80);
-    try testing.expectEqualSlices(u64, &.{1}, l.keys.items);
-    l.level = @backingInt(Level.trace);
-    try l.filter.set(testing.allocator, "FIRST");
-    l.stale = true;
-    try l.lay(80);
-    try testing.expectEqualSlices(u64, &.{0}, l.keys.items);
-    // By who it's from too
-    try l.filter.set(testing.allocator, "hoo");
-    l.stale = true;
-    try l.lay(80);
-    try testing.expectEqualSlices(u64, &.{1}, l.keys.items);
-}
+    test "new ones are laid out after the rest, if they pass" {
+        var l = filled(&.{"first"});
+        defer l.deinit();
+        try l.lay(80);
+        l.add(.{ .level = .err, .at = 0, .from = "hook", .text = "second" });
+        try l.lay(80);
+        try testing.expectEqual(2, l.keys.items.len);
+        try testing.expectEqual(1, l.errors);
+        l.level = @backingInt(Level.warn);
+        l.stale = true;
+        try l.lay(80);
+        try testing.expectEqualSlices(u64, &.{1}, l.keys.items);
+        l.level = @backingInt(Level.trace);
+        try l.filter.set(testing.allocator, "FIRST");
+        l.stale = true;
+        try l.lay(80);
+        try testing.expectEqualSlices(u64, &.{0}, l.keys.items);
+        // By who it's from too
+        try l.filter.set(testing.allocator, "hoo");
+        l.stale = true;
+        try l.lay(80);
+        try testing.expectEqualSlices(u64, &.{1}, l.keys.items);
+    }
 
-test "the oldest go, with what's picked keeping its line" {
-    var l: Lines = .init(testing.allocator);
-    defer l.deinit();
-    const each = @sizeOf(Line) + 4;
-    l.limit = 800 * each;
-    var buf: [16]u8 = undefined;
-    for (0..800) |i| l.add(.{ .at = 0, .text = try std.fmt.bufPrint(&buf, "{d:0>4}", .{i}) });
-    try l.lay(80);
-    l.picks.click(l.keys.items, 0, false, false);
-    l.picks.click(l.keys.items, 799, true, false);
-    l.add(.{ .at = 0, .text = "last" });
-    try testing.expectEqual(701, l.all.items.len);
-    try testing.expectEqual(100, l.following.gone);
-    try l.lay(80);
-    try testing.expectEqual(1, l.picks.keys.count());
-    try testing.expectEqualStrings("0799", l.textOf(l.all.items[799 - @as(usize, @intCast(l.first))]));
-    try testing.expectEqualStrings("last", l.textOf(l.all.getLast()));
-    l.setLimit(80 * each);
-    try testing.expectEqual(70, l.all.items.len);
-    try testing.expectEqualStrings("last", l.textOf(l.all.getLast()));
-    l.clear();
-    try l.lay(80);
-    try testing.expectEqual(0, l.rows.items.len);
-}
+    test "the oldest go, with what's picked keeping its line" {
+        var l: Lines = .init(testing.allocator);
+        defer l.deinit();
+        const each = @sizeOf(Line) + 4;
+        l.limit = 800 * each;
+        var buf: [16]u8 = undefined;
+        for (0..800) |i| l.add(.{ .at = 0, .text = try std.fmt.bufPrint(&buf, "{d:0>4}", .{i}) });
+        try l.lay(80);
+        l.picks.click(l.keys.items, 0, false, false);
+        l.picks.click(l.keys.items, 799, true, false);
+        l.add(.{ .at = 0, .text = "last" });
+        try testing.expectEqual(701, l.all.items.len);
+        try testing.expectEqual(100, l.following.gone);
+        try l.lay(80);
+        try testing.expectEqual(1, l.picks.keys.count());
+        try testing.expectEqualStrings("0799", l.textOf(l.all.items[799 - @as(usize, @intCast(l.first))]));
+        try testing.expectEqualStrings("last", l.textOf(l.all.getLast()));
+        l.setLimit(80 * each);
+        try testing.expectEqual(70, l.all.items.len);
+        try testing.expectEqualStrings("last", l.textOf(l.all.getLast()));
+        l.clear();
+        try l.lay(80);
+        try testing.expectEqual(0, l.rows.items.len);
+    }
 
-test clock {
-    var buf: [16]u8 = undefined;
-    try testing.expectEqualStrings("12:04:11.204", clock(&buf, 5 * std.time.ms_per_day + 43451204));
+    test clock {
+        var buf: [16]u8 = undefined;
+        try testing.expectEqualStrings("12:04:11.204", clock(&buf, 5 * std.time.ms_per_day + 43451204));
+    }
+};
+
+test {
+    _ = tests;
 }

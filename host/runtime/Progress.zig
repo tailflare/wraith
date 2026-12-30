@@ -85,31 +85,37 @@ fn destroy(t: *Things.Thing) void {
     gpa.destroy(p);
 }
 
-const testing = std.testing;
-const Harness = @import("Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("Harness.zig");
 
-test "what plugins work on is seen by all till it's dropped or they unload" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const theirs: W.Tasks = .from(&h.plugins[0].tasks);
-    const ours: W.Tasks = .from(&h.plugins[1].tasks);
-    const one = theirs.progress("Listing assets");
-    const two = theirs.progress("Reading names");
-    defer two.drop();
-    one.set(3, 10);
-    {
-        const all = ours.allProgress();
-        try testing.expectEqual(2, all.len);
-        try testing.expectEqualStrings("Listing assets", all[0].title.slice());
-        try testing.expectEqual(3, all[0].done);
-        try testing.expectEqual(10, all[0].total.get());
-        try testing.expectEqual(null, all[1].total.get());
+    test "what plugins work on is seen by all till it's dropped or they unload" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const theirs: W.Tasks = .from(&h.plugins[0].tasks);
+        const ours: W.Tasks = .from(&h.plugins[1].tasks);
+        const one = theirs.progress("Listing assets");
+        const two = theirs.progress("Reading names");
+        defer two.drop();
+        one.set(3, 10);
+        {
+            const all = ours.allProgress();
+            try testing.expectEqual(2, all.len);
+            try testing.expectEqualStrings("Listing assets", all[0].title.slice());
+            try testing.expectEqual(3, all[0].done);
+            try testing.expectEqual(10, all[0].total.get());
+            try testing.expectEqual(null, all[1].total.get());
+        }
+        one.drop();
+        try testing.expectEqual(1, ours.allProgress().len);
+        h.plugins[0].tasks.cancel();
+        h.plugins[0].things.close();
+        try testing.expectEqual(0, ours.allProgress().len);
+        try testing.expect(theirs.progress("More").table == null);
     }
-    one.drop();
-    try testing.expectEqual(1, ours.allProgress().len);
-    h.plugins[0].tasks.cancel();
-    h.plugins[0].things.close();
-    try testing.expectEqual(0, ours.allProgress().len);
-    try testing.expect(theirs.progress("More").table == null);
+};
+
+test {
+    _ = tests;
 }

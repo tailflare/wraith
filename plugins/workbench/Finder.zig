@@ -280,9 +280,15 @@ fn go(f: *Finder, row: Row, new: bool) void {
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's written as a place, and not what'd be scanned for" {
-    for ([_][]const u8{ "[game.exe+0x10]", "0x1000", "game.exe+10", "user32.dll!GetMessageW" }) |text| try testing.expect(isLocation(text));
-    for ([_][]const u8{ "player", "48 8B ?? 05", "scripts/a.wrs" }) |text| try testing.expect(!isLocation(text));
+    test "what's written as a place, and not what'd be scanned for" {
+        for ([_][]const u8{ "[game.exe+0x10]", "0x1000", "game.exe+10", "user32.dll!GetMessageW" }) |text| try testing.expect(isLocation(text));
+        for ([_][]const u8{ "player", "48 8B ?? 05", "scripts/a.wrs" }) |text| try testing.expect(!isLocation(text));
+    }
+};
+
+test {
+    _ = tests;
 }

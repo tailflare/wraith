@@ -274,77 +274,83 @@ pub fn transformOf(m: Mat4d) W.Transform {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test isNothing {
-    var e = unposed(@fromBackingInt(1));
-    try testing.expect(isNothing(&e));
-    e.rotation = .from(Quatd.fromAxisAngle(.unit_y, std.math.degreesToRadians(0.1)));
-    try testing.expect(!isNothing(&e));
-    e.rotation = .from(Quatd.identity);
-    e.position = .from(Vec3d.zero);
-    e.scale = .from(Vec3d.one);
-    try testing.expect(isNothing(&e));
-}
+    test isNothing {
+        var e = unposed(@fromBackingInt(1));
+        try testing.expect(isNothing(&e));
+        e.rotation = .from(Quatd.fromAxisAngle(.unit_y, std.math.degreesToRadians(0.1)));
+        try testing.expect(!isNothing(&e));
+        e.rotation = .from(Quatd.identity);
+        e.position = .from(Vec3d.zero);
+        e.scale = .from(Vec3d.one);
+        try testing.expect(isNothing(&e));
+    }
 
-test put {
-    var all: std.ArrayList(W.BoneOverride) = .empty;
-    defer all.deinit(testing.allocator);
-    var e = unposed(@fromBackingInt(1));
-    e.position = .from(Vec3d.one);
-    try put(testing.allocator, &all, e);
-    e.bone = @fromBackingInt(2);
-    try put(testing.allocator, &all, e);
-    e.position = .from(Vec3d.init(2, 2, 2));
-    try put(testing.allocator, &all, e);
-    try testing.expectEqual(2, all.items.len);
-    try testing.expectEqual(2, all.items[1].position.get().?.x);
-    try put(testing.allocator, &all, unposed(@fromBackingInt(1)));
-    try testing.expectEqual(1, all.items.len);
-}
+    test put {
+        var all: std.ArrayList(W.BoneOverride) = .empty;
+        defer all.deinit(testing.allocator);
+        var e = unposed(@fromBackingInt(1));
+        e.position = .from(Vec3d.one);
+        try put(testing.allocator, &all, e);
+        e.bone = @fromBackingInt(2);
+        try put(testing.allocator, &all, e);
+        e.position = .from(Vec3d.init(2, 2, 2));
+        try put(testing.allocator, &all, e);
+        try testing.expectEqual(2, all.items.len);
+        try testing.expectEqual(2, all.items[1].position.get().?.x);
+        try put(testing.allocator, &all, unposed(@fromBackingInt(1)));
+        try testing.expectEqual(1, all.items.len);
+    }
 
-test parentOf {
-    const id = struct {
-        fn id(n: u64) W.PartId {
-            return @fromBackingInt(n);
-        }
-    }.id;
-    const bones = [_]W.Bone{
-        .{ .id = id(1), .name = .empty, .parent = .none, .copies = .from(id(90)) },
-        .{ .id = id(2), .name = .empty, .parent = .from(0) },
-        .{ .id = id(3), .name = .empty, .parent = .from(1) },
-    };
-    try testing.expectEqual(id(2), parentOf(&bones, id(3)));
-    try testing.expectEqual(null, parentOf(&bones, id(2)));
-    try testing.expectEqual(null, parentOf(&bones, id(9)));
-}
+    test parentOf {
+        const id = struct {
+            fn id(n: u64) W.PartId {
+                return @fromBackingInt(n);
+            }
+        }.id;
+        const bones = [_]W.Bone{
+            .{ .id = id(1), .name = .empty, .parent = .none, .copies = .from(id(90)) },
+            .{ .id = id(2), .name = .empty, .parent = .from(0) },
+            .{ .id = id(3), .name = .empty, .parent = .from(1) },
+        };
+        try testing.expectEqual(id(2), parentOf(&bones, id(3)));
+        try testing.expectEqual(null, parentOf(&bones, id(2)));
+        try testing.expectEqual(null, parentOf(&bones, id(9)));
+    }
 
-test depthOf {
-    const bones = [_]W.Bone{
-        .{ .id = @fromBackingInt(1), .name = .empty, .parent = .none },
-        .{ .id = @fromBackingInt(2), .name = .empty, .parent = .from(0), .copies = .from(@as(W.PartId, @fromBackingInt(90))) },
-        .{ .id = @fromBackingInt(3), .name = .empty, .parent = .from(1) },
-        .{ .id = @fromBackingInt(4), .name = .empty, .parent = .from(2) },
-        .{ .id = @fromBackingInt(5), .name = .empty, .parent = .from(0) },
-    };
-    for ([_]u32{ 0, 0, 1, 2, 1 }, 0..) |want, i| try testing.expectEqual(want, depthOf(&bones, @intCast(i)));
-}
+    test depthOf {
+        const bones = [_]W.Bone{
+            .{ .id = @fromBackingInt(1), .name = .empty, .parent = .none },
+            .{ .id = @fromBackingInt(2), .name = .empty, .parent = .from(0), .copies = .from(@as(W.PartId, @fromBackingInt(90))) },
+            .{ .id = @fromBackingInt(3), .name = .empty, .parent = .from(1) },
+            .{ .id = @fromBackingInt(4), .name = .empty, .parent = .from(2) },
+            .{ .id = @fromBackingInt(5), .name = .empty, .parent = .from(0) },
+        };
+        for ([_]u32{ 0, 0, 1, 2, 1 }, 0..) |want, i| try testing.expectEqual(want, depthOf(&bones, @intCast(i)));
+    }
 
-test topsOf {
-    const id = struct {
-        fn id(n: u64) W.PartId {
-            return @fromBackingInt(n);
-        }
-    }.id;
-    // A head that can only be copied, a jaw and an eye on it, a lid on the eye, and one without a parent
-    const bones = [_]W.Bone{
-        .{ .id = id(1), .name = .empty, .parent = .none, .copies = .from(id(90)) },
-        .{ .id = id(2), .name = .empty, .parent = .from(0) },
-        .{ .id = id(3), .name = .empty, .parent = .from(0) },
-        .{ .id = id(4), .name = .empty, .parent = .from(2) },
-        .{ .id = id(5), .name = .empty, .parent = .none },
-    };
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualSlices(u32, &.{ 1, 2, 4 }, try topsOf(arena.allocator(), &bones));
+    test topsOf {
+        const id = struct {
+            fn id(n: u64) W.PartId {
+                return @fromBackingInt(n);
+            }
+        }.id;
+        // A head that can only be copied, a jaw and an eye on it, a lid on the eye, and one without a parent
+        const bones = [_]W.Bone{
+            .{ .id = id(1), .name = .empty, .parent = .none, .copies = .from(id(90)) },
+            .{ .id = id(2), .name = .empty, .parent = .from(0) },
+            .{ .id = id(3), .name = .empty, .parent = .from(0) },
+            .{ .id = id(4), .name = .empty, .parent = .from(2) },
+            .{ .id = id(5), .name = .empty, .parent = .none },
+        };
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualSlices(u32, &.{ 1, 2, 4 }, try topsOf(arena.allocator(), &bones));
+    }
+};
+
+test {
+    _ = tests;
 }

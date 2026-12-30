@@ -312,120 +312,126 @@ fn userOnly(gpa: Allocator) error{ OutOfMemory, Unexpected }!Security.PSECURITY_
     return out;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// A name no other test or process uses.
-fn testName(buf: []u8, comptime what: []const u8) []const u8 {
-    return std.fmt.bufPrint(buf, "lib-os-test-{d}-" ++ what, .{Threading.GetCurrentProcessId()}) catch unreachable;
-}
-
-test "a client and server talk both ways" {
-    const a = testing.allocator;
-    var buf: [64]u8 = undefined;
-    const name = testName(&buf, "talk");
-    var server: Server = try .init(a, name, .{ .first = true });
-    defer server.deinit();
-
-    var client = try connect(a, name, 1000);
-    defer client.deinit();
-    var conn = try server.accept(1000);
-    defer conn.deinit();
-
-    try client.writeAll("hi");
-    var got: [8]u8 = undefined;
-    try testing.expectEqualStrings("hi", got[0..try conn.read(&got)]);
-    try conn.writeAll("yo");
-    try testing.expectEqualStrings("yo", got[0..try client.read(&got)]);
-
-    try testing.expectEqual(Threading.GetCurrentProcessId(), client.serverPid());
-
-    // A second client gets its own instance
-    var other = try connect(a, name, 1000);
-    defer other.deinit();
-    var other_conn = try server.accept(1000);
-    defer other_conn.deinit();
-    try other.writeAll("2");
-    try testing.expectEqualStrings("2", got[0..try other_conn.read(&got)]);
-
-    // Gone reads as closed
-    client.shutdown();
-    client.deinit();
-    client = try connect(a, name, 1000);
-    try testing.expectError(error.Closed, conn.read(&got));
-}
-
-test "a pair talks both ways, and closes with its other end" {
-    var both = try pair(testing.allocator);
-    defer both.ours.deinit();
-    var theirs: Connection = try .init(both.theirs.handle);
-    try theirs.writeAll("hi");
-    var got: [8]u8 = undefined;
-    try testing.expectEqualStrings("hi", got[0..try both.ours.read(&got)]);
-    try both.ours.writeAll("yo");
-    try testing.expectEqualStrings("yo", got[0..try theirs.read(&got)]);
-    theirs.deinit();
-    try testing.expectError(error.Closed, both.ours.read(&got));
-}
-
-test "listing pipes" {
-    var buf: [64]u8 = undefined;
-    const name = testName(&buf, "listed");
-    var server: Server = try .init(testing.allocator, name, .{});
-    defer server.deinit();
-    const names = try list(testing.allocator, name[0 .. name.len - 1]);
-    defer {
-        for (names) |n| testing.allocator.free(n);
-        testing.allocator.free(names);
+    /// A name no other test or process uses.
+    fn testName(buf: []u8, comptime what: []const u8) []const u8 {
+        return std.fmt.bufPrint(buf, "lib-os-test-{d}-" ++ what, .{Threading.GetCurrentProcessId()}) catch unreachable;
     }
-    try testing.expectEqual(1, names.len);
-    try testing.expectEqualStrings(name, names[0]);
-}
 
-test "the first server of a name holds it" {
-    var buf: [64]u8 = undefined;
-    const name = testName(&buf, "first");
-    var server: Server = try .init(testing.allocator, name, .{ .first = true });
-    try testing.expectError(error.Taken, Server.init(testing.allocator, name, .{ .first = true }));
-    server.deinit();
-    var again: Server = try .init(testing.allocator, name, .{ .first = true });
-    again.deinit();
-}
+    test "a client and server talk both ways" {
+        const a = testing.allocator;
+        var buf: [64]u8 = undefined;
+        const name = testName(&buf, "talk");
+        var server: Server = try .init(a, name, .{ .first = true });
+        defer server.deinit();
 
-test "nobody serving, waiting and stopping" {
-    var buf: [64]u8 = undefined;
-    const name = testName(&buf, "nobody");
-    try testing.expectError(error.NotFound, connect(testing.allocator, name, 100));
+        var client = try connect(a, name, 1000);
+        defer client.deinit();
+        var conn = try server.accept(1000);
+        defer conn.deinit();
 
-    var server: Server = try .init(testing.allocator, name, .{});
-    defer server.deinit();
-    try testing.expectError(error.TimedOut, server.accept(10));
-    server.stop();
-    try testing.expectError(error.Stopped, server.accept(null));
-}
+        try client.writeAll("hi");
+        var got: [8]u8 = undefined;
+        try testing.expectEqualStrings("hi", got[0..try conn.read(&got)]);
+        try conn.writeAll("yo");
+        try testing.expectEqualStrings("yo", got[0..try client.read(&got)]);
 
-test "shutting down wakes a read in another thread" {
-    var buf: [64]u8 = undefined;
-    const name = testName(&buf, "shutdown");
-    var server: Server = try .init(testing.allocator, name, .{});
-    defer server.deinit();
-    var client = try connect(testing.allocator, name, 1000);
-    defer client.deinit();
-    var conn = try server.accept(1000);
-    defer conn.deinit();
+        try testing.expectEqual(Threading.GetCurrentProcessId(), client.serverPid());
 
-    const Reader = struct {
-        fn run(c: *Connection, result: *?Error!usize) void {
-            var got: [8]u8 = undefined;
-            result.* = c.read(&got);
+        // A second client gets its own instance
+        var other = try connect(a, name, 1000);
+        defer other.deinit();
+        var other_conn = try server.accept(1000);
+        defer other_conn.deinit();
+        try other.writeAll("2");
+        try testing.expectEqualStrings("2", got[0..try other_conn.read(&got)]);
+
+        // Gone reads as closed
+        client.shutdown();
+        client.deinit();
+        client = try connect(a, name, 1000);
+        try testing.expectError(error.Closed, conn.read(&got));
+    }
+
+    test "a pair talks both ways, and closes with its other end" {
+        var both = try pair(testing.allocator);
+        defer both.ours.deinit();
+        var theirs: Connection = try .init(both.theirs.handle);
+        try theirs.writeAll("hi");
+        var got: [8]u8 = undefined;
+        try testing.expectEqualStrings("hi", got[0..try both.ours.read(&got)]);
+        try both.ours.writeAll("yo");
+        try testing.expectEqualStrings("yo", got[0..try theirs.read(&got)]);
+        theirs.deinit();
+        try testing.expectError(error.Closed, both.ours.read(&got));
+    }
+
+    test "listing pipes" {
+        var buf: [64]u8 = undefined;
+        const name = testName(&buf, "listed");
+        var server: Server = try .init(testing.allocator, name, .{});
+        defer server.deinit();
+        const names = try list(testing.allocator, name[0 .. name.len - 1]);
+        defer {
+            for (names) |n| testing.allocator.free(n);
+            testing.allocator.free(names);
         }
-    };
-    var result: ?Error!usize = null;
-    const t = try std.Thread.spawn(.{}, Reader.run, .{ &client, &result });
-    // Writing while it reads, which a pipe without overlapped I/O would block
-    try client.writeAll("x");
-    var got: [8]u8 = undefined;
-    _ = try conn.read(&got);
-    client.shutdown();
-    t.join();
-    try testing.expectError(error.Closed, result.?);
+        try testing.expectEqual(1, names.len);
+        try testing.expectEqualStrings(name, names[0]);
+    }
+
+    test "the first server of a name holds it" {
+        var buf: [64]u8 = undefined;
+        const name = testName(&buf, "first");
+        var server: Server = try .init(testing.allocator, name, .{ .first = true });
+        try testing.expectError(error.Taken, Server.init(testing.allocator, name, .{ .first = true }));
+        server.deinit();
+        var again: Server = try .init(testing.allocator, name, .{ .first = true });
+        again.deinit();
+    }
+
+    test "nobody serving, waiting and stopping" {
+        var buf: [64]u8 = undefined;
+        const name = testName(&buf, "nobody");
+        try testing.expectError(error.NotFound, connect(testing.allocator, name, 100));
+
+        var server: Server = try .init(testing.allocator, name, .{});
+        defer server.deinit();
+        try testing.expectError(error.TimedOut, server.accept(10));
+        server.stop();
+        try testing.expectError(error.Stopped, server.accept(null));
+    }
+
+    test "shutting down wakes a read in another thread" {
+        var buf: [64]u8 = undefined;
+        const name = testName(&buf, "shutdown");
+        var server: Server = try .init(testing.allocator, name, .{});
+        defer server.deinit();
+        var client = try connect(testing.allocator, name, 1000);
+        defer client.deinit();
+        var conn = try server.accept(1000);
+        defer conn.deinit();
+
+        const Reader = struct {
+            fn run(c: *Connection, result: *?Error!usize) void {
+                var got: [8]u8 = undefined;
+                result.* = c.read(&got);
+            }
+        };
+        var result: ?Error!usize = null;
+        const t = try std.Thread.spawn(.{}, Reader.run, .{ &client, &result });
+        // Writing while it reads, which a pipe without overlapped I/O would block
+        try client.writeAll("x");
+        var got: [8]u8 = undefined;
+        _ = try conn.read(&got);
+        client.shutdown();
+        t.join();
+        try testing.expectError(error.Closed, result.?);
+    }
+};
+
+test {
+    _ = tests;
 }

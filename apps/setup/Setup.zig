@@ -211,69 +211,75 @@ fn stopAll(a: std.mem.Allocator, io: std.Io, dir: []const u8) void {
     }
 }
 
-const testing = std.testing;
-const Com = os.sys.Win32.System.Com;
+const tests = struct {
+    const testing = std.testing;
+    const Com = os.sys.Win32.System.Com;
 
-test "installed from a signed release, registered, and taken out again" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
-    defer Com.CoUninitialize();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const site: installing.FakeSite = .init(a, io, top);
-    try site.publish("1.2.3");
-    try site.makeCurrent("1.2.3");
-    try site.publish("1.3.0");
+    test "installed from a signed release, registered, and taken out again" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = testing.io;
+        _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
+        defer Com.CoUninitialize();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const site: installing.FakeSite = .init(a, io, top);
+        try site.publish("1.2.3");
+        try site.makeCurrent("1.2.3");
+        try site.publish("1.3.0");
 
-    const key = try std.fmt.allocPrint(a, "Software\\WraithTest-{d}", .{std.os.windows.GetCurrentProcessId()});
-    const places: Places = .{
-        .key = key,
-        .uninstall_key = try std.fmt.allocPrint(a, "{s}\\Uninstall", .{key}),
-        .scheme_key = try std.fmt.allocPrint(a, "{s}\\Scheme", .{key}),
-        .files = .{ .extension_key = try std.fmt.allocPrint(a, "{s}\\Extension", .{key}), .kind_key = try std.fmt.allocPrint(a, "{s}\\Kind", .{key}) },
-        .run_key = try std.fmt.allocPrint(a, "{s}\\Run", .{key}),
-        .start_menu = try std.fs.path.join(a, &.{ top, "menu" }),
-        .desktop = top,
-        .path = false,
-    };
-    defer os.registry.deleteKey(a, .user, key) catch {};
-    const dir = try std.fs.path.join(a, &.{ top, "Programs", "Wraith" });
-    var why: Why = .{ .a = a };
-    errdefer std.debug.print("{s}\n", .{why.text});
-    const choices: Choices = .{ .dir = dir, .on_path = false, .on_desktop = true, .places = places, .source = try site.source() };
-    try testing.expectEqualStrings("1.2.3", try install(a, io, choices, .{}, &why));
+        const key = try std.fmt.allocPrint(a, "Software\\WraithTest-{d}", .{std.os.windows.GetCurrentProcessId()});
+        const places: Places = .{
+            .key = key,
+            .uninstall_key = try std.fmt.allocPrint(a, "{s}\\Uninstall", .{key}),
+            .scheme_key = try std.fmt.allocPrint(a, "{s}\\Scheme", .{key}),
+            .files = .{ .extension_key = try std.fmt.allocPrint(a, "{s}\\Extension", .{key}), .kind_key = try std.fmt.allocPrint(a, "{s}\\Kind", .{key}) },
+            .run_key = try std.fmt.allocPrint(a, "{s}\\Run", .{key}),
+            .start_menu = try std.fs.path.join(a, &.{ top, "menu" }),
+            .desktop = top,
+            .path = false,
+        };
+        defer os.registry.deleteKey(a, .user, key) catch {};
+        const dir = try std.fs.path.join(a, &.{ top, "Programs", "Wraith" });
+        var why: Why = .{ .a = a };
+        errdefer std.debug.print("{s}\n", .{why.text});
+        const choices: Choices = .{ .dir = dir, .on_path = false, .on_desktop = true, .places = places, .source = try site.source() };
+        try testing.expectEqualStrings("1.2.3", try install(a, io, choices, .{}, &why));
 
-    try testing.expectEqualStrings(dir, (try registered(a, io, places)).?.dir);
-    try testing.expectEqualStrings("1.2.3", try tmp.dir.readFileAlloc(io, "Programs/Wraith/bin/wraith.exe", a, .limited(64)));
-    _ = try tmp.dir.statFile(io, "Programs/Wraith/Wraith.exe", .{});
-    _ = try tmp.dir.statFile(io, "menu/Wraith.lnk", .{});
-    _ = try tmp.dir.statFile(io, "Wraith.lnk", .{});
-    const uninstall_string = (try os.registry.stringAlloc(a, .user, .native, places.uninstall_key, "UninstallString")).?;
-    try testing.expect(std.mem.endsWith(u8, uninstall_string, "Wraith.exe\" --uninstall"));
-    const command = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.scheme_key}), "")).?;
-    try testing.expect(std.mem.endsWith(u8, command, "Wraith.exe\" \"%1\""));
-    const kind = (try os.registry.stringAlloc(a, .user, .native, places.files.extension_key, "")).?;
-    try testing.expectEqualStrings(places.files.kind, kind);
-    const opens = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.files.kind_key}), "")).?;
-    try testing.expectEqualStrings(command, opens);
+        try testing.expectEqualStrings(dir, (try registered(a, io, places)).?.dir);
+        try testing.expectEqualStrings("1.2.3", try tmp.dir.readFileAlloc(io, "Programs/Wraith/bin/wraith.exe", a, .limited(64)));
+        _ = try tmp.dir.statFile(io, "Programs/Wraith/Wraith.exe", .{});
+        _ = try tmp.dir.statFile(io, "menu/Wraith.lnk", .{});
+        _ = try tmp.dir.statFile(io, "Wraith.lnk", .{});
+        const uninstall_string = (try os.registry.stringAlloc(a, .user, .native, places.uninstall_key, "UninstallString")).?;
+        try testing.expect(std.mem.endsWith(u8, uninstall_string, "Wraith.exe\" --uninstall"));
+        const command = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.scheme_key}), "")).?;
+        try testing.expect(std.mem.endsWith(u8, command, "Wraith.exe\" \"%1\""));
+        const kind = (try os.registry.stringAlloc(a, .user, .native, places.files.extension_key, "")).?;
+        try testing.expectEqualStrings(places.files.kind, kind);
+        const opens = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.files.kind_key}), "")).?;
+        try testing.expectEqualStrings(command, opens);
 
-    // Started with Windows, which uninstalling undoes
-    try os.registry.setString(a, .user, places.run_key, desktop.run_value, "x", .plain);
-    // Something of the player's in the folder stays, and so does the folder
-    try tmp.dir.writeFile(io, .{ .sub_path = "Programs/Wraith/notes.txt", .data = "mine" });
-    try tmp.dir.createDirPath(io, "data");
-    try uninstall(a, io, .{ .dir = dir, .places = places, .data = &.{try std.fs.path.join(a, &.{ top, "data" })} }, &why);
-    try testing.expectEqual(null, try registered(a, io, places));
-    for ([_][]const u8{ "Programs/Wraith/Wraith.exe", "Programs/Wraith/versions", "Programs/Wraith/bin", "menu/Wraith.lnk", "Wraith.lnk", "data" }) |gone| {
-        try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, gone, .{}));
+        // Started with Windows, which uninstalling undoes
+        try os.registry.setString(a, .user, places.run_key, desktop.run_value, "x", .plain);
+        // Something of the player's in the folder stays, and so does the folder
+        try tmp.dir.writeFile(io, .{ .sub_path = "Programs/Wraith/notes.txt", .data = "mine" });
+        try tmp.dir.createDirPath(io, "data");
+        try uninstall(a, io, .{ .dir = dir, .places = places, .data = &.{try std.fs.path.join(a, &.{ top, "data" })} }, &why);
+        try testing.expectEqual(null, try registered(a, io, places));
+        for ([_][]const u8{ "Programs/Wraith/Wraith.exe", "Programs/Wraith/versions", "Programs/Wraith/bin", "menu/Wraith.lnk", "Wraith.lnk", "data" }) |gone| {
+            try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, gone, .{}));
+        }
+        _ = try tmp.dir.statFile(io, "Programs/Wraith/notes.txt", .{});
+        try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.uninstall_key, "UninstallString"));
+        try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.scheme_key, "URL Protocol"));
+        for ([_][]const u8{ places.files.kind_key, places.files.extension_key }) |gone| try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, gone, ""));
+        try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.run_key, desktop.run_value));
     }
-    _ = try tmp.dir.statFile(io, "Programs/Wraith/notes.txt", .{});
-    try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.uninstall_key, "UninstallString"));
-    try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.scheme_key, "URL Protocol"));
-    for ([_][]const u8{ places.files.kind_key, places.files.extension_key }) |gone| try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, gone, ""));
-    try testing.expectEqual(null, try os.registry.stringAlloc(a, .user, .native, places.run_key, desktop.run_value));
+};
+
+test {
+    _ = tests;
 }

@@ -104,28 +104,34 @@ fn provide(start: usize, len: usize) ?[*]const u8 {
     return snapshot.find(start, len);
 }
 
-test "original scans read the copy" {
-    const Range = @import("Range.zig");
-    const text_section = try root.Module.main().code();
+const tests = struct {
+    test "original scans read the copy" {
+        const Range = @import("Range.zig");
+        const text_section = try root.Module.main().code();
 
-    var snapshot = try take(std.testing.allocator, root.Module.main().base);
-    defer snapshot.deinit();
-    try std.testing.expect(snapshot.sections.items.len > 0);
-    try std.testing.expect(snapshot.size() >= text_section.len);
-    try std.testing.expect(snapshot.find(text_section.start, text_section.len) != null);
-    try std.testing.expectEqual(null, snapshot.find(text_section.start, text_section.len + 1));
+        var snapshot = try take(std.testing.allocator, root.Module.main().base);
+        defer snapshot.deinit();
+        try std.testing.expect(snapshot.sections.items.len > 0);
+        try std.testing.expect(snapshot.size() >= text_section.len);
+        try std.testing.expect(snapshot.find(text_section.start, text_section.len) != null);
+        try std.testing.expectEqual(null, snapshot.find(text_section.start, text_section.len + 1));
 
-    snapshot.install();
-    // Fake a hook by changing the copy, since the code is read-only
-    const copy = snapshot.sections.items[0];
-    const offset = copy.copy.len / 2;
-    const marker = [_]u8{ 0xF1, 0xE2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0x79, 0x6A, 0x5B, 0x4C };
-    @memcpy(copy.copy[offset..][0..marker.len], &marker);
-    const range: Range = .{ .start = copy.start, .len = copy.copy.len };
-    const signature = "F1 E2 D3 C4 B5 A6 97 88 79 6A 5B 4C";
-    try std.testing.expectEqual(copy.start + offset, try range.original().scan("marker", signature).unwrap());
-    try std.testing.expectError(error.PatternNotFound, range.scan("marker", signature).unwrap());
+        snapshot.install();
+        // Fake a hook by changing the copy, since the code is read-only
+        const copy = snapshot.sections.items[0];
+        const offset = copy.copy.len / 2;
+        const marker = [_]u8{ 0xF1, 0xE2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0x79, 0x6A, 0x5B, 0x4C };
+        @memcpy(copy.copy[offset..][0..marker.len], &marker);
+        const range: Range = .{ .start = copy.start, .len = copy.copy.len };
+        const signature = "F1 E2 D3 C4 B5 A6 97 88 79 6A 5B 4C";
+        try std.testing.expectEqual(copy.start + offset, try range.original().scan("marker", signature).unwrap());
+        try std.testing.expectError(error.PatternNotFound, range.scan("marker", signature).unwrap());
 
-    snapshot.uninstall();
-    try std.testing.expectError(error.NoOriginalCopy, range.original().scan("marker", signature).unwrap());
+        snapshot.uninstall();
+        try std.testing.expectError(error.NoOriginalCopy, range.original().scan("marker", signature).unwrap());
+    }
+};
+
+test {
+    _ = tests;
 }

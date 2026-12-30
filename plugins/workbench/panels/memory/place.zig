@@ -40,13 +40,19 @@ pub const Frame = struct {
     }
 };
 
-test "the first call that isn't an allocator's" {
-    const frames = [_][]const u8{ "a.dll!alloc+0x1 root.zig:20", "a.dll!dupe+0x40 Allocator.zig:400", "a.dll!take+0x12 Memory.zig:34", "a.dll!draw+0x9 Dock.zig:5" };
-    try std.testing.expectEqual(2, of(&frames));
-    try std.testing.expectEqual(0, of(frames[0..2]));
-    const f: Frame = .read(frames[2]);
-    try std.testing.expectEqualStrings("take", f.function);
-    try std.testing.expectEqualStrings("Memory.zig", f.file);
-    try std.testing.expectEqualStrings("Memory.zig:34", f.at);
-    try std.testing.expectEqualStrings("game.exe+0x10", Frame.read("game.exe+0x10").function);
+const tests = struct {
+    test "the first call that isn't an allocator's" {
+        const frames = [_][]const u8{ "a.dll!alloc+0x1 root.zig:20", "a.dll!dupe+0x40 Allocator.zig:400", "a.dll!take+0x12 Memory.zig:34", "a.dll!draw+0x9 Dock.zig:5" };
+        try std.testing.expectEqual(2, of(&frames));
+        try std.testing.expectEqual(0, of(frames[0..2]));
+        const f: Frame = .read(frames[2]);
+        try std.testing.expectEqualStrings("take", f.function);
+        try std.testing.expectEqualStrings("Memory.zig", f.file);
+        try std.testing.expectEqualStrings("Memory.zig:34", f.at);
+        try std.testing.expectEqualStrings("game.exe+0x10", Frame.read("game.exe+0x10").function);
+    }
+};
+
+test {
+    _ = tests;
 }

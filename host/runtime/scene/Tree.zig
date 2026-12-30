@@ -119,41 +119,47 @@ fn part(t: *Tree, e: Entity) void {
     if (x.after) |n| t.links.get(n).?.before = x.before else p.last = x.before;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn expectChildren(t: *const Tree, e: Entity, all: []const u64) !void {
-    var it = t.children(e);
-    for (all) |x| try testing.expectEqual(x, @backingInt(it.next() orelse return error.TooFew));
-    try testing.expect(it.next() == null);
-}
+    fn expectChildren(t: *const Tree, e: Entity, all: []const u64) !void {
+        var it = t.children(e);
+        for (all) |x| try testing.expectEqual(x, @backingInt(it.next() orelse return error.TooFew));
+        try testing.expect(it.next() == null);
+    }
 
-test "what's under what, as they move and go" {
-    const a = testing.allocator;
-    var t: Tree = .{};
-    defer t.deinit(a);
-    try t.init(a);
-    const e = struct {
-        fn e(n: u64) Entity {
-            return @fromBackingInt(n);
-        }
-    }.e;
-    for (2..7) |n| try t.add(a, e(n), null);
-    try expectChildren(&t, root, &.{ 2, 3, 4, 5, 6 });
-    try t.move(e(3), e(2));
-    try t.move(e(4), e(2));
-    try t.move(e(5), e(4));
-    try expectChildren(&t, root, &.{ 2, 6 });
-    try expectChildren(&t, e(2), &.{ 3, 4 });
-    try testing.expectError(error.Loop, t.move(e(2), e(5)));
-    try testing.expectError(error.Loop, t.move(e(2), e(2)));
-    try testing.expectError(error.NotFound, t.move(e(2), e(9)));
-    try testing.expectError(error.NotFound, t.move(root, e(2)));
-    try t.move(e(3), e(5));
-    try expectChildren(&t, e(2), &.{4});
-    t.remove(e(4));
-    try expectChildren(&t, root, &.{ 2, 6, 5 });
-    try expectChildren(&t, e(5), &.{3});
-    try expectChildren(&t, e(2), &.{});
-    try t.move(e(3), root);
-    try testing.expectEqual(root, t.parentOf(e(3)));
+    test "what's under what, as they move and go" {
+        const a = testing.allocator;
+        var t: Tree = .{};
+        defer t.deinit(a);
+        try t.init(a);
+        const e = struct {
+            fn e(n: u64) Entity {
+                return @fromBackingInt(n);
+            }
+        }.e;
+        for (2..7) |n| try t.add(a, e(n), null);
+        try expectChildren(&t, root, &.{ 2, 3, 4, 5, 6 });
+        try t.move(e(3), e(2));
+        try t.move(e(4), e(2));
+        try t.move(e(5), e(4));
+        try expectChildren(&t, root, &.{ 2, 6 });
+        try expectChildren(&t, e(2), &.{ 3, 4 });
+        try testing.expectError(error.Loop, t.move(e(2), e(5)));
+        try testing.expectError(error.Loop, t.move(e(2), e(2)));
+        try testing.expectError(error.NotFound, t.move(e(2), e(9)));
+        try testing.expectError(error.NotFound, t.move(root, e(2)));
+        try t.move(e(3), e(5));
+        try expectChildren(&t, e(2), &.{4});
+        t.remove(e(4));
+        try expectChildren(&t, root, &.{ 2, 6, 5 });
+        try expectChildren(&t, e(5), &.{3});
+        try expectChildren(&t, e(2), &.{});
+        try t.move(e(3), root);
+        try testing.expectEqual(root, t.parentOf(e(3)));
+    }
+};
+
+test {
+    _ = tests;
 }

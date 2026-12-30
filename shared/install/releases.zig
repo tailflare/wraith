@@ -117,20 +117,26 @@ fn frameworkUrl(a: std.mem.Allocator, source: Source, r: Release) error{OutOfMem
     return std.fmt.allocPrint(a, "{s}/wraith/{s}/download?source={t}", .{ source.site, r.version, source.by });
 }
 
-test frameworkUrl {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const file: File = .{ .name = "framework-1.2.0.zip", .sha256 = "", .size = 0 };
-    const r: Release = .{ .version = "1.2.0", .framework = file, .symbols = file, .docs = file, .sdk = file, .builtins = &.{} };
-    const web: Source = .{ .url = "https://repo.example.com/wraith", .site = "https://example.com", .by = .setup };
-    try std.testing.expectEqualStrings("https://example.com/wraith/1.2.0/download?source=setup", try frameworkUrl(arena.allocator(), web, r));
-    try std.testing.expectEqualStrings("C:/site/1.2.0/framework-1.2.0.zip", try frameworkUrl(arena.allocator(), .{ .url = "C:/site" }, r));
-}
-
 fn parse(comptime T: type, a: std.mem.Allocator, said: []const u8, url: []const u8, why: *Why) Error!T {
     return std.json.parseFromSliceLeaky(T, a, said, .{ .ignore_unknown_fields = true }) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else why.fail("can't read {s}: {t}", .{ url, err });
 }
 
 fn join(a: std.mem.Allocator, parts: []const []const u8) error{OutOfMemory}![]const u8 {
     return std.mem.join(a, "/", parts);
+}
+
+const tests = struct {
+    test frameworkUrl {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const file: File = .{ .name = "framework-1.2.0.zip", .sha256 = "", .size = 0 };
+        const r: Release = .{ .version = "1.2.0", .framework = file, .symbols = file, .docs = file, .sdk = file, .builtins = &.{} };
+        const web: Source = .{ .url = "https://repo.example.com/wraith", .site = "https://example.com", .by = .setup };
+        try std.testing.expectEqualStrings("https://example.com/wraith/1.2.0/download?source=setup", try frameworkUrl(arena.allocator(), web, r));
+        try std.testing.expectEqualStrings("C:/site/1.2.0/framework-1.2.0.zip", try frameworkUrl(arena.allocator(), .{ .url = "C:/site" }, r));
+    }
+};
+
+test {
+    _ = tests;
 }

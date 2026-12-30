@@ -10,8 +10,14 @@ pub const all = [_]icons.Icon{
     .{ .name = "wraith", .codepoint = 0xf8fe },
 };
 
-test "sorted, and clear of Lucide's" {
-    const std = @import("std");
-    for (all[1..], all[0 .. all.len - 1]) |b, a| try std.testing.expect(std.mem.order(u8, a.name, b.name) == .lt);
-    for (all) |b| for (icons.all) |l| try std.testing.expect(l.codepoint != b.codepoint);
+const tests = struct {
+    test "sorted, and clear of Lucide's" {
+        const std = @import("std");
+        for (all[1..], all[0 .. all.len - 1]) |b, a| try std.testing.expect(std.mem.order(u8, a.name, b.name) == .lt);
+        for (all) |b| for (icons.all) |l| try std.testing.expect(l.codepoint != b.codepoint);
+    }
+};
+
+test {
+    _ = tests;
 }

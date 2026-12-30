@@ -522,80 +522,86 @@ const Locations = struct {
     }
 };
 
-fn testGathered(a: Allocator, source: []const u8) !Locations {
-    var l: Locations = .{ .c = .{ .a = a, .io = std.testing.io, .out = undefined, .wrong = undefined } };
-    try l.sets.appendSlice(a, try plugins.games.in(a, a, source));
-    try l.items(.{ .path = "a.wrs", .source = source }, "", &.{}, (try lang.parse(a, source, null)).items);
-    return l;
-}
-
-test "what files say is somewhere" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const l = try testGathered(arena.allocator(),
-        \\namespace Example;
-        \\[At(x86: game.exe + 0x10, x64: [Sig("48 8B ?? ??", Rip)] + 8)] static one: i32;
-        \\[At("example.exe+0x20")] fn two() void;
-        \\[At(Missing.Type)] struct Three { x: NotThere }
-        \\namespace Four { [Patch(Sig("90"), expect: "90")] code asm { nop }
-        \\}
-        \\opaque Five { [At(Sig("91"))] fn go() void; }
-    );
-    const wanted = [_]struct { []const u8, []const u8 }{
-        .{ "one x86 (a.wrs:2)", "(game.exe + 0x10)" },
-        .{ "one x64 (a.wrs:2)", "([Sig(\"48 8B ?? ??\", Rip)] + 8)" },
-        .{ "two (a.wrs:3)", "example.exe+0x20" },
-        .{ "Three (a.wrs:4)", "Missing.Type" },
-        .{ "Four (a.wrs:5)", "Sig(\"90\")" },
-        .{ "go (a.wrs:7)", "Sig(\"91\")" },
-    };
-    try std.testing.expectEqual(wanted.len, l.list.items.len);
-    for (wanted, l.list.items) |want, got| {
-        try std.testing.expectEqualStrings(want[0], got.name);
-        try std.testing.expectEqualStrings(want[1], got.text);
+const tests = struct {
+    fn testGathered(a: Allocator, source: []const u8) !Locations {
+        var l: Locations = .{ .c = .{ .a = a, .io = std.testing.io, .out = undefined, .wrong = undefined } };
+        try l.sets.appendSlice(a, try plugins.games.in(a, a, source));
+        try l.items(.{ .path = "a.wrs", .source = source }, "", &.{}, (try lang.parse(a, source, null)).items);
+        return l;
     }
-}
 
-test "a location in a DLL is looked for in the exe's folder" {
-    const testing = std.testing;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const program = try std.Io.Dir.cwd().readFileAlloc(testing.io, (try mem.Module.main().path(a)).?, a, .unlimited);
-    try tmp.dir.createDirPath(testing.io, "data/x64");
-    for ([_][]const u8{ "game.exe", "data/x64/Engine.dll" }) |path| try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = program });
-    var out: std.Io.Writer.Allocating = .init(a);
-    const c: Code = .{ .a = a, .io = testing.io, .out = &out.writer, .wrong = &out.writer };
-    const exe = try tmp.dir.realPathFileAlloc(testing.io, "game.exe", a);
-    try testing.expect(try c.find(&.{ exe, "\"engine.dll\" + 0x10" }));
-    try testing.expect(std.mem.find(u8, out.written(), "Engine.dll+0x10") != null);
-    out.clearRetainingCapacity();
-    try testing.expect(!try c.find(&.{ exe, "\"other.dll\" + 0x10" }));
-    try testing.expect(std.mem.startsWith(u8, out.written(), "unknown"));
-}
-
-test "an exe is checked for what its tag has" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const l = try testGathered(arena.allocator(),
-        \\targets Example { [Exes("first.exe")] First: x64, [Exes("second.exe")] Second: x64, [Exes("third.exe")] Third: x86 }
-        \\[At(First: 1, Second | Third: 2)] static keyed: i32;
-        \\[At(3, Third: 4)] static usual: i32;
-        \\[Only(Second..)] struct Later { [Only(x64), At(5)] fn go() void; [Only(!Second), At(6)] fn stay() void; }
-        \\[At(x86: 7, x64: 8)] static sized: i32;
-    );
-    for ([_]struct { []const u8, mem.insn.Mode, []const u8 }{
-        .{ "First.exe", .x64, "138" },
-        .{ "second.exe", .x64, "2358" },
-        .{ "third.exe", .x86, "2467" },
-        // No tag has it, so only its bitness is known
-        .{ "other.exe", .x64, "1234568" },
-    }) |case| {
-        const game: Game = .{ .sets = l.sets.items, .exe = case[0], .mode = case[1] };
-        var got: std.ArrayList(u8) = .empty;
-        for (l.list.items) |x| if (x.isIn(game)) try got.appendSlice(arena.allocator(), x.text);
-        try std.testing.expectEqualStrings(case[2], got.items);
+    test "what files say is somewhere" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const l = try testGathered(arena.allocator(),
+            \\namespace Example;
+            \\[At(x86: game.exe + 0x10, x64: [Sig("48 8B ?? ??", Rip)] + 8)] static one: i32;
+            \\[At("example.exe+0x20")] fn two() void;
+            \\[At(Missing.Type)] struct Three { x: NotThere }
+            \\namespace Four { [Patch(Sig("90"), expect: "90")] code asm { nop }
+            \\}
+            \\opaque Five { [At(Sig("91"))] fn go() void; }
+        );
+        const wanted = [_]struct { []const u8, []const u8 }{
+            .{ "one x86 (a.wrs:2)", "(game.exe + 0x10)" },
+            .{ "one x64 (a.wrs:2)", "([Sig(\"48 8B ?? ??\", Rip)] + 8)" },
+            .{ "two (a.wrs:3)", "example.exe+0x20" },
+            .{ "Three (a.wrs:4)", "Missing.Type" },
+            .{ "Four (a.wrs:5)", "Sig(\"90\")" },
+            .{ "go (a.wrs:7)", "Sig(\"91\")" },
+        };
+        try std.testing.expectEqual(wanted.len, l.list.items.len);
+        for (wanted, l.list.items) |want, got| {
+            try std.testing.expectEqualStrings(want[0], got.name);
+            try std.testing.expectEqualStrings(want[1], got.text);
+        }
     }
+
+    test "a location in a DLL is looked for in the exe's folder" {
+        const testing = std.testing;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const program = try std.Io.Dir.cwd().readFileAlloc(testing.io, (try mem.Module.main().path(a)).?, a, .unlimited);
+        try tmp.dir.createDirPath(testing.io, "data/x64");
+        for ([_][]const u8{ "game.exe", "data/x64/Engine.dll" }) |path| try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = program });
+        var out: std.Io.Writer.Allocating = .init(a);
+        const c: Code = .{ .a = a, .io = testing.io, .out = &out.writer, .wrong = &out.writer };
+        const exe = try tmp.dir.realPathFileAlloc(testing.io, "game.exe", a);
+        try testing.expect(try c.find(&.{ exe, "\"engine.dll\" + 0x10" }));
+        try testing.expect(std.mem.find(u8, out.written(), "Engine.dll+0x10") != null);
+        out.clearRetainingCapacity();
+        try testing.expect(!try c.find(&.{ exe, "\"other.dll\" + 0x10" }));
+        try testing.expect(std.mem.startsWith(u8, out.written(), "unknown"));
+    }
+
+    test "an exe is checked for what its tag has" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const l = try testGathered(arena.allocator(),
+            \\targets Example { [Exes("first.exe")] First: x64, [Exes("second.exe")] Second: x64, [Exes("third.exe")] Third: x86 }
+            \\[At(First: 1, Second | Third: 2)] static keyed: i32;
+            \\[At(3, Third: 4)] static usual: i32;
+            \\[Only(Second..)] struct Later { [Only(x64), At(5)] fn go() void; [Only(!Second), At(6)] fn stay() void; }
+            \\[At(x86: 7, x64: 8)] static sized: i32;
+        );
+        for ([_]struct { []const u8, mem.insn.Mode, []const u8 }{
+            .{ "First.exe", .x64, "138" },
+            .{ "second.exe", .x64, "2358" },
+            .{ "third.exe", .x86, "2467" },
+            // No tag has it, so only its bitness is known
+            .{ "other.exe", .x64, "1234568" },
+        }) |case| {
+            const game: Game = .{ .sets = l.sets.items, .exe = case[0], .mode = case[1] };
+            var got: std.ArrayList(u8) = .empty;
+            for (l.list.items) |x| if (x.isIn(game)) try got.appendSlice(arena.allocator(), x.text);
+            try std.testing.expectEqualStrings(case[2], got.items);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

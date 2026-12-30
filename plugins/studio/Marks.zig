@@ -562,27 +562,33 @@ fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f,
     return wide + 8 + d.measure(of.text.slice(), beside).x;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the nearest bone's meant, till the wheel goes to another by it" {
-    var m: Marks = .{ .a = testing.allocator, .api = .none, .picker = .none, .mover = undefined };
-    defer m.dots.deinit(m.a);
-    defer m.near.deinit(m.a);
-    for ([_]f32{ 5, 1, 3 }, 1..) |away, id| {
-        try m.near.append(m.a, @intCast(id - 1));
-        try m.dots.append(m.a, .{ .spot = .{ .pick = .{ .entity = @fromBackingInt(1), .part = .from(@as(W.PartId, @fromBackingInt(id))) } }, .at = .zero, .away = away });
+    test "the nearest bone's meant, till the wheel goes to another by it" {
+        var m: Marks = .{ .a = testing.allocator, .api = .none, .picker = .none, .mover = undefined };
+        defer m.dots.deinit(m.a);
+        defer m.near.deinit(m.a);
+        for ([_]f32{ 5, 1, 3 }, 1..) |away, id| {
+            try m.near.append(m.a, @intCast(id - 1));
+            try m.dots.append(m.a, .{ .spot = .{ .pick = .{ .entity = @fromBackingInt(1), .part = .from(@as(W.PartId, @fromBackingInt(id))) } }, .at = .zero, .away = away });
+        }
+        m.sort();
+        try testing.expectEqual(1, m.choose());
+        try testing.expect(m.step(1));
+        try testing.expectEqual(2, m.choose());
+        try testing.expectEqual(2, m.choose());
+        // Another's nearer now, but they're the same ones
+        m.dots.items[0].away = 0;
+        m.sort();
+        try testing.expectEqual(2, m.choose());
+        // The wheel's the camera's with only one there
+        m.near.items.len = 1;
+        try testing.expectEqual(0, m.choose());
+        try testing.expect(!m.step(1));
     }
-    m.sort();
-    try testing.expectEqual(1, m.choose());
-    try testing.expect(m.step(1));
-    try testing.expectEqual(2, m.choose());
-    try testing.expectEqual(2, m.choose());
-    // Another's nearer now, but they're the same ones
-    m.dots.items[0].away = 0;
-    m.sort();
-    try testing.expectEqual(2, m.choose());
-    // The wheel's the camera's with only one there
-    m.near.items.len = 1;
-    try testing.expectEqual(0, m.choose());
-    try testing.expect(!m.step(1));
+};
+
+test {
+    _ = tests;
 }

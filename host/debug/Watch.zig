@@ -387,129 +387,135 @@ const Table = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Car = struct { speed: f32 align(8) = 0, gear: u32 = 0, rows: [600]u32 = @splat(0) };
-var car: Car = .{};
+    const Car = struct { speed: f32 align(8) = 0, gear: u32 = 0, rows: [600]u32 = @splat(0) };
+    var car: Car = .{};
 
-noinline fn drive(c: *volatile Car) void {
-    c.speed = 12.5;
-}
-
-noinline fn look(c: *const volatile Car) u32 {
-    return c.gear;
-}
-
-fn fill(to: [*]volatile u32, n: usize, with: u32) void {
-    for (0..n) |i| put(&to[i], with);
-}
-
-/// One store, as an optimized loop has several.
-noinline fn put(to: *volatile u32, with: u32) void {
-    to.* = with;
-}
-
-fn testInit() !void {
-    try mem.probe.init();
-}
-
-test "what writes memory, with how often, what it wrote and the instruction" {
-    try testInit();
-    defer mem.probe.deinit();
-    // One byte of it's enough to know it all
-    const w = try onMemory(testing.allocator, @intFromPtr(&car.speed), 1, .writes);
-    defer w.destroy();
-    try testing.expectEqual(1, w.size);
-    for (0..3) |_| drive(&car);
-    const all = try w.uses(testing.allocator);
-    defer testing.allocator.free(all);
-    try testing.expectEqual(1, all.len);
-    const use = all[0];
-    try testing.expectEqual(3, use.times);
-    try testing.expect(use.writes);
-    try testing.expectEqual(4, use.size);
-    try testing.expectEqual(@as(u32, @bitCast(@as(f32, 12.5))), @as(u32, @truncate(use.value)));
-    try testing.expectEqual(os.thread.currentId(), use.thread);
-    const at = use.instruction.get().?;
-    const ip = if (asm_.bits == 64) use.cpu.rip else use.cpu.eip;
-    try testing.expectEqual(ip, at + (try insn.decode(at)).len);
-
-    // Off, but its results stay
-    w.stop();
-    drive(&car);
-    const after = try w.uses(testing.allocator);
-    defer testing.allocator.free(after);
-    try testing.expectEqual(3, after[0].times);
-    w.clear();
-    const none = try w.uses(testing.allocator);
-    defer testing.allocator.free(none);
-    try testing.expectEqual(0, none.len);
-}
-
-test "the instruction is the one the code before it leads to, though another ends there too" {
-    var cpu: asm_.Cpu = std.mem.zeroes(asm_.Cpu);
-    const address = 0x10000;
-    if (asm_.bits == 64) cpu.rax = address else cpu.eax = address;
-    // movss xmm0, [..], then movss [rax], xmm0, which end in bytes that decode as test dword [rax], 0x110ff3
-    const code = [_]u8{ 0x90, 0x90, 0x90, 0xf3, 0x0f, 0x10, 0x05, 0xe0, 0xa4, 0xf7, 0x00, 0xf3, 0x0f, 0x11, 0x00 };
-    for ([_]Kind{ .writes, .reads }) |kind| {
-        const by = before(&code, 0x20000, &cpu, address, 4, kind).?;
-        try testing.expectEqual(0x20000 - 4, by.address);
-        try testing.expect(by.writes and !by.reads);
+    noinline fn drive(c: *volatile Car) void {
+        c.speed = 12.5;
     }
-}
 
-test "what reads memory, not what only writes it" {
-    try testInit();
-    defer mem.probe.deinit();
-    const w = try onMemory(testing.allocator, @intFromPtr(&car.gear), 4, .reads);
-    defer w.destroy();
-    @as(*volatile u32, &car.gear).* = 3;
-    try testing.expectEqual(3, look(&car));
-    try testing.expectEqual(3, mem.probe.load(u32, @intFromPtr(&car.gear)).?);
-    const all = try w.uses(testing.allocator);
-    defer testing.allocator.free(all);
-    try testing.expectEqual(1, all.len);
-    try testing.expect(all[0].reads and !all[0].writes);
-}
-
-/// The first instruction from `from` that writes memory, other than the stack.
-fn storeIn(from: usize) !usize {
-    var at = from;
-    for (0..64) |_| {
-        const d = try insn.decode(at);
-        const bytes: [*]const u8 = @ptrFromInt(at);
-        const x = asm_.disasm.decode(bytes[0..insn.max_len], at).?;
-        const stack = for ([_][]const u8{ "push", "sp", "bp" }) |word| {
-            if (std.mem.find(u8, x.text(), word) != null) break true;
-        } else false;
-        if (x.writes_memory and !d.isCall() and !stack) return at;
-        at += d.len;
+    noinline fn look(c: *const volatile Car) u32 {
+        return c.gear;
     }
-    return error.NoStore;
-}
 
-test "what an instruction uses, with more than it first had room for" {
-    try testInit();
-    defer mem.probe.deinit();
-    try testing.expectError(error.Unreadable, onInstruction(testing.allocator, 0x10));
-    const store = try storeIn(@intFromPtr(&put));
-    const w = try onInstruction(testing.allocator, store);
-    defer w.destroy();
-    const rows = &car.rows;
-    fill(rows, rows.len, 1);
-    tick(w);
-    try testing.expect(w.table.raw.entries.len > first_room);
-    fill(rows, rows.len, 2);
-    const all = try w.uses(testing.allocator);
-    defer testing.allocator.free(all);
-    try testing.expectEqual(0, w.missed.load(.monotonic));
-    var times: u64 = 0;
-    for (all, 0..) |use, i| {
-        if (i > 0) try testing.expect(all[i - 1].address < use.address);
+    fn fill(to: [*]volatile u32, n: usize, with: u32) void {
+        for (0..n) |i| put(&to[i], with);
+    }
+
+    /// One store, as an optimized loop has several.
+    noinline fn put(to: *volatile u32, with: u32) void {
+        to.* = with;
+    }
+
+    fn testInit() !void {
+        try mem.probe.init();
+    }
+
+    test "what writes memory, with how often, what it wrote and the instruction" {
+        try testInit();
+        defer mem.probe.deinit();
+        // One byte of it's enough to know it all
+        const w = try onMemory(testing.allocator, @intFromPtr(&car.speed), 1, .writes);
+        defer w.destroy();
+        try testing.expectEqual(1, w.size);
+        for (0..3) |_| drive(&car);
+        const all = try w.uses(testing.allocator);
+        defer testing.allocator.free(all);
+        try testing.expectEqual(1, all.len);
+        const use = all[0];
+        try testing.expectEqual(3, use.times);
         try testing.expect(use.writes);
-        try testing.expectEqual(store, use.instruction.get().?);
-        times += use.times * use.size;
+        try testing.expectEqual(4, use.size);
+        try testing.expectEqual(@as(u32, @bitCast(@as(f32, 12.5))), @as(u32, @truncate(use.value)));
+        try testing.expectEqual(os.thread.currentId(), use.thread);
+        const at = use.instruction.get().?;
+        const ip = if (asm_.bits == 64) use.cpu.rip else use.cpu.eip;
+        try testing.expectEqual(ip, at + (try insn.decode(at)).len);
+
+        // Off, but its results stay
+        w.stop();
+        drive(&car);
+        const after = try w.uses(testing.allocator);
+        defer testing.allocator.free(after);
+        try testing.expectEqual(3, after[0].times);
+        w.clear();
+        const none = try w.uses(testing.allocator);
+        defer testing.allocator.free(none);
+        try testing.expectEqual(0, none.len);
     }
-    try testing.expectEqual(2 * @sizeOf(@TypeOf(car.rows)), times);
+
+    test "the instruction is the one the code before it leads to, though another ends there too" {
+        var cpu: asm_.Cpu = std.mem.zeroes(asm_.Cpu);
+        const address = 0x10000;
+        if (asm_.bits == 64) cpu.rax = address else cpu.eax = address;
+        // movss xmm0, [..], then movss [rax], xmm0, which end in bytes that decode as test dword [rax], 0x110ff3
+        const code = [_]u8{ 0x90, 0x90, 0x90, 0xf3, 0x0f, 0x10, 0x05, 0xe0, 0xa4, 0xf7, 0x00, 0xf3, 0x0f, 0x11, 0x00 };
+        for ([_]Kind{ .writes, .reads }) |kind| {
+            const by = before(&code, 0x20000, &cpu, address, 4, kind).?;
+            try testing.expectEqual(0x20000 - 4, by.address);
+            try testing.expect(by.writes and !by.reads);
+        }
+    }
+
+    test "what reads memory, not what only writes it" {
+        try testInit();
+        defer mem.probe.deinit();
+        const w = try onMemory(testing.allocator, @intFromPtr(&car.gear), 4, .reads);
+        defer w.destroy();
+        @as(*volatile u32, &car.gear).* = 3;
+        try testing.expectEqual(3, look(&car));
+        try testing.expectEqual(3, mem.probe.load(u32, @intFromPtr(&car.gear)).?);
+        const all = try w.uses(testing.allocator);
+        defer testing.allocator.free(all);
+        try testing.expectEqual(1, all.len);
+        try testing.expect(all[0].reads and !all[0].writes);
+    }
+
+    /// The first instruction from `from` that writes memory, other than the stack.
+    fn storeIn(from: usize) !usize {
+        var at = from;
+        for (0..64) |_| {
+            const d = try insn.decode(at);
+            const bytes: [*]const u8 = @ptrFromInt(at);
+            const x = asm_.disasm.decode(bytes[0..insn.max_len], at).?;
+            const stack = for ([_][]const u8{ "push", "sp", "bp" }) |word| {
+                if (std.mem.find(u8, x.text(), word) != null) break true;
+            } else false;
+            if (x.writes_memory and !d.isCall() and !stack) return at;
+            at += d.len;
+        }
+        return error.NoStore;
+    }
+
+    test "what an instruction uses, with more than it first had room for" {
+        try testInit();
+        defer mem.probe.deinit();
+        try testing.expectError(error.Unreadable, onInstruction(testing.allocator, 0x10));
+        const store = try storeIn(@intFromPtr(&put));
+        const w = try onInstruction(testing.allocator, store);
+        defer w.destroy();
+        const rows = &car.rows;
+        fill(rows, rows.len, 1);
+        tick(w);
+        try testing.expect(w.table.raw.entries.len > first_room);
+        fill(rows, rows.len, 2);
+        const all = try w.uses(testing.allocator);
+        defer testing.allocator.free(all);
+        try testing.expectEqual(0, w.missed.load(.monotonic));
+        var times: u64 = 0;
+        for (all, 0..) |use, i| {
+            if (i > 0) try testing.expect(all[i - 1].address < use.address);
+            try testing.expect(use.writes);
+            try testing.expectEqual(store, use.instruction.get().?);
+            times += use.times * use.size;
+        }
+        try testing.expectEqual(2 * @sizeOf(@TypeOf(car.rows)), times);
+    }
+};
+
+test {
+    _ = tests;
 }

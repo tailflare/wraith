@@ -91,35 +91,41 @@ pub fn all(p: *Picks, shown: []const u64) void {
     for (shown) |k| p.add(k);
 }
 
-test "clicked alone, with more and in ranges, following their rows" {
-    var p: Picks = .{ .a = std.testing.allocator };
-    defer p.deinit();
-    const shown = [_]u64{ 10, 20, 30, 40, 50 };
-    p.click(&shown, 1, false, false);
-    p.click(&shown, 3, true, false);
-    try std.testing.expect(p.has(20) and !p.has(30) and p.has(40));
-    p.click(&shown, 3, true, false);
-    try std.testing.expect(!p.has(40));
-    p.click(&shown, 1, false, false);
-    p.click(&shown, 3, false, true);
-    try std.testing.expectEqual(3, p.keys.count());
-    // Sorted the other way, a range still starts where it did
-    const other = [_]u64{ 50, 40, 30, 20, 10 };
-    p.click(&other, 4, false, true);
-    try std.testing.expect(p.has(10) and p.has(20) and p.keys.count() == 2);
-    // Where it started has gone
-    p.click(&.{ 30, 40 }, 1, false, true);
-    try std.testing.expect(p.has(40) and p.keys.count() == 1);
-}
+const tests = struct {
+    test "clicked alone, with more and in ranges, following their rows" {
+        var p: Picks = .{ .a = std.testing.allocator };
+        defer p.deinit();
+        const shown = [_]u64{ 10, 20, 30, 40, 50 };
+        p.click(&shown, 1, false, false);
+        p.click(&shown, 3, true, false);
+        try std.testing.expect(p.has(20) and !p.has(30) and p.has(40));
+        p.click(&shown, 3, true, false);
+        try std.testing.expect(!p.has(40));
+        p.click(&shown, 1, false, false);
+        p.click(&shown, 3, false, true);
+        try std.testing.expectEqual(3, p.keys.count());
+        // Sorted the other way, a range still starts where it did
+        const other = [_]u64{ 50, 40, 30, 20, 10 };
+        p.click(&other, 4, false, true);
+        try std.testing.expect(p.has(10) and p.has(20) and p.keys.count() == 2);
+        // Where it started has gone
+        p.click(&.{ 30, 40 }, 1, false, true);
+        try std.testing.expect(p.has(40) and p.keys.count() == 1);
+    }
 
-test "moved by the keyboard" {
-    var p: Picks = .{ .a = std.testing.allocator };
-    defer p.deinit();
-    const shown = [_]u64{ 10, 20, 30, 40, 50 };
-    try std.testing.expectEqual(0, p.move(&shown, 1, false));
-    try std.testing.expectEqual(2, p.move(&shown, 2, true));
-    try std.testing.expectEqual(3, p.keys.count());
-    try std.testing.expectEqual(4, p.move(&shown, std.math.maxInt(isize), false));
-    try std.testing.expectEqual(1, p.keys.count());
-    try std.testing.expectEqual(null, p.move(&.{}, 1, false));
+    test "moved by the keyboard" {
+        var p: Picks = .{ .a = std.testing.allocator };
+        defer p.deinit();
+        const shown = [_]u64{ 10, 20, 30, 40, 50 };
+        try std.testing.expectEqual(0, p.move(&shown, 1, false));
+        try std.testing.expectEqual(2, p.move(&shown, 2, true));
+        try std.testing.expectEqual(3, p.keys.count());
+        try std.testing.expectEqual(4, p.move(&shown, std.math.maxInt(isize), false));
+        try std.testing.expectEqual(1, p.keys.count());
+        try std.testing.expectEqual(null, p.move(&.{}, 1, false));
+    }
+};
+
+test {
+    _ = tests;
 }

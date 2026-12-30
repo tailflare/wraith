@@ -254,67 +254,73 @@ fn waitAnswering(handle: F.HANDLE) void {
     }
 }
 
-test "posting allocates no more once its lists are made" {
-    var counting: std.testing.FailingAllocator = .init(std.testing.allocator, .{});
-    const t = try start(counting.allocator(), .{});
-    defer t.stop();
-    const made = counting.allocations;
-    var ran: u32 = 0;
-    for (0..100) |_| try t.run(&ran, struct {
-        fn go(n: *u32) void {
-            n.* += 1;
-        }
-    }.go);
-    try std.testing.expectEqual(100, ran);
-    // One being filled and one being run
-    try std.testing.expect(counting.allocations - made <= 2);
-}
+const tests = struct {
+    test "posting allocates no more once its lists are made" {
+        var counting: std.testing.FailingAllocator = .init(std.testing.allocator, .{});
+        const t = try start(counting.allocator(), .{});
+        defer t.stop();
+        const made = counting.allocations;
+        var ran: u32 = 0;
+        for (0..100) |_| try t.run(&ran, struct {
+            fn go(n: *u32) void {
+                n.* += 1;
+            }
+        }.go);
+        try std.testing.expectEqual(100, ran);
+        // One being filled and one being run
+        try std.testing.expect(counting.allocations - made <= 2);
+    }
 
-test "a frame loop runs between messages, tasks too, till it stops" {
-    const Counted = struct {
-        frames: os.atomic.Value(u32) = .init(0),
+    test "a frame loop runs between messages, tasks too, till it stops" {
+        const Counted = struct {
+            frames: os.atomic.Value(u32) = .init(0),
 
-        fn frame(ctx: *anyopaque) u32 {
-            const c: *@This() = @ptrCast(@alignCast(ctx));
-            _ = c.frames.fetchAdd(1, .monotonic);
-            return 1;
-        }
+            fn frame(ctx: *anyopaque) u32 {
+                const c: *@This() = @ptrCast(@alignCast(ctx));
+                _ = c.frames.fetchAdd(1, .monotonic);
+                return 1;
+            }
 
-        fn bump(c: *@This()) void {
-            _ = c.frames.fetchAdd(1000, .monotonic);
-        }
-    };
-    var counted: Counted = .{};
-    const t = try start(std.testing.allocator, .{ .frame = .{ .ctx = &counted, .func = Counted.frame } });
-    while (counted.frames.load(.monotonic) < 3) os.thread.sleepMs(1);
-    try t.run(&counted, Counted.bump);
-    try std.testing.expect(counted.frames.load(.monotonic) >= 1003);
-    t.stop();
-}
+            fn bump(c: *@This()) void {
+                _ = c.frames.fetchAdd(1000, .monotonic);
+            }
+        };
+        var counted: Counted = .{};
+        const t = try start(std.testing.allocator, .{ .frame = .{ .ctx = &counted, .func = Counted.frame } });
+        while (counted.frames.load(.monotonic) < 3) os.thread.sleepMs(1);
+        try t.run(&counted, Counted.bump);
+        try std.testing.expect(counted.frames.load(.monotonic) >= 1003);
+        t.stop();
+    }
 
-test "tasks run on the thread in order, and run waits" {
-    const t = try start(std.testing.allocator, .{});
-    defer t.stop();
-    const Seen = struct {
-        order: [3]u32 = @splat(0),
-        n: usize = 0,
-        thread: u32 = 0,
-        is_ours: bool = false,
+    test "tasks run on the thread in order, and run waits" {
+        const t = try start(std.testing.allocator, .{});
+        defer t.stop();
+        const Seen = struct {
+            order: [3]u32 = @splat(0),
+            n: usize = 0,
+            thread: u32 = 0,
+            is_ours: bool = false,
 
-        fn add(s: *@This()) void {
-            s.is_ours = os.thread.isOurs();
-            s.thread = Threading.GetCurrentThreadId();
-            s.n += 1;
-            s.order[s.n - 1] = @intCast(s.n);
-        }
-    };
-    var seen: Seen = .{};
-    try t.post(&seen, Seen.add);
-    try t.post(&seen, Seen.add);
-    try t.run(&seen, Seen.add);
-    try std.testing.expectEqual(3, seen.n);
-    try std.testing.expectEqual([3]u32{ 1, 2, 3 }, seen.order);
-    try std.testing.expectEqual(t.id, seen.thread);
-    try std.testing.expect(seen.is_ours);
-    try std.testing.expect(seen.thread != Threading.GetCurrentThreadId());
+            fn add(s: *@This()) void {
+                s.is_ours = os.thread.isOurs();
+                s.thread = Threading.GetCurrentThreadId();
+                s.n += 1;
+                s.order[s.n - 1] = @intCast(s.n);
+            }
+        };
+        var seen: Seen = .{};
+        try t.post(&seen, Seen.add);
+        try t.post(&seen, Seen.add);
+        try t.run(&seen, Seen.add);
+        try std.testing.expectEqual(3, seen.n);
+        try std.testing.expectEqual([3]u32{ 1, 2, 3 }, seen.order);
+        try std.testing.expectEqual(t.id, seen.thread);
+        try std.testing.expect(seen.is_ours);
+        try std.testing.expect(seen.thread != Threading.GetCurrentThreadId());
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -1,6 +1,4 @@
 //! RWX pages for code we write, near a target or anywhere.
-
-const std = @import("std");
 const asm_ = @import("host_asm");
 const os = @import("lib_os");
 
@@ -55,14 +53,22 @@ fn remember(key: usize, at: usize) void {
     slot.* = .{ .key = key, .at = at };
 }
 
-test "far pages for one module reach each other" {
-    if (asm_.near_reaches_all) return error.SkipZigTest;
-    const base = os.module.mainBase();
-    const a = try allocFar(base, 64);
-    defer free(a);
-    const b = try allocFar(base + 0x100, 64);
-    defer free(b);
-    const from = @intFromPtr(a.ptr);
-    const to = @intFromPtr(b.ptr);
-    try std.testing.expect(asm_.encodeNearJmp(from, to + b.len - 1) != null and asm_.encodeNearJmp(to, from + a.len - 1) != null);
+const tests = struct {
+    const std = @import("std");
+
+    test "far pages for one module reach each other" {
+        if (asm_.near_reaches_all) return error.SkipZigTest;
+        const base = os.module.mainBase();
+        const a = try allocFar(base, 64);
+        defer free(a);
+        const b = try allocFar(base + 0x100, 64);
+        defer free(b);
+        const from = @intFromPtr(a.ptr);
+        const to = @intFromPtr(b.ptr);
+        try std.testing.expect(asm_.encodeNearJmp(from, to + b.len - 1) != null and asm_.encodeNearJmp(to, from + a.len - 1) != null);
+    }
+};
+
+test {
+    _ = tests;
 }

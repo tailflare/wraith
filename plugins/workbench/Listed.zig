@@ -170,12 +170,18 @@ fn sameRow(x: *const Row, y: *const Row) bool {
     return true;
 }
 
-test "folding isn't a change" {
-    const row: Row = .{ .entry = .{ .id = 1, .label = .from("Player"), .group = true }, .parent = 0, .depth = 0, .fullName = .empty };
-    var other = row;
-    other.entry.expanded = false;
-    try std.testing.expect(same(&.{row}, &.{other}));
-    other.entry.label = .from("Enemy");
-    try std.testing.expect(!same(&.{row}, &.{other}));
-    try std.testing.expect(!same(&.{row}, &.{}));
+const tests = struct {
+    test "folding isn't a change" {
+        const row: Row = .{ .entry = .{ .id = 1, .label = .from("Player"), .group = true }, .parent = 0, .depth = 0, .fullName = .empty };
+        var other = row;
+        other.entry.expanded = false;
+        try std.testing.expect(same(&.{row}, &.{other}));
+        other.entry.label = .from("Enemy");
+        try std.testing.expect(!same(&.{row}, &.{other}));
+        try std.testing.expect(!same(&.{row}, &.{}));
+    }
+};
+
+test {
+    _ = tests;
 }

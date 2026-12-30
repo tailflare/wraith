@@ -63,35 +63,41 @@ pub fn isLikely(c: Clues) bool {
     return score(c) >= rules.likely_score and (c.engine or c.anticheat or c.hints.intersectWith(telling).count() != 0);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn scoreOf(path: []const u8, modules: []const []const u8, engine: bool) i32 {
-    var c: Clues = .{ .hints = ofPath(path), .windowed = true, .engine = engine };
-    for (modules) |m| if (ofModule(m)) |h| c.hints.insert(h);
-    return score(c);
-}
+    fn scoreOf(path: []const u8, modules: []const []const u8, engine: bool) i32 {
+        var c: Clues = .{ .hints = ofPath(path), .windowed = true, .engine = engine };
+        for (modules) |m| if (ofModule(m)) |h| c.hints.insert(h);
+        return score(c);
+    }
 
-test "ranking" {
-    const game = scoreOf("D:\\SteamLibrary\\steamapps\\common\\Kai\\Kai.exe", &.{ "kernel32.dll", "UnityPlayer.dll", "d3d11.dll", "steam_api64.dll", "fmodstudio.dll" }, true);
-    const unreal = scoreOf("C:\\Games\\Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", &.{"d3d12.dll"}, true);
-    const renders = scoreOf("C:\\Program Files\\Paint\\paint.exe", &.{ "d3d11.dll", "d3d12.dll" }, false);
-    const browser = scoreOf("C:\\Program Files\\Browser\\browser.exe", &.{ "chrome_elf.dll", "d3d11.dll", "xinput1_4.dll" }, false);
-    const plain = scoreOf("C:\\Windows\\notepad.exe", &.{"kernel32.dll"}, false);
-    try testing.expect(game > unreal);
-    try testing.expect(unreal > renders);
-    try testing.expect(renders > plain);
-    try testing.expect(plain > browser);
-}
+    test "ranking" {
+        const game = scoreOf("D:\\SteamLibrary\\steamapps\\common\\Kai\\Kai.exe", &.{ "kernel32.dll", "UnityPlayer.dll", "d3d11.dll", "steam_api64.dll", "fmodstudio.dll" }, true);
+        const unreal = scoreOf("C:\\Games\\Kai\\Binaries\\Win64\\Kai-Win64-Shipping.exe", &.{"d3d12.dll"}, true);
+        const renders = scoreOf("C:\\Program Files\\Paint\\paint.exe", &.{ "d3d11.dll", "d3d12.dll" }, false);
+        const browser = scoreOf("C:\\Program Files\\Browser\\browser.exe", &.{ "chrome_elf.dll", "d3d11.dll", "xinput1_4.dll" }, false);
+        const plain = scoreOf("C:\\Windows\\notepad.exe", &.{"kernel32.dll"}, false);
+        try testing.expect(game > unreal);
+        try testing.expect(unreal > renders);
+        try testing.expect(renders > plain);
+        try testing.expect(plain > browser);
+    }
 
-test isLikely {
-    try testing.expect(!isLikely(.{ .windowed = true, .hints = .initMany(&.{ .d3d11, .d3d12, .gamepad }) }));
-    try testing.expect(!isLikely(.{ .windowed = true, .hints = .initMany(&.{ .steam, .browser, .d3d11 }) }));
-    try testing.expect(isLikely(.{ .windowed = true, .hints = .initMany(&.{.steam}) }));
-    try testing.expect(isLikely(.{ .windowed = true, .engine = true }));
-    try testing.expect(isLikely(.{ .windowed = true, .anticheat = true }));
-}
+    test isLikely {
+        try testing.expect(!isLikely(.{ .windowed = true, .hints = .initMany(&.{ .d3d11, .d3d12, .gamepad }) }));
+        try testing.expect(!isLikely(.{ .windowed = true, .hints = .initMany(&.{ .steam, .browser, .d3d11 }) }));
+        try testing.expect(isLikely(.{ .windowed = true, .hints = .initMany(&.{.steam}) }));
+        try testing.expect(isLikely(.{ .windowed = true, .engine = true }));
+        try testing.expect(isLikely(.{ .windowed = true, .anticheat = true }));
+    }
 
-test "Epic's launcher isn't a game" {
-    try testing.expect(!ofPath("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe").contains(.epic));
-    try testing.expect(ofPath("C:\\Program Files\\Epic Games\\Kai\\Kai.exe").contains(.epic));
+    test "Epic's launcher isn't a game" {
+        try testing.expect(!ofPath("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe").contains(.epic));
+        try testing.expect(ofPath("C:\\Program Files\\Epic Games\\Kai\\Kai.exe").contains(.epic));
+    }
+};
+
+test {
+    _ = tests;
 }

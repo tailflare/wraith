@@ -93,12 +93,18 @@ pub fn say(a: std.mem.Allocator, titles: *Titles, claim: *const W.Claim) []const
     return units.say(a, "{s}'s {s}", .{ titles.of(claim.plugin.slice()), what });
 }
 
-test "what's over the game's code comes before what's put there" {
-    var m: Marks = .init(std.testing.allocator);
-    defer m.deinit();
-    m.all = &.{ .{ .start = 0x10, .size = 0x20, .kind = .memory }, .{ .start = 0x14, .size = 5, .kind = .patch } };
-    try std.testing.expectEqual(.memory, m.on(0x10, 1).?.kind);
-    try std.testing.expectEqual(.patch, m.on(0x18, 1).?.kind);
-    try std.testing.expectEqual(.patch, m.on(0x10, 8).?.kind);
-    try std.testing.expectEqual(null, m.on(0x30, 4));
+const tests = struct {
+    test "what's over the game's code comes before what's put there" {
+        var m: Marks = .init(std.testing.allocator);
+        defer m.deinit();
+        m.all = &.{ .{ .start = 0x10, .size = 0x20, .kind = .memory }, .{ .start = 0x14, .size = 5, .kind = .patch } };
+        try std.testing.expectEqual(.memory, m.on(0x10, 1).?.kind);
+        try std.testing.expectEqual(.patch, m.on(0x18, 1).?.kind);
+        try std.testing.expectEqual(.patch, m.on(0x10, 8).?.kind);
+        try std.testing.expectEqual(null, m.on(0x30, 4));
+    }
+};
+
+test {
+    _ = tests;
 }

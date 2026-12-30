@@ -105,17 +105,6 @@ fn placed(at: u32, start: usize, old_end: usize, new_end: usize) u32 {
     return @intCast(at - old_end + new_end);
 }
 
-test shift {
-    var all = [_]Mark{ .{ .start = 1, .end = 2, .said = "" }, .{ .start = 4, .end = 4, .said = "" }, .{ .start = 8, .end = 10, .said = "" } };
-    shift(&all, "ab cd ef gh", "ab cd\n ef gh");
-    try std.testing.expectEqual(1, all[0].start);
-    try std.testing.expectEqual(4, all[1].start);
-    try std.testing.expectEqual(9, all[2].start);
-    try std.testing.expectEqual(11, all[2].end);
-    shift(&all, "ab cd\n ef gh", "gh");
-    for (all) |m| try std.testing.expect(m.end <= 2);
-}
-
 /// In the language files called `path` are. `languages` has to outlast it.
 pub fn init(a: std.mem.Allocator, languages: *Languages, path: []const u8, text: []const u8) error{OutOfMemory}!CodeEditor {
     var e: CodeEditor = .{ .a = a, .buffer = .init(a), .finding = .{ .a = a }, .completing = .{ .arena = .init(a) } };
@@ -301,22 +290,36 @@ pub fn commands(e: *CodeEditor, m: *Menu) void {
     keys.commands(e, m) catch {};
 }
 
-test "a word's ended in place, and can be undone" {
-    var languages: Languages = try .init(std.testing.allocator);
-    defer languages.deinit();
-    var e: CodeEditor = try .init(std.testing.allocator, &languages, "a.asm", "call Game.R\nret");
-    defer e.deinit();
-    try std.testing.expect(e.colours != null);
-    e.buffer.move(11, false);
-    try std.testing.expectEqualStrings("Game.R", e.word());
-    try e.finish("Game.Run");
-    try std.testing.expectEqualStrings("call Game.Run\nret", e.buffer.text.items);
-    try std.testing.expectEqualStrings("Game.Run", e.word());
-    try e.buffer.undoOnce();
-    try std.testing.expectEqualStrings("call Game.R\nret", e.buffer.text.items);
-}
+const tests = struct {
+    test shift {
+        var all = [_]Mark{ .{ .start = 1, .end = 2, .said = "" }, .{ .start = 4, .end = 4, .said = "" }, .{ .start = 8, .end = 10, .said = "" } };
+        shift(&all, "ab cd ef gh", "ab cd\n ef gh");
+        try std.testing.expectEqual(1, all[0].start);
+        try std.testing.expectEqual(4, all[1].start);
+        try std.testing.expectEqual(9, all[2].start);
+        try std.testing.expectEqual(11, all[2].end);
+        shift(&all, "ab cd\n ef gh", "gh");
+        for (all) |m| try std.testing.expect(m.end <= 2);
+    }
+
+    test "a word's ended in place, and can be undone" {
+        var languages: Languages = try .init(std.testing.allocator);
+        defer languages.deinit();
+        var e: CodeEditor = try .init(std.testing.allocator, &languages, "a.asm", "call Game.R\nret");
+        defer e.deinit();
+        try std.testing.expect(e.colours != null);
+        e.buffer.move(11, false);
+        try std.testing.expectEqualStrings("Game.R", e.word());
+        try e.finish("Game.Run");
+        try std.testing.expectEqualStrings("call Game.Run\nret", e.buffer.text.items);
+        try std.testing.expectEqualStrings("Game.Run", e.word());
+        try e.buffer.undoOnce();
+        try std.testing.expectEqualStrings("call Game.R\nret", e.buffer.text.items);
+    }
+};
 
 test {
+    _ = tests;
     _ = Buffer;
     _ = Colours;
     _ = Completing;

@@ -178,65 +178,71 @@ pub fn isNumber(text: []const u8) bool {
     return true;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn arg(name: []const u8, text: []const u8) W.SyntaxArgument {
-    return .{ .name = .from(name), .value = .{ .text = .from(text) } };
-}
+    fn arg(name: []const u8, text: []const u8) W.SyntaxArgument {
+        return .{ .name = .from(name), .value = .{ .text = .from(text) } };
+    }
 
-fn having(attribute: *const W.SyntaxAttribute) W.SyntaxPart {
-    return .{ .kind = .variable, .name = .from("A.b"), .doc = .empty, .start = 0, .end = 0, .attributes = .from(attribute[0..1]), .value = .none };
-}
+    fn having(attribute: *const W.SyntaxAttribute) W.SyntaxPart {
+        return .{ .kind = .variable, .name = .from("A.b"), .doc = .empty, .start = 0, .end = 0, .attributes = .from(attribute[0..1]), .value = .none };
+    }
 
-test now {
-    const eql = testing.expectEqualStrings;
-    const a = testing.allocator;
-    const both: W.SyntaxAttribute = .{ .name = .from("Wraith.Range"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "5"), arg("", "9") }) };
-    var part = having(&both);
-    try eql("5", try now(a, &part, .least));
-    try eql("9", try now(a, &part, .most));
-    try eql("", try now(a, &part, .step));
-    const most: W.SyntaxAttribute = .{ .name = .from("Range"), .arguments = .from(&[_]W.SyntaxArgument{arg("max", "9")}) };
-    part = having(&most);
-    try eql("", try now(a, &part, .least));
-    try eql("9", try now(a, &part, .most));
-}
+    test now {
+        const eql = testing.expectEqualStrings;
+        const a = testing.allocator;
+        const both: W.SyntaxAttribute = .{ .name = .from("Wraith.Range"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "5"), arg("", "9") }) };
+        var part = having(&both);
+        try eql("5", try now(a, &part, .least));
+        try eql("9", try now(a, &part, .most));
+        try eql("", try now(a, &part, .step));
+        const most: W.SyntaxAttribute = .{ .name = .from("Range"), .arguments = .from(&[_]W.SyntaxArgument{arg("max", "9")}) };
+        part = having(&most);
+        try eql("", try now(a, &part, .least));
+        try eql("9", try now(a, &part, .most));
+    }
 
-test arguments {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const patch: W.SyntaxAttribute = .{ .name = .from("Patch"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "x"), arg("", "5"), arg("", "76") }) };
-    var part = having(&patch);
-    // One that's gone leaves the next with its name
-    const without = try arguments(a, &part, placeOf(&part, .size), null);
-    try testing.expectEqual(2, without.len);
-    try testing.expectEqualStrings("expect", without[1].name.slice());
-    const other = try arguments(a, &part, placeOf(&part, .at), place("y"));
-    try testing.expectEqualStrings("y", other[0].value.text.slice());
-    try testing.expectEqual(3, other.len);
-    const bare: W.SyntaxAttribute = .{ .name = .from("Patch"), .arguments = .from(&[_]W.SyntaxArgument{arg("", "x")}) };
-    part = having(&bare);
-    const more = try arguments(a, &part, placeOf(&part, .expect), .{ .text = .from("76"), .quoted = true });
-    try testing.expectEqualStrings("expect", more[1].name.slice());
-    const tweak: W.SyntaxAttribute = .{ .name = .from("Tweak"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "Heal"), arg("", "once") }) };
-    part = having(&tweak);
-    try testing.expectEqualStrings("once", try now(a, &part, .mode));
-    const untitled = try arguments(a, &part, placeOf(&part, .title), null);
-    try testing.expectEqualStrings("mode", untitled[0].name.slice());
-}
+    test arguments {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const patch: W.SyntaxAttribute = .{ .name = .from("Patch"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "x"), arg("", "5"), arg("", "76") }) };
+        var part = having(&patch);
+        // One that's gone leaves the next with its name
+        const without = try arguments(a, &part, placeOf(&part, .size), null);
+        try testing.expectEqual(2, without.len);
+        try testing.expectEqualStrings("expect", without[1].name.slice());
+        const other = try arguments(a, &part, placeOf(&part, .at), place("y"));
+        try testing.expectEqualStrings("y", other[0].value.text.slice());
+        try testing.expectEqual(3, other.len);
+        const bare: W.SyntaxAttribute = .{ .name = .from("Patch"), .arguments = .from(&[_]W.SyntaxArgument{arg("", "x")}) };
+        part = having(&bare);
+        const more = try arguments(a, &part, placeOf(&part, .expect), .{ .text = .from("76"), .quoted = true });
+        try testing.expectEqualStrings("expect", more[1].name.slice());
+        const tweak: W.SyntaxAttribute = .{ .name = .from("Tweak"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "Heal"), arg("", "once") }) };
+        part = having(&tweak);
+        try testing.expectEqualStrings("once", try now(a, &part, .mode));
+        const untitled = try arguments(a, &part, placeOf(&part, .title), null);
+        try testing.expectEqualStrings("mode", untitled[0].name.slice());
+    }
 
-test place {
-    for ([_]struct { []const u8, bool }{ .{ "game.exe+0x10", true }, .{ "(kai.hp)+8", true }, .{ "Sig(\"48 8B\", Rip)", false }, .{ "\"x\"", false }, .{ "[player.base]+0x10", true } }) |x| try testing.expectEqual(x[1], place(x[0]).quoted);
-}
+    test place {
+        for ([_]struct { []const u8, bool }{ .{ "game.exe+0x10", true }, .{ "(kai.hp)+8", true }, .{ "Sig(\"48 8B\", Rip)", false }, .{ "\"x\"", false }, .{ "[player.base]+0x10", true } }) |x| try testing.expectEqual(x[1], place(x[0]).quoted);
+    }
 
-test listed {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try testing.expectEqualStrings("5: Five, Six", try listed(a, "{ \"5: Five\", \"Six\" }"));
-    try testing.expectEqualStrings("{ \"5: Five\", \"Six\" }", try list(a, "5: Five,  Six,"));
-    // A comma in one would split it
-    try testing.expectEqualStrings("{ \"a, b\" }", try listed(a, "{ \"a, b\" }"));
-    try testing.expectEqualStrings("{ \"a, b\" }", try list(a, "{ \"a, b\" }"));
+    test listed {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try testing.expectEqualStrings("5: Five, Six", try listed(a, "{ \"5: Five\", \"Six\" }"));
+        try testing.expectEqualStrings("{ \"5: Five\", \"Six\" }", try list(a, "5: Five,  Six,"));
+        // A comma in one would split it
+        try testing.expectEqualStrings("{ \"a, b\" }", try listed(a, "{ \"a, b\" }"));
+        try testing.expectEqualStrings("{ \"a, b\" }", try list(a, "{ \"a, b\" }"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -88,10 +88,16 @@ pub const SwapChain = struct {
     }
 };
 
-test "presents and resizes" {
-    const s: SwapChain = try .create();
-    defer s.destroy();
-    s.present();
-    try std.testing.expect(s.resize(128, 96));
-    s.present();
+const tests = struct {
+    test "presents and resizes" {
+        const s: SwapChain = try .create();
+        defer s.destroy();
+        s.present();
+        try std.testing.expect(s.resize(128, 96));
+        s.present();
+    }
+};
+
+test {
+    _ = tests;
 }

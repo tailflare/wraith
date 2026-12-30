@@ -1,7 +1,6 @@
 //! Compiles D3D9 shaders: Slang writes HLSL and Windows' compiler does the rest. Registers are read back from the result.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const S = @import("slang").Slang;
 const W = @import("wraith").Wraith;
 const Win32 = @import("lib_os").sys.Win32;
@@ -157,54 +156,62 @@ fn registersOf(a: Allocator, bytecode: []align(4) const u8) error{OutOfMemory}![
     return &.{};
 }
 
-const testing = std.testing;
+const tests = struct {
+    const builtin = @import("builtin");
 
-test "where a shader's constants and textures are" {
-    // Slang is x64 only
-    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const hlsl =
-        \\struct Light_0 { float4 at_0; float3 color_0; };
-        \\struct A_1 { float2 p_0; Light_0 lights_0[2]; column_major float3x2 turn_0; float weights_0[3]; int n_0; };
-        \\struct G_0 { float4 glow_0; float size_0; float unused_0; };
-        \\cbuffer A_0 : register(b0) { A_1 A_0; }
-        \\cbuffer globalParams_0 : register(b1) { G_0 globalParams_0; }
-        \\Texture2D<float4> picture_2_0 : register(t0);
-        \\SamplerState wrap_0 : register(s0);
-        \\float4 main(float2 uv : TEXCOORD0) : SV_TARGET {
-        \\    float4 c = A_0.lights_0[0].at_0 * A_0.lights_0[1].color_0.x * globalParams_0.glow_0 * globalParams_0.size_0;
-        \\    c.xy += mul(A_0.turn_0, uv).xy * A_0.p_0 * A_0.weights_0[2];
-        \\    return A_0.n_0 > 2 ? c : picture_2_0.Sample(wrap_0, uv);
-        \\}
-    ;
-    const profile = (try profileOf(a, .SLANG_STAGE_FRAGMENT, "")).?;
-    try testing.expectEqualStrings("ps_3_0", profile);
-    const made = try compile(a, hlsl, "main", profile);
-    errdefer std.debug.print("{s}\n", .{made.said});
-    try testing.expectEqual(0xffff0300, std.mem.readInt(u32, made.bytecode.?[0..4], .little));
-    var text: std.Io.Writer.Allocating = .init(a);
-    for (made.registers) |r| try text.writer.print("{s}{s}{s} {t} {d} {d}\n", .{ r.name.slice(), if (r.sampler.optional() == null) "" else " by ", r.sampler.optional() orelse "", r.kind, r.index, r.count });
-    try testing.expectEqualStrings(
-        \\A.p constant 0 1
-        \\A.lights[0].at constant 1 1
-        \\A.lights[0].color constant 2 1
-        \\A.lights[1].at constant 3 1
-        \\A.lights[1].color constant 4 1
-        \\A.turn constant 5 2
-        \\A.weights constant 7 3
-        \\A.n constant 10 1
-        \\glow constant 11 1
-        \\size constant 12 1
-        \\picture_2 by wrap sampler 1 1
-        \\
-    , text.written());
+    const testing = std.testing;
 
-    const wrong = try compile(a, "float4 main() : SV_TARGET { return nope; }", "main", profile);
-    try testing.expectEqual(null, wrong.bytecode);
-    try testing.expect(std.mem.indexOf(u8, wrong.said, "nope") != null);
-    try testing.expectEqualStrings("vs_2_0", (try profileOf(a, .SLANG_STAGE_VERTEX, "sm_2_0")).?);
-    try testing.expectEqual(null, try profileOf(a, .SLANG_STAGE_VERTEX, "sm_4_0"));
-    try testing.expectEqual(null, try profileOf(a, .SLANG_STAGE_COMPUTE, ""));
+    test "where a shader's constants and textures are" {
+        // Slang is x64 only
+        if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const hlsl =
+            \\struct Light_0 { float4 at_0; float3 color_0; };
+            \\struct A_1 { float2 p_0; Light_0 lights_0[2]; column_major float3x2 turn_0; float weights_0[3]; int n_0; };
+            \\struct G_0 { float4 glow_0; float size_0; float unused_0; };
+            \\cbuffer A_0 : register(b0) { A_1 A_0; }
+            \\cbuffer globalParams_0 : register(b1) { G_0 globalParams_0; }
+            \\Texture2D<float4> picture_2_0 : register(t0);
+            \\SamplerState wrap_0 : register(s0);
+            \\float4 main(float2 uv : TEXCOORD0) : SV_TARGET {
+            \\    float4 c = A_0.lights_0[0].at_0 * A_0.lights_0[1].color_0.x * globalParams_0.glow_0 * globalParams_0.size_0;
+            \\    c.xy += mul(A_0.turn_0, uv).xy * A_0.p_0 * A_0.weights_0[2];
+            \\    return A_0.n_0 > 2 ? c : picture_2_0.Sample(wrap_0, uv);
+            \\}
+        ;
+        const profile = (try profileOf(a, .SLANG_STAGE_FRAGMENT, "")).?;
+        try testing.expectEqualStrings("ps_3_0", profile);
+        const made = try compile(a, hlsl, "main", profile);
+        errdefer std.debug.print("{s}\n", .{made.said});
+        try testing.expectEqual(0xffff0300, std.mem.readInt(u32, made.bytecode.?[0..4], .little));
+        var text: std.Io.Writer.Allocating = .init(a);
+        for (made.registers) |r| try text.writer.print("{s}{s}{s} {t} {d} {d}\n", .{ r.name.slice(), if (r.sampler.optional() == null) "" else " by ", r.sampler.optional() orelse "", r.kind, r.index, r.count });
+        try testing.expectEqualStrings(
+            \\A.p constant 0 1
+            \\A.lights[0].at constant 1 1
+            \\A.lights[0].color constant 2 1
+            \\A.lights[1].at constant 3 1
+            \\A.lights[1].color constant 4 1
+            \\A.turn constant 5 2
+            \\A.weights constant 7 3
+            \\A.n constant 10 1
+            \\glow constant 11 1
+            \\size constant 12 1
+            \\picture_2 by wrap sampler 1 1
+            \\
+        , text.written());
+
+        const wrong = try compile(a, "float4 main() : SV_TARGET { return nope; }", "main", profile);
+        try testing.expectEqual(null, wrong.bytecode);
+        try testing.expect(std.mem.indexOf(u8, wrong.said, "nope") != null);
+        try testing.expectEqualStrings("vs_2_0", (try profileOf(a, .SLANG_STAGE_VERTEX, "sm_2_0")).?);
+        try testing.expectEqual(null, try profileOf(a, .SLANG_STAGE_VERTEX, "sm_4_0"));
+        try testing.expectEqual(null, try profileOf(a, .SLANG_STAGE_COMPUTE, ""));
+    }
+};
+
+test {
+    _ = tests;
 }

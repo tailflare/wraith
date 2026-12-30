@@ -163,64 +163,70 @@ fn plain(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     return out.items;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "names as MSVC writes them, and back" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_][2][]const u8{ .{ "ed9::Application", ".?AVApplication@ed9@@" }, .{ "App", ".?AVApp@@" }, .{ "a::b::C", ".?AVC@b@a@@" } }) |x| {
-        try testing.expectEqualStrings(x[1], try mangled(a, 'V', x[0]));
-        try testing.expectEqualStrings(x[0], try plain(a, x[1]));
-    }
-    try testing.expectEqualStrings(".?AV?$List@H@@", try plain(a, ".?AV?$List@H@@"));
-}
-
-/// An image with class `a::B`'s table of two functions at 0x100, and a second base's.
-fn Fake(comptime mode: Mode) type {
-    return struct {
-        const Pointer = if (mode == .x64) u64 else u32;
-        const size = @sizeOf(Pointer);
-        const base = 0x40_0000;
-
-        fn make(bytes: *[0x200]u8) void {
-            @memset(bytes, 0);
-            const text = ".?AVB@a@@";
-            @memcpy(bytes[0x10 + 2 * size ..][0..text.len], text);
-            for ([_]usize{ 0x40, 0x60 }, [_]u32{ 0, 8 }, [_]usize{ 0x100, 0x140 }) |locator, offset, table| {
-                put(u32, bytes, locator, @intFromBool(mode == .x64));
-                put(u32, bytes, locator + 4, offset);
-                put(u32, bytes, locator + 12, if (mode == .x64) 0x10 else base + 0x10);
-                if (mode == .x64) put(u32, bytes, locator + 20, @intCast(locator));
-                put(Pointer, bytes, table - size, @intCast(base + locator));
-                put(Pointer, bytes, table, 0x50_0000);
-                put(Pointer, bytes, table + size, @intCast(0x50_0000 + table));
-            }
-        }
-
-        fn put(comptime T: type, bytes: *[0x200]u8, at: usize, value: T) void {
-            std.mem.writeInt(T, bytes[at..][0..@sizeOf(T)], value, .little);
-        }
-    };
-}
-
-test "a class's table by its name, its name from the table, and what's in it" {
-    inline for (.{ .x64, .x86 }) |mode| {
-        const F = Fake(mode);
-        var bytes: [0x200]u8 = undefined;
-        F.make(&bytes);
+    test "names as MSVC writes them, and back" {
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const image: Image = .{ .data = &.{.{ .bytes = &bytes, .base = F.base }}, .base = F.base, .mode = mode };
-        try testing.expectEqualSlices(usize, &.{F.base + 0x100}, try find(a, image, "a::B"));
-        try testing.expectEqualSlices(usize, &.{F.base + 0x100}, try find(a, image, ".?AVB@a@@"));
-        try testing.expectEqual(0, (try find(a, image, "B")).len);
-        try testing.expectEqualStrings("a::B", (try nameOf(a, image, F.base + 0x100)).?);
-        try testing.expectEqual(null, try nameOf(a, image, F.base + 0x100 + F.size));
-        const slots = try slotsOf(a, image, 0x50_0100);
-        try testing.expectEqual(1, slots.len);
-        try testing.expectEqualStrings("a::B", slots[0].class);
-        try testing.expectEqual(1, slots[0].index);
+        for ([_][2][]const u8{ .{ "ed9::Application", ".?AVApplication@ed9@@" }, .{ "App", ".?AVApp@@" }, .{ "a::b::C", ".?AVC@b@a@@" } }) |x| {
+            try testing.expectEqualStrings(x[1], try mangled(a, 'V', x[0]));
+            try testing.expectEqualStrings(x[0], try plain(a, x[1]));
+        }
+        try testing.expectEqualStrings(".?AV?$List@H@@", try plain(a, ".?AV?$List@H@@"));
     }
+
+    /// An image with class `a::B`'s table of two functions at 0x100, and a second base's.
+    fn Fake(comptime mode: Mode) type {
+        return struct {
+            const Pointer = if (mode == .x64) u64 else u32;
+            const size = @sizeOf(Pointer);
+            const base = 0x40_0000;
+
+            fn make(bytes: *[0x200]u8) void {
+                @memset(bytes, 0);
+                const text = ".?AVB@a@@";
+                @memcpy(bytes[0x10 + 2 * size ..][0..text.len], text);
+                for ([_]usize{ 0x40, 0x60 }, [_]u32{ 0, 8 }, [_]usize{ 0x100, 0x140 }) |locator, offset, table| {
+                    put(u32, bytes, locator, @intFromBool(mode == .x64));
+                    put(u32, bytes, locator + 4, offset);
+                    put(u32, bytes, locator + 12, if (mode == .x64) 0x10 else base + 0x10);
+                    if (mode == .x64) put(u32, bytes, locator + 20, @intCast(locator));
+                    put(Pointer, bytes, table - size, @intCast(base + locator));
+                    put(Pointer, bytes, table, 0x50_0000);
+                    put(Pointer, bytes, table + size, @intCast(0x50_0000 + table));
+                }
+            }
+
+            fn put(comptime T: type, bytes: *[0x200]u8, at: usize, value: T) void {
+                std.mem.writeInt(T, bytes[at..][0..@sizeOf(T)], value, .little);
+            }
+        };
+    }
+
+    test "a class's table by its name, its name from the table, and what's in it" {
+        inline for (.{ .x64, .x86 }) |mode| {
+            const F = Fake(mode);
+            var bytes: [0x200]u8 = undefined;
+            F.make(&bytes);
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const image: Image = .{ .data = &.{.{ .bytes = &bytes, .base = F.base }}, .base = F.base, .mode = mode };
+            try testing.expectEqualSlices(usize, &.{F.base + 0x100}, try find(a, image, "a::B"));
+            try testing.expectEqualSlices(usize, &.{F.base + 0x100}, try find(a, image, ".?AVB@a@@"));
+            try testing.expectEqual(0, (try find(a, image, "B")).len);
+            try testing.expectEqualStrings("a::B", (try nameOf(a, image, F.base + 0x100)).?);
+            try testing.expectEqual(null, try nameOf(a, image, F.base + 0x100 + F.size));
+            const slots = try slotsOf(a, image, 0x50_0100);
+            try testing.expectEqual(1, slots.len);
+            try testing.expectEqualStrings("a::B", slots[0].class);
+            try testing.expectEqual(1, slots[0].index);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

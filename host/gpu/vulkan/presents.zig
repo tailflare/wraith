@@ -627,211 +627,217 @@ fn windowOfSize(size: Vk.VkExtent2D) ?window.Handle {
     return s.shown orelse s.hidden;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-/// Counts reports, and draws on frames like two renderers would.
-const Drawing = struct {
-    counts: presents.Recorder = .{},
-    path: *Path = undefined,
-    game: ?*devices.Game = null,
-    semaphores: [2]Vk.VkSemaphore = undefined,
+    /// Counts reports, and draws on frames like two renderers would.
+    const Drawing = struct {
+        counts: presents.Recorder = .{},
+        path: *Path = undefined,
+        game: ?*devices.Game = null,
+        semaphores: [2]Vk.VkSemaphore = undefined,
 
-    /// What each waited on.
-    waits: [2]usize = @splat(0),
+        /// What each waited on.
+        waits: [2]usize = @splat(0),
 
-    second_after_first: bool = false,
+        second_after_first: bool = false,
 
-    /// Draws on the next frame only, as a semaphore can't be signalled twice without a wait.
-    fn draws(d: *Drawing, game: *devices.Game) !void {
-        for (&d.semaphores) |*s| s.* = try game.createSemaphore();
-        d.game = game;
-    }
-
-    fn deinit(d: *Drawing) void {
-        const game = d.game orelse return;
-        game.waitIdle();
-        for (d.semaphores) |s| game.destroySemaphore(s);
-    }
-
-    pub fn onAttach(d: *Drawing, f: *const presents.Frame) void {
-        d.counts.onAttach(f);
-    }
-
-    pub fn onFrame(d: *Drawing, f: *const presents.Frame) void {
-        d.counts.onFrame(f);
-        const game = d.game orelse return;
-        if (d.waits[0] != 0) return;
-        for (d.semaphores, &d.waits, 0..) |s, *count, i| {
-            const waits = d.path.chainOn(@backingInt(s)).?;
-            count.* = waits.len;
-            if (i == 1) d.second_after_first = waits[0] == @backingInt(d.semaphores[0]);
-            game.submit(waits, s) catch {};
+        /// Draws on the next frame only, as a semaphore can't be signalled twice without a wait.
+        fn draws(d: *Drawing, game: *devices.Game) !void {
+            for (&d.semaphores) |*s| s.* = try game.createSemaphore();
+            d.game = game;
         }
+
+        fn deinit(d: *Drawing) void {
+            const game = d.game orelse return;
+            game.waitIdle();
+            for (d.semaphores) |s| game.destroySemaphore(s);
+        }
+
+        pub fn onAttach(d: *Drawing, f: *const presents.Frame) void {
+            d.counts.onAttach(f);
+        }
+
+        pub fn onFrame(d: *Drawing, f: *const presents.Frame) void {
+            d.counts.onFrame(f);
+            const game = d.game orelse return;
+            if (d.waits[0] != 0) return;
+            for (d.semaphores, &d.waits, 0..) |s, *count, i| {
+                const waits = d.path.chainOn(@backingInt(s)).?;
+                count.* = waits.len;
+                if (i == 1) d.second_after_first = waits[0] == @backingInt(d.semaphores[0]);
+                game.submit(waits, s) catch {};
+            }
+        }
+
+        pub fn onShown(d: *Drawing, f: *const presents.Frame) void {
+            d.counts.onShown(f);
+        }
+
+        pub fn onResize(d: *Drawing, f: *const presents.Frame) void {
+            d.counts.onResize(f);
+        }
+
+        pub fn onDetach(d: *Drawing, f: *const presents.Frame) void {
+            d.counts.onDetach(f);
+        }
+    };
+
+    const Harness = struct {
+        drawing: Drawing,
+
+        /// Vulkan loaded first, as a game's would be.
+        fn init(h: *Harness) !void {
+            const instance = devices.Instance.create(.{}) catch return error.SkipZigTest;
+            defer instance.destroy();
+            h.drawing = .{};
+            h.drawing.path = Path.create(testing.allocator, .of(Drawing, &h.drawing)) catch |err| switch (err) {
+                error.NoVulkan, error.NoVulkanDevice => return error.SkipZigTest,
+                else => return err,
+            };
+            h.drawing.path.enable();
+        }
+
+        fn deinit(h: *Harness) void {
+            h.drawing.deinit();
+            if (!h.drawing.path.destroy() or !hook.deinit()) @panic("a call never left a hook");
+        }
+    };
+
+    test "our GPU and functions are the game's" {
+        var game = try devices.gameOrSkip(devices.Game.srgb);
+        defer game.destroy();
+        const probe: Probe = try .create();
+        defer probe.destroy();
+        const gpu = probe.gpuOf(game.device);
+        const properties = game.instance.propertiesOf(game.gpu);
+        try testing.expectEqual(properties.vendorID, gpu.vendor);
+        try testing.expectEqual(properties.deviceID, gpu.device);
+        try testing.expectEqual(@intFromPtr(game.fns.vkQueuePresentKHR), gpu.hooked[0]);
+        try testing.expectEqual(@intFromPtr(game.fns.vkCreateSwapchainKHR), gpu.hooked[1]);
     }
 
-    pub fn onShown(d: *Drawing, f: *const presents.Frame) void {
-        d.counts.onShown(f);
+    test "a GPU's handle names its instance" {
+        var game = try devices.gameOrSkip(devices.Game.srgb);
+        defer game.destroy();
+        try testing.expectEqual(game.instance.handle, loader.instanceOf(game.gpu).?);
+        var other: [4]u64 = @splat(0);
+        try testing.expectEqual(null, loader.instanceOf(@fromBackingInt(@intFromPtr(&other))));
     }
 
-    pub fn onResize(d: *Drawing, f: *const presents.Frame) void {
-        d.counts.onResize(f);
+    test "a swapchain from before us is made again, then reported and drawn on" {
+        var game = try devices.gameOrSkip(devices.Game.srgb);
+        defer game.destroy();
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const d = &h.drawing;
+        try testing.expectEqual(.VK_ERROR_OUT_OF_DATE_KHR, try game.present());
+        try testing.expectEqual(1, game.remakes);
+        try testing.expectEqual(0, d.counts.attaches);
+
+        try d.draws(&game);
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(1, d.counts.attaches);
+        try testing.expectEqual(2, d.counts.frames);
+        try testing.expect(d.counts.in_order and d.counts.shown == 2);
+        try testing.expectEqual([2]usize{ 1, 1 }, d.waits);
+        try testing.expect(d.second_after_first);
+        try testing.expectEqual(null, d.path.chainOn(0));
+
+        const f = d.counts.last.?;
+        const v = f.device.get().?.vulkan;
+        try testing.expectEqual(game.window, presents.windowOf(&f));
+        try testing.expectEqual(@backingInt(game.device), v.device);
+        try testing.expectEqual(@backingInt(game.queue), v.queue);
+        try testing.expectEqual(game.extent.width, f.size.width);
+        try testing.expectEqual(.srgb, f.colorSpace);
+        try testing.expect(f.gpu.len > 0 and f.format.len > 0 and f.presents.len > 0 and f.buffers > 0);
+        try testing.expectEqual(@backingInt(game.swapchain), v.swapchain);
+        try testing.expectEqual(@as(u32, @bitCast(@backingInt(game.format))), v.format);
+        // Found when it remade its swapchain
+        try testing.expectEqual(@backingInt(game.instance.handle), v.instance);
+        try testing.expectEqual(@backingInt(game.gpu), v.physicalDevice);
     }
 
-    pub fn onDetach(d: *Drawing, f: *const presents.Frame) void {
-        d.counts.onDetach(f);
-    }
-};
-
-const Harness = struct {
-    drawing: Drawing,
-
-    /// Vulkan loaded first, as a game's would be.
-    fn init(h: *Harness) !void {
-        const instance = devices.Instance.create(.{}) catch return error.SkipZigTest;
-        defer instance.destroy();
-        h.drawing = .{};
-        h.drawing.path = Path.create(testing.allocator, .of(Drawing, &h.drawing)) catch |err| switch (err) {
-            error.NoVulkan, error.NoVulkanDevice => return error.SkipZigTest,
-            else => return err,
-        };
+    test "a swapchain is still known to the next runtime, so it isn't made again" {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        var game = try devices.gameOrSkip(devices.Game.srgb);
+        defer game.destroy();
+        const counts = &h.drawing.counts;
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        const before = counts.last.?.device.get().?.vulkan;
+        h.drawing.path = try handed.reloaded(h.drawing.path, h.drawing.path.tracker.listener);
         h.drawing.path.enable();
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(0, game.remakes);
+        try testing.expectEqual(2, counts.attaches);
+        try testing.expectEqual(game.extent.width, counts.last.?.size.width);
+        try testing.expectEqual(before, counts.last.?.device.get().?.vulkan);
     }
 
-    fn deinit(h: *Harness) void {
-        h.drawing.deinit();
-        if (!h.drawing.path.destroy() or !hook.deinit()) @panic("a call never left a hook");
+    test "a swapchain the game replaces is let go of, and the next reported" {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        var game = try devices.gameOrSkip(devices.Game.srgb);
+        defer game.destroy();
+        const counts = &h.drawing.counts;
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(1, counts.frames);
+        try testing.expectEqual(0, game.remakes);
+        try game.makeSwapchain();
+        try testing.expectEqual(1, counts.detaches);
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(2, counts.attaches);
+        try testing.expectEqual(@backingInt(game.swapchain), counts.last.?.device.get().?.vulkan.swapchain);
+    }
+
+    test "a game's device can open D3D11's textures, which it never asked for" {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const instance: devices.Instance = try .create(.{});
+        defer instance.destroy();
+        var buf: [devices.max_gpus]Vk.VkPhysicalDevice = undefined;
+        const gpu = instance.gpus(&buf)[0];
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        if (try h.drawing.path.withSharing(arena.allocator(), gpu, &.{}) == null) return error.SkipZigTest;
+        const device = try instance.createDevice(gpu, instance.graphicsFamily(gpu).?, &.{});
+        const fns: Vk.Device = .load(device);
+        defer fns.vkDestroyDevice(device, null);
+        try testing.expect(fns.has(.vkGetMemoryWin32HandlePropertiesKHR));
+    }
+
+    test "a swapchain in HDR says so" {
+        var h: Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        var game = try devices.gameOrSkip(.VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
+        defer game.destroy();
+        try testing.expectEqual(.VK_SUCCESS, try game.present());
+        try testing.expectEqual(.scrgb, h.drawing.counts.last.?.colorSpace);
+    }
+
+    test "semaphores pass from each who draws to the next" {
+        const game = [_]u64{ 10, 11 };
+        var c: Chain = .{ .waits = &game };
+        try testing.expectEqualSlices(u64, &game, c.pass(0));
+        try testing.expect(!c.changed);
+        try testing.expectEqualSlices(u64, &game, c.pass(5));
+        const second = c.pass(6);
+        try testing.expectEqualSlices(u64, &.{5}, second);
+        try testing.expectEqualSlices(u64, &.{6}, c.pass(7));
+        try testing.expect(c.changed);
+        try testing.expectEqualSlices(u64, &.{7}, c.waits);
     }
 };
 
-test "our GPU and functions are the game's" {
-    var game = try devices.gameOrSkip(devices.Game.srgb);
-    defer game.destroy();
-    const probe: Probe = try .create();
-    defer probe.destroy();
-    const gpu = probe.gpuOf(game.device);
-    const properties = game.instance.propertiesOf(game.gpu);
-    try testing.expectEqual(properties.vendorID, gpu.vendor);
-    try testing.expectEqual(properties.deviceID, gpu.device);
-    try testing.expectEqual(@intFromPtr(game.fns.vkQueuePresentKHR), gpu.hooked[0]);
-    try testing.expectEqual(@intFromPtr(game.fns.vkCreateSwapchainKHR), gpu.hooked[1]);
-}
-
-test "a GPU's handle names its instance" {
-    var game = try devices.gameOrSkip(devices.Game.srgb);
-    defer game.destroy();
-    try testing.expectEqual(game.instance.handle, loader.instanceOf(game.gpu).?);
-    var other: [4]u64 = @splat(0);
-    try testing.expectEqual(null, loader.instanceOf(@fromBackingInt(@intFromPtr(&other))));
-}
-
-test "a swapchain from before us is made again, then reported and drawn on" {
-    var game = try devices.gameOrSkip(devices.Game.srgb);
-    defer game.destroy();
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const d = &h.drawing;
-    try testing.expectEqual(.VK_ERROR_OUT_OF_DATE_KHR, try game.present());
-    try testing.expectEqual(1, game.remakes);
-    try testing.expectEqual(0, d.counts.attaches);
-
-    try d.draws(&game);
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(1, d.counts.attaches);
-    try testing.expectEqual(2, d.counts.frames);
-    try testing.expect(d.counts.in_order and d.counts.shown == 2);
-    try testing.expectEqual([2]usize{ 1, 1 }, d.waits);
-    try testing.expect(d.second_after_first);
-    try testing.expectEqual(null, d.path.chainOn(0));
-
-    const f = d.counts.last.?;
-    const v = f.device.get().?.vulkan;
-    try testing.expectEqual(game.window, presents.windowOf(&f));
-    try testing.expectEqual(@backingInt(game.device), v.device);
-    try testing.expectEqual(@backingInt(game.queue), v.queue);
-    try testing.expectEqual(game.extent.width, f.size.width);
-    try testing.expectEqual(.srgb, f.colorSpace);
-    try testing.expect(f.gpu.len > 0 and f.format.len > 0 and f.presents.len > 0 and f.buffers > 0);
-    try testing.expectEqual(@backingInt(game.swapchain), v.swapchain);
-    try testing.expectEqual(@as(u32, @bitCast(@backingInt(game.format))), v.format);
-    // Found when it remade its swapchain
-    try testing.expectEqual(@backingInt(game.instance.handle), v.instance);
-    try testing.expectEqual(@backingInt(game.gpu), v.physicalDevice);
-}
-
-test "a swapchain is still known to the next runtime, so it isn't made again" {
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    var game = try devices.gameOrSkip(devices.Game.srgb);
-    defer game.destroy();
-    const counts = &h.drawing.counts;
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    const before = counts.last.?.device.get().?.vulkan;
-    h.drawing.path = try handed.reloaded(h.drawing.path, h.drawing.path.tracker.listener);
-    h.drawing.path.enable();
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(0, game.remakes);
-    try testing.expectEqual(2, counts.attaches);
-    try testing.expectEqual(game.extent.width, counts.last.?.size.width);
-    try testing.expectEqual(before, counts.last.?.device.get().?.vulkan);
-}
-
-test "a swapchain the game replaces is let go of, and the next reported" {
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    var game = try devices.gameOrSkip(devices.Game.srgb);
-    defer game.destroy();
-    const counts = &h.drawing.counts;
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(1, counts.frames);
-    try testing.expectEqual(0, game.remakes);
-    try game.makeSwapchain();
-    try testing.expectEqual(1, counts.detaches);
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(2, counts.attaches);
-    try testing.expectEqual(@backingInt(game.swapchain), counts.last.?.device.get().?.vulkan.swapchain);
-}
-
-test "a game's device can open D3D11's textures, which it never asked for" {
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const instance: devices.Instance = try .create(.{});
-    defer instance.destroy();
-    var buf: [devices.max_gpus]Vk.VkPhysicalDevice = undefined;
-    const gpu = instance.gpus(&buf)[0];
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    if (try h.drawing.path.withSharing(arena.allocator(), gpu, &.{}) == null) return error.SkipZigTest;
-    const device = try instance.createDevice(gpu, instance.graphicsFamily(gpu).?, &.{});
-    const fns: Vk.Device = .load(device);
-    defer fns.vkDestroyDevice(device, null);
-    try testing.expect(fns.has(.vkGetMemoryWin32HandlePropertiesKHR));
-}
-
-test "a swapchain in HDR says so" {
-    var h: Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    var game = try devices.gameOrSkip(.VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
-    defer game.destroy();
-    try testing.expectEqual(.VK_SUCCESS, try game.present());
-    try testing.expectEqual(.scrgb, h.drawing.counts.last.?.colorSpace);
-}
-
-test "semaphores pass from each who draws to the next" {
-    const game = [_]u64{ 10, 11 };
-    var c: Chain = .{ .waits = &game };
-    try testing.expectEqualSlices(u64, &game, c.pass(0));
-    try testing.expect(!c.changed);
-    try testing.expectEqualSlices(u64, &game, c.pass(5));
-    const second = c.pass(6);
-    try testing.expectEqualSlices(u64, &.{5}, second);
-    try testing.expectEqualSlices(u64, &.{6}, c.pass(7));
-    try testing.expect(c.changed);
-    try testing.expectEqualSlices(u64, &.{7}, c.waits);
+test {
+    _ = tests;
 }

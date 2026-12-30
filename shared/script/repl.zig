@@ -291,17 +291,23 @@ fn numberIn(name: []const u8) ?f64 {
     return std.fmt.parseFloat(f64, name[1 .. name.len - 1]) catch null;
 }
 
-test "numbers come before names, in order" {
-    var all = [_]W.ScriptValue{ .{ .name = .from("b"), .kind = .from("") }, .{ .name = .from("[10]"), .kind = .from("") }, .{ .name = .from("a"), .kind = .from("") }, .{ .name = .from("[9]"), .kind = .from("") } };
-    std.mem.sort(W.ScriptValue, &all, {}, numbersFirst);
-    for (all, [_][]const u8{ "[9]", "[10]", "a", "b" }) |v, name| try std.testing.expectEqualStrings(name, v.name.slice());
-}
+const tests = struct {
+    test "numbers come before names, in order" {
+        var all = [_]W.ScriptValue{ .{ .name = .from("b"), .kind = .from("") }, .{ .name = .from("[10]"), .kind = .from("") }, .{ .name = .from("a"), .kind = .from("") }, .{ .name = .from("[9]"), .kind = .from("") } };
+        std.mem.sort(W.ScriptValue, &all, {}, numbersFirst);
+        for (all, [_][]const u8{ "[9]", "[10]", "a", "b" }) |v, name| try std.testing.expectEqualStrings(name, v.name.slice());
+    }
 
-test "text is quoted whole" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const long: [5000]u8 = @splat('x');
-    try std.testing.expectEqualStrings("\"" ++ long ++ "\"", try quoted(a, &long));
-    try std.testing.expectEqualStrings("\"a\\n\\\"b\"", try quoted(a, "a\n\"b"));
+    test "text is quoted whole" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const long: [5000]u8 = @splat('x');
+        try std.testing.expectEqualStrings("\"" ++ long ++ "\"", try quoted(a, &long));
+        try std.testing.expectEqualStrings("\"a\\n\\\"b\"", try quoted(a, "a\n\"b"));
+    }
+};
+
+test {
+    _ = tests;
 }

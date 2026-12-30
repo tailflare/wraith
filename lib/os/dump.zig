@@ -3,8 +3,6 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const module = @import("module.zig");
-const processes = @import("process.zig");
-const pipe = @import("pipe.zig");
 const F = sys.Win32.Foundation;
 const Debug = sys.Win32.System.Diagnostics.Debug;
 const FileSystem = sys.Win32.Storage.FileSystem;
@@ -40,27 +38,36 @@ pub fn write(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8
     if (!sys.ok(dump(process, pid, file, kind, if (at != null) &info else null, null, null))) return error.DumpFailed;
 }
 
-test "another process" {
-    const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
-    defer a.free(dir);
-    const path = try std.fs.path.join(a, &.{ dir, "other.dmp" });
-    defer a.free(path);
-    const cmd = (try processes.envAlloc(a, "ComSpec")).?;
-    defer a.free(cmd);
-    // It says when it's running, then waits on the pipe till it's killed
-    var both = try pipe.pair(a);
-    defer both.ours.deinit();
-    defer both.theirs.close();
-    const other = try processes.spawn(a, cmd, &.{ "/c", "echo up& pause" }, .{ .detached = true, .cwd = "C:\\", .stdio = both.theirs });
-    defer other.close();
-    defer other.kill();
-    var buf: [64]u8 = undefined;
-    _ = try both.ours.read(&buf);
-    try writeOf(a, other.pid, path);
-    const bytes = try tmp.dir.readFileAlloc(std.testing.io, "other.dmp", a, .unlimited);
-    defer a.free(bytes);
-    try std.testing.expectEqualStrings("MDMP", bytes[0..4]);
+const tests = struct {
+    const processes = @import("process.zig");
+    const pipe = @import("pipe.zig");
+
+    test "another process" {
+        const a = std.testing.allocator;
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+        defer a.free(dir);
+        const path = try std.fs.path.join(a, &.{ dir, "other.dmp" });
+        defer a.free(path);
+        const cmd = (try processes.envAlloc(a, "ComSpec")).?;
+        defer a.free(cmd);
+        // It says when it's running, then waits on the pipe till it's killed
+        var both = try pipe.pair(a);
+        defer both.ours.deinit();
+        defer both.theirs.close();
+        const other = try processes.spawn(a, cmd, &.{ "/c", "echo up& pause" }, .{ .detached = true, .cwd = "C:\\", .stdio = both.theirs });
+        defer other.close();
+        defer other.kill();
+        var buf: [64]u8 = undefined;
+        _ = try both.ours.read(&buf);
+        try writeOf(a, other.pid, path);
+        const bytes = try tmp.dir.readFileAlloc(std.testing.io, "other.dmp", a, .unlimited);
+        defer a.free(bytes);
+        try std.testing.expectEqualStrings("MDMP", bytes[0..4]);
+    }
+};
+
+test {
+    _ = tests;
 }

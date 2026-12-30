@@ -513,25 +513,6 @@ fn endOf(at: i32, size: u32) i32 {
     return at + @as(i32, @intCast(size));
 }
 
-test "a saved place stays if it can be reached, over two displays too, and else is on the nearest" {
-    const one: Rect = .{ .width = 1920, .height = 1080 };
-    const two: Rect = .{ .x = 1920, .width = 1920, .height = 1080 };
-    var all: [2]Monitor = undefined;
-    for (&all, [_]Rect{ one, two }) |*m, area| m.* = .{ .area = area, .work = .{ .x = area.x, .width = area.width, .height = 1040 }, .dpi_scale = 1, .primary = area.x == 0, .handle = sys.none(Gdi.HMONITOR) };
-    const expect = std.testing.expectEqual;
-    for ([_]Rect{
-        .{ .x = 100, .y = 100, .width = 800, .height = 600 },
-        // Partly off
-        .{ .x = -500, .y = 900, .width = 800, .height = 600 },
-        .{ .x = 200, .y = 0, .width = 3000, .height = 1000 },
-    }) |r| try expect(r, fittedIn(&all, r));
-    // That display's gone
-    try expect(Rect{ .x = 1120, .y = 100, .width = 800, .height = 600 }, fittedIn(all[0..1], .{ .x = 2500, .y = 100, .width = 800, .height = 600 }));
-    try expect(Rect{ .x = 0, .y = 0, .width = 1920, .height = 1040 }, fittedIn(all[0..1], .{ .x = 200, .y = 0, .width = 3000, .height = 1200 }));
-    // Its top's above them
-    try expect(Rect{ .x = 2000, .y = 0, .width = 800, .height = 600 }, fittedIn(&all, .{ .x = 2000, .y = -300, .width = 800, .height = 600 }));
-}
-
 fn scaled(n: u32, by: f32) u32 {
     return std.math.lossyCast(u32, @as(f32, @floatFromInt(n)) * by);
 }
@@ -580,159 +561,181 @@ fn rectOf(r: F.RECT) Rect {
     return .{ .x = r.left, .y = r.top, .width = @intCast(@max(0, r.right - r.left)), .height = @intCast(@max(0, r.bottom - r.top)) };
 }
 
-test "borderless over its monitor or centred, and back" {
-    const window = try createHidden();
-    defer destroy(window);
-    try std.testing.expect(setSize(window, .{ .width = 300, .height = 200 }));
-    const style = W.GetWindowLongW(window, .GWL_STYLE);
-    const was = makeBorderless(window, 64, 32, .{});
-    pump();
-    try std.testing.expectEqual(Size{ .width = 64, .height = 32 }, clientSize(window));
-    try std.testing.expect(@as(W.WINDOW_STYLE, @bitCast(W.GetWindowLongW(window, .GWL_STYLE))).WS_POPUP);
-    _ = makeBorderless(window, 0, 0, .{});
-    pump();
-    try std.testing.expect(clientSize(window).width > 64);
-    restoreShape(window, was);
-    pump();
-    try std.testing.expectEqual(style, W.GetWindowLongW(window, .GWL_STYLE));
-    try std.testing.expectEqual(300, was.rect.width);
-    try std.testing.expect(dpiScale(window) >= 1);
-}
+const tests = struct {
+    test "a saved place stays if it can be reached, over two displays too, and else is on the nearest" {
+        const one: Rect = .{ .width = 1920, .height = 1080 };
+        const two: Rect = .{ .x = 1920, .width = 1920, .height = 1080 };
+        var all: [2]Monitor = undefined;
+        for (&all, [_]Rect{ one, two }) |*m, area| m.* = .{ .area = area, .work = .{ .x = area.x, .width = area.width, .height = 1040 }, .dpi_scale = 1, .primary = area.x == 0, .handle = sys.none(Gdi.HMONITOR) };
+        const expect = std.testing.expectEqual;
+        for ([_]Rect{
+            .{ .x = 100, .y = 100, .width = 800, .height = 600 },
+            // Partly off
+            .{ .x = -500, .y = 900, .width = 800, .height = 600 },
+            .{ .x = 200, .y = 0, .width = 3000, .height = 1000 },
+        }) |r| try expect(r, fittedIn(&all, r));
+        // That display's gone
+        try expect(Rect{ .x = 1120, .y = 100, .width = 800, .height = 600 }, fittedIn(all[0..1], .{ .x = 2500, .y = 100, .width = 800, .height = 600 }));
+        try expect(Rect{ .x = 0, .y = 0, .width = 1920, .height = 1040 }, fittedIn(all[0..1], .{ .x = 200, .y = 0, .width = 3000, .height = 1200 }));
+        // Its top's above them
+        try expect(Rect{ .x = 2000, .y = 0, .width = 800, .height = 600 }, fittedIn(&all, .{ .x = 2000, .y = -300, .width = 800, .height = 600 }));
+    }
 
-fn setTopmost(window: Handle, on: bool) !void {
-    if (on) toTop(window) else leaveFront(window, null);
-    try std.testing.expectEqual(on, isTopmost(window));
-}
-
-test "brought to front above a topmost window, and back out from among them" {
-    const over = try createClear();
-    defer destroy(over);
-    const w = try createClear();
-    defer destroy(w);
-    try setTopmost(over, true);
-    try std.testing.expect(!isAbove(w, over));
-    bringToFront(w, over);
-    pump();
-    try std.testing.expect(isTopmost(w));
-    try std.testing.expect(isAbove(w, over));
-    leaveFront(w, null);
-    pump();
-    try std.testing.expect(!isTopmost(w));
-    // Over one that isn't, it stays out
-    bringToFront(w, null);
-    pump();
-    try std.testing.expect(!isTopmost(w));
-}
-
-test "topmost after a key press elsewhere, with another made since" {
-    const Keys = sys.Win32.UI.Input.KeyboardAndMouse;
-    const f24 = 0x87;
-    Keys.keybd_event(f24, 0, .{}, 0);
-    Keys.keybd_event(f24, 0, .{ .KEYEVENTF_KEYUP = true }, 0);
-    // Till Windows has seen it
-    os.thread.sleepMs(50);
-    const w = try createClear();
-    defer destroy(w);
-    const since = try createClear();
-    defer destroy(since);
-    try setTopmost(w, true);
-}
-
-test "left behind the taskbar, it isn't among the topmost" {
-    const bar = sys.opt(W.FindWindowW(std.unicode.utf8ToUtf16LeStringLiteral("Shell_TrayWnd"), null)) orelse return error.SkipZigTest;
-    const w = try createClear();
-    defer destroy(w);
-    leaveFront(w, bar);
-    pump();
-    try std.testing.expect(!isTopmost(w));
-}
-
-test "brought over a window in order, among the topmost if it is, and back out" {
-    const over = try createClear();
-    defer destroy(over);
-    const first = try createClear();
-    defer destroy(first);
-    const second = try createClear();
-    defer destroy(second);
-    // Asked again, as it may have been raised since, they keep their order
-    for ([_]bool{ false, true, true, false }) |topmost| {
-        try setTopmost(over, topmost);
-        if (!topmost) for ([_]Handle{ first, second }) |w| leaveFront(w, over);
+    test "borderless over its monitor or centred, and back" {
+        const window = try createHidden();
+        defer destroy(window);
+        try std.testing.expect(setSize(window, .{ .width = 300, .height = 200 }));
+        const style = W.GetWindowLongW(window, .GWL_STYLE);
+        const was = makeBorderless(window, 64, 32, .{});
         pump();
-        try std.testing.expectEqual(topmost, isTopmost(over));
-        try std.testing.expect(!isAbove(first, over) and !isAbove(second, over));
-        for (0..2) |_| {
-            bringOver(&.{ first, second }, over);
+        try std.testing.expectEqual(Size{ .width = 64, .height = 32 }, clientSize(window));
+        try std.testing.expect(@as(W.WINDOW_STYLE, @bitCast(W.GetWindowLongW(window, .GWL_STYLE))).WS_POPUP);
+        _ = makeBorderless(window, 0, 0, .{});
+        pump();
+        try std.testing.expect(clientSize(window).width > 64);
+        restoreShape(window, was);
+        pump();
+        try std.testing.expectEqual(style, W.GetWindowLongW(window, .GWL_STYLE));
+        try std.testing.expectEqual(300, was.rect.width);
+        try std.testing.expect(dpiScale(window) >= 1);
+    }
+
+    fn setTopmost(window: Handle, on: bool) !void {
+        if (on) toTop(window) else leaveFront(window, null);
+        try std.testing.expectEqual(on, isTopmost(window));
+    }
+
+    test "brought to front above a topmost window, and back out from among them" {
+        const over = try createClear();
+        defer destroy(over);
+        const w = try createClear();
+        defer destroy(w);
+        try setTopmost(over, true);
+        try std.testing.expect(!isAbove(w, over));
+        bringToFront(w, over);
+        pump();
+        try std.testing.expect(isTopmost(w));
+        try std.testing.expect(isAbove(w, over));
+        leaveFront(w, null);
+        pump();
+        try std.testing.expect(!isTopmost(w));
+        // Over one that isn't, it stays out
+        bringToFront(w, null);
+        pump();
+        try std.testing.expect(!isTopmost(w));
+    }
+
+    test "topmost after a key press elsewhere, with another made since" {
+        const Keys = sys.Win32.UI.Input.KeyboardAndMouse;
+        const f24 = 0x87;
+        Keys.keybd_event(f24, 0, .{}, 0);
+        Keys.keybd_event(f24, 0, .{ .KEYEVENTF_KEYUP = true }, 0);
+        // Till Windows has seen it
+        os.thread.sleepMs(50);
+        const w = try createClear();
+        defer destroy(w);
+        const since = try createClear();
+        defer destroy(since);
+        try setTopmost(w, true);
+    }
+
+    test "left behind the taskbar, it isn't among the topmost" {
+        const bar = sys.opt(W.FindWindowW(std.unicode.utf8ToUtf16LeStringLiteral("Shell_TrayWnd"), null)) orelse return error.SkipZigTest;
+        const w = try createClear();
+        defer destroy(w);
+        leaveFront(w, bar);
+        pump();
+        try std.testing.expect(!isTopmost(w));
+    }
+
+    test "brought over a window in order, among the topmost if it is, and back out" {
+        const over = try createClear();
+        defer destroy(over);
+        const first = try createClear();
+        defer destroy(first);
+        const second = try createClear();
+        defer destroy(second);
+        // Asked again, as it may have been raised since, they keep their order
+        for ([_]bool{ false, true, true, false }) |topmost| {
+            try setTopmost(over, topmost);
+            if (!topmost) for ([_]Handle{ first, second }) |w| leaveFront(w, over);
             pump();
-            try std.testing.expect(isAbove(first, over) and isAbove(second, first));
-            try std.testing.expect(isTopmost(first) == topmost and isTopmost(second) == topmost);
+            try std.testing.expectEqual(topmost, isTopmost(over));
+            try std.testing.expect(!isAbove(first, over) and !isAbove(second, over));
+            for (0..2) |_| {
+                bringOver(&.{ first, second }, over);
+                pump();
+                try std.testing.expect(isAbove(first, over) and isAbove(second, first));
+                try std.testing.expect(isTopmost(first) == topmost and isTopmost(second) == topmost);
+            }
+        }
+        leaveFront(first, null);
+        pump();
+        try std.testing.expect(!isTopmost(first));
+    }
+
+    test "a window's taskbar group, set and taken off" {
+        const w = try createHidden();
+        defer destroy(w);
+        var buf: [128]u8 = undefined;
+        setAppId(w, "Example.Tools");
+        try std.testing.expectEqualStrings("Example.Tools", appId(w, &buf) orelse return error.NoAppId);
+        setAppId(w, null);
+        try std.testing.expectEqual(null, appId(w, &buf));
+    }
+
+    test "a cursor by an odd number, and none" {
+        showCursor(W.IDC_HAND);
+        try std.testing.expect(!sys.isNull(W.GetCursor()));
+        showCursor(null);
+        try std.testing.expect(sys.isNull(W.GetCursor()));
+    }
+
+    test "a cursor with nothing in it is blank, in one colour or many" {
+        showCursor(W.IDC_ARROW);
+        try std.testing.expect(!isBlankCursor(W.GetCursor()));
+        showCursor(null);
+
+        var clear: [32 * 4]u8 = @splat(0xFF);
+        var none: [32 * 4]u8 = @splat(0);
+        const mono = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
+        defer _ = W.DestroyCursor(mono);
+        try std.testing.expect(isBlankCursor(mono));
+        // One pixel that inverts
+        none[0] = 0x80;
+        const dot = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
+        defer _ = W.DestroyCursor(dot);
+        try std.testing.expect(!isBlankCursor(dot));
+
+        // As Baldur's Gate 3's is
+        var colours: [21 * 21]u32 = @splat(0);
+        var mask: [21 * 4]u8 = @splat(0xFF);
+        for ([_]u32{ 0, 0xFFFFFFFF }) |first| {
+            colours[0] = first;
+            var info: W.ICONINFO = .{ .hbmMask = Gdi.CreateBitmap(21, 21, 1, 1, &mask), .hbmColor = Gdi.CreateBitmap(21, 21, 1, 32, &colours) };
+            defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| {
+                _ = Gdi.DeleteObject(@bitCast(b));
+            };
+            const made = W.CreateIconIndirect(&info);
+            defer _ = W.DestroyIcon(made);
+            try std.testing.expectEqual(first == 0, isBlankCursor(@bitCast(made)));
         }
     }
-    leaveFront(first, null);
-    pump();
-    try std.testing.expect(!isTopmost(first));
-}
 
-test "a window's taskbar group, set and taken off" {
-    const w = try createHidden();
-    defer destroy(w);
-    var buf: [128]u8 = undefined;
-    setAppId(w, "Example.Tools");
-    try std.testing.expectEqualStrings("Example.Tools", appId(w, &buf) orelse return error.NoAppId);
-    setAppId(w, null);
-    try std.testing.expectEqual(null, appId(w, &buf));
-}
-
-test "a cursor by an odd number, and none" {
-    showCursor(W.IDC_HAND);
-    try std.testing.expect(!sys.isNull(W.GetCursor()));
-    showCursor(null);
-    try std.testing.expect(sys.isNull(W.GetCursor()));
-}
-
-test "a cursor with nothing in it is blank, in one colour or many" {
-    showCursor(W.IDC_ARROW);
-    try std.testing.expect(!isBlankCursor(W.GetCursor()));
-    showCursor(null);
-
-    var clear: [32 * 4]u8 = @splat(0xFF);
-    var none: [32 * 4]u8 = @splat(0);
-    const mono = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
-    defer _ = W.DestroyCursor(mono);
-    try std.testing.expect(isBlankCursor(mono));
-    // One pixel that inverts
-    none[0] = 0x80;
-    const dot = W.CreateCursor(sys.none(F.HINSTANCE), 0, 0, 32, 32, &clear, &none);
-    defer _ = W.DestroyCursor(dot);
-    try std.testing.expect(!isBlankCursor(dot));
-
-    // As Baldur's Gate 3's is
-    var colours: [21 * 21]u32 = @splat(0);
-    var mask: [21 * 4]u8 = @splat(0xFF);
-    for ([_]u32{ 0, 0xFFFFFFFF }) |first| {
-        colours[0] = first;
-        var info: W.ICONINFO = .{ .hbmMask = Gdi.CreateBitmap(21, 21, 1, 1, &mask), .hbmColor = Gdi.CreateBitmap(21, 21, 1, 32, &colours) };
-        defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| {
-            _ = Gdi.DeleteObject(@bitCast(b));
-        };
-        const made = W.CreateIconIndirect(&info);
-        defer _ = W.DestroyIcon(made);
-        try std.testing.expectEqual(first == 0, isBlankCursor(@bitCast(made)));
+    test "monitors, the primary first" {
+        const all = try monitors(std.testing.allocator);
+        defer std.testing.allocator.free(all);
+        if (all.len == 0) return error.SkipZigTest;
+        try std.testing.expect(all[0].primary);
+        try std.testing.expectEqual(0, all[0].area.x);
+        try std.testing.expectEqual(0, all[0].area.y);
+        try std.testing.expect(all[0].dpi_scale >= 1);
+        for (all) |one| try std.testing.expectEqual(one.area, monitorAt(.{ .x = one.area.x, .y = one.area.y }).area);
     }
-}
-
-test "monitors, the primary first" {
-    const all = try monitors(std.testing.allocator);
-    defer std.testing.allocator.free(all);
-    if (all.len == 0) return error.SkipZigTest;
-    try std.testing.expect(all[0].primary);
-    try std.testing.expectEqual(0, all[0].area.x);
-    try std.testing.expectEqual(0, all[0].area.y);
-    try std.testing.expect(all[0].dpi_scale >= 1);
-    for (all) |one| try std.testing.expectEqual(one.area, monitorAt(.{ .x = one.area.x, .y = one.area.y }).area);
-}
+};
 
 test {
+    _ = tests;
     _ = Subclass;
     _ = Thread;
     _ = Window;

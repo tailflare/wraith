@@ -487,28 +487,34 @@ fn appendText(out: *std.ArrayList(u8), a: Allocator, text: []align(1) const u16)
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "files are called what the player would call them" {
-    var r: Record = try .init(testing.allocator);
-    defer r.deinit();
-    const system = for (r.disks.items) |d| {
-        if (d.letter == 'C') break d.name;
-    } else return error.SkipZigTest;
-    var buffer: [300]u8 = undefined;
-    for ([_]struct { []const u8, ?[]const u8 }{
-        .{ "\\??\\C:\\Example\\\u{e9}\\a.pak", "C:\\Example\\\u{e9}\\a.pak" },
-        .{ "\\??\\C:\\", "C:\\" },
-        .{ "\\??\\C:\\Example\\", "C:\\Example" },
-        .{ "\\??\\UNC\\example\\shared\\a", "\\\\example\\shared\\a" },
-        .{ try std.fmt.bufPrint(&buffer, "{s}\\Windows", .{system}), "C:\\Windows" },
-        .{ "\\??\\C:", null },
-        .{ "\\??\\pipe\\example", null },
-        .{ "\\Device\\Afd\\Endpoint", null },
-    }) |x| {
-        const name = try std.unicode.wtf8ToWtf16LeAlloc(testing.allocator, x[0]);
-        defer testing.allocator.free(name);
-        try testing.expectEqual(x[1] != null, try r.fromWindows(name));
-        if (x[1]) |want| try testing.expectEqualStrings(want, r.path.items);
+    test "files are called what the player would call them" {
+        var r: Record = try .init(testing.allocator);
+        defer r.deinit();
+        const system = for (r.disks.items) |d| {
+            if (d.letter == 'C') break d.name;
+        } else return error.SkipZigTest;
+        var buffer: [300]u8 = undefined;
+        for ([_]struct { []const u8, ?[]const u8 }{
+            .{ "\\??\\C:\\Example\\\u{e9}\\a.pak", "C:\\Example\\\u{e9}\\a.pak" },
+            .{ "\\??\\C:\\", "C:\\" },
+            .{ "\\??\\C:\\Example\\", "C:\\Example" },
+            .{ "\\??\\UNC\\example\\shared\\a", "\\\\example\\shared\\a" },
+            .{ try std.fmt.bufPrint(&buffer, "{s}\\Windows", .{system}), "C:\\Windows" },
+            .{ "\\??\\C:", null },
+            .{ "\\??\\pipe\\example", null },
+            .{ "\\Device\\Afd\\Endpoint", null },
+        }) |x| {
+            const name = try std.unicode.wtf8ToWtf16LeAlloc(testing.allocator, x[0]);
+            defer testing.allocator.free(name);
+            try testing.expectEqual(x[1] != null, try r.fromWindows(name));
+            if (x[1]) |want| try testing.expectEqualStrings(want, r.path.items);
+        }
     }
+};
+
+test {
+    _ = tests;
 }

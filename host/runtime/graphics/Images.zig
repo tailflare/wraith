@@ -765,63 +765,69 @@ const Replacement = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-test "pixels become an image, files of it and back, and one nobody drops goes with its plugin" {
-    const io = testing.io;
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const all: W.Images = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
+    test "pixels become an image, files of it and back, and one nobody drops goes with its plugin" {
+        const io = testing.io;
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const all: W.Images = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
 
-    const red = [4]u8{ 255, 0, 0, 255 };
-    const pixels: [4][4]u8 = @splat(red);
-    const bytes: []const u8 = @ptrCast(&pixels);
-    const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .r8g8b8a8_unorm };
-    const image = try all.make(what, bytes);
-    defer image.drop();
-    try testing.expectEqualSlices(u8, bytes, image.pixels());
-    const swapped = try image.convert(.b8g8r8a8_unorm);
-    try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels()[0..4].*);
-    try testing.expectEqual(.b8g8r8a8_unorm, swapped.info().format);
+        const red = [4]u8{ 255, 0, 0, 255 };
+        const pixels: [4][4]u8 = @splat(red);
+        const bytes: []const u8 = @ptrCast(&pixels);
+        const what: W.ImageInfo = .{ .size = .{ .width = 2, .height = 2 }, .format = .r8g8b8a8_unorm };
+        const image = try all.make(what, bytes);
+        defer image.drop();
+        try testing.expectEqualSlices(u8, bytes, image.pixels());
+        const swapped = try image.convert(.b8g8r8a8_unorm);
+        try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, swapped.pixels()[0..4].*);
+        try testing.expectEqual(.b8g8r8a8_unorm, swapped.info().format);
 
-    const file = try image.encode(.png);
-    defer file.owner.drop();
-    const back = try all.decode(file.bytes.slice(), .r8g8b8a8_unorm);
-    defer back.drop();
-    try testing.expectEqualSlices(u8, bytes, back.pixels());
+        const file = try image.encode(.png);
+        defer file.owner.drop();
+        const back = try all.decode(file.bytes.slice(), .r8g8b8a8_unorm);
+        defer back.drop();
+        try testing.expectEqualSlices(u8, bytes, back.pixels());
 
-    const flipped = try image.edited(.{ .red = false, .isFlipped = true });
-    try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels()[0..4].*);
-    const picture = try flipped.picture();
-    try testing.expectEqual(2, picture.size().x);
-    picture.drop();
-    // Nobody drops this one
-    _ = try flipped.picture();
+        const flipped = try image.edited(.{ .red = false, .isFlipped = true });
+        try testing.expectEqual([4]u8{ 0, 0, 0, 255 }, flipped.pixels()[0..4].*);
+        const picture = try flipped.picture();
+        try testing.expectEqual(2, picture.size().x);
+        picture.drop();
+        // Nobody drops this one
+        _ = try flipped.picture();
 
-    var sides: [6][4]u8 = undefined;
-    for (&sides, 0..) |*to, i| to.* = @splat(@intCast(i));
-    const cube = try all.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm, .isCube = true }, @ptrCast(&sides));
-    const last = try cube.side(5);
-    try testing.expectError(error.Unsupported, cube.side(6));
-    const looks = [_]W.TextureView{ try flipped.view(), try cube.view(), try last.view() };
-    cube.drop();
-    try testing.expectEqual(5, last.pixels()[0]);
-    try testing.expect(!last.info().isCube);
-    last.drop();
-    const given = try handOver(flipped, &h.plugins[1].things);
-    defer given.drop();
-    // Its pixels are still there once its maker's let go
-    for (looks, [_]u32{ 2, 1, 1 }) |x, wide| {
-        try testing.expectEqual(wide, x.info().?.size.width);
-        try testing.expectEqualStrings("", x.problem());
-        x.drop();
+        var sides: [6][4]u8 = undefined;
+        for (&sides, 0..) |*to, i| to.* = @splat(@intCast(i));
+        const cube = try all.make(.{ .size = .{ .width = 1, .height = 1 }, .format = .r8g8b8a8_unorm, .isCube = true }, @ptrCast(&sides));
+        const last = try cube.side(5);
+        try testing.expectError(error.Unsupported, cube.side(6));
+        const looks = [_]W.TextureView{ try flipped.view(), try cube.view(), try last.view() };
+        cube.drop();
+        try testing.expectEqual(5, last.pixels()[0]);
+        try testing.expect(!last.info().isCube);
+        last.drop();
+        const given = try handOver(flipped, &h.plugins[1].things);
+        defer given.drop();
+        // Its pixels are still there once its maker's let go
+        for (looks, [_]u32{ 2, 1, 1 }) |x, wide| {
+            try testing.expectEqual(wide, x.info().?.size.width);
+            try testing.expectEqualStrings("", x.problem());
+            x.drop();
+        }
+        try testing.expectEqual(16, given.pixels().len);
+
+        try testing.expectError(error.Unreadable, all.make(what, bytes[0..4]));
+        try testing.expectError(error.Unsupported, all.decode("nothing", null));
+        try testing.expectError(error.NoFrames, rt.await(io, capture(&h.plugins[0].things, true)));
+        try testing.expectError(error.NoFrames, rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 })));
     }
-    try testing.expectEqual(16, given.pixels().len);
+};
 
-    try testing.expectError(error.Unreadable, all.make(what, bytes[0..4]));
-    try testing.expectError(error.Unsupported, all.decode("nothing", null));
-    try testing.expectError(error.NoFrames, rt.await(io, capture(&h.plugins[0].things, true)));
-    try testing.expectError(error.NoFrames, rt.await(io, read(&h.plugins[0].things, .{ .handle = 1 })));
+test {
+    _ = tests;
 }

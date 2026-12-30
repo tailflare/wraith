@@ -116,8 +116,14 @@ pub fn copiesOf(u: *const Unit, name: []const u8, comptime T: type, list: []cons
     return out;
 }
 
-test "the API's traits are there" {
-    var api = try init(std.testing.allocator);
-    defer api.deinit();
-    try std.testing.expect(api.unit.decl(api.decl("Wraith.PluginMain")).kind == .trait);
+const tests = struct {
+    test "the API's traits are there" {
+        var api = try init(std.testing.allocator);
+        defer api.deinit();
+        try std.testing.expect(api.unit.decl(api.decl("Wraith.PluginMain")).kind == .trait);
+    }
+};
+
+test {
+    _ = tests;
 }

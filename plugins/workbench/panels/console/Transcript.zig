@@ -271,43 +271,49 @@ fn copyValue(t: *const Transcript, v: *const Value) !void {
     t.shared.copy(std.mem.trimEnd(u8, out.items, "\n"));
 }
 
-test "laid out by whose they are, with what's in a value under it" {
-    const testing = std.testing;
-    var shared: Shared = undefined;
-    shared.a = testing.allocator;
-    var one: Script = .{ .session = .none, .id = "one", .title = "One", .language = "lua", .console = true, .stops = true };
-    var two = one;
-    var t: Transcript = .init(&shared);
-    defer t.deinit();
-    t.say(&one, .code, "{ 1 }\n+ 1");
-    t.logged(&two, .info, "from another");
-    t.give(&one, &.{.{ .text = .from("table"), .kind = .from("table"), .id = 3 }});
-    try t.lay(80);
-    try testing.expectEqual(3, t.keys.items.len);
-    try testing.expectEqual(4, t.rows.items.len);
+const tests = struct {
+    test "laid out by whose they are, with what's in a value under it" {
+        const testing = std.testing;
+        var shared: Shared = undefined;
+        shared.a = testing.allocator;
+        var one: Script = .{ .session = .none, .id = "one", .title = "One", .language = "lua", .console = true, .stops = true };
+        var two = one;
+        var t: Transcript = .init(&shared);
+        defer t.deinit();
+        t.say(&one, .code, "{ 1 }\n+ 1");
+        t.logged(&two, .info, "from another");
+        t.give(&one, &.{.{ .text = .from("table"), .kind = .from("table"), .id = 3 }});
+        try t.lay(80);
+        try testing.expectEqual(3, t.keys.items.len);
+        try testing.expectEqual(4, t.rows.items.len);
 
-    const b = t.blocks.items[2];
-    t.toggle(b, &b.values[0]);
-    try t.lay(80);
-    try testing.expectEqualStrings("its script has stopped", t.rows.items[4].what.instead.text);
-    b.values[0].problem = "";
-    b.values[0].in = try Value.copies(b.arena.allocator(), &.{ .{ .name = .from("[1]"), .kind = .from("number") }, .{ .name = .from("[2]"), .kind = .from("number") } });
-    t.stale = true;
-    t.only = &one;
-    try t.lay(80);
-    try testing.expectEqual(2, t.keys.items.len);
-    try testing.expectEqual(5, t.rows.items.len);
-    try testing.expectEqual(1, t.rows.items[4].what.value.depth);
+        const b = t.blocks.items[2];
+        t.toggle(b, &b.values[0]);
+        try t.lay(80);
+        try testing.expectEqualStrings("its script has stopped", t.rows.items[4].what.instead.text);
+        b.values[0].problem = "";
+        b.values[0].in = try Value.copies(b.arena.allocator(), &.{ .{ .name = .from("[1]"), .kind = .from("number") }, .{ .name = .from("[2]"), .kind = .from("number") } });
+        t.stale = true;
+        t.only = &one;
+        try t.lay(80);
+        try testing.expectEqual(2, t.keys.items.len);
+        try testing.expectEqual(5, t.rows.items.len);
+        try testing.expectEqual(1, t.rows.items[4].what.value.depth);
 
-    t.logs = false;
-    t.only = null;
-    t.stale = true;
-    try t.lay(80);
-    try testing.expectEqual(2, t.keys.items.len);
-    t.fit(t.bytes - 1);
-    try testing.expectEqual(1, t.first);
-    try testing.expectEqual(2, t.gone);
-    try t.lay(80);
-    t.clear();
-    try testing.expectEqual(0, t.bytes);
+        t.logs = false;
+        t.only = null;
+        t.stale = true;
+        try t.lay(80);
+        try testing.expectEqual(2, t.keys.items.len);
+        t.fit(t.bytes - 1);
+        try testing.expectEqual(1, t.first);
+        try testing.expectEqual(2, t.gone);
+        try t.lay(80);
+        t.clear();
+        try testing.expectEqual(0, t.bytes);
+    }
+};
+
+test {
+    _ = tests;
 }

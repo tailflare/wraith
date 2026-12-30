@@ -365,133 +365,139 @@ fn pluginIn(items: []const lang.Ast.Item) ?*const lang.Ast.Item {
     return null;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Test = struct {
-    arena: std.heap.ArenaAllocator,
-    api: Api,
+    const Test = struct {
+        arena: std.heap.ArenaAllocator,
+        api: Api,
 
-    fn init() !Test {
-        return .{ .arena = .init(testing.allocator), .api = try .init(testing.allocator) };
+        fn init() !Test {
+            return .{ .arena = .init(testing.allocator), .api = try .init(testing.allocator) };
+        }
+
+        fn deinit(t: *Test) void {
+            t.api.deinit();
+            t.arena.deinit();
+        }
+    };
+
+    test "only what differs is written, and the rest left as it is" {
+        var t: Test = try .init();
+        defer t.deinit();
+        const a = t.arena.allocator();
+        var why: []const u8 = "";
+        const needs = [_]W.Dependency{ .{ .id = .from("unity") }, .{ .id = .from("ab"), .min = .from("1.2") } };
+        const files = [_]skry.String{ .from("a.lua"), .from("more/b.wrs") };
+        const head = "namespace X;\nuse Wraith;\n";
+        for ([_]struct { []const u8, []const u8, []const u8, ?[]const u8 }{
+            .{ "const p: Plugin = { title: \"T\" };", "title", "const p: Plugin = { title: \"A \\\"b\\\"\" };", try quoted(a, "A \"b\"") },
+            .{ "const p: Wraith.Plugin = {};", "title", "const p: Wraith.Plugin = {\n    title: \"T\",\n};", "\"T\"" },
+            .{ "const p: Plugin = {\n    title: \"T\"\n};", "wrs", "const p: Plugin = {\n    title: \"T\",\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};", try spell(a, skry.Slice(skry.String).from(@constCast(&files))) },
+            .{ "const p: Plugin = {\n    title: \"T\",\n};", "depends", "const p: Plugin = {\n    title: \"T\",\n    depends: {\n        { id: \"unity\" },\n        { id: \"ab\", min: \"1.2\" },\n    },\n};", try spell(a, skry.Slice(W.Dependency).from(@constCast(&needs))) },
+            .{ "const p: Plugin = {\n    title: \"T\",\n    summary: \"S\", // Its\n};", "summary", "const p: Plugin = {\n    title: \"T\",\n};", null },
+            .{ "const p: Plugin = { title: \"T\", summary: \"S\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
+            .{ "const p: Plugin = { summary: \"S\", title: \"T\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
+            .{ "const p: Plugin = { title: \"T\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
+            .{ "namespace N {\n    const p: Plugin = { wrs: { \"a, }.lua\" }, title: \"T\" };\n}", "wrs", "namespace N {\n    const p: Plugin = { wrs: { \"b.lua\" }, title: \"T\" };\n}", "{ \"b.lua\" }" },
+        }) |x| try testing.expectEqualStrings(x[2], try put(a, x[0], x[1], x[3], &why));
+
+        const whole = head ++ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    version: \"1\",\n    wrs: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n";
+        var plugin = (try valid(a, &t.api, whole, &why)).plugin.*;
+        try testing.expectEqualStrings(whole, try saying(a, &t.api, whole, &plugin, &why));
+        plugin.wrs = .empty;
+        plugin.author = .from("Ann");
+        plugin.dotnet = .from(W.DotnetCode{ .x64 = .from("a.dll"), .ifNone = .wait });
+        const then = try saying(a, &t.api, whole, &plugin, &why);
+        try testing.expect(std.mem.indexOf(u8, then, "title: \"T\", // Its name\n    version: \"1\",\n    wrs: {},\n") != null);
+        const again = (try valid(a, &t.api, then, &why)).plugin;
+        try testing.expectEqualStrings("Ann", again.author.slice());
+        try testing.expectEqual(.wait, again.dotnet.get().?.ifNone);
+
+        try testing.expectError(error.NotAPlugin, saying(a, &t.api, head ++ "const p: i32 = 1;", &plugin, &why));
+        try testing.expectError(error.NotAPlugin, saying(a, &t.api, "const p: Plugin = {", &plugin, &why));
+        try testing.expect(std.mem.startsWith(u8, why, "plugin.skry"));
     }
 
-    fn deinit(t: *Test) void {
-        t.api.deinit();
-        t.arena.deinit();
+    test "its games are changed, added and taken out, and the rest of them left as written" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var why: []const u8 = "";
+        const source = "namespace X;\ntargets Trails {\n    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n    [Wraith.GameId(\"steam.2\"), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },\n}\nstruct A {}\n";
+        const now = try folders.Manifest.gamesOf(a, try folders.games.in(a, a, source));
+        try testing.expectEqual(2, now.len);
+        try testing.expectEqualStrings("Trails", now[0].family.slice());
+        try testing.expectEqualStrings(source, try aimed(a, source, now, &why));
+
+        var exes = [_]skry.String{ .from("a.exe"), .from("b.exe") };
+        now[1].exes = .from(&exes);
+        const more = std.mem.zeroInit(W.PluginGame, .{ .name = skry.String.from("2 swords"), .engine = skry.String.from("FDK") });
+        const then = try aimed(a, source, &.{ now[0], now[1], more }, &why);
+        var needs = [_]W.Dependency{ .{ .id = .from("fdk"), .min = .from("1.0") }, .{ .id = .from("ab") } };
+        var needing = now[0];
+        needing.depends = .from(&needs);
+        try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ needing, now[1] }, &why), "[Exes(\"kai.exe\"), Depends({ \"fdk@1.0\", \"ab\" })]") != null);
+        try testing.expect(std.mem.indexOf(u8, then, "    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n") != null);
+        try testing.expect(std.mem.indexOf(u8, then, "[GameId(\"steam.2\"), Exes({ \"a.exe\", \"b.exe\" }), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },") != null);
+        try testing.expect(std.mem.indexOf(u8, then, "[Engine({ custom: \"FDK\" })] G2Swords,\n}\nstruct A {}") != null);
+        var packed_one = now[0];
+        for ([_][]const u8{ "auto", "steam", "a.dll!B" }, [_][]const u8{ "[Packed, Exes(\"kai.exe\")]", "[Packed(steam), Exes(\"kai.exe\")]", "[Packed({ call: \"a.dll!B\" }), Exes(\"kai.exe\")]" }) |until, want| {
+            packed_one.packedUntil = .from(until);
+            try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ packed_one, now[1] }, &why), want) != null);
+        }
+        var by_proxy = now[0];
+        by_proxy.startWithProxy = true;
+        try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ by_proxy, now[1] }, &why), "[StartWithProxy, Exes(\"kai.exe\")]") != null);
+        now[0].exes = .from(&exes);
+        try testing.expect(std.mem.indexOf(u8, try aimed(a, source, now, &why), "    /// The first\n    [Exes({ \"a.exe\", \"b.exe\" })] Kai: x64,\n") != null);
+        const read_back = try folders.games.in(a, a, then);
+        try testing.expectEqual(3, read_back[0].tags.len);
+        try testing.expect(read_back[0].tags[2].forEngine());
+
+        try testing.expectEqualStrings("namespace X;\nstruct A {}\n", try aimed(a, source, &.{}, &why));
+        try testing.expectEqualStrings("namespace X;\n\ntargets Game { [Engine({ custom: \"FDK\" })] G2Swords }\n", try aimed(a, "namespace X;\n", &.{more}, &why));
+    }
+
+    test "one's made for the game it's in, with what's said of it" {
+        var h: @import("Player.zig").Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const project = &h.player.project;
+        var t: Test = try .init();
+        defer t.deinit();
+        const a = t.arena.allocator();
+        const api = &t.api;
+        try testing.expectEqual(null, try read(a, api, project));
+        var why: []const u8 = "";
+        const files = [_]skry.String{.from("a.lua")};
+        var plugin: W.Plugin = .{ .title = .from("2 swords"), .version = .from("0.0.0"), .wrs = .from(@constCast(&files)) };
+        try change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why);
+        const d = (try read(a, api, project)).?.ok;
+        try testing.expectEqualStrings("local.g2swords", d.id);
+        try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
+        try testing.expectEqualStrings("a.lua", d.plugin.wrs.slice()[0].slice());
+        try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);
+        try testing.expect(d.games[0].tags[0].is(.{ .exe = "2 Swords.exe" }));
+
+        try change(a, api, project, "2 swords.exe", .{ .name = "Example.Swords" }, &why);
+        plugin.version = .from("1.2");
+        try change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why);
+        try change(a, api, project, "2 swords.exe", .{ .games = &.{} }, &why);
+        const then = (try read(a, api, project)).?.ok;
+        try testing.expectEqualStrings("example.swords", then.id);
+        try testing.expectEqualStrings("1.2", then.version);
+        try testing.expectEqual(0, then.games.len);
+
+        // One that's wrong changes nothing
+        plugin.version = .from("new");
+        try testing.expectError(error.NotAPlugin, change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why));
+        try testing.expect(std.mem.indexOf(u8, why, "new") != null);
+        try testing.expectError(error.NotAPlugin, change(a, api, project, "2 swords.exe", .{ .name = "Not a name" }, &why));
+        try testing.expectEqualStrings("1.2", (try read(a, api, project)).?.ok.version);
     }
 };
 
-test "only what differs is written, and the rest left as it is" {
-    var t: Test = try .init();
-    defer t.deinit();
-    const a = t.arena.allocator();
-    var why: []const u8 = "";
-    const needs = [_]W.Dependency{ .{ .id = .from("unity") }, .{ .id = .from("ab"), .min = .from("1.2") } };
-    const files = [_]skry.String{ .from("a.lua"), .from("more/b.wrs") };
-    const head = "namespace X;\nuse Wraith;\n";
-    for ([_]struct { []const u8, []const u8, []const u8, ?[]const u8 }{
-        .{ "const p: Plugin = { title: \"T\" };", "title", "const p: Plugin = { title: \"A \\\"b\\\"\" };", try quoted(a, "A \"b\"") },
-        .{ "const p: Wraith.Plugin = {};", "title", "const p: Wraith.Plugin = {\n    title: \"T\",\n};", "\"T\"" },
-        .{ "const p: Plugin = {\n    title: \"T\"\n};", "wrs", "const p: Plugin = {\n    title: \"T\",\n    wrs: {\n        \"a.lua\",\n        \"more/b.wrs\",\n    },\n};", try spell(a, skry.Slice(skry.String).from(@constCast(&files))) },
-        .{ "const p: Plugin = {\n    title: \"T\",\n};", "depends", "const p: Plugin = {\n    title: \"T\",\n    depends: {\n        { id: \"unity\" },\n        { id: \"ab\", min: \"1.2\" },\n    },\n};", try spell(a, skry.Slice(W.Dependency).from(@constCast(&needs))) },
-        .{ "const p: Plugin = {\n    title: \"T\",\n    summary: \"S\", // Its\n};", "summary", "const p: Plugin = {\n    title: \"T\",\n};", null },
-        .{ "const p: Plugin = { title: \"T\", summary: \"S\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
-        .{ "const p: Plugin = { summary: \"S\", title: \"T\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
-        .{ "const p: Plugin = { title: \"T\" };", "summary", "const p: Plugin = { title: \"T\" };", null },
-        .{ "namespace N {\n    const p: Plugin = { wrs: { \"a, }.lua\" }, title: \"T\" };\n}", "wrs", "namespace N {\n    const p: Plugin = { wrs: { \"b.lua\" }, title: \"T\" };\n}", "{ \"b.lua\" }" },
-    }) |x| try testing.expectEqualStrings(x[2], try put(a, x[0], x[1], x[3], &why));
-
-    const whole = head ++ "const plugin: Plugin = {\n    title: \"T\", // Its name\n    version: \"1\",\n    wrs: { \"old.lua\" },\n    summary: \"S\",\n};\n// The end\n";
-    var plugin = (try valid(a, &t.api, whole, &why)).plugin.*;
-    try testing.expectEqualStrings(whole, try saying(a, &t.api, whole, &plugin, &why));
-    plugin.wrs = .empty;
-    plugin.author = .from("Ann");
-    plugin.dotnet = .from(W.DotnetCode{ .x64 = .from("a.dll"), .ifNone = .wait });
-    const then = try saying(a, &t.api, whole, &plugin, &why);
-    try testing.expect(std.mem.indexOf(u8, then, "title: \"T\", // Its name\n    version: \"1\",\n    wrs: {},\n") != null);
-    const again = (try valid(a, &t.api, then, &why)).plugin;
-    try testing.expectEqualStrings("Ann", again.author.slice());
-    try testing.expectEqual(.wait, again.dotnet.get().?.ifNone);
-
-    try testing.expectError(error.NotAPlugin, saying(a, &t.api, head ++ "const p: i32 = 1;", &plugin, &why));
-    try testing.expectError(error.NotAPlugin, saying(a, &t.api, "const p: Plugin = {", &plugin, &why));
-    try testing.expect(std.mem.startsWith(u8, why, "plugin.skry"));
-}
-
-test "its games are changed, added and taken out, and the rest of them left as written" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var why: []const u8 = "";
-    const source = "namespace X;\ntargets Trails {\n    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n    [Wraith.GameId(\"steam.2\"), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },\n}\nstruct A {}\n";
-    const now = try folders.Manifest.gamesOf(a, try folders.games.in(a, a, source));
-    try testing.expectEqual(2, now.len);
-    try testing.expectEqualStrings("Trails", now[0].family.slice());
-    try testing.expectEqualStrings(source, try aimed(a, source, now, &why));
-
-    var exes = [_]skry.String{ .from("a.exe"), .from("b.exe") };
-    now[1].exes = .from(&exes);
-    const more = std.mem.zeroInit(W.PluginGame, .{ .name = skry.String.from("2 swords"), .engine = skry.String.from("FDK") });
-    const then = try aimed(a, source, &.{ now[0], now[1], more }, &why);
-    var needs = [_]W.Dependency{ .{ .id = .from("fdk"), .min = .from("1.0") }, .{ .id = .from("ab") } };
-    var needing = now[0];
-    needing.depends = .from(&needs);
-    try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ needing, now[1] }, &why), "[Exes(\"kai.exe\"), Depends({ \"fdk@1.0\", \"ab\" })]") != null);
-    try testing.expect(std.mem.indexOf(u8, then, "    /// The first\n    [Exes(\"kai.exe\")]\n    Kai: x64,\n") != null);
-    try testing.expect(std.mem.indexOf(u8, then, "[GameId(\"steam.2\"), Exes({ \"a.exe\", \"b.exe\" }), Without(\"wraith.posing\")] Cs2: { windows-x86, linux-x64 },") != null);
-    try testing.expect(std.mem.indexOf(u8, then, "[Engine({ custom: \"FDK\" })] G2Swords,\n}\nstruct A {}") != null);
-    var packed_one = now[0];
-    for ([_][]const u8{ "auto", "steam", "a.dll!B" }, [_][]const u8{ "[Packed, Exes(\"kai.exe\")]", "[Packed(steam), Exes(\"kai.exe\")]", "[Packed({ call: \"a.dll!B\" }), Exes(\"kai.exe\")]" }) |until, want| {
-        packed_one.packedUntil = .from(until);
-        try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ packed_one, now[1] }, &why), want) != null);
-    }
-    var by_proxy = now[0];
-    by_proxy.startWithProxy = true;
-    try testing.expect(std.mem.indexOf(u8, try aimed(a, source, &.{ by_proxy, now[1] }, &why), "[StartWithProxy, Exes(\"kai.exe\")]") != null);
-    now[0].exes = .from(&exes);
-    try testing.expect(std.mem.indexOf(u8, try aimed(a, source, now, &why), "    /// The first\n    [Exes({ \"a.exe\", \"b.exe\" })] Kai: x64,\n") != null);
-    const read_back = try folders.games.in(a, a, then);
-    try testing.expectEqual(3, read_back[0].tags.len);
-    try testing.expect(read_back[0].tags[2].forEngine());
-
-    try testing.expectEqualStrings("namespace X;\nstruct A {}\n", try aimed(a, source, &.{}, &why));
-    try testing.expectEqualStrings("namespace X;\n\ntargets Game { [Engine({ custom: \"FDK\" })] G2Swords }\n", try aimed(a, "namespace X;\n", &.{more}, &why));
-}
-
-test "one's made for the game it's in, with what's said of it" {
-    var h: @import("Player.zig").Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const project = &h.player.project;
-    var t: Test = try .init();
-    defer t.deinit();
-    const a = t.arena.allocator();
-    const api = &t.api;
-    try testing.expectEqual(null, try read(a, api, project));
-    var why: []const u8 = "";
-    const files = [_]skry.String{.from("a.lua")};
-    var plugin: W.Plugin = .{ .title = .from("2 swords"), .version = .from("0.0.0"), .wrs = .from(@constCast(&files)) };
-    try change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why);
-    const d = (try read(a, api, project)).?.ok;
-    try testing.expectEqualStrings("local.g2swords", d.id);
-    try testing.expectEqualStrings("2 swords", d.plugin.title.slice());
-    try testing.expectEqualStrings("a.lua", d.plugin.wrs.slice()[0].slice());
-    try testing.expectEqualStrings("G2Swords", d.games[0].tags[0].name);
-    try testing.expect(d.games[0].tags[0].is(.{ .exe = "2 Swords.exe" }));
-
-    try change(a, api, project, "2 swords.exe", .{ .name = "Example.Swords" }, &why);
-    plugin.version = .from("1.2");
-    try change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why);
-    try change(a, api, project, "2 swords.exe", .{ .games = &.{} }, &why);
-    const then = (try read(a, api, project)).?.ok;
-    try testing.expectEqualStrings("example.swords", then.id);
-    try testing.expectEqualStrings("1.2", then.version);
-    try testing.expectEqual(0, then.games.len);
-
-    // One that's wrong changes nothing
-    plugin.version = .from("new");
-    try testing.expectError(error.NotAPlugin, change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why));
-    try testing.expect(std.mem.indexOf(u8, why, "new") != null);
-    try testing.expectError(error.NotAPlugin, change(a, api, project, "2 swords.exe", .{ .name = "Not a name" }, &why));
-    try testing.expectEqualStrings("1.2", (try read(a, api, project)).?.ok.version);
+test {
+    _ = tests;
 }

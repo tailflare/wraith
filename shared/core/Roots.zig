@@ -163,27 +163,33 @@ pub fn launcher(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "launcher" });
 }
 
-test Roots {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const r: Roots = .{ .roaming = "R:", .local = "L:" };
-    try std.testing.expectEqualStrings("R:\\settings\\wraith\\games\\steam.1.json", try r.gameSettings(a, "steam.1"));
-    try std.testing.expectEqualStrings("R:\\chosen\\wraith\\global.json", try r.chosen(a, null));
-    try std.testing.expectEqualStrings("R:\\chosen\\wraith\\games\\steam.1.json", try r.chosen(a, "steam.1"));
-    try std.testing.expectEqualStrings("R:\\data\\wraith\\games\\steam.1.json", try r.gameData(a, "steam.1"));
-    try std.testing.expectEqualStrings("R:\\data\\wraith\\games\\steam.1.names", try r.gameNames(a, "steam.1"));
-    try std.testing.expectEqualStrings("L:\\cache\\wraith\\games\\steam.1.sigs", try r.gameSigs(a, "steam.1"));
-    try std.testing.expectEqualStrings("R:\\projects\\steam.1", try r.project(a, "steam.1"));
-    try std.testing.expectEqualStrings("R:\\plugins", try r.plugins(a));
-    try std.testing.expectEqualStrings("L:\\cache\\wraith\\catalog", try r.catalog(a));
-    try std.testing.expectEqualStrings("L:\\cache\\wraith\\loaded", try r.loaded(a));
-    try std.testing.expectEqualStrings("L:\\crashes\\example", try r.crashes(a, "example"));
-    try std.testing.expectEqualStrings("L:\\logs\\games\\example", try r.logs(a, "example"));
-    try std.testing.expectEqualStrings("L:\\logs\\wraith", try r.logs(a, null));
-    try std.testing.expectEqualStrings("L:\\searches", try r.searches(a));
-    try std.testing.expectEqualStrings("L:\\machine\\games.zon", try r.addedGames(a));
-    try std.testing.expectEqualStrings("L:\\machine\\folders.json", try r.pickedFolders(a));
-    const user: Roots = try .ofUser(a);
-    try std.testing.expect(!std.mem.eql(u8, user.roaming, user.local));
+const tests = struct {
+    test Roots {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const r: Roots = .{ .roaming = "R:", .local = "L:" };
+        try std.testing.expectEqualStrings("R:\\settings\\wraith\\games\\steam.1.json", try r.gameSettings(a, "steam.1"));
+        try std.testing.expectEqualStrings("R:\\chosen\\wraith\\global.json", try r.chosen(a, null));
+        try std.testing.expectEqualStrings("R:\\chosen\\wraith\\games\\steam.1.json", try r.chosen(a, "steam.1"));
+        try std.testing.expectEqualStrings("R:\\data\\wraith\\games\\steam.1.json", try r.gameData(a, "steam.1"));
+        try std.testing.expectEqualStrings("R:\\data\\wraith\\games\\steam.1.names", try r.gameNames(a, "steam.1"));
+        try std.testing.expectEqualStrings("L:\\cache\\wraith\\games\\steam.1.sigs", try r.gameSigs(a, "steam.1"));
+        try std.testing.expectEqualStrings("R:\\projects\\steam.1", try r.project(a, "steam.1"));
+        try std.testing.expectEqualStrings("R:\\plugins", try r.plugins(a));
+        try std.testing.expectEqualStrings("L:\\cache\\wraith\\catalog", try r.catalog(a));
+        try std.testing.expectEqualStrings("L:\\cache\\wraith\\loaded", try r.loaded(a));
+        try std.testing.expectEqualStrings("L:\\crashes\\example", try r.crashes(a, "example"));
+        try std.testing.expectEqualStrings("L:\\logs\\games\\example", try r.logs(a, "example"));
+        try std.testing.expectEqualStrings("L:\\logs\\wraith", try r.logs(a, null));
+        try std.testing.expectEqualStrings("L:\\searches", try r.searches(a));
+        try std.testing.expectEqualStrings("L:\\machine\\games.zon", try r.addedGames(a));
+        try std.testing.expectEqualStrings("L:\\machine\\folders.json", try r.pickedFolders(a));
+        const user: Roots = try .ofUser(a);
+        try std.testing.expect(!std.mem.eql(u8, user.roaming, user.local));
+    }
+};
+
+test {
+    _ = tests;
 }

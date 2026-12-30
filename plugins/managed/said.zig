@@ -225,23 +225,29 @@ fn unquoted(a: Allocator, text: []const u8) []const u8 {
     return std.json.parseFromSliceLeaky([]const u8, a, text, .{ .allocate = .alloc_always }) catch text[1 .. text.len - 1];
 }
 
-test "numbers, flags and characters from text" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const expect = std.testing.expectEqual;
-    try expect(Value{ .integer = -128 }, plain(a, .i1, "-128").?);
-    try expect(null, plain(a, .i1, "128"));
-    try expect(Value{ .integer = 255 }, plain(a, .u1, "0xff").?);
-    try expect(null, plain(a, .u4, "-1"));
-    try expect(Value{ .integer = -1 }, plain(a, .u8, "0xffffffffffffffff").?);
-    try expect(Value{ .integer = std.math.minInt(i64) }, plain(a, .i8, "-9223372036854775808").?);
-    try expect(Value{ .number = 2 }, plain(a, .r4, "2").?);
-    try expect(Value{ .flag = true }, plain(a, .boolean, "true").?);
-    try expect(Value{ .integer = 'x' }, plain(a, .char, "'x'").?);
-    try expect(null, plain(a, .char, "\"xy\""));
-    try expect(null, plain(a, .i4, ""));
-    try expect(Value{ .number = -1.5 }, anything(a, "-1.5").?);
-    try expect(Value{ .integer = 7 }, anything(a, "7").?);
-    for ([_][]const u8{ "", "0x40", "nan", "Game.Player:first" }) |text| try expect(null, anything(a, text));
+const tests = struct {
+    test "numbers, flags and characters from text" {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const expect = std.testing.expectEqual;
+        try expect(Value{ .integer = -128 }, plain(a, .i1, "-128").?);
+        try expect(null, plain(a, .i1, "128"));
+        try expect(Value{ .integer = 255 }, plain(a, .u1, "0xff").?);
+        try expect(null, plain(a, .u4, "-1"));
+        try expect(Value{ .integer = -1 }, plain(a, .u8, "0xffffffffffffffff").?);
+        try expect(Value{ .integer = std.math.minInt(i64) }, plain(a, .i8, "-9223372036854775808").?);
+        try expect(Value{ .number = 2 }, plain(a, .r4, "2").?);
+        try expect(Value{ .flag = true }, plain(a, .boolean, "true").?);
+        try expect(Value{ .integer = 'x' }, plain(a, .char, "'x'").?);
+        try expect(null, plain(a, .char, "\"xy\""));
+        try expect(null, plain(a, .i4, ""));
+        try expect(Value{ .number = -1.5 }, anything(a, "-1.5").?);
+        try expect(Value{ .integer = 7 }, anything(a, "7").?);
+        for ([_][]const u8{ "", "0x40", "nan", "Game.Player:first" }) |text| try expect(null, anything(a, text));
+    }
+};
+
+test {
+    _ = tests;
 }

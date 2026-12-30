@@ -1231,18 +1231,6 @@ fn isNamed(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
-test "a library is used where it's named whole" {
-    for ([_]struct { bool, []const u8 }{
-        .{ true, "use Unity;" },
-        .{ true, "local x = Unity.find()" },
-        .{ false, "use UnityMore;" },
-        .{ false, "    // use Unity;\n-- Unity\nMyUnity" },
-        .{ false, "Other.Unity" },
-        .{ false, "[Tweak(\"With Unity on\")]" },
-        .{ true, "say(\"a \\\" b\", Unity.x)" },
-    }) |x| try std.testing.expectEqual(x[0], names(x[1], "Unity"));
-}
-
 /// The project's `.skry`, as other plugins see it, in `a`.
 fn projectSkry(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const lang.CheckInput {
     const project = &p.host.player.project;
@@ -1774,7 +1762,22 @@ fn print(p: *Plugins, level: W.Level, comptime fmt: []const u8, args: anytype) v
     p.host.log.write(level, scope, message);
 }
 
+const tests = struct {
+    test "a library is used where it's named whole" {
+        for ([_]struct { bool, []const u8 }{
+            .{ true, "use Unity;" },
+            .{ true, "local x = Unity.find()" },
+            .{ false, "use UnityMore;" },
+            .{ false, "    // use Unity;\n-- Unity\nMyUnity" },
+            .{ false, "Other.Unity" },
+            .{ false, "[Tweak(\"With Unity on\")]" },
+            .{ true, "say(\"a \\\" b\", Unity.x)" },
+        }) |x| try std.testing.expectEqual(x[0], names(x[1], "Unity"));
+    }
+};
+
 test {
+    _ = tests;
     _ = @import("tests_plugins.zig");
     _ = @import("tests_scripts.zig");
     _ = @import("tests_sessions.zig");

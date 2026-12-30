@@ -204,48 +204,54 @@ fn write(t: *TemporaryProxies) !void {
     try cwd.writeFile(t.io, .{ .sub_path = t.path, .data = try std.json.Stringify.valueAlloc(a, exes, .{ .whitespace = .indent_2 }) });
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "one's there for as long as it's needed, and one left by an earlier daemon goes" {
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const exe = try proxies.stage(a, tmp.dir, top);
-    const bin = try std.fs.path.join(a, &.{ top, "wraith" });
-    const folder: Folder = .{ .a = a, .io = io, .exe = exe };
-    const tell: proxies.Tell = .{ .where = "C:\\example", .log = try std.fs.path.join(a, &.{ top, "logs", "proxy.log" }) };
-    const list = try std.fs.path.join(a, &.{ top, "machine", "proxies.json" });
+    test "one's there for as long as it's needed, and one left by an earlier daemon goes" {
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const exe = try proxies.stage(a, tmp.dir, top);
+        const bin = try std.fs.path.join(a, &.{ top, "wraith" });
+        const folder: Folder = .{ .a = a, .io = io, .exe = exe };
+        const tell: proxies.Tell = .{ .where = "C:\\example", .log = try std.fs.path.join(a, &.{ top, "logs", "proxy.log" }) };
+        const list = try std.fs.path.join(a, &.{ top, "machine", "proxies.json" });
 
-    var t: TemporaryProxies = .init(testing.allocator, io, try testing.allocator.dupe(u8, list));
-    defer t.deinit();
-    try t.take(folder, bin, tell);
-    try t.take(folder, bin, tell);
-    try testing.expectEqual(.version, (try folder.find()).?.dll);
-    try testing.expect(t.has(exe));
-    try testing.expectError(error.Denied, t.forget(exe));
-    t.letGo(exe);
-    try testing.expectEqual(1, t.tick());
-    t.letGo(exe);
-    try testing.expectEqual(0, t.tick());
-    try testing.expectEqual(null, try folder.find());
-    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/wraith_path.txt", .{}));
+        var t: TemporaryProxies = .init(testing.allocator, io, try testing.allocator.dupe(u8, list));
+        defer t.deinit();
+        try t.take(folder, bin, tell);
+        try t.take(folder, bin, tell);
+        try testing.expectEqual(.version, (try folder.find()).?.dll);
+        try testing.expect(t.has(exe));
+        try testing.expectError(error.Denied, t.forget(exe));
+        t.letGo(exe);
+        try testing.expectEqual(1, t.tick());
+        t.letGo(exe);
+        try testing.expectEqual(0, t.tick());
+        try testing.expectEqual(null, try folder.find());
+        try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/wraith_path.txt", .{}));
 
-    // The player's own stays
-    _ = try folder.put(bin, tell, null);
-    try t.take(folder, bin, tell);
-    try testing.expect(!t.has(exe));
-    t.letGo(exe);
-    try testing.expect(try folder.find() != null);
+        // The player's own stays
+        _ = try folder.put(bin, tell, null);
+        try t.take(folder, bin, tell);
+        try testing.expect(!t.has(exe));
+        t.letGo(exe);
+        try testing.expect(try folder.find() != null);
 
-    // As if that was left by a daemon that ended with its game running
-    try tmp.dir.writeFile(io, .{ .sub_path = "machine/proxies.json", .data = try std.json.Stringify.valueAlloc(a, &[_][]const u8{exe}, .{}) });
-    var after: TemporaryProxies = .init(testing.allocator, io, try testing.allocator.dupe(u8, list));
-    defer after.deinit();
-    try testing.expect(after.has(exe));
-    try testing.expectEqual(0, after.tick());
-    try testing.expectEqual(null, try folder.find());
+        // As if that was left by a daemon that ended with its game running
+        try tmp.dir.writeFile(io, .{ .sub_path = "machine/proxies.json", .data = try std.json.Stringify.valueAlloc(a, &[_][]const u8{exe}, .{}) });
+        var after: TemporaryProxies = .init(testing.allocator, io, try testing.allocator.dupe(u8, list));
+        defer after.deinit();
+        try testing.expect(after.has(exe));
+        try testing.expectEqual(0, after.tick());
+        try testing.expectEqual(null, try folder.find());
+    }
+};
+
+test {
+    _ = tests;
 }

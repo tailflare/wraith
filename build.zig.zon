@@ -2,19 +2,19 @@
     .name = .wraith,
     .version = "0.0.0",
     .fingerprint = 0xe8511a241b9143ac,
-    .minimum_zig_version = "0.18.0-dev.2036+f914f9f60",
+    .minimum_zig_version = "0.18.0-dev.2038+a539e62dd",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#b7c7f7eb927e6ed9d245b2733c99eac8d98713a3",
-            .hash = "skry-0.0.0-wA-IBW-2GgDQEYkyPwTEoYT9SuaHAhKwxoNGT3S6Ft1S",
+            .url = "git+https://github.com/tailflare/skry#4f943293228e877ff62a7eb0d94f721c386ae77e",
+            .hash = "skry-0.0.0-wA-IBSfJGgCpYJ-Qi9r2nwJ5UtsythrjF6VEqeKL_M2z",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#1ec0a182f2aa78f5f3c1e90f4fe87bfecefa579b",
-            .hash = "skry_libs-0.0.0-Xb7XpyX0lwAEDFFz7ifVf501JrlE68NMvBRONtPBHtUR",
+            .url = "git+https://github.com/tailflare/skry-libs#6d95d0c2167825a9288094c85dead8c25cf6d2c4",
+            .hash = "skry_libs-0.0.0-Xb7Xp071lwCjvJ9SGNVwl6YfA4cZzyO5CRGM2GCohRUP",
         },
         .texzel = .{
-            .url = "git+https://github.com/tailflare/texzel#d2225199f9a2cf1e1911f8b355aeb071ab2db90f",
-            .hash = "texzel-0.0.0-3wtYWBgxYQG9grHo92KZez3ZzEhgKnl-xx5uRRbn3lVn",
+            .url = "git+https://github.com/tailflare/texzel#441b879f6dfbd2e7a1a5e3ea606f9898f24e3abf",
+            .hash = "texzel-0.0.0-3wtYWF5dYQGSRMAuklC9lwvm-KVSrgfBV6YWnPu6Fu0P",
         },
         .zydis = .{
             .url = "git+https://github.com/zyantific/zydis#4dccded0896c210b605fad30e14548870aa27ff3",

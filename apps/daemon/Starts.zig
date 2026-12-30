@@ -71,18 +71,24 @@ pub fn answer(s: *Starts, resolver: rt.Resolver) void {
     rt.resolve(resolver, @import("wraith").skry.Slice(C.Starting).from(list));
 }
 
-test "each step's told once" {
-    var changes: Changes = .{ .gpa = std.testing.allocator };
-    defer changes.deinit();
-    var s: Starts = .{ .gpa = std.testing.allocator, .changes = &changes };
-    defer s.deinit();
-    var one: Start = .{ .starts = &s, .id = "steam.1" };
-    try s.begin(&one);
-    const begun = changes.change;
-    one.to(.checking);
-    try std.testing.expectEqual(begun, changes.change);
-    one.to(.attaching);
-    try std.testing.expectEqual(begun + 1, changes.change);
-    one.end();
-    try std.testing.expectEqual(0, s.all.items.len);
+const tests = struct {
+    test "each step's told once" {
+        var changes: Changes = .{ .gpa = std.testing.allocator };
+        defer changes.deinit();
+        var s: Starts = .{ .gpa = std.testing.allocator, .changes = &changes };
+        defer s.deinit();
+        var one: Start = .{ .starts = &s, .id = "steam.1" };
+        try s.begin(&one);
+        const begun = changes.change;
+        one.to(.checking);
+        try std.testing.expectEqual(begun, changes.change);
+        one.to(.attaching);
+        try std.testing.expectEqual(begun + 1, changes.change);
+        one.end();
+        try std.testing.expectEqual(0, s.all.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

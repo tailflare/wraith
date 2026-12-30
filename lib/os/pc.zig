@@ -15,8 +15,14 @@ pub fn name(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     return std.unicode.utf16LeToUtf8Alloc(gpa, buf[0..len]) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
 }
 
-test "this PC has a name" {
-    const got = try name(std.testing.allocator);
-    defer std.testing.allocator.free(got);
-    try std.testing.expect(got.len > 0);
+const tests = struct {
+    test "this PC has a name" {
+        const got = try name(std.testing.allocator);
+        defer std.testing.allocator.free(got);
+        try std.testing.expect(got.len > 0);
+    }
+};
+
+test {
+    _ = tests;
 }

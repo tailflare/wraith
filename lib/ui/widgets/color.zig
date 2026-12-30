@@ -151,20 +151,26 @@ fn read(text: []const u8) ?[3]f32 {
     return out;
 }
 
-test "a colour's hex, and its hue once it's grey" {
-    try std.testing.expectEqual(0xFF8800, hexOf(read(" #ff8800 ").?));
-    try std.testing.expectEqual(0xFF8800, hexOf(read("f80").?));
-    try std.testing.expectEqual(null, read("red"));
-    try std.testing.expectEqual(null, read("#ff88"));
-    var m: Mixing = .{};
-    var buf: [6]u8 = undefined;
-    for ([_]u24{ 0xFF8800, 0x0080FF, 0x20C040, 0xC02060, 0xFFFFFF, 0 }) |hex| {
-        const x = read(try std.fmt.bufPrint(&buf, "{x:0>6}", .{hex})).?;
-        mix(&m, 1, x);
-        try std.testing.expectEqual(hex, hexOf(toRgb(m)));
+const tests = struct {
+    test "a colour's hex, and its hue once it's grey" {
+        try std.testing.expectEqual(0xFF8800, hexOf(read(" #ff8800 ").?));
+        try std.testing.expectEqual(0xFF8800, hexOf(read("f80").?));
+        try std.testing.expectEqual(null, read("red"));
+        try std.testing.expectEqual(null, read("#ff88"));
+        var m: Mixing = .{};
+        var buf: [6]u8 = undefined;
+        for ([_]u24{ 0xFF8800, 0x0080FF, 0x20C040, 0xC02060, 0xFFFFFF, 0 }) |hex| {
+            const x = read(try std.fmt.bufPrint(&buf, "{x:0>6}", .{hex})).?;
+            mix(&m, 1, x);
+            try std.testing.expectEqual(hex, hexOf(toRgb(m)));
+        }
+        mix(&m, 1, read("0080ff").?);
+        const hue = m.hue;
+        mix(&m, 1, read("808080").?);
+        try std.testing.expectEqual(hue, m.hue);
     }
-    mix(&m, 1, read("0080ff").?);
-    const hue = m.hue;
-    mix(&m, 1, read("808080").?);
-    try std.testing.expectEqual(hue, m.hue);
+};
+
+test {
+    _ = tests;
 }

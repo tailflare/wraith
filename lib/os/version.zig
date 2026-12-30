@@ -115,19 +115,25 @@ fn stringOf(gpa: std.mem.Allocator, data: []align(4) u8, lang: u32, comptime key
     return std.unicode.utf16LeToUtf8Alloc(gpa, copy) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else gpa.dupe(u8, "");
 }
 
-test "a system DLL's" {
-    const gpa = std.testing.allocator;
-    var dir: [sys.Win32.Foundation.MAX_PATH]u16 = undefined;
-    const n = sys.Win32.System.SystemInformation.GetSystemDirectoryW(&dir[0], dir.len);
-    const system = try std.unicode.utf16LeToUtf8Alloc(gpa, dir[0..n]);
-    defer gpa.free(system);
-    const path = try std.fs.path.join(gpa, &.{ system, "kernel32.dll" });
-    defer gpa.free(path);
-    try std.testing.expect((try ofFile(gpa, path)).?.file.major >= 6);
-    try std.testing.expectEqual(null, try ofFile(gpa, "C:\\no\\such.dll"));
-    var info = (try fileInfo(gpa, path)).?;
-    defer info.deinit(gpa);
-    try std.testing.expect(info.versions.?.file.major >= 6);
-    try std.testing.expect(std.mem.indexOf(u8, info.company_name, "Microsoft") != null);
-    try std.testing.expect(info.description.len > 0);
+const tests = struct {
+    test "a system DLL's" {
+        const gpa = std.testing.allocator;
+        var dir: [sys.Win32.Foundation.MAX_PATH]u16 = undefined;
+        const n = sys.Win32.System.SystemInformation.GetSystemDirectoryW(&dir[0], dir.len);
+        const system = try std.unicode.utf16LeToUtf8Alloc(gpa, dir[0..n]);
+        defer gpa.free(system);
+        const path = try std.fs.path.join(gpa, &.{ system, "kernel32.dll" });
+        defer gpa.free(path);
+        try std.testing.expect((try ofFile(gpa, path)).?.file.major >= 6);
+        try std.testing.expectEqual(null, try ofFile(gpa, "C:\\no\\such.dll"));
+        var info = (try fileInfo(gpa, path)).?;
+        defer info.deinit(gpa);
+        try std.testing.expect(info.versions.?.file.major >= 6);
+        try std.testing.expect(std.mem.indexOf(u8, info.company_name, "Microsoft") != null);
+        try std.testing.expect(info.description.len > 0);
+    }
+};
+
+test {
+    _ = tests;
 }

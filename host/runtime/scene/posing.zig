@@ -77,78 +77,84 @@ fn find(bones: []const W.Bone, id: W.PartId, start: usize) ?usize {
     for (bones[0..start], 0..) |b, i| if (b.id == id) return i;
     return null;
 }
-
-const testing = std.testing;
 const Vec3d = math.Vec3d;
 const Quatd = math.Quatd;
-
-fn at(x: f64, y: f64, z: f64) Mat4d {
-    return .translation(.init(x, y, z));
-}
 
 fn bone(id: u64, parent: ?u32) W.Bone {
     return .{ .id = @fromBackingInt(id), .name = .empty, .parent = .from(parent) };
 }
 
-const quarter: Quatd = .fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
+const tests = struct {
+    const testing = std.testing;
 
-/// A shoulder, elbow and hand along x, and a tail attached to the shoulder.
-const arm = [_]W.Bone{ bone(1, null), bone(2, 0), bone(3, 1), bone(4, 0) };
-const arm_at = [_]Mat4d{ at(0, 0, 0), at(1, 0, 0), at(2, 0, 0), at(0, 5, 0) };
-
-fn expectAt(want: math.Vec3d, m: Mat4d) !void {
-    if (!m.getTranslation().approxEql(want, 1e-5)) {
-        std.debug.print("{any} isn't {any}\n", .{ m.getTranslation(), want });
-        return error.Elsewhere;
+    fn at(x: f64, y: f64, z: f64) Mat4d {
+        return .translation(.init(x, y, z));
     }
-}
 
-fn edit(id: u64, mode: W.Held, position: ?Vec3d, rotation: ?Quatd) W.BoneOverride {
-    return .{ .bone = @fromBackingInt(id), .mode = mode, .position = .from(position), .rotation = .from(rotation), .scale = .none };
-}
+    const quarter: Quatd = .fromAxisAngle(.init(0, 0, 1), std.math.pi / 2.0);
 
-test "what's on a bone goes with it, each edit on its parent's, whichever order they're in" {
-    var worlds = arm_at;
-    // A quarter turn about z takes x to y
-    try testing.expect(try apply(testing.allocator, &arm, &.{ edit(2, .onTop, null, quarter), edit(1, .onTop, null, quarter), edit(99, .onTop, null, quarter) }, &worlds, .all));
-    try expectAt(.init(0, 0, 0), worlds[0]);
-    try expectAt(.init(0, 1, 0), worlds[1]);
-    try expectAt(.init(-1, 1, 0), worlds[2]);
-    try expectAt(.init(-5, 0, 0), worlds[3]);
-}
+    /// A shoulder, elbow and hand along x, and a tail attached to the shoulder.
+    const arm = [_]W.Bone{ bone(1, null), bone(2, 0), bone(3, 1), bone(4, 0) };
+    const arm_at = [_]Mat4d{ at(0, 0, 0), at(1, 0, 0), at(2, 0, 0), at(0, 5, 0) };
 
-test "one that's on top follows the game, and one that's pinned or once doesn't, but for what it doesn't say" {
-    for ([_]f64{ 1, 3 }) |length| {
-        const game = [_]Mat4d{ at(10, 0, 0), at(10 + length, 0, 0), at(11 + length, 0, 0), at(10, 5, 0) };
-        var worlds = game;
-        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(0, 1, 0), null)}, &worlds, .all));
-        try expectAt(.init(10 + length, 1, 0), worlds[1]);
-        try expectAt(.init(11 + length, 1, 0), worlds[2]);
-        worlds = game;
-        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .pinned, .init(2, 0, 0), null)}, &worlds, .all));
-        try expectAt(.init(12, 0, 0), worlds[1]);
-        worlds = game;
-        try testing.expect(!try apply(testing.allocator, &arm, &.{edit(2, .once, .init(2, 0, 0), null)}, &worlds, .lasting));
-        try testing.expectEqual(game, worlds);
-        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .once, .init(2, 0, 0), null)}, &worlds, .all));
-        try expectAt(.init(12, 0, 0), worlds[1]);
-        worlds = game;
-        // Where it is stays the game's
-        try testing.expect(try apply(testing.allocator, &arm, &.{ edit(1, .onTop, null, quarter), edit(2, .pinned, null, quarter) }, &worlds, .all));
-        try expectAt(.init(10, length, 0), worlds[1]);
-        try expectAt(.init(9, length, 0), worlds[2]);
+    fn expectAt(want: math.Vec3d, m: Mat4d) !void {
+        if (!m.getTranslation().approxEql(want, 1e-5)) {
+            std.debug.print("{any} isn't {any}\n", .{ m.getTranslation(), want });
+            return error.Elsewhere;
+        }
     }
-}
 
-test "nothing to change is said, and what's not moved is exactly as it was" {
-    var worlds = arm_at;
-    try testing.expect(!try apply(testing.allocator, &arm, &.{}, &worlds, .all));
-    try testing.expect(!try apply(testing.allocator, &arm, &.{edit(99, .onTop, null, quarter)}, &worlds, .all));
-    try testing.expect(!try apply(testing.allocator, arm[0..2], &.{edit(1, .onTop, null, quarter)}, &worlds, .all));
-    try testing.expectEqual(arm_at, worlds);
-    try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(std.math.nan(f64), 0, 0), null)}, &worlds, .all));
-    try testing.expectEqual(arm_at, worlds);
-    try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, null, quarter)}, &worlds, .all));
-    try testing.expectEqual(arm_at[0], worlds[0]);
-    try testing.expectEqual(arm_at[3], worlds[3]);
+    fn edit(id: u64, mode: W.Held, position: ?Vec3d, rotation: ?Quatd) W.BoneOverride {
+        return .{ .bone = @fromBackingInt(id), .mode = mode, .position = .from(position), .rotation = .from(rotation), .scale = .none };
+    }
+
+    test "what's on a bone goes with it, each edit on its parent's, whichever order they're in" {
+        var worlds = arm_at;
+        // A quarter turn about z takes x to y
+        try testing.expect(try apply(testing.allocator, &arm, &.{ edit(2, .onTop, null, quarter), edit(1, .onTop, null, quarter), edit(99, .onTop, null, quarter) }, &worlds, .all));
+        try expectAt(.init(0, 0, 0), worlds[0]);
+        try expectAt(.init(0, 1, 0), worlds[1]);
+        try expectAt(.init(-1, 1, 0), worlds[2]);
+        try expectAt(.init(-5, 0, 0), worlds[3]);
+    }
+
+    test "one that's on top follows the game, and one that's pinned or once doesn't, but for what it doesn't say" {
+        for ([_]f64{ 1, 3 }) |length| {
+            const game = [_]Mat4d{ at(10, 0, 0), at(10 + length, 0, 0), at(11 + length, 0, 0), at(10, 5, 0) };
+            var worlds = game;
+            try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(0, 1, 0), null)}, &worlds, .all));
+            try expectAt(.init(10 + length, 1, 0), worlds[1]);
+            try expectAt(.init(11 + length, 1, 0), worlds[2]);
+            worlds = game;
+            try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .pinned, .init(2, 0, 0), null)}, &worlds, .all));
+            try expectAt(.init(12, 0, 0), worlds[1]);
+            worlds = game;
+            try testing.expect(!try apply(testing.allocator, &arm, &.{edit(2, .once, .init(2, 0, 0), null)}, &worlds, .lasting));
+            try testing.expectEqual(game, worlds);
+            try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .once, .init(2, 0, 0), null)}, &worlds, .all));
+            try expectAt(.init(12, 0, 0), worlds[1]);
+            worlds = game;
+            // Where it is stays the game's
+            try testing.expect(try apply(testing.allocator, &arm, &.{ edit(1, .onTop, null, quarter), edit(2, .pinned, null, quarter) }, &worlds, .all));
+            try expectAt(.init(10, length, 0), worlds[1]);
+            try expectAt(.init(9, length, 0), worlds[2]);
+        }
+    }
+
+    test "nothing to change is said, and what's not moved is exactly as it was" {
+        var worlds = arm_at;
+        try testing.expect(!try apply(testing.allocator, &arm, &.{}, &worlds, .all));
+        try testing.expect(!try apply(testing.allocator, &arm, &.{edit(99, .onTop, null, quarter)}, &worlds, .all));
+        try testing.expect(!try apply(testing.allocator, arm[0..2], &.{edit(1, .onTop, null, quarter)}, &worlds, .all));
+        try testing.expectEqual(arm_at, worlds);
+        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, .init(std.math.nan(f64), 0, 0), null)}, &worlds, .all));
+        try testing.expectEqual(arm_at, worlds);
+        try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .onTop, null, quarter)}, &worlds, .all));
+        try testing.expectEqual(arm_at[0], worlds[0]);
+        try testing.expectEqual(arm_at[3], worlds[3]);
+    }
+};
+
+test {
+    _ = tests;
 }

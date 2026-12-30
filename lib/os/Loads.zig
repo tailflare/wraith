@@ -133,42 +133,48 @@ fn tell(l: *Loads, dll: Dll) bool {
     return true;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const Count = struct {
-    calls: atomic.Value(u32) = .init(0),
-    base: atomic.Value(usize) = .init(0),
+    const Count = struct {
+        calls: atomic.Value(u32) = .init(0),
+        base: atomic.Value(usize) = .init(0),
 
-    fn ready(ctx: *anyopaque, base: usize) void {
-        const c: *Count = @ptrCast(@alignCast(ctx));
-        c.base.store(base, .release);
-        _ = c.calls.fetchAdd(1, .acq_rel);
+        fn ready(ctx: *anyopaque, base: usize) void {
+            const c: *Count = @ptrCast(@alignCast(ctx));
+            c.base.store(base, .release);
+            _ = c.calls.fetchAdd(1, .acq_rel);
+        }
+    };
+
+    test "one already loaded is told of at once, and one that never loads isn't" {
+        var count: Count = .{};
+        const l = try create(testing.allocator, &count, &.{ .{ .name = "kernel32.dll", .ready = Count.ready }, .{ .name = "not_there.dll", .ready = Count.ready } });
+        defer l.destroy();
+        try testing.expectEqual(1, count.calls.load(.acquire));
+        try testing.expectEqual(module.findBase("kernel32.dll").?, count.base.load(.acquire));
+    }
+
+    test "one loaded later is told of once" {
+        const name = for ([_][]const u8{ "mscms.dll", "hid.dll", "winmm.dll", "xinput9_1_0.dll" }) |n| {
+            if (module.findBase(n) == null) break n;
+        } else return error.SkipZigTest;
+        var count: Count = .{};
+        const l = try create(testing.allocator, &count, &.{.{ .name = name, .ready = Count.ready }});
+        defer l.destroy();
+        try testing.expectEqual(0, count.calls.load(.acquire));
+        const held = Library.open(testing.allocator, name) catch return error.SkipZigTest;
+        defer held.close();
+        settle();
+        try testing.expectEqual(1, count.calls.load(.acquire));
+        try testing.expectEqual(module.findBase(name).?, count.base.load(.acquire));
+        (try Library.open(testing.allocator, name)).close();
+        settle();
+        thread.sleepMs(20);
+        try testing.expectEqual(1, count.calls.load(.acquire));
     }
 };
 
-test "one already loaded is told of at once, and one that never loads isn't" {
-    var count: Count = .{};
-    const l = try create(testing.allocator, &count, &.{ .{ .name = "kernel32.dll", .ready = Count.ready }, .{ .name = "not_there.dll", .ready = Count.ready } });
-    defer l.destroy();
-    try testing.expectEqual(1, count.calls.load(.acquire));
-    try testing.expectEqual(module.findBase("kernel32.dll").?, count.base.load(.acquire));
-}
-
-test "one loaded later is told of once" {
-    const name = for ([_][]const u8{ "mscms.dll", "hid.dll", "winmm.dll", "xinput9_1_0.dll" }) |n| {
-        if (module.findBase(n) == null) break n;
-    } else return error.SkipZigTest;
-    var count: Count = .{};
-    const l = try create(testing.allocator, &count, &.{.{ .name = name, .ready = Count.ready }});
-    defer l.destroy();
-    try testing.expectEqual(0, count.calls.load(.acquire));
-    const held = Library.open(testing.allocator, name) catch return error.SkipZigTest;
-    defer held.close();
-    settle();
-    try testing.expectEqual(1, count.calls.load(.acquire));
-    try testing.expectEqual(module.findBase(name).?, count.base.load(.acquire));
-    (try Library.open(testing.allocator, name)).close();
-    settle();
-    thread.sleepMs(20);
-    try testing.expectEqual(1, count.calls.load(.acquire));
+test {
+    _ = tests;
 }

@@ -355,96 +355,99 @@ fn prune(a: std.mem.Allocator, io: std.Io, path: []const u8, count: usize) !void
     for (found.values()) |*x| if (x.newest < times[count - 1]) for (x.files.items) |name| dir.deleteFile(io, name) catch {};
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-noinline fn here() usize {
-    return @returnAddress();
-}
-
-test "a crash in a process, here this one, written from its facts" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
-
-    // What the runtime leaves
-    var stack: [8]usize = .{ 0, 0x10, here(), 0, 0, 0, 0, 0 };
-    var record: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(@bitCast(@as(u32, 0xC0000005))), .NumberParameters = 2 };
-    record.ExceptionInformation[0..2].* = .{ 1, 0x10 };
-    var context: Debug.CONTEXT = .{};
-    if (builtin.cpu.arch == .x86) {
-        context.Eip = here();
-        context.Esp = @intFromPtr(&stack);
-    } else {
-        context.Rip = here();
-        context.Rsp = @intFromPtr(&stack);
+    noinline fn here() usize {
+        return @returnAddress();
     }
-    const pointers: Debug.EXCEPTION_POINTERS = .{ .ExceptionRecord = &record, .ContextRecord = &context };
-    var recent: shared.Recent = .{};
-    recent.add("info", "wraith.runtime", "before the crash");
-    const state: W.PluginState = .starting;
-    const plugins = [_]shared.Plugin{.{ .id = .of("example.one"), .version = .of("1.2.0"), .source = .of("from a file"), .folder = .of("C:\\example\\one"), .problem = .{}, .state = @intFromPtr(&state) }};
-    const facts = [_]shared.Fact{.{ .group = .of("Renderer"), .name = .of("GPU"), .value = .of("Example 1") }};
-    const Record = usage.heap.Record;
-    const heap = try usage.heap.find("example.one", "models");
-    const bytes = try heap.allocator().alloc(u8, 5 << 20);
-    defer heap.allocator().free(bytes);
-    const details: shared.Details = .{ .started = usage.timing.now(), .facts = .of(&facts), .plugins = .of(&plugins), .heaps = .{ .first = @intFromPtr(&usage.heap.records.first_), .next = @offsetOf(Record, "next"), .owner = @offsetOf(Record, "owner"), .name = @offsetOf(Record, "name"), .live = @offsetOf(Record, "live_bytes"), .peak = @offsetOf(Record, "peak_bytes"), .count = @offsetOf(Record, "live_allocs") } };
 
-    const base = try std.fs.path.join(a, &.{ dir, "new", "kai-42-crash" });
-    const at: L.Crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = os.thread.currentId(), .pointers = @intFromPtr(&pointers), .recent = @intFromPtr(&recent), .details = @intFromPtr(&details), .path = .from(base), .theme = .ember };
-    const r = try write(a, testing.io, at);
-    try testing.expectEqualStrings("access violation", r.what.name);
-    try testing.expect(r.stack.len > 0 and std.mem.find(u8, r.ip.where, "crash.zig:") != null);
-    try testing.expectEqual(null, r.panic);
-    try testing.expectEqualStrings("ember", r.theme);
-    try testing.expectEqualStrings("starting", r.plugins[0].state);
-    try testing.expectEqual(null, r.plugins[0].problem);
-    try testing.expectEqualStrings("Example 1", r.environment[0].value);
-    try testing.expectEqualStrings("models", r.heaps[0].name);
-    try testing.expectEqual(5 << 20, r.heaps[0].live);
-    try testing.expect(r.memory.images > 0 and r.memory.private > 5 << 20 and r.memory.largest_free > 0 and r.memory.largest_free <= r.memory.free);
-    for (r.modules) |*m| {
-        if (!std.ascii.eqlIgnoreCase(m.name, "kernel32.dll")) continue;
-        try testing.expect(m.version != null and m.size > 0 and std.fs.path.isAbsolute(m.path));
-        break;
-    } else return error.TestUnexpectedResult;
-    const dumped = try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.dmp", a, .unlimited);
-    try testing.expectEqualStrings("MDMP", dumped[0..4]);
-    try testing.expect((try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.json", a, .unlimited)).len > 0);
+    test "a crash in a process, here this one, written from its facts" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
 
-    // A panic after it, in the same report
-    const message = "index out of bounds";
-    record.ExceptionCode = @fromBackingInt(@bitCast(shared.panic_code));
-    record.ExceptionInformation[0..2].* = .{ @intFromPtr(message.ptr), message.len };
-    try testing.expectEqualStrings(message, (try write(a, testing.io, at)).panic.?);
-    const text = try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.txt", a, .unlimited);
-    for ([_][]const u8{ "What: access violation writing 0x10 in ", "(wraith.runtime) before the crash", "Panic: index out of bounds\r\n" }) |part| try testing.expect(std.mem.find(u8, text, part) != null);
-}
+        // What the runtime leaves
+        var stack: [8]usize = .{ 0, 0x10, here(), 0, 0, 0, 0, 0 };
+        var record: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(@bitCast(@as(u32, 0xC0000005))), .NumberParameters = 2 };
+        record.ExceptionInformation[0..2].* = .{ 1, 0x10 };
+        var context: Debug.CONTEXT = .{};
+        if (builtin.cpu.arch == .x86) {
+            context.Eip = here();
+            context.Esp = @intFromPtr(&stack);
+        } else {
+            context.Rip = here();
+            context.Rsp = @intFromPtr(&stack);
+        }
+        const pointers: Debug.EXCEPTION_POINTERS = .{ .ExceptionRecord = &record, .ContextRecord = &context };
+        var recent: shared.Recent = .{};
+        recent.add("info", "wraith.runtime", "before the crash");
+        const state: W.PluginState = .starting;
+        const plugins = [_]shared.Plugin{.{ .id = .of("example.one"), .version = .of("1.2.0"), .source = .of("from a file"), .folder = .of("C:\\example\\one"), .problem = .{}, .state = @intFromPtr(&state) }};
+        const facts = [_]shared.Fact{.{ .group = .of("Renderer"), .name = .of("GPU"), .value = .of("Example 1") }};
+        const Record = usage.heap.Record;
+        const heap = try usage.heap.find("example.one", "models");
+        const bytes = try heap.allocator().alloc(u8, 5 << 20);
+        defer heap.allocator().free(bytes);
+        const details: shared.Details = .{ .started = usage.timing.now(), .facts = .of(&facts), .plugins = .of(&plugins), .heaps = .{ .first = @intFromPtr(&usage.heap.records.first_), .next = @offsetOf(Record, "next"), .owner = @offsetOf(Record, "owner"), .name = @offsetOf(Record, "name"), .live = @offsetOf(Record, "live_bytes"), .peak = @offsetOf(Record, "peak_bytes"), .count = @offsetOf(Record, "live_allocs") } };
 
-test prune {
-    const io = testing.io;
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var tmp = testing.tmpDir(.{ .iterate = true });
-    defer tmp.cleanup();
-    for (0..5) |i| {
-        for ([_][]const u8{ shared.report_ext, shared.dump_ext }) |ext| try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "game-{d}-crash{s}", .{ i, ext }), .data = "" });
-        // Apart in time, the newest last
-        os.thread.sleepMs(20);
+        const base = try std.fs.path.join(a, &.{ dir, "new", "kai-42-crash" });
+        const at: L.Crash = .{ .pid = std.os.windows.GetCurrentProcessId(), .thread = os.thread.currentId(), .pointers = @intFromPtr(&pointers), .recent = @intFromPtr(&recent), .details = @intFromPtr(&details), .path = .from(base), .theme = .ember };
+        const r = try write(a, testing.io, at);
+        try testing.expectEqualStrings("access violation", r.what.name);
+        try testing.expect(r.stack.len > 0 and std.mem.find(u8, r.ip.where, "crash.zig:") != null);
+        try testing.expectEqual(null, r.panic);
+        try testing.expectEqualStrings("ember", r.theme);
+        try testing.expectEqualStrings("starting", r.plugins[0].state);
+        try testing.expectEqual(null, r.plugins[0].problem);
+        try testing.expectEqualStrings("Example 1", r.environment[0].value);
+        try testing.expectEqualStrings("models", r.heaps[0].name);
+        try testing.expectEqual(5 << 20, r.heaps[0].live);
+        try testing.expect(r.memory.images > 0 and r.memory.private > 5 << 20 and r.memory.largest_free > 0 and r.memory.largest_free <= r.memory.free);
+        for (r.modules) |*m| {
+            if (!std.ascii.eqlIgnoreCase(m.name, "kernel32.dll")) continue;
+            try testing.expect(m.version != null and m.size > 0 and std.fs.path.isAbsolute(m.path));
+            break;
+        } else return error.TestUnexpectedResult;
+        const dumped = try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.dmp", a, .unlimited);
+        try testing.expectEqualStrings("MDMP", dumped[0..4]);
+        try testing.expect((try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.json", a, .unlimited)).len > 0);
+
+        // A panic after it, in the same report
+        const message = "index out of bounds";
+        record.ExceptionCode = @fromBackingInt(@bitCast(shared.panic_code));
+        record.ExceptionInformation[0..2].* = .{ @intFromPtr(message.ptr), message.len };
+        try testing.expectEqualStrings(message, (try write(a, testing.io, at)).panic.?);
+        const text = try tmp.dir.readFileAlloc(testing.io, "new/kai-42-crash.txt", a, .unlimited);
+        for ([_][]const u8{ "What: access violation writing 0x10 in ", "(wraith.runtime) before the crash", "Panic: index out of bounds\r\n" }) |part| try testing.expect(std.mem.find(u8, text, part) != null);
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "" });
-    try prune(a, io, try tmp.dir.realPathFileAlloc(io, ".", a), 3);
-    var left: usize = 0;
-    var it = tmp.dir.iterate();
-    while (try it.next(io)) |e| : (left += 1) try testing.expect(!std.mem.startsWith(u8, e.name, "game-0-") and !std.mem.startsWith(u8, e.name, "game-1-"));
-    try testing.expectEqual(7, left);
-}
+
+    test prune {
+        const io = testing.io;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var tmp = testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        for (0..5) |i| {
+            for ([_][]const u8{ shared.report_ext, shared.dump_ext }) |ext| try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "game-{d}-crash{s}", .{ i, ext }), .data = "" });
+            // Apart in time, the newest last
+            os.thread.sleepMs(20);
+        }
+        try tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "" });
+        try prune(a, io, try tmp.dir.realPathFileAlloc(io, ".", a), 3);
+        var left: usize = 0;
+        var it = tmp.dir.iterate();
+        while (try it.next(io)) |e| : (left += 1) try testing.expect(!std.mem.startsWith(u8, e.name, "game-0-") and !std.mem.startsWith(u8, e.name, "game-1-"));
+        try testing.expectEqual(7, left);
+    }
+};
 
 test {
+    _ = tests;
     _ = Dialog;
     _ = Report;
 }

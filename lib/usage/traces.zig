@@ -71,14 +71,6 @@ fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize
     return n;
 }
 
-test startAt {
-    var out: [Trace.depth]usize = undefined;
-    try std.testing.expectEqualSlices(usize, &.{ 2, 3, 4 }, out[0..startAt(&.{ 1, 2, 3, 4 }, 3, &out)]);
-    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 1, &out)]);
-    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 9 }, out[0..startAt(&.{ 1, 2 }, 9, &out)]);
-    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 0, &out)]);
-}
-
 /// Copies the current ones to `out`, with `to`, most allocations first.
 pub fn copy(to: Allocator, out: *std.ArrayList(Trace)) error{OutOfMemory}!void {
     // Made outside the lock, as `to` may be followed
@@ -151,58 +143,72 @@ pub fn moved(r: *const Record, was: Live, address: usize, size: usize) void {
     put(address, .{ .trace = was.trace, .size = size });
 }
 
-const testing = std.testing;
-
-fn only(wanted: *const Record, r: *const Record) bool {
-    return r == wanted;
-}
-
-noinline fn here(from: Allocator) ![]u8 {
-    return from.alloc(u8, 10);
-}
-
-test "a heap that's followed says where it's allocated from, and what's left of it" {
-    const r = try heap.find("example.traced", "");
-    const other = try heap.find("example.traced", "other");
-    const from = r.allocator();
-    const early = try here(from);
-    follow(@as(*const Record, r), only);
-    defer stop();
-    from.free(early);
-    const unseen = try other.allocator().create(u64);
-    defer other.allocator().destroy(unseen);
-    var held: [3][]u8 = undefined;
-    for (&held) |*one| one.* = try here(from);
-    from.free(held[0]);
-    held[1] = try from.realloc(held[1], 500);
-
-    var copied: std.ArrayList(Trace) = .empty;
-    defer copied.deinit(testing.allocator);
-    try copy(testing.allocator, &copied);
-    const found = copied.items;
-    var sum: Trace = .{ .heap = r, .frames = undefined, .len = 0 };
-    for (found) |t| {
-        try testing.expectEqual(@as(*const Record, r), t.heap);
-        try testing.expect(t.len > 2);
-        sum.allocs += t.allocs;
-        sum.live_allocs += t.live_allocs;
-        sum.live_bytes += t.live_bytes;
+const tests = struct {
+    test startAt {
+        var out: [Trace.depth]usize = undefined;
+        try std.testing.expectEqualSlices(usize, &.{ 2, 3, 4 }, out[0..startAt(&.{ 1, 2, 3, 4 }, 3, &out)]);
+        try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 1, &out)]);
+        try std.testing.expectEqualSlices(usize, &.{ 1, 2, 9 }, out[0..startAt(&.{ 1, 2 }, 9, &out)]);
+        try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, out[0..startAt(&.{ 1, 2 }, 0, &out)]);
     }
-    try testing.expect(sum.allocs >= 3);
-    try testing.expectEqual(2, sum.live_allocs);
-    try testing.expectEqual(510, sum.live_bytes);
 
-    defer os.symbols.release();
-    var says = false;
-    for (found[0].callers()) |address| {
-        const name = try os.symbols.describe(testing.allocator, address) orelse continue;
-        defer testing.allocator.free(name);
-        if (std.mem.find(u8, name, "here+0x") != null) says = true;
+    const testing = std.testing;
+
+    fn only(wanted: *const Record, r: *const Record) bool {
+        return r == wanted;
     }
-    try testing.expect(says);
-    from.free(held[1]);
-    from.free(held[2]);
-    stop();
-    try copy(testing.allocator, &copied);
-    try testing.expectEqual(0, copied.items.len);
+
+    noinline fn here(from: Allocator) ![]u8 {
+        return from.alloc(u8, 10);
+    }
+
+    test "a heap that's followed says where it's allocated from, and what's left of it" {
+        const r = try heap.find("example.traced", "");
+        const other = try heap.find("example.traced", "other");
+        const from = r.allocator();
+        const early = try here(from);
+        follow(@as(*const Record, r), only);
+        defer stop();
+        from.free(early);
+        const unseen = try other.allocator().create(u64);
+        defer other.allocator().destroy(unseen);
+        var held: [3][]u8 = undefined;
+        for (&held) |*one| one.* = try here(from);
+        from.free(held[0]);
+        held[1] = try from.realloc(held[1], 500);
+
+        var copied: std.ArrayList(Trace) = .empty;
+        defer copied.deinit(testing.allocator);
+        try copy(testing.allocator, &copied);
+        const found = copied.items;
+        var sum: Trace = .{ .heap = r, .frames = undefined, .len = 0 };
+        for (found) |t| {
+            try testing.expectEqual(@as(*const Record, r), t.heap);
+            try testing.expect(t.len > 2);
+            sum.allocs += t.allocs;
+            sum.live_allocs += t.live_allocs;
+            sum.live_bytes += t.live_bytes;
+        }
+        try testing.expect(sum.allocs >= 3);
+        try testing.expectEqual(2, sum.live_allocs);
+        try testing.expectEqual(510, sum.live_bytes);
+
+        defer os.symbols.release();
+        var says = false;
+        for (found[0].callers()) |address| {
+            const name = try os.symbols.describe(testing.allocator, address) orelse continue;
+            defer testing.allocator.free(name);
+            if (std.mem.find(u8, name, "here+0x") != null) says = true;
+        }
+        try testing.expect(says);
+        from.free(held[1]);
+        from.free(held[2]);
+        stop();
+        try copy(testing.allocator, &copied);
+        try testing.expectEqual(0, copied.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

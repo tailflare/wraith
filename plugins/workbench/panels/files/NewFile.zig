@@ -233,23 +233,29 @@ fn named(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     return if (out.items.len > 0) out.items else "Mine";
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what it ends with is put there, once" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    for ([_]struct { usize, []const u8, []const u8, []const u8 }{
-        .{ 0, "hello", "", "hello.wrs" },
-        .{ 0, "hello.WRS", "scripts/", "scripts/hello.WRS" },
-        .{ 2, "cars\\car", "types", "types/cars/car.skry" },
-        .{ 3, "data.json", " a\\b ", "a/b/data.json" },
-    }) |x| try testing.expectEqualStrings(x[3], try pathOf(a, &kinds[x[0]], x[1], x[2]));
-}
+    test "what it ends with is put there, once" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        for ([_]struct { usize, []const u8, []const u8, []const u8 }{
+            .{ 0, "hello", "", "hello.wrs" },
+            .{ 0, "hello.WRS", "scripts/", "scripts/hello.WRS" },
+            .{ 2, "cars\\car", "types", "types/cars/car.skry" },
+            .{ 3, "data.json", " a\\b ", "a/b/data.json" },
+        }) |x| try testing.expectEqualStrings(x[3], try pathOf(a, &kinds[x[0]], x[1], x[2]));
+    }
 
-test "a tweak's named after its file" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const text = try begins(arena.allocator(), &kinds[1], "a/2x run-speed.wrs");
-    try testing.expect(std.mem.find(u8, text, "[Tweak(\"2x run speed\")]\nnamespace T2xRunSpeed {") != null);
+    test "a tweak's named after its file" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const text = try begins(arena.allocator(), &kinds[1], "a/2x run-speed.wrs");
+        try testing.expect(std.mem.find(u8, text, "[Tweak(\"2x run speed\")]\nnamespace T2xRunSpeed {") != null);
+    }
+};
+
+test {
+    _ = tests;
 }

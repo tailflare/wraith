@@ -41,15 +41,6 @@ pub const Range = struct {
     }
 };
 
-test Range {
-    const has = Range.has;
-    try std.testing.expect(has(.{}, 3, 2, 1, .{}) and has(.{ .first = 5 }, 3, 2, 1, .{}) and !has(.{ .first = 5 }, 3, 1, 1, .{}));
-    const some: Range = .{ .first = 1, .levels = 2, .layer = 1 };
-    try std.testing.expect(has(some, 3, 2, 1, .{}) and !has(some, 3, 0, 1, .{}) and !has(some, 3, 2, 0, .{}) and !has(some, 3, 2, 2, .{}));
-    const second: Range.Plane = .{ .at = 1, .layers = 2 };
-    try std.testing.expect(!has(some, 3, 2, 1, second) and has(.{ .levels = 3, .first = 0, .layers = 2, .planes = 2 }, 3, 2, 1, second) and has(.{ .first = 11 }, 3, 2, 1, second));
-}
-
 pub fn deinit(s: *States, a: std.mem.Allocator) void {
     s.others.deinit(a);
 }
@@ -102,31 +93,46 @@ pub fn copy(s: *const States, a: std.mem.Allocator) error{OutOfMemory}!?gpu.Stat
     return .{ .all = s.all, .others = try a.dupe(gpu.States.Other, s.others.items) };
 }
 
-test "parts change alone, together, and are one again once they're the same" {
-    const a = std.testing.allocator;
-    var s: States = .{ .levels = 3, .layers = 2, .all = .{ .access = 0 } };
-    defer s.deinit(a);
-    s.set(a, .{ .first = 4 }, .{ .access = 4 });
-    var now = (try s.copy(a)).?;
-    try std.testing.expectEqual(State{ .access = 4 }, now.of(4));
-    try std.testing.expectEqual(State{ .access = 0 }, now.of(3));
-    a.free(now.others);
+const tests = struct {
+    test Range {
+        const has = Range.has;
+        try std.testing.expect(has(.{}, 3, 2, 1, .{}) and has(.{ .first = 5 }, 3, 2, 1, .{}) and !has(.{ .first = 5 }, 3, 1, 1, .{}));
+        const some: Range = .{ .first = 1, .levels = 2, .layer = 1 };
+        try std.testing.expect(has(some, 3, 2, 1, .{}) and !has(some, 3, 0, 1, .{}) and !has(some, 3, 2, 0, .{}) and !has(some, 3, 2, 2, .{}));
+        const second: Range.Plane = .{ .at = 1, .layers = 2 };
+        try std.testing.expect(!has(some, 3, 2, 1, second) and has(.{ .levels = 3, .first = 0, .layers = 2, .planes = 2 }, 3, 2, 1, second) and has(.{ .first = 11 }, 3, 2, 1, second));
+    }
 
-    // The last two levels of the second layer
-    s.set(a, .{ .first = 1, .levels = 2, .layer = 1 }, .{ .layout = 7 });
-    now = (try s.copy(a)).?;
-    try std.testing.expectEqual(State{ .layout = 7 }, now.of(4));
-    try std.testing.expectEqual(State{ .layout = 7 }, now.of(5));
-    try std.testing.expectEqual(2, now.others.len);
-    a.free(now.others);
+    test "parts change alone, together, and are one again once they're the same" {
+        const a = std.testing.allocator;
+        var s: States = .{ .levels = 3, .layers = 2, .all = .{ .access = 0 } };
+        defer s.deinit(a);
+        s.set(a, .{ .first = 4 }, .{ .access = 4 });
+        var now = (try s.copy(a)).?;
+        try std.testing.expectEqual(State{ .access = 4 }, now.of(4));
+        try std.testing.expectEqual(State{ .access = 0 }, now.of(3));
+        a.free(now.others);
 
-    for (0..6) |i| s.set(a, .{ .first = @intCast(i) }, .{ .access = 0x80 });
-    try std.testing.expectEqual(0, s.others.items.len);
-    try std.testing.expectEqual(State{ .access = 0x80 }, s.all);
-    s.set(a, .{ .first = 2 }, .{ .access = 4 });
-    s.set(a, .{ .first = 0, .levels = 3, .layers = 2 }, .{ .access = 8 });
-    try std.testing.expectEqual(0, s.others.items.len);
-    s.set(a, .{ .first = 2 }, .{ .access = 4 });
-    s.set(a, .{}, .{ .access = 8 });
-    try std.testing.expectEqual(0, s.others.items.len);
+        // The last two levels of the second layer
+        s.set(a, .{ .first = 1, .levels = 2, .layer = 1 }, .{ .layout = 7 });
+        now = (try s.copy(a)).?;
+        try std.testing.expectEqual(State{ .layout = 7 }, now.of(4));
+        try std.testing.expectEqual(State{ .layout = 7 }, now.of(5));
+        try std.testing.expectEqual(2, now.others.len);
+        a.free(now.others);
+
+        for (0..6) |i| s.set(a, .{ .first = @intCast(i) }, .{ .access = 0x80 });
+        try std.testing.expectEqual(0, s.others.items.len);
+        try std.testing.expectEqual(State{ .access = 0x80 }, s.all);
+        s.set(a, .{ .first = 2 }, .{ .access = 4 });
+        s.set(a, .{ .first = 0, .levels = 3, .layers = 2 }, .{ .access = 8 });
+        try std.testing.expectEqual(0, s.others.items.len);
+        s.set(a, .{ .first = 2 }, .{ .access = 4 });
+        s.set(a, .{}, .{ .access = 8 });
+        try std.testing.expectEqual(0, s.others.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -102,21 +102,27 @@ pub fn shader(f: Facts, s: *const W.SeenShader) !void {
     f.say("Handle", .soft, units.say(a, "0x{X}", .{s.handle}));
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what a texture and a shader are called" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    try testing.expectEqualStrings("64 x 32 BC7_UNORM", titleOf(a, &.{ .handle = 1, .shape = .flat, .size = .{ .width = 64, .height = 32 }, .format = .from("BC7_UNORM") }));
-    try testing.expectEqualStrings("64 x 64 cube", sizeOf(a, &.{ .handle = 1, .shape = .cube, .size = .{ .width = 64, .height = 64 }, .layers = 6 }));
-    try testing.expectEqualStrings("64 x 64 x 4", sizeOf(a, &.{ .handle = 1, .shape = .volume, .size = .{ .width = 64, .height = 64 }, .depth = 4 }));
-    try testing.expectEqualStrings("Pixel 000000000000ABCD", shaderTitle(a, &.{ .handle = 1, .stage = .from(.pixel), .hash = 0xABCD, .length = 4 }));
-}
+    test "what a texture and a shader are called" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        try testing.expectEqualStrings("64 x 32 BC7_UNORM", titleOf(a, &.{ .handle = 1, .shape = .flat, .size = .{ .width = 64, .height = 32 }, .format = .from("BC7_UNORM") }));
+        try testing.expectEqualStrings("64 x 64 cube", sizeOf(a, &.{ .handle = 1, .shape = .cube, .size = .{ .width = 64, .height = 64 }, .layers = 6 }));
+        try testing.expectEqualStrings("64 x 64 x 4", sizeOf(a, &.{ .handle = 1, .shape = .volume, .size = .{ .width = 64, .height = 64 }, .depth = 4 }));
+        try testing.expectEqualStrings("Pixel 000000000000ABCD", shaderTitle(a, &.{ .handle = 1, .stage = .from(.pixel), .hash = 0xABCD, .length = 4 }));
+    }
 
-test timesOf {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    try testing.expectEqualStrings("Once", timesOf(arena.allocator(), 1));
-    try testing.expectEqualStrings("2,855 times", timesOf(arena.allocator(), 2855));
+    test timesOf {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqualStrings("Once", timesOf(arena.allocator(), 1));
+        try testing.expectEqualStrings("2,855 times", timesOf(arena.allocator(), 2855));
+    }
+};
+
+test {
+    _ = tests;
 }

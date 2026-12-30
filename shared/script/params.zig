@@ -71,19 +71,25 @@ pub fn names(a: std.mem.Allocator, source: []const u8) error{OutOfMemory}![]cons
     return out.items;
 }
 
-fn expectParams(source: []const u8, want: []const []const u8) !void {
-    var it = params(source);
-    for (want) |w| try std.testing.expectEqualStrings(w, it.next() orelse return error.TooFew);
-    try std.testing.expectEqual(null, it.next());
-}
+const tests = struct {
+    fn expectParams(source: []const u8, want: []const []const u8) !void {
+        var it = params(source);
+        for (want) |w| try std.testing.expectEqualStrings(w, it.next() orelse return error.TooFew);
+        try std.testing.expectEqual(null, it.next());
+    }
 
-test "parameter names from a function's source" {
-    try expectParams("(hook, self, amount) => hook.original()(self, 0)", &.{ "hook", "self", "amount" });
-    try expectParams("function (self, amount) { return 0; }", &.{ "self", "amount" });
-    try expectParams("function spend(context, self = 1, ...rest) {}", &.{ "context", "self", "rest" });
-    try expectParams("async (a, { b, c }, [d]) => {}", &.{ "a", "", "" });
-    try expectParams("hook => hook", &.{"hook"});
-    try expectParams("() => 0", &.{});
-    try expectParams("spend(hook, self) { return 0; }", &.{ "hook", "self" });
-    try expectParams("(a, b = (1, 2),) => a", &.{ "a", "b" });
+    test "parameter names from a function's source" {
+        try expectParams("(hook, self, amount) => hook.original()(self, 0)", &.{ "hook", "self", "amount" });
+        try expectParams("function (self, amount) { return 0; }", &.{ "self", "amount" });
+        try expectParams("function spend(context, self = 1, ...rest) {}", &.{ "context", "self", "rest" });
+        try expectParams("async (a, { b, c }, [d]) => {}", &.{ "a", "", "" });
+        try expectParams("hook => hook", &.{"hook"});
+        try expectParams("() => 0", &.{});
+        try expectParams("spend(hook, self) { return 0; }", &.{ "hook", "self" });
+        try expectParams("(a, b = (1, 2),) => a", &.{ "a", "b" });
+    }
+};
+
+test {
+    _ = tests;
 }

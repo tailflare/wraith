@@ -331,61 +331,67 @@ fn change(h: *Handles, to: []const W.Transform) !void {
     try pose.write(h.a, scene, edits.items);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "it's where it's dragged to, with only what's dragged changed, on whatever the game and its own edit have" {
-    const under: Mat4d = .transform(.init(3, -2, 7), .fromAxisAngle(.unit_x, 1.1), .one);
-    var edit = pose.unposed(@fromBackingInt(1));
-    edit.rotation = .from(Quatd.fromAxisAngle(.unit_z, 0.4));
-    const world = pose.matrixOf(&edit).mul(under);
-    const start = pose.transformOf(world);
-    const grip = Grip.of(world, edit, start).?;
+    test "it's where it's dragged to, with only what's dragged changed, on whatever the game and its own edit have" {
+        const under: Mat4d = .transform(.init(3, -2, 7), .fromAxisAngle(.unit_x, 1.1), .one);
+        var edit = pose.unposed(@fromBackingInt(1));
+        edit.rotation = .from(Quatd.fromAxisAngle(.unit_z, 0.4));
+        const world = pose.matrixOf(&edit).mul(under);
+        const start = pose.transformOf(world);
+        const grip = Grip.of(world, edit, start).?;
 
-    const still = grip.to(start).?;
-    try testing.expectEqual(null, still.position.get());
-    try testing.expectEqual(edit.rotation.get().?, still.rotation.get().?);
-    try testing.expectEqual(null, still.scale.get());
+        const still = grip.to(start).?;
+        try testing.expectEqual(null, still.position.get());
+        try testing.expectEqual(edit.rotation.get().?, still.rotation.get().?);
+        try testing.expectEqual(null, still.scale.get());
 
-    var turned = start;
-    turned.rotation = start.rotation.mul(.fromAxisAngle(.unit_y, 0.7));
-    const turn = grip.to(turned).?;
-    try testing.expectEqual(null, turn.position.get());
-    try testing.expectEqual(null, turn.scale.get());
-    try testing.expect(pose.matrixOf(&turn).mul(under).approxEql(pose.placed(turned), 1e-4));
+        var turned = start;
+        turned.rotation = start.rotation.mul(.fromAxisAngle(.unit_y, 0.7));
+        const turn = grip.to(turned).?;
+        try testing.expectEqual(null, turn.position.get());
+        try testing.expectEqual(null, turn.scale.get());
+        try testing.expect(pose.matrixOf(&turn).mul(under).approxEql(pose.placed(turned), 1e-4));
 
-    var elsewhere = start;
-    elsewhere.position = start.position.add(.init(0, 1, 0));
-    const move = grip.to(elsewhere).?;
-    try testing.expectEqual(edit.rotation.get().?, move.rotation.get().?);
-    try testing.expect(pose.matrixOf(&move).mul(under).approxEql(pose.placed(elsewhere), 1e-4));
+        var elsewhere = start;
+        elsewhere.position = start.position.add(.init(0, 1, 0));
+        const move = grip.to(elsewhere).?;
+        try testing.expectEqual(edit.rotation.get().?, move.rotation.get().?);
+        try testing.expect(pose.matrixOf(&move).mul(under).approxEql(pose.placed(elsewhere), 1e-4));
 
-    var bigger = start;
-    bigger.scale = .init(2, 1, 1);
-    const size = grip.to(bigger).?;
-    try testing.expect(size.scale.get().?.approxEql(.init(2, 1, 1), 1e-4) and size.position.get() == null);
-}
+        var bigger = start;
+        bigger.scale = .init(2, 1, 1);
+        const size = grip.to(bigger).?;
+        try testing.expect(size.scale.get().?.approxEql(.init(2, 1, 1), 1e-4) and size.position.get() == null);
+    }
 
-test "a target's where it's dragged to, in what it goes with" {
-    const base: Mat4d = .transform(.init(5, 0, 2), .fromAxisAngle(.unit_y, 0.9), .one);
-    const turn: Quatd = .fromAxisAngle(.unit_x, 0.3);
-    const x: Item = .{ .entity = W.game_entity, .first = 0, .count = 0, .base = base, .chain = .{ .tip = @fromBackingInt(1), .target = .zero, .rotation = .from(Quatd.identity), .pole = .none } };
-    const c = x.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
-    try testing.expect(base.transformPoint(c.target).approxEql(.init(6, 1, 2), 1e-4));
-    try testing.expect(@abs(c.rotation.get().?.mul(base.rotation()).dot(turn)) > 1 - 1e-5);
-    var of_pole = x;
-    of_pole.is_pole = true;
-    const p = of_pole.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
-    try testing.expect(base.transformPoint(p.pole.get().?).approxEql(.init(6, 1, 2), 1e-4));
-    try testing.expectEqual(x.chain.?.target, p.target);
-}
+    test "a target's where it's dragged to, in what it goes with" {
+        const base: Mat4d = .transform(.init(5, 0, 2), .fromAxisAngle(.unit_y, 0.9), .one);
+        const turn: Quatd = .fromAxisAngle(.unit_x, 0.3);
+        const x: Item = .{ .entity = W.game_entity, .first = 0, .count = 0, .base = base, .chain = .{ .tip = @fromBackingInt(1), .target = .zero, .rotation = .from(Quatd.identity), .pole = .none } };
+        const c = x.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
+        try testing.expect(base.transformPoint(c.target).approxEql(.init(6, 1, 2), 1e-4));
+        try testing.expect(@abs(c.rotation.get().?.mul(base.rotation()).dot(turn)) > 1 - 1e-5);
+        var of_pole = x;
+        of_pole.is_pole = true;
+        const p = of_pole.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
+        try testing.expect(base.transformPoint(p.pole.get().?).approxEql(.init(6, 1, 2), 1e-4));
+        try testing.expectEqual(x.chain.?.target, p.target);
+    }
 
-test "several bones held as one keep how they're placed beside each other" {
-    const start: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .identity };
-    const eye: Mat4d = .translation(.init(1, 2, 0));
-    const grip = Grip.of(eye, pose.unposed(@fromBackingInt(1)), start).?;
-    const quarter: Quatd = .fromAxisAngle(.unit_z, std.math.pi / 2.0);
-    const to: W.Transform = .{ .position = start.position, .rotation = quarter };
-    const edit = grip.to(to).?;
-    const world = pose.matrixOf(&edit).mul(eye);
-    try testing.expect(world.getTranslation().approxEql(start.position.add(quarter.rotate(.init(0, 2, 0))), 1e-5));
+    test "several bones held as one keep how they're placed beside each other" {
+        const start: W.Transform = .{ .position = .init(1, 0, 0), .rotation = .identity };
+        const eye: Mat4d = .translation(.init(1, 2, 0));
+        const grip = Grip.of(eye, pose.unposed(@fromBackingInt(1)), start).?;
+        const quarter: Quatd = .fromAxisAngle(.unit_z, std.math.pi / 2.0);
+        const to: W.Transform = .{ .position = start.position, .rotation = quarter };
+        const edit = grip.to(to).?;
+        const world = pose.matrixOf(&edit).mul(eye);
+        try testing.expect(world.getTranslation().approxEql(start.position.add(quarter.rotate(.init(0, 2, 0))), 1e-5));
+    }
+};
+
+test {
+    _ = tests;
 }

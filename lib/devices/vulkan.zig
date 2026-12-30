@@ -570,11 +570,17 @@ pub fn gameOrSkip(color_space: Vk.VkColorSpaceKHR) !Game {
     };
 }
 
-test "presents, and makes its swapchain again" {
-    var g = try gameOrSkip(Game.srgb);
-    defer g.destroy();
-    try std.testing.expectEqual(.VK_SUCCESS, try g.present());
-    try g.makeSwapchain();
-    try std.testing.expectEqual(.VK_SUCCESS, try g.present());
-    try std.testing.expectEqual(1, g.remakes);
+const tests = struct {
+    test "presents, and makes its swapchain again" {
+        var g = try gameOrSkip(Game.srgb);
+        defer g.destroy();
+        try std.testing.expectEqual(.VK_SUCCESS, try g.present());
+        try g.makeSwapchain();
+        try std.testing.expectEqual(.VK_SUCCESS, try g.present());
+        try std.testing.expectEqual(1, g.remakes);
+    }
+};
+
+test {
+    _ = tests;
 }

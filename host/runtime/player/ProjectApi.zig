@@ -149,35 +149,41 @@ fn explained(g: *Game, err: anyerror, path: []const u8) Project.Error {
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "a plugin has the project's files, and hears why not" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const x = h.game.project();
-    const before = x.changes();
-    try x.write("notes/a.txt", "hi");
-    try testing.expect(x.changes() != before);
-    try testing.expectEqualStrings("hi", (try h.get(x.read("notes/a.txt"))));
-    try testing.expectEqualStrings("notes/a.txt", x.list("notes", ".txt")[0].slice());
-    try testing.expectError(error.InvalidPath, x.write("../a", "hi"));
-    try testing.expectError(error.NotFound, x.read("b.txt"));
-    try testing.expectEqualStrings("can't find b.txt", rt.explanation(h.runtime, error.NotFound));
-    try testing.expectEqual(null, x.folder());
-    x.remove("notes/a.txt");
-    try testing.expectEqual(0, x.list("", "").len);
+    test "a plugin has the project's files, and hears why not" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const x = h.game.project();
+        const before = x.changes();
+        try x.write("notes/a.txt", "hi");
+        try testing.expect(x.changes() != before);
+        try testing.expectEqualStrings("hi", (try h.get(x.read("notes/a.txt"))));
+        try testing.expectEqualStrings("notes/a.txt", x.list("notes", ".txt")[0].slice());
+        try testing.expectError(error.InvalidPath, x.write("../a", "hi"));
+        try testing.expectError(error.NotFound, x.read("b.txt"));
+        try testing.expectEqualStrings("can't find b.txt", rt.explanation(h.runtime, error.NotFound));
+        try testing.expectEqual(null, x.folder());
+        x.remove("notes/a.txt");
+        try testing.expectEqual(0, x.list("", "").len);
 
-    try testing.expectEqual(null, (try h.get(x.plugin())));
-    try testing.expectEqual(0, (try x.games()).len);
-    const files_run = [_]skry.String{ .from("a.lua"), .from("b.wrs") };
-    const needs = [_]W.Dependency{.{ .id = .from("wraith.unity"), .min = .from("1.0.0") }};
-    try x.setPlugin(.{ .title = .from("Ours"), .version = .from("1"), .wrs = .from(@constCast(&files_run)), .depends = .from(@constCast(&needs)) });
-    try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
-    try testing.expectEqualStrings("wraith.unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
-    try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
-    try testing.expectError(error.NotAPlugin, x.plugin());
-    try testing.expectError(error.NotAPlugin, x.setPlugin(.{ .title = .from("Mine"), .version = .from("1") }));
-    try testing.expectEqualStrings("plugin.skry has no Wraith.Plugin constant", rt.explanation(h.runtime, error.NotAPlugin));
-    try testing.expectError(error.InvalidPath, x.replace(&[_]W.FileData{.{ .path = .from("../a"), .data = .empty }}));
+        try testing.expectEqual(null, (try h.get(x.plugin())));
+        try testing.expectEqual(0, (try x.games()).len);
+        const files_run = [_]skry.String{ .from("a.lua"), .from("b.wrs") };
+        const needs = [_]W.Dependency{.{ .id = .from("wraith.unity"), .min = .from("1.0.0") }};
+        try x.setPlugin(.{ .title = .from("Ours"), .version = .from("1"), .wrs = .from(@constCast(&files_run)), .depends = .from(@constCast(&needs)) });
+        try testing.expectEqualStrings("b.wrs", (try h.get(x.plugin())).?.wrs.slice()[1].slice());
+        try testing.expectEqualStrings("wraith.unity", (try h.get(x.plugin())).?.depends.slice()[0].id.slice());
+        try x.replace(&[_]W.FileData{.{ .path = .from("plugin.skry"), .data = .from("const a: i32 = 1;") }});
+        try testing.expectError(error.NotAPlugin, x.plugin());
+        try testing.expectError(error.NotAPlugin, x.setPlugin(.{ .title = .from("Mine"), .version = .from("1") }));
+        try testing.expectEqualStrings("plugin.skry has no Wraith.Plugin constant", rt.explanation(h.runtime, error.NotAPlugin));
+        try testing.expectError(error.InvalidPath, x.replace(&[_]W.FileData{.{ .path = .from("../a"), .data = .empty }}));
+    }
+};
+
+test {
+    _ = tests;
 }

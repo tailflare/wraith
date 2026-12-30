@@ -420,89 +420,95 @@ const ZipWriter = struct {
     }
 };
 
-const testing = std.testing;
-const Harness = @import("../Harness.zig");
+const tests = struct {
+    const testing = std.testing;
+    const Harness = @import("../Harness.zig");
 
-test "a plugin compresses and decompresses" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const c: W.Compression = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
-    const text = "the same words, the same words, the same words";
-    const small = try c.compress(.lz4Frame, text, .normal);
-    defer small.owner.drop();
-    try testing.expectEqual(text.len, c.sizeOf(.lz4Frame, small.bytes.slice()).?);
-    const all = try c.decompressAll(.lz4Frame, small.bytes.slice());
-    defer all.owner.drop();
-    try testing.expectEqualStrings(text, all.bytes.slice());
-    var some: [8]u8 = undefined;
-    try testing.expectEqual(8, try c.decompress(.lz4Frame, small.bytes.slice(), &some));
-    try testing.expectEqualStrings("the same", &some);
-    try testing.expectError(error.Unsupported, c.compress(.zstd, text, .normal));
-    try testing.expectError(error.Corrupt, c.decompressAll(.zlib, "not zlib"));
-}
-
-test "data compressed, zipped and read back through readers and writers" {
-    var h: Harness = undefined;
-    try h.init(true);
-    defer h.deinit();
-    const things = &h.plugins[0].things;
-    const c: W.Compression = .from(@as(*Api, @ptrCast(things)));
-    const b: W.Bytes = .from(@as(*Bytes.Api, @ptrCast(things)));
-    const text = try testing.allocator.alloc(u8, 3 << 20);
-    defer testing.allocator.free(text);
-    for (text, 0..) |*x, i| x.* = @truncate((i >> 7) ^ i);
-    const plain = try b.reader(.{ .bytes = .from(text), .owner = .none });
-    defer plain.drop();
-    const buffer = try b.buffer();
-    defer buffer.drop();
-
-    const w = try c.writer(.gzip, try buffer.writer(), .fastest);
-    try testing.expectEqual(text.len, try b.copy(plain, w));
-    try w.finish();
-    w.drop();
-    const small = try buffer.blob();
-    defer small.owner.drop();
-    const r = try c.reader(.gzip, try b.reader(small));
-    for ([_]u64{ 2 << 20, 5, 0 }) |at| {
-        const some = try r.read(at, 1000);
-        defer some.owner.drop();
-        try testing.expectEqualSlices(u8, text[@intCast(at)..][0..1000], some.bytes.slice());
+    test "a plugin compresses and decompresses" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const c: W.Compression = .from(@as(*Api, @ptrCast(&h.plugins[0].things)));
+        const text = "the same words, the same words, the same words";
+        const small = try c.compress(.lz4Frame, text, .normal);
+        defer small.owner.drop();
+        try testing.expectEqual(text.len, c.sizeOf(.lz4Frame, small.bytes.slice()).?);
+        const all = try c.decompressAll(.lz4Frame, small.bytes.slice());
+        defer all.owner.drop();
+        try testing.expectEqualStrings(text, all.bytes.slice());
+        var some: [8]u8 = undefined;
+        try testing.expectEqual(8, try c.decompress(.lz4Frame, small.bytes.slice(), &some));
+        try testing.expectEqualStrings("the same", &some);
+        try testing.expectError(error.Unsupported, c.compress(.zstd, text, .normal));
+        try testing.expectError(error.Corrupt, c.decompressAll(.zlib, "not zlib"));
     }
-    const all = try r.read(0, std.math.maxInt(u64));
-    defer all.owner.drop();
-    try testing.expectEqualSlices(u8, text, all.bytes.slice());
-    r.drop();
-    try testing.expectError(error.Unsupported, c.writer(.zstd, try buffer.writer(), .normal));
 
-    const z = try c.makeZip(try buffer.writer());
-    try z.add("a.txt", "one", null);
-    try z.addFrom("in/b.bin", plain, .normal);
-    try z.addFrom("in/c.bin", plain, null);
-    try testing.expectError(error.Failed, z.add("", "one", null));
-    try z.finish();
-    z.drop();
-    const zipped = try buffer.blob();
-    defer zipped.owner.drop();
-    const opened = try rt.await(h.fibers.io(), c.openZipAsync(try b.reader(zipped)));
-    const entries = opened.entries();
-    try testing.expectEqual(3, entries.len);
-    try testing.expectEqualStrings("in/b.bin", entries[1].path.slice());
-    try testing.expect(entries[1].compressedSize < entries[1].size);
-    const one = try opened.read(0);
-    defer one.owner.drop();
-    try testing.expectEqualStrings("one", one.bytes.slice());
-    try testing.expectError(error.Failed, opened.read(3));
-    const files = [_]W.ByteReader{ try opened.open(1), try opened.open(2) };
-    opened.drop();
-    for (files) |f| {
-        defer f.drop();
-        const part = try f.read(2 << 20, 100);
-        defer part.owner.drop();
-        try testing.expectEqualSlices(u8, text[2 << 20 ..][0..100], part.bytes.slice());
-        const whole = try b.readAll(f);
-        defer whole.owner.drop();
-        try testing.expectEqualSlices(u8, text, whole.bytes.slice());
+    test "data compressed, zipped and read back through readers and writers" {
+        var h: Harness = undefined;
+        try h.init(true);
+        defer h.deinit();
+        const things = &h.plugins[0].things;
+        const c: W.Compression = .from(@as(*Api, @ptrCast(things)));
+        const b: W.Bytes = .from(@as(*Bytes.Api, @ptrCast(things)));
+        const text = try testing.allocator.alloc(u8, 3 << 20);
+        defer testing.allocator.free(text);
+        for (text, 0..) |*x, i| x.* = @truncate((i >> 7) ^ i);
+        const plain = try b.reader(.{ .bytes = .from(text), .owner = .none });
+        defer plain.drop();
+        const buffer = try b.buffer();
+        defer buffer.drop();
+
+        const w = try c.writer(.gzip, try buffer.writer(), .fastest);
+        try testing.expectEqual(text.len, try b.copy(plain, w));
+        try w.finish();
+        w.drop();
+        const small = try buffer.blob();
+        defer small.owner.drop();
+        const r = try c.reader(.gzip, try b.reader(small));
+        for ([_]u64{ 2 << 20, 5, 0 }) |at| {
+            const some = try r.read(at, 1000);
+            defer some.owner.drop();
+            try testing.expectEqualSlices(u8, text[@intCast(at)..][0..1000], some.bytes.slice());
+        }
+        const all = try r.read(0, std.math.maxInt(u64));
+        defer all.owner.drop();
+        try testing.expectEqualSlices(u8, text, all.bytes.slice());
+        r.drop();
+        try testing.expectError(error.Unsupported, c.writer(.zstd, try buffer.writer(), .normal));
+
+        const z = try c.makeZip(try buffer.writer());
+        try z.add("a.txt", "one", null);
+        try z.addFrom("in/b.bin", plain, .normal);
+        try z.addFrom("in/c.bin", plain, null);
+        try testing.expectError(error.Failed, z.add("", "one", null));
+        try z.finish();
+        z.drop();
+        const zipped = try buffer.blob();
+        defer zipped.owner.drop();
+        const opened = try rt.await(h.fibers.io(), c.openZipAsync(try b.reader(zipped)));
+        const entries = opened.entries();
+        try testing.expectEqual(3, entries.len);
+        try testing.expectEqualStrings("in/b.bin", entries[1].path.slice());
+        try testing.expect(entries[1].compressedSize < entries[1].size);
+        const one = try opened.read(0);
+        defer one.owner.drop();
+        try testing.expectEqualStrings("one", one.bytes.slice());
+        try testing.expectError(error.Failed, opened.read(3));
+        const files = [_]W.ByteReader{ try opened.open(1), try opened.open(2) };
+        opened.drop();
+        for (files) |f| {
+            defer f.drop();
+            const part = try f.read(2 << 20, 100);
+            defer part.owner.drop();
+            try testing.expectEqualSlices(u8, text[2 << 20 ..][0..100], part.bytes.slice());
+            const whole = try b.readAll(f);
+            defer whole.owner.drop();
+            try testing.expectEqualSlices(u8, text, whole.bytes.slice());
+        }
+        try testing.expectError(error.Corrupt, c.openZip(try b.reader(.{ .bytes = .from("not a zip, though it's long enough"), .owner = .none })));
     }
-    try testing.expectError(error.Corrupt, c.openZip(try b.reader(.{ .bytes = .from("not a zip, though it's long enough"), .owner = .none })));
+};
+
+test {
+    _ = tests;
 }

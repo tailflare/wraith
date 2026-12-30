@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const plugins = @import("shared_plugins");
-const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 
 const Index = plugins.Index;
@@ -58,8 +57,6 @@ fn stoodIn(all: []const *const W.IndexedRelease, r: *const W.IndexedRelease) boo
     return false;
 }
 
-const testing = std.testing;
-
 /// A `plugins-<API level>.json` with a release of each, as `{ id, essential, games, supersedes }`.
 pub fn indexJson(a: std.mem.Allocator, all: []const [4][]const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -74,35 +71,45 @@ pub fn indexJson(a: std.mem.Allocator, all: []const [4][]const u8) error{OutOfMe
     return out.items;
 }
 
-const unity_tag =
-    \\{"family":"","name":"Unity","platforms":[],"exes":[],"ids":[],"engine":"unity","features":[],"without":[]}
-;
-const game_tag =
-    \\{"family":"","name":"Game","platforms":[],"exes":[],"ids":["steam.1"],"engine":null,"features":[],"without":[]}
-;
+const tests = struct {
+    const Api = @import("shared_units");
 
-test "a game's essentials: its own and its engine's, not every game's, and not one another supersedes" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const api = try Api.init(a);
-    const index = (try Index.read(a, &api, try indexJson(a, &.{
-        .{ "unity", "true", unity_tag, "" },
-        .{ "fix", "true", game_tag, "\"unity\"" },
-        .{ "everywhere", "true", "", "" },
-        .{ "optional", "false", game_tag, "" },
-        // Naming each other, both are got
-        .{ "left", "true", game_tag, "\"right\"" },
-        .{ "right", "true", game_tag, "\"left\"" },
-    }))).?;
-    const ids = struct {
-        fn of(x: std.mem.Allocator, got: []const *const W.IndexedRelease) ![]const u8 {
-            var out: std.ArrayList(u8) = .empty;
-            for (got) |r| try out.print(x, "{s} ", .{r.manifest.id.slice()});
-            return out.items;
-        }
-    };
-    try testing.expectEqualStrings("fix left right ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.1"}, .engine = "unity" })));
-    try testing.expectEqualStrings("unity ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"}, .engine = "unity" })));
-    try testing.expectEqualStrings("", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"} })));
+    const testing = std.testing;
+
+    const unity_tag =
+        \\{"family":"","name":"Unity","platforms":[],"exes":[],"ids":[],"engine":"unity","features":[],"without":[]}
+    ;
+    const game_tag =
+        \\{"family":"","name":"Game","platforms":[],"exes":[],"ids":["steam.1"],"engine":null,"features":[],"without":[]}
+    ;
+
+    test "a game's essentials: its own and its engine's, not every game's, and not one another supersedes" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const api = try Api.init(a);
+        const index = (try Index.read(a, &api, try indexJson(a, &.{
+            .{ "unity", "true", unity_tag, "" },
+            .{ "fix", "true", game_tag, "\"unity\"" },
+            .{ "everywhere", "true", "", "" },
+            .{ "optional", "false", game_tag, "" },
+            // Naming each other, both are got
+            .{ "left", "true", game_tag, "\"right\"" },
+            .{ "right", "true", game_tag, "\"left\"" },
+        }))).?;
+        const ids = struct {
+            fn of(x: std.mem.Allocator, got: []const *const W.IndexedRelease) ![]const u8 {
+                var out: std.ArrayList(u8) = .empty;
+                for (got) |r| try out.print(x, "{s} ", .{r.manifest.id.slice()});
+                return out.items;
+            }
+        };
+        try testing.expectEqualStrings("fix left right ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.1"}, .engine = "unity" })));
+        try testing.expectEqualStrings("unity ", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"}, .engine = "unity" })));
+        try testing.expectEqualStrings("", try ids.of(a, try forGame(a, &index, .{ .ids = &.{"steam.2"} })));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -415,34 +415,40 @@ fn frame(b: *Workbench, seen: bool) void {
     b.settle();
 }
 
+const tests = struct {
+    test {
+        _ = @import("Importers.zig");
+        _ = Explore;
+        _ = @import("panels/Rows.zig");
+        _ = @import("panels/frames/scale.zig");
+        _ = @import("kinds.zig");
+        _ = @import("units.zig");
+        _ = @import("Ghost.zig");
+        _ = @import("panels/rendering/details.zig");
+        _ = @import("panels/rendering/Order.zig");
+        _ = @import("panels/rendering/Taken.zig");
+        _ = @import("panels/rendering/stepping.zig");
+        _ = @import("panels/rendering/scope.zig");
+        _ = @import("panels/rendering/names.zig");
+        _ = @import("panels/rendering/wording.zig");
+        _ = @import("places/Picked.zig");
+        _ = @import("panels/search/ways.zig");
+        _ = @import("panels/console/Value.zig");
+        _ = @import("panels/files/Marks.zig");
+        _ = Documents;
+        _ = Edits;
+        _ = Finder;
+        _ = @import("panels/debug/lanes.zig");
+        _ = @import("panels/debug/cpu.zig");
+        _ = Debugging;
+        _ = @import("panels/files/Tree.zig");
+        _ = @import("panels/files/NewFile.zig");
+        _ = @import("panels/files/Tweak.zig");
+        _ = @import("panels/files/Writing.zig");
+        inline for (@typeInfo(Panels).@"struct".field_types) |T| _ = T;
+    }
+};
+
 test {
-    _ = @import("Importers.zig");
-    _ = Explore;
-    _ = @import("panels/Rows.zig");
-    _ = @import("panels/frames/scale.zig");
-    _ = @import("kinds.zig");
-    _ = @import("units.zig");
-    _ = @import("Ghost.zig");
-    _ = @import("panels/rendering/details.zig");
-    _ = @import("panels/rendering/Order.zig");
-    _ = @import("panels/rendering/Taken.zig");
-    _ = @import("panels/rendering/stepping.zig");
-    _ = @import("panels/rendering/scope.zig");
-    _ = @import("panels/rendering/names.zig");
-    _ = @import("panels/rendering/wording.zig");
-    _ = @import("places/Picked.zig");
-    _ = @import("panels/search/ways.zig");
-    _ = @import("panels/console/Value.zig");
-    _ = @import("panels/files/Marks.zig");
-    _ = Documents;
-    _ = Edits;
-    _ = Finder;
-    _ = @import("panels/debug/lanes.zig");
-    _ = @import("panels/debug/cpu.zig");
-    _ = Debugging;
-    _ = @import("panels/files/Tree.zig");
-    _ = @import("panels/files/NewFile.zig");
-    _ = @import("panels/files/Tweak.zig");
-    _ = @import("panels/files/Writing.zig");
-    inline for (@typeInfo(Panels).@"struct".field_types) |T| _ = T;
+    _ = tests;
 }

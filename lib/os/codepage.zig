@@ -32,15 +32,21 @@ pub fn encode(a: std.mem.Allocator, text: []const u8, page: u32) error{OutOfMemo
     return try a.realloc(out, @intCast(n));
 }
 
-test "Shift-JIS there and back, and what a page can't write" {
-    const a = std.testing.allocator;
-    const name = "\x83\x47\x83\x8A\x83\x49\x83\x62\x83\x67";
-    const text = (try decode(a, name, 932)).?;
-    defer a.free(text);
-    try std.testing.expectEqualStrings("エリオット", text);
-    const back = (try encode(a, text, 932)).?;
-    defer a.free(back);
-    try std.testing.expectEqualStrings(name, back);
-    try std.testing.expectEqual(null, try encode(a, "é", 932));
-    try std.testing.expectEqual(null, try decode(a, "a", 12));
+const tests = struct {
+    test "Shift-JIS there and back, and what a page can't write" {
+        const a = std.testing.allocator;
+        const name = "\x83\x47\x83\x8A\x83\x49\x83\x62\x83\x67";
+        const text = (try decode(a, name, 932)).?;
+        defer a.free(text);
+        try std.testing.expectEqualStrings("エリオット", text);
+        const back = (try encode(a, text, 932)).?;
+        defer a.free(back);
+        try std.testing.expectEqualStrings(name, back);
+        try std.testing.expectEqual(null, try encode(a, "é", 932));
+        try std.testing.expectEqual(null, try decode(a, "a", 12));
+    }
+};
+
+test {
+    _ = tests;
 }

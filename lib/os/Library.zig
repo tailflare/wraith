@@ -85,23 +85,29 @@ pub fn closeAndExitThread(l: Library, code: u32) noreturn {
     unreachable;
 }
 
-test "kernel32's exports" {
-    const k = try open(std.testing.allocator, "kernel32.dll");
-    defer k.close();
-    const Id = *const fn () callconv(.winapi) u32;
-    try std.testing.expectEqual(std.os.windows.GetCurrentProcessId(), k.find(Id, "GetCurrentProcessId").?());
-    try std.testing.expectEqual(null, k.find(Id, "NotAnExport"));
-    try std.testing.expectError(error.NotLoaded, open(std.testing.allocator, "nothing-here.example.dll"));
-    try std.testing.expect(try loaded(std.testing.allocator, "kernel32.dll") != null);
-    try std.testing.expectEqual(null, try loaded(std.testing.allocator, "nothing-here.example.dll"));
-    const held = ready(std.testing.allocator, "kernel32.dll").?;
-    defer held.close();
-    try std.testing.expectEqual(k.base(), held.base());
-    try std.testing.expectEqual(null, ready(std.testing.allocator, "nothing-here.example.dll"));
-    const ours = containing(@ptrCast(&open)).?;
-    const exe = try pathAlloc(ours, std.testing.allocator);
-    defer std.testing.allocator.free(exe);
-    const self = try pathAlloc(null, std.testing.allocator);
-    defer std.testing.allocator.free(self);
-    try std.testing.expectEqualStrings(self, exe);
+const tests = struct {
+    test "kernel32's exports" {
+        const k = try open(std.testing.allocator, "kernel32.dll");
+        defer k.close();
+        const Id = *const fn () callconv(.winapi) u32;
+        try std.testing.expectEqual(std.os.windows.GetCurrentProcessId(), k.find(Id, "GetCurrentProcessId").?());
+        try std.testing.expectEqual(null, k.find(Id, "NotAnExport"));
+        try std.testing.expectError(error.NotLoaded, open(std.testing.allocator, "nothing-here.example.dll"));
+        try std.testing.expect(try loaded(std.testing.allocator, "kernel32.dll") != null);
+        try std.testing.expectEqual(null, try loaded(std.testing.allocator, "nothing-here.example.dll"));
+        const held = ready(std.testing.allocator, "kernel32.dll").?;
+        defer held.close();
+        try std.testing.expectEqual(k.base(), held.base());
+        try std.testing.expectEqual(null, ready(std.testing.allocator, "nothing-here.example.dll"));
+        const ours = containing(@ptrCast(&open)).?;
+        const exe = try pathAlloc(ours, std.testing.allocator);
+        defer std.testing.allocator.free(exe);
+        const self = try pathAlloc(null, std.testing.allocator);
+        defer std.testing.allocator.free(self);
+        try std.testing.expectEqualStrings(self, exe);
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -283,114 +283,117 @@ const ZstdHeader = struct {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test {
-    _ = lz4;
-    _ = zip;
-}
+    test "what's compressed comes back" {
+        const a = testing.allocator;
+        const mixed = try a.alloc(u8, 5 << 20);
+        defer a.free(mixed);
+        var random: std.Random.DefaultPrng = .init(1);
+        // Runs, text and noise, over more than one block of a frame
+        for (mixed, 0..) |*c, i| c.* = switch ((i >> 12) & 3) {
+            0 => 0,
+            1 => "the same words "[i % 15],
+            2 => random.random().int(u8),
+            else => @truncate(i >> 5),
+        };
+        for ([_]Format{ .lz4, .lz4_frame, .deflate, .zlib, .gzip }) |format| for ([_]usize{ 0, 1, 12, 13, 14, 300, 70000, mixed.len }) |n| {
+            const data = mixed[0..n];
+            const small = try compress(a, format, data, .fastest);
+            defer a.free(small);
+            if (n >= 70000) try testing.expect(small.len < n);
+            const all = try decompressAll(a, format, small);
+            defer a.free(all);
+            try testing.expectEqualSlices(u8, data, all);
+            const some = try a.alloc(u8, n / 2);
+            defer a.free(some);
+            try testing.expectEqual(some.len, try decompress(a, format, small, some));
+            try testing.expectEqualSlices(u8, data[0..some.len], some);
+            if (n > 14) try testing.expectError(error.Corrupt, decompressAll(a, format, small[0 .. small.len / 2]));
+        };
+    }
 
-test "what's compressed comes back" {
-    const a = testing.allocator;
-    const mixed = try a.alloc(u8, 5 << 20);
-    defer a.free(mixed);
-    var random: std.Random.DefaultPrng = .init(1);
-    // Runs, text and noise, over more than one block of a frame
-    for (mixed, 0..) |*c, i| c.* = switch ((i >> 12) & 3) {
-        0 => 0,
-        1 => "the same words "[i % 15],
-        2 => random.random().int(u8),
-        else => @truncate(i >> 5),
-    };
-    for ([_]Format{ .lz4, .lz4_frame, .deflate, .zlib, .gzip }) |format| for ([_]usize{ 0, 1, 12, 13, 14, 300, 70000, mixed.len }) |n| {
-        const data = mixed[0..n];
-        const small = try compress(a, format, data, .fastest);
-        defer a.free(small);
-        if (n >= 70000) try testing.expect(small.len < n);
-        const all = try decompressAll(a, format, small);
+    test "a zstd frame, which can't be made" {
+        const a = testing.allocator;
+        // One plain block, and one that's a byte many times
+        const data = "\x28\xB5\x2F\xFD\x20\x08" ++ "\x18\x00\x00abc" ++ "\x2B\x00\x00z";
+        try testing.expectEqual(8, sizeOf(.zstd, data).?);
+        const all = try decompressAll(a, .zstd, data);
         defer a.free(all);
-        try testing.expectEqualSlices(u8, data, all);
-        const some = try a.alloc(u8, n / 2);
-        defer a.free(some);
-        try testing.expectEqual(some.len, try decompress(a, format, small, some));
-        try testing.expectEqualSlices(u8, data[0..some.len], some);
-        if (n > 14) try testing.expectError(error.Corrupt, decompressAll(a, format, small[0 .. small.len / 2]));
+        try testing.expectEqualStrings("abczzzzz", all);
+        var some: [4]u8 = undefined;
+        try testing.expectEqual(4, try decompress(a, .zstd, data, &some));
+        try testing.expectEqualStrings("abcz", &some);
+        try testing.expectError(error.Unsupported, compress(a, .zstd, "abc", .normal));
+        try testing.expectError(error.Corrupt, decompressAll(a, .zstd, data[0..8]));
+        try testing.expectError(error.Corrupt, decompressAll(a, .zstd, "not one"));
+        // With a dictionary's id
+        try testing.expectError(error.Unsupported, decompressAll(a, .zstd, "\x28\xB5\x2F\xFD\x21\x07\x08" ++ "\x19\x00\x00abc"));
+    }
+
+    test "data that isn't in its format" {
+        for ([_]Format{ .lz4_frame, .zlib, .gzip, .zstd }) |format| {
+            try testing.expectError(error.Corrupt, decompressAll(testing.allocator, format, "not in any format"));
+            try testing.expectError(error.Corrupt, decompressAll(testing.allocator, format, ""));
+        }
+    }
+
+    /// Given a few bytes at a time.
+    const Slow = struct {
+        bytes: []const u8,
+
+        fn source(s: *Slow) Source {
+            return .{ .ctx = s, .size = null, .read = read };
+        }
+
+        fn read(ctx: *anyopaque, offset: u64, into: []u8) Source.Error!usize {
+            const s: *Slow = @ptrCast(@alignCast(ctx));
+            if (offset > s.bytes.len) return error.ReadFailed;
+            const from = s.bytes[@intCast(offset)..];
+            const n = @min(from.len, into.len);
+            @memcpy(into[0..n], from[0..n]);
+            return n;
+        }
     };
-}
 
-test "a zstd frame, which can't be made" {
-    const a = testing.allocator;
-    // One plain block, and one that's a byte many times
-    const data = "\x28\xB5\x2F\xFD\x20\x08" ++ "\x18\x00\x00abc" ++ "\x2B\x00\x00z";
-    try testing.expectEqual(8, sizeOf(.zstd, data).?);
-    const all = try decompressAll(a, .zstd, data);
-    defer a.free(all);
-    try testing.expectEqualStrings("abczzzzz", all);
-    var some: [4]u8 = undefined;
-    try testing.expectEqual(4, try decompress(a, .zstd, data, &some));
-    try testing.expectEqualStrings("abcz", &some);
-    try testing.expectError(error.Unsupported, compress(a, .zstd, "abc", .normal));
-    try testing.expectError(error.Corrupt, decompressAll(a, .zstd, data[0..8]));
-    try testing.expectError(error.Corrupt, decompressAll(a, .zstd, "not one"));
-    // With a dictionary's id
-    try testing.expectError(error.Unsupported, decompressAll(a, .zstd, "\x28\xB5\x2F\xFD\x21\x07\x08" ++ "\x19\x00\x00abc"));
-}
+    test "a part at a time, forward and back" {
+        const a = testing.allocator;
+        const data = try a.alloc(u8, 3 << 20);
+        defer a.free(data);
+        for (data, 0..) |*c, i| c.* = @truncate((i >> 7) ^ i);
+        for ([_]Format{ .lz4, .lz4_frame, .deflate, .zlib, .gzip }) |format| {
+            var out: std.Io.Writer.Allocating = try .initCapacity(a, 64);
+            defer out.deinit();
+            var e: Encoder = undefined;
+            try e.init(a, format, &out.writer, .fastest);
+            defer e.deinit();
+            var at: usize = 0;
+            while (at < data.len) : (at += 77777) try e.write(data[at..@min(at + 77777, data.len)]);
+            try e.finish();
+            const all = try decompressAll(a, format, out.written());
+            defer a.free(all);
+            try testing.expectEqualSlices(u8, data, all);
 
-test "data that isn't in its format" {
-    for ([_]Format{ .lz4_frame, .zlib, .gzip, .zstd }) |format| {
-        try testing.expectError(error.Corrupt, decompressAll(testing.allocator, format, "not in any format"));
-        try testing.expectError(error.Corrupt, decompressAll(testing.allocator, format, ""));
-    }
-}
-
-/// Given a few bytes at a time.
-const Slow = struct {
-    bytes: []const u8,
-
-    fn source(s: *Slow) Source {
-        return .{ .ctx = s, .size = null, .read = read };
-    }
-
-    fn read(ctx: *anyopaque, offset: u64, into: []u8) Source.Error!usize {
-        const s: *Slow = @ptrCast(@alignCast(ctx));
-        if (offset > s.bytes.len) return error.ReadFailed;
-        const from = s.bytes[@intCast(offset)..];
-        const n = @min(from.len, into.len);
-        @memcpy(into[0..n], from[0..n]);
-        return n;
+            var slow: Slow = .{ .bytes = out.written() };
+            var u: Unpacker = .{ .a = a, .source = slow.source(), .format = format };
+            defer u.deinit();
+            var some: [50000]u8 = undefined;
+            for ([_]usize{ 0, 50000, 2 << 20, 100, data.len - 10, data.len, data.len + 5, 7 }) |from| {
+                const n = try u.read(from, &some);
+                const start = @min(from, data.len);
+                try testing.expectEqualSlices(u8, data[start..@min(start + some.len, data.len)], some[0..n]);
+            }
+            slow.bytes = out.written()[0 .. out.written().len / 2];
+            // It may have read it all already
+            u.deinit();
+            try testing.expectError(error.Corrupt, u.read(data.len - 10, &some));
+        }
     }
 };
 
-test "a part at a time, forward and back" {
-    const a = testing.allocator;
-    const data = try a.alloc(u8, 3 << 20);
-    defer a.free(data);
-    for (data, 0..) |*c, i| c.* = @truncate((i >> 7) ^ i);
-    for ([_]Format{ .lz4, .lz4_frame, .deflate, .zlib, .gzip }) |format| {
-        var out: std.Io.Writer.Allocating = try .initCapacity(a, 64);
-        defer out.deinit();
-        var e: Encoder = undefined;
-        try e.init(a, format, &out.writer, .fastest);
-        defer e.deinit();
-        var at: usize = 0;
-        while (at < data.len) : (at += 77777) try e.write(data[at..@min(at + 77777, data.len)]);
-        try e.finish();
-        const all = try decompressAll(a, format, out.written());
-        defer a.free(all);
-        try testing.expectEqualSlices(u8, data, all);
-
-        var slow: Slow = .{ .bytes = out.written() };
-        var u: Unpacker = .{ .a = a, .source = slow.source(), .format = format };
-        defer u.deinit();
-        var some: [50000]u8 = undefined;
-        for ([_]usize{ 0, 50000, 2 << 20, 100, data.len - 10, data.len, data.len + 5, 7 }) |from| {
-            const n = try u.read(from, &some);
-            const start = @min(from, data.len);
-            try testing.expectEqualSlices(u8, data[start..@min(start + some.len, data.len)], some[0..n]);
-        }
-        slow.bytes = out.written()[0 .. out.written().len / 2];
-        // It may have read it all already
-        u.deinit();
-        try testing.expectError(error.Corrupt, u.read(data.len - 10, &some));
-    }
+test {
+    _ = tests;
+    _ = lz4;
+    _ = zip;
 }

@@ -290,108 +290,114 @@ pub fn marginAt(source: []const u8, at: u32) []const u8 {
     return line[0 .. std.mem.findNone(u8, line, " \t") orelse line.len];
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn expectEdit(source: []const u8, name: []const u8, change: Change, want: []const u8) !void {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = source };
-    const e = edit(&t, name, change) catch |err| {
-        std.debug.print("{t}: {s}\n", .{ err, t.why });
-        return err;
-    };
-    try testing.expectEqualStrings(want, try std.mem.concat(t.a, u8, &.{ source[0..e.start], e.text.slice(), source[e.end..] }));
-}
-
-fn adding(name: []const u8, type_: []const u8, offset: ?u32) Change {
-    return .{ .add = .{ .name = .from(name), .type = .from(type_), .offset = .from(offset) } };
-}
-
-const player =
-    \\namespace Game;
-    \\struct Player {
-    \\    [Offset(0x8)] hp: u32,
-    \\    mp: u32 = 1,
-    \\    /// How much.
-    \\    [Offset(0x20)] gold: u64,
-    \\}
-    \\
-;
-
-test "fields go in by where they are, and as the rest are written" {
-    try expectEdit(player, "Game.Player", adding("speed", " f32 ", 0x10),
-        \\namespace Game;
-        \\struct Player {
-        \\    [Offset(0x8)] hp: u32,
-        \\    mp: u32 = 1,
-        \\    [Offset(0x10)] speed: f32,
-        \\    /// How much.
-        \\    [Offset(0x20)] gold: u64,
-        \\}
-        \\
-    );
-    try expectEdit(player, "Game.Player", adding("last", "*Player", 0x30),
-        \\namespace Game;
-        \\struct Player {
-        \\    [Offset(0x8)] hp: u32,
-        \\    mp: u32 = 1,
-        \\    /// How much.
-        \\    [Offset(0x20)] gold: u64,
-        \\    [Offset(0x30)] last: *Player,
-        \\}
-        \\
-    );
-    try expectEdit("namespace A {\n    struct E {}\n}", "A.E", adding("x", "u8", 0), "namespace A {\n    struct E {\n        [Offset(0x0)] x: u8,\n    }\n}");
-    try expectEdit("union U { a: u32 }", "U", adding("b", "f32", 4), "union U { a: u32, b: f32 }");
-    try expectEdit("bitfield B: u8 { a: u8: 3 }", "B", adding("b", "u8: 2", null), "bitfield B: u8 { a: u8: 3, b: u8: 2 }");
-}
-
-test "an extended struct's fields are changed where they are" {
-    const source = "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8 }";
-    try expectEdit(source, "S", adding("c", "u8", 1), "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8, [Offset(0x1)] c: u8 }");
-    try expectEdit(source, "S", .{ .retype = .{ .field = "b", .to = "u16" } }, "extend struct S { [Offset(4)] b: u16 }\nstruct S { a: u8 }");
-    try expectEdit(source, "S", .{ .rename = .{ .name = "a", .to = "x" } }, "extend struct S { [Offset(4)] b: u8 }\nstruct S { x: u8 }");
-    try expectEdit(source, "S", .{ .remove = .{ .name = "b" } }, "extend struct S {  }\nstruct S { a: u8 }");
-    try expectEdit("extend struct S { [Offset(4)] b: u8 }", "S", .{ .add_struct = .{ .name = "New", .size = 8 } }, "extend struct S { [Offset(4)] b: u8 }\n\n[Size(0x8)] struct New {}");
-}
-
-test "a field's changed or removed, and what's after it stays put" {
-    try expectEdit(player, "Game.Player", .{ .retype = .{ .field = "hp", .to = "u8", .next_at = 0xC } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u8,\n    [Offset(0xC)] mp: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
-    try expectEdit(player, "Game.Player", .{ .remove = .{ .name = "hp", .next_at = 0xC } }, "namespace Game;\nstruct Player {\n    [Offset(0xC)] mp: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
-    try expectEdit(player, "Game.Player", .{ .remove = .{ .name = "gold" } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u32,\n    mp: u32 = 1,\n}\n");
-    try expectEdit(player, "Game.Player", .{ .rename = .{ .name = "mp", .to = "mana" } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u32,\n    mana: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
-    try expectEdit("struct S { a: u8, b: u8 }", "S", .{ .remove = .{ .name = "a", .next_at = 1 } }, "struct S { [Offset(0x1)] b: u8 }");
-    try expectEdit("struct S { a: u8, b: u8 }", "S", .{ .remove = .{ .name = "b" } }, "struct S { a: u8 }");
-    try expectEdit("struct S { a: u8, [Hex] b: u8 }", "S", .{ .retype = .{ .field = "a", .to = "u16", .next_at = 1 } }, "struct S { a: u16, [Hex, Offset(0x1)] b: u8 }");
-    try expectEdit("bitfield B: u8 { a: u8: 3 = 1, c: bool }", "B", .{ .retype = .{ .field = "a", .to = "i8: 4" } }, "bitfield B: u8 { a: i8: 4 = 1, c: bool }");
-}
-
-test "sizes, members, and a struct beside one" {
-    try expectEdit("struct S { a: u8 }", "S", .{ .size = 0x40 }, "[Size(0x40)] struct S { a: u8 }");
-    try expectEdit("/// Doc\n[Size(8), Hex] struct S { a: u8 }", "S", .{ .size = 0x40 }, "/// Doc\n[Size(0x40), Hex] struct S { a: u8 }");
-    try expectEdit("enum E { a, b = 4 }", "E", .{ .add_member = .{ .name = "c" } }, "enum E { a, b = 4, c }");
-    try expectEdit("enum E {\n    a,\n}", "E", .{ .add_member = .{ .name = "c", .value = "9" } }, "enum E {\n    a,\n    c = 9,\n}");
-    try expectEdit("enum E { a, b = 4 }", "E", .{ .set_member = .{ .name = "b", .value = "5" } }, "enum E { a, b = 5 }");
-    try expectEdit("enum E { a, b = 4 }", "E", .{ .set_member = .{ .name = "b" } }, "enum E { a, b }");
-    try expectEdit("enum E { a, b = 4 }", "E", .{ .remove = .{ .name = "a" } }, "enum E { b = 4 }");
-    try expectEdit("namespace A {\n    public struct S { a: u8 }\n}", "A.S", .{ .add_struct = .{ .name = "T", .size = 0x40 } }, "namespace A {\n    public struct S { a: u8 }\n\n    [Size(0x40)] public struct T {}\n}");
-}
-
-test "what can't be written isn't, and says why" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = player };
-    for ([_]struct { []const u8, Change, Error }{
-        .{ "Game.Nobody", .{ .size = 8 }, error.NotFound },
-        .{ "Game.Player", .{ .rename = .{ .name = "xp", .to = "x" } }, error.NotFound },
-        .{ "Game.Player", .{ .add_member = .{ .name = "x" } }, error.NotFound },
-        .{ "Game.Player", .{ .rename = .{ .name = "hp", .to = "a b" } }, error.InvalidValue },
-        .{ "Game.Player", .{ .rename = .{ .name = "hp", .to = "a: u8, b" } }, error.InvalidValue },
-        .{ "Game.Player", adding("a", "u8, b: u8", 0), error.InvalidValue },
-        .{ "Game.Player", .{ .add_struct = .{ .name = "T {} struct U", .size = 8 } }, error.InvalidValue },
-    }) |x| {
-        t.why = "";
-        try testing.expectError(x[2], edit(&t, x[0], x[1]));
-        try testing.expect(t.why.len > 0);
+    fn expectEdit(source: []const u8, name: []const u8, change: Change, want: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = source };
+        const e = edit(&t, name, change) catch |err| {
+            std.debug.print("{t}: {s}\n", .{ err, t.why });
+            return err;
+        };
+        try testing.expectEqualStrings(want, try std.mem.concat(t.a, u8, &.{ source[0..e.start], e.text.slice(), source[e.end..] }));
     }
+
+    fn adding(name: []const u8, type_: []const u8, offset: ?u32) Change {
+        return .{ .add = .{ .name = .from(name), .type = .from(type_), .offset = .from(offset) } };
+    }
+
+    const player =
+        \\namespace Game;
+        \\struct Player {
+        \\    [Offset(0x8)] hp: u32,
+        \\    mp: u32 = 1,
+        \\    /// How much.
+        \\    [Offset(0x20)] gold: u64,
+        \\}
+        \\
+    ;
+
+    test "fields go in by where they are, and as the rest are written" {
+        try expectEdit(player, "Game.Player", adding("speed", " f32 ", 0x10),
+            \\namespace Game;
+            \\struct Player {
+            \\    [Offset(0x8)] hp: u32,
+            \\    mp: u32 = 1,
+            \\    [Offset(0x10)] speed: f32,
+            \\    /// How much.
+            \\    [Offset(0x20)] gold: u64,
+            \\}
+            \\
+        );
+        try expectEdit(player, "Game.Player", adding("last", "*Player", 0x30),
+            \\namespace Game;
+            \\struct Player {
+            \\    [Offset(0x8)] hp: u32,
+            \\    mp: u32 = 1,
+            \\    /// How much.
+            \\    [Offset(0x20)] gold: u64,
+            \\    [Offset(0x30)] last: *Player,
+            \\}
+            \\
+        );
+        try expectEdit("namespace A {\n    struct E {}\n}", "A.E", adding("x", "u8", 0), "namespace A {\n    struct E {\n        [Offset(0x0)] x: u8,\n    }\n}");
+        try expectEdit("union U { a: u32 }", "U", adding("b", "f32", 4), "union U { a: u32, b: f32 }");
+        try expectEdit("bitfield B: u8 { a: u8: 3 }", "B", adding("b", "u8: 2", null), "bitfield B: u8 { a: u8: 3, b: u8: 2 }");
+    }
+
+    test "an extended struct's fields are changed where they are" {
+        const source = "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8 }";
+        try expectEdit(source, "S", adding("c", "u8", 1), "extend struct S { [Offset(4)] b: u8 }\nstruct S { a: u8, [Offset(0x1)] c: u8 }");
+        try expectEdit(source, "S", .{ .retype = .{ .field = "b", .to = "u16" } }, "extend struct S { [Offset(4)] b: u16 }\nstruct S { a: u8 }");
+        try expectEdit(source, "S", .{ .rename = .{ .name = "a", .to = "x" } }, "extend struct S { [Offset(4)] b: u8 }\nstruct S { x: u8 }");
+        try expectEdit(source, "S", .{ .remove = .{ .name = "b" } }, "extend struct S {  }\nstruct S { a: u8 }");
+        try expectEdit("extend struct S { [Offset(4)] b: u8 }", "S", .{ .add_struct = .{ .name = "New", .size = 8 } }, "extend struct S { [Offset(4)] b: u8 }\n\n[Size(0x8)] struct New {}");
+    }
+
+    test "a field's changed or removed, and what's after it stays put" {
+        try expectEdit(player, "Game.Player", .{ .retype = .{ .field = "hp", .to = "u8", .next_at = 0xC } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u8,\n    [Offset(0xC)] mp: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
+        try expectEdit(player, "Game.Player", .{ .remove = .{ .name = "hp", .next_at = 0xC } }, "namespace Game;\nstruct Player {\n    [Offset(0xC)] mp: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
+        try expectEdit(player, "Game.Player", .{ .remove = .{ .name = "gold" } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u32,\n    mp: u32 = 1,\n}\n");
+        try expectEdit(player, "Game.Player", .{ .rename = .{ .name = "mp", .to = "mana" } }, "namespace Game;\nstruct Player {\n    [Offset(0x8)] hp: u32,\n    mana: u32 = 1,\n    /// How much.\n    [Offset(0x20)] gold: u64,\n}\n");
+        try expectEdit("struct S { a: u8, b: u8 }", "S", .{ .remove = .{ .name = "a", .next_at = 1 } }, "struct S { [Offset(0x1)] b: u8 }");
+        try expectEdit("struct S { a: u8, b: u8 }", "S", .{ .remove = .{ .name = "b" } }, "struct S { a: u8 }");
+        try expectEdit("struct S { a: u8, [Hex] b: u8 }", "S", .{ .retype = .{ .field = "a", .to = "u16", .next_at = 1 } }, "struct S { a: u16, [Hex, Offset(0x1)] b: u8 }");
+        try expectEdit("bitfield B: u8 { a: u8: 3 = 1, c: bool }", "B", .{ .retype = .{ .field = "a", .to = "i8: 4" } }, "bitfield B: u8 { a: i8: 4 = 1, c: bool }");
+    }
+
+    test "sizes, members, and a struct beside one" {
+        try expectEdit("struct S { a: u8 }", "S", .{ .size = 0x40 }, "[Size(0x40)] struct S { a: u8 }");
+        try expectEdit("/// Doc\n[Size(8), Hex] struct S { a: u8 }", "S", .{ .size = 0x40 }, "/// Doc\n[Size(0x40), Hex] struct S { a: u8 }");
+        try expectEdit("enum E { a, b = 4 }", "E", .{ .add_member = .{ .name = "c" } }, "enum E { a, b = 4, c }");
+        try expectEdit("enum E {\n    a,\n}", "E", .{ .add_member = .{ .name = "c", .value = "9" } }, "enum E {\n    a,\n    c = 9,\n}");
+        try expectEdit("enum E { a, b = 4 }", "E", .{ .set_member = .{ .name = "b", .value = "5" } }, "enum E { a, b = 5 }");
+        try expectEdit("enum E { a, b = 4 }", "E", .{ .set_member = .{ .name = "b" } }, "enum E { a, b }");
+        try expectEdit("enum E { a, b = 4 }", "E", .{ .remove = .{ .name = "a" } }, "enum E { b = 4 }");
+        try expectEdit("namespace A {\n    public struct S { a: u8 }\n}", "A.S", .{ .add_struct = .{ .name = "T", .size = 0x40 } }, "namespace A {\n    public struct S { a: u8 }\n\n    [Size(0x40)] public struct T {}\n}");
+    }
+
+    test "what can't be written isn't, and says why" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = player };
+        for ([_]struct { []const u8, Change, Error }{
+            .{ "Game.Nobody", .{ .size = 8 }, error.NotFound },
+            .{ "Game.Player", .{ .rename = .{ .name = "xp", .to = "x" } }, error.NotFound },
+            .{ "Game.Player", .{ .add_member = .{ .name = "x" } }, error.NotFound },
+            .{ "Game.Player", .{ .rename = .{ .name = "hp", .to = "a b" } }, error.InvalidValue },
+            .{ "Game.Player", .{ .rename = .{ .name = "hp", .to = "a: u8, b" } }, error.InvalidValue },
+            .{ "Game.Player", adding("a", "u8, b: u8", 0), error.InvalidValue },
+            .{ "Game.Player", .{ .add_struct = .{ .name = "T {} struct U", .size = 8 } }, error.InvalidValue },
+        }) |x| {
+            t.why = "";
+            try testing.expectError(x[2], edit(&t, x[0], x[1]));
+            try testing.expect(t.why.len > 0);
+        }
+    }
+};
+
+test {
+    _ = tests;
 }

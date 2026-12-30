@@ -185,65 +185,71 @@ fn isGame(u: *const Unpacking, address: usize) bool {
     return false;
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-fn count(ctx: ?*anyopaque) void {
-    @as(*u32, @ptrCast(@alignCast(ctx.?))).* += 1;
-}
-
-fn askTime() !void {
-    var now: os.sys.Win32.Foundation.FILETIME = undefined;
-    os.sys.Win32.System.SystemInformation.GetSystemTimeAsFileTime(&now);
-    try testing.expect(now.dwHighDateTime != 0);
-}
-
-fn makeWindow() !void {
-    const Windows = os.sys.Win32.UI.WindowsAndMessaging;
-    const none = os.sys.none;
-    const w = Windows.CreateWindowExW(.{}, std.unicode.utf8ToUtf16LeStringLiteral("STATIC"), null, .{}, 0, 0, 0, 0, Windows.HWND_MESSAGE, none(Windows.HMENU), none(os.sys.Win32.Foundation.HINSTANCE), null);
-    try testing.expect(!os.sys.isNull(w));
-    _ = Windows.DestroyWindow(w);
-}
-
-test "what the game's own code calls first tells, but not what its unpacker or another DLL does" {
-    const exe = os.module.mainBase();
-    // Our exe isn't packed
-    try testing.expectEqual(null, steamsStub(exe));
-    var all = try os.module.sections(exe);
-    var code: os.module.Section = undefined;
-    var other: os.module.Section = undefined;
-    while (all.next()) |s| if (s.executable) {
-        code = s;
-    } else {
-        other = s;
-    };
-    const Case = struct { []const u8, ?os.module.Section, usize, ?[]const u8 };
-    for ([_]Case{
-        .{ "auto", null, exe, "CreateWindowExW" },
-        .{ "auto", other, exe, "GetSystemTimeAsFileTime" },
-        .{ "steam", other, exe, "GetSystemTimeAsFileTime" },
-        .{ "auto", code, exe, null },
-        .{ "window", null, os.module.findBase("kernel32.dll").?, null },
-        .{ "window", null, exe, "CreateWindowExW" },
-        .{ "graphics", null, exe, null },
-        .{ "kernelbase.dll!GetSystemTimeAsFileTime", code, exe, "GetSystemTimeAsFileTime" },
-    }) |c| {
-        var told: u32 = 0;
-        var u: Unpacking = .{ .a = testing.allocator, .ctx = &told, .wake = count, .until = Until.parse(c[0]).?, .exe = c[2], .stub = c[1] };
-        u.start();
-        defer if (!u.stop() or !hook.deinit()) @panic("a call never left a hook");
-        u.hookLoaded();
-        try testing.expectEqual(null, u.first());
-        for (0..2) |_| {
-            try askTime();
-            try makeWindow();
-        }
-        try testing.expectEqualDeep(c[3], if (u.first()) |f| f.name else null);
+    fn count(ctx: ?*anyopaque) void {
+        @as(*u32, @ptrCast(@alignCast(ctx.?))).* += 1;
     }
-}
 
-test "how it's said" {
-    try testing.expectEqual(.steam, std.meta.activeTag(Until.parse("steam").?));
-    try testing.expectEqualStrings("steam_api64.dll", Until.parse("steam_api64.dll!SteamAPI_Init").?.call.dll);
-    for ([_][]const u8{ "", "soon", "!x", "a.dll!" }) |text| try testing.expectEqual(null, Until.parse(text));
+    fn askTime() !void {
+        var now: os.sys.Win32.Foundation.FILETIME = undefined;
+        os.sys.Win32.System.SystemInformation.GetSystemTimeAsFileTime(&now);
+        try testing.expect(now.dwHighDateTime != 0);
+    }
+
+    fn makeWindow() !void {
+        const Windows = os.sys.Win32.UI.WindowsAndMessaging;
+        const none = os.sys.none;
+        const w = Windows.CreateWindowExW(.{}, std.unicode.utf8ToUtf16LeStringLiteral("STATIC"), null, .{}, 0, 0, 0, 0, Windows.HWND_MESSAGE, none(Windows.HMENU), none(os.sys.Win32.Foundation.HINSTANCE), null);
+        try testing.expect(!os.sys.isNull(w));
+        _ = Windows.DestroyWindow(w);
+    }
+
+    test "what the game's own code calls first tells, but not what its unpacker or another DLL does" {
+        const exe = os.module.mainBase();
+        // Our exe isn't packed
+        try testing.expectEqual(null, steamsStub(exe));
+        var all = try os.module.sections(exe);
+        var code: os.module.Section = undefined;
+        var other: os.module.Section = undefined;
+        while (all.next()) |s| if (s.executable) {
+            code = s;
+        } else {
+            other = s;
+        };
+        const Case = struct { []const u8, ?os.module.Section, usize, ?[]const u8 };
+        for ([_]Case{
+            .{ "auto", null, exe, "CreateWindowExW" },
+            .{ "auto", other, exe, "GetSystemTimeAsFileTime" },
+            .{ "steam", other, exe, "GetSystemTimeAsFileTime" },
+            .{ "auto", code, exe, null },
+            .{ "window", null, os.module.findBase("kernel32.dll").?, null },
+            .{ "window", null, exe, "CreateWindowExW" },
+            .{ "graphics", null, exe, null },
+            .{ "kernelbase.dll!GetSystemTimeAsFileTime", code, exe, "GetSystemTimeAsFileTime" },
+        }) |c| {
+            var told: u32 = 0;
+            var u: Unpacking = .{ .a = testing.allocator, .ctx = &told, .wake = count, .until = Until.parse(c[0]).?, .exe = c[2], .stub = c[1] };
+            u.start();
+            defer if (!u.stop() or !hook.deinit()) @panic("a call never left a hook");
+            u.hookLoaded();
+            try testing.expectEqual(null, u.first());
+            for (0..2) |_| {
+                try askTime();
+                try makeWindow();
+            }
+            try testing.expectEqualDeep(c[3], if (u.first()) |f| f.name else null);
+        }
+    }
+
+    test "how it's said" {
+        try testing.expectEqual(.steam, std.meta.activeTag(Until.parse("steam").?));
+        try testing.expectEqualStrings("steam_api64.dll", Until.parse("steam_api64.dll!SteamAPI_Init").?.call.dll);
+        for ([_][]const u8{ "", "soon", "!x", "a.dll!" }) |text| try testing.expectEqual(null, Until.parse(text));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -281,41 +281,47 @@ fn parse(s: Slot, typed: []const u8, names: anytype) error{ NotOne, TooBig }!u64
     }
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const NoNames = struct {
-    fn valueOf(_: NoNames, name: []const u8) ?i64 {
-        return if (std.mem.eql(u8, name, "right")) 5 else null;
+    const NoNames = struct {
+        fn valueOf(_: NoNames, name: []const u8) ?i64 {
+            return if (std.mem.eql(u8, name, "right")) 5 else null;
+        }
+    };
+
+    test "numbers as they're read, and typed back" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const Case = struct { Slot, u64, []const u8 };
+        for ([_]Case{
+            .{ .{ .holds = .signed, .size = 4 }, 0xFFFF_FFFE, "-2" },
+            .{ .{ .holds = .unsigned, .size = 4 }, 0xFFFF_FFFE, "4294967294" },
+            .{ .{ .holds = .signed, .size = 8 }, 1 << 63, "-9223372036854775808" },
+            .{ .{ .holds = .unsigned, .size = 8 }, std.math.maxInt(u64), "18446744073709551615" },
+            .{ .{ .holds = .number, .size = 4 }, 0x3FC0_0000, "1.5" },
+            .{ .{ .holds = .number, .size = 8 }, 0x3FB9_9999_9999_999A, "0.1" },
+            .{ .{ .holds = .number, .size = 4 }, 0x40, "9e-44" },
+            .{ .{ .holds = .flag, .size = 1 }, 1, "true" },
+            .{ .{ .holds = .signed, .size = 4, .bit = 3, .bits = 3 }, 7, "-1" },
+        }) |case| {
+            try testing.expectEqualStrings(case[2], sayRaw(case[0], case[1], a));
+            try testing.expectEqual(case[1], try parse(case[0], case[2], NoNames{}) & maskOf(case[0]));
+        }
+        const byte: Slot = .{ .holds = .unsigned, .size = 1 };
+        try testing.expectEqual(5, try parse(byte, "right", NoNames{}));
+        try testing.expectEqual(255, try parse(byte, "0xFF", NoNames{}));
+        for ([_][]const u8{ "256", "-1" }) |typed| try testing.expectError(error.TooBig, parse(byte, typed, NoNames{}));
+        try testing.expectError(error.NotOne, parse(byte, "left over", NoNames{}));
+        const swapped: Slot = .{ .holds = .number, .size = 4, .big = true };
+        try testing.expectEqual(.f32, swapped.kind());
+        try testing.expectEqual(0b101, bitsOf(0b1101_1010, .{ .size = 1, .bit = 1, .bits = 3 }));
+        try testing.expectEqualStrings("'a'", sayRaw(.{ .holds = .character, .size = 2 }, 'a', a));
+        try testing.expectEqualStrings("\"a b\"", quoted("a\nb", a));
     }
 };
 
-test "numbers as they're read, and typed back" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const Case = struct { Slot, u64, []const u8 };
-    for ([_]Case{
-        .{ .{ .holds = .signed, .size = 4 }, 0xFFFF_FFFE, "-2" },
-        .{ .{ .holds = .unsigned, .size = 4 }, 0xFFFF_FFFE, "4294967294" },
-        .{ .{ .holds = .signed, .size = 8 }, 1 << 63, "-9223372036854775808" },
-        .{ .{ .holds = .unsigned, .size = 8 }, std.math.maxInt(u64), "18446744073709551615" },
-        .{ .{ .holds = .number, .size = 4 }, 0x3FC0_0000, "1.5" },
-        .{ .{ .holds = .number, .size = 8 }, 0x3FB9_9999_9999_999A, "0.1" },
-        .{ .{ .holds = .number, .size = 4 }, 0x40, "9e-44" },
-        .{ .{ .holds = .flag, .size = 1 }, 1, "true" },
-        .{ .{ .holds = .signed, .size = 4, .bit = 3, .bits = 3 }, 7, "-1" },
-    }) |case| {
-        try testing.expectEqualStrings(case[2], sayRaw(case[0], case[1], a));
-        try testing.expectEqual(case[1], try parse(case[0], case[2], NoNames{}) & maskOf(case[0]));
-    }
-    const byte: Slot = .{ .holds = .unsigned, .size = 1 };
-    try testing.expectEqual(5, try parse(byte, "right", NoNames{}));
-    try testing.expectEqual(255, try parse(byte, "0xFF", NoNames{}));
-    for ([_][]const u8{ "256", "-1" }) |typed| try testing.expectError(error.TooBig, parse(byte, typed, NoNames{}));
-    try testing.expectError(error.NotOne, parse(byte, "left over", NoNames{}));
-    const swapped: Slot = .{ .holds = .number, .size = 4, .big = true };
-    try testing.expectEqual(.f32, swapped.kind());
-    try testing.expectEqual(0b101, bitsOf(0b1101_1010, .{ .size = 1, .bit = 1, .bits = 3 }));
-    try testing.expectEqualStrings("'a'", sayRaw(.{ .holds = .character, .size = 2 }, 'a', a));
-    try testing.expectEqualStrings("\"a b\"", quoted("a\nb", a));
+test {
+    _ = tests;
 }

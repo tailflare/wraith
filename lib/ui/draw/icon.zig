@@ -25,8 +25,14 @@ pub fn named(comptime name: []const u8) u16 {
     return comptime find(name) orelse @compileError("no icon named " ++ name);
 }
 
-test "either's, by name" {
-    try std.testing.expectEqual(0xe20e, find("ghost"));
-    try std.testing.expectEqual(0xf8fe, find("wraith"));
-    try std.testing.expectEqual(null, find("ghosts of christmas"));
+const tests = struct {
+    test "either's, by name" {
+        try std.testing.expectEqual(0xe20e, find("ghost"));
+        try std.testing.expectEqual(0xf8fe, find("wraith"));
+        try std.testing.expectEqual(null, find("ghosts of christmas"));
+    }
+};
+
+test {
+    _ = tests;
 }

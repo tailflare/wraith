@@ -281,9 +281,15 @@ fn mark(p: *Modules) void {
     }
 }
 
-test isIn {
-    try std.testing.expect(isIn("C:\\Example\\bin\\a.dll", "c:\\example"));
-    try std.testing.expect(isIn("C:\\Example\\a.dll", "C:/Example/"));
-    try std.testing.expect(!isIn("C:\\Examples\\a.dll", "C:\\Example"));
-    try std.testing.expect(!isIn("C:\\a.dll", ""));
+const tests = struct {
+    test isIn {
+        try std.testing.expect(isIn("C:\\Example\\bin\\a.dll", "c:\\example"));
+        try std.testing.expect(isIn("C:\\Example\\a.dll", "C:/Example/"));
+        try std.testing.expect(!isIn("C:\\Examples\\a.dll", "C:\\Example"));
+        try std.testing.expect(!isIn("C:\\a.dll", ""));
+    }
+};
+
+test {
+    _ = tests;
 }

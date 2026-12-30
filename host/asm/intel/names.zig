@@ -106,13 +106,19 @@ fn lowered(comptime s: []const u8) []const u8 {
     };
 }
 
-test "names to ids" {
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_MOV), findMnemonic("MOV").?);
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_JZ), findMnemonic("je").?);
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_SETNL), findMnemonic("setge").?);
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_CMOVNBE), findMnemonic("cmova").?);
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_RET), findMnemonic("retn").?);
-    try std.testing.expectEqual(@as(u32, zydis.ZYDIS_REGISTER_XMM15), find(registers, "xmm15").?);
-    try std.testing.expectEqual(null, findMnemonic("movz"));
-    try std.testing.expectEqual(null, find(registers, "none"));
+const tests = struct {
+    test "names to ids" {
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_MOV), findMnemonic("MOV").?);
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_JZ), findMnemonic("je").?);
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_SETNL), findMnemonic("setge").?);
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_CMOVNBE), findMnemonic("cmova").?);
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_MNEMONIC_RET), findMnemonic("retn").?);
+        try std.testing.expectEqual(@as(u32, zydis.ZYDIS_REGISTER_XMM15), find(registers, "xmm15").?);
+        try std.testing.expectEqual(null, findMnemonic("movz"));
+        try std.testing.expectEqual(null, find(registers, "none"));
+    }
+};
+
+test {
+    _ = tests;
 }

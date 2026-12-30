@@ -53,22 +53,28 @@ fn list(gpa: std.mem.Allocator, first_size: usize) error{ OutOfMemory, Unexpecte
     return error.Unexpected;
 }
 
-test "the file system's driver runs" {
-    const names = try runningAlloc(std.testing.allocator);
-    defer freeNames(std.testing.allocator, names);
-    for (names) |n| {
-        if (std.ascii.eqlIgnoreCase(n, "Ntfs") or std.ascii.eqlIgnoreCase(n, "ReFS")) return;
+const tests = struct {
+    test "the file system's driver runs" {
+        const names = try runningAlloc(std.testing.allocator);
+        defer freeNames(std.testing.allocator, names);
+        for (names) |n| {
+            if (std.ascii.eqlIgnoreCase(n, "Ntfs") or std.ascii.eqlIgnoreCase(n, "ReFS")) return;
+        }
+        return error.TestUnexpectedResult;
     }
-    return error.TestUnexpectedResult;
-}
 
-test "a small buffer gets the same, a few at a time" {
-    const gpa = std.testing.allocator;
-    const all = try runningAlloc(gpa);
-    defer freeNames(gpa, all);
-    // Smaller than one entry, so it grows too
-    const bit = try list(gpa, 16);
-    defer freeNames(gpa, bit);
-    // Drivers can start or stop between the two
-    try std.testing.expect(bit.len + 8 >= all.len and all.len + 8 >= bit.len);
+    test "a small buffer gets the same, a few at a time" {
+        const gpa = std.testing.allocator;
+        const all = try runningAlloc(gpa);
+        defer freeNames(gpa, all);
+        // Smaller than one entry, so it grows too
+        const bit = try list(gpa, 16);
+        defer freeNames(gpa, bit);
+        // Drivers can start or stop between the two
+        try std.testing.expect(bit.len + 8 >= all.len and all.len + 8 >= bit.len);
+    }
+};
+
+test {
+    _ = tests;
 }

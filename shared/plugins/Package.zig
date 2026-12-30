@@ -172,131 +172,137 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, 
     };
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "one's read, installed and replaced, and what isn't one says why" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const api = try Api.init(a);
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const top = try tmp.dir.realPathFileAlloc(io, ".", a);
-    const path = try std.fs.path.join(a, &.{ top, "tools.wrp" });
-    const folder = try std.fs.path.join(a, &.{ top, "plugins" });
-    var why: []const u8 = "";
-    try testing.expectError(error.NotFound, read(a, &api, io, path, &why));
+    test "one's read, installed and replaced, and what isn't one says why" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const api = try Api.init(a);
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const top = try tmp.dir.realPathFileAlloc(io, ".", a);
+        const path = try std.fs.path.join(a, &.{ top, "tools.wrp" });
+        const folder = try std.fs.path.join(a, &.{ top, "plugins" });
+        var why: []const u8 = "";
+        try testing.expectError(error.NotFound, read(a, &api, io, path, &why));
 
-    const manifest: File = .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\", wrs: { \"code/main.lua\" } };" };
-    const code: File = .{ .path = "code/main.lua", .data = "print('hi')" };
-    const first = [_]File{ manifest, code, .{ .path = "gone.txt", .data = "" } };
-    const second = [_]File{.{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.1\" };" }};
-    try testing.expectEqual(null, try installed(a, &api, io, folder, "example.tools"));
-    for ([_][]const File{ &first, &second }, [_][]const u8{ "1.0", "1.1" }) |has, version| {
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try pack(a, &api, has, &.{.{ .path = "symbols/tools.pdb", .data = "pdb" }}, &why) });
-        const p = try read(a, &api, io, path, &why);
-        try testing.expectEqualStrings("example.tools", p.definition.id);
-        try testing.expectEqual(has.len, p.files.len);
-        try p.install(a, io, folder, &why);
-        try testing.expectEqualStrings(version, (try installed(a, &api, io, folder, "example.tools")).?);
-        try testing.expectEqual(has.len, (try lib_files.read(a, io, try std.fs.path.join(a, &.{ folder, "example.tools" }))).len);
+        const manifest: File = .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\", wrs: { \"code/main.lua\" } };" };
+        const code: File = .{ .path = "code/main.lua", .data = "print('hi')" };
+        const first = [_]File{ manifest, code, .{ .path = "gone.txt", .data = "" } };
+        const second = [_]File{.{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.1\" };" }};
+        try testing.expectEqual(null, try installed(a, &api, io, folder, "example.tools"));
+        for ([_][]const File{ &first, &second }, [_][]const u8{ "1.0", "1.1" }) |has, version| {
+            try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try pack(a, &api, has, &.{.{ .path = "symbols/tools.pdb", .data = "pdb" }}, &why) });
+            const p = try read(a, &api, io, path, &why);
+            try testing.expectEqualStrings("example.tools", p.definition.id);
+            try testing.expectEqual(has.len, p.files.len);
+            try p.install(a, io, folder, &why);
+            try testing.expectEqualStrings(version, (try installed(a, &api, io, folder, "example.tools")).?);
+            try testing.expectEqual(has.len, (try lib_files.read(a, io, try std.fs.path.join(a, &.{ folder, "example.tools" }))).len);
+        }
+        var found: std.ArrayList(plugins.Found) = .empty;
+        try plugins.scan(a, &api, io, folder, false, &found);
+        try testing.expectEqual(1, found.items.len);
+
+        for ([_]struct { []const File, []const u8 }{
+            .{ &.{code}, "has no plugin.skry" },
+            .{ &.{.{ .path = "plugin.skry", .data = "const plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" }}, "isn't a valid namespace" },
+            .{ &.{ manifest, .{ .path = "../out.txt", .data = "" } }, "../out.txt" },
+        }) |x| {
+            try testing.expectError(error.NotAPlugin, pack(a, &api, x[0], &.{}, &why));
+            try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, x[0], .stored) });
+            try testing.expectError(error.NotAPlugin, read(a, &api, io, path, &why));
+            errdefer std.debug.print("{s}\n", .{why});
+            try testing.expect(std.mem.find(u8, why, x[1]) != null);
+        }
     }
-    var found: std.ArrayList(plugins.Found) = .empty;
-    try plugins.scan(a, &api, io, folder, false, &found);
-    try testing.expectEqual(1, found.items.len);
 
-    for ([_]struct { []const File, []const u8 }{
-        .{ &.{code}, "has no plugin.skry" },
-        .{ &.{.{ .path = "plugin.skry", .data = "const plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" }}, "isn't a valid namespace" },
-        .{ &.{ manifest, .{ .path = "../out.txt", .data = "" } }, "../out.txt" },
-    }) |x| {
-        try testing.expectError(error.NotAPlugin, pack(a, &api, x[0], &.{}, &why));
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, x[0], .stored) });
-        try testing.expectError(error.NotAPlugin, read(a, &api, io, path, &why));
-        errdefer std.debug.print("{s}\n", .{why});
-        try testing.expect(std.mem.find(u8, why, x[1]) != null);
+    test "one says what it has, and isn't read if it's been changed since" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const api = try Api.init(a);
+        const io = testing.io;
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "tools.wrp" });
+        var why: []const u8 = "";
+        const has = [_]File{
+            .{
+                .path = "plugin.skry",
+                .data =
+                \\namespace Example.Tools;
+                \\const plugin: Wraith.Plugin = {
+                \\    title: "Tools",
+                \\    version: "1.0",
+                \\    summary: "S",
+                \\    depends: { { id: "example.base", min: "1.0" } },
+                \\    features: { "wraith.hide-hud", "example.tools.paint" },
+                \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
+                \\};
+                \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.hide-hud"), Wraith.Depends("example.unity@1.1")] Made }
+                ,
+            },
+            .{ .path = "paint.skry", .data = "namespace Example.Tools; struct Paint {}" },
+            // A leftover one is replaced
+            .{ .path = "plugin.json", .data = "{}" },
+        };
+        const bytes = try pack(a, &api, &has, &.{.{ .path = "symbols/example.pdb", .data = "{}" }}, &why);
+        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = bytes });
+        const all = try lib_files.zip.read(a, bytes);
+        try testing.expectEqual(4, all.len);
+        try testing.expectEqualStrings("{}", dataOf(all, "extra/symbols/example.pdb").?);
+        try testing.expectError(error.NotAPlugin, pack(a, &api, &.{ has[0], has[1], .{ .path = "extra/x.txt", .data = "" } }, &.{}, &why));
+        const text = dataOf(all, "plugin.json").?;
+        errdefer std.debug.print("{s}\n", .{text});
+        const m = (try Manifest.read(a, &api, text)).?;
+        try testing.expectEqualStrings("Example.Tools", m.name.slice());
+        try testing.expectEqualStrings("example.base", m.plugin.depends.slice()[0].id.slice());
+        try testing.expectEqualStrings("example.tools.paint", m.plugin.features.slice()[1].slice());
+        try testing.expectEqualStrings("Colours.", m.plugin.declares.slice()[0].summary.slice());
+        const games = m.games.slice();
+        try testing.expectEqualStrings("steam.1", games[0].ids.slice()[0].slice());
+        try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
+        try testing.expectEqualStrings("unity", games[1].engine.optional().?);
+        try testing.expectEqual(0, games[1].platforms.len);
+        try testing.expectEqualStrings("wraith.hide-hud", games[1].without.slice()[0].slice());
+        try testing.expectEqualStrings("1.1", games[1].depends.slice()[0].min.slice());
+        try testing.expectEqual(2, (try plugins.dependsOf(a, &m)).len);
+        try testing.expectEqual(2, (try read(a, &api, io, path, &why)).files.len);
+
+        const changed = try a.dupe(File, all);
+        for (changed) |*f| if (std.mem.eql(u8, f.path, "paint.skry")) {
+            f.data = "namespace Example.Tools;";
+        };
+        const more = try std.mem.concat(a, File, &.{ all, &.{.{ .path = "more.txt", .data = "" }} });
+        var fewer: std.ArrayList(File) = .empty;
+        for (all) |f| if (!std.mem.eql(u8, f.path, "paint.skry")) try fewer.append(a, f);
+        for ([_][]const File{ changed, more, fewer.items }, [_][]const u8{ "paint.skry isn't as", "more.txt isn't as", "paint.skry is missing" }) |files, said| {
+            try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, files, .stored) });
+            try testing.expectError(error.NotAPlugin, read(a, &api, io, path, &why));
+            try testing.expect(std.mem.find(u8, why, said) != null);
+        }
     }
-}
 
-test "one says what it has, and isn't read if it's been changed since" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const api = try Api.init(a);
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "tools.wrp" });
-    var why: []const u8 = "";
-    const has = [_]File{
-        .{
-            .path = "plugin.skry",
-            .data =
-            \\namespace Example.Tools;
-            \\const plugin: Wraith.Plugin = {
-            \\    title: "Tools",
-            \\    version: "1.0",
-            \\    summary: "S",
-            \\    depends: { { id: "example.base", min: "1.0" } },
-            \\    features: { "wraith.hide-hud", "example.tools.paint" },
-            \\    declares: { { id: "paint", title: "Paint", summary: "Colours." } },
-            \\};
-            \\targets Games { [Wraith.GameId("steam.1")] One: windows-x64, [Wraith.Engine(unity), Wraith.Without("wraith.hide-hud"), Wraith.Depends("example.unity@1.1")] Made }
-            ,
-        },
-        .{ .path = "paint.skry", .data = "namespace Example.Tools; struct Paint {}" },
-        // A leftover one is replaced
-        .{ .path = "plugin.json", .data = "{}" },
-    };
-    const bytes = try pack(a, &api, &has, &.{.{ .path = "symbols/example.pdb", .data = "{}" }}, &why);
-    try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = bytes });
-    const all = try lib_files.zip.read(a, bytes);
-    try testing.expectEqual(4, all.len);
-    try testing.expectEqualStrings("{}", dataOf(all, "extra/symbols/example.pdb").?);
-    try testing.expectError(error.NotAPlugin, pack(a, &api, &.{ has[0], has[1], .{ .path = "extra/x.txt", .data = "" } }, &.{}, &why));
-    const text = dataOf(all, "plugin.json").?;
-    errdefer std.debug.print("{s}\n", .{text});
-    const m = (try Manifest.read(a, &api, text)).?;
-    try testing.expectEqualStrings("Example.Tools", m.name.slice());
-    try testing.expectEqualStrings("example.base", m.plugin.depends.slice()[0].id.slice());
-    try testing.expectEqualStrings("example.tools.paint", m.plugin.features.slice()[1].slice());
-    try testing.expectEqualStrings("Colours.", m.plugin.declares.slice()[0].summary.slice());
-    const games = m.games.slice();
-    try testing.expectEqualStrings("steam.1", games[0].ids.slice()[0].slice());
-    try testing.expectEqualStrings("windows-x64", games[0].platforms.slice()[0].slice());
-    try testing.expectEqualStrings("unity", games[1].engine.optional().?);
-    try testing.expectEqual(0, games[1].platforms.len);
-    try testing.expectEqualStrings("wraith.hide-hud", games[1].without.slice()[0].slice());
-    try testing.expectEqualStrings("1.1", games[1].depends.slice()[0].min.slice());
-    try testing.expectEqual(2, (try plugins.dependsOf(a, &m)).len);
-    try testing.expectEqual(2, (try read(a, &api, io, path, &why)).files.len);
-
-    const changed = try a.dupe(File, all);
-    for (changed) |*f| if (std.mem.eql(u8, f.path, "paint.skry")) {
-        f.data = "namespace Example.Tools;";
-    };
-    const more = try std.mem.concat(a, File, &.{ all, &.{.{ .path = "more.txt", .data = "" }} });
-    var fewer: std.ArrayList(File) = .empty;
-    for (all) |f| if (!std.mem.eql(u8, f.path, "paint.skry")) try fewer.append(a, f);
-    for ([_][]const File{ changed, more, fewer.items }, [_][]const u8{ "paint.skry isn't as", "more.txt isn't as", "paint.skry is missing" }) |files, said| {
-        try tmp.dir.writeFile(io, .{ .sub_path = "tools.wrp", .data = try lib_files.zip.write(a, files, .stored) });
-        try testing.expectError(error.NotAPlugin, read(a, &api, io, path, &why));
-        try testing.expect(std.mem.find(u8, why, said) != null);
+    test "what ships with Wraith is described as Wraith's version" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const api = try Api.init(a);
+        var why: []const u8 = "";
+        const has = [_]File{
+            .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"0.0.0\", native: { x64: \"tools_x64.dll\" } };" },
+            .{ .path = "tools_x64.dll", .data = "MZ" },
+        };
+        const m = (try Manifest.read(a, &api, try describe(a, &api, &has, "1.2.3", &why))).?;
+        try testing.expectEqualStrings("1.2.3", m.plugin.version.slice());
+        try testing.expectEqual(2, m.files.len);
     }
-}
+};
 
-test "what ships with Wraith is described as Wraith's version" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const api = try Api.init(a);
-    var why: []const u8 = "";
-    const has = [_]File{
-        .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"0.0.0\", native: { x64: \"tools_x64.dll\" } };" },
-        .{ .path = "tools_x64.dll", .data = "MZ" },
-    };
-    const m = (try Manifest.read(a, &api, try describe(a, &api, &has, "1.2.3", &why))).?;
-    try testing.expectEqualStrings("1.2.3", m.plugin.version.slice());
-    try testing.expectEqual(2, m.files.len);
+test {
+    _ = tests;
 }

@@ -92,25 +92,31 @@ pub fn format(p: pattern.Pattern, buf: []u8) []const u8 {
     return writer.buffered();
 }
 
-test "format" {
-    var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("48 ?? 0A C3", format(pattern.parse("48 ?? 0a C3"), &buf));
-}
+const tests = struct {
+    test "format" {
+        var buf: [32]u8 = undefined;
+        try std.testing.expectEqualStrings("48 ?? 0A C3", format(pattern.parse("48 ?? 0a C3"), &buf));
+    }
 
-test "recorder replacement" {
-    const Seen = struct {
-        var count: u32 = 0;
-        fn record(_: *const Record) void {
-            count += 1;
-        }
-    };
-    const previous = setRecorder(Seen.record);
-    defer _ = setRecorder(previous);
+    test "recorder replacement" {
+        const Seen = struct {
+            var count: u32 = 0;
+            fn record(_: *const Record) void {
+                count += 1;
+            }
+        };
+        const previous = setRecorder(Seen.record);
+        defer _ = setRecorder(previous);
 
-    const r: Record = .{ .name = "n", .pattern = "90", .start = 0, .len = 1, .outcome = .not_found, .ns = 0 };
-    report(&r);
-    try std.testing.expectEqual(1, Seen.count);
-    _ = setRecorder(null);
-    report(&r);
-    try std.testing.expectEqual(1, Seen.count);
+        const r: Record = .{ .name = "n", .pattern = "90", .start = 0, .len = 1, .outcome = .not_found, .ns = 0 };
+        report(&r);
+        try std.testing.expectEqual(1, Seen.count);
+        _ = setRecorder(null);
+        report(&r);
+        try std.testing.expectEqual(1, Seen.count);
+    }
+};
+
+test {
+    _ = tests;
 }

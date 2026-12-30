@@ -195,27 +195,33 @@ fn eachTarget(all: anytype, c: Commands, set: anytype) void {
     for (all, 0..) |*one, i| if (one.*) |*x| set(c, @intCast(i), 1, x);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "what's given again isn't given twice" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var b: Bindings = .{ .a = arena.allocator() };
-    const layout: Vk.VkPipelineLayout = @fromBackingInt(1);
-    const sets = [_]Vk.VkDescriptorSet{ @fromBackingInt(2), @fromBackingInt(3) };
-    try b.bindsSets(layout, 0, &sets, &.{});
-    try b.bindsSets(layout, 1, sets[0..1], &.{4});
-    // The first's set 0 is still there
-    try testing.expectEqual(2, b.given.items.len);
-    const info: Vk.VkDescriptorBufferInfo = .{ .range = 16 };
-    const write: Vk.VkWriteDescriptorSet = .{ .dstBinding = 5, .descriptorCount = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = @constCast(&info) };
-    for (0..2) |_| try b.pushes(layout, 2, &.{write});
-    try testing.expectEqual(3, b.given.items.len);
-    try testing.expect(b.given.items[2].what.pushed[0].pBufferInfo != write.pBufferInfo);
-    const entries = [_]Vk.VkDescriptorUpdateTemplateEntry{.{ .dstBinding = 5, .descriptorCount = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .offset = 0, .stride = 0 }};
-    try b.pushesBy(layout, 2, &entries, std.mem.asBytes(&info));
-    try testing.expectEqual(3, b.given.items.len);
-    try testing.expectEqual(16, b.given.items[2].what.pushed[0].pBufferInfo.?.range);
-    try b.bindsSets(layout, 0, &(sets ++ sets), &.{});
-    try testing.expectEqual(1, b.given.items.len);
+    test "what's given again isn't given twice" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var b: Bindings = .{ .a = arena.allocator() };
+        const layout: Vk.VkPipelineLayout = @fromBackingInt(1);
+        const sets = [_]Vk.VkDescriptorSet{ @fromBackingInt(2), @fromBackingInt(3) };
+        try b.bindsSets(layout, 0, &sets, &.{});
+        try b.bindsSets(layout, 1, sets[0..1], &.{4});
+        // The first's set 0 is still there
+        try testing.expectEqual(2, b.given.items.len);
+        const info: Vk.VkDescriptorBufferInfo = .{ .range = 16 };
+        const write: Vk.VkWriteDescriptorSet = .{ .dstBinding = 5, .descriptorCount = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = @constCast(&info) };
+        for (0..2) |_| try b.pushes(layout, 2, &.{write});
+        try testing.expectEqual(3, b.given.items.len);
+        try testing.expect(b.given.items[2].what.pushed[0].pBufferInfo != write.pBufferInfo);
+        const entries = [_]Vk.VkDescriptorUpdateTemplateEntry{.{ .dstBinding = 5, .descriptorCount = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .offset = 0, .stride = 0 }};
+        try b.pushesBy(layout, 2, &entries, std.mem.asBytes(&info));
+        try testing.expectEqual(3, b.given.items.len);
+        try testing.expectEqual(16, b.given.items[2].what.pushed[0].pBufferInfo.?.range);
+        try b.bindsSets(layout, 0, &(sets ++ sets), &.{});
+        try testing.expectEqual(1, b.given.items.len);
+    }
+};
+
+test {
+    _ = tests;
 }

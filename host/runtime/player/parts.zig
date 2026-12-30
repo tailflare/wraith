@@ -273,133 +273,139 @@ fn trimmed(text: []const u8) []const u8 {
     return std.mem.trim(u8, text, " \t\r\n");
 }
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-const fun =
-    \\use Wraith;
-    \\
-    \\[Group("Fun")]
-    \\namespace Fun {
-    \\    /// How fast.
-    \\    [Tweak("Top")]
-    \\    namespace Top {
-    \\        [Range(1, 9)] static most: f32 = 2; // times
-    \\
-    \\        [Inject("game.exe+0x10")]
-    \\        code asm {
-    \\            nop
-    \\        }
-    \\    }
-    \\}
-    \\
-;
-
-fn startOf(source: []const u8, what: []const u8) u32 {
-    return @intCast(std.mem.find(u8, source, what).?);
-}
-
-fn expectMade(source: []const u8, e: Error!W.SyntaxEdit, t: *const Text, want: []const u8) !void {
-    const x = e catch |err| {
-        std.debug.print("{t}: {s}\n", .{ err, t.why });
-        return err;
-    };
-    const got = try std.mem.concat(testing.allocator, u8, &.{ source[0..x.start], x.text.slice(), source[x.end..] });
-    defer testing.allocator.free(got);
-    try testing.expectEqualStrings(want, got);
-}
-
-test inside {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = fun };
-    const top = try inside(&t, null);
-    try testing.expectEqual(1, top.len);
-    const tweaks = try inside(&t, top[0].start);
-    try testing.expectEqualStrings("Fun.Top", tweaks[0].name.slice());
-    try testing.expectEqualStrings("How fast.", tweaks[0].doc.slice());
-    const its = try inside(&t, tweaks[0].start);
-    try testing.expectEqual(2, its.len);
-    try testing.expectEqualStrings("Fun.Top.most", its[0].name.slice());
-    try testing.expectEqualStrings("f32", its[0].type.slice());
-    try testing.expectEqual(W.SyntaxKind.code, its[1].kind);
-    try testing.expectError(error.NotFound, inside(&t, its[0].start));
-
-    t.source = "namespace A;\nstatic b: i32 = 1;\n";
-    for ([_]?u32{ null, 0 }) |start| {
-        const rest = try inside(&t, start);
-        try testing.expectEqual(1, rest.len);
-        try testing.expectEqualStrings("A.b", rest[0].name.slice());
-    }
-}
-
-test "values go before code, and the rest last" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = fun };
-    const line = "static most: f32 = 2; // times\n";
-    const cut = startOf(fun, line) + line.len;
-    try expectMade(fun, add(&t, startOf(fun, "/// How"), "static least: i32 = 1;"), &t, try t.print("{s}        static least: i32 = 1;\n{s}", .{ fun[0..cut], fun[cut..] }));
-    const close = startOf(fun, "\n}\n");
-    try expectMade(fun, add(&t, startOf(fun, "[Group"), "[Tweak(\"B\")]\nnamespace B {\n    code lua {\n        x()\n    }\n}"), &t, try std.mem.concat(t.a, u8, &.{
-        fun[0..close],
+    const fun =
+        \\use Wraith;
         \\
+        \\[Group("Fun")]
+        \\namespace Fun {
+        \\    /// How fast.
+        \\    [Tweak("Top")]
+        \\    namespace Top {
+        \\        [Range(1, 9)] static most: f32 = 2; // times
         \\
-        \\    [Tweak("B")]
-        \\    namespace B {
-        \\        code lua {
-        \\            x()
+        \\        [Inject("game.exe+0x10")]
+        \\        code asm {
+        \\            nop
         \\        }
         \\    }
         \\}
         \\
-    }));
-    try expectMade(fun, add(&t, null, "namespace C {}"), &t, fun ++ "\nnamespace C {}\n");
-    t.source = "";
-    try expectMade("", add(&t, null, "namespace C {}"), &t, "namespace C {}\n");
-    t.source = "namespace C {}";
-    try expectMade(t.source, add(&t, 0, "static a: i32 = 1;"), &t, "namespace C {\n    static a: i32 = 1;\n}");
-    t.source = "namespace C {\n    code lua {\n        x()\n    }\n}";
-    try expectMade(t.source, add(&t, 0, "static a: i32 = 1;"), &t, "namespace C {\n    static a: i32 = 1;\n\n    code lua {\n        x()\n    }\n}");
-}
+    ;
 
-test "names, types and docs change, and nothing else" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const one = "/// Old\n/// doc\nstatic a: i32 = 5;";
-    for ([_]struct { []const u8, Change, []const u8 }{
-        .{ one, .{ .name = "b" }, "/// Old\n/// doc\nstatic b: i32 = 5;" },
-        .{ one, .{ .type = "*Enemy" }, "/// Old\n/// doc\nstatic a: *Enemy = 5;" },
-        .{ one, .{ .doc = "New\n\nmore" }, "/// New\n///\n/// more\nstatic a: i32 = 5;" },
-        .{ one, .{ .doc = "" }, "static a: i32 = 5;" },
-        .{ "    namespace A {}", .{ .doc = "x" }, "    /// x\n    namespace A {}" },
-        .{ "namespace A.B {}", .{ .name = "C" }, "namespace A.C {}" },
-    }) |x| {
-        var t: Text = .{ .a = arena.allocator(), .source = x[0] };
-        try expectMade(x[0], edit(&t, @intCast(std.mem.findNone(u8, x[0], " ").?), x[1]), &t, x[2]);
+    fn startOf(source: []const u8, what: []const u8) u32 {
+        return @intCast(std.mem.find(u8, source, what).?);
     }
-}
 
-test "what's removed takes its lines" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = fun };
-    try expectMade(fun, edit(&t, startOf(fun, "/// How"), .remove), &t, "use Wraith;\n\n[Group(\"Fun\")]\nnamespace Fun {\n}\n");
-    const code = startOf(fun, "\n        [Inject");
-    try expectMade(fun, edit(&t, startOf(fun, "[Inject"), .remove), &t, try t.print("{s}    }}\n}}\n", .{fun[0..code]}));
-}
-
-test "text that's more than it should be is refused" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    var t: Text = .{ .a = arena.allocator(), .source = fun };
-    const most = startOf(fun, "[Range");
-    for ([_]Change{ .{ .name = "a b" }, .{ .name = "" }, .{ .name = "a: i32; static b" }, .{ .type = "i32 = 4" }, .{ .type = "" }, .{ .type = "i32; static b: i32" } }) |x| {
-        t.why = "";
-        try testing.expectError(error.InvalidValue, edit(&t, most, x));
-        try testing.expect(t.why.len > 0);
+    fn expectMade(source: []const u8, e: Error!W.SyntaxEdit, t: *const Text, want: []const u8) !void {
+        const x = e catch |err| {
+            std.debug.print("{t}: {s}\n", .{ err, t.why });
+            return err;
+        };
+        const got = try std.mem.concat(testing.allocator, u8, &.{ source[0..x.start], x.text.slice(), source[x.end..] });
+        defer testing.allocator.free(got);
+        try testing.expectEqualStrings(want, got);
     }
-    for ([_][]const u8{ "", "static a: i32 = 1; static b: i32 = 1;", "static a: i32 = 1; }", "a" }) |x| try testing.expectError(error.InvalidValue, add(&t, null, x));
-    try testing.expectError(error.NotFound, edit(&t, startOf(fun, "[Inject"), .{ .name = "x" }));
-    try testing.expectError(error.NotFound, edit(&t, startOf(fun, "[Inject"), .{ .type = "x" }));
-    try testing.expectError(error.NotFound, add(&t, most, "static a: i32 = 1;"));
+
+    test inside {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = fun };
+        const top = try inside(&t, null);
+        try testing.expectEqual(1, top.len);
+        const tweaks = try inside(&t, top[0].start);
+        try testing.expectEqualStrings("Fun.Top", tweaks[0].name.slice());
+        try testing.expectEqualStrings("How fast.", tweaks[0].doc.slice());
+        const its = try inside(&t, tweaks[0].start);
+        try testing.expectEqual(2, its.len);
+        try testing.expectEqualStrings("Fun.Top.most", its[0].name.slice());
+        try testing.expectEqualStrings("f32", its[0].type.slice());
+        try testing.expectEqual(W.SyntaxKind.code, its[1].kind);
+        try testing.expectError(error.NotFound, inside(&t, its[0].start));
+
+        t.source = "namespace A;\nstatic b: i32 = 1;\n";
+        for ([_]?u32{ null, 0 }) |start| {
+            const rest = try inside(&t, start);
+            try testing.expectEqual(1, rest.len);
+            try testing.expectEqualStrings("A.b", rest[0].name.slice());
+        }
+    }
+
+    test "values go before code, and the rest last" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = fun };
+        const line = "static most: f32 = 2; // times\n";
+        const cut = startOf(fun, line) + line.len;
+        try expectMade(fun, add(&t, startOf(fun, "/// How"), "static least: i32 = 1;"), &t, try t.print("{s}        static least: i32 = 1;\n{s}", .{ fun[0..cut], fun[cut..] }));
+        const close = startOf(fun, "\n}\n");
+        try expectMade(fun, add(&t, startOf(fun, "[Group"), "[Tweak(\"B\")]\nnamespace B {\n    code lua {\n        x()\n    }\n}"), &t, try std.mem.concat(t.a, u8, &.{
+            fun[0..close],
+            \\
+            \\
+            \\    [Tweak("B")]
+            \\    namespace B {
+            \\        code lua {
+            \\            x()
+            \\        }
+            \\    }
+            \\}
+            \\
+        }));
+        try expectMade(fun, add(&t, null, "namespace C {}"), &t, fun ++ "\nnamespace C {}\n");
+        t.source = "";
+        try expectMade("", add(&t, null, "namespace C {}"), &t, "namespace C {}\n");
+        t.source = "namespace C {}";
+        try expectMade(t.source, add(&t, 0, "static a: i32 = 1;"), &t, "namespace C {\n    static a: i32 = 1;\n}");
+        t.source = "namespace C {\n    code lua {\n        x()\n    }\n}";
+        try expectMade(t.source, add(&t, 0, "static a: i32 = 1;"), &t, "namespace C {\n    static a: i32 = 1;\n\n    code lua {\n        x()\n    }\n}");
+    }
+
+    test "names, types and docs change, and nothing else" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const one = "/// Old\n/// doc\nstatic a: i32 = 5;";
+        for ([_]struct { []const u8, Change, []const u8 }{
+            .{ one, .{ .name = "b" }, "/// Old\n/// doc\nstatic b: i32 = 5;" },
+            .{ one, .{ .type = "*Enemy" }, "/// Old\n/// doc\nstatic a: *Enemy = 5;" },
+            .{ one, .{ .doc = "New\n\nmore" }, "/// New\n///\n/// more\nstatic a: i32 = 5;" },
+            .{ one, .{ .doc = "" }, "static a: i32 = 5;" },
+            .{ "    namespace A {}", .{ .doc = "x" }, "    /// x\n    namespace A {}" },
+            .{ "namespace A.B {}", .{ .name = "C" }, "namespace A.C {}" },
+        }) |x| {
+            var t: Text = .{ .a = arena.allocator(), .source = x[0] };
+            try expectMade(x[0], edit(&t, @intCast(std.mem.findNone(u8, x[0], " ").?), x[1]), &t, x[2]);
+        }
+    }
+
+    test "what's removed takes its lines" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = fun };
+        try expectMade(fun, edit(&t, startOf(fun, "/// How"), .remove), &t, "use Wraith;\n\n[Group(\"Fun\")]\nnamespace Fun {\n}\n");
+        const code = startOf(fun, "\n        [Inject");
+        try expectMade(fun, edit(&t, startOf(fun, "[Inject"), .remove), &t, try t.print("{s}    }}\n}}\n", .{fun[0..code]}));
+    }
+
+    test "text that's more than it should be is refused" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var t: Text = .{ .a = arena.allocator(), .source = fun };
+        const most = startOf(fun, "[Range");
+        for ([_]Change{ .{ .name = "a b" }, .{ .name = "" }, .{ .name = "a: i32; static b" }, .{ .type = "i32 = 4" }, .{ .type = "" }, .{ .type = "i32; static b: i32" } }) |x| {
+            t.why = "";
+            try testing.expectError(error.InvalidValue, edit(&t, most, x));
+            try testing.expect(t.why.len > 0);
+        }
+        for ([_][]const u8{ "", "static a: i32 = 1; static b: i32 = 1;", "static a: i32 = 1; }", "a" }) |x| try testing.expectError(error.InvalidValue, add(&t, null, x));
+        try testing.expectError(error.NotFound, edit(&t, startOf(fun, "[Inject"), .{ .name = "x" }));
+        try testing.expectError(error.NotFound, edit(&t, startOf(fun, "[Inject"), .{ .type = "x" }));
+        try testing.expectError(error.NotFound, add(&t, most, "static a: i32 = 1;"));
+    }
+};
+
+test {
+    _ = tests;
 }

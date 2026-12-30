@@ -251,8 +251,6 @@ fn axisOf(axis: W.IkAxis) Vec3d {
     };
 }
 
-const testing = std.testing;
-
 fn at_(x: f64, y: f64, z: f64) Mat4d {
     return .translation(.init(x, y, z));
 }
@@ -261,113 +259,121 @@ fn id(n: u64) W.PartId {
     return @fromBackingInt(n);
 }
 
-/// A root, an arm of `n` bones along x with a slight bend, and a ring on its hand.
-fn armOf(comptime n: u32) struct { bones: [n + 2]W.Bone, worlds: [n + 2]Mat4d } {
-    var bones: [n + 2]W.Bone = undefined;
-    var worlds: [n + 2]Mat4d = undefined;
-    for (&bones, &worlds, 0..) |*b, *w, i| {
-        b.* = .{ .id = id(i + 1), .name = .empty, .parent = if (i == 0) .none else .from(@as(u32, @intCast(i - 1))) };
-        const x: f64 = @floatFromInt(i);
-        // Each turned and sized its own way, as a game's are
-        w.* = .transform(.init(x, if (i % 2 == 0) 0.1 else 0, 0), .fromAxisAngle(.unit_y, x), .splat(1 + x));
-    }
-    return .{ .bones = bones, .worlds = worlds };
-}
+const tests = struct {
+    const testing = std.testing;
 
-fn chainTo(solver: W.IkSolver, n: u32, target: Vec3d) W.IkChain {
-    return .{ .tip = id(n + 1), .solver = solver, .bones = n, .space = .world, .target = target, .rotation = .none, .pole = .none, .iterations = 64, .tolerance = 1e-4 };
-}
-
-fn expectLengths(before: []const Mat4d, after: []const Mat4d) !void {
-    for (1..before.len) |i| try testing.expectApproxEqAbs(pos(before, i).distance(pos(before, i - 1)), pos(after, i).distance(pos(after, i - 1)), 1e-3);
-    for (before, after) |b, x| try testing.expect(posing.sizeOf(b).approxEql(posing.sizeOf(x), 1e-3));
-}
-
-test "every solver reaches what's in reach, with each bone as long and big as it was, and what's on the tip goes along" {
-    inline for (.{ .{ W.IkSolver.twoBone, 3 }, .{ W.IkSolver.ccd, 5 }, .{ W.IkSolver.fabrik, 5 } }) |x| {
-        const arm = armOf(x[1]);
-        for ([_]Vec3d{ .init(2, 1, 0.5), .init(1.5, -0.5, 1) }) |target| {
-            var worlds = arm.worlds;
-            try testing.expect(try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], target)}, &worlds, null));
-            try testing.expect(pos(&worlds, x[1]).distance(target) < 1e-2);
-            try testing.expectEqual(arm.worlds[0], worlds[0]);
-            try testing.expect(pos(&worlds, 1).approxEql(pos(&arm.worlds, 1), 1e-4));
-            try expectLengths(&arm.worlds, &worlds);
+    /// A root, an arm of `n` bones along x with a slight bend, and a ring on its hand.
+    fn armOf(comptime n: u32) struct { bones: [n + 2]W.Bone, worlds: [n + 2]Mat4d } {
+        var bones: [n + 2]W.Bone = undefined;
+        var worlds: [n + 2]Mat4d = undefined;
+        for (&bones, &worlds, 0..) |*b, *w, i| {
+            b.* = .{ .id = id(i + 1), .name = .empty, .parent = if (i == 0) .none else .from(@as(u32, @intCast(i - 1))) };
+            const x: f64 = @floatFromInt(i);
+            // Each turned and sized its own way, as a game's are
+            w.* = .transform(.init(x, if (i % 2 == 0) 0.1 else 0, 0), .fromAxisAngle(.unit_y, x), .splat(1 + x));
         }
-        // Out of reach it points straight at it
-        var worlds = arm.worlds;
-        _ = try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], .init(1, 100, 0))}, &worlds, null);
-        try testing.expect(pos(&worlds, x[1]).sub(pos(&worlds, 1)).normalize().approxEql(.unit_y, 0.05));
+        return .{ .bones = bones, .worlds = worlds };
     }
-}
 
-test "two bones bend toward the pole, from any side" {
-    const arm = armOf(3);
-    for ([_]Vec3d{ .init(0, 5, 0), .init(0, -5, 0), .init(0, 0, 5), .init(0, 0, -5) }) |pole| {
+    fn chainTo(solver: W.IkSolver, n: u32, target: Vec3d) W.IkChain {
+        return .{ .tip = id(n + 1), .solver = solver, .bones = n, .space = .world, .target = target, .rotation = .none, .pole = .none, .iterations = 64, .tolerance = 1e-4 };
+    }
+
+    fn expectLengths(before: []const Mat4d, after: []const Mat4d) !void {
+        for (1..before.len) |i| try testing.expectApproxEqAbs(pos(before, i).distance(pos(before, i - 1)), pos(after, i).distance(pos(after, i - 1)), 1e-3);
+        for (before, after) |b, x| try testing.expect(posing.sizeOf(b).approxEql(posing.sizeOf(x), 1e-3));
+    }
+
+    test "every solver reaches what's in reach, with each bone as long and big as it was, and what's on the tip goes along" {
+        inline for (.{ .{ W.IkSolver.twoBone, 3 }, .{ W.IkSolver.ccd, 5 }, .{ W.IkSolver.fabrik, 5 } }) |x| {
+            const arm = armOf(x[1]);
+            for ([_]Vec3d{ .init(2, 1, 0.5), .init(1.5, -0.5, 1) }) |target| {
+                var worlds = arm.worlds;
+                try testing.expect(try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], target)}, &worlds, null));
+                try testing.expect(pos(&worlds, x[1]).distance(target) < 1e-2);
+                try testing.expectEqual(arm.worlds[0], worlds[0]);
+                try testing.expect(pos(&worlds, 1).approxEql(pos(&arm.worlds, 1), 1e-4));
+                try expectLengths(&arm.worlds, &worlds);
+            }
+            // Out of reach it points straight at it
+            var worlds = arm.worlds;
+            _ = try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], .init(1, 100, 0))}, &worlds, null);
+            try testing.expect(pos(&worlds, x[1]).sub(pos(&worlds, 1)).normalize().approxEql(.unit_y, 0.05));
+        }
+    }
+
+    test "two bones bend toward the pole, from any side" {
+        const arm = armOf(3);
+        for ([_]Vec3d{ .init(0, 5, 0), .init(0, -5, 0), .init(0, 0, 5), .init(0, 0, -5) }) |pole| {
+            var worlds = arm.worlds;
+            var c = chainTo(.twoBone, 3, .init(2.5, 0, 0));
+            c.pole = .from(pole);
+            _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
+            try testing.expect(pos(&worlds, 3).approxEql(c.target, 1e-2));
+            try testing.expect(pos(&worlds, 2).dot(pole) > 0);
+        }
+    }
+
+    test "looking turns one bone's axis at the target" {
+        const arm = armOf(3);
         var worlds = arm.worlds;
-        var c = chainTo(.twoBone, 3, .init(2.5, 0, 0));
-        c.pole = .from(pole);
+        var c = chainTo(.lookAt, 1, .init(2, 5, 0));
+        c.tip = id(3);
+        c.axis = .minusZ;
         _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-        try testing.expect(pos(&worlds, 3).approxEql(c.target, 1e-2));
-        try testing.expect(pos(&worlds, 2).dot(pole) > 0);
+        const want = c.target.sub(pos(&worlds, 2)).normalize();
+        try testing.expect(worlds[2].transformDir(.init(0, 0, -1)).normalize().approxEql(want, 1e-4));
+        try testing.expectEqual(arm.worlds[1], worlds[1]);
     }
-}
 
-test "looking turns one bone's axis at the target" {
-    const arm = armOf(3);
-    var worlds = arm.worlds;
-    var c = chainTo(.lookAt, 1, .init(2, 5, 0));
-    c.tip = id(3);
-    c.axis = .minusZ;
-    _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-    const want = c.target.sub(pos(&worlds, 2)).normalize();
-    try testing.expect(worlds[2].transformDir(.init(0, 0, -1)).normalize().approxEql(want, 1e-4));
-    try testing.expectEqual(arm.worlds[1], worlds[1]);
-}
+    test "a target goes with its entity or stays, its turn's the tip's, and half a weight goes less far" {
+        const arm = armOf(3);
+        const moved: Mat4d = .transform(.init(10, 0, 3), .fromAxisAngle(.unit_y, 0.8), .one);
+        var elsewhere = arm.worlds;
+        for (&elsewhere) |*w| w.* = w.mul(moved);
+        const turn: Quatd = .fromAxisAngle(.unit_z, 1);
+        var c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
+        c.space = .entity;
+        c.rotation = .from(turn);
+        _ = try apply(testing.allocator, &arm.bones, &.{c}, &elsewhere, null);
+        try testing.expect(pos(&elsewhere, 3).approxEql(arm.worlds[0].mul(moved).transformPoint(c.target), 1e-2));
+        const want = turn.mul(arm.worlds[0].rotation()).mul(moved.rotation());
+        try testing.expect(@abs(elsewhere[3].rotation().dot(want)) > 1 - 1e-4);
 
-test "a target goes with its entity or stays, its turn's the tip's, and half a weight goes less far" {
-    const arm = armOf(3);
-    const moved: Mat4d = .transform(.init(10, 0, 3), .fromAxisAngle(.unit_y, 0.8), .one);
-    var elsewhere = arm.worlds;
-    for (&elsewhere) |*w| w.* = w.mul(moved);
-    const turn: Quatd = .fromAxisAngle(.unit_z, 1);
-    var c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
-    c.space = .entity;
-    c.rotation = .from(turn);
-    _ = try apply(testing.allocator, &arm.bones, &.{c}, &elsewhere, null);
-    try testing.expect(pos(&elsewhere, 3).approxEql(arm.worlds[0].mul(moved).transformPoint(c.target), 1e-2));
-    const want = turn.mul(arm.worlds[0].rotation()).mul(moved.rotation());
-    try testing.expect(@abs(elsewhere[3].rotation().dot(want)) > 1 - 1e-4);
+        c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
+        c.weight = 0.5;
+        var worlds = arm.worlds;
+        _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
+        const left = pos(&worlds, 3).distance(c.target);
+        try testing.expect(left > 0.1 and left < pos(&arm.worlds, 3).distance(c.target));
+        try expectLengths(&arm.worlds, &worlds);
+        c.enabled = false;
+        worlds = arm.worlds;
+        try testing.expect(!try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null));
+        try testing.expectEqual(arm.worlds, worlds);
+    }
 
-    c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
-    c.weight = 0.5;
-    var worlds = arm.worlds;
-    _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-    const left = pos(&worlds, 3).distance(c.target);
-    try testing.expect(left > 0.1 and left < pos(&arm.worlds, 3).distance(c.target));
-    try expectLengths(&arm.worlds, &worlds);
-    c.enabled = false;
-    worlds = arm.worlds;
-    try testing.expect(!try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null));
-    try testing.expectEqual(arm.worlds, worlds);
-}
+    test "baked, the bones are where the chain had them" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const arm = armOf(4);
+        const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(math.Quatd.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
+        const c = chainTo(.ccd, 4, .init(2, 1, 1));
+        var solved = arm.worlds;
+        _ = try posing.apply(a, &arm.bones, &edits, &solved, .all);
+        _ = try apply(a, &arm.bones, &.{c}, &solved, null);
 
-test "baked, the bones are where the chain had them" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const arm = armOf(4);
-    const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(math.Quatd.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
-    const c = chainTo(.ccd, 4, .init(2, 1, 1));
-    var solved = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, &edits, &solved, .all);
-    _ = try apply(a, &arm.bones, &.{c}, &solved, null);
+        var baking: Baking = .{ .tip = c.tip };
+        var again = arm.worlds;
+        _ = try posing.apply(a, &arm.bones, &edits, &again, .all);
+        _ = try apply(a, &arm.bones, &.{c}, &again, &baking);
+        var worlds = arm.worlds;
+        _ = try posing.apply(a, &arm.bones, try baked(a, &edits, baking.turns.items), &worlds, .all);
+        for (solved, worlds) |want, got| try testing.expect(got.approxEql(want, 1e-3));
+    }
+};
 
-    var baking: Baking = .{ .tip = c.tip };
-    var again = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, &edits, &again, .all);
-    _ = try apply(a, &arm.bones, &.{c}, &again, &baking);
-    var worlds = arm.worlds;
-    _ = try posing.apply(a, &arm.bones, try baked(a, &edits, baking.turns.items), &worlds, .all);
-    for (solved, worlds) |want, got| try testing.expect(got.approxEql(want, 1e-3));
+test {
+    _ = tests;
 }

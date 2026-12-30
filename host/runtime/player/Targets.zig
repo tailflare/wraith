@@ -1,7 +1,6 @@
 //! Families of games from `targets`, and which game this is: the player's pick, or the detected one. Any thread.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const os = @import("lib_os");
 const lang = @import("skry_lang");
 const dyn = @import("skry_dyn");
@@ -307,71 +306,79 @@ fn say(t: *Targets, comptime fmt: []const u8, args: anytype) void {
     t.log.print(.err, "wraith.project", fmt, args);
 }
 
-const testing = std.testing;
+const tests = struct {
+    const builtin = @import("builtin");
 
-test "a family's game is the one picked, else the one found, and the project's as it was" {
-    var h: @import("Player.zig").Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const t = &h.player.targets;
-    const here = @tagName(builtin.cpu.arch);
-    const arch = if (std.mem.eql(u8, here, "x86_64")) "x64" else here;
-    const other = if (std.mem.eql(u8, arch, "x64")) "x86" else "x64";
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
+    const testing = std.testing;
 
-    t.here.exe = "kuro.exe";
-    try h.player.project.write("a.skry", try std.fmt.allocPrint(a, "targets Trails {{ [Exes(\"kai.exe\")] Kai: {s}, [Exes(\"Kuro.exe\")] Kuro: {s}, Cs2: {s} }}", .{ arch, arch, other }));
-    var sets = try t.list(a);
-    try testing.expectEqual(1, sets.len);
-    // One for another platform doesn't count
-    try testing.expectEqual(2, sets[0].tags.len);
-    try testing.expectEqualStrings("Kuro", sets[0].current.slice());
+    test "a family's game is the one picked, else the one found, and the project's as it was" {
+        var h: @import("Player.zig").Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const t = &h.player.targets;
+        const here = @tagName(builtin.cpu.arch);
+        const arch = if (std.mem.eql(u8, here, "x86_64")) "x64" else here;
+        const other = if (std.mem.eql(u8, arch, "x64")) "x86" else "x64";
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
 
-    var heard: u32 = 0;
-    t.listener = .{ .ctx = &heard, .changed = struct {
-        fn f(ctx: *anyopaque) void {
-            @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
-        }
-    }.f };
-    try t.pick("Trails", "Kai");
-    try testing.expectEqualStrings("Kai", (try t.current(a, "Trails")).?);
-    sets = try t.list(a);
-    try testing.expectEqualStrings("Kuro", sets[0].found.slice());
-    try testing.expectEqual(1, heard);
-    try testing.expectEqual(1, (try h.player.project.list(a, "", "")).len);
-    // A change to what isn't about them
-    try h.player.project.write("a.txt", "x");
-    try testing.expectEqual(1, heard);
+        t.here.exe = "kuro.exe";
+        try h.player.project.write("a.skry", try std.fmt.allocPrint(a, "targets Trails {{ [Exes(\"kai.exe\")] Kai: {s}, [Exes(\"Kuro.exe\")] Kuro: {s}, Cs2: {s} }}", .{ arch, arch, other }));
+        var sets = try t.list(a);
+        try testing.expectEqual(1, sets.len);
+        // One for another platform doesn't count
+        try testing.expectEqual(2, sets[0].tags.len);
+        try testing.expectEqualStrings("Kuro", sets[0].current.slice());
 
-    try t.pick("Trails", null);
-    try testing.expectEqualStrings("Kuro", (try t.current(a, "Trails")).?);
-    try testing.expectEqual(null, try h.player.chosen.read(a, .games));
+        var heard: u32 = 0;
+        t.listener = .{ .ctx = &heard, .changed = struct {
+            fn f(ctx: *anyopaque) void {
+                @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
+            }
+        }.f };
+        try t.pick("Trails", "Kai");
+        try testing.expectEqualStrings("Kai", (try t.current(a, "Trails")).?);
+        sets = try t.list(a);
+        try testing.expectEqualStrings("Kuro", sets[0].found.slice());
+        try testing.expectEqual(1, heard);
+        try testing.expectEqual(1, (try h.player.project.list(a, "", "")).len);
+        // A change to what isn't about them
+        try h.player.project.write("a.txt", "x");
+        try testing.expectEqual(1, heard);
 
-    // If two match without saying which, the player has to choose
-    try h.player.project.write("b.wrs", "targets Two { A, B }\ntargets One { Only }\ntargets Far { [Exes(\"far.exe\")] There }");
-    try testing.expectEqual(null, try t.current(a, "Two"));
-    try testing.expectEqualStrings("Only", (try t.current(a, "One")).?);
-    try testing.expectEqual(null, try t.current(a, "Far"));
-    try t.pick("Far", "There");
-    try testing.expectEqualStrings("There", (try t.current(a, "Far")).?);
-    try testing.expectEqual(null, try t.packedUntil(a));
-    // By the store's id, else the engine
-    t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = "unity" };
-    try h.player.project.write("c.skry", "targets Ids { [GameId(\"steam.1\")] First, [Engine(unity)] Made, [GameId(\"steam.2\")] Second }\ntargets Same { [GameId(\"steam.2\")] A, [GameId(\"steam.2\")] B }\ntargets Unreal { [Engine(unreal)] Any }");
-    try testing.expectEqualStrings("Second", (try t.current(a, "Ids")).?);
-    try testing.expectEqual(null, try t.current(a, "Same"));
-    try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.1\")] Other, [GameId(\"steam.2\")] This }");
-    try testing.expectEqual(null, try t.packedUntil(a));
-    try t.pick("Packs", "Other");
-    try testing.expectEqualStrings("auto", (try t.packedUntil(a)).?);
-    try t.pick("Packs", null);
-    try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.2\")] This }\ntargets Also { [Packed(graphics), GameId(\"steam.2\")] This }");
-    try testing.expectEqualStrings("graphics", (try t.packedUntil(a)).?);
-    try testing.expectEqual(null, try t.current(a, "Unreal"));
-    try testing.expectEqual(0, h.log.entries.len);
-    try h.player.chosen.write(.games, "[]");
-    try testing.expectEqual(1, h.log.entries.len);
-    try testing.expectEqual(null, try t.current(a, "Far"));
+        try t.pick("Trails", null);
+        try testing.expectEqualStrings("Kuro", (try t.current(a, "Trails")).?);
+        try testing.expectEqual(null, try h.player.chosen.read(a, .games));
+
+        // If two match without saying which, the player has to choose
+        try h.player.project.write("b.wrs", "targets Two { A, B }\ntargets One { Only }\ntargets Far { [Exes(\"far.exe\")] There }");
+        try testing.expectEqual(null, try t.current(a, "Two"));
+        try testing.expectEqualStrings("Only", (try t.current(a, "One")).?);
+        try testing.expectEqual(null, try t.current(a, "Far"));
+        try t.pick("Far", "There");
+        try testing.expectEqualStrings("There", (try t.current(a, "Far")).?);
+        try testing.expectEqual(null, try t.packedUntil(a));
+        // By the store's id, else the engine
+        t.here = .{ .exe = "x.exe", .ids = &.{"steam.2"}, .engine = "unity" };
+        try h.player.project.write("c.skry", "targets Ids { [GameId(\"steam.1\")] First, [Engine(unity)] Made, [GameId(\"steam.2\")] Second }\ntargets Same { [GameId(\"steam.2\")] A, [GameId(\"steam.2\")] B }\ntargets Unreal { [Engine(unreal)] Any }");
+        try testing.expectEqualStrings("Second", (try t.current(a, "Ids")).?);
+        try testing.expectEqual(null, try t.current(a, "Same"));
+        try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.1\")] Other, [GameId(\"steam.2\")] This }");
+        try testing.expectEqual(null, try t.packedUntil(a));
+        try t.pick("Packs", "Other");
+        try testing.expectEqualStrings("auto", (try t.packedUntil(a)).?);
+        try t.pick("Packs", null);
+        try h.player.project.write("d.skry", "targets Packs { [Packed, GameId(\"steam.2\")] This }\ntargets Also { [Packed(graphics), GameId(\"steam.2\")] This }");
+        try testing.expectEqualStrings("graphics", (try t.packedUntil(a)).?);
+        try testing.expectEqual(null, try t.current(a, "Unreal"));
+        try testing.expectEqual(0, h.log.entries.len);
+        try h.player.chosen.write(.games, "[]");
+        try testing.expectEqual(1, h.log.entries.len);
+        try testing.expectEqual(null, try t.current(a, "Far"));
+    }
+};
+
+test {
+    _ = tests;
 }

@@ -77,12 +77,18 @@ pub fn write(v: *const Value, out: *std.ArrayList(u8), a: std.mem.Allocator, dep
     if (v.in) |in| for (in) |*one| try one.write(out, a, depth + 1);
 }
 
-test "written as it's shown" {
-    const a = std.testing.allocator;
-    var in = [_]Value{ .{ .name = "x", .text = "1", .kind = "number", .id = 0 }, .{ .name = "f", .text = "", .kind = "function", .id = 0 } };
-    const v: Value = .{ .name = "", .text = "table", .kind = "table", .id = 1, .open = true, .in = &in };
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(a);
-    try v.write(&out, a, 0);
-    try std.testing.expectEqualStrings("table\n  x = 1\n  f = function\n", out.items);
+const tests = struct {
+    test "written as it's shown" {
+        const a = std.testing.allocator;
+        var in = [_]Value{ .{ .name = "x", .text = "1", .kind = "number", .id = 0 }, .{ .name = "f", .text = "", .kind = "function", .id = 0 } };
+        const v: Value = .{ .name = "", .text = "table", .kind = "table", .id = 1, .open = true, .in = &in };
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(a);
+        try v.write(&out, a, 0);
+        try std.testing.expectEqualStrings("table\n  x = 1\n  f = function\n", out.items);
+    }
+};
+
+test {
+    _ = tests;
 }

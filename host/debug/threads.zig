@@ -145,70 +145,76 @@ pub fn fill(out: *std.ArrayList(usize), ctx: *const os.sys.Win32.System.Diagnost
     return true;
 }
 
-const testing = std.testing;
-const atomic = os.atomic;
+const tests = struct {
+    const testing = std.testing;
+    const atomic = os.atomic;
 
-const by_a: By = .{ .owner = "a", .plugin = "a" };
-const by_b: By = .{ .owner = "b", .plugin = "b" };
+    const by_a: By = .{ .owner = "a", .plugin = "a" };
+    const by_b: By = .{ .owner = "b", .plugin = "b" };
 
-const Counter = struct {
-    id: atomic.Value(u32) = .init(0),
-    n: atomic.Value(u32) = .init(0),
-    stop: atomic.Value(bool) = .init(false),
+    const Counter = struct {
+        id: atomic.Value(u32) = .init(0),
+        n: atomic.Value(u32) = .init(0),
+        stop: atomic.Value(bool) = .init(false),
 
-    fn run(c: *Counter) void {
-        c.id.store(os.thread.currentId(), .release);
-        while (!c.stop.load(.acquire)) c.count();
-    }
+        fn run(c: *Counter) void {
+            c.id.store(os.thread.currentId(), .release);
+            while (!c.stop.load(.acquire)) c.count();
+        }
 
-    noinline fn count(c: *Counter) void {
-        _ = c.n.fetchAdd(1, .monotonic);
+        noinline fn count(c: *Counter) void {
+            _ = c.n.fetchAdd(1, .monotonic);
+        }
+    };
+
+    test "a thread's listed, its stack read as it runs, and it's held till it's let go" {
+        const mem = @import("host_mem");
+        try mem.probe.init();
+        defer mem.probe.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var c: Counter = .{};
+        const t = try os.thread.spawn("Wraith counts", &c, Counter.run);
+        defer {
+            c.stop.store(true, .release);
+            t.join();
+        }
+        // Or it's never joined, if this fails
+        defer letAll(null);
+        while (c.id.load(.acquire) == 0) os.thread.yield();
+        const id = c.id.load(.acquire);
+        const info = for (try list(a)) |one| {
+            if (one.id == id) break one;
+        } else return error.NotListed;
+        try testing.expectEqualStrings("Wraith counts", info.name.slice());
+        try testing.expect(info.wraiths and !info.held and info.milliseconds < 60_000);
+        const its = try callStack(a, id);
+        try testing.expect(its.len >= 2);
+        try testing.expectEqual(0, (try callStack(a, os.thread.currentId())).len);
+
+        try testing.expectError(error.InvalidThread, hold(id, by_a));
+        stops.stops_ours = true;
+        defer stops.stops_ours = false;
+        try hold(id, by_a);
+        try hold(id, by_b);
+        const was = c.n.load(.monotonic);
+        os.thread.sleepMs(5);
+        try testing.expectEqual(was, c.n.load(.monotonic));
+        try testing.expect(isHeld(id));
+        try testing.expect((try callStack(a, id)).len >= 2);
+        letAll(by_b.owner);
+        try testing.expect(isHeld(id));
+        letAll(by_a.owner);
+        try testing.expect(!isHeld(id));
+        for (0..2000) |_| {
+            if (c.n.load(.monotonic) != was) break;
+            os.thread.sleepMs(1);
+        } else return error.TimedOut;
+        try testing.expectError(error.InvalidThread, hold(1, by_a));
     }
 };
 
-test "a thread's listed, its stack read as it runs, and it's held till it's let go" {
-    const mem = @import("host_mem");
-    try mem.probe.init();
-    defer mem.probe.deinit();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var c: Counter = .{};
-    const t = try os.thread.spawn("Wraith counts", &c, Counter.run);
-    defer {
-        c.stop.store(true, .release);
-        t.join();
-    }
-    // Or it's never joined, if this fails
-    defer letAll(null);
-    while (c.id.load(.acquire) == 0) os.thread.yield();
-    const id = c.id.load(.acquire);
-    const info = for (try list(a)) |one| {
-        if (one.id == id) break one;
-    } else return error.NotListed;
-    try testing.expectEqualStrings("Wraith counts", info.name.slice());
-    try testing.expect(info.wraiths and !info.held and info.milliseconds < 60_000);
-    const its = try callStack(a, id);
-    try testing.expect(its.len >= 2);
-    try testing.expectEqual(0, (try callStack(a, os.thread.currentId())).len);
-
-    try testing.expectError(error.InvalidThread, hold(id, by_a));
-    stops.stops_ours = true;
-    defer stops.stops_ours = false;
-    try hold(id, by_a);
-    try hold(id, by_b);
-    const was = c.n.load(.monotonic);
-    os.thread.sleepMs(5);
-    try testing.expectEqual(was, c.n.load(.monotonic));
-    try testing.expect(isHeld(id));
-    try testing.expect((try callStack(a, id)).len >= 2);
-    letAll(by_b.owner);
-    try testing.expect(isHeld(id));
-    letAll(by_a.owner);
-    try testing.expect(!isHeld(id));
-    for (0..2000) |_| {
-        if (c.n.load(.monotonic) != was) break;
-        os.thread.sleepMs(1);
-    } else return error.TimedOut;
-    try testing.expectError(error.InvalidThread, hold(1, by_a));
+test {
+    _ = tests;
 }

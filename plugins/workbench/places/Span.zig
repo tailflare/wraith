@@ -43,9 +43,15 @@ pub const Rows = struct {
 /// How many rows a wheel notch scrolls.
 pub const wheel_rows = 3;
 
-test "rows add up from parts of them" {
-    var x: Rows = .{};
-    try std.testing.expectEqual(0, x.take(0.6));
-    try std.testing.expectEqual(1, x.take(0.6));
-    try std.testing.expectEqual(-2, x.take(-2.3));
+const tests = struct {
+    test "rows add up from parts of them" {
+        var x: Rows = .{};
+        try std.testing.expectEqual(0, x.take(0.6));
+        try std.testing.expectEqual(1, x.take(0.6));
+        try std.testing.expectEqual(-2, x.take(-2.3));
+    }
+};
+
+test {
+    _ = tests;
 }

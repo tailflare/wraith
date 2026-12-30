@@ -168,49 +168,55 @@ fn trim(c: *Covers) void {
     c.drop(x);
 }
 
-test "fetched as they're seen, the newest first, and the oldest let go" {
-    const a = std.testing.allocator;
-    var bell: os.sync.Signal = .{};
-    var c: Covers = .{ .a = a, .bell = &bell };
-    defer c.deinit();
-    const file = try Image.testFile(8, 8);
-    defer a.free(file);
-    const one = try c.of("one", .tall);
-    const two = try c.of("two", .tall);
-    try std.testing.expectEqual(one, try c.of("one", .tall));
-    try std.testing.expectEqual(null, c.next());
-    try std.testing.expectEqual(null, one.look());
-    try std.testing.expect(bell.wait(0));
-    c.begin(1);
-    try std.testing.expectEqual(null, two.look());
-    try std.testing.expectEqual(two, c.next().?);
-    try std.testing.expectEqual(one, c.next().?);
-    try std.testing.expectEqual(null, c.next());
-    try std.testing.expect(one != try c.of("one", .wide));
-    c.give(two, null);
-    try std.testing.expectEqual(null, two.look());
-    try std.testing.expectEqual(null, c.next());
-    c.give(one, file);
-    one.look().?.release();
-
-    // Changed once it's here, and as it's asked for
-    c.forget("one");
-    try std.testing.expectEqual(null, one.look());
-    try std.testing.expectEqual(one, c.next().?);
-    c.forget("one");
-    c.give(one, file);
-    try std.testing.expectEqual(null, one.look());
-    try std.testing.expectEqual(one, c.next().?);
-    c.give(one, file);
-    one.look().?.release();
-
-    for (0..max_covers) |i| {
+const tests = struct {
+    test "fetched as they're seen, the newest first, and the oldest let go" {
+        const a = std.testing.allocator;
+        var bell: os.sync.Signal = .{};
+        var c: Covers = .{ .a = a, .bell = &bell };
+        defer c.deinit();
+        const file = try Image.tests.testFile(8, 8);
+        defer a.free(file);
+        const one = try c.of("one", .tall);
+        const two = try c.of("two", .tall);
+        try std.testing.expectEqual(one, try c.of("one", .tall));
+        try std.testing.expectEqual(null, c.next());
+        try std.testing.expectEqual(null, one.look());
+        try std.testing.expect(bell.wait(0));
         c.begin(1);
-        var buf: [8]u8 = undefined;
-        const x = try c.of(try std.fmt.bufPrint(&buf, "{d}", .{i}), .tall);
-        _ = x.look();
-        c.give(c.next().?, file);
+        try std.testing.expectEqual(null, two.look());
+        try std.testing.expectEqual(two, c.next().?);
+        try std.testing.expectEqual(one, c.next().?);
+        try std.testing.expectEqual(null, c.next());
+        try std.testing.expect(one != try c.of("one", .wide));
+        c.give(two, null);
+        try std.testing.expectEqual(null, two.look());
+        try std.testing.expectEqual(null, c.next());
+        c.give(one, file);
+        one.look().?.release();
+
+        // Changed once it's here, and as it's asked for
+        c.forget("one");
+        try std.testing.expectEqual(null, one.look());
+        try std.testing.expectEqual(one, c.next().?);
+        c.forget("one");
+        c.give(one, file);
+        try std.testing.expectEqual(null, one.look());
+        try std.testing.expectEqual(one, c.next().?);
+        c.give(one, file);
+        one.look().?.release();
+
+        for (0..max_covers) |i| {
+            c.begin(1);
+            var buf: [8]u8 = undefined;
+            const x = try c.of(try std.fmt.bufPrint(&buf, "{d}", .{i}), .tall);
+            _ = x.look();
+            c.give(c.next().?, file);
+        }
+        try std.testing.expectEqual(null, one.look());
+        try std.testing.expectEqual(one, c.next().?);
     }
-    try std.testing.expectEqual(null, one.look());
-    try std.testing.expectEqual(one, c.next().?);
+};
+
+test {
+    _ = tests;
 }

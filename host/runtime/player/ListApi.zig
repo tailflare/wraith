@@ -105,80 +105,86 @@ pub const Api = opaque {
     }
 };
 
-const testing = std.testing;
+const tests = struct {
+    const testing = std.testing;
 
-test "the list names places, and reads and writes what's there, from the project's file" {
-    var h: Game.Harness = undefined;
-    try h.init();
-    defer h.deinit();
-    const x = h.game.addressList();
-    const names = h.game.addresses();
-    var health: i32 = 1234;
-    var buf: [32]u8 = undefined;
-    const at: skry.String = .from(try std.fmt.bufPrint(&buf, "0x{x}", .{@intFromPtr(&health)}));
+    test "the list names places, and reads and writes what's there, from the project's file" {
+        var h: Game.Harness = undefined;
+        try h.init();
+        defer h.deinit();
+        const x = h.game.addressList();
+        const names = h.game.addresses();
+        var health: i32 = 1234;
+        var buf: [32]u8 = undefined;
+        const at: skry.String = .from(try std.fmt.bufPrint(&buf, "0x{x}", .{@intFromPtr(&health)}));
 
-    const before = x.changes();
-    const group = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0)))[0];
-    const id = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Health"), .name = .from("hp"), .location = at }}, group, 0)))[0];
-    try testing.expect(x.changes() != before);
-    try testing.expectEqualStrings("player.hp", x.rows()[1].fullName.slice());
-    try testing.expectEqual(@intFromPtr(&health), try h.get(names.get("player.hp")));
-    const named = names.list("player.hp")[0];
-    try testing.expectEqual(null, named.plugin.optional());
+        const before = x.changes();
+        const group = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Player"), .name = .from("player"), .group = true }}, 0, 0)))[0];
+        const id = (try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Health"), .name = .from("hp"), .location = at }}, group, 0)))[0];
+        try testing.expect(x.changes() != before);
+        try testing.expectEqualStrings("player.hp", x.rows()[1].fullName.slice());
+        try testing.expectEqual(@intFromPtr(&health), try h.get(names.get("player.hp")));
+        const named = names.list("player.hp")[0];
+        try testing.expectEqual(null, named.plugin.optional());
 
-    try testing.expectEqualStrings("1234", x.read(id).text.slice());
-    try x.setValue(id, "-5");
-    try testing.expectEqual(-5, health);
-    try testing.expectError(error.InvalidValue, x.setValue(id, "nope"));
+        try testing.expectEqualStrings("1234", x.read(id).text.slice());
+        try x.setValue(id, "-5");
+        try testing.expectEqual(-5, health);
+        try testing.expectError(error.InvalidValue, x.setValue(id, "nope"));
 
-    // Only updates names that changed, as each one resets every lookup
-    const answers = names.changes();
-    try x.update(.{ .id = group, .label = .from("Me"), .name = .from("player"), .expanded = false });
-    try testing.expectEqual(answers, names.changes());
-    try x.update(.{ .id = id, .label = .from("Health"), .name = .from("health"), .location = .from("[0x10]") });
-    try testing.expectError(error.UnknownName, names.get("player.hp"));
-    try testing.expectEqualStrings("can't read [0x10]", x.read(id).problem.slice());
-    try testing.expectError(error.Unreadable, x.setValue(id, "1"));
+        // Only updates names that changed, as each one resets every lookup
+        const answers = names.changes();
+        try x.update(.{ .id = group, .label = .from("Me"), .name = .from("player"), .expanded = false });
+        try testing.expectEqual(answers, names.changes());
+        try x.update(.{ .id = id, .label = .from("Health"), .name = .from("health"), .location = .from("[0x10]") });
+        try testing.expectError(error.UnknownName, names.get("player.hp"));
+        try testing.expectEqualStrings("can't read [0x10]", x.read(id).problem.slice());
+        try testing.expectError(error.Unreadable, x.setValue(id, "1"));
 
-    // The player's come before others', and a plugin's own before the player's
-    try x.update(.{ .id = id, .name = .from("health"), .location = .from("0x1000") });
-    try h.names.put(&other, "player.health", "0x2000");
-    try testing.expectEqual(0x1000, try h.get(names.get("player.health")));
-    names.add("player.health", "0x3000");
-    try testing.expectEqual(0x3000, try h.get(names.get("player.health")));
+        // The player's come before others', and a plugin's own before the player's
+        try x.update(.{ .id = id, .name = .from("health"), .location = .from("0x1000") });
+        try h.names.put(&other, "player.health", "0x2000");
+        try testing.expectEqual(0x1000, try h.get(names.get("player.health")));
+        names.add("player.health", "0x3000");
+        try testing.expectEqual(0x3000, try h.get(names.get("player.health")));
 
-    // It's as its file is
-    const project = h.game.project();
-    try project.write(AddressList.path, "nope");
-    try testing.expectEqual(0, x.rows().len);
-    try testing.expectError(error.Failed, x.add(&[_]W.ListEntry{.{}}, 0, 0));
-    try testing.expectEqualStrings("nope", try h.get(project.read(AddressList.path)));
-    project.remove(AddressList.path);
-    _ = try h.get(x.add(&[_]W.ListEntry{.{}}, 0, 0));
+        // It's as its file is
+        const project = h.game.project();
+        try project.write(AddressList.path, "nope");
+        try testing.expectEqual(0, x.rows().len);
+        try testing.expectError(error.Failed, x.add(&[_]W.ListEntry{.{}}, 0, 0));
+        try testing.expectEqualStrings("nope", try h.get(project.read(AddressList.path)));
+        project.remove(AddressList.path);
+        _ = try h.get(x.add(&[_]W.ListEntry{.{}}, 0, 0));
 
-    // Restores the old list, with the same ids
-    _ = try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Last") }}, 0, 0));
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const had = try @import("lib_memory").copied(arena.allocator(), x.rows());
-    x.remove(&[_]u64{ had[0].entry.id, had[1].entry.id });
-    try testing.expectEqual(0, x.rows().len);
-    try x.replace(had);
-    try testing.expectEqual(2, x.rows().len);
-    try testing.expectEqual(had[1].entry.id, x.rows()[1].entry.id);
-    try testing.expectEqualStrings("Last", x.rows()[1].entry.label.slice());
+        // Restores the old list, with the same ids
+        _ = try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Last") }}, 0, 0));
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const had = try @import("lib_memory").copied(arena.allocator(), x.rows());
+        x.remove(&[_]u64{ had[0].entry.id, had[1].entry.id });
+        try testing.expectEqual(0, x.rows().len);
+        try x.replace(had);
+        try testing.expectEqual(2, x.rows().len);
+        try testing.expectEqual(had[1].entry.id, x.rows()[1].entry.id);
+        try testing.expectEqualStrings("Last", x.rows()[1].entry.label.slice());
 
-    // Rows are numbered again in a group, and lose names that are taken
-    try x.replace(&[_]W.ListRow{row("here", 0)});
-    const taken = try h.get(x.mergeRows(&[_]W.ListRow{ row("here", 0), row("there", 1) }, "Table"));
-    try testing.expectEqual(1, taken.len);
-    try testing.expectEqualStrings("here", taken[0].slice());
-    try testing.expectEqualStrings("Table", x.rows()[1].entry.label.slice());
-    try testing.expectEqualStrings("there", x.rows()[3].fullName.slice());
+        // Rows are numbered again in a group, and lose names that are taken
+        try x.replace(&[_]W.ListRow{row("here", 0)});
+        const taken = try h.get(x.mergeRows(&[_]W.ListRow{ row("here", 0), row("there", 1) }, "Table"));
+        try testing.expectEqual(1, taken.len);
+        try testing.expectEqualStrings("here", taken[0].slice());
+        try testing.expectEqualStrings("Table", x.rows()[1].entry.label.slice());
+        try testing.expectEqualStrings("there", x.rows()[3].fullName.slice());
+    }
+
+    fn row(name: []const u8, depth: u32) W.ListRow {
+        return .{ .entry = .{ .name = .from(name), .location = .from("0x1000") }, .parent = 0, .depth = depth, .fullName = .empty };
+    }
+
+    const other: Names.Owner = .{ .id = "example.other" };
+};
+
+test {
+    _ = tests;
 }
-
-fn row(name: []const u8, depth: u32) W.ListRow {
-    return .{ .entry = .{ .name = .from(name), .location = .from("0x1000") }, .parent = 0, .depth = depth, .fullName = .empty };
-}
-
-const other: Names.Owner = .{ .id = "example.other" };
