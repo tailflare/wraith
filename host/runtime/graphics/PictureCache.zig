@@ -156,30 +156,29 @@ fn next(c: *PictureCache, now: u64) ?Wanted {
 fn loadWaiting(c: *PictureCache) void {
     defer c.thing.unref();
     while (c.next(os.time.nanos())) |wanted| {
-        const picture = c.loadOne(wanted.key);
-        const is_wanted = is_wanted: {
-            c.lock.lock();
-            defer c.lock.unlock();
-            const x = c.all.getPtr(wanted.key) orelse break :is_wanted false;
-            if (c.is_over or x.made != wanted.made) break :is_wanted false;
-            x.picture = picture;
-            break :is_wanted true;
-        };
-        if (!is_wanted) picture.drop();
+        if (!c.loads.enter()) continue;
+        const Call = struct { c: *PictureCache, wanted: Wanted };
+        c.thing.things.tasks.runInGame(Call{ .c = c, .wanted = wanted }, struct {
+            fn run(x: Call) void {
+                x.c.put(x.wanted, x.c.loads.invoke(.{x.wanted.key}));
+                // Last, as `end` waits for it
+                x.c.loads.leave();
+            }
+        }.run);
     }
 }
 
-fn loadOne(c: *PictureCache, key: u64) Ui.Picture {
-    if (!c.loads.enter()) return .none;
-    const Call = struct { loads: *Things.Callback(Load), key: u64, given: Ui.Picture = .none };
-    var call: Call = .{ .loads = &c.loads, .key = key };
-    c.thing.things.tasks.runInGame(&call, struct {
-        fn run(x: *Call) void {
-            x.given = x.loads.invoke(.{x.key});
-            x.loads.leave();
-        }
-    }.run);
-    return call.given;
+/// Drops `picture` if it isn't wanted any more.
+fn put(c: *PictureCache, wanted: Wanted, picture: Ui.Picture) void {
+    {
+        c.lock.lock();
+        defer c.lock.unlock();
+        if (c.all.getPtr(wanted.key)) |x| if (!c.is_over and x.made == wanted.made) {
+            x.picture = picture;
+            return;
+        };
+    }
+    picture.drop();
 }
 
 const testing = std.testing;
@@ -199,6 +198,8 @@ const Test = struct {
         of: *Test,
 
         pub fn drop(x: *Fake) void {
+            // So one dropped too late is noticed
+            os.thread.sleepMs(5);
             _ = x.of.alive.fetchSub(1, .acq_rel);
             testing.allocator.destroy(x);
         }
