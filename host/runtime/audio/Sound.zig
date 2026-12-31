@@ -82,7 +82,7 @@ fn decoderOf(format: W.SoundFormat) ?audio.Decoder.Kind {
         .hca => .{ .vgmstream = "hca" },
         .adx => .{ .vgmstream = "adx" },
         .awb => .{ .vgmstream = "awb" },
-        .fsb => .{ .vgmstream = "fsb" },
+        .fsb => .fsb,
         .wem => .{ .vgmstream = "wem" },
         .bink => .{ .vgmstream = "binka" },
         _ => null,

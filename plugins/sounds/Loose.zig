@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
+const Opener = @import("Opener.zig");
 const Package = @import("wwise/Package.zig");
 const Names = @import("wwise/Names.zig");
 const W = wraith.Wraith;
@@ -27,7 +28,7 @@ names: Names = .{},
 /// Held till all's listed.
 lock: std.Io.Mutex = .init,
 
-const types = [_][]const u8{ "bnk", "pck", "wem", "acb", "awb" };
+const types = [_][]const u8{ "bnk", "pck", "wem", "acb", "awb", "bank", "fsb" };
 
 /// Where a sound is, whole.
 pub const Place = struct {
@@ -109,26 +110,12 @@ fn nearest(places: []const Place, sound: u64, near: []const u8) ?Place {
     }.order);
     for (places[first..]) |p| {
         if (p.sound != sound) break;
-        const shared = foldersShared(p.file, near);
+        const shared = Opener.foldersShared(p.file, near);
         if (best != null and shared <= most) continue;
         best = p;
         most = shared;
     }
     return best;
-}
-
-/// How many of `x`'s folders `y` has too.
-fn foldersShared(x: []const u8, y: []const u8) usize {
-    var count: usize = 0;
-    var in_x = std.mem.tokenizeScalar(u8, std.fs.path.dirnamePosix(x) orelse "", '/');
-    while (in_x.next()) |folder| {
-        var in_y = std.mem.tokenizeScalar(u8, std.fs.path.dirnamePosix(y) orelse "", '/');
-        while (in_y.next()) |other| if (std.ascii.eqlIgnoreCase(folder, other)) {
-            count += 1;
-            break;
-        };
-    }
-    return count;
 }
 
 const File = struct { path: []const u8, size: u64 };

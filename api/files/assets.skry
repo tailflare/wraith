@@ -119,6 +119,9 @@ error AssetError {
 struct AssetSourceOptions {
     /// The archives have no names, so save the ones learned while playing for next time.
     savesNames: bool = false,
+
+    /// The types `open` can read, as `AssetType.name`. All, if it's empty.
+    reads: []const string = {},
 }
 
 /// What the game gets in place of an asset.
@@ -207,7 +210,7 @@ struct Asset {
     /// The game has it loaded now, as far as its source knows.
     isLoaded: bool,
 
-    /// Whether its source is here to read it.
+    /// Whether its source is here, and can read it.
     isReadable: bool,
 
     /// A plugin handles this type.

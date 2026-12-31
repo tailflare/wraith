@@ -1,4 +1,4 @@
-//! Opus, by libopus, in an Ogg or as Unreal has it.
+//! Opus, by libopus, in an Ogg, or as Unreal or FMOD has it.
 
 const std = @import("std");
 const c = @import("audio_c");
@@ -87,6 +87,8 @@ pub fn open(gpa: std.mem.Allocator, file: []const u8) root.Error!Opus {
         try readUnreal5(a, file, &datas)
     else if (std.mem.startsWith(u8, file, "UE4OPUS\x00"))
         try readUnreal4(a, file, &datas)
+    else if (isFmod(file))
+        try readFmod(a, file, &datas)
     else
         return error.Unsupported;
     if (head.channels == 0 or head.channels > most_channels) return error.Unsupported;
@@ -270,6 +272,45 @@ fn readUnreal5(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]con
     };
 }
 
+/// Whether it's an FSB5 of Opus.
+pub fn isFmod(file: []const u8) bool {
+    return file.len >= 0x3C and std.mem.startsWith(u8, file, "FSB5") and std.mem.readInt(u32, file[0x18..][0..4], .little) == 0x11;
+}
+
+/// The first in FMOD's `.fsb`.
+fn readFmod(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]const u8)) root.Error!Head {
+    const At = struct {
+        fn int(T: type, bytes: []const u8, at: usize) error{Unreadable}!T {
+            if (at > bytes.len or bytes.len - at < @sizeOf(T)) return error.Unreadable;
+            return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
+        }
+
+        /// From where all the data starts.
+        fn data(bits: u64) usize {
+            return @as(u32, @truncate((bits >> 7) << 5));
+        }
+    };
+    const heads: usize = if (try At.int(u32, file, 4) == 1) 0x3C else 0x40;
+    const bits = try At.int(u64, file, heads);
+    var channels: u8 = ([4]u8{ 1, 2, 6, 8 })[@as(u2, @truncate(bits >> 5))];
+    var at = heads + 8;
+    var has_more = bits & 1 != 0;
+    while (has_more) {
+        const about: bitpack struct(u32) { has_more: bool, size: u24, kind: u7 } = @bitCast(try At.int(u32, file, at));
+        at += 4;
+        if (about.kind == 1) channels = try At.int(u8, file, at);
+        at += about.size;
+        has_more = about.has_more;
+    }
+    const all = heads + @as(usize, try At.int(u32, file, 0xC)) + try At.int(u32, file, 0x10);
+    const start = all + At.data(bits);
+    const end = @min(file.len, if (try At.int(u32, file, 8) > 1) all + At.data(try At.int(u64, file, at)) else file.len);
+    if (start > end) return error.Unreadable;
+    try readSized(a, file[start..end], 0, out);
+    // The encoder's delay isn't said, and is always this
+    return .{ .channels = channels, .rate = 48000, .length = bits >> 34, .skip = 312, .is_ogg = true };
+}
+
 /// Each packet, after its size and `between` more bytes.
 fn readSized(a: std.mem.Allocator, bytes: []const u8, between: usize, out: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     var at: usize = 0;
@@ -413,6 +454,37 @@ const tests = struct {
                 try out.appendSlice(a, data);
             }
             try expectSound(out.items, 1, 30 * 960);
+        }
+    }
+
+    test "FMOD's first sound is read" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var data: std.ArrayList(u8) = .empty;
+        for (try encoded(a, 1, 30)) |packet| {
+            try put(a, &data, u16, @intCast(packet.len));
+            try data.appendSlice(a, packet);
+        }
+        // Each starts at a multiple of 32
+        try data.appendNTimes(a, 0, 32 - data.items.len % 32);
+        const length = 30 * 960 - 400;
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendSlice(a, "FSB5");
+        // Two, and their heads' size, no names, the data's size and Opus
+        for ([_]u32{ 1, 2, 21, 0, @intCast(data.items.len + 5), 0x11 }) |x| try put(a, &out, u32, x);
+        try out.appendNTimes(a, 0, 32);
+        // One that says its channels on their own
+        try put(a, &out, u64, (length << 34) | (1 << 5) | 1);
+        try put(a, &out, u32, (1 << 25) | (1 << 1));
+        try put(a, &out, u8, 1);
+        try put(a, &out, u64, data.items.len << 2);
+        try out.appendSlice(a, data.items);
+        try out.appendSlice(a, "\x03\x00abc");
+        try expectSound(out.items, 1, length);
+        for (0..200) |len| {
+            var o = open(testing.allocator, out.items[0..len]) catch continue;
+            o.close();
         }
     }
 

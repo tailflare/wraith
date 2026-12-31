@@ -86,6 +86,9 @@ pub const Decoder = union(enum) {
         vorbis,
         opus,
 
+        /// FMOD's.
+        fsb,
+
         /// Windows' Media Foundation.
         media,
 
@@ -100,6 +103,7 @@ pub const Decoder = union(enum) {
             .vorbis => .{ .vorbis = try .open(a, file) },
             .opus => .{ .opus = try .open(a, file) },
             .media => .{ .media = try .open(a, file) },
+            .fsb => if (Opus.isFmod(file)) .{ .opus = try .open(a, file) } else .{ .vgmstream = try .open(a, file, "fsb") },
             .vgmstream => |format| .{ .vgmstream = try .open(a, file, format) },
         };
         errdefer d.close();

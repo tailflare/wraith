@@ -80,8 +80,23 @@ const Source = struct {
     title: []const u8,
     saves_names: bool,
 
+    /// The types it reads, or empty for all. In `a`.
+    reads: []const []const u8 = &.{},
+
     /// Whose reading it has, while it's here.
     reader: ?*Reader = null,
+
+    /// Null if it can't read a `type_`.
+    fn readerOf(s: *const Source, type_: []const u8) ?*Reader {
+        if (s.reads.len == 0) return s.reader;
+        for (s.reads) |one| if (std.ascii.eqlIgnoreCase(one, type_)) return s.reader;
+        return null;
+    }
+
+    fn free(s: *Source, a: Allocator) void {
+        for (s.reads) |one| a.free(one);
+        a.free(s.reads);
+    }
 };
 
 /// How to read a source's assets.
@@ -192,6 +207,7 @@ pub fn deinit(x: *Assets) void {
     x.by_id.deinit(x.a);
     x.by_name.deinit(x.a);
     x.uses.deinit(x.a);
+    for (x.sources.items) |*s| s.free(x.a);
     x.sources.deinit(x.a);
     x.handlers.deinit(x.a);
     x.offers.deinit();
@@ -221,17 +237,33 @@ pub fn titleOf(x: *Assets, source: u16) []const u8 {
 }
 
 /// The place in `sources` of a plugin's with this title.
-pub fn sourceOf(x: *Assets, plugin: []const u8, title: []const u8, saves_names: bool) error{ OutOfMemory, TooMany }!u16 {
+pub fn sourceOf(x: *Assets, plugin: []const u8, title: []const u8, options: W.AssetSourceOptions) error{ OutOfMemory, TooMany }!u16 {
     x.lock.lock();
     defer x.lock.unlock();
+    var made: Source = .{ .plugin = plugin, .title = title, .saves_names = options.savesNames, .reads = try copyTexts(x.a, options.reads.slice()) };
+    errdefer made.free(x.a);
     for (x.sources.items, 0..) |*s, i| if (std.mem.eql(u8, s.plugin, plugin) and std.mem.eql(u8, s.title, title)) {
-        s.saves_names = saves_names;
+        s.free(x.a);
+        s.saves_names = made.saves_names;
+        s.reads = made.reads;
         return @intCast(i);
     };
     const i = std.math.cast(u16, x.sources.items.len) orelse return error.TooMany;
     const texts = x.texts.allocator();
-    try x.sources.append(x.a, .{ .plugin = try texts.dupe(u8, plugin), .title = try texts.dupe(u8, title), .saves_names = saves_names });
+    made.plugin = try texts.dupe(u8, plugin);
+    made.title = try texts.dupe(u8, title);
+    try x.sources.append(x.a, made);
     return i;
+}
+
+fn copyTexts(a: Allocator, texts: []const skry.String) error{OutOfMemory}![]const []const u8 {
+    const out = try a.alloc([]const u8, texts.len);
+    errdefer a.free(out);
+    for (texts, out, 0..) |text, *to, i| to.* = a.dupe(u8, text.slice()) catch |err| {
+        for (out[0..i]) |one| a.free(one);
+        return err;
+    };
+    return out;
 }
 
 /// Sets the reader for `source`, unless it has ended, as `leave` may already have run.
@@ -347,7 +379,7 @@ pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFo
     if (number >= x.all.count()) return error.NotFound;
     const k = &x.all.values()[number];
     if (k.removed) return error.NotFound;
-    const reader = x.sources.items[k.source].reader orelse return error.Unsupported;
+    const reader = x.sources.items[k.source].readerOf(x.saidType(k)) orelse return error.Unsupported;
     const ids = try a.dupe(W.AssetId, k.ids);
     reader.thing.ref();
     return .{ .reader = reader, .ids = ids };
@@ -667,12 +699,17 @@ fn settle(x: *Assets, k: *Asset) error{OutOfMemory}!void {
 
 /// The type `Asset.counted` uses.
 fn typeOf(x: *Assets, k: *const Asset) error{OutOfMemory}!u32 {
-    const said = if (k.type != 0) x.words.at(k.type) else if (nameOf(k.ids)) |name| extensionOf(name) else "";
+    const said = x.saidType(k);
     var short: [32]u8 = undefined;
     const into = if (said.len <= short.len) short[0..said.len] else try x.a.alloc(u8, said.len);
     defer if (said.len > short.len) x.a.free(into);
     for (into, said) |*to, c| to.* = std.ascii.toLower(c);
     return x.words.number(into);
+}
+
+/// Its type, or its file's extension, as they were given.
+fn saidType(x: *const Assets, k: *const Asset) []const u8 {
+    return if (k.type != 0) x.words.at(k.type) else if (nameOf(k.ids)) |name| extensionOf(name) else "";
 }
 
 /// Adds to its place's totals. Space must already be reserved.
@@ -993,7 +1030,7 @@ fn told(x: *const Assets, number: u32) ?W.Asset {
         .lastUsed = seconds(u.last),
         .isMissing = u.missing,
         .isLoaded = u.loaded,
-        .isReadable = s.reader != null,
+        .isReadable = s.readerOf(x.saidType(k)) != null,
         .isHandled = by != null,
         .hasPicture = if (by) |h| h.picture != null else false,
         .hasSound = if (by) |h| h.sound != null else false,

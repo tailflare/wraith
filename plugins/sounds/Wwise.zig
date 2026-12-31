@@ -43,7 +43,7 @@ fn In(comptime partOf: fn (*Wwise, W.ByteReader, u64) reading.Error!?Part) type 
         fn sound(w: *Wwise, asset: W.Asset, data: W.ByteReader, item: u64) Error!W.Sound {
             const blob = try @This().read(w, asset, data, item);
             defer blob.owner.drop();
-            return w.o.open(blob, .wem);
+            return w.o.open(blob, .wem, .{});
         }
 
         fn read(w: *Wwise, asset: W.Asset, data: W.ByteReader, item: u64) Error!Skry.Blob {
@@ -57,7 +57,7 @@ fn In(comptime partOf: fn (*Wwise, W.ByteReader, u64) reading.Error!?Part) type 
 fn wemSound(w: *Wwise, _: W.Asset, data: W.ByteReader, _: u64) Error!W.Sound {
     const blob = try w.o.readAll(data);
     defer blob.owner.drop();
-    return w.o.open(blob, .wem);
+    return w.o.open(blob, .wem, .{});
 }
 
 fn bankPart(w: *Wwise, data: W.ByteReader, item: u64) reading.Error!?Part {

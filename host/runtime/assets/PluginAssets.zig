@@ -621,7 +621,7 @@ pub const Source = struct {
         const things = p.things;
         const s = try x.a.create(Source);
         errdefer x.a.destroy(s);
-        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .assets = x, .source = try x.sourceOf(things.id, title, options.savesNames), .game_files = p.game_files };
+        s.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .assets = x, .source = try x.sourceOf(things.id, title, options), .game_files = p.game_files };
         if (opens.table != null) s.reader = .{ .thing = &s.thing, .open = .init(things, opens) };
         errdefer if (s.reader) |*r| r.open.forget();
         try things.add(&s.thing);
@@ -879,7 +879,7 @@ const tests = struct {
         try t.init();
         defer t.deinit();
         const x = &t.assets;
-        const source = try x.sourceOf("example.first", "Files", false);
+        const source = try x.sourceOf("example.first", "Files", .{});
         const use = useOf(&.{hashOf(1)}, .asked);
         const old = x.used(source, use);
         for (0..Assets.most) |_| _ = x.used(source, use);
@@ -1129,6 +1129,26 @@ const tests = struct {
             return .none;
         }
     };
+
+    test "only the types a source reads are opened" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        var letters: Letters = .{};
+        const files = t.plugins[0].addSource("Files", .{ .reads = .from(&[_]skry.String{ .from("Letters"), .from("txt") }) }, .init(&letters, Letters.opens));
+        defer files.drop();
+        const path: W.AssetId = .{ .kind = .path, .scope = .empty, .text = .from("a/b.TXT"), .value = 0 };
+        var entries = [_]W.AssetEntry{ entryOf(&.{hashOf(1)}, "", 26), entryOf(&.{hashOf(5)}, "", 5), entryOf(&.{path}, "", 5) };
+        entries[0].type = .from("letters");
+        entries[1].type = .from("Numbers");
+        files.list(&entries);
+        const known = try t.assets.get(t.arena.allocator(), &.{ 0, 1, 2 });
+        try testing.expect(known[0].isReadable and !known[1].isReadable and known[2].isReadable);
+        const asker = &t.plugins[1];
+        const one = try asker.open(0);
+        one.drop();
+        try testing.expectError(error.Unsupported, asker.open(1));
+    }
 
     fn expectRead(expected: Bytes.Error![]const u8, from: W.ByteReader, offset: u64, size: u64) !void {
         const got = from.read(offset, size);

@@ -1,4 +1,4 @@
-//! Opens the sounds in CRI's `.acb` and `.awb`.
+//! Opens the sounds in CRI's `.acb` and `.awb`, and in the cue sheets Unreal keeps an `.acb` in.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -12,16 +12,21 @@ const Skry = wraith.Skry;
 const Cri = @This();
 
 o: Opener,
-handlers: [2]Skry.Owned = @splat(.none),
+handlers: [3]Skry.Owned = @splat(.none),
 
 const Error = Opener.Error;
 
 pub fn start(c: *Cri) void {
+    const acb: W.AssetHandler = .{ .sound = .init(c, Of(acbFile).sound), .items = .init(c, acbItems), .read = .init(c, Of(acbFile).read) };
     c.handlers = .{
-        c.o.handle("acb", .{ .sound = .init(c, Of(acbFile).sound), .items = .init(c, acbItems), .read = .init(c, Of(acbFile).read) }),
+        c.o.handle("acb", acb),
+        c.o.handle(cue_sheet, acb),
         c.o.handle("awb", .{ .sound = .init(c, Of(awbFile).sound), .items = .init(c, awbItems), .read = .init(c, Of(awbFile).read) }),
     };
 }
+
+/// CRI's class for one, with the `.acb` as its data.
+const cue_sheet = "SoundAtomCueSheet";
 
 /// Waits for what's being opened.
 pub fn stop(c: *Cri) void {
@@ -49,7 +54,7 @@ fn Of(comptime fileOf: fn (*Cri, *const W.Asset, W.ByteReader, u64) Error!File) 
 fn open(c: *Cri, file: File) Error!W.Sound {
     const bytes = file.blob.bytes.slice();
     const format = formatOf(bytes) orelse return c.o.fail(error.Unsupported, "its codec isn't supported", .{});
-    if (file.key == 0) return c.o.open(file.blob, format);
+    if (file.key == 0) return c.o.open(file.blob, format, .{});
     const size = std.math.cast(u32, bytes.len) orelse return c.o.explained(error.Unreadable);
     // The key's only taken from an `.awb`
     const head = Awb.headFor(size, file.key);
@@ -59,7 +64,7 @@ fn open(c: *Cri, file: File) Error!W.Sound {
     const to = @constCast(one.bytes.slice());
     @memcpy(to[0..head.len], &head);
     @memcpy(to[head.len..], bytes);
-    return c.o.open(one, .awb);
+    return c.o.open(one, .awb, .{});
 }
 
 fn formatOf(bytes: []const u8) ?W.SoundFormat {
@@ -113,7 +118,7 @@ fn acbFile(c: *Cri, asset: *const W.Asset, data: W.ByteReader, item: u64) Error!
     return c.fileIn(reader, id);
 }
 
-/// The `.awb` beside it that has what it streams.
+/// The `.awb` with what it streams, beside it unless it's a cue sheet.
 fn streamOf(c: *Cri, asset: *const W.Asset, acb: *const Acb, port: u32) Error!W.ByteReader {
     const stem = std.fs.path.stem(std.fs.path.basenamePosix(Opener.pathOf(asset)));
     const said = acb.streamName(port) orelse stem;
@@ -147,11 +152,16 @@ fn awbItems(c: *Cri, asset: W.Asset, data: W.ByteReader, into: W.AssetItems) Err
 /// The one an `.awb` goes with, or null.
 fn acbOf(c: *Cri, asset: *const W.Asset) Error!?Loaded {
     const stem = std.fs.path.stem(std.fs.path.basenamePosix(Opener.pathOf(asset)));
-    const name = std.mem.concat(c.o.a, u8, &.{ if (std.mem.endsWith(u8, stem, "_streamfiles")) stem[0 .. stem.len - "_streamfiles".len] else stem, ".acb" }) catch return c.o.explained(error.OutOfMemory);
-    defer c.o.a.free(name);
-    const file = try c.o.beside(asset, name) orelse return null;
-    defer file.drop();
-    return try .load(c, file);
+    const plain = if (std.mem.endsWith(u8, stem, "_streamfiles")) stem[0 .. stem.len - "_streamfiles".len] else stem;
+    // Unreal's are named twice, for the package and what's in it
+    for ([_][]const u8{ "acb", plain }) |ending| {
+        const name = std.mem.concat(c.o.a, u8, &.{ plain, ".", ending }) catch return c.o.explained(error.OutOfMemory);
+        defer c.o.a.free(name);
+        const file = try c.o.beside(asset, name) orelse continue;
+        defer file.drop();
+        return try .load(c, file);
+    }
+    return null;
 }
 
 fn awbFile(c: *Cri, _: *const W.Asset, data: W.ByteReader, item: u64) Error!File {
