@@ -25,6 +25,11 @@ pub fn start(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comp
     return startOn(.blocking, tasks, R, held, args, work);
 }
 
+/// As `start`, for long work that ends early once nobody wants its result: it's also given the promise's resolver, to ask if it's `cancelled`.
+pub fn checked(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+    return startOn(.checked, tasks, R, held, args, work);
+}
+
 /// As `start`, but on the task itself, for what waits on other calls and doesn't block.
 pub fn later(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     return startOn(.task, tasks, R, held, args, work);
@@ -35,7 +40,7 @@ pub fn stoppable(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, 
     return startOn(.stoppable, tasks, R, held, args, work);
 }
 
-fn startOn(comptime on: enum { blocking, task, stoppable }, tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
+fn startOn(comptime on: enum { blocking, checked, task, stoppable }, tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     const Job = struct {
         tasks: *Tasks,
         resolver: rt.Resolver,
@@ -51,7 +56,7 @@ fn startOn(comptime on: enum { blocking, task, stoppable }, tasks: *Tasks, compt
 
         fn run(j: *Job) void {
             switch (on) {
-                .blocking => j.tasks.fibers.runBlocking(j, elsewhere),
+                .blocking, .checked => j.tasks.fibers.runBlocking(j, elsewhere),
                 .task => j.call(),
                 .stoppable => {
                     j.stop.enter(j.tasks.fibers);
@@ -68,7 +73,7 @@ fn startOn(comptime on: enum { blocking, task, stoppable }, tasks: *Tasks, compt
         }
 
         fn call(j: *Job) void {
-            const given: R = @call(.auto, work, j.args ++ .{rt.holding(&j.resolver)});
+            const given: R = @call(.auto, work, j.args ++ (if (on == .checked) .{&j.resolver} else .{}) ++ .{rt.holding(&j.resolver)});
             // Nobody will take it
             if (j.resolver.cancelled()) drop(R, given);
             rt.resolve(j.resolver, given);

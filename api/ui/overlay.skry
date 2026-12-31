@@ -11,16 +11,43 @@ enum OverlayLayer {
 /// `direction` is 1 long.
 struct Ray { from: Math.Vec3d, direction: Math.Vec3d }
 
-/// The shapes a bone can be drawn as.
+/// The shapes a bone can be drawn as, from its joint to each of its children's.
 enum BoneShape {
-    /// A line from its parent.
     line,
+
+    /// Two pyramids, the wide end by its joint.
+    octahedron,
+
+    /// A thick line, the same from any distance.
+    stick,
+
+    /// As thick all along, so it shows how it's twisted.
+    box,
+
+    /// Round, and as wide at each end as the joint there.
+    envelope,
+}
+
+/// How every skeleton looks, in all tools.
+[Saved, Label("Skeletons"), Order(1)]
+struct SkeletonSettings {
+    [Label("Bone shape")]
+    shape: BoneShape = line,
 }
 
 struct SkeletonStyle {
-    shape: BoneShape = line,
+    /// Null for the player's, from `SkeletonSettings`.
+    shape: ?BoneShape = null,
+
     color: u32,
+
+    /// Of a `line`.
     thickness: f32 = 1.5,
+
+    /// Which bones are in `pickedColor` instead.
+    picked: []const PartId = {},
+
+    pickedColor: u32 = 0xFFFFFFFF,
 
     /// Of a dot at each joint, 0 for none.
     joints: f32 = 2,
@@ -53,6 +80,9 @@ trait WorldDraw {
 
     /// Its position on the screen, which can be outside it. Null if it's behind the camera.
     fn project(at: Math.Vec3d) ?Math.Vec2f;
+
+    /// How big the picture is, from `project`'s 0,0.
+    fn size() Math.Vec2f;
 
     /// The camera's position.
     fn eye() Math.Vec3d;
@@ -131,6 +161,12 @@ trait Overlay {
 
     /// Draws in the game's world, over the game and live pictures, while a camera is pushed. Runs on the thread of whoever draws it.
     fn world(options: WorldDrawingOptions, draw: fn(draw: Ui.Draw, world: WorldDraw) void) ?WorldDrawing;
+
+    /// Draws in a world that isn't the game's, like a preview's, before it returns. `view` is from the world to the camera, and `projection` from there to all of `size`.
+    fn drawWorld(draw: Ui.Draw, size: Math.Vec2f, view: Math.Mat4d, projection: Math.Mat4d, paint: fn(world: WorldDraw) void) void;
+
+    /// Adds a list to pick how bones look, which is the same in every tool.
+    fn boneShapes(ui: Ui.View) void;
 
     /// A gizmo, hidden until shown. `moved` gets the new positions each frame of a drag, and `done` is called at the end.
     fn gizmo(options: GizmoOptions, moved: fn(to: []const Transform, done: bool) void) ?Gizmo;

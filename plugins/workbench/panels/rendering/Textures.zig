@@ -6,12 +6,12 @@ const described = @import("../../Described.zig");
 const details = @import("details.zig");
 const label = @import("../frames/label.zig");
 const names = @import("names.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Order = @import("Order.zig");
 const Replacing = @import("../../Replacing.zig");
 const Scope = @import("scope.zig").Scope;
 const Shared = @import("../../Shared.zig");
-const Span = @import("../../places/Span.zig");
+const Span = @import("plugins_shared").Span;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
@@ -60,7 +60,7 @@ pub fn close(p: *Textures) void {
 }
 
 pub fn used(p: *Textures) void {
-    if (p.picked != null) p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+    if (p.picked != null) p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
 pub fn seen(p: *Textures) void {
@@ -187,14 +187,14 @@ fn draw(p: *Textures, d: Ui.Draw, all: Vec2f) void {
 fn pick(p: *Textures, x: W.SeenTexture) void {
     p.picked = x;
     p.shared.rendering.select(.{ .texture = x });
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+    p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
     p.view.changed();
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Textures = @ptrCast(@alignCast(ctx));
     const x = p.picked orelse return ui.with(.{ .tone = .quiet }).text("Select a texture to see more.");
-    try details.texture(.init(ui, a, p.shared, null), &x, null);
+    try details.texture(.init(ui, a, &p.shared.common, null), &x, null);
 }
 
 // Actions

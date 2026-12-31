@@ -2,11 +2,11 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const disk = @import("../../disk.zig");
+const disk = @import("plugins_shared").disk;
 const names = @import("names.zig");
-const Page = @import("../../Described.zig").Page;
+const Page = @import("plugins_shared").Page;
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Text = lib_view.Text;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");

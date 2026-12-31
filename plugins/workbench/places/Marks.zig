@@ -3,7 +3,7 @@
 const std = @import("std");
 const copied = @import("lib_memory").copied;
 const W = @import("wraith").Wraith;
-const units = @import("../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Marks = @This();

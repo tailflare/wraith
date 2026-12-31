@@ -2,7 +2,7 @@ namespace Wraith;
 
 /// One of the things to choose from.
 struct ChooserItem {
-    /// The caller's.
+    /// The same however the list changes, like a row or a hash of its name, never its place.
     id: u64,
 
     name: string,

@@ -114,7 +114,19 @@ pub fn read(l: *Live, entity: W.EntityId) ?Found {
     return .{ .value = f.at(i) orelse return null, .generation = f.number };
 }
 
-/// Reads every one for the next frames. Any thread.
+/// As `read`, but doesn't keep it updating.
+pub fn peek(l: *Live, entity: W.EntityId) ?dyn.Value {
+    const i = blk: {
+        l.lock.lockShared();
+        defer l.lock.unlockShared();
+        break :blk (l.slots.get(entity) orelse return null).at;
+    };
+    const f = l.current.load(.acquire) orelse return null;
+    if (i >= f.entries.items.len or f.entries.items[i].entity != entity) return null;
+    return f.at(i);
+}
+
+/// Reads every one for the next frames, in turns over a few of them. Any thread.
 pub fn wantAll(l: *Live) void {
     l.want(&l.all);
 }
@@ -211,6 +223,25 @@ pub fn has(l: *const Live, entity: W.EntityId) bool {
 /// Whether it has a value, or hasn't been read yet.
 pub fn mayHave(l: *const Live, entity: W.EntityId) bool {
     return !l.missing.isSet((l.slots.get(entity) orelse return false).at);
+}
+
+/// An entity whose value's as it was in the last frame.
+pub const Carried = struct { entity: W.EntityId, slot: u32 };
+
+/// Has `f` have what the newest does of each of `all` that wasn't read into it.
+pub fn carry(l: *const Live, f: *Frame, all: []const Carried) void {
+    const was = l.current.raw orelse return;
+    for (all) |one| {
+        const i = one.slot;
+        if (i >= was.entries.items.len or @backingInt(f.entries.items[i].entity) != 0) continue;
+        const e = was.entries.items[i];
+        // The slot was another's
+        if (e.entity != one.entity) continue;
+        f.entries.items[i] = e;
+        if (e.of == null) continue;
+        const n = @min(f.stride, was.stride);
+        @memcpy(f.bytes.items[i * f.stride ..][0..n], was.bytes.items[i * was.stride ..][0..n]);
+    }
 }
 
 /// Notes which of `slots`, read into `f`, have no value. True if that changed.

@@ -56,6 +56,9 @@ enum SoundFormat {
     /// Ogg Vorbis.
     ogg,
 
+    /// In an Ogg, or as Unreal has it.
+    opus,
+
     mp3,
 
     /// Alone or in an MP4.
@@ -70,11 +73,17 @@ enum SoundFormat {
     /// CRI's older one.
     adx,
 
+    /// The first in CRI's `.awb`, for one encrypted with a key that's partly in there.
+    awb,
+
     /// FMOD's, as Unity's sounds are. The first one in it.
     fsb,
 
     /// Wwise's.
     wem,
+
+    /// Bink Audio, alone or as Unreal has it.
+    bink,
 }
 
 /// What a sound's file doesn't say.
@@ -130,6 +139,15 @@ trait Playing: Skry.Owned {
 
     /// Ends it for good.
     fn stop() void;
+}
+
+/// How our tools play assets' sounds.
+[Saved, Hidden] struct SoundPlayer {
+    /// 1 for unchanged.
+    volume: f32 = 1,
+
+    /// The game's muted while one plays.
+    mutesGame: bool = false,
 }
 
 /// Windows' own, as the player set them up.

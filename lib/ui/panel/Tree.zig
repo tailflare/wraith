@@ -226,7 +226,7 @@ pub const What = union(enum) {
     pick: struct { label: [:0]const u8, choices: []const Choice, value: i64, changed: Given("pick", 4) },
     find: struct { label: [:0]const u8, now: [:0]const u8, value: i64, choices: Given("find", 4), changed: Given("find", 5) },
     chord: struct { label: [:0]const u8, now: [:0]const u8, changed: Given("chord", 3) },
-    tabs: struct { labels: []const [:0]const u8, picked: u32, changed: Given("tabs", 3) },
+    tabs: struct { labels: []const [:0]const u8, picked: u32, changed: Given("tabs", 3), taken: Given("tabs", 3) = .none },
 
     command: struct { label: [:0]const u8, icon: ?u16, keys: []const Ui.Chord, run: Given("command", 3) },
 

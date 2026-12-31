@@ -12,6 +12,7 @@ const Editors = @import("ui/Editors.zig");
 const Panels = @import("ui/Panels.zig");
 const Places = @import("ui/Places.zig");
 const Tools = @import("ui/Tools.zig");
+const Added = @import("ui/Added.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Drawers = @import("drawers/Drawers.zig");
 const Details = @import("scene/Details.zig");
@@ -27,6 +28,10 @@ windows: Windows,
 overlay: Overlay,
 drawers: Drawers,
 details: Details,
+
+/// What plugins add to every tool.
+added: Added,
+
 editors: Editors,
 
 /// Where the player leaves its windows.
@@ -60,6 +65,7 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.overlay = .init(heaps.overlay);
     d.drawers = .init(heaps.overlay);
     d.details = .init(heaps.overlay);
+    d.added = .init(heaps.overlay);
     d.editors = .init(heaps.overlay);
     d.places = .{};
     d.providers = .{ .a = heaps.overlay };
@@ -80,6 +86,7 @@ pub fn deinit(d: *Display, out: ?*Writer) bool {
     d.overlay.deinit();
     d.drawers.deinit();
     d.details.deinit();
+    d.added.deinit();
     d.editors.deinit();
     d.providers.deinit();
     const silent = d.audio.deinit();
@@ -92,6 +99,8 @@ test {
     _ = Input;
     _ = Windows;
     _ = Tools;
+    _ = Added;
+    _ = @import("ui/ToolViews.zig");
     _ = Panels;
     _ = Places;
     _ = Editors;

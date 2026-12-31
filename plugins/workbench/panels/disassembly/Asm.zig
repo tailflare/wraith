@@ -6,8 +6,8 @@ const lib_view = @import("lib_view");
 const rt = @import("skry_rt_zig");
 const wraith = @import("wraith");
 const Shared = @import("../../Shared.zig");
-const bytes_ = @import("../../places/bytes.zig");
-const units = @import("../../units.zig");
+const bytes_ = @import("plugins_shared").bytes;
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = wraith.skry;
 const Text = lib_view.Text;
@@ -88,7 +88,7 @@ fn apply(x: *Asm) void {
     if (x.shared.patches.writeAsm(o.address, o.bytes.len, code, o.bytes)) x.stop() else |err| x.problem.set(x.shared.a, x.shared.why(err)) catch {};
 }
 
-/// Goes in the Inspector, while asm is being written.
+/// Goes in Details, while asm is being written.
 pub fn build(x: *Asm, a: std.mem.Allocator, ui: Ui.View) void {
     const o = x.over orelse return;
     const head = ui.row();

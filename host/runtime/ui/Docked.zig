@@ -9,11 +9,18 @@ const Themes = @import("shared_themes");
 const Tool = @import("Tool.zig");
 const wraith = @import("wraith");
 const Things = @import("../Things.zig");
+const Added = @import("Added.zig");
 const DockPanel = @import("DockPanel.zig");
+const PluginScene = @import("../scene/PluginScene.zig");
+const ToolDetails = @import("../scene/ToolDetails.zig");
+const ToolViews = @import("ToolViews.zig");
 const Bar = @import("../overlay/Bar.zig");
 const Mode = @import("DockMode.zig");
 const Build = @import("Panels.zig").Build;
 const Places = @import("Places.zig");
+const Relay = @import("../drawers/Relay.zig");
+const ToolDocument = @import("ToolDocument.zig");
+const ToolPanel = @import("ToolPanel.zig");
 const ToolThread = @import("ToolThread.zig");
 const Picking = @import("../files/Picking.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -29,6 +36,10 @@ const log = std.log.scoped(.tools);
 
 pub const Frame = @typeInfo(@TypeOf(W.Tools.add)).@"fn".param_types[2].?;
 const Arrange = Mode.Arrange;
+const OpenedFn = @typeInfo(@TypeOf(W.Tool.takes)).@"fn".param_types[1].?;
+const Opened = Things.Callback(OpenedFn);
+const AddedFn = @typeInfo(@TypeOf(W.Tool.takes)).@"fn".param_types[2].?;
+const AddedPanel = Things.Callback(AddedFn);
 
 const status_h = 27;
 
@@ -57,6 +68,9 @@ thing: Things.Thing,
 a: std.mem.Allocator,
 tool: *Tool = undefined,
 tile: ?*Bar.Tile = null,
+
+/// For its documents about entities. Null in tests.
+scene: ?*PluginScene,
 
 /// How its tile is.
 state: Ui.TileState = .{},
@@ -92,6 +106,9 @@ theme: ?W.Theme = null,
 size: math.Size,
 
 place: Places.Named,
+
+/// What `details` gives.
+added_details: ToolDetails,
 saved: ?Layout = null,
 
 /// What `saved` is in.
@@ -127,6 +144,22 @@ doing: std.ArrayList(Ask) = .empty,
 pages: std.ArrayList(*Dock.Page) = .empty,
 
 modes: std.ArrayList(*Mode) = .empty,
+
+/// It takes panels plugins add, which are here, and `Added.changes` when they were found.
+takes_panels: bool = false,
+
+taken: std.ArrayList(*ToolPanel) = .empty,
+found: ?u32 = null,
+
+/// Its documents about things, those still to be opened, and what's told of each. Null if it has none.
+documents: std.ArrayList(*ToolDocument) = .empty,
+
+opened: ?*Opened = null,
+
+/// What's told of each of `taken`.
+added_panel: ?*AddedPanel = null,
+
+subjects: std.ArrayList(*Subject) = .empty,
 
 /// The layout used if the plugin gives none.
 plain: Mode,
@@ -170,6 +203,35 @@ const Strip = struct {
     }
 };
 
+/// Something to open a document about, with its text.
+pub const Subject = struct {
+    arena: std.heap.ArenaAllocator,
+    what: W.Subject,
+
+    fn of(a: std.mem.Allocator, what: W.Subject) error{OutOfMemory}!*Subject {
+        const s = try a.create(Subject);
+        errdefer a.destroy(s);
+        s.* = .{ .arena = .init(a), .what = what };
+        errdefer s.arena.deinit();
+        const value = what.get() orelse return s;
+        if (value == .named) {
+            const text = s.arena.allocator();
+            s.what = .of(.{ .named = .{
+                .kind = .from(try text.dupe(u8, value.named.kind.slice())),
+                .name = .from(try text.dupe(u8, value.named.name.slice())),
+                .title = .from(try text.dupe(u8, value.named.title.slice())),
+                .icon = .from(try text.dupe(u8, value.named.icon.slice())),
+            } });
+        }
+        return s;
+    }
+
+    pub fn free(s: *Subject, a: std.mem.Allocator) void {
+        s.arena.deinit();
+        a.destroy(s);
+    }
+};
+
 const Ask = union(enum) {
     /// Has a reference.
     focus: *DockPanel,
@@ -194,6 +256,17 @@ const Ask = union(enum) {
     /// A `Dock.Out.id`.
     raise: u32,
 
+    /// It takes panels, and has documents about things if there's one.
+    takes: struct { opened: ?*Opened, added: ?*AddedPanel },
+
+    subject: *Subject,
+
+    /// Has a reference.
+    close: *ToolDocument,
+
+    /// A view of it by its id, to a document of its own, likewise. The mouse has it if it's `held`.
+    move_out: struct { document: *ToolDocument, id: u64, held: bool },
+
     /// It isn't done.
     fn forget(one: Ask, x: *Docked) void {
         switch (one) {
@@ -210,20 +283,27 @@ const Ask = union(enum) {
             .add_mode => |m| m.destroy(),
             .part => |p| x.letGoPart(p.strip),
             .pick => |p| p.leave(),
+            .takes => |t| {
+                if (t.opened) |s| x.letGoTold(s);
+                if (t.added) |s| x.letGoTold(s);
+            },
+            .move_out => |m| m.document.thing.unref(),
+            .subject => |s| s.free(x.a),
+            .close => |d| d.thing.unref(),
             .mode, .put_back, .raise => {},
         }
     }
 };
 
 /// Null, with `framed` dropped, if Windows won't or its plugin's unloading.
-pub fn create(things: *Things, options: W.ToolOptions, framed: Frame) ?*Docked {
-    return tryCreate(things, options, framed) catch |err| {
+pub fn create(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, framed: Frame) ?*Docked {
+    return tryCreate(things, scene, options, framed) catch |err| {
         if (err != error.Closing) log.warn("can't open {s}'s tool: {t}", .{ things.id, err });
         return null;
     };
 }
 
-fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
+fn tryCreate(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, framed: Frame) !*Docked {
     const a = things.display.overlay.a;
     const x = make: {
         errdefer framed.drop();
@@ -231,7 +311,7 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
         const x = try a.create(Docked);
         errdefer a.destroy(x);
         // References for its holder, itself until it ends, and its window
-        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined, .size = options.size, .place = undefined, .saved_in = .init(a), .resets = undefined };
+        x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .scene = scene, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined, .size = options.size, .place = undefined, .added_details = .{ .things = things, .scene = scene, .arena = .init(a) }, .saved_in = .init(a), .resets = undefined };
         errdefer x.arena.deinit();
         errdefer x.saved_in.deinit();
         x.themes = try .read(x.arena.allocator());
@@ -240,6 +320,7 @@ fn tryCreate(things: *Things, options: W.ToolOptions, framed: Frame) !*Docked {
         const places = &things.display.places;
         x.resets = places.resets.load(.acquire);
         x.place = try .copy(.{ .places = places, .chosen = things.settings.store.chosen, .plugin = things.id, .key = options.key.slice() }, x.arena.allocator());
+
         x.in_game = x.place.inGame();
         x.saved = x.place.read(x.saved_in.allocator(), Layout);
         try things.addProviding(&x.thing, .{ .kind = .tool, .name = options.key.slice() });
@@ -311,6 +392,7 @@ pub fn ends(t: *Things.Thing) void {
 
 fn destroy(t: *Things.Thing) void {
     const x = t.as(Docked);
+    x.added_details.deinit();
     x.arena.deinit();
     x.saved_in.deinit();
     x.a.destroy(x);
@@ -321,6 +403,7 @@ fn ended(ctx: *anyopaque) void {
     const x = of(ctx);
     const things = x.thing.things;
     things.display.windows.front.say(x, false);
+    things.display.added.left(x);
     x.lock.lock();
     x.over = true;
     std.mem.swap(std.ArrayList(Ask), &x.asks, &x.doing);
@@ -330,6 +413,14 @@ fn ended(ctx: *anyopaque) void {
     for (x.doing.items) |one| one.forget(x);
     x.doing.deinit(x.a);
     x.asks.deinit(x.a);
+    for (x.taken.items) |t| t.letGo();
+    x.taken.deinit(x.a);
+    for (x.subjects.items) |s| s.free(x.a);
+    x.subjects.deinit(x.a);
+    for (x.documents.items) |d| d.letGo();
+    x.documents.deinit(x.a);
+    if (x.opened) |s| x.letGoTold(s);
+    if (x.added_panel) |s| x.letGoTold(s);
     for (x.modes.items) |m| m.destroy();
     x.modes.deinit(x.a);
     x.plain.deinit();
@@ -349,6 +440,12 @@ fn ended(ctx: *anyopaque) void {
 fn letGoPart(x: *Docked, s: *Strip) void {
     s.view.destroy();
     s.build.end();
+    x.a.destroy(s);
+}
+
+/// An `Opened` or an `AddedPanel`.
+fn letGoTold(x: *Docked, s: anytype) void {
+    s.end();
     x.a.destroy(s);
 }
 
@@ -425,7 +522,95 @@ pub fn focus(x: *Docked) void {
 }
 
 pub fn add(x: *Docked, options: W.DockPanelOptions, build: Build) W.DockPanel {
-    return .from(DockPanel.create(x, options, build) orelse return .none);
+    return .from(DockPanel.create(x, options, build, .its_own) orelse return .none);
+}
+
+pub fn takes(x: *Docked, opened: OpenedFn, added: AddedFn) void {
+    const one = x.told(Opened, opened) catch return added.drop();
+    const what: Ask = .{ .takes = .{ .opened = one, .added = x.told(AddedPanel, added) catch {
+        if (one) |s| x.letGoTold(s);
+        return;
+    } } };
+    if (!x.ask(what)) return what.forget(x);
+    if (one != null) x.thing.things.display.added.shows(x) catch log.err("Out of memory for documents in {s}", .{x.name});
+}
+
+/// Null for none. It's dropped on an error.
+fn told(x: *Docked, comptime T: type, function: anytype) error{OutOfMemory}!?*T {
+    if (function.table == null) return null;
+    const s = x.a.create(T) catch |err| {
+        function.drop();
+        return err;
+    };
+    s.* = .init(x.thing.things, function);
+    return s;
+}
+
+/// Whether it's asked to.
+pub fn tryOpenDocument(x: *Docked, what: W.Subject) bool {
+    const s = Subject.of(x.a, what) catch return false;
+    if (!x.ask(.{ .subject = s })) {
+        s.free(x.a);
+        return false;
+    }
+    x.focus();
+    return true;
+}
+
+pub fn openDocument(x: *Docked, what: W.Subject) void {
+    _ = x.tryOpenDocument(what);
+}
+
+/// A document of `ToolDocument`'s.
+pub fn addDocument(x: *Docked, options: W.DockPanelOptions, build: Build) W.DockPanel {
+    return .from(DockPanel.create(x, options, build, .added) orelse return .none);
+}
+
+pub fn closeDocument(x: *Docked, d: *ToolDocument) void {
+    d.thing.ref();
+    if (!x.ask(.{ .close = d })) d.thing.unref();
+}
+
+/// It's been closed. One that has only a view that was moved to it gives that back.
+pub fn forgetDocument(x: *Docked, d: *ToolDocument) void {
+    _ = x.documents.orderedRemove(std.mem.findScalar(*ToolDocument, x.documents.items, d) orelse return);
+    if (d.views.is_moved and d.views.all.items.len > 0) if (x.documentOf(d.what.what)) |to| {
+        d.views.moveTo(d.views.all.items[0].id, to.views) catch {};
+        to.panel.changed();
+    };
+    d.letGo();
+}
+
+/// The one with all its views that weren't moved. Its thread only, as the next three.
+fn documentOf(x: *const Docked, what: W.Subject) ?*ToolDocument {
+    for (x.documents.items) |d| if (!d.views.is_moved and d.isOf(what)) return d;
+    return null;
+}
+
+/// Whether the view with `id` of what `d` is about is in a document of its own.
+pub fn hasMoved(x: *const Docked, d: *const ToolDocument, id: u64) bool {
+    for (x.documents.items) |one| if (one.views.is_moved and one.isOf(d.what.what) and one.views.titleOf(id) != null) return true;
+    return false;
+}
+
+/// All that are about what `d` is.
+pub fn rename(x: *Docked, d: *ToolDocument, name: []const u8, title: []const u8) void {
+    const was = d.what.what;
+    for (x.documents.items) |one| if (one.isOf(was)) one.rename(name, title);
+}
+
+/// Before its next frame. With `held`, it's dragged on from there.
+pub fn moveOut(x: *Docked, d: *ToolDocument, id: u64, held: bool) void {
+    d.thing.ref();
+    if (!x.ask(.{ .move_out = .{ .document = d, .id = id, .held = held } })) d.thing.unref();
+}
+
+pub fn details(x: *Docked) W.ToolDetails {
+    return .from(&x.added_details);
+}
+
+pub fn views(x: *Docked) W.ToolViews {
+    return .from(ToolViews.create(x, x.scene) catch return .none);
 }
 
 pub fn mode(x: *Docked, label: []const u8, how: Arrange) void {
@@ -473,7 +658,7 @@ fn setPart(x: *Docked, which: Part, build: Build) void {
 }
 
 pub fn commands(x: *Docked, menu: Ui.View) void {
-    kit.Panel.addCommands(menu, .{ .ctx = x, .func = commandsOfUsed }, .none);
+    Relay.addCommands(menu, .{ .ctx = x, .func = commandsOfUsed }, .none);
 }
 
 pub fn setTheme(x: *Docked, theme: ?W.Theme) void {
@@ -500,7 +685,7 @@ fn commandsOfUsed(ctx: *anyopaque, m: *kit.Menu) void {
 
 /// Adds a command for each of its panels.
 pub fn panels(x: *Docked, menu: Ui.View) void {
-    kit.Panel.addCommands(menu, .{ .ctx = x, .func = commandsOfPanels }, .none);
+    Relay.addCommands(menu, .{ .ctx = x, .func = commandsOfPanels }, .none);
 }
 
 fn commandsOfPanels(ctx: *anyopaque, m: *kit.Menu) void {
@@ -520,8 +705,100 @@ fn commandsOfPanels(ctx: *anyopaque, m: *kit.Menu) void {
     if (d.find(&p.page) != null) p.setOpen(false) else p.focus();
 }
 
+/// Finds the panels plugins have added since, and lets go of those that are over.
+fn followTaken(x: *Docked) void {
+    if (!x.takes_panels) return;
+    const s = &x.thing.things.display.added;
+    const now = s.changes.load(.acquire);
+    if (x.found != now) {
+        x.found = now;
+        x.findTaken(s) catch log.err("Out of memory for panels in {s}", .{x.name});
+    }
+    for (x.taken.items) |t| t.follow();
+}
+
+fn findTaken(x: *Docked, s: *Added) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(x.a);
+    defer arena.deinit();
+    const kinds = try s.panels(arena.allocator(), x.place.key);
+    defer for (kinds) |k| k.thing.unref();
+    var i: usize = 0;
+    while (i < x.taken.items.len) {
+        const t = x.taken.items[i];
+        if (std.mem.findScalar(*Added.Kind, kinds, t.kind) != null) {
+            i += 1;
+            continue;
+        }
+        _ = x.taken.orderedRemove(i);
+        t.letGo();
+    }
+    for (kinds) |k| {
+        const is_here = for (x.taken.items) |t| {
+            if (t.kind == k) break true;
+        } else false;
+        if (is_here) continue;
+        try x.taken.ensureUnusedCapacity(x.a, 1);
+        const t = ToolPanel.create(x, k) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.Closing => continue,
+        };
+        x.taken.appendAssumeCapacity(t);
+        tellOf(x.added_panel, W.ToolPart, t);
+    }
+}
+
+/// Opens the documents it's been asked for.
+fn tellSubjects(x: *Docked) void {
+    defer x.subjects.clearRetainingCapacity();
+    for (x.subjects.items) |s| {
+        const is_open = x.documentOf(s.what);
+        if (is_open) |d| d.focus();
+        if (is_open != null or x.opened == null) {
+            s.free(x.a);
+            continue;
+        }
+        _ = x.newDocument(s, null) catch |err| {
+            s.free(x.a);
+            if (err == error.OutOfMemory) log.err("Out of memory for a document in {s}", .{x.name});
+        };
+    }
+}
+
+/// Takes `s` if it opens.
+fn newDocument(x: *Docked, s: *Subject, from: ?ToolDocument.Moved) error{ OutOfMemory, Closing }!*ToolDocument {
+    try x.documents.ensureUnusedCapacity(x.a, 1);
+    const d = try ToolDocument.create(x, s, from);
+    x.documents.appendAssumeCapacity(d);
+    tellOf(x.opened, W.ToolDocument, d);
+    return d;
+}
+
+/// Gives `callback` `one`, with a reference, as a `T`.
+fn tellOf(callback: anytype, comptime T: type, one: anytype) void {
+    const s = callback orelse return one.drop();
+    if (!s.enter()) return one.drop();
+    defer s.leave();
+    s.invoke(.{T.from(one)});
+}
+
+/// Beside the one it's from, or with the mouse.
+fn takeOut(x: *Docked, from: *ToolDocument, id: u64, held: bool) error{ OutOfMemory, Closing }!void {
+    if (from.isGone() or from.views.titleOf(id) == null) return;
+    const s = try Subject.of(x.a, from.what.what);
+    const d = x.newDocument(s, .{ .from = from, .id = id }) catch |err| {
+        s.free(x.a);
+        return err;
+    };
+    from.panel.changed();
+    const p: *DockPanel = @ptrCast(@alignCast(d.panel.self.?));
+    try x.show(p);
+    if (held and c.ImGui_GetIO().*.MouseDown[0]) x.dock().grab(&p.page);
+}
+
 /// Handles requests since the last frame.
 fn follow(x: *Docked) void {
+    x.followTaken();
+    for (x.documents.items) |d| d.follow();
     // What comes and goes by itself isn't the player's change
     var changes = false;
     var gone: ?*DockPanel = null;
@@ -779,6 +1056,17 @@ fn do(x: *Docked, one: Ask) void {
         },
         .title => |t| return t.panel.take(.{ .title = t.title }),
         .closing => |o| return o.panel.take(.{ .closing = o.run }),
+        .takes => |t| {
+            x.takes_panels = true;
+            if (x.opened) |old| x.letGoTold(old);
+            if (x.added_panel) |old| x.letGoTold(old);
+            x.opened = t.opened;
+            x.added_panel = t.added;
+            return;
+        },
+        .subject => |s| return x.subjects.append(x.a, s) catch s.free(x.a),
+        .close => |d| x.forgetDocument(d),
+        .move_out => |m| x.takeOut(m.document, m.id, m.held) catch |err| log.warn("can't move a view in {s}: {t}", .{ x.name, err }),
         .raise => |id| for (x.dock().outs.items) |o| if (o.id == id) if (x.on.windowOf(o.viewport)) |its| its.focus(),
     }
     one.forget(x);
@@ -864,6 +1152,7 @@ fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
         if (x.tile) |tile| tile.setState(x.state);
     }
     x.thing.things.display.windows.front.say(x, state.open and state.focused);
+    if (state.open and state.focused) x.thing.things.display.added.used(x);
     if (!state.open and x.seen) x.tell(false);
 }
 
@@ -901,6 +1190,7 @@ fn draw(ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void {
     x.follow();
     x.tell(true);
     x.follow();
+    x.tellSubjects();
     x.maximized = tool.window.isMaximized();
     tool.shown.?.opacity = x.thing.things.display.overlay.opacity.load(.monotonic);
     {

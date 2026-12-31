@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
-const Code = @import("../../places/Code.zig");
-const Span = @import("../../places/Span.zig");
+const Code = @import("plugins_shared").Code;
+const Span = @import("plugins_shared").Span;
 const Transcript = @import("Transcript.zig");
 const Value = @import("Value.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;

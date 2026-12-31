@@ -3,8 +3,8 @@
 const std = @import("std");
 const Rates = @import("../Rates.zig");
 const Shared = @import("../Shared.zig");
-const units = @import("../units.zig");
-const listing = @import("Rows.zig");
+const units = @import("plugins_shared").units;
+const listing = @import("plugins_shared").Rows;
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 

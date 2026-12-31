@@ -1,10 +1,11 @@
 //! Files: the ones the game and Wraith have used or looked for, and the latest activity.
 
 const std = @import("std");
-const disk = @import("../disk.zig");
+const disk = @import("plugins_shared").disk;
 const Shared = @import("../Shared.zig");
-const units = @import("../units.zig");
-const listing = @import("Rows.zig");
+const paths = @import("plugins_shared").paths;
+const units = @import("plugins_shared").units;
+const listing = @import("plugins_shared").Rows;
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
@@ -67,11 +68,11 @@ const File = struct {
     }
 
     fn name(r: File) []const u8 {
-        return nameOf(r.path());
+        return paths.nameOf(r.path());
     }
 
     fn folder(r: File) []const u8 {
-        return folderOf(r.path());
+        return paths.folderOf(r.path());
     }
 
     /// Every time it looked, it wasn't there or couldn't be had.
@@ -177,7 +178,7 @@ const Done = struct {
             0 => units.since(a, r.ago),
             1 => r.by,
             2 => if (r.d.count > 1) units.say(a, "{s} x{d}", .{ r.did(), r.d.count }) else r.did(),
-            3 => nameOf(r.d.path.slice()),
+            3 => paths.nameOf(r.d.path.slice()),
             4 => if (r.moves()) units.size(a, r.d.bytes) else "",
             5 => if (r.moves() and r.d.offset >= 0) units.say(a, "{X}", .{@as(u64, @intCast(r.d.offset))}) else "",
             6 => if (r.replaced.len > 0) r.replaced else switch (r.d.kind) {
@@ -186,7 +187,7 @@ const Done = struct {
                 else => "",
             },
             7 => units.say(a, "{d}", .{r.d.thread}),
-            else => folderOf(r.d.path.slice()),
+            else => paths.folderOf(r.d.path.slice()),
         };
     }
 
@@ -350,15 +351,6 @@ fn takeDone(p: *GameFiles) !void {
     }
 }
 
-pub fn nameOf(path: []const u8) []const u8 {
-    const name = std.fs.path.basenameWindows(path);
-    return if (name.len == 0) path else name;
-}
-
-pub fn folderOf(path: []const u8) []const u8 {
-    return std.fs.path.dirnameWindows(path) orelse "";
-}
-
 /// Explains an NTSTATUS, for common ones from opening files.
 fn reason(a: std.mem.Allocator, status: u32) []const u8 {
     return switch (status) {
@@ -373,16 +365,4 @@ fn reason(a: std.mem.Allocator, status: u32) []const u8 {
         0xC0000056 => "being deleted",
         else => units.say(a, "{X:0>8}", .{status}),
     };
-}
-
-const tests = struct {
-    test "a path's name and folder" {
-        try std.testing.expectEqualStrings("a.pak", nameOf("C:\\Example\\a.pak"));
-        try std.testing.expectEqualStrings("C:\\", nameOf("C:\\"));
-        try std.testing.expectEqualStrings("C:\\Example", folderOf("C:\\Example\\a.pak"));
-    }
-};
-
-test {
-    _ = tests;
 }

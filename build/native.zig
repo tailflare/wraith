@@ -1,4 +1,4 @@
-//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, libvorbis, vgmstream and Dear ImGui.
+//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, libvorbis, libopus, vgmstream and Dear ImGui.
 
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
@@ -93,15 +93,17 @@ pub fn quickjs(t: T) *std.Build.Module {
     return tc.mod;
 }
 
-/// vgmstream, for games' own sound formats, and libvorbis, which it uses too. Without what else it can use: FFmpeg, mpg123, CELT and Speex.
+/// vgmstream, for games' own sound formats, libvorbis, which it uses too, and libopus. Without what else it can use: FFmpeg, mpg123, CELT and Speex.
 pub fn audio(t: T) *std.Build.Module {
     const b = t.b;
     const vgmstream = b.dependency("vgmstream", .{}).path("src");
     const vorbis = b.dependency("libvorbis", .{});
     const ogg = b.dependency("libogg", .{});
+    const opus = b.dependency("libopus", .{});
     const header = b.addWriteFiles().add("audio_api.h",
         \\#define OV_EXCLUDE_STATIC_CALLBACKS
         \\#include <vorbis/vorbisfile.h>
+        \\#include <opus_multistream.h>
         \\#include <libvgmstream.h>
         \\
     );
@@ -113,6 +115,7 @@ pub fn audio(t: T) *std.Build.Module {
         tc.addIncludePath(dir);
         lib.root_module.addIncludePath(dir);
     }
+    tc.addIncludePath(opus.path("include"));
     lib.root_module.addIncludePath(vorbis.path("lib"));
     // They lean on wrapping integer maths, and assert what a damaged file can say
     const flags = &[_][]const u8{ "-w", "-DNDEBUG", "-fno-sanitize=undefined" };
@@ -122,11 +125,30 @@ pub fn audio(t: T) *std.Build.Module {
         .files = &.{ "analysis.c", "bitrate.c", "block.c", "codebook.c", "envelope.c", "floor0.c", "floor1.c", "info.c", "lookup.c", "lpc.c", "lsp.c", "mapping0.c", "mdct.c", "psy.c", "registry.c", "res0.c", "sharedbook.c", "smallft.c", "synthesis.c", "vorbisfile.c", "window.c" },
         .flags = flags,
     });
+    // On its own, as it has headers of the same names as libvorbis'
+    const opus_lib = b.addLibrary(.{ .name = "opus", .linkage = .static, .root_module = t.cModule() });
+    opus_lib.root_module.optimize = lib.root_module.optimize;
+    for ([_][]const u8{ "include", "celt", "silk", "silk/float" }) |dir| opus_lib.root_module.addIncludePath(opus.path(dir));
+    opus_lib.root_module.addCSourceFiles(.{ .root = opus.path("."), .files = opusFiles(b), .flags = flags ++ [_][]const u8{ "-DOPUS_BUILD", "-DUSE_ALLOCA" } });
+    tc.mod.linkLibrary(opus_lib);
     const defines = flags ++ [_][]const u8{ "-DVGM_USE_VORBIS", "-DVGM_USE_ATRAC9" };
     lib.root_module.addCSourceFiles(.{ .root = vgmstream, .files = vgmstreamFiles(b), .flags = defines });
     lib.root_module.addCSourceFile(.{ .file = b.path("lib/audio/left_out.c"), .flags = defines });
     tc.mod.linkLibrary(lib);
     return tc.mod;
+}
+
+/// libopus' with floats, in plain C. Look at its `_sources.mk` files when it's updated.
+fn opusFiles(b: *std.Build) []const []const u8 {
+    var files: std.ArrayList([]const u8) = .empty;
+    for ([_][]const u8{ "src", "celt", "silk", "silk/float" }) |dir| {
+        for (common.filesUnder(b, b.dependency("libopus", .{}).package.root, dir, ".c")) |file| {
+            // Those further in are for some processors, for fixed point, or tests
+            if (std.mem.indexOfAny(u8, file, "/\\") != null or std.mem.endsWith(u8, file, "_demo.c") or std.mem.endsWith(u8, file, "_compare.c") or std.mem.eql(u8, file, "mini_kfft.c")) continue;
+            files.append(b.allocator, b.pathJoin(&.{ dir, file })) catch @panic("out of memory");
+        }
+    }
+    return files.items;
 }
 
 /// All of vgmstream's but the decoders whose licenses don't allow it. Look for new ones when it's updated.

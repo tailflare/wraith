@@ -18,6 +18,7 @@ const Id = Tree.Id;
 
 /// Has the commands of something else in the menu `ui` is for.
 pub const addCommands = @import("Builder.zig").addCommands;
+pub const addTabs = @import("Builder.zig").addTabs;
 
 /// One thing in a panel, as described.
 pub const Node = Tree.Node;
@@ -110,6 +111,10 @@ pub const Said = struct {
         on: bool,
         value: f64,
         picked: u32,
+
+        /// A tab was dragged off the others.
+        torn: u32,
+
         number: f64,
 
         /// The first number's new value. If `typed`, the others get the same value, or else they move by the same amount.
@@ -407,7 +412,11 @@ fn told(p: *Panel, said: Said) void {
         inline .chord, .typed => |x| if (said.what == .text) call(x.changed, .{said.what.text}),
         .choice => |x| if (said.what == .picked and said.what.picked < x.options.len) call(x.changed, .{said.what.picked}),
         inline .pick, .find => |x| if (said.what == .choice) call(x.changed, .{said.what.choice}),
-        .tabs => |x| if (said.what == .picked and said.what.picked < x.labels.len) call(x.changed, .{said.what.picked}),
+        .tabs => |x| switch (said.what) {
+            .picked => |i| if (i < x.labels.len) call(x.changed, .{i}),
+            .torn => |i| if (i < x.labels.len) call(x.taken, .{i}),
+            else => return,
+        },
         else => return,
     }
     p.due.store(true, .release);

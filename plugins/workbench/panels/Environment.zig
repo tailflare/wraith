@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Shared = @import("../Shared.zig");
-const listing = @import("Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 

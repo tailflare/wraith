@@ -6,6 +6,7 @@ const wraith = @import("wraith");
 const Pool = @import("lib_memory").Pool;
 const Room = @import("lib_memory").Room;
 const Stored = @import("../scene/Stored.zig");
+const Guest = @import("Guest.zig");
 const Things = @import("../Things.zig");
 const PluginDrawers = @import("PluginDrawers.zig");
 const Values = @import("Values.zig");
@@ -115,6 +116,9 @@ pub const Link = struct {
     of: *Drawers,
     things: *Things,
 
+    /// Null if it's no guest's.
+    guest: ?*const Guest = null,
+
     /// Nothing of the plugin's is called after.
     end: *const fn (l: *Link) void,
 
@@ -150,19 +154,27 @@ pub const Link = struct {
 
 /// `things` is closing, so never call its drawers again.
 pub fn leave(d: *Drawers, things: *const Things) void {
-    while (d.take(things)) |l| {
-        l.end(l);
-        l.release();
-    }
+    while (d.take(things, null)) |l| finish(l);
 }
 
-fn take(d: *Drawers, things: *const Things) ?*Link {
+/// The same for what `guest` was given.
+pub fn leaveGuest(d: *Drawers, guest: *const Guest) void {
+    while (d.take(guest.thing.things, guest)) |l| finish(l);
+}
+
+fn finish(l: *Link) void {
+    l.end(l);
+    l.release();
+}
+
+/// One that's `guest`'s, or anyone's if it's null.
+fn take(d: *Drawers, things: *const Things, guest: ?*const Guest) ?*Link {
     d.lock.lock();
     defer d.lock.unlock();
     var at = d.links.first;
     while (at) |n| : (at = n.next) {
         const l: *Link = @fieldParentPtr("node", n);
-        if (l.things != things) continue;
+        if (l.things != things or (guest != null and l.guest != guest)) continue;
         l.over = true;
         d.links.remove(n);
         l.refs.retain();

@@ -741,6 +741,8 @@ fn dotnet(s: Sdk, folder: []const u8, verb: []const []const u8, arch: []const u8
     try argv.appendSlice(s.a, verb);
     const artifacts = try std.fs.path.join(s.a, &.{ folder, ".wraith", "build", "dotnet", verb[0], arch });
     try argv.appendSlice(s.a, &.{ "-c", config, "-v:q", "-tl:off", "-nologo", "-o", to });
+    // One left behind would hold our output open
+    try argv.append(s.a, "-nodeReuse:false");
     try argv.append(s.a, try std.fmt.allocPrint(s.a, "-p:SkryArch={s}", .{if (std.mem.eql(u8, arch, "x86")) "X86" else "X64"}));
     try argv.append(s.a, try std.fmt.allocPrint(s.a, "-p:AssemblyName={s}", .{name}));
     try argv.append(s.a, try std.fmt.allocPrint(s.a, "--artifacts-path={s}", .{artifacts}));

@@ -5,6 +5,7 @@ const std = @import("std");
 pub const Media = @import("Media.zig");
 pub const Stereo = @import("Stereo.zig");
 pub const Vgmstream = @import("Vgmstream.zig");
+pub const Opus = @import("Opus.zig");
 pub const Vorbis = @import("Vorbis.zig");
 pub const Wav = @import("Wav.zig");
 
@@ -65,6 +66,7 @@ pub const Error = error{
 pub const Decoder = union(enum) {
     wav: Wav,
     vorbis: Vorbis,
+    opus: Opus,
     vgmstream: Vgmstream,
     media: Media,
 
@@ -82,6 +84,7 @@ pub const Decoder = union(enum) {
         wav,
 
         vorbis,
+        opus,
 
         /// Windows' Media Foundation.
         media,
@@ -95,6 +98,7 @@ pub const Decoder = union(enum) {
         var d: Decoder = switch (kind) {
             .wav => if (Wav.parse(file)) |wav| .{ .wav = wav } else |err| if (err == error.Unsupported) .{ .media = try .open(a, file) } else return err,
             .vorbis => .{ .vorbis = try .open(a, file) },
+            .opus => .{ .opus = try .open(a, file) },
             .media => .{ .media = try .open(a, file) },
             .vgmstream => |format| .{ .vgmstream = try .open(a, file, format) },
         };
@@ -106,7 +110,10 @@ pub const Decoder = union(enum) {
                 if (options.layers > 1 or options.speakers != 0) x.info.speakers = options.speakers;
             },
         }
-        if (d == .vorbis and (options.layers > 1 or options.speakers != 0)) d.vorbis.reorders = false;
+        if (options.layers > 1 or options.speakers != 0) switch (d) {
+            inline .vorbis, .opus => |*x| x.reorders = false,
+            else => {},
+        };
         return d;
     }
 
@@ -127,6 +134,7 @@ pub const Decoder = union(enum) {
     pub fn codec(d: *const Decoder) []const u8 {
         return switch (d.*) {
             .vorbis => "Ogg Vorbis",
+            .opus => "Opus",
             .media => |*x| x.codec,
             inline .wav, .vgmstream => |*x| x.codec(),
         };
@@ -171,6 +179,7 @@ const tests = struct {
 test {
     _ = tests;
     _ = Media;
+    _ = Opus;
     _ = Stereo;
     _ = Vgmstream;
     _ = Vorbis;

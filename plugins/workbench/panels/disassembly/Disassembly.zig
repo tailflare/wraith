@@ -6,34 +6,38 @@ const lib_view = @import("lib_view");
 const W = @import("wraith").Wraith;
 const AddressBar = @import("../../places/AddressBar.zig");
 const Marks = @import("../../places/Marks.zig");
-const Picked = @import("../../places/Picked.zig");
-const Span = @import("../../places/Span.zig");
+const Picked = @import("plugins_shared").Picked;
+const Span = @import("plugins_shared").Span;
 const signs = @import("../../places/signs.zig");
 const Debugging = @import("../../Debugging.zig");
-const Grid = @import("../hex/Grid.zig");
+const Grid = @import("plugins_shared").Grid;
 const Asm = @import("Asm.zig");
-const Facts = @import("../../places/Facts.zig");
-const Inspector = @import("Inspector.zig");
+const Facts = @import("plugins_shared").Facts;
+const Details = @import("Details.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Lines = @import("Lines.zig");
 const Shared = @import("../../Shared.zig");
-const bytes_ = @import("../../places/bytes.zig");
-const units = @import("../../units.zig");
-const Code = @import("../../places/Code.zig");
-const Described = @import("../../Described.zig").Described;
+const bytes_ = @import("plugins_shared").bytes;
+const units = @import("plugins_shared").units;
+const Code = @import("plugins_shared").Code;
+const Opened = @import("../../Opened.zig");
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const Disassembly = @This();
 
+pub const subject = "wraith.workbench.disassembly";
 pub const label = "Disassembly";
+pub const icon = "cpu";
 
-view: Described(Disassembly),
+pub const To = struct { address: usize, source: W.CodeSource = .live };
+
+in: *Opened,
 shared: *Shared,
 
 bar: AddressBar,
 span: Span = .{},
 lines: Lines,
-inspector: Inspector,
+about: Details,
 writing: Asm,
 
 /// It shows where a thread stops.
@@ -70,26 +74,27 @@ const bytes_at = 14;
 const code_at = bytes_at + 3 * most_bytes + 2;
 const operands_at = code_at + 8;
 
-pub fn open(p: *Disassembly, shared: *Shared) void {
+/// Where the game starts, at first.
+pub fn open(p: *Disassembly, in: *Opened, to: ?To) !void {
+    const shared = in.shared;
     p.* = .{
-        .view = undefined,
+        .in = in,
         .shared = shared,
         .bar = .{ .shared = shared, .more = .{ .ctx = p, .func = tools } },
         .lines = .init(shared),
-        .inspector = .init(shared),
+        .about = .init(shared),
         .writing = .init(shared),
         .said = .init(shared.a),
     };
-    p.view.open(shared, p, .{ .key = .from(label), .title = .from(label), .icon = .from("cpu"), .document = true });
+    p.show(to orelse .{ .address = entryOf(shared.api.memory()) });
 }
 
 pub fn close(p: *Disassembly) void {
     p.shared.debugging.cursor = null;
-    p.view.close();
     p.said.deinit();
     p.bar.deinit();
     p.lines.deinit();
-    p.inspector.deinit();
+    p.about.deinit();
     p.writing.deinit();
 }
 
@@ -97,10 +102,9 @@ fn of(ctx: *anyopaque) *Disassembly {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// The instruction at `address`, in `source`.
-pub fn show(p: *Disassembly, address: usize, _: usize, source: W.CodeSource) void {
-    p.bar.source = source;
-    p.goTo(address);
+pub fn show(p: *Disassembly, to: To) void {
+    p.bar.source = to.source;
+    p.goTo(to.address);
 }
 
 /// Shows the live instruction at `address`, without scrolling if it's visible.
@@ -127,31 +131,26 @@ fn look(p: *Disassembly, address: usize) void {
 }
 
 pub fn used(p: *Disassembly) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
     p.shared.debugging.cursor = p.picked.first();
 }
 
 /// The game keeps running, so read it again each frame.
 pub fn seen(p: *Disassembly) void {
     if (p.follows and p.shared.debugging.cursor == null) p.shared.debugging.cursor = p.picked.first();
-    p.view.changed();
+    p.in.changed();
 }
 
-pub fn build(p: *Disassembly, a: std.mem.Allocator, in: Ui.View) !void {
-    // Where the game starts, at first
-    if (p.top == null) p.goTo(entryOf(p.shared.api.memory()));
+pub fn build(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View, bar: Ui.View) !void {
     if (p.bar.went()) |to| p.look(to);
-    const ui = in.with(.{ .spacing = 0 }).column();
-    try p.bar.build(a, ui);
+    try p.bar.build(a, ui, bar);
     ui.with(.{ .key = .from("code") }).canvas(0, .init(p, draw));
-    try p.commands(a, in);
+    try p.commands(a, ui);
 }
 
 /// The instruction at the cursor, or the asm being written over it.
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
-    const p = of(ctx);
+pub fn details(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.writing.over != null) return p.writing.build(a, ui.with(.{ .key = .from("asm") }).column());
-    try p.inspector.build(a, ui.with(.{ .key = .from("instruction"), .spacing = 4 }).column(), p.picked.first(), p.bar.source, .{ .ctx = p, .func = went });
+    try p.about.build(a, ui.with(.{ .key = .from("instruction"), .spacing = 4 }).column(), p.picked.first(), p.bar.source, .{ .ctx = p, .func = went });
 }
 
 fn went(ctx: *anyopaque, go: Facts.Go) void {
@@ -159,9 +158,9 @@ fn went(ctx: *anyopaque, go: Facts.Go) void {
     switch (go) {
         .code => |to| {
             p.goTo(to);
-            p.shared.raise = &p.view.page;
+            p.in.focus();
         },
-        .hex => go.open(p.shared),
+        .hex => p.shared.goTo(go),
     }
 }
 
@@ -220,7 +219,7 @@ fn signsOf(p: *const Disassembly, address: usize) [2]signs.Sign {
 
 /// The instruction at the cursor, if it uses memory.
 fn accesses(p: *const Disassembly) ?usize {
-    const s = &p.inspector.seen;
+    const s = &p.about.seen;
     const insn = s.insn orelse return null;
     return if (p.bar.source == .live and s.at == p.picked.first() and (insn.reads or insn.writes)) s.at else null;
 }
@@ -386,7 +385,7 @@ fn canWrite(p: *const Disassembly) bool {
 /// Starts writing asm over the selected instructions.
 fn write(p: *Disassembly) void {
     p.tryWrite(p.chosen()) catch |err| return p.bar.complain("Can't change it: ", err);
-    p.shared.inspecting = true;
+    p.shared.opens_details = true;
 }
 
 fn tryWrite(p: *Disassembly, all: []const Lines.Line) !void {
@@ -407,7 +406,7 @@ fn tryWrite(p: *Disassembly, all: []const Lines.Line) !void {
 }
 
 const Does = enum { follow, follow_hex, hex, new, write, restore, references, signature, accesses, breakpoint, hardware, turn, run_to, next, copy, copy_address };
-const O = @import("../../offers.zig").Offers(Disassembly, Does, do);
+const O = @import("plugins_shared").offers.Offers(Disassembly, Does, do);
 
 fn commands(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
     const first = p.picked.first();
@@ -465,8 +464,8 @@ fn do(p: *Disassembly, what: Does) void {
         .new => p.shared.go = .{ .in = .disassembly, .address = first, .source = p.bar.source, .new = true },
         .write => p.write(),
         .restore => p.shared.patches.restore(first, p.chosenSize()) catch |err| p.bar.complain("Can't restore it: ", err),
-        .references => p.inspector.found.findReferences(first),
-        .signature => p.inspector.found.makeSignature(first),
+        .references => p.about.found.findReferences(first),
+        .signature => p.about.found.makeSignature(first),
         .accesses => p.watchIt(),
         .breakpoint => p.toggle(first, .software),
         .hardware => p.toggle(first, .hardware),

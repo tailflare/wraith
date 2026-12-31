@@ -4,9 +4,9 @@ const std = @import("std");
 const Shared = @import("../../Shared.zig");
 const described = @import("../../Described.zig");
 const Finding = @import("Finding.zig");
-const ids = @import("ids.zig");
-const units = @import("../../units.zig");
-const listing = @import("../Rows.zig");
+const ids = @import("plugins_shared").ids;
+const units = @import("plugins_shared").units;
+const listing = @import("plugins_shared").Rows;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -182,13 +182,13 @@ pub fn build(p: *Use, a: Allocator, ui: Ui.View) !void {
     if (p.show == 1) {
         p.missing.search(corner);
         p.missing.copying(ui, p.shared.keys.panel.now.copy);
-        if (p.missing.picked()) |one| try ids.copies(a, ui, p.shared, one.it.ids.slice());
+        if (p.missing.picked()) |one| try ids.copies(a, ui, &p.shared.common, one.it.ids.slice());
         return;
     }
     p.done.search(corner);
     p.done.copying(ui, p.shared.keys.panel.now.copy);
     const one = p.done.picked();
-    if (one) |x| try ids.copies(a, ui, p.shared, x.d.ids.slice());
+    if (one) |x| try ids.copies(a, ui, &p.shared.common, x.d.ids.slice());
     ui.line();
     ui.with(.{ .enabled = one != null and one.?.d.outcome != .missing }).command("Show in Explore", &.{}, .init(p, showIt));
 }

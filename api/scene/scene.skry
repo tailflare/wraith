@@ -194,7 +194,7 @@ trait Components<T> {
     /// How the edits to the game's value of `entity` last, or null if it has none.
     fn held(entity: EntityId) ?Held;
 
-    /// Puts the game's value of `entity` back as it was before its edits. Can be undone.
+    /// Puts the game's value of `entity` back as it was before its edits. State goes back to how the plugin applying it set it, or is removed. Can be undone.
     fn letGo(entity: EntityId) SceneError!void;
 
     /// Applies state to the game. Runs `work` for each existing value, then on changes, with null when removed. With `AppliedByOne` only the newest runs, and a plugin counts as newer than those it depends on.
@@ -399,15 +399,12 @@ struct ComponentType {
     canMake: bool = false,
 }
 
-/// A component of an entity's that was edited: one of the game's, or state that something applies.
+/// A component of an entity's that was edited: one of the game's, or state that isn't as the plugin applying it set it. `Scene.letGoNamed` undoes it.
 struct EntityEdit {
     entity: EntityId,
 
     /// In full, like `Wraith.Transform`.
     component: string,
-
-    /// `Scene.removeNamed` undoes state, and `Scene.letGoNamed` the rest.
-    kind: ComponentKind,
 }
 
 struct EntityInfo {
@@ -445,13 +442,13 @@ trait SceneView: Skry.Owned {
     /// Everything that's edited now, whoever did. A copy, valid until it's dropped.
     fn edits() []const EntityEdit;
 
-    /// What `ray` points at, among entities with a `T`. Prefers near and small things. No `Bounds` counts as 30 cm.
+    /// Everything `ray` goes through, among entities with a `T`: those with `Bounds` first, then near and small things. No `Bounds` counts as 30 cm.
     ///
     ///     view.hit<Character>(world.ray(mouse.at))
-    fn hit<T: struct>(ray: Ray) ?EntityId;
+    fn hit<T: struct>(ray: Ray) []const EntityId;
 
     /// As `hit`, among entities with every component in `with`, by full name. All of them if it's empty.
-    fn hitNamed(ray: Ray, with: []const string) ?EntityId;
+    fn hitNamed(ray: Ray, with: []const string) []const EntityId;
 
     fn components(entity: EntityId) SceneError![]const ComponentInfo;
 
@@ -479,8 +476,8 @@ struct Pick {
     part: ?PartId = null,
 }
 
-/// A selection. The last pick is the active one. Make one with `Scene.picker`, or share another's. Any thread.
-trait Picker: Skry.Owned {
+/// What's selected, the same in every tool. The last pick is the active one. Any thread.
+trait Selection {
     /// Everything selected, in order, except things that are gone.
     fn all() []const Pick;
 
@@ -574,7 +571,8 @@ trait Scene {
     /// Only one that was `create`d.
     fn delete(entity: EntityId) SceneError!void;
 
-    /// Undoes every step that changed the scene, for good, and deletes what was `create`d. For when the game changes maps itself.
+    /// Undoes every step that changed the scene, for good, deletes what was `create`d and gives the game its cameras back. For when the game changes maps itself.
+    /// It's done too as a plugin stops, if any of that was to what it added or applies.
     fn clear() void;
 
     /// Adds an entity, until every plugin that added it removes it or stops. Has no parent until it gets a `Parent`.
@@ -625,8 +623,7 @@ trait Scene {
 
     fn letGoNamed(entity: EntityId, component: string) SceneError!void;
 
-    /// A new, empty selection. Null if out of memory or the plugin is unloading.
-    fn picker() ?Picker;
+    fn selection() Selection;
 
     /// As `Components.show`, by the component's full name.
     fn showNamed(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;

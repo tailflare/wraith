@@ -164,7 +164,7 @@ fn draw(p: *Console, d: Ui.Draw, size: Vec2f) void {
 }
 
 const Does = enum { run, interrupt, reset, stop, only, clear };
-const O = @import("../../offers.zig").Offers(Console, Does, do);
+const O = @import("plugins_shared").offers.Offers(Console, Does, do);
 
 fn commands(p: *Console, a: std.mem.Allocator, ui: Ui.View) !void {
     const one = p.scripts.picked;

@@ -85,7 +85,11 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
         }
 
         fn add(ctx: Context, comptime name: []const u8, address: usize) void {
-            const added = @field(list, name).add(ctx, address, options) catch |err| return log.warn("can't hook " ++ name ++ " at 0x{x}: {t}", .{ address, err });
+            const added = @field(list, name).add(ctx, address, options) catch |err| switch (err) {
+                // A driver's stub for what it can't do, which others can share
+                error.FunctionTooSmall => return log.debug(name ++ " at 0x{x} does nothing, so it isn't hooked", .{address}),
+                else => return log.warn("can't hook " ++ name ++ " at 0x{x}: {t}", .{ address, err }),
+            };
             if (added) log.debug("hooked " ++ name ++ " at 0x{x}", .{address});
         }
 

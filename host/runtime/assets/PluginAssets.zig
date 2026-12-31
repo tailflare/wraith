@@ -493,11 +493,11 @@ pub fn intercept(p: *PluginAssets, filter: W.AssetFilter, answer: @typeInfo(@Typ
 const Found = skry.ConstSlice(u32);
 
 pub fn find(p: *PluginAssets, query: W.AssetQuery) Skry.Promise(Found) {
-    return jobs.start(p.things.tasks, Found, null, .{ p, query }, struct {
-        fn work(x: *PluginAssets, q: W.AssetQuery, held: Allocator) Found {
+    return jobs.checked(p.things.tasks, Found, null, .{ p, query }, struct {
+        fn work(x: *PluginAssets, q: W.AssetQuery, asker: *const rt.Resolver, held: Allocator) Found {
             const assets = x.assets orelse return .empty;
             assets.look();
-            return .from(assets.find(held, q) catch return .empty);
+            return .from(assets.find(held, q, asker) catch return .empty);
         }
     }.work);
 }
@@ -742,7 +742,7 @@ const tests = struct {
         fn expectFound(t: *Test, expected: []const u8, q: W.AssetQuery) !void {
             const a = t.arena.allocator();
             var said: std.ArrayList(u8) = .empty;
-            for (try t.assets.get(a, try t.assets.find(a, q))) |x| {
+            for (try t.assets.get(a, try t.assets.find(a, q, null))) |x| {
                 const ids = x.ids.slice();
                 const last = ids[ids.len - 1];
                 if (last.kind == .hash) try said.print(a, "{X}, ", .{last.value}) else try said.print(a, "{s}, ", .{last.text.slice()});
@@ -780,6 +780,20 @@ const tests = struct {
     }
 
     const everything: W.AssetQuery = .{ .folder = .empty, .text = .empty, .without = .empty };
+
+    test "a search nobody waits for any more ends early" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const files = t.plugins[0].addSource("Files", .{}, .none);
+        files.list(&.{entryOf(&.{pathOf("a.tex")}, "", 1)});
+        const a = t.arena.allocator();
+        const pair = try rt.make(t.plugins[0].things.tasks.runtime, Skry.Promise(Found));
+        defer rt.resolve(pair.resolver, @as(Found, .empty));
+        try testing.expectEqual(1, (try t.assets.find(a, everything, &pair.resolver)).len);
+        _ = pair.promise.cancel();
+        try testing.expectEqual(0, (try t.assets.find(a, everything, &pair.resolver)).len);
+    }
 
     test "an asset's found by any of its ids, while it exists" {
         var t: Test = undefined;
@@ -876,6 +890,38 @@ const tests = struct {
         try testing.expectEqual(Assets.most, did.len);
         try testing.expectEqual(1, did[0].number);
         for (did) |d| try testing.expectEqual(W.AssetOutcome.asked, d.outcome);
+    }
+
+    test "they stay in order as more come and names change" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const files = t.plugins[0].addSource("Files", .{ .savesNames = true }, .none);
+        defer files.drop();
+        const a = t.arena.allocator();
+        var random: std.Random.DefaultPrng = .init(1);
+        const r = random.random();
+        var down = everything;
+        down.isDown = true;
+        for (0..30) |_| {
+            for (0..r.uintAtMost(usize, 40)) |_| {
+                const hash = hashOf(r.uintLessThan(u64, 300));
+                const name = pathOf(try std.fmt.allocPrint(a, "in/{c}{d}.tex", .{ r.intRangeAtMost(u8, 'a', 'e'), r.uintLessThan(u32, 200) }));
+                const ids = [_]W.AssetId{ hash, name };
+                if (r.boolean()) files.list(&.{entryOf(ids[0..r.intRangeAtMost(usize, 1, 2)], "", 1)}) else _ = files.used(useOf(&ids, .loaded));
+            }
+            if (r.uintLessThan(u32, 4) == 0) t.assets.forget(&.{r.uintLessThan(u32, 50)});
+            const found = try t.assets.find(a, everything, null);
+            const back = try t.assets.find(a, down, null);
+            t.assets.by_name.all_changed = true;
+            try testing.expectEqualSlices(u32, try t.assets.find(a, everything, null), found);
+            try testing.expectEqual(found.len, back.len);
+            // Those without a name are last either way
+            const named = for (found, 0..) |n, i| {
+                if ((try t.assets.get(a, &.{n}))[0].ids.len == 1) break i;
+            } else found.len;
+            for (back[0..named], 0..) |n, i| try testing.expectEqual(found[named - 1 - i], n);
+        }
     }
 
     test "what there is is found by folder, by text and by use, and goes in its folder once it's named" {

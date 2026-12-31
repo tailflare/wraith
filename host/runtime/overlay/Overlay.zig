@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const math = @import("lib_math");
 const wraith = @import("wraith");
 const Plugin = @import("../Plugin.zig");
 const Tasks = @import("../Tasks.zig");
@@ -12,7 +13,9 @@ const Layers = @import("Layers.zig");
 const PanelWindows = @import("PanelWindows.zig");
 const PictureDrawings = @import("PictureDrawings.zig");
 const Screen = @import("Screen.zig");
+const Skeletons = @import("Skeletons.zig");
 const Toasts = @import("Toasts.zig");
+const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 
 const Overlay = @This();
@@ -23,6 +26,7 @@ toasts: Toasts,
 panels: PanelWindows,
 layers: Layers,
 pictures: PictureDrawings,
+skeletons: Skeletons,
 hides: Hides,
 
 /// The player's, for its windows and every tool.
@@ -34,7 +38,7 @@ place: ?*Plugin = null,
 screen: ?*Screen = null,
 
 pub fn init(a: std.mem.Allocator) Overlay {
-    return .{ .a = a, .bar = .{ .a = a }, .toasts = .init(a), .panels = .{ .a = a }, .layers = .{ .a = a }, .pictures = .{ .a = a }, .hides = .{ .a = a } };
+    return .{ .a = a, .bar = .{ .a = a }, .toasts = .init(a), .panels = .{ .a = a }, .layers = .{ .a = a }, .pictures = .{ .a = a }, .skeletons = .{ .a = a }, .hides = .{ .a = a } };
 }
 
 /// Once it's stopped and no plugin's left.
@@ -44,6 +48,7 @@ pub fn deinit(o: *Overlay) void {
     o.panels.deinit();
     o.layers.deinit();
     o.pictures.deinit();
+    o.skeletons.deinit();
     o.hides.deinit();
 }
 
@@ -53,6 +58,8 @@ pub fn start(o: *Overlay, p: *Plugin) !void {
     errdefer o.place = null;
     o.pictures.start(p.lifetime.things.api);
     errdefer o.pictures.stop();
+    o.skeletons.start(p.lifetime.things.api);
+    errdefer o.skeletons.stop();
     var opening: Opening = .{ .of = o };
     p.lifetime.tasks.runHere(&opening, Opening.run);
     o.screen = try opening.result;
@@ -79,6 +86,7 @@ pub fn stop(o: *Overlay) void {
     }.run);
     o.screen = null;
     o.pictures.stop();
+    o.skeletons.stop();
     o.place = null;
     o.panels.forget();
 }
@@ -107,6 +115,16 @@ pub const Api = opaque {
         return Layers.addWorld(x.things(), options, function);
     }
 
+    pub fn drawWorld(x: *Api, on: Ui.Draw, size: math.Vec2f, view: math.Mat4d, projection: math.Mat4d, paint: Layers.Paint) void {
+        defer paint.drop();
+        var w: Layers.World = .init(&x.things().display.overlay.skeletons, on, size, .{ .view = view, .projection = projection });
+        paint.call(.{W.WorldDraw.from(&w)});
+    }
+
+    pub fn boneShapes(x: *Api, ui: Ui.View) void {
+        x.things().display.overlay.skeletons.list(ui);
+    }
+
     pub fn gizmo(x: *Api, options: W.GizmoOptions, moved: Layers.Gizmo.Moved) W.Gizmo {
         return Layers.addGizmo(x.things(), options, moved);
     }
@@ -128,6 +146,7 @@ test {
     _ = PanelWindows;
     _ = PictureDrawings;
     _ = Screen;
+    _ = Skeletons;
     _ = Toasts;
     _ = @import("tests.zig");
 }

@@ -73,12 +73,31 @@ namespace Wraith.Workbench;
     [Label("Move out of group"), Key("Alt+Left")] out: []const Ui.Chord,
 }
 
-/// In Scene, and over the game while the gizmo's there.
+/// In a panel of the frame that's stopped on.
+[Saved, Label("Frame keys")] struct FrameKeys {
+    [Label("Previous step"), Key("Left")] back: []const Ui.Chord,
+    [Label("Next step"), Key("Right")] forward: []const Ui.Chord,
+
+    /// The last one that drew the selected spot.
+    [Label("Previous step on the spot"), Key("Shift+Left")] hitBack: []const Ui.Chord,
+
+    [Label("Next step on the spot"), Key("Shift+Right")] hitForward: []const Ui.Chord,
+}
+
+/// In Scene and the views of cameras, and over the game while the gizmo's there.
 [Saved, Label("Scene keys")] struct SceneKeys {
     [Label("Move"), Key("W")] move: []const Ui.Chord,
     [Label("Turn"), Key("E")] rotate: []const Ui.Chord,
     [Label("Scale"), Key("R")] scale: []const Ui.Chord,
-    [Label("Toggle world axes"), Key("X")] worldAxes: []const Ui.Chord,
+
+    /// Aligned to the world, the selection, or its parent.
+    [Label("Next gizmo alignment"), Key("X")] align: []const Ui.Chord,
+
+    /// The camera orbits where it is now.
+    [Label("Orbit selection"), Key("F")] orbit: []const Ui.Chord,
+
+    /// The camera turns to it from where it is.
+    [Label("Face selection"), Key("G")] face: []const Ui.Chord,
 
     /// Only in Scene.
     [Label("Add component"), Key("Ctrl+Shift+A")] addComponent: []const Ui.Chord,

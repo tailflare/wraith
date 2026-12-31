@@ -5,10 +5,11 @@ const builtin = @import("shared_builtin");
 const wraith = @import("wraith");
 const Camera = @import("Camera.zig");
 const Mover = @import("Mover.zig");
-const Handles = @import("Handles.zig");
-const Marks = @import("Marks.zig");
+const Flights = @import("plugins_shared").Flights;
+const Handles = @import("plugins_shared").Handles;
+const Marks = @import("plugins_shared").Marks;
 const Speed = @import("Speed.zig");
-const Steps = @import("Steps.zig");
+const Steps = @import("plugins_shared").Steps;
 const Window = @import("Window.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -36,11 +37,12 @@ const Plugin = struct {
         builtin.log = given.log();
         builtin.tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
         const a = p.heaps.get(.main);
-        p.mover = .{ .a = a, .api = given };
+        p.mover = .{ .api = given, .flights = .{ .a = a, .api = given, .title = "Studio", .steps = &p.steps, .selection = given.scene().selection() } };
         p.steps = .{ .a = a, .api = given };
-        p.camera = .{ .a = a, .api = given, .mover = &p.mover, .steps = &p.steps, .marks = &p.marks };
+        p.camera = .{ .a = a, .api = given, .flights = &p.mover.flights, .steps = &p.steps, .marks = &p.marks };
         p.speed = .init(a, given, &p.steps);
-        p.marks = .{ .a = a, .api = given, .picker = .none, .mover = &p.mover };
+        p.marks = .init(a, given);
+        p.marks.circled = .{ .ctx = &p.mover.flights, .func = Flights.circled };
         p.handles = .init(a, given, &p.marks);
         const result: W.StartError.Error!void = if (p.open()) {} else |err| failed: {
             std.log.err("can't start: {t}", .{err});
@@ -52,8 +54,6 @@ const Plugin = struct {
 
     fn open(p: *Plugin) !void {
         p.window = try .create(p.heaps.get(.main), p.wraith, &p.mover, &p.camera, &p.speed, &p.steps, &p.marks, &p.handles);
-        p.mover.picker = p.wraith.scene().picker();
-        p.marks.picker = p.mover.picker;
         p.marks.open();
         p.handles.open();
         p.settings = p.wraith.settings().changed(.init(p, settingsChanged));
@@ -80,8 +80,6 @@ const Plugin = struct {
         p.settings = .none;
         p.steps.deinit();
         if (p.window) |w| w.destroy();
-        p.mover.picker.drop();
-        p.mover.picker = .none;
         p.window = null;
     }
 };
@@ -95,9 +93,5 @@ comptime {
 test {
     _ = Camera;
     _ = Mover;
-    _ = Handles;
-    _ = @import("Animations.zig");
-    _ = @import("Ik.zig");
     _ = Window;
-    _ = @import("pose.zig");
 }

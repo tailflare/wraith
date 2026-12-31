@@ -29,8 +29,14 @@ pub const Mutex = struct {
 pub const RwLock = struct {
     srw: Threading.SRWLOCK = .{},
 
+    /// How many wait to lock it exclusively. Windows lets one that keeps taking it shared go first, for seconds.
+    waiting: atomic.Value(u32) = .init(0),
+
     pub fn lock(l: *RwLock) void {
+        if (l.tryLock()) return;
+        _ = l.waiting.fetchAdd(1, .monotonic);
         Threading.AcquireSRWLockExclusive(&l.srw);
+        _ = l.waiting.fetchSub(1, .monotonic);
     }
 
     /// Never waits. False if it's locked.
@@ -46,8 +52,9 @@ pub const RwLock = struct {
         Threading.AcquireSRWLockShared(&l.srw);
     }
 
-    /// Never waits. False if it's locked exclusively.
+    /// Never waits. False if it's locked exclusively, or one waits to.
     pub fn tryLockShared(l: *RwLock) bool {
+        if (l.waiting.load(.monotonic) != 0) return false;
         return @backingInt(Threading.TryAcquireSRWLockShared(&l.srw)) != 0;
     }
 
@@ -104,6 +111,26 @@ const tests = struct {
         l.unlock();
         try std.testing.expect(l.tryLockShared());
         try std.testing.expect(!l.tryLock());
+        l.unlockShared();
+    }
+
+    test "one that waits to lock it exclusively goes before those that try it shared" {
+        const Alone = struct {
+            fn run(l: *RwLock) void {
+                l.lock();
+                l.unlock();
+            }
+        };
+        var l: RwLock = .{};
+        try std.testing.expect(l.tryLockShared());
+        const t = try std.Thread.spawn(.{}, Alone.run, .{&l});
+        while (l.waiting.load(.monotonic) == 0) std.atomic.spinLoopHint();
+        const is_had = l.tryLockShared();
+        if (is_had) l.unlockShared();
+        l.unlockShared();
+        t.join();
+        try std.testing.expect(!is_had);
+        try std.testing.expect(l.tryLockShared());
         l.unlockShared();
     }
 };

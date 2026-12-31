@@ -8,7 +8,9 @@ const wraith = @import("wraith");
 const kit = @import("lib_ui");
 const CameraControls = @import("../scene/CameraControls.zig");
 const CameraPictures = @import("../scene/CameraPictures.zig");
+const Relay = @import("../drawers/Relay.zig");
 const Things = @import("../Things.zig");
+const Skeletons = @import("../overlay/Skeletons.zig");
 const WorldDrawing = @import("../overlay/WorldDrawing.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
@@ -361,7 +363,7 @@ pub fn isShown(p: *LivePicture, x: W.WorldDrawing) bool {
 
 pub fn drawings(p: *LivePicture, menu: Ui.View) void {
     p.thing.ref();
-    kit.Panel.addCommands(menu, .{ .ctx = p, .func = commands }, .owned(p, unused, letGo));
+    Relay.addCommands(menu, .{ .ctx = p, .func = commands }, .owned(p, unused, letGo));
 }
 
 fn unused(_: *LivePicture) void {}
@@ -387,13 +389,19 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
                 if (x.thing.things == whose and x.label.len > 0) break true;
             } else false;
             if (is_again) continue;
-            m.heading(whose.id);
+            m.heading(if (whose.title.len > 0) whose.title else whose.id);
             for (all[n..]) |x| if (x.thing.things == whose and x.label.len > 0) {
                 if (m.command(.{ .label = x.label, .on = draws(p, x), .stays = true })) picked = x;
             };
             m.line();
         };
         if (picked) |x| x.thing.ref();
+    }
+    m.heading("Bone shape");
+    const skeletons = &display.overlay.skeletons;
+    const now = @backingInt(skeletons.shape.load(.acquire));
+    for (Skeletons.names, 0..) |name, i| {
+        if (m.command(.{ .label = name.slice(), .on = i == now, .stays = true })) skeletons.choose(@fromBackingInt(@intCast(i)));
     }
     const x = picked orelse return;
     defer x.thing.unref();
@@ -416,7 +424,7 @@ pub fn stats(p: *LivePicture) W.LiveStats {
             error.Unsupported => "The game's frames can't be copied.",
             error.OutOfMemory => "Out of memory.",
             error.DeviceLost => "The game's graphics device is lost.",
-            error.Failed => "The game's graphics device can't share frames.",
+            error.Failed, error.Gone => "The game's graphics device can't share frames.",
             error.OtherGpu => "The game uses a different GPU than Wraith.",
         } else ""),
     };

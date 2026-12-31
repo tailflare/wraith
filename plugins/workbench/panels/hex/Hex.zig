@@ -5,31 +5,35 @@ const fixed = @import("lib_view").keys.fixed;
 const W = @import("wraith").Wraith;
 const AddressBar = @import("../../places/AddressBar.zig");
 const Marks = @import("../../places/Marks.zig");
-const Picked = @import("../../places/Picked.zig");
-const Span = @import("../../places/Span.zig");
-const bytes_ = @import("../../places/bytes.zig");
-const Grid = @import("Grid.zig");
-const cells = @import("cells.zig");
-const Facts = @import("../../places/Facts.zig");
-const Inspector = @import("Inspector.zig");
-const Code = @import("../../places/Code.zig");
-const Described = @import("../../Described.zig").Described;
+const Picked = @import("plugins_shared").Picked;
+const Span = @import("plugins_shared").Span;
+const bytes_ = @import("plugins_shared").bytes;
+const Grid = @import("plugins_shared").Grid;
+const cells = @import("plugins_shared").cells;
+const Facts = @import("plugins_shared").Facts;
+const Details = @import("Details.zig");
+const Code = @import("plugins_shared").Code;
+const Opened = @import("../../Opened.zig");
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Shared = @import("../../Shared.zig");
 const kinds = @import("../../kinds.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 
 const Hex = @This();
 
+pub const subject = "wraith.workbench.hex";
 pub const label = "Hex";
+pub const icon = "binary";
 
-view: Described(Hex),
+pub const To = struct { address: usize, size: usize = 1, source: W.CodeSource = .live };
+
+in: *Opened,
 shared: *Shared,
 
 bar: AddressBar,
 span: Span = .{},
-inspector: Inspector,
+about: Details,
 marks: Marks,
 
 /// The first address shown, or null until it's first drawn.
@@ -64,23 +68,24 @@ const above = 4;
 /// More than this isn't copied, as text three times its size.
 const most_copied = 64 << 20;
 
-pub fn open(p: *Hex, shared: *Shared) void {
+/// The game's exe at first.
+pub fn open(p: *Hex, in: *Opened, to: ?To) !void {
+    const shared = in.shared;
     p.* = .{
-        .view = undefined,
+        .in = in,
         .shared = shared,
         .bar = .{ .shared = shared },
-        .inspector = .init(shared),
+        .about = .init(shared),
         .marks = .init(shared.a),
         .said = .init(shared.a),
     };
-    p.view.open(shared, p, .{ .key = .from(label), .title = .from(label), .icon = .from("binary"), .document = true });
+    p.show(to orelse .{ .address = shared.api.memory().main().base });
 }
 
 pub fn close(p: *Hex) void {
-    p.view.close();
     p.said.deinit();
     p.bar.deinit();
-    p.inspector.deinit();
+    p.about.deinit();
     p.marks.deinit();
 }
 
@@ -88,12 +93,12 @@ fn of(ctx: *anyopaque) *Hex {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// Picks `n` bytes from `address`, in `source`.
-pub fn show(p: *Hex, address: usize, n: usize, source: W.CodeSource) void {
-    p.source = source;
-    p.bar.source = source;
-    p.visit(address);
-    p.picked.at = address +| (n -| 1);
+/// Picks the bytes there.
+pub fn show(p: *Hex, to: To) void {
+    p.source = to.source;
+    p.bar.source = to.source;
+    p.visit(to.address);
+    p.picked.at = to.address +| (to.size -| 1);
 }
 
 fn visit(p: *Hex, address: usize) void {
@@ -108,31 +113,23 @@ fn goTo(p: *Hex, address: usize) void {
     p.span.around(address);
 }
 
-pub fn used(p: *Hex) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
-}
-
 /// The game keeps running, so read it again each frame.
 pub fn seen(p: *Hex) void {
-    p.view.changed();
+    p.in.changed();
 }
 
-pub fn build(p: *Hex, a: std.mem.Allocator, in: Ui.View) !void {
-    // The game's exe at first
-    if (p.top == null) p.show(p.shared.api.memory().main().base, 1, .live);
+pub fn build(p: *Hex, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     if (p.bar.went()) |to| p.goTo(to);
     if (p.bar.source != p.source) p.pickSource(p.bar.source);
-    const ui = in.with(.{ .spacing = 0 }).column();
-    try p.bar.build(a, ui);
+    try p.bar.build(a, ui, tools);
     const claim = if (p.over) |address| p.marks.on(address, 1) else null;
     ui.with(.{ .key = .from("bytes"), .tip = if (claim) |x| .from(Marks.say(a, x)) else .empty }).canvas(0, .init(p, draw));
-    try p.commands(a, in);
+    try p.commands(a, ui);
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
-    const p = of(ctx);
+pub fn details(p: *Hex, a: std.mem.Allocator, ui: Ui.View) !void {
     const first = p.picked.first();
-    try p.inspector.build(a, ui, first, if (first) |at| p.picked.last().? - at + 1 else 0, p.source, .{ .ctx = p, .func = went });
+    try p.about.build(a, ui, first, if (first) |at| p.picked.last().? - at + 1 else 0, p.source, .{ .ctx = p, .func = went });
 }
 
 fn went(ctx: *anyopaque, go: Facts.Go) void {
@@ -140,9 +137,9 @@ fn went(ctx: *anyopaque, go: Facts.Go) void {
     switch (go) {
         .hex => |x| {
             p.visit(x.address);
-            p.shared.raise = &p.view.page;
+            p.in.focus();
         },
-        .code => go.open(p.shared),
+        .code => p.shared.goTo(go),
     }
 }
 
@@ -287,7 +284,7 @@ fn drawRow(p: *Hex, code: Code, g: Grid, y: f32, address: usize, text: u32) void
 }
 
 const Does = enum { copy, paste, copy_address, restore, pointer, new_hex, code, list };
-const O = @import("../../offers.zig").Offers(Hex, Does, do);
+const O = @import("plugins_shared").offers.Offers(Hex, Does, do);
 
 fn commands(p: *Hex, a: std.mem.Allocator, ui: Ui.View) !void {
     const any = p.picked.first() != null;
@@ -298,7 +295,7 @@ fn commands(p: *Hex, a: std.mem.Allocator, ui: Ui.View) !void {
         .{ .does = .copy_address, .label = "Copy address", .keys = p.shared.keys.panel.now.copyAddress, .enabled = any },
         .{ .does = .restore, .label = "Restore original", .enabled = any and p.shared.patches.any(p.picked.first().?, p.count()), .tip = "Undo changes made here" },
         .line,
-        .{ .does = .pointer, .label = "Follow pointer", .enabled = p.inspector.pointer != null },
+        .{ .does = .pointer, .label = "Follow pointer", .enabled = p.about.pointer != null },
         .{ .does = .new_hex, .label = "Show in a new hex view", .keys = p.shared.keys.any.now.newHex, .enabled = any },
         .{ .does = .code, .label = "Show in disassembly", .keys = p.shared.keys.any.now.disassembly, .enabled = any },
         .{ .does = .list, .label = "Add to address list", .keys = p.shared.keys.panel.now.addToList, .enabled = any },
@@ -328,7 +325,7 @@ fn do(p: *Hex, what: Does) void {
         .paste => p.paste(first) catch |err| p.bar.complain("Can't paste it: ", err),
         .copy_address => p.shared.copyAddress(first),
         .restore => p.shared.patches.restore(first, p.count()) catch |err| p.bar.complain("Can't restore it: ", err),
-        .pointer => p.visit(p.inspector.pointer orelse return),
+        .pointer => p.visit(p.about.pointer orelse return),
         .new_hex => p.shared.go = .{ .in = .hex, .address = first, .size = p.count(), .source = p.source, .new = true },
         .code => p.shared.go = .{ .in = .disassembly, .address = first, .source = p.source },
         .list => p.shared.list(.{ .address = first, .kind = kinds.ofSize(p.count()), .size = p.count() }),

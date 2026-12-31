@@ -467,6 +467,40 @@ test "a field that's on has the keyboard as it's first seen, till it's left" {
     try testing.expect(x.len <= 1);
 }
 
+test "a field that comes above a table with the keyboard takes it" {
+    const Renaming = struct {
+        asks: bool = false,
+        len: usize = 0,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            const in = ui.with(.{ .spacing = 0 }).column();
+            if (x.asks) in.with(.{ .on = true }).field("", "", .init(x, set), .none, .none);
+            _ = in.with(.{ .key = .from("rows") }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, &[_]u64{ 1, 2, 3, 4 }, .init(x, row));
+        }
+
+        fn row(_: *@This(), ui: Ui.View, _: u64) void {
+            ui.text("One");
+        }
+
+        fn set(x: *@This(), text: []const u8) void {
+            x.len = text.len;
+        }
+    };
+    var x: Renaming = .{};
+    var t: Test = undefined;
+    try t.init(&x, Renaming.build);
+    defer t.deinit();
+    t.frames(3);
+    t.click(80, 40);
+    t.frames(3);
+    x.asks = true;
+    t.p.changed();
+    t.frames(6);
+    t.s.char('a');
+    t.frames(4);
+    try testing.expectEqual(1, x.len);
+}
+
 const Sides = struct {
     ran: [2]u32 = @splat(0),
 
@@ -1236,6 +1270,24 @@ test "a toolbar carries on under itself once it's full, with all of it on the pa
     try testing.expectEqual(bar.at.h, all.last.?.at.y);
 }
 
+test "a toolbar with nothing in it takes no room" {
+    const Bare = struct {
+        fn build(_: *@This(), ui: Ui.View) void {
+            const all = ui.with(.{ .spacing = 0 }).column();
+            _ = all.toolbar();
+            all.text("Under it");
+        }
+    };
+    var x: Bare = .{};
+    var t: Test = undefined;
+    try t.init(&x, Bare.build);
+    defer t.deinit();
+    t.frames(2);
+    const all = t.p.tree.?.root.first.?;
+    try testing.expectEqual(0, all.first.?.at.h);
+    try testing.expectEqual(0, all.last.?.at.y);
+}
+
 test "a toolbar's menu, search and number" {
     var x: Sorted = .{};
     var t: Test = undefined;
@@ -1734,6 +1786,52 @@ test "a big button and the menu right beside it are one" {
     try testing.expectEqual(play, play.next.?.joined.?);
     try testing.expect(play.next.?.at.w < play.next.?.at.h);
     try testing.expectEqual(null, both.next.?.first.?.joined);
+}
+
+/// Tabs of which one's taken elsewhere as it's dragged off.
+const Torn = struct {
+    picked: u32 = 0,
+    taken: ?u32 = null,
+    times: u32 = 0,
+
+    fn build(x: *Torn, ui: Ui.View) void {
+        Panel.addTabs(ui, &[_]skry.String{ .from("Hex"), .from("Sound") }, x.picked, .init(x, pick), .init(x, take));
+    }
+
+    fn pick(x: *Torn, to: u32) void {
+        x.picked = to;
+    }
+
+    fn take(x: *Torn, one: u32) void {
+        x.taken = one;
+        x.times += 1;
+    }
+};
+
+test "a tab that's dragged off is taken once, and one that's clicked is picked" {
+    var x: Torn = .{};
+    var t: Test = undefined;
+    try t.init(&x, Torn.build);
+    defer t.deinit();
+    t.frames(2);
+    const at = t.p.tree.?.root.first.?.at;
+    const second = at.x + t.s.ui.tabsWidth(&.{"Hex"}) + 10;
+    t.click(second, at.y + 10);
+    t.frames(1);
+    try testing.expectEqual(1, x.picked);
+    try testing.expectEqual(0, x.times);
+    t.s.button(.left, true);
+    t.frames(1);
+    t.s.mouse(.{ .x = second + 4, .y = at.y + 14 });
+    t.frames(2);
+    try testing.expectEqual(0, x.times);
+    t.s.mouse(.{ .x = second, .y = at.y + 120 });
+    t.frames(4);
+    try testing.expectEqual(1, x.taken);
+    try testing.expectEqual(1, x.times);
+    t.s.button(.left, false);
+    t.frames(2);
+    try testing.expectEqual(1, x.times);
 }
 
 /// More than fits in a title bar.

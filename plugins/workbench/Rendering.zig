@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const Facts = @import("places/Facts.zig");
-const Page = @import("Described.zig").Page;
+const Facts = @import("plugins_shared").Facts;
+const Page = @import("plugins_shared").Page;
 const Shared = @import("Shared.zig");
 const Small = @import("panels/rendering/Small.zig");
 const Taken = @import("panels/rendering/Taken.zig");
@@ -25,7 +25,7 @@ small: Small = undefined,
 counting: Skry.Owned = .none,
 marked: Skry.Owned = .none,
 
-/// What the Inspector shows for the frame and its steps. Only a click changes it.
+/// What Details shows for the frame and its steps. Only a click changes it.
 picked: ?Thing = null,
 
 /// What's marked while the mode's shown.
@@ -120,7 +120,7 @@ pub fn select(r: *Rendering, to: ?Thing) void {
     r.mark();
 }
 
-/// The step alone, so the Inspector stays as it is.
+/// The step alone, so Details stays as it is.
 pub fn pickPass(r: *Rendering, i: ?u32) void {
     r.taken.pickPass(i);
 }

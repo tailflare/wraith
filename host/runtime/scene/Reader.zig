@@ -62,6 +62,12 @@ asked: u64 = 0,
 of: std.ArrayList(W.EntityId) = .empty,
 
 slots: std.ArrayList(u32) = .empty,
+
+/// Those that aren't read this frame, and whose turn it is. Game thread only.
+carried: std.ArrayList(Live.Carried) = .empty,
+
+turn: usize = 0,
+
 had: std.ArrayList(bool) = .empty,
 
 /// Which of its plugin's `Maps` gave something for each of `of`.
@@ -448,15 +454,37 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
     }
 }
 
-/// Picks which live values to read: recently used ones, or all if `whole`. Under the scene's lock.
-pub fn take(x: *Reader, whole: bool) error{OutOfMemory}!void {
+/// Which live values a frame reads: the recently used ones, all of them, or those and some of the rest, with the others as they were.
+pub const Taking = enum { used, turns, all };
+
+/// Of those read in turns, how many frames it takes at most, and the most in one while it takes fewer.
+const turn_frames = 10;
+
+const turn_size = 64;
+
+/// Picks which live values to read. Under the scene's lock.
+pub fn take(x: *Reader, taking: Taking) error{OutOfMemory}!void {
     const s = x.scene;
     x.of.clearRetainingCapacity();
     x.slots.clearRetainingCapacity();
     try x.of.ensureTotalCapacity(s.a, x.attached.count());
     try x.slots.ensureTotalCapacity(s.a, x.attached.count());
-    for (x.attached.keys(), x.attached.values()) |e, at| {
-        if (!whole and !x.live().isRead(at.slot)) continue;
+    x.carried.clearRetainingCapacity();
+    const count = x.attached.count();
+    // One with lists has them in its frame, so it's always read
+    const turns = taking == .turns and x.handle.component.lists.len == 0;
+    const frames = std.math.clamp(std.math.divCeil(usize, count, turn_size) catch unreachable, 1, turn_frames);
+    if (turns) try x.carried.ensureTotalCapacity(s.a, count);
+    // Every so many, as those that take long are often side by side
+    if (turns) x.turn = (x.turn + 1) % frames;
+    for (x.attached.keys(), x.attached.values(), 0..) |e, at, i| {
+        if (taking == .used or turns) if (!x.live().isRead(at.slot)) {
+            if (!turns) continue;
+            if (i % frames != x.turn) {
+                x.carried.appendAssumeCapacity(.{ .entity = e, .slot = at.slot });
+                continue;
+            }
+        };
         x.of.appendAssumeCapacity(e);
         x.slots.appendAssumeCapacity(at.slot);
     }
@@ -704,6 +732,7 @@ fn destroy(t: *Things.Thing) void {
     x.gave.deinit(a);
     x.of.deinit(a);
     x.slots.deinit(a);
+    x.carried.deinit(a);
     x.had.deinit(a);
     x.into.deinit(a);
     x.held.deinit(a);

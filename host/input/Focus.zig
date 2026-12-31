@@ -193,8 +193,8 @@ pub fn ourWindowShown(self: *Focus, w: Handle) void {
     self.tick();
 }
 
-/// `w` is closing. If it's in the foreground, our previous window, its owner or the game is next. Any thread.
-pub fn ourWindowClosing(self: *Focus, w: Handle) void {
+/// `w` is closing. If it's in the foreground, our previous window, its owner, its tool's `main` or the game is next. Any thread.
+pub fn ourWindowClosing(self: *Focus, w: Handle, main: ?Handle) void {
     if (foreground() != w) return;
     const before: ?Handle = before: {
         self.lock.lock();
@@ -204,16 +204,23 @@ pub fn ourWindowClosing(self: *Focus, w: Handle) void {
         while (i > 0) {
             i -= 1;
             const x = self.front.items[i];
-            if (sys.ok(M.IsWindow(x)) and sys.ok(M.IsWindowVisible(x))) break :before x;
+            if (isShown(x)) break :before x;
         }
         break :before null;
     };
-    const next = before orelse sys.opt(M.GetWindow(w, .GW_OWNER)) orelse self.in.gameWindow() orelse return;
+    const next = before orelse sys.opt(M.GetWindow(w, .GW_OWNER)) orelse over: {
+        const m = main orelse break :over null;
+        break :over if (isShown(m)) m else null;
+    } orelse self.in.gameWindow() orelse return;
     if (builtin.is_test) {
         foreground_for_tests = next;
         return;
     }
     _ = M.SetForegroundWindow(next);
+}
+
+fn isShown(w: Handle) bool {
+    return sys.ok(M.IsWindow(w)) and sys.ok(M.IsWindowVisible(w)) and !sys.ok(M.IsIconic(w));
 }
 
 /// Ours lost activation to `thread`'s window. Any thread.

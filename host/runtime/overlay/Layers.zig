@@ -6,6 +6,7 @@ const gpu = @import("lib_gpu");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const Things = @import("../Things.zig");
+const Skeletons = @import("Skeletons.zig");
 pub const Gizmo = @import("Gizmo.zig");
 pub const WorldDrawing = @import("WorldDrawing.zig");
 const W = wraith.Wraith;
@@ -20,6 +21,7 @@ const Vec4f = math.Vec4f;
 const Layers = @This();
 
 pub const Draw = @typeInfo(@TypeOf(W.Overlay.add)).@"fn".param_types[2].?;
+pub const Paint = @typeInfo(@TypeOf(W.Overlay.drawWorld)).@"fn".param_types[5].?;
 
 /// Where something's drawn in the world: over the game, or a live picture of it.
 pub const Place = struct {
@@ -134,7 +136,7 @@ pub fn drawWorld(o: *Layers, id: u32, on: Ui.Draw, place: Place) void {
         return;
     };
     defer x.thing.unref();
-    var world: World = .init(on, place.size, place.seen);
+    var world: World = .init(&x.thing.things.display.overlay.skeletons, on, place.size, place.seen);
     x.drawing.lock();
     defer x.drawing.unlock();
     x.paint(x, &world, place);
@@ -209,8 +211,9 @@ pub fn addGizmo(things: *Things, options: W.GizmoOptions, moved: Gizmo.Moved) W.
 
 /// A `Wraith.WorldDraw` onto a picture.
 pub const World = struct {
+    skeletons: *Skeletons,
     on: Ui.Draw,
-    size: Vec2f,
+    picture: Vec2f,
     from: Vec3d,
 
     /// The camera's right, in the world.
@@ -222,10 +225,11 @@ pub const World = struct {
     /// The smallest clip space `w` that's in front of the camera.
     const front = 1e-3;
 
-    fn init(on: Ui.Draw, size: Vec2f, from: gpu.Shared.Frame.Seen) World {
+    pub fn init(skeletons: *Skeletons, on: Ui.Draw, picture: Vec2f, from: gpu.Shared.Frame.Seen) World {
         return .{
+            .skeletons = skeletons,
             .on = on,
-            .size = size,
+            .picture = picture,
             .from = if (from.view.inverse()) |x| x.getTranslation() else .init(0, 0, 0),
             .right = if (from.view.inverse()) |x| x.row(0).xyz().normalize() else .init(1, 0, 0),
             .through = from.view.mul(from.projection),
@@ -237,7 +241,7 @@ pub const World = struct {
     }
 
     fn placed(w: *const World, at: Vec4f) Vec2f {
-        return .{ .x = (at.x / at.w + 1) / 2 * w.size.x, .y = (1 - at.y / at.w) / 2 * w.size.y };
+        return .{ .x = (at.x / at.w + 1) / 2 * w.picture.x, .y = (1 - at.y / at.w) / 2 * w.picture.y };
     }
 
     pub fn projected(w: *const World, at: Vec3d) ?Vec2f {
@@ -293,17 +297,7 @@ pub const World = struct {
     }
 
     pub fn skeleton(w: *World, bones: []const W.Bone, pose: []const math.Mat4d, style: W.SkeletonStyle) void {
-        const n = @min(bones.len, pose.len);
-        const places = pose[0..n];
-        for (bones[0..n], places) |*bone, *at| {
-            const joint = at.getTranslation();
-            if (style.joints > 0) w.point(joint, style.joints, style.color);
-            const on = bone.parent.get() orelse continue;
-            if (on >= n) continue;
-            switch (style.shape) {
-                else => w.line(places[on].getTranslation(), joint, style.color, style.thickness),
-            }
-        }
+        w.skeletons.draw(w, bones, pose, style);
     }
 
     pub fn grab(w: *World, id: u64, at: Vec3d, radius: f32) Ui.Grab {
@@ -314,13 +308,17 @@ pub const World = struct {
         return if (w.projected(at)) |x| .from(x) else .none;
     }
 
+    pub fn size(w: *World) Vec2f {
+        return w.picture;
+    }
+
     pub fn eye(w: *World) Vec3d {
         return w.from;
     }
 
     pub fn ray(w: *World, at: Vec2f) W.Ray {
         // Any depth between near and far is in front, whichever way depth goes
-        const ahead: math.Vec4d = .init(at.x / w.size.x * 2 - 1, 1 - at.y / w.size.y * 2, 0.5, 1);
+        const ahead: math.Vec4d = .init(at.x / w.picture.x * 2 - 1, 1 - at.y / w.picture.y * 2, 0.5, 1);
         const back = w.through.inverse() orelse math.Mat4d{};
         const to = back.transformVec4(ahead);
         return .{ .from = w.from, .direction = to.xyz().scale(1 / to.w).sub(w.from).normalize() };
@@ -332,7 +330,8 @@ const tests = struct {
         const testing = std.testing;
         const hand: math.Hand = .right;
         const view: math.Mat4d = .lookAt(.init(0, 0, 10), .init(0, 0, 0), .init(0, 1, 0), hand);
-        const w: World = .init(.none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
+        var skeletons: Skeletons = .{ .a = testing.allocator };
+        const w: World = .init(&skeletons, .none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
         try testing.expect(w.projected(.init(0, 0, 0)).?.approxEql(.{ .x = 100, .y = 50 }, 1e-3));
         // The top of it, moved up as it hides
         try testing.expect(w.projected(.init(0, 10, 0)).?.approxEql(.{ .x = 100, .y = 0 }, 1e-3));

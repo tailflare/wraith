@@ -1,13 +1,13 @@
-//! Draws an entity value in any panel: its name, and a list to choose from. The Inspector can also go to it or select it in the game.
+//! Draws an entity value in any panel: its name, and a list to choose from. Details can also go to it or select it in the game.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
 const atomic = @import("lib_atomic");
 const Pool = @import("lib_memory").Pool;
 const wraith = @import("wraith");
-const Entities = @import("Entities.zig");
+const Entities = @import("plugins_shared").Entities;
 const Field = @import("../../Field.zig").Field;
-const Over = @import("Over.zig");
+const Marks = @import("plugins_shared").Marks;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -18,7 +18,7 @@ const Reference = @This();
 /// The tool's thread's, as all of this is but what `draw` does for another's panel.
 entities: *Entities,
 
-/// Referenced by the Inspector, the drawer and each used one of `ones`, as the last two can outlast the workbench.
+/// Referenced by Details, the drawer and each used one of `ones`, as the last two can outlast the workbench.
 refs: atomic.RefCount(u32) = .init(1),
 added: Skry.Owned = .none,
 a: std.mem.Allocator,
@@ -27,11 +27,14 @@ api: W.Scene,
 thread: u32 = 0,
 
 /// What picks in the game, null without it.
-over: ?*Over = null,
+marks: ?*Marks = null,
 
 /// What the next click in the game is for, by name.
 asking: ?Asking = null,
 name: lib_view.Text = .{},
+
+/// The components it has to have, by name.
+wanted: std.heap.ArenaAllocator,
 
 /// The entity clicked for it, until it's next drawn.
 answer: ?W.EntityId = null,
@@ -45,10 +48,10 @@ const Asking = struct {
 };
 
 /// `close` it.
-pub fn open(entities: *Entities, api: W.Api, over: ?*Over) error{OutOfMemory}!*Reference {
-    const a = entities.shared.a;
+pub fn open(entities: *Entities, api: W.Api, marks: ?*Marks) error{OutOfMemory}!*Reference {
+    const a = entities.common.a;
     const x = try a.create(Reference);
-    x.* = .{ .entities = entities, .a = a, .ones = .init(a), .api = entities.api, .over = over };
+    x.* = .{ .entities = entities, .a = a, .ones = .init(a), .api = entities.api, .marks = marks, .wanted = .init(a) };
     x.refs.retain();
     x.added = api.drawers(W.EntityId).add(.from(x));
     return x;
@@ -57,31 +60,32 @@ pub fn open(entities: *Entities, api: W.Api, over: ?*Over) error{OutOfMemory}!*R
 pub fn close(x: *Reference) void {
     x.added.drop();
     x.thread = 0;
-    x.over = null;
+    x.marks = null;
     x.release();
 }
 
 pub fn release(x: *Reference) void {
     if (!x.refs.release()) return;
     x.name.deinit();
+    x.wanted.deinit();
     x.ones.deinit();
     x.a.destroy(x);
 }
 
-/// Call each frame, with what was clicked in the game, if anything. True if that was for a value.
-pub fn follow(x: *Reference, clicked: ?W.EntityId) bool {
+/// Call each frame, after `Marks.follow`.
+pub fn follow(x: *Reference) void {
     x.thread = std.Thread.getCurrentId();
-    const one = x.asking orelse return false;
-    const o = x.over orelse return false;
-    if (clicked) |entity| {
-        x.answer = entity;
-        return true;
-    }
-    if (x.answer != null) return false;
+    const one = x.asking orelse return;
+    const m = x.marks orelse return;
+    if (x.answer != null) return;
     // Another was selected, so stop asking
-    if (one.entity != x.entities.picked) o.setPicking(false);
-    if (!o.isPicking()) x.asking = null;
-    return false;
+    if (one.entity != x.entities.picked) m.setPicking(false);
+    if (!m.isFor(x)) x.asking = null;
+}
+
+fn answered(ctx: *anyopaque, one: W.Pick) void {
+    const x: *Reference = @ptrCast(@alignCast(ctx));
+    x.answer = one.entity;
 }
 
 fn isAsking(x: *const Reference, name: []const u8) bool {
@@ -115,7 +119,7 @@ pub fn draw(x: *Reference, ui: Ui.View, value: W.Shown(W.EntityId)) void {
     }
     if (!is_ours) return;
     ui.with(.{ .tone = .quiet, .icon = .from("arrow-right"), .tip = .from("Go to it"), .enabled = there }).button("", one.held(go));
-    if (x.over != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name()), .tip = .from("Click something in the game to use it here") }).button("", one.held(ask));
+    if (x.marks != null and value.canSet()) ui.with(.{ .tone = .quiet, .icon = .from("crosshair"), .on = x.isAsking(value.name()), .tip = .from("Click something in the game to use it here") }).button("", one.held(ask));
 }
 
 pub fn summary(_: *Reference, _: W.EntityId) skry.String {
@@ -163,10 +167,18 @@ fn go(o: *One) void {
 
 fn ask(o: *One) void {
     const x = o.of;
-    const over = x.over orelse return;
+    const m = x.marks orelse return;
     const name = o.value.name();
-    if (x.isAsking(name)) return over.setPicking(false);
+    const is_again = x.isAsking(name);
+    // Nothing uses `wanted` after this
+    m.setPicking(false);
+    x.asking = null;
+    x.answer = null;
+    if (is_again) return;
     x.name.set(x.a, name) catch return;
-    over.pickWith(o.value.has()) catch return;
+    _ = x.wanted.reset(.retain_capacity);
+    const with = x.wanted.allocator().dupe(skry.String, o.value.has()) catch return;
+    for (with) |*one| one.* = .from(x.wanted.allocator().dupe(u8, one.slice()) catch return);
+    m.pickFor(.{ .ctx = x, .answer = answered, .with = with });
     x.asking = .{ .entity = x.entities.picked };
 }

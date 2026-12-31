@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const atomic = @import("lib_atomic");
 const Harness = @import("tests_plugins.zig").Harness;
 const Tasks = @import("Tasks.zig");
 const LivePicture = @import("graphics/LivePicture.zig");
@@ -185,7 +186,64 @@ const Steps = struct {
         try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
         try s.stepsOfMade();
         try s.stepsOfPictures(shots.ends);
+        try s.stepsOfClearing(&shots);
     }
+
+    /// As the plugin with the cameras stops, what was done to them is undone while it can still write that.
+    fn stepsOfClearing(s: *Steps, shots: *Shots) !void {
+        const scene = s.api.scene();
+        const history = s.api.history();
+        const plugin = s.h.plugins.named("example.shots").?.plugin.?;
+        scene.clear();
+        for (0..2) |_| s.frame();
+        shots.places = .{ .{ .position = .init(1, 2, 3), .rotation = .identity, .scale = .one }, .{ .position = .init(100, 0, 0), .rotation = .identity, .scale = .one } };
+        s.frame();
+        // Nothing's done to it
+        try plugin.clearScene();
+        const places = scene.components(W.Transform);
+        // Only what's read can be told to have an edit
+        {
+            const view = scene.view();
+            defer view.drop();
+            _ = places.read(view, shots.ends[0]);
+        }
+        s.frame();
+        var to = shots.places[0];
+        to.position = .init(4, 5, 6);
+        try places.set(shots.ends[0], to);
+        try places.hold(shots.ends[0], .pinned);
+        history.step("Move");
+        const control = s.api.cameras().control("Seen");
+        defer control.drop();
+        control.choose(shots.ends[1]);
+        control.set(.{ .position = .init(7, 0, 0), .angles = .zero, .fov = .from(1) });
+        for (0..3) |_| s.frame();
+        try testing.expect(shots.places[0].position.approxEql(to.position, 1e-9));
+        try testing.expect(shots.places[1].position.approxEql(.init(7, 0, 0), 1e-9));
+        var frames: Frames = .{ .steps = s };
+        const thread = try std.Thread.spawn(.{}, Frames.run, .{&frames});
+        const cleared = plugin.clearScene();
+        frames.is_over.store(true, .release);
+        thread.join();
+        try cleared;
+        try testing.expect(shots.places[0].position.approxEql(.init(1, 2, 3), 1e-9));
+        try testing.expect(shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
+        try testing.expect(!control.isActive());
+        try testing.expectEqual(0, history.steps().len);
+    }
+
+    /// The game's, on a thread of its own.
+    const Frames = struct {
+        steps: *Steps,
+        is_over: atomic.Value(bool) = .init(false),
+
+        fn run(f: *Frames) void {
+            while (!f.is_over.load(.acquire)) {
+                f.steps.frame();
+                testing.io.sleep(.fromMilliseconds(5), .awake) catch return;
+            }
+        }
+    };
 
     /// It goes there and orbits smoothly, and lets go once it's said where it was left.
     fn stepsOfRest(s: *Steps, shots: *Shots, control: W.CameraControl) !void {

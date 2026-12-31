@@ -22,6 +22,7 @@ next: u64 = 1,
 
 const Folder = struct {
     key: u64,
+    skips: ?*const Skips,
     handle: F.HANDLE,
     ov: IO.OVERLAPPED = .{},
     buffer: [16 * 1024]u8 align(@alignOf(u32)) = undefined,
@@ -32,9 +33,15 @@ const Folder = struct {
 
 pub const Error = error{ OutOfMemory, Unwatchable };
 
+/// Whether changes at `path`, from the watched folder, don't count.
+pub const Skips = fn (path: []const u8) bool;
+
 pub const Event = union(enum) {
     /// Something in the folder with this key changed.
     changed: u64,
+
+    /// Only what it `Skips` did.
+    skipped,
 
     /// The folder with this key can't be watched, like when it's deleted. It's removed.
     lost: u64,
@@ -76,7 +83,7 @@ pub fn deinit(w: *Watch) void {
 }
 
 /// Watches `path` and below it. Returns its key.
-pub fn add(w: *Watch, path: []const u8) Error!u64 {
+pub fn add(w: *Watch, path: []const u8, skips: ?*const Skips) Error!u64 {
     const wide = try sys.wide(w.gpa, path) orelse return error.Unwatchable;
     defer w.gpa.free(wide);
     const list_directory: u32 = 1;
@@ -86,7 +93,7 @@ pub fn add(w: *Watch, path: []const u8) Error!u64 {
         _ = F.CloseHandle(handle);
         return error.OutOfMemory;
     };
-    f.* = .{ .key = 0, .handle = handle };
+    f.* = .{ .key = 0, .skips = skips, .handle = handle };
     if (sys.isNull(IO.CreateIoCompletionPort(handle, w.port, @intFromPtr(f), 0)) or !arm(f)) {
         _ = F.CloseHandle(handle);
         w.gpa.destroy(f);
@@ -135,13 +142,29 @@ pub fn wait(w: *Watch, ms: ?u32) Event {
             w.drop(f);
             continue;
         }
-        // An empty buffer means too much changed to list, which is still a change
-        if (got and arm(f)) return .{ .changed = f.key };
+        const counts = !got or isCounted(f, bytes);
+        if (got and arm(f)) return if (counts) .{ .changed = f.key } else .skipped;
         const lost = f.key;
         f.gone = true;
         // A read still pending completes later, else it's freed now
         if (!got or !sys.ok(IO.CancelIoEx(f.handle, &f.ov))) w.drop(f);
         return .{ .lost = lost };
+    }
+}
+
+/// Whether any of what's in its buffer isn't skipped. An empty one means too much changed to list.
+fn isCounted(f: *const Folder, bytes: u32) bool {
+    const skips = f.skips orelse return true;
+    if (bytes == 0) return true;
+    var at: usize = 0;
+    while (true) {
+        const one: *const FileSystem.FILE_NOTIFY_INFORMATION = @ptrCast(@alignCast(&f.buffer[at]));
+        const wide = @as([*]const u16, @ptrCast(&one.FileName))[0 .. one.FileNameLength / 2];
+        // A path Windows allows, as UTF-8
+        var path: [32767 * 3]u8 = undefined;
+        if (wide.len > 32767 or !skips(path[0..std.unicode.wtf16LeToWtf8(&path, wide)])) return true;
+        if (one.NextEntryOffset == 0) return false;
+        at += one.NextEntryOffset;
     }
 }
 
@@ -176,7 +199,7 @@ const tests = struct {
         defer testing.allocator.free(path);
         var w: Watch = try .init(testing.allocator);
         defer w.deinit();
-        const key = try w.add(path);
+        const key = try w.add(path, null);
         try testing.expectEqual(Event.timeout, w.wait(0));
         try tmp.dir.writeFile(testing.io, .{ .sub_path = "a/b/c.txt", .data = "x" });
         try testing.expectEqual(Event{ .changed = key }, w.wait(5000));
@@ -191,10 +214,32 @@ const tests = struct {
         try testing.expectEqual(Event.timeout, w.wait(50));
     }
 
+    test "what's skipped doesn't count, unless something else changed too" {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDirPath(testing.io, "cache");
+        const path = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(path);
+        var w: Watch = try .init(testing.allocator);
+        defer w.deinit();
+        const key = try w.add(path, struct {
+            fn skips(changed: []const u8) bool {
+                return std.mem.startsWith(u8, changed, "cache");
+            }
+        }.skips);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "cache/é.txt", .data = "x" });
+        try testing.expectEqual(Event.skipped, w.wait(5000));
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = "b.txt", .data = "x" });
+        while (true) switch (w.wait(5000)) {
+            .skipped => continue,
+            else => |event| break try testing.expectEqual(Event{ .changed = key }, event),
+        };
+    }
+
     test "a folder that isn't there can't be watched" {
         var w: Watch = try .init(testing.allocator);
         defer w.deinit();
-        try testing.expectError(error.Unwatchable, w.add("Z:\\example\\nowhere"));
+        try testing.expectError(error.Unwatchable, w.add("Z:\\example\\nowhere", null));
     }
 };
 

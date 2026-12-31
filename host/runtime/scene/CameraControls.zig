@@ -12,6 +12,7 @@ const Flight = @import("Flight.zig");
 const FlyingInput = @import("FlyingInput.zig");
 const Orbit = @import("Orbit.zig");
 const PluginScene = @import("PluginScene.zig");
+const Scene = @import("Scene.zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -681,6 +682,44 @@ pub fn find(c: *CameraControls, of: W.CameraControl) ?*Control {
         return x;
     };
     return null;
+}
+
+/// Whether any has a camera `things` added.
+pub fn haveAnyOf(c: *CameraControls, s: *Scene, things: *const Things) bool {
+    if (c.ticks.table == null) return false;
+    const active = c.activeNow();
+    var i: usize = 0;
+    while (c.nth(i)) |x| : (i += 1) {
+        defer x.thing.unref();
+        const camera = has: {
+            c.lock.lock();
+            defer c.lock.unlock();
+            break :has if (x.has) x.chosen orelse active orelse continue else continue;
+        };
+        s.lock.lock();
+        defer s.lock.unlock();
+        if (s.isBy(camera, things)) return true;
+    }
+    return false;
+}
+
+/// The game has every camera back.
+pub fn letGoOfAll(c: *CameraControls) void {
+    var i: usize = 0;
+    while (c.nth(i)) |x| : (i += 1) {
+        defer x.thing.unref();
+        x.orbit(null);
+        x.letGo();
+    }
+}
+
+/// With a reference, or null past the last.
+fn nth(c: *CameraControls, i: usize) ?*Control {
+    c.lock.lock();
+    defer c.lock.unlock();
+    if (i >= c.all.items.len) return null;
+    c.all.items[i].thing.ref();
+    return c.all.items[i];
 }
 
 /// `by` is in the game's axes.

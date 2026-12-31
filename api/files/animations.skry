@@ -16,6 +16,9 @@ struct AnimationInfo {
 
     /// In a second.
     frameRate: f64 = 30,
+
+    /// The asset its bones are from, if that's another.
+    skeleton: ?AssetId = null,
 }
 
 /// An animation in memory, like one from a file. Never changes. Any thread.

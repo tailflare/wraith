@@ -3,8 +3,8 @@
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Shared = @import("../../Shared.zig");
-const listing = @import("../Rows.zig");
-const units = @import("../../units.zig");
+const listing = @import("plugins_shared").Rows;
+const units = @import("plugins_shared").units;
 
 const CallStack = @This();
 

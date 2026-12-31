@@ -197,7 +197,7 @@ pub const View = struct {
     copied_level: u32 = 0,
 
     /// Why it isn't there.
-    failure: ?root.Error = null,
+    failure: ?Failure = null,
 
     /// Whether ours couldn't open it.
     is_foreign: bool = false,
@@ -247,7 +247,7 @@ pub const View = struct {
     }
 
     /// Why it isn't there.
-    pub fn why(x: *const View) ?(root.Error || error{OtherGpu}) {
+    pub fn why(x: *const View) ?(Failure || error{OtherGpu}) {
         x.of.lock.lock();
         defer x.of.lock.unlock();
         return if (x.is_foreign) error.OtherGpu else x.failure;
@@ -349,10 +349,10 @@ pub const View = struct {
         return .{ .level = if (x.side == 0) .{ .at = x.level.load(.monotonic) } else .{ .for_side = x.side }, .layer = if (x.source == .texture) x.source.texture.layer else 0 };
     }
 
-    /// Says so once for each reason. Under the lock.
-    fn fail(x: *View, now: u64, err: root.Error, reason: ?root.Unsupported) void {
+    /// Logs each reason once, unless the game only freed it. Under the lock.
+    fn fail(x: *View, now: u64, err: Failure, reason: ?root.Unsupported) void {
         x.copied = now;
-        if (x.failure == null or x.failure.? != err) if (reason) |r| log.warn("can't show {f}: {f}", .{ x.source, r }) else log.warn("can't show {f}: {t}", .{ x.source, err });
+        if (err != error.Gone and (x.failure == null or x.failure.? != err)) if (reason) |r| log.warn("can't show {f}: {f}", .{ x.source, r }) else log.warn("can't show {f}: {t}", .{ x.source, err });
         x.failure = err;
     }
 };
@@ -465,6 +465,9 @@ pub fn isShowing(p: *Views) bool {
 /// What a texture has in it. Null where a write could be missed.
 pub const Version = struct { number: u64 = 0, writes: u32 = 0, heard: u32 = 0 };
 
+/// `Gone` is one the game has freed.
+const Failure = root.Error || error{Gone};
+
 /// One of the game's textures, and whether it draws into it. `frame` is for one with a camera's picture, and `holder` is the holder's own.
 pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, is_up: bool = false, frame: ?Shared.Frame = null, holder: usize = 0 };
 
@@ -523,7 +526,7 @@ fn copyEach(p: *Views, device: root.Device, game: anytype, now: u64) root.Error!
     };
 }
 
-fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, why: *root.Unsupported) root.Error!void {
+fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, why: *root.Unsupported) Failure!void {
     try x.coming.ensureUnusedCapacity(p.a, 1);
     try p.sending.ensureUnusedCapacity(p.a, 1);
     const s = one: switch (x.source) {
@@ -551,7 +554,7 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
                 if (err != error.Gone) return;
                 // A camera's picture goes on in another texture
                 if (x.there) |s| if (s.of.frame != null) return x.freeze();
-                return error.Failed;
+                return error.Gone;
             };
             defer game.drop(held);
             const level = x.level.load(.monotonic);

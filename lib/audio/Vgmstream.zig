@@ -173,6 +173,15 @@ const tests = struct {
         try testing.expectEqualSlices(f32, whole[2000..], part[0..48]);
     }
 
+    test "the first sound in an awb is read" {
+        const a = testing.allocator;
+        const sound = comptime adx(4, 1);
+        const file = comptime "AFS2\x02\x04\x02\x00\x01\x00\x00\x00\x20\x00\x34\x12\x00\x00\x20\x00\x00\x00" ++ std.mem.toBytes(std.mem.nativeToLittle(u32, 0x20 + sound.len)) ++ "\x00\x00\x00\x00\x00\x00" ++ sound[0..sound.len].*;
+        var v = try open(a, file, "awb");
+        defer v.close();
+        try testing.expectEqual(4 * 32, v.info.length);
+    }
+
     test "what isn't one isn't opened, and leaves nothing behind" {
         const a = testing.allocator;
         try testing.expectError(error.Unsupported, open(a, "", "hca"));

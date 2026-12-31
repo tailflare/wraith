@@ -8,6 +8,7 @@ const Swapped = @import("lib_memory").Swapped;
 const native = @import("lib_window");
 const math = @import("lib_math");
 const wraith = @import("wraith");
+const History = @import("../history/History.zig");
 const Things = @import("../Things.zig");
 const ToolLoops = @import("ToolLoops.zig");
 const Windows = @import("Windows.zig");
@@ -108,6 +109,11 @@ main: *Windows.Window,
 /// Its windows' taskbar group.
 id: []const u8,
 
+/// In `id`.
+key: []const u8,
+
+title: []const u8,
+
 /// Everything is created.
 ready: os.atomic.Value(bool) = .init(false),
 
@@ -166,6 +172,8 @@ pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content)
     errdefer a.destroy(tool);
     const id = try std.fmt.allocPrint(a, "Wraith.{s}.{s}", .{ things.id, options.key.slice() });
     errdefer a.free(id);
+    const said = try a.dupe(u8, title);
+    errdefer a.free(said);
     const frames = try s.loops.open(id, things.id, title);
     errdefer s.loops.close(frames);
     tool.* = .{
@@ -179,6 +187,8 @@ pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content)
         .thread = undefined,
         .main = undefined,
         .id = id,
+        .key = id[id.len - options.key.slice().len ..],
+        .title = said,
         .open = options.open,
         .maximizes = at.maximized,
     };
@@ -202,7 +212,17 @@ pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content)
     return tool;
 }
 
+/// The one whose thread this is.
+threadlocal var here: ?*const ToolThread = null;
+
+/// The tool whose thread this is, or null. Valid while it is.
+pub fn toolHere() ?History.Tool {
+    const tool = here orelse return null;
+    return .{ .plugin = tool.thing.things.id, .key = tool.key, .title = tool.title };
+}
+
 fn dress(tool: *ToolThread) void {
+    here = tool;
     tool.main.setAppId(tool.id);
     if (tool.main.hwnd()) |h| native.setDarkTitle(h, true);
 }
@@ -236,6 +256,7 @@ fn destroy(t: *Things.Thing) void {
     tool.others.deinit(tool.a);
     tool.waiting.deinit();
     tool.a.free(tool.id);
+    tool.a.free(tool.title);
     tool.a.destroy(tool);
 }
 
@@ -312,7 +333,7 @@ pub fn window(tool: *ToolThread, shape: W.WindowShape) W.Window {
 fn makeOther(tool: *ToolThread, shape: W.WindowShape) !*Windows.Window {
     const things = tool.thing.things;
     try tool.others.ensureUnusedCapacity(tool.a, 1);
-    const w: *Windows.Window = try .create(&things.display.windows, things, shape, tool.thread, .{ .ctx = tool, .input = onInput, .message = onMessage });
+    const w: *Windows.Window = try .create(&things.display.windows, things, shape, tool.thread, .{ .ctx = tool, .input = onInput, .message = onMessage, .main = tool.main.hwnd() });
     errdefer tool.letGo(w);
     // Under its taskbar entry
     w.setAppId(tool.id);

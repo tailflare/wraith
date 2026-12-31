@@ -92,7 +92,7 @@ pub fn run(w: *DevWatch) void {
                 w.follow();
                 w.check(false);
             },
-            .timeout => {},
+            .skipped, .timeout => {},
         }
         const after = os.time.nanos();
         if (w.changed_at) |at| if (after -| at >= settle_ns) {
@@ -139,7 +139,7 @@ fn follow(w: *DevWatch) void {
             break :add &w.folders.items[w.folders.items.len - 1];
         };
         if (f.key != null) continue;
-        f.key = if (w.watch) |*x| x.add(path) catch null else null;
+        f.key = if (w.watch) |*x| x.add(path, isSkipped) catch null else null;
         if (f.key == null) log.info("checking dev folder {s} every 5 seconds, as it can't be watched", .{path});
     }
 }

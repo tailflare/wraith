@@ -3,9 +3,11 @@
 const std = @import("std");
 const Room = @import("lib_memory").Room;
 const math = @import("lib_math");
+const kit = @import("lib_ui");
 const wraith = @import("wraith");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Drawers = @import("Drawers.zig");
+const Guest = @import("Guest.zig");
 const Things = @import("../Things.zig");
 const Values = @import("Values.zig");
 const skry = wraith.skry;
@@ -24,6 +26,9 @@ pub const Call = struct {
 
     /// The drawer's.
     things: *Things,
+
+    /// The one that called it, if one did.
+    guest: ?*const Guest = null,
 
     /// Null without the memory for it.
     room: ?*Room,
@@ -44,6 +49,18 @@ pub const Call = struct {
         return .from(r);
     }
 };
+
+/// As the panel's own `addCommands`. They're the host's, so nothing's held for the drawer.
+pub fn addCommands(ui: Ui.View, source: kit.Menu.Source, holds: Given("command", 3)) void {
+    kit.Panel.addCommands(panels(ui), source, holds);
+}
+
+/// The panel's own view, for what isn't the drawer's.
+fn panels(ui: Ui.View) Ui.View {
+    var now = ui;
+    while (now.table == Ui.View.from(@as(*Relay, undefined)).table) now = @as(*const Relay, @ptrCast(@alignCast(now.self.?))).ui;
+    return now;
+}
 
 /// The type of a parameter of one of `View`'s functions, as the functions' own have no names.
 fn Given(comptime function: []const u8, comptime i: usize) type {
@@ -94,7 +111,7 @@ fn Held(comptime F: type) type {
                 return .none;
             };
             h.* = .{
-                .link = .{ .of = drawers, .things = x.things, .end = end, .destroy = destroy },
+                .link = .{ .of = drawers, .things = x.things, .guest = x.guest, .end = end, .destroy = destroy },
                 .build = x.build,
                 .func = .init(x.things, f),
                 .room = room,
@@ -159,6 +176,7 @@ fn Held(comptime F: type) type {
             h.func.things.tasks.runInGame(C{ .h = h, .args = args, .out = &out }, struct {
                 fn run(c: C) void {
                     var call: Call = .init(c.h.link.of, c.h.build, c.h.func.things);
+                    call.guest = c.h.link.guest;
                     defer call.deinit();
                     var given = c.args;
                     if (given.len > 0 and @TypeOf(given[0]) == Ui.View) {

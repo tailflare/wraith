@@ -1,17 +1,17 @@
-//! What's at the cursor in an open file, for the Inspector: a tweak and its value, or a declaration.
+//! What's at the cursor in an open file, for Details: a tweak and its value, or a declaration.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
 const Declarations = @import("../declarations/Declarations.zig");
-const Declared = @import("../declarations/Inspector.zig");
+const Declared = @import("../declarations/Details.zig");
 const Listing = @import("../declarations/Listing.zig");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("../../Shared.zig");
 const Source = @import("Source.zig");
 const Tweak = @import("Tweak.zig");
 const Written = @import("Written.zig");
 const attributes = @import("attributes.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 
@@ -135,7 +135,7 @@ pub fn build(x: *Cursor, a: std.mem.Allocator, ui: Ui.View, path: []const u8) !v
     }
     const part = x.last() orelse return ui.with(.{ .tone = .quiet }).text("Put the cursor in a declaration to see it here.");
     if (x.declared(a, path)) |one| return x.buildDeclared(ui, one);
-    const f: Facts = .init(ui, a, x.shared, null);
+    const f: Facts = .init(ui, a, &x.shared.common, null);
     const name_is = part.name.slice();
     const short = attributes.shortOf(name_is);
     _ = f.heading(units.say(a, "{s} in {s}", .{ wordOf(part.kind), std.fs.path.basenamePosix(path) }), short);

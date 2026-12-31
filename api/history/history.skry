@@ -11,6 +11,10 @@ trait History {
     /// Like `step`, but adds to the last step if it has the same title, like when typing.
     fn join(title: string) void;
 
+    /// Notes when something happened, like a mode being entered, as a step without changes. Undo and redo pass over it, and one right after another replaces it.
+    /// A tool's opening and closing are already marked.
+    fn mark(title: string) void;
+
     /// The title of the next undo or redo, or null if there's none.
     fn undoes() ?string;
 
@@ -33,7 +37,7 @@ trait History {
     /// Calls `run` after each undo or redo, on the thread that did it, until the result is dropped.
     fn moved(run: fn(step: HistoryStep) void) ?Skry.Owned;
 
-    /// Undoes all of this plugin's steps and takes them out of `steps` until `restore`, like when its window closes.
+    /// Undoes this plugin's steps, and any made in its tools, and takes them out of `steps` until `restore`, like when its window closes.
     /// Leaves steps that changed any type in `but`, by full name, and ones whose change something else has changed since.
     fn setAside(but: []const string) void;
 
@@ -74,7 +78,21 @@ struct HistoryStep {
     /// The plugin's id.
     plugin: string,
 
+    /// The tool it was made in, which can be another plugin's. Null if it wasn't in one.
+    tool: ?HistoryTool,
+
+    /// None for a `mark`.
     changes: []const HistoryChange,
+}
+
+struct HistoryTool {
+    /// The id of the plugin it belongs to.
+    plugin: string,
+
+    /// As `ToolOptions.key`.
+    key: string,
+
+    title: string,
 }
 
 struct HistoryChange {

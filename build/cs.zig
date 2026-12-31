@@ -99,7 +99,7 @@ pub fn library(t: T, rid: []const u8, dir: []const u8, project: []const u8, file
     for (files) |f| _ = copied.addCopyFile(f[1], f[0]);
     const run = b.addSystemCommand(&.{ "dotnet", "publish" });
     run.addFileArg(copied.getDirectory().path(b, b.fmt("{s}.csproj", .{project})));
-    run.addArgs(&.{ "-r", rid, "-v:q", "-tl:off", "-clp:NoSummary", b.fmt("-p:DefineConstants=SKRY_WINDOWS%3BSKRY_{s}", .{archOf(t)}) });
+    run.addArgs(&.{ "-r", rid, "-v:q", "-tl:off", "-clp:NoSummary", "-nodeReuse:false", b.fmt("-p:DefineConstants=SKRY_WINDOWS%3BSKRY_{s}", .{archOf(t)}) });
     if (t.optimize != .debug) run.addArgs(&.{ "-c", "Release" });
     _ = run.addPrefixedOutputDirectoryArg("--artifacts-path=", "artifacts");
     run.addArg("-o");

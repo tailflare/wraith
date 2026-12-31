@@ -52,6 +52,7 @@ const Plugin = @import("Plugin.zig");
 const PluginHistory = @import("history/PluginHistory.zig");
 const PluginScene = @import("scene/PluginScene.zig");
 const CameraControls = @import("scene/CameraControls.zig");
+const Guest = @import("drawers/Guest.zig");
 const PluginDrawers = @import("drawers/PluginDrawers.zig");
 const PluginDetails = @import("scene/PluginDetails.zig");
 const PluginLists = @import("collections/PluginLists.zig");
@@ -102,8 +103,11 @@ scene: PluginScene,
 /// How types are shown.
 drawers: PluginDrawers,
 
-/// Details for the selection.
+/// What's said of what's picked.
 details: PluginDetails,
+
+/// Its tools, and what it adds to others'.
+tools: Tools,
 
 /// How it changes lists.
 lists: PluginLists,
@@ -182,9 +186,10 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .managed = .{ .game = &l.game, .things = &l.things },
         .tweaks = .{ .game = &l.game, .things = &l.things, .plugin = o.of, .arena = .init(game) },
         .history = .{ .history = h.history, .things = &l.things, .pending = .{ .a = h.history.a } },
-        .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
+        .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .selected = .{ .scene = h.scene, .things = &l.things }, .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
         .drawers = .{ .things = &l.things },
         .details = .{ .things = &l.things, .scene = &l.scene },
+        .tools = .{ .things = &l.things, .scene = &l.scene },
         .lists = .{ .things = &l.things, .a = game },
         .types = .{ .types = h.types, .things = &l.things, .runtime = plugin.runtime },
         .calls = .{ .things = &l.things, .api = h.api },
@@ -263,7 +268,6 @@ pub fn deinit(l: *Lifetime) void {
     l.scene.deinit();
     l.history.deinit();
     l.drawers.deinit();
-    l.details.deinit();
     l.lists.deinit();
     l.game.deinit();
     l.things.deinit();
@@ -494,7 +498,7 @@ const Handed = struct {
     }
 
     pub fn tools(h: *Handed) W.Tools {
-        return .from(@as(*Tools.Api, @ptrCast(&h.lifetime.things)));
+        return .from(&h.lifetime.tools);
     }
 
     pub fn bar(h: *Handed) W.Bar {
@@ -513,8 +517,12 @@ const Handed = struct {
         return h.lifetime.drawers.drawersOf(T);
     }
 
-    pub fn details(h: *Handed, name: []const u8) W.Details {
-        return h.lifetime.details.named(name);
+    pub fn details(h: *Handed) W.Details {
+        return .from(&h.lifetime.details);
+    }
+
+    pub fn guest(h: *Handed) W.Guest {
+        return .from(Guest.make(&h.lifetime.things) catch return .none);
     }
 
     pub fn editors(h: *Handed) W.Editors {

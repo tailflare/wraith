@@ -99,21 +99,21 @@ const work: Plan = .{ .across = .{
     .second = &.{ .across = .{
         .part = 0.7,
         .first = &.{ .down = .{ .part = 0.68, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "addresses", "console", "history", "sessions", "log", "breakpoints", "watches", "stopped" } } } },
-        .second = &.{ .tabs = &.{ "inspector", "registers" } },
+        .second = &.{ .tabs = &.{ "details", "registers" } },
     } },
 } };
 
-/// The scene and files on the left, documents in the middle, and a wider Inspector on the right for values.
+/// The scene and files on the left, documents in the middle, and wider Details on the right for values.
 const looking: Plan = .{ .across = .{
     .part = 0.22,
     .first = &.{ .tabs = &.{ "scene", "assets" } },
-    .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "inspector", "history" } } } },
+    .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "details", "history" } } } },
 } };
 
-/// The frame, textures and shaders are tabs, with the Inspector and the live game at their right and the steps along the bottom.
+/// The frame, textures and shaders are tabs, with Details and the live game at their right and the steps along the bottom.
 const drawing: Plan = .{ .down = .{
     .part = 0.64,
-    .first = &.{ .across = .{ .part = 0.75, .first = &.{ .documents = &.{ "frame", "textures", "shaders" } }, .second = &.{ .down = .{ .part = 0.66, .first = &.{ .tabs = &.{"inspector"} }, .second = &.{ .tabs = &.{"game"} } } } } },
+    .first = &.{ .across = .{ .part = 0.75, .first = &.{ .documents = &.{ "frame", "textures", "shaders" } }, .second = &.{ .down = .{ .part = 0.66, .first = &.{ .tabs = &.{"details"} }, .second = &.{ .tabs = &.{"game"} } } } } },
     .second = &.{ .tabs = &.{"steps"} },
 } };
 
@@ -132,7 +132,7 @@ const tests = struct {
         try std.testing.expect(all[0].has("log") and all[3].has("log"));
         try std.testing.expect(all[explore].has("history") and all[workspace].has("history"));
         try std.testing.expect(all[rendering].has("steps") and all[rendering].has("frame") and all[rendering].has("game"));
-        try std.testing.expect(all[explore].has("inspector") and all[workspace].has("inspector"));
+        try std.testing.expect(all[explore].has("details") and all[workspace].has("details"));
     }
 };
 

@@ -233,7 +233,7 @@ pub fn commands(t: *Transcript, a: std.mem.Allocator, ui: Ui.View) !void {
 }
 
 const Does = enum { copy, copy_value, all, newest, logs };
-const O = @import("../../offers.zig").Offers(Transcript, Does, do);
+const O = @import("plugins_shared").offers.Offers(Transcript, Does, do);
 
 fn do(t: *Transcript, what: Does) void {
     switch (what) {

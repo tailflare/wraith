@@ -100,19 +100,24 @@ const Places = struct {
     /// Text that results point to.
     names: StringPool = .init(gpa),
 
+    /// One's text, till it's in `names`.
+    said: std.heap.ArenaAllocator = .init(gpa),
+
     found: std.ArrayList(usage.traces.Trace) = .empty,
 
     fn deinit(p: *Places) void {
         p.by_address.deinit(gpa);
         p.names.deinit();
+        p.said.deinit();
         p.found.deinit(gpa);
     }
 
     fn at(p: *Places, address: usize) error{OutOfMemory}!skry.String {
         if (p.by_address.get(address)) |name| return name;
         // One back, as it's the return address, which can be on the next line
-        const text = try os.symbols.describe(gpa, address -| 1) orelse try std.fmt.allocPrint(gpa, "{X}", .{address});
-        defer gpa.free(text);
+        _ = p.said.reset(.retain_capacity);
+        const a = p.said.allocator();
+        const text = try os.symbols.describe(a, address -| 1) orelse try std.fmt.allocPrint(a, "{X}", .{address});
         const name: skry.String = .from(try p.names.intern(text));
         try p.by_address.put(gpa, address, name);
         return name;

@@ -9,6 +9,7 @@ const Menu = @import("../widgets/Menu.zig");
 const numbers = @import("lib_view").numbers;
 const icon = @import("../draw/icon.zig").named;
 const Tools = @import("../widgets/Tools.zig");
+const isOff = @import("../widgets/tab.zig").isOff;
 const Dock = @import("Dock.zig");
 const Node = Dock.Node;
 const Page = Dock.Page;
@@ -294,8 +295,7 @@ const Painting = struct {
             }
             if (c.ImGui_IsItemHovered(0) and c.ImGui_IsMouseReleased(c.ImGuiMouseButton_Middle)) x.todo = .{ .close = p };
             if (s.held and x.d.drag == null and !on_cross) {
-                const off = x.mouse.x < r.x - 24 or x.mouse.x > r.right() + 24 or x.mouse.y < r.y - 12 or x.mouse.y > r.bottom() + 12;
-                if (off) x.d.grab(p) else swap(x, t, i, tab);
+                if (isOff(r)) x.d.grab(p) else swap(x, t, i, tab);
             }
             if (on) w.ground(tab, colors.panel) else w.p.fill(tab, fade(colors.second, 0.12 * s.hover));
             if (on) w.p.fill(.{ .x = tab.x, .y = tab.y, .w = tab.w - 1, .h = 2 }, if (used) colors.accent else colors.lineStrong);

@@ -242,7 +242,7 @@ trait View {
     /// A main part of a page, lit along its top.
     fn box() View;
 
-    /// A row of small controls above their content. Wraps when it's full, like `flow`.
+    /// A row of small controls above their content. Wraps when it's full, like `flow`, and takes no room while it's empty.
     fn toolbar() View;
 
     /// Small controls over a corner of this area, like tools on a canvas. Stacked, and as big as they need.

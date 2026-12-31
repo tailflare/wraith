@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
-const keyOf = @import("../Rows.zig").keyOf;
+const keyOf = @import("plugins_shared").Rows.keyOf;
 
 const Listing = @import("Listing.zig");
 

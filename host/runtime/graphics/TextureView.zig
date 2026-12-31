@@ -175,7 +175,8 @@ pub fn problem(v: *TextureView) []const u8 {
         error.OutOfMemory => "Out of memory.",
         error.DeviceLost => "The game's graphics device is lost.",
         error.OtherGpu => if (v.first().source == .image) "Direct3D can't show this picture." else "The game uses a different GPU than Wraith.",
-        error.Failed => "It couldn't be drawn. The game may have freed it.",
+        error.Gone => "The game has freed it.",
+        error.Failed => "It couldn't be drawn.",
     };
 }
 

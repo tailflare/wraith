@@ -6,9 +6,9 @@ const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Debugging = @import("../../Debugging.zig");
 const Shared = @import("../../Shared.zig");
-const listing = @import("../Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const registers = @import("cpu.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 
 const Grid = @This();
 

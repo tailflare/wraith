@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 
 /// The layout of one value, or several in a row.
 pub const Slot = struct {

@@ -2,11 +2,11 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const shaping = @import("shaping.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Building = @import("Building.zig");
-const Inspector = @import("Inspector.zig");
+const Details = @import("Details.zig");
 const Rows = @import("Rows.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const handlers = lib_view.handlers;
@@ -78,7 +78,7 @@ pub fn ask(n: *NewField, what: What, row: Rows.Row, of: Building.Of, name: []con
 }
 
 /// Over everything in the window, while it's asking.
-pub fn build(n: *NewField, x: *Inspector, a: std.mem.Allocator, ui: Ui.View) !void {
+pub fn build(n: *NewField, x: *Details, a: std.mem.Allocator, ui: Ui.View) !void {
     n.fits = &.{};
     n.made = a;
     const asked = n.asked orelse return;
@@ -87,7 +87,7 @@ pub fn build(n: *NewField, x: *Inspector, a: std.mem.Allocator, ui: Ui.View) !vo
         .member => "NEW MEMBER",
         .type => "CHANGE TYPE",
     }, .init(n, cancel));
-    const f: Facts = .init(d, a, x.shared, null);
+    const f: Facts = .init(d, a, &x.shared.common, null);
     const problem = n.problem.get();
     const at_type = asked.what == .type or (problem.len > 0 and asked.what == .field);
     if (asked.what != .type) try n.box(x, &f, "Name", "", &n.name, !at_type);
@@ -104,7 +104,7 @@ pub fn build(n: *NewField, x: *Inspector, a: std.mem.Allocator, ui: Ui.View) !vo
     answers.button("Cancel", .init(n, cancel));
 }
 
-fn box(n: *NewField, x: *Inspector, f: *const Facts, label: []const u8, hint: []const u8, text: *Text, has_keys: bool) !void {
+fn box(n: *NewField, x: *Details, f: *const Facts, label: []const u8, hint: []const u8, text: *Text, has_keys: bool) !void {
     // Its own each time it's asked, so it has the keyboard again
     const key = if (has_keys) units.say(f.a, "{s} {d}", .{ label, n.times }) else label;
     f.room(label).with(.{ .key = .from(key), .grow = 1, .on = has_keys }).field(hint, text.get(), try handlers.typed(f.a, setText, .{ n, text }), try handlers.typed(f.a, entered, .{ n, x }), .none);
@@ -114,7 +114,7 @@ fn setText(n: *NewField, text: *Text, to: []const u8) void {
     text.set(n.arena.child_allocator, to) catch {};
 }
 
-fn entered(n: *NewField, x: *Inspector, _: []const u8) void {
+fn entered(n: *NewField, x: *Details, _: []const u8) void {
     if (n.isReady()) n.finish(x);
 }
 
@@ -144,7 +144,7 @@ fn cancel(n: *NewField) void {
     n.asked = null;
 }
 
-fn finish(n: *NewField, x: *Inspector) void {
+fn finish(n: *NewField, x: *Details) void {
     const asked = n.asked orelse return;
     n.put(x, asked) catch |err| {
         n.problem.set(n.arena.child_allocator, units.say(n.made, "{s}.", .{x.building.why(err)})) catch {};
@@ -155,7 +155,7 @@ fn finish(n: *NewField, x: *Inspector) void {
     n.asked = null;
 }
 
-fn put(n: *NewField, x: *Inspector, asked: Asked) !void {
+fn put(n: *NewField, x: *Details, asked: Asked) !void {
     var of = asked.of;
     if (asked.what == .type) return x.building.retype(of, trimmed(&n.type));
     of.name = trimmed(&n.name);

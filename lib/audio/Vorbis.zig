@@ -125,7 +125,8 @@ fn orderOf(channels: u16) ?[]const u8 {
     };
 }
 
-fn speakersOf(channels: u16) u32 {
+/// What `reorder` puts them in, or 0 for the usual.
+pub fn speakersOf(channels: u16) u32 {
     return switch (channels) {
         3 => 0x7,
         5 => 0x37,
@@ -134,7 +135,8 @@ fn speakersOf(channels: u16) u32 {
     };
 }
 
-fn reorder(channels: u16, samples: []f32) void {
+/// To Windows' order.
+pub fn reorder(channels: u16, samples: []f32) void {
     const order = orderOf(channels) orelse return;
     var at: usize = 0;
     while (at < samples.len) : (at += channels) {

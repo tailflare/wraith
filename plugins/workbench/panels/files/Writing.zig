@@ -1,4 +1,4 @@
-//! The Inspector's Edit tab: what's written for a tweak or group, changed in its file. Tool thread only.
+//! Details' Edit tab: what's written for a tweak or group, changed in its file. Tool thread only.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
@@ -6,9 +6,9 @@ const lib_view = @import("lib_view");
 const skry = @import("wraith_ui").skry;
 const attributes = @import("attributes.zig");
 const Building = @import("../declarations/Building.zig");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 const Text = lib_view.Text;
@@ -211,7 +211,7 @@ fn move(w: *Writing, name: []const u8) !void {
 }
 
 pub fn build(w: *Writing, a: std.mem.Allocator, ui: Ui.View) !void {
-    const f: Facts = .init(ui, a, w.shared, null);
+    const f: Facts = .init(ui, a, &w.shared.common, null);
     if (w.read()) {} else |err| return f.note(.quiet, units.say(a, "Fix the file's errors to edit it here: {s}", .{w.shared.why(err)}));
     const part = w.at(0) orelse return f.note(.quiet, "It isn't in the file any more.");
     if (w.problem.get().len > 0) f.note(.danger, w.problem.get());

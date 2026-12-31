@@ -3,14 +3,14 @@
 const std = @import("std");
 const Settings = @import("wraith_workbench").Wraith.Workbench;
 const lib_view = @import("lib_view");
-const Page = @import("Described.zig").Page;
+const Page = @import("plugins_shared").Page;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = @import("wraith").skry;
 const copied = @import("lib_memory").copied;
 const AddressBar = @import("places/AddressBar.zig");
 const Workbench = @import("Workbench.zig");
 const words = @import("panels/declarations/words.zig");
-const units = @import("units.zig");
+const units = @import("plugins_shared").units;
 const Shared = @import("Shared.zig");
 const W = @import("wraith").Wraith;
 const Text = lib_view.Text;
@@ -185,14 +185,7 @@ fn find(f: *Finder) !void {
     f.at = 0;
     const text = std.mem.trim(u8, f.text.get(), " \t");
     const documents = &f.b.documents;
-    inline for (.{ &documents.hex, &documents.disassembly, &documents.typed, &documents.assets }) |views| {
-        var i = views.all.items.len;
-        while (i > 0) {
-            i -= 1;
-            const page = &views.all.items[i].view.view.page;
-            try f.add(text, page.title, .open, .{ .page = page });
-        }
-    }
+    for (documents.abouts.all.items) |one| try f.add(text, one.page.title, .open, .{ .page = &one.page });
     for (f.tweaks) |*one| try f.add(text, one.title, .tweak, .{ .tweak = one });
     for (f.files) |path| try f.add(text, path, .file, .file);
     for (&f.b.pages) |page| if (page.panel.table != null) try f.add(text, page.title, .panel, .{ .page = page });
@@ -264,7 +257,7 @@ fn says(a: std.mem.Allocator, row: Row, keys: *const Settings.Keys) []const u8 {
 fn go(f: *Finder, row: Row, new: bool) void {
     const s = &f.b.shared;
     switch (row.what) {
-        .page => |page| s.raise = page,
+        .page => |page| page.focus(),
         .file => s.edit = .{ .path = row.name },
         .tweak => |one| f.b.panels.project.seek(one.id),
         .place => |one| if (one.address) |at| {

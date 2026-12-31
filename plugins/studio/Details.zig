@@ -1,48 +1,61 @@
-//! The right side of Studio: what's selected and its numbers, then tabs for bones and the like, and one for each section of plugins'. Window thread only.
+//! Studio's Details panel, and what it says of what's selected: its numbers, then tabs for bones and the like, then plugins'. Window thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
-const lib_view = @import("lib_view");
-const Bones = @import("Bones.zig");
+const plugins_shared = @import("plugins_shared");
+const Settings = @import("wraith_studio").Wraith.Studio;
+const Posing = plugins_shared.Posing;
 const Camera = @import("Camera.zig");
 const Cast = @import("Cast.zig");
 const Commands = @import("Commands.zig");
-const Ik = @import("Ik.zig");
-const Marks = @import("Marks.zig");
+const Marks = @import("plugins_shared").Marks;
 const Numbers = @import("Numbers.zig");
-const Animations = @import("Animations.zig");
-const Shapes = @import("Shapes.zig");
-const pose = @import("pose.zig");
+const Pool = @import("lib_memory").Pool;
+const pose = @import("plugins_shared").pose;
 const Speed = @import("Speed.zig");
-const Steps = @import("Steps.zig");
+const Steps = @import("plugins_shared").Steps;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
 const Details = @This();
 
-/// What plugins add their sections to.
-pub const name = "studio";
-
 a: std.mem.Allocator,
 api: W.Api,
-picker: W.Picker,
+selection: W.Selection,
 cast: *const Cast,
 camera: *Camera,
 commands: *Commands,
 speed: *Speed,
 steps: *Steps,
-marks: *Marks,
-bones: Bones,
-ik: Ik,
-shapes: Shapes,
-animations: Animations,
-sections: W.Details,
+posing: Posing,
+sections: W.ToolDetails,
 panel: W.DockPanel = .none,
-tab: Tab = .bones,
 
-/// The title of the plugins' section that's shown with `tab` as `.section`. Bones while nothing picked has it.
-section: lib_view.Text = .{},
+/// What the panel shows, the selection's `page` or a document.
+shown_in: plugins_shared.Details,
+
+page: plugins_shared.Page,
+
+/// For the Components tab, which is there once the player asks for it.
+entities: plugins_shared.Entities,
+new: plugins_shared.NewComponent,
+components: plugins_shared.Components,
+has_components: bool = false,
+
+/// That tab's the one shown.
+on_components: bool = false,
+
+/// For the panel, until it's next built.
+building: std.heap.ArenaAllocator,
+
+numbers: Pool(Numbers),
+
+/// What the top says, each time it's built.
+said: std.heap.ArenaAllocator,
+
+/// The tabs' `turns` as last followed.
+turns: u32 = 0,
 
 /// Holds the text and the selection below.
 arena: std.heap.ArenaAllocator,
@@ -64,9 +77,6 @@ placed: []const W.EntityId = &.{},
 /// Bones are picked, or something that's moved by its own.
 has_bones: bool = false,
 
-/// The titles of plugins' sections for what's picked, each a tab.
-titles: []const skry.String = &.{},
-
 /// Only cameras are selected.
 is_cameras: bool = false,
 
@@ -75,28 +85,60 @@ is_plugins: bool = false,
 
 extras: Extras,
 
-shown: ?u64 = null,
+/// Of all that's shown, as last followed.
+shown: u64 = 0,
 
-const Tab = enum(u32) { bones, ik, shapes, animations, section };
+const components_title: skry.String = .from("Components");
+const our_tabs = Posing.titles ++ .{components_title};
 
-/// Those that are always there, in `Tab`'s order.
-const tabs = [_]skry.String{ .from("Bones"), .from("IK"), .from("Shapes"), .from("Animations") };
-
-pub fn open(p: *Details, a: std.mem.Allocator, api: W.Api, tool: W.Tool, picker: W.Picker, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
-    p.* = .{ .a = a, .api = api, .picker = picker, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .marks = marks, .bones = .init(a, api, marks, picker), .ik = .init(a, api, picker, steps), .shapes = .init(a, api, picker, steps), .animations = .init(a, api, picker, cast, steps), .sections = api.details(name), .extras = .{ .arena = .init(a) }, .arena = .init(a) };
-    p.panel = tool.add(.{ .key = .from("details"), .title = .from("Details"), .icon = .from("sliders-horizontal") }, .init(p, build));
-    p.bones.panel = p.panel;
+pub fn open(p: *Details, common: *plugins_shared.Common, selection: W.Selection, cast: *const Cast, camera: *Camera, commands: *Commands, speed: *Speed, steps: *Steps, marks: *Marks) void {
+    const a, const api, const tool = .{ common.a, common.api, common.tool };
+    p.* = .{ .a = a, .api = api, .selection = selection, .cast = cast, .camera = camera, .commands = commands, .speed = speed, .steps = steps, .posing = .init(common, marks, steps), .sections = tool.details(), .shown_in = .init(a, tool), .page = .{ .panel = cast.panel, .key = "scene", .title = "Scene", .icon = "users", .document = false }, .entities = .init(common, false), .new = .{ .entities = &p.entities }, .components = .{ .entities = &p.entities, .new = &p.new }, .building = .init(a), .extras = .{ .arena = .init(a) }, .numbers = .init(a), .said = .init(a), .arena = .init(a) };
+    p.readSettings();
+    p.use();
+    p.panel = tool.add(plugins_shared.Details.options, .init(p, build));
+    p.sections.takes(W.Player);
 }
 
 pub fn close(p: *Details) void {
     p.panel.drop();
-    p.bones.deinit();
-    p.ik.deinit();
-    p.shapes.deinit();
-    p.animations.deinit();
+    p.posing.deinit();
     p.extras.arena.deinit();
-    p.section.deinit();
+    p.shown_in.deinit();
+    p.new.deinit();
+    p.entities.deinit();
+    p.building.deinit();
+    p.numbers.deinit();
+    p.said.deinit();
     p.arena.deinit();
+}
+
+/// As the player has them now.
+pub fn readSettings(p: *Details) void {
+    p.has_components = p.api.settings().of(Settings.DetailsTabs).get().components;
+}
+
+/// The Components tab isn't seen.
+pub fn hide(p: *Details) void {
+    p.entities.finish();
+    p.entities.letGo();
+}
+
+/// The selection's what was used last.
+pub fn use(p: *Details) void {
+    p.shown_in.show(.{ .ctx = p, .page = &p.page, .build = describe, .moves = changes, .commands = commandsOf });
+}
+
+pub fn used(ctx: *anyopaque) void {
+    of(ctx).use();
+}
+
+fn changes(ctx: *anyopaque) u64 {
+    return of(ctx).shown;
+}
+
+fn of(ctx: *anyopaque) *Details {
+    return @ptrCast(@alignCast(ctx));
 }
 
 /// Each entity once, in `a`, which the caller frees.
@@ -120,25 +162,37 @@ fn isGame(p: *const Details) bool {
 /// Each frame, after `cast`.
 pub fn follow(p: *Details) void {
     p.look();
+    const turns = p.shown_in.entity_tabs.turns;
+    if (p.turns != turns) {
+        p.turns = turns;
+        p.posing.leave();
+    }
     var h: std.hash.Wyhash = .init(0);
     h.update(p.who);
     h.update(p.what);
     h.update(p.problem);
-    std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.picks), p.extras.changes, p.has_bones });
+    std.hash.autoHash(&h, .{ p.picks.len, p.sections.changes(p.detailed()), p.extras.changes, p.has_bones });
     for (p.placed) |entity| std.hash.autoHash(&h, @backingInt(entity));
     for (p.picks) |pick| std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 });
     if (p.isGame()) std.hash.autoHash(&h, p.sections.toggleChanges());
-    if (p.tab == .animations) std.hash.autoHash(&h, p.animations.changes());
-    const now = h.final();
-    if (p.shown == now) return;
-    p.shown = now;
-    if (p.panel.table != null) p.panel.changed();
+    if (p.panel.table != null and p.panel.isSeen()) std.hash.autoHash(&h, p.posing.changes());
+    std.hash.autoHash(&h, .{ turns, p.has_components, p.on_components });
+    // It reads the whole scene, so only while it's seen
+    if (p.on_components and p.shown_in.built == @as(*anyopaque, p) and p.panel.table != null and p.panel.isSeen()) {
+        p.entities.follow(p.api.windows().mouse().buttons.left);
+        std.hash.autoHash(&h, p.components.fingerprint());
+    } else p.hide();
+    p.shown = h.final();
+    if (p.panel.table != null and p.panel.isSeen() and p.shown_in.follow()) p.panel.changed();
+}
+
+fn detailed(p: *const Details) W.Detailed {
+    return .of(.{ .picks = .from(p.picks) });
 }
 
 fn look(p: *Details) void {
     p.read() catch {
         p.picks = &.{};
-        p.titles = &.{};
         p.tops = &.{};
         p.placed = &.{};
         p.has_bones = false;
@@ -151,7 +205,6 @@ fn look(p: *Details) void {
 
 fn read(p: *Details) !void {
     p.picks = &.{};
-    p.titles = &.{};
     p.tops = &.{};
     p.placed = &.{};
     p.has_bones = false;
@@ -162,7 +215,7 @@ fn read(p: *Details) !void {
     const v = scene.view();
     if (v.table == null) return error.Closing;
     defer v.drop();
-    p.picks = try a.dupe(W.Pick, p.picker.all());
+    p.picks = try a.dupe(W.Pick, p.selection.all());
     if (p.picks.len == 0) {
         p.is_cameras = false;
         p.is_plugins = false;
@@ -170,10 +223,6 @@ fn read(p: *Details) !void {
         p.what = "Click a character in the picture or in Scene";
         return;
     }
-    const titles = p.sections.titles(p.picks);
-    const copies = try a.alloc(skry.String, titles.len);
-    for (copies, titles) |*to, title| to.* = .from(try a.dupe(u8, title.slice()));
-    p.titles = copies;
     const tops = try a.alloc(W.Pick, p.picks.len);
     var is_whole = true;
     p.is_cameras = true;
@@ -181,7 +230,7 @@ fn read(p: *Details) !void {
     for (p.picks, tops) |pick, *top| {
         top.* = .{ .entity = pose.topOf(scene, v, pick.entity) };
         is_whole = is_whole and pose.isSame(pick, top.*);
-        p.is_cameras = p.is_cameras and Camera.isCamera(v, pick.entity);
+        p.is_cameras = p.is_cameras and pose.isCamera(v, pick.entity);
         p.is_plugins = p.is_plugins and p.cast.isOfPlugins(pick.entity);
     }
     try p.extras.look(v, if (p.is_cameras or p.is_plugins) p.picks else &.{}, p.is_plugins);
@@ -192,7 +241,7 @@ fn read(p: *Details) !void {
             continue;
         }
         // A place is only read once it's asked for
-        if (!Camera.isCamera(v, held.entity) and scene.components(W.Transform).read(v, held.entity) != null) try placed.append(a, held.entity);
+        if (!pose.isCamera(v, held.entity) and scene.components(W.Transform).read(v, held.entity) != null) try placed.append(a, held.entity);
     }
     p.placed = placed.items;
     p.tops = try entitiesOf(a, tops);
@@ -282,62 +331,65 @@ fn changed(field: []const u8, problem: []const u8) void {
     if (problem.len > 0) std.log.warn("can't change the {s}: {s}", .{ field, problem });
 }
 
+/// For cameras and plugins' own kinds, which have no bones.
+fn plain(p: *Details, a: std.mem.Allocator, ui: Ui.View) !void {
+    const own = [_]skry.String{ .from("Details"), components_title };
+    const tabs = &p.shown_in.entity_tabs;
+    const picked = try tabs.put(ui, p.detailed(), own[0..if (p.has_components) 2 else 1]);
+    p.on_components = picked == 1;
+    const rest = ui.with(.{ .key = .from(if (p.is_cameras) "camera" else "plugins") }).scroll(0);
+    if (p.on_components) try p.everything(a, rest);
+    if (picked == 0) {
+        if (p.is_cameras) p.camera.build(rest.with(.{ .key = .from("numbers"), .spacing = 6 }).column(), p.picks);
+        if (p.isGame()) p.sections.showToggles(rest.with(.{ .key = .from("toggles") }).flow());
+        p.extras.build(p, rest);
+    }
+    tabs.sections(rest, p.detailed());
+}
+
+fn everything(p: *Details, a: std.mem.Allocator, ui: Ui.View) !void {
+    p.components.buttons(ui.with(.{ .key = .from("tools"), .size = .small }).row());
+    try p.components.build(a, ui);
+}
+
+fn build(p: *Details, ui: Ui.View) void {
+    _ = p.building.reset(.retain_capacity);
+    p.shown_in.build(p.building.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
+}
+
+fn commandsOf(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
+    const p = of(ctx);
+    p.commands.put(ui);
+    ui.line();
+    ui.with(.{ .on = p.has_components, .tip = .from("Show a tab with everything the selection has") }).command("Components", &.{}, .init(p, turnComponents));
+}
+
+fn turnComponents(p: *Details) void {
+    p.has_components = !p.has_components;
+    p.api.settings().of(Settings.DetailsTabs).set(.{ .components = p.has_components });
+}
+
 /// After a click here it's rebuilt with the new selection, before the next `follow`.
-fn build(p: *Details, in: Ui.View) void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+    const p = of(ctx);
     p.look();
-    p.bones.gather() catch |err| std.log.warn("can't show the bones: {t}", .{err});
-    p.commands.put(in);
-    const ui = in.with(.{ .padding = 10, .spacing = 8 }).column();
+    p.posing.tab = null;
+    p.on_components = false;
     const top = ui.with(.{ .key = .from("top"), .spacing = 6 }).column();
-    if (Numbers.make(p.a, p)) |x| top.with(.{ .key = .from("numbers") }).live(1, .owned(x, Numbers.build, Numbers.drop)) else |_| {}
+    if (Numbers.make(p)) |x| top.with(.{ .key = .from("numbers") }).live(1, .owned(x, Numbers.build, Numbers.drop)) else |_| {}
     if (p.problem.len > 0) top.with(.{ .key = .from("problem"), .tone = .danger, .icon = .from("triangle-alert") }).text(p.problem);
     if (p.hasPlace()) {
         if (p.placed.len > 0) p.api.scene().components(W.Transform).show(top.with(.{ .key = .from("place"), .spacing = 6 }).column(), p.placed, .from(changed));
         // Empty ones too, so nothing below moves
-        if (p.has_bones or p.placed.len == 0) if (Numbers.make(p.a, p)) |x| top.with(.{ .key = .from("bones' numbers") }).live(1, .owned(x, Numbers.buildBones, Numbers.drop)) else |_| {};
+        if (p.has_bones or p.placed.len == 0) p.posing.numbers(top.with(.{ .key = .from("bones' numbers") }));
     }
-    if (p.is_cameras) {
-        const rest = ui.with(.{ .key = .from("camera") }).scroll(0);
-        p.camera.build(rest.with(.{ .key = .from("numbers"), .spacing = 6 }).column(), p.picks);
-        p.extras.build(p, rest);
-        return p.sections.show(rest, p.picks);
-    }
-    if (p.is_plugins) {
-        const rest = ui.with(.{ .key = .from("plugins") }).scroll(0);
-        if (p.isGame()) p.sections.showToggles(rest.with(.{ .key = .from("toggles") }).flow());
-        p.extras.build(p, rest);
-        return p.sections.show(rest, p.picks);
-    }
+    if (p.is_cameras or p.is_plugins) return p.plain(a, ui);
     p.speed.line(top.with(.{ .key = .from("speed") }), p.tops);
-    const section = if (p.tab == .section) p.titled() else null;
-    const tab: Tab = if (p.tab == .section and section == null) .bones else p.tab;
-    const all = std.mem.concat(p.a, skry.String, &.{ &tabs, p.titles }) catch return;
-    defer p.a.free(all);
-    ui.tabs(all, @backingInt(tab) + @as(u32, @intCast(section orelse 0)), .init(p, setTab));
-    switch (tab) {
-        .bones => p.bones.build(ui.with(.{ .key = .from("bones"), .spacing = 8 }).column()),
-        .ik => ui.with(.{ .key = .from("ik") }).scroll(0).live(1, .init(&p.ik, Ik.build)),
-        .shapes => ui.with(.{ .key = .from("shapes") }).scroll(0).live(1, .init(&p.shapes, Shapes.build)),
-        .animations => p.animations.build(ui.with(.{ .key = .from("animations") }).scroll(0)),
-        .section => p.sections.showTitled(ui.with(.{ .key = p.titles[section.?] }).scroll(0), p.picks, p.titles[section.?].slice()),
-    }
-}
-
-/// Which of `titles` was last picked, if what's selected has it.
-fn titled(p: *const Details) ?usize {
-    return for (p.titles, 0..) |title, i| {
-        if (std.mem.eql(u8, title.slice(), p.section.get())) break i;
-    } else null;
-}
-
-fn setTab(p: *Details, to: u32) void {
-    if (to < tabs.len) {
-        p.tab = @fromBackingInt(to);
-    } else {
-        if (to - tabs.len >= p.titles.len) return;
-        p.section.set(p.a, p.titles[to - tabs.len].slice()) catch return;
-        p.tab = .section;
-    }
-    p.animations.leave();
-    p.marks.light(null);
+    const tabs = &p.shown_in.entity_tabs;
+    const picked = try tabs.put(ui, p.detailed(), our_tabs[0..if (p.has_components) our_tabs.len else Posing.titles.len]);
+    p.on_components = picked == Posing.titles.len;
+    if (p.on_components) return p.everything(a, ui.with(.{ .key = .from("components") }).scroll(0));
+    const tab = picked orelse return tabs.sections(ui.with(.{ .key = .from("plugins") }).scroll(0), p.detailed());
+    tabs.sections(ui.with(.{ .key = .from("sections") }).column(), p.detailed());
+    p.posing.build(@fromBackingInt(@as(u32, @intCast(tab))), ui);
 }

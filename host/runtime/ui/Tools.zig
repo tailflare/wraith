@@ -1,21 +1,67 @@
-//! `Wraith.Tools`: plugins' tools, each a `Docked`.
+//! `Wraith.Tools`: a plugin's tools, each a `Docked`, and what it adds to every tool.
 
-const Things = @import("../Things.zig");
+const std = @import("std");
+const Added = @import("Added.zig");
 const Docked = @import("Docked.zig");
-const W = @import("wraith").Wraith;
+const PluginScene = @import("../scene/PluginScene.zig");
+const Things = @import("../Things.zig");
+const wraith = @import("wraith");
+const W = wraith.Wraith;
+const Skry = wraith.Skry;
+const skry = wraith.skry;
 
-/// A plugin's `Things`, as its `Wraith.Tools`.
-pub const Api = opaque {
-    pub fn add(x: *Api, options: W.ToolOptions, frame: Docked.Frame) W.Tool {
-        const things: *Things = @ptrCast(@alignCast(x));
-        return .from(Docked.create(things, options, frame) orelse return .none);
-    }
+const Tools = @This();
 
-    pub fn focus(x: *Api, plugin: []const u8, key: []const u8) bool {
-        const things: *Things = @ptrCast(@alignCast(x));
-        const t = things.display.providers.find(.tool, plugin, key) orelse return false;
-        defer t.unref();
-        t.as(Docked).focus();
-        return true;
-    }
-};
+things: *Things,
+
+/// Null in tests.
+scene: ?*PluginScene = null,
+
+pub fn add(x: *Tools, options: W.ToolOptions, frame: Docked.Frame) W.Tool {
+    return .from(Docked.create(x.things, x.scene, options, frame) orelse return .none);
+}
+
+pub fn focus(x: *Tools, plugin: []const u8, key: []const u8) bool {
+    const t = x.things.display.providers.find(.tool, plugin, key) orelse return false;
+    defer t.unref();
+    t.as(Docked).focus();
+    return true;
+}
+
+pub fn addPanel(x: *Tools, options: W.ToolPanelOptions, open: Added.OpenPanel) Skry.Owned {
+    return x.put(.{ .panel = .{ .options = options, .open = open } }, .{ .title = options.title, .tools = options.tools });
+}
+
+pub fn addView(x: *Tools, T: Skry.TypeId, options: W.ToolViewOptions, open: Added.OpenEntity) Skry.Owned {
+    const component = if (x.scene) |s| s.nameOf(T) else null;
+    return x.addViewNamed(component orelse {
+        open.drop();
+        return .none;
+    }, options, open);
+}
+
+pub fn addViewNamed(x: *Tools, component: []const u8, options: W.ToolViewOptions, open: Added.OpenEntity) Skry.Owned {
+    return x.put(.{ .entity = .{ .component = component, .open = open } }, options);
+}
+
+pub fn addAssetView(x: *Tools, types: []const skry.String, options: W.ToolViewOptions, open: Added.OpenAsset) Skry.Owned {
+    return x.put(.{ .asset = .{ .types = types, .open = open } }, options);
+}
+
+pub fn addSubjectView(x: *Tools, kind: []const u8, options: W.ToolViewOptions, open: Added.OpenNamed) Skry.Owned {
+    return x.put(.{ .named = .{ .kind = kind, .open = open } }, options);
+}
+
+fn put(x: *Tools, what: Added.What, options: W.ToolViewOptions) Skry.Owned {
+    return .from(x.things.display.added.add(x.things, what, options) catch |err| {
+        if (err == error.OutOfMemory) x.things.say("out of memory to add {s} to tools", .{options.title.slice()});
+        what.drop();
+        return .none;
+    });
+}
+
+pub fn openDocument(x: *Tools, subject: W.Subject) bool {
+    const tool = x.things.display.added.lastUsed() orelse return false;
+    defer tool.thing.unref();
+    return tool.tryOpenDocument(subject);
+}

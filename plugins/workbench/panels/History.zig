@@ -1,14 +1,14 @@
-//! History: every undo and redo step, oldest first, with the current one marked. Open a step to go to it. The Inspector shows what it changed.
+//! History: every undo and redo step, oldest first, with the current one marked. Open a step to go to it. Details shows what it changed.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
 const copied = @import("lib_memory").copied;
 const lib_view = @import("lib_view");
 const Shared = @import("../Shared.zig");
-const Facts = @import("../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const described = @import("../Described.zig");
-const listing = @import("Rows.zig");
-const units = @import("../units.zig");
+const listing = @import("plugins_shared").Rows;
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -66,6 +66,9 @@ const Row = struct {
     /// The last one that's applied.
     is_now: bool = false,
 
+    /// Notes when something happened, and changed nothing.
+    is_mark: bool = false,
+
     pub fn text(r: Row, column: usize, _: std.mem.Allocator) []const u8 {
         return switch (column) {
             0 => r.title,
@@ -76,12 +79,19 @@ const Row = struct {
     }
 
     pub fn tone(r: Row, column: usize) Ui.Tone {
-        if (r.is_undone) return .quiet;
+        if (r.is_undone or r.is_mark) return .quiet;
         return if (column > 0) .soft else if (r.is_now) .main else .plain;
     }
 
     pub fn icon(r: Row, column: usize) []const u8 {
         return if (r.is_now and column == 0) "arrow-right" else "";
+    }
+
+    /// A mark's line across.
+    pub fn put(r: Row, column: usize, ui: Ui.View) bool {
+        if (!r.is_mark or column == 0 or column == 2) return false;
+        ui.with(.{ .grow = 1 }).line();
+        return true;
     }
 
     pub fn order(a: Row, b: Row, _: usize) std.math.Order {
@@ -99,7 +109,7 @@ pub fn open(p: *History, shared: *Shared) void {
 }
 
 pub fn close(p: *History) void {
-    p.shared.gone(p);
+    p.shared.details.gone(p);
     p.view.close();
     p.rows.deinit();
     p.file.deinit();
@@ -117,7 +127,7 @@ pub fn seen(p: *History) void {
 }
 
 pub fn used(p: *History) void {
-    if (p.rows.picked() != null) p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect, .moves = moves, .commands = inspectCommands });
+    if (p.rows.picked() != null) p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe, .moves = moves, .commands = describedCommands });
 }
 
 pub fn build(p: *History, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -156,16 +166,22 @@ fn take(p: *History, a: std.mem.Allocator) !void {
     if (steps.len == 0) return;
     const names = try p.namesOf(a);
 
-    // The next to undo is first, if there is one
-    const now = if (steps[0].isUndone) 0 else steps[0].id;
+    // The next to undo is the first with changes, if there is one
+    const now = for (steps) |*x| {
+        if (!x.isUndone and x.changes.len > 0) break x.id;
+    } else 0;
     const time = s.api.time();
     const started = time.ofDay() - time.real();
     if (p.of == .all) try p.rows.add(.{ .key = keyOf(0), .step = 0, .title = "Start", .is_now = now == 0 });
     for (steps) |*x| {
         const changes = x.changes.slice();
         if (!p.lets(a, changes)) continue;
+        if (changes.len == 0) {
+            try p.rows.add(.{ .key = keyOf(x.id), .step = x.id, .title = try p.rows.text(x.title.slice()), .at = clock(p.rows.arena.allocator(), started + x.at), .is_undone = x.isUndone, .is_mark = true });
+            continue;
+        }
         const key = keyOf(x.id);
-        const plugin = try p.rows.text(x.plugin.slice());
+        const plugin = try madeBy(p.rows.arena.allocator(), x);
         var row: Row = .{
             .key = key,
             .step = x.id,
@@ -199,6 +215,12 @@ fn take(p: *History, a: std.mem.Allocator) !void {
     }
     for (steps) |*x| p.newest = @max(p.newest, x.id);
     if (p.rows.shows != keyOf(now)) p.rows.pick(keyOf(now));
+}
+
+/// Its plugin, and the tool it was in if that's another's.
+fn madeBy(a: std.mem.Allocator, x: *const W.HistoryStep) ![]const u8 {
+    if (x.tool.get()) |t| if (!std.mem.eql(u8, t.plugin.slice(), x.plugin.slice())) return units.say(a, "{s} in {s}", .{ x.plugin.slice(), t.title.slice() });
+    return a.dupe(u8, x.plugin.slice());
 }
 
 /// 0 means none.
@@ -301,7 +323,7 @@ fn show(p: *History, link: Link) void {
     }
 }
 
-// In the Inspector
+// In Details
 
 fn from(ctx: *anyopaque) *History {
     return @ptrCast(@alignCast(ctx));
@@ -312,14 +334,14 @@ fn moves(ctx: *anyopaque) u64 {
     return listing.keyOf(.{ if (p.rows.picked()) |one| one.key else 0, p.changes orelse 0 });
 }
 
-fn inspectCommands(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
+fn describedCommands(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
     try from(ctx).commands(ui);
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = from(ctx);
     const row = p.rows.picked() orelse return ui.with(.{ .tone = .quiet }).text("Select a step to see what it changed.");
-    const f: Facts = .init(ui, a, p.shared, null);
+    const f: Facts = .init(ui, a, &p.shared.common, null);
     if (row.step == 0) {
         _ = f.heading("Start", "Start");
         return;
@@ -331,7 +353,7 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const all = (try copied(a, history.differences(row.step)));
     const time = p.shared.api.time();
     const at = clock(a, time.ofDay() - time.real() + step.at);
-    const top = f.heading(units.say(a, "{s}{s}, {s}", .{ at, if (step.isUndone) ", undone" else "", step.plugin.slice() }), step.title.slice());
+    const top = f.heading(units.say(a, "{s}{s}, {s}", .{ at, if (step.isUndone) ", undone" else "", try madeBy(a, &step) }), step.title.slice());
     if (!row.is_now) top.with(.{ .key = .from("go"), .size = .small, .tip = .from("Undo or redo everything up to here") }).button("Go to", .init(p, goToPicked));
 
     const names = try p.namesOf(a);

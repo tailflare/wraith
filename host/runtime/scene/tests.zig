@@ -16,6 +16,7 @@ const History = @import("../history/History.zig");
 const PluginHistory = @import("../history/PluginHistory.zig");
 const WorkedOutBounds = @import("WorkedOutBounds.zig");
 const PluginDetails = @import("PluginDetails.zig");
+const ToolDetails = @import("ToolDetails.zig");
 const PluginScene = @import("PluginScene.zig");
 const Scene = @import("Scene.zig");
 const Made = @import("Made.zig");
@@ -121,7 +122,7 @@ pub const Test = struct {
         t.is_updating = false;
         for (&t.plugins, &t.h.plugins, skrys) |*p, *in, text| {
             try t.tmp.dir.writeFile(io, .{ .sub_path = "example.skry", .data = text });
-            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .history = &p.history, .scene = &t.scene, .views = .init(a), .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .history = &p.history, .scene = &t.scene, .views = .init(a), .selected = .{ .scene = &t.scene, .things = &in.things }, .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
                 .a = a,
                 .owner = .{ .id = in.things.id },
                 .log = &t.h.log,
@@ -2022,8 +2023,8 @@ test "a list in what's live is filled where it's read, is as it was while a view
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const list = @import("../collections/list.zig");
-    const shown = (try t.scene.shownNow(arena.allocator(), &.{e}, "Example.Trail")).?;
-    defer if (shown.checked) |c| c.unref();
+    var shown = (try t.scene.shownNow(arena.allocator(), &.{e}, "Example.Trail")).?;
+    defer shown.release();
     there = spots[0..0];
     for (0..8) |_| {
         _ = t.now(Trail, theirs, e);
@@ -2535,7 +2536,7 @@ test "detaching waits for reads on other threads, not its own" {
     try testing.expect(slow.scene.fromId(e) == null);
 }
 
-test "what's pointed at is the nearest ahead that has what's asked for" {
+test "what's pointed at is all that's ahead with what's asked for, the nearest first" {
     var t: Test = undefined;
     try t.init();
     defer t.deinit();
@@ -2554,15 +2555,53 @@ test "what's pointed at is the nearest ahead that has what's asked for" {
     {
         // They're asked for, and there from the update after
         const v = t.view();
-        try testing.expect(v.hitNamed(ray, any.slice()) == null);
+        try testing.expectEqual(0, v.hitNamed(ray, any.slice()).len);
     }
     t.tick();
     const v = t.view();
-    try testing.expectEqual(all[0], v.hitNamed(ray, any.slice()).?);
-    try testing.expectEqual(all[1], v.hitNamed(ray, marked).?);
-    try testing.expectEqual(all[0], v.hit(W.Transform, ray).?);
+    try testing.expectEqualSlices(W.EntityId, all[0..2], v.hitNamed(ray, any.slice()));
+    try testing.expectEqualSlices(W.EntityId, all[1..2], v.hitNamed(ray, marked));
+    try testing.expectEqualSlices(W.EntityId, all[0..2], v.hit(W.Transform, ray));
+
+    // One with a box is before what has none, however much further
+    try t.components(W.Bounds, 0, "Wraith.Bounds").give(all[1], .{ .min = .init(-1, -1, 8), .max = .init(1, 1, 10) });
+    _ = t.view().hitNamed(ray, any.slice());
+    t.tick();
+    const later = t.view();
+    try testing.expectEqualSlices(W.EntityId, &.{ all[1], all[0] }, later.hitNamed(ray, any.slice()));
     try testing.expectEqualSlices(W.EntityId, &all, v.having(W.Transform));
-    try testing.expect(v.hitNamed(.{ .from = .init(0, 0, 0), .direction = .init(0, 1, 0) }, any.slice()) == null);
+    try testing.expect(v.hitNamed(.{ .from = .init(0, 0, 0), .direction = .init(0, 1, 0) }, any.slice()).len == 0);
+}
+
+test "what's pointed at among many is read a part at a time, and as it was till its turn" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var p: Placed = undefined;
+    p.start(&t);
+    var places: [100]W.Transform = undefined;
+    for (&places, 0..) |*x, i| {
+        x.* = .{ .position = .init(0, 0, @floatFromInt(i + 1)) };
+        try p.places.add(p.scene.addEntity(handleOf(x)), .{});
+    }
+    const ray: W.Ray = .{ .from = .init(0, 0, 0), .direction = .init(0, 0, 1) };
+    const Seen = struct {
+        fn count(of: *Test, at_: W.Ray) usize {
+            const v = of.view();
+            return v.hitNamed(at_, &.{}).len;
+        }
+    };
+    try testing.expectEqual(0, Seen.count(&t, ray));
+    t.tick();
+    try testing.expectEqual(places.len / 2, Seen.count(&t, ray));
+    t.tick();
+    try testing.expectEqual(places.len, Seen.count(&t, ray));
+    // Gone from the ray one turn after another
+    for (&places) |*x| x.position.x = 50;
+    t.tick();
+    try testing.expectEqual(places.len / 2, Seen.count(&t, ray));
+    t.tick();
+    try testing.expectEqual(0, Seen.count(&t, ray));
 }
 
 test "a move's undone exactly, or by as much if the game's moved it since, and only what it changed" {
@@ -2661,11 +2700,14 @@ test "what's changed of one is of others with it: dragged by as much, and typed 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    _ = try t.scene.shownNow(a, &both, "Example.Health");
+    if (try t.scene.shownNow(a, &both, "Example.Health")) |x| {
+        var first = x;
+        first.release();
+    }
     t.tick();
     for ([_]bool{ true, false }, [_][2]@TypeOf(body.health){ .{ 80, 50 }, .{ 80, 80 } }) |dragged, ends| {
-        const now = (try t.scene.shownNow(a, &both, "Example.Health")).?;
-        defer if (now.checked) |c| c.unref();
+        var now = (try t.scene.shownNow(a, &both, "Example.Health")).?;
+        defer now.release();
         try testing.expectEqual(1, now.others.len);
         const to = try @import("skry_dyn").fill.make(a, now.value.unit, now.value.variant, now.value.type);
         const field = try to.field(0);
@@ -2718,7 +2760,7 @@ test "a part's the same each time it's added, till all who did have removed it o
     try testing.expect(p.part(again) == null);
 }
 
-test "a picker has what's picked in order, each once, without what's gone, and tells who watches it" {
+test "the selection has what's picked in order, each once, without what's gone, the same for each plugin, and tells who watches it" {
     var t: Test = undefined;
     try t.init();
     defer t.deinit();
@@ -2726,8 +2768,7 @@ test "a picker has what's picked in order, each once, without what's gone, and t
     var bodies: [2]Body = @splat(.{ .health = 1 });
     const one = p.addEntity(handleOf(&bodies[0]));
     const two = p.addEntity(handleOf(&bodies[1]));
-    const picker = p.picker();
-    defer picker.drop();
+    const selection = p.selection();
     const Watching = struct {
         n: os.atomic.Value(u32) = .init(0),
 
@@ -2744,26 +2785,27 @@ test "a picker has what's picked in order, each once, without what's gone, and t
         }
     };
     var heard: Watching = .{};
-    const watch = picker.changed(.init(&heard, Watching.hear));
+    const watch = selection.changed(.init(&heard, Watching.hear));
     const arm: W.Pick = .{ .entity = one, .part = .from(t.components(Health, 0, "Example.Health").addPart(one, .of(.{ .number = 5 }))) };
-    picker.set(&[_]W.Pick{ .{ .entity = one }, .{ .entity = two }, .{ .entity = one } });
+    selection.set(&[_]W.Pick{ .{ .entity = one }, .{ .entity = two }, .{ .entity = one } });
     try heard.wait(1);
     const times = heard.n.load(.acquire);
-    picker.toggle(arm);
+    selection.toggle(arm);
     try heard.wait(times + 1);
-    try testing.expectEqual(3, picker.all().len);
-    try testing.expectEqual(arm.part.get().?, picker.all()[2].part.get().?);
-    picker.toggle(.{ .entity = one });
-    try testing.expectEqual(two, picker.all()[0].entity);
-    const changes = picker.changes();
-    picker.set(&[_]W.Pick{ .{ .entity = two }, arm });
-    try testing.expectEqual(changes, picker.changes());
+    try testing.expectEqual(3, selection.all().len);
+    try testing.expectEqual(3, t.all(1).selection().all().len);
+    try testing.expectEqual(arm.part.get().?, selection.all()[2].part.get().?);
+    selection.toggle(.{ .entity = one });
+    try testing.expectEqual(two, selection.all()[0].entity);
+    const changes = selection.changes();
+    selection.set(&[_]W.Pick{ .{ .entity = two }, arm });
+    try testing.expectEqual(changes, selection.changes());
     watch.drop();
     const last = heard.n.load(.acquire);
     p.removeEntity(handleOf(&bodies[1]));
-    try testing.expectEqual(1, picker.all().len);
-    picker.set(&.{});
-    try testing.expectEqual(0, picker.all().len);
+    try testing.expectEqual(1, selection.all().len);
+    selection.set(&.{});
+    try testing.expectEqual(0, selection.all().len);
     try testing.expectEqual(last, heard.n.load(.acquire));
 }
 
@@ -2797,29 +2839,30 @@ test "details have each section that's for any of what's picked, with only those
         }
     };
     const Shower = struct {
-        of: W.Details,
+        of: W.ToolDetails,
         picks: []const W.Pick,
-        title: ?[]const u8 = null,
+        tab: []const u8 = "",
 
         fn build(x: *@This(), ui: Ui.View) void {
-            if (x.title) |title| return x.of.showTitled(ui, x.picks, title);
-            x.of.show(ui, x.picks);
+            x.of.show(ui, x.what(), x.tab);
+        }
+
+        fn what(x: *const @This()) W.Detailed {
+            return .of(.{ .picks = .from(x.picks) });
         }
     };
-    var shows: PluginDetails = .{ .things = &t.h.plugins[0].things, .scene = &t.plugins[0].scene };
+    var shows: ToolDetails = .{ .things = &t.h.plugins[0].things, .scene = &t.plugins[0].scene, .arena = .init(testing.allocator) };
     defer shows.deinit();
+    shows.takes(W.Player.skry_type);
     var adds: PluginDetails = .{ .things = &t.h.plugins[1].things, .scene = &t.plugins[1].scene };
-    defer adds.deinit();
-    const mine = shows.named("studio");
-    const theirs = adds.named("studio");
+    const mine: W.ToolDetails = .from(&shows);
+    const theirs: W.Details = .from(&adds);
     var late: Section = .{};
     var early: Section = .{};
-    var other: Section = .{};
     var parts: Section = .{};
-    _ = theirs.addNamed("Example.Marked", .{ .title = .from("Late"), .order = 5 }, .init(&late, Section.draw));
-    const first = theirs.addNamed("Example.Marked", .{ .without = .from("Example.Pace"), .title = .from("Early") }, .init(&early, Section.draw));
-    _ = theirs.addNamed("Example.Health", .{ .title = .from("Parts"), .order = 9 }, .init(&parts, Section.draw));
-    _ = adds.named("another").addNamed("Example.Marked", .{ .title = .from("Other") }, .init(&other, Section.draw));
+    _ = theirs.addNamed(W.Player, "Example.Marked", .{ .title = .from("Late"), .order = 5 }, .init(&late, Section.draw));
+    const first = theirs.addNamed(W.Player, "Example.Marked", .{ .without = .from("Example.Pace"), .title = .from("Early") }, .init(&early, Section.draw));
+    _ = theirs.addNamed(W.Player, "Example.Health", .{ .title = .from("Parts"), .order = 9 }, .init(&parts, Section.draw));
 
     var shower: Shower = .{ .of = mine, .picks = &.{ .{ .entity = one }, .{ .entity = two } } };
     const panel = try kit.Panel.create(.{ .a = testing.allocator, .build = .init(&shower, Shower.build), .wake = .{ .ctx = &shower, .func = struct {
@@ -2836,42 +2879,47 @@ test "details have each section that's for any of what's picked, with only those
     try testing.expectEqual(2, late.count);
     try testing.expectEqual(two, late.last);
     try testing.expectEqualStrings("1 of 2", sections.first.?.corner.?.first.?.what.text);
-    try testing.expectEqual(0, other.count);
 
-    // Each title once, and those with it in a panel of their own
+    // Not for who this one's for
+    var other: Section = .{};
+    _ = theirs.addNamed(W.Author, "Example.Marked", .{ .title = .from("Other"), .tab = .from("Other") }, .init(&other, Section.draw));
+
+    try testing.expectEqual(0, mine.tabs(shower.what()).len);
+
+    // Each tab once, with those on it, titled unless it's the only one and called the same
     var more: Section = .{};
-    const second = theirs.addNamed("Example.Pace", .{ .title = .from("Early"), .order = 9 }, .init(&more, Section.draw));
-    const titles = mine.titles(shower.picks);
-    try testing.expectEqual(2, titles.len);
-    try testing.expectEqualStrings("Early", titles[0].slice());
-    try testing.expectEqualStrings("Late", titles[1].slice());
-    try testing.expectEqual(0, mine.titles(&.{}).len);
+    const second = theirs.addNamed(W.Player, "Example.Pace", .{ .title = .from("Speed"), .tab = .from("Speed"), .order = 9 }, .init(&more, Section.draw));
+    const nothing: W.Detailed = .of(.{ .picks = .empty });
+    const tabs = mine.tabs(shower.what());
+    try testing.expectEqual(1, tabs.len);
+    try testing.expectEqualStrings("Speed", tabs[0].slice());
+    try testing.expectEqual(0, mine.tabs(nothing).len);
     late.count = 0;
-    shower.title = "Early";
+    shower.tab = "Speed";
     panel.changed();
     panel.run();
     const titled = panel.tree.?.root.first.?;
-    try testing.expect(titled.what != .section and titled.next != null and titled.next.?.next == null);
+    try testing.expect(titled.what != .section and titled.next == null);
     try testing.expectEqualStrings("1 of 2", titled.first.?.what.text);
     try testing.expectEqual(1, more.count);
     try testing.expectEqual(0, late.count);
-    shower.title = null;
+    shower.tab = "";
     second.drop();
 
-    const was = mine.changes(shower.picks);
-    try testing.expectEqual(was, mine.changes(shower.picks));
+    const was = mine.changes(shower.what());
+    try testing.expectEqual(was, mine.changes(shower.what()));
     first.changed();
-    const now = mine.changes(shower.picks);
+    const now = mine.changes(shower.what());
     try testing.expect(now != was);
     // A bone's only the sections' that are for its component
     shower.picks = &.{arm};
-    try testing.expect(mine.changes(shower.picks) != now);
+    try testing.expect(mine.changes(shower.what()) != now);
     panel.changed();
     panel.run();
     const again = &panel.tree.?.root;
     try testing.expectEqualStrings("Parts", again.first.?.what.section);
     try testing.expectEqual(1, parts.count);
-    try testing.expect(mine.changes(shower.picks) != mine.changes(&.{}));
+    try testing.expect(mine.changes(shower.what()) != mine.changes(nothing));
 
     // What it gave isn't called once it's gone, though it's still in the panel
     const button = again.first.?.first.?.id;
@@ -2888,26 +2936,61 @@ test "details have each section that's for any of what's picked, with only those
     t.unload(1);
     click(panel, button);
     try testing.expectEqual(1, parts.clicks);
-    try testing.expectEqual(mine.changes(&.{}), mine.changes(shower.picks));
+    try testing.expectEqual(mine.changes(nothing), mine.changes(shower.what()));
+}
+
+test "state isn't edited as the plugin that applies it set it, and goes back to that" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const Applies = struct {
+        fn apply(_: *@This(), _: W.EntityId, _: ?Marked) W.SceneError {
+            return @fromBackingInt(0);
+        }
+    };
+    var applies: Applies = .{};
+    const theirs = t.components(Marked, 1, "Example.Marked");
+    const mine = t.components(Marked, 0, "Example.Marked");
+    _ = theirs.apply(.init(&applies, Applies.apply));
+    try theirs.set(game, .{});
+    try testing.expectEqual(0, t.view().edits().len);
+    try mine.remove(game);
+    t.letGo();
+    try testing.expectEqual(1, t.view().edits().len);
+    try t.all(0).letGoNamed(game, "Example.Marked");
+    t.letGo();
+    try testing.expectEqual(0, t.view().edits().len);
+    try testing.expect(t.now(Marked, mine, game) != null);
+
+    // On anything else it's only ever an edit
+    const e = t.all(1).addEntity(.of(.{ .text = .from("example.mob") }));
+    try mine.set(e, .{});
+    t.letGo();
+    try testing.expectEqual(1, t.view().edits().len);
+    try mine.letGo(e);
+    t.letGo();
+    try testing.expectEqual(0, t.view().edits().len);
+    try testing.expectEqual(null, t.now(Marked, mine, e));
+    t.unload(1);
 }
 
 test "a toggle gives the game its state, as a step, while something applies it, till its plugin unloads" {
     var t: Test = undefined;
     try t.init();
     defer t.deinit();
-    var shows: PluginDetails = .{ .things = &t.h.plugins[0].things, .scene = &t.plugins[0].scene };
+    var shows: ToolDetails = .{ .things = &t.h.plugins[0].things, .scene = &t.plugins[0].scene, .arena = .init(testing.allocator) };
     defer shows.deinit();
+    shows.takes(W.Player.skry_type);
     var adds: PluginDetails = .{ .things = &t.h.plugins[1].things, .scene = &t.plugins[1].scene };
-    defer adds.deinit();
-    const mine = shows.named("studio");
-    const theirs = adds.named("studio");
+    const mine: W.ToolDetails = .from(&shows);
+    const theirs: W.Details = .from(&adds);
     const none = mine.toggleChanges();
-    try testing.expect(theirs.addToggleNamed("Example.Pace", 1).table != null);
-    try testing.expect(theirs.addToggleNamed("Example.Marked", 0).table != null);
+    try testing.expect(theirs.addToggleNamed(W.Player, "Example.Pace", 1).table != null);
+    try testing.expect(theirs.addToggleNamed(W.Player, "Example.Marked", 0).table != null);
     try testing.expectEqual(none, mine.toggleChanges());
 
     const Shower = struct {
-        of: W.Details,
+        of: W.ToolDetails,
 
         fn build(x: *@This(), ui: Ui.View) void {
             x.of.showToggles(ui);
@@ -2960,19 +3043,22 @@ test "the game's is put back to what it'd be with nothing changed of it, once so
     const Values = @import("../drawers/Values.zig");
     const Put = struct {
         fn back(x: *Test, in: std.mem.Allocator, entity: W.EntityId, pending: *History.Pending) !void {
-            const now = (try x.scene.shownNow(in, &.{entity}, "Example.Health")).?;
-            defer if (now.checked) |c| c.unref();
+            var now = (try x.scene.shownNow(in, &.{entity}, "Example.Health")).?;
+            defer now.release();
             try x.scene.alter(&.{entity}, "Example.Health", &.{ .label = "Now", .of = .of(now.value), .path = &.{0}, .to = .{ .back = try now.start.?.field(0) } }, pending);
         }
 
         /// What it can be put back to.
         fn start(x: *Test, in: std.mem.Allocator, entity: W.EntityId) !?i128 {
-            const now: Values.Now = (try x.scene.shownNow(in, &.{entity}, "Example.Health")).?;
-            defer if (now.checked) |c| c.unref();
+            var now: Values.Now = (try x.scene.shownNow(in, &.{entity}, "Example.Health")).?;
+            defer now.release();
             return try (try (now.start orelse return null).field(0)).int();
         }
     };
-    _ = try t.scene.shownNow(a, &.{e}, "Example.Health");
+    if (try t.scene.shownNow(a, &.{e}, "Example.Health")) |x| {
+        var first = x;
+        first.release();
+    }
     t.tick();
     try testing.expectEqual(null, try Put.start(&t, a, e));
     try b.health.set(e, .{ .now = 80 });
@@ -3082,6 +3168,83 @@ test "a plugin's steps are set aside and done again, but for those left out or u
     // What's still aside goes with the rest
     h.setAside(&but);
     t.letGo();
+}
+
+test "a mark is passed over by undo and redo, gone to, and replaced by one right after it" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const h = &t.plugins[0].history;
+    const speeds = t.components(W.Speed, 0, "Wraith.Speed");
+    h.mark("Closed");
+    h.mark("Opened");
+    try speeds.set(game, .{ .simulation = 0.5 });
+    h.step("Slow");
+    h.mark("Middle");
+    try speeds.set(game, .{ .simulation = 0.25 });
+    h.step("Slower");
+    const marks = marks: {
+        const all = h.steps().slice();
+        try testing.expectEqual(4, all.len);
+        for ([_][]const u8{ "Slower", "Middle", "Slow", "Opened" }, all) |title, x| try testing.expectEqualStrings(title, x.title.slice());
+        try testing.expectEqual(0, all[1].changes.len);
+        break :marks [_]u64{ all[1].id, all[3].id };
+    };
+    h.undo();
+    try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
+    try testing.expectEqualStrings("Slow", h.undoes().slice());
+    h.undo();
+    try testing.expect(speeds.undriven(game) == null);
+    try testing.expect(h.undoes().optional() == null);
+
+    // On to one from before it, and back to one from after
+    h.goTo(marks[0]);
+    try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
+    try testing.expect(!h.steps().slice()[0].isUndone);
+    try testing.expectEqualStrings("Slower", h.redoes().slice());
+    h.redo();
+    try testing.expectEqual(0.25, speeds.undriven(game).?.simulation);
+    h.goTo(marks[1]);
+    try testing.expect(speeds.undriven(game) == null);
+    h.goTo(marks[0]);
+    try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
+
+    // What's undone can still be redone after another
+    h.mark("Later");
+    try testing.expectEqualStrings("Slower", h.redoes().slice());
+    h.setAside(&.{});
+    try testing.expect(speeds.undriven(game) == null);
+    try testing.expectEqual(1, h.steps().len);
+    h.restore();
+    try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
+    try testing.expectEqualStrings("Slower", h.redoes().slice());
+}
+
+test "what another plugin changes in a plugin's tool is set aside with it" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const speeds = t.components(W.Speed, 0, "Wraith.Speed");
+    const weather = t.components(Weather, 0, "Example.Weather");
+    const first = &t.plugins[0].history;
+    const second = &t.plugins[1].history;
+    try speeds.set(game, .{ .simulation = 0.5 });
+    _ = try t.history.step(&first.pending, first.things.id, .{ .plugin = second.things.id, .key = "studio", .title = "Studio" }, "Slow", false);
+    try weather.set(game, .{ .wind = 0.1, .name = .from("a") });
+    first.step("Wind");
+    {
+        const all = first.steps().slice();
+        try testing.expect(all[0].tool.get() == null);
+        try testing.expectEqualStrings("Studio", all[1].tool.get().?.title.slice());
+    }
+    second.setAside(&.{});
+    try testing.expect(speeds.undriven(game) == null);
+    try testing.expectEqual(0.1, t.now(Weather, weather, game).?.wind);
+    // It's for whoever put it there to bring back
+    first.restore();
+    try testing.expect(speeds.undriven(game) == null);
+    second.restore();
+    try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
 }
 
 const Slot = extern struct { bag: skry.String, n: i32 };

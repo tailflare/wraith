@@ -411,6 +411,22 @@ pub const Layers = struct {
         return m;
     }
 
+    /// `plugins/shared`: what more than one of our tools has.
+    pub fn tools(l: Layers) *Module {
+        return l.t.module("plugins/shared/root.zig", .{
+            .lib_atomic = l.lib.atomic,
+            .lib_memory = l.lib.memory,
+            .lib_view = l.lib.view,
+            .shared_builtin = l.shared.builtin,
+            .shared_screenshots = l.shared.screenshots,
+            .wraith = l.api,
+            .wraith_ui = l.lib.ui_types,
+            .wraith_math = l.lib.math_types,
+            .wraith_gpu = l.lib.gpu_types,
+            .skry_rt_zig = l.rt.zig,
+        });
+    }
+
     /// The module of built-in plugin `id`. Game plugins only get the API.
     pub fn builtin(l: Layers, id: []const u8) *Module {
         const path = l.t.b.fmt("plugins/{s}/root.zig", .{id});
@@ -441,6 +457,7 @@ pub const Layers = struct {
             .wraith = l.api,
             .wraith_ui = l.lib.ui_types,
             .wraith_math = l.lib.math_types,
+            .plugins_shared = l.tools(),
             .wraith_studio = l.generated(l.v.studio),
             .skry_rt_zig = l.rt.zig,
         }));
@@ -458,9 +475,11 @@ pub const Layers = struct {
             .wraith_ui = l.lib.ui_types,
             .wraith_math = l.lib.math_types,
             .wraith_gpu = l.lib.gpu_types,
+            .plugins_shared = l.tools(),
             .wraith_workbench = l.generated(l.v.workbench),
             .skry_rt_zig = l.rt.zig,
         }));
+        if (std.mem.eql(u8, id, "sounds")) return l.t.module(path, .{ .shared_builtin = l.shared.builtin, .wraith = l.api, .skry_rt_zig = l.rt.zig });
         if (std.mem.eql(u8, id, "managed")) return l.t.module(path, .{
             .lib_os = l.lib.os,
             .lib_clr = l.lib.clr,

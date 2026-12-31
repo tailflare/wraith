@@ -146,7 +146,8 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         .table => |*v| Table.height(tables.sizeOf(n, v), @min(v.keys.len, least_rows)),
         .lines => least_lines,
         .editor => |v| if (v.height > 0) @min(v.of.height(), v.height) else least_lines,
-        .toolbar => toolbar: {
+        // With nothing in it there's no bar
+        .toolbar => if (Tree.laid(n.first) == null) 0 else toolbar: {
             const high = x.flow(n, @max(wide - 2 * tool_edge, 1));
             // More lines of them make it higher by as much
             const all_h = Toolbar.along_h + @max(high - Toolbar.tool_h, 0);

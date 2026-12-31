@@ -4,11 +4,11 @@ const std = @import("std");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Shared = @import("../Shared.zig");
-const Facts = @import("Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Uses = @import("Uses.zig");
 const Watching = @import("../Watching.zig");
-const listing = @import("../panels/Rows.zig");
-const units = @import("../units.zig");
+const listing = @import("plugins_shared").Rows;
+const units = @import("plugins_shared").units;
 
 const Found = @This();
 
@@ -136,5 +136,5 @@ fn take(x: *Found, one: *Watching.One) !void {
 fn goTo(x: *Found, key: u64) void {
     const row = x.rows.find(key) orelse return;
     const go: Facts.Go = if (row.used) .{ .hex = .{ .address = row.use.address, .size = row.use.size } } else .{ .code = @intCast(key) };
-    go.open(x.shared);
+    x.shared.goTo(go);
 }

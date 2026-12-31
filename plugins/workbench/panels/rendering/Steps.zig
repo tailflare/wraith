@@ -7,18 +7,19 @@ const details = @import("details.zig");
 const label = @import("../frames/label.zig");
 const names = @import("names.zig");
 const stepping = @import("stepping.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const wording = @import("wording.zig");
 const Rendering = @import("../../Rendering.zig");
 const Shared = @import("../../Shared.zig");
 const Taken = @import("Taken.zig");
+const Settings = @import("wraith_workbench").Wraith.Workbench;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
 
 const Steps = @This();
 
-const fixed = lib_view.keys.fixed;
+const tipped = lib_view.keys.tipped;
 const press = lib_view.handlers.press;
 
 view: described.Described(Steps),
@@ -71,7 +72,7 @@ pub fn close(p: *Steps) void {
 }
 
 pub fn used(p: *Steps) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+    p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
 pub fn seen(p: *Steps) void {
@@ -81,7 +82,7 @@ pub fn seen(p: *Steps) void {
     p.view.changed();
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Steps = @ptrCast(@alignCast(ctx));
     try details.build(p.shared, a, ui);
 }
@@ -100,18 +101,19 @@ pub fn build(p: *Steps, a: std.mem.Allocator, in: Ui.View) !void {
     const time = if (t.nanos > 0) units.say(a, "   {s} on the GPU", .{units.time(a, t.nanos)}) else "";
     in.corner().with(.{ .key = .from("all"), .tone = .quiet, .cut = true }).text(units.say(a, "{s} {s}   {s} {s}{s}", .{ units.count(a, t.steps.len), if (t.steps.len == 1) "step" else "steps", units.count(a, t.draws), if (t.draws == 1) "draw" else "draws", time }));
 
+    const keys = &p.shared.keys.frame.now;
     const at = t.place();
     const line = ui.with(.{ .key = .from("line"), .spacing = 6, .padding = 6 }).row();
     line.with(.{ .key = .from("at"), .tone = .main }).text(if (t.pass) |i| units.say(a, "After step {d}", .{i + 1}) else "The finished frame");
     line.with(.{ .key = .from("what"), .tone = .soft, .grow = 1, .cut = true }).text(if (t.pass) |i| try wording.ofStep(a, t, i) else "");
     if (t.spot != null) {
         line.with(.{ .key = .from("hits"), .tone = .soft }).text("Drew the spot");
-        for ([_]bool{ false, true }, [_][]const u8{ "hit before", "hit after" }, [_][]const u8{ "chevron-left", "chevron-right" }, [_][]const u8{ "The one before [[key:Shift+Left]]", "The next [[key:Shift+Right]]" }) |forward, key, icon, tip|
+        for ([_]bool{ false, true }, [_][]const u8{ "hit before", "hit after" }, [_][]const u8{ "chevron-left", "chevron-right" }, [_][]const u8{ try tipped(a, "The one before", keys.hitBack.slice()), try tipped(a, "The next", keys.hitForward.slice()) }) |forward, key, icon, tip|
             line.with(.{ .key = .from(key), .size = .small, .icon = .from(icon), .marked = true, .tip = .from(tip), .enabled = stepping.nextHit(t.hits, at, forward) != null }).button("", try press(a, Taken.stepHit, .{ t, forward }));
     }
     line.with(.{ .key = .from("steps"), .tone = .soft }).text("Step");
-    line.with(.{ .key = .from("before"), .size = .small, .icon = .from("chevron-left"), .marked = true, .tip = .from("The one before [[key:Left]]"), .enabled = at > 0 }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, -1) }));
-    line.with(.{ .key = .from("after"), .size = .small, .icon = .from("chevron-right"), .marked = true, .tip = .from("The next [[key:Right]]"), .enabled = at < t.steps.len }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, 1) }));
+    line.with(.{ .key = .from("before"), .size = .small, .icon = .from("chevron-left"), .marked = true, .tip = .from(try tipped(a, "The one before", keys.back.slice())), .enabled = at > 0 }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, -1) }));
+    line.with(.{ .key = .from("after"), .size = .small, .icon = .from("chevron-right"), .marked = true, .tip = .from(try tipped(a, "The next", keys.forward.slice())), .enabled = at < t.steps.len }).button("", try press(a, Taken.stepPass, .{ t, @as(i32, 1) }));
 
     ui.with(.{ .key = .from("slider") }).canvas(slider_h, .init(p, draw));
     const missed = frame.missed();
@@ -303,13 +305,13 @@ fn openShader(r: *Rendering, what: Rendering.Thing) void {
 
 // The slider
 
-/// The arrow keys, in any panel that shows the frame.
-pub fn hear(d: Ui.Draw, r: *Rendering) void {
+/// Its keys, in any panel that shows the frame.
+pub fn hear(d: Ui.Draw, r: *Rendering, keys: *const Settings.FrameKeys) void {
     if (!d.focused()) return;
-    if (d.pressed(fixed("Left").slice())) r.taken.stepPass(-1);
-    if (d.pressed(fixed("Right").slice())) r.taken.stepPass(1);
-    if (d.pressed(fixed("Shift+Left").slice())) r.taken.stepHit(false);
-    if (d.pressed(fixed("Shift+Right").slice())) r.taken.stepHit(true);
+    if (d.pressed(keys.back.slice())) r.taken.stepPass(-1);
+    if (d.pressed(keys.forward.slice())) r.taken.stepPass(1);
+    if (d.pressed(keys.hitBack.slice())) r.taken.stepHit(false);
+    if (d.pressed(keys.hitForward.slice())) r.taken.stepHit(true);
 }
 
 fn draw(p: *Steps, d: Ui.Draw, all: Vec2f) void {
@@ -317,7 +319,7 @@ fn draw(p: *Steps, d: Ui.Draw, all: Vec2f) void {
     const r = &p.shared.rendering;
     const t = &r.taken;
     r.hover = null;
-    hear(d, r);
+    hear(d, r, &p.shared.keys.frame.now);
     if (t.frame == null or all.x < 4 * edge) return;
     const colors = d.colors();
     const count = t.steps.len + 1;

@@ -1,11 +1,11 @@
 //! Modules: the exe and every loaded DLL, with file info and who it belongs to. Highlights graphics DLLs that aren't Windows' own.
 
 const std = @import("std");
-const disk = @import("../disk.zig");
+const disk = @import("plugins_shared").disk;
 const rt = @import("skry_rt_zig");
 const Shared = @import("../Shared.zig");
-const units = @import("../units.zig");
-const listing = @import("Rows.zig");
+const units = @import("plugins_shared").units;
+const listing = @import("plugins_shared").Rows;
 const described = @import("../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;

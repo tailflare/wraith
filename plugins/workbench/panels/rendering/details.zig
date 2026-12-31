@@ -1,11 +1,11 @@
-//! The Inspector's page of a texture or a shader, the same wherever it was selected.
+//! Details' page of a texture or a shader, the same wherever it was selected.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
 const names = @import("names.zig");
 const Pictures = @import("Small.zig");
-const units = @import("../../units.zig");
-const Facts = @import("../../places/Facts.zig");
+const units = @import("plugins_shared").units;
+const Facts = @import("plugins_shared").Facts;
 const Rendering = @import("../../Rendering.zig");
 const Shared = @import("../../Shared.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -16,7 +16,7 @@ const press = lib_view.handlers.press;
 
 /// What's selected in the frame or its steps.
 pub fn build(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
-    const f: Facts = .init(ui, a, shared, null);
+    const f: Facts = .init(ui, a, &shared.common, null);
     const one = shared.rendering.picked orelse return ui.with(.{ .tone = .quiet }).text("Select a texture or shader to see more.");
     switch (one) {
         .texture => |x| try texture(f, &x, shared.rendering.taken.after(x.handle, shared.rendering.taken.pass)),
@@ -28,16 +28,16 @@ pub fn build(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
 pub fn texture(f: Facts, x: *const W.SeenTexture, after: ?Pictures.After) !void {
     try picture(f, f.ui, x, after, 240);
     const top = f.heading("A texture of the game's", names.titleOf(f.a, x));
-    top.with(.{ .key = .from("open"), .size = .small }).button("Open", try press(f.a, open, .{ f.shared, Rendering.Thing{ .texture = x.* } }));
+    top.with(.{ .key = .from("open"), .size = .small }).button("Open", try press(f.a, open, .{ Shared.of(f.common), Rendering.Thing{ .texture = x.* } }));
     try names.texture(f, x);
-    if (f.shared.rendering.taken.by_handle.get(x.handle)) |i| try usedIn(f, .{ .texture = i });
+    if (Shared.of(f.common).rendering.taken.by_handle.get(x.handle)) |i| try usedIn(f, .{ .texture = i });
 }
 
 pub fn shader(f: Facts, x: *const W.SeenShader) !void {
     const top = f.heading("A shader of the game's", names.shaderTitle(f.a, x));
-    top.with(.{ .key = .from("open"), .size = .small }).button("Open", try press(f.a, open, .{ f.shared, Rendering.Thing{ .shader = x.* } }));
+    top.with(.{ .key = .from("open"), .size = .small }).button("Open", try press(f.a, open, .{ Shared.of(f.common), Rendering.Thing{ .shader = x.* } }));
     try names.shader(f, x);
-    if (f.shared.rendering.taken.shaderIndex(x)) |i| try usedIn(f, .{ .shader = i });
+    if (Shared.of(f.common).rendering.taken.shaderIndex(x)) |i| try usedIn(f, .{ .shader = i });
 }
 
 fn open(shared: *Shared, what: Rendering.Thing) void {
@@ -64,7 +64,7 @@ const Small = struct {
 /// `high`, and as wide as there's room for.
 fn picture(f: Facts, ui: Ui.View, what: *const W.SeenTexture, after: ?Pictures.After, high: f32) !void {
     const x = try f.a.create(Small);
-    x.* = .{ .shared = f.shared, .what = what.*, .after = after, .is_large = true };
+    x.* = .{ .shared = Shared.of(f.common), .what = what.*, .after = after, .is_large = true };
     ui.with(.{ .key = .from("picture") }).canvas(high, .init(x, Small.draw));
 }
 
@@ -83,7 +83,7 @@ const Used = union(enum) {
 
 /// The steps it's used in, which show as they're clicked.
 fn usedIn(f: Facts, what: Used) !void {
-    const t = &f.shared.rendering.taken;
+    const t = &Shared.of(f.common).rendering.taken;
     const row = f.head("used", "Used in").ui.with(.{ .key = .from("steps"), .spacing = 4 }).flow();
     for (t.uses, 0..) |pass, n| {
         const uses, const of = switch (what) {
@@ -92,7 +92,7 @@ fn usedIn(f: Facts, what: Used) !void {
         };
         const i: u32 = @intCast(n);
         for (uses) |u| if (u.of == of) {
-            row.with(.{ .key = .from(units.say(f.a, "{d}", .{i})), .size = .small, .on = t.pass == i, .tip = .from(t.steps[i].name) }).button(units.say(f.a, "Step {d}", .{i + 1}), try press(f.a, Rendering.pickPass, .{ &f.shared.rendering, @as(?u32, i) }));
+            row.with(.{ .key = .from(units.say(f.a, "{d}", .{i})), .size = .small, .on = t.pass == i, .tip = .from(t.steps[i].name) }).button(units.say(f.a, "Step {d}", .{i + 1}), try press(f.a, Rendering.pickPass, .{ &Shared.of(f.common).rendering, @as(?u32, i) }));
             break;
         };
     }

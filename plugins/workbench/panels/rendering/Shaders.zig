@@ -4,13 +4,13 @@ const std = @import("std");
 const lib_view = @import("lib_view");
 const described = @import("../../Described.zig");
 const details = @import("details.zig");
-const listing = @import("../Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const names = @import("names.zig");
 const Order = @import("Order.zig");
 const Scope = @import("scope.zig").Scope;
 const ShaderCode = @import("ShaderCode.zig");
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -107,7 +107,7 @@ pub fn close(p: *Shaders) void {
 }
 
 pub fn used(p: *Shaders) void {
-    if (p.rows.picked() != null) p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+    if (p.rows.picked() != null) p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
 /// Marks the one selected.
@@ -126,7 +126,7 @@ pub fn seen(p: *Shaders) void {
     if (one) |x| {
         r.select(.{ .shader = x.what });
         p.code.show(x.what);
-        p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+        p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
     } else if (had and r.at != null and r.at.? == .shader) r.select(null);
     p.view.changed();
 }
@@ -212,10 +212,10 @@ pub fn goTo(p: *Shaders, s: *const W.SeenShader) void {
     p.view.changed();
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Shaders = @ptrCast(@alignCast(ctx));
     const x = p.rows.picked() orelse return ui.with(.{ .tone = .quiet }).text("Select a shader to see more.");
-    try details.shader(.init(ui, a, p.shared, null), &x.what);
+    try details.shader(.init(ui, a, &p.shared.common, null), &x.what);
 }
 
 // Actions

@@ -41,6 +41,7 @@ pub fn build(b: *std.Build) void {
     const layers: Layers = .init(main, v);
     // Tested once, as they don't depend on the game's bitness
     tests.add(&layers.shared.all());
+    tests.add(&.{layers.tools()});
 
     var shipped: std.ArrayList([]const u8) = .empty;
     for (builtins) |id| {
@@ -137,7 +138,7 @@ fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
 }
 
 /// Plugins that ship with Wraith, each in `plugins/<id>`, its code `wraith-<id>_<arch>.dll`.
-const builtins = [_][]const u8{ "shell", "studio", "workbench", "managed", "lua", "js" };
+const builtins = [_][]const u8{ "shell", "studio", "sounds", "workbench", "managed", "lua", "js" };
 
 /// An app into `bin`, and its tests, giving their module.
 const App = struct { exe: *std.Build.Step.Compile, tested: *std.Build.Module };

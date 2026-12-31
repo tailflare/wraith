@@ -350,10 +350,10 @@ pub fn addWindow(i: *Input, w: Handle, is_tool: bool) error{OutOfMemory}!void {
     if (is_tool) i.tools.appendAssumeCapacity(w);
 }
 
-/// Before it's destroyed.
-pub fn removeWindow(i: *Input, w: Handle) void {
+/// Before it's destroyed. `main` is its tool's main window, if it's another of a tool's.
+pub fn removeWindow(i: *Input, w: Handle, main: ?Handle) void {
     // While it's still ours
-    if (i.focus()) |f| f.ourWindowClosing(w);
+    if (i.focus()) |f| f.ourWindowClosing(w, main);
     i.setTypingIn(w, .none);
     i.ours_lock.lock();
     defer i.ours_lock.unlock();

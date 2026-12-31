@@ -52,9 +52,12 @@ placed: bool = false,
 
 next: ?*DockPanel = null,
 
+/// Whose it is: the tool's own plugin's, or one `Added`, which that plugin provides.
+pub const From = enum { its_own, added };
+
 /// Null with `build` dropped if it can't be.
-pub fn create(x: *Docked, options: W.DockPanelOptions, build: Build) ?*DockPanel {
-    return tryCreate(x, options, build) catch |err| {
+pub fn create(x: *Docked, options: W.DockPanelOptions, build: Build, from_: From) ?*DockPanel {
+    return tryCreate(x, options, build, from_) catch |err| {
         if (err != error.Closing) log.warn("can't add a panel to {s}'s tool: {t}", .{ x.thing.things.id, err });
         return null;
     };
@@ -62,7 +65,7 @@ pub fn create(x: *Docked, options: W.DockPanelOptions, build: Build) ?*DockPanel
 
 const log = std.log.scoped(.tools);
 
-fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel {
+fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build, from_: From) !*DockPanel {
     const things = x.thing.things;
     const a = x.a;
     const p = make: {
@@ -106,7 +109,7 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build) !*DockPanel 
     p.build = .init(things, build);
     things.begin();
     x.thing.ref();
-    things.addProviding(&p.thing, .{ .kind = .panel, .name = options.key.slice() }) catch |err| {
+    (if (from_ == .added) things.add(&p.thing) else things.addProviding(&p.thing, .{ .kind = .panel, .name = options.key.slice() })) catch |err| {
         p.build.end();
         p.letGo();
         p.thing.unref();

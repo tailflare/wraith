@@ -1,17 +1,17 @@
-//! Declarations: every type, static and function from Skry or the game, as a tree or search results, plus named addresses. The Inspector shows the selected one. Opening it views it over memory.
+//! Declarations: every type, static and function from Skry or the game, as a tree or search results, plus named addresses. Details shows the selected one. Opening it views it over memory.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const Inspector = @import("Inspector.zig");
+const Details = @import("Details.zig");
 const Listing = @import("Listing.zig");
 const Places = @import("Places.zig");
 const Tree = @import("Tree.zig");
 const words = @import("words.zig");
-const listing = @import("../Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const described = @import("../../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = @import("wraith").skry;
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Shared = @import("../../Shared.zig");
 const W = @import("wraith").Wraith;
 const Item = Tree.Item;
@@ -25,7 +25,7 @@ shared: *Shared,
 group: W.TaskGroup,
 listed: Listing,
 tree: Tree,
-inspector: Inspector,
+details: Details,
 places: Places,
 
 /// How many copies have been made.
@@ -95,7 +95,7 @@ pub fn open(p: *Declarations, shared: *Shared) void {
         .listed = .{ .a = a, .api = shared.api },
         .tree = .{ .a = a },
         .rows = .init(a),
-        .inspector = .init(shared, group),
+        .details = .init(shared, group),
         .places = .init(shared),
         .said = .init(a),
     };
@@ -107,7 +107,7 @@ pub fn close(p: *Declarations) void {
     // Waits for running lookups
     p.group.drop();
     p.view.close();
-    p.inspector.deinit();
+    p.details.deinit();
     p.places.deinit();
     p.listed.deinit();
     p.tree.deinit();
@@ -132,11 +132,11 @@ pub fn refresh(p: *Declarations) void {
     p.rows.cut(0);
     p.items.clearRetainingCapacity();
     p.changed();
-    p.forget(&p.inspector, true);
+    p.forget(&p.details, true);
 }
 
 /// Asks `x`'s changed ones again, or all of them if it missed a copy.
-pub fn forget(p: *Declarations, x: *Inspector, next: bool) void {
+pub fn forget(p: *Declarations, x: *Details, next: bool) void {
     x.rows.clear();
     if (next) {
         x.rows.outlines.forget(p, stays);
@@ -163,10 +163,10 @@ fn changed(p: *Declarations) void {
 }
 
 pub fn used(p: *Declarations) void {
-    // The Inspector treats each as a separate thing
+    // Details treats each as a separate thing
     const is_places = p.filter().isPlaces();
-    p.shared.gone(if (is_places) @as(*anyopaque, p) else &p.places);
-    p.shared.inspect(if (is_places) .{ .ctx = &p.places, .page = &p.view.page, .build = inspectPlace, .commands = placeCommands } else .{ .ctx = p, .page = &p.view.page, .build = inspect });
+    p.shared.details.gone(if (is_places) @as(*anyopaque, p) else &p.places);
+    p.shared.details.show(if (is_places) .{ .ctx = &p.places, .page = &p.view.page, .build = describePlace, .commands = placeCommands } else .{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
 pub fn seen(p: *Declarations) void {
@@ -196,9 +196,9 @@ fn findPlaces(p: *Declarations, ui: Ui.View) void {
     p.view.count(p.places.rows.all.items.len);
 }
 
-fn inspectPlace(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describePlace(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const x: *Places = @ptrCast(@alignCast(ctx));
-    x.inspect(a, ui);
+    x.describe(a, ui);
 }
 
 fn placeCommands(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -206,11 +206,11 @@ fn placeCommands(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     try x.commands(a, ui);
 }
 
-fn inspect(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, _: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
     p.follow();
     p.refresh();
-    try p.inspector.build(ui, &p.listed);
+    try p.details.build(ui, &p.listed);
 }
 
 fn filters(p: *Declarations, a: std.mem.Allocator, ui: Ui.View) !void {
@@ -360,7 +360,7 @@ fn setPicks(p: *Declarations, all: []const u64) void {
     if (p.picked) |at| if (std.mem.findScalar(u64, p.picks.items, at) != null) return;
     p.picked = p.picks.getLastOrNull();
     const x = p.itemOf(p.picked orelse return) orelse return;
-    if (!p.inspector.shows(x.from.id.slice(), x.is.name.slice())) p.inspector.show(x.from.id.slice(), x.is.name.slice(), null) catch {};
+    if (!p.details.shows(x.from.id.slice(), x.is.name.slice())) p.details.show(x.from.id.slice(), x.is.name.slice(), null) catch {};
 }
 
 fn setFolded(p: *Declarations, key: u64, _: bool) void {
@@ -383,13 +383,13 @@ fn turn(p: *Declarations, key: u64) void {
     p.refold = true;
 }
 
-/// Goes to the type the Inspector was asked for.
+/// Goes to the type Details was asked for.
 fn follow(p: *Declarations) void {
-    const go = p.inspector.go orelse return;
-    p.inspector.go = null;
+    const go = p.details.go orelse return;
+    p.details.go = null;
     const name = p.shared.a.dupe(u8, go.name) catch return;
     defer p.shared.a.free(name);
-    p.reveal(p.listed.whoHas(p.inspector.source.get(), name), name, go.at) catch {};
+    p.reveal(p.listed.whoHas(p.details.source.get(), name), name, go.at) catch {};
 }
 
 fn itemOf(p: *const Declarations, key: u64) ?Item {
@@ -402,8 +402,8 @@ pub fn reveal(p: *Declarations, source: []const u8, name: []const u8, at: ?usize
     const a = p.shared.a;
     const from = p.listed.find(source) orelse return;
     const key = listing.keyOf(.{ from.info.id.slice(), name });
-    try p.inspector.show(from.info.id.slice(), name, at);
-    var around: Tree.Around = .of(&from.info, p.inspector.name.get());
+    try p.details.show(from.info.id.slice(), name, at);
+    var around: Tree.Around = .of(&from.info, p.details.name.get());
     while (around.next()) |k| try p.unfolded.put(a, k, {});
     if (!p.lets(from.info.origin)) p.whose = 1;
     try p.search.set(a, "");

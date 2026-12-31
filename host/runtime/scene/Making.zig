@@ -463,8 +463,29 @@ const Describing = struct {
     }
 };
 
-/// Undoes all that was done to the scene, for good, and removes what was created.
+/// `clear`, if anything done was to what `things` added or applies, so none of it outlives that. True if it did.
+pub fn clearOf(s: *Scene, history: *History, things: *const Things) error{OutOfMemory}!bool {
+    const Of = struct {
+        scene: *Scene,
+        things: *const Things,
+
+        fn has(x: @This(), of: History.What) bool {
+            if (of.of != .component or (of.system != &x.scene.state and of.system != &x.scene.games)) return false;
+            const kind: *Scene.Kind = @ptrCast(@alignCast(of.of.component.kind));
+            x.scene.lock.lock();
+            defer x.scene.lock.unlock();
+            for (kind.appliers.items) |h| if (h.thing.things == x.things) return true;
+            return x.scene.isBy(of.of.component.entity, x.things);
+        }
+    };
+    if (!history.anyChanged(Of{ .scene = s, .things = things }, Of.has) and !s.controls.haveAnyOf(s, things)) return false;
+    try clear(s, history);
+    return true;
+}
+
+/// Undoes all that was done to the scene, for good, and removes what was created. The game has its cameras back.
 pub fn clear(s: *Scene, history: *History) error{OutOfMemory}!void {
+    s.controls.letGoOfAll();
     try history.undoAll(&.{ &s.state, &s.games });
     while (true) {
         const e = blk: {

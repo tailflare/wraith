@@ -47,6 +47,9 @@ hit: bool = false,
 /// Escape was pressed in an editor that had no use for it, so it can be a command's.
 escaped: bool = false,
 
+/// A text box has asked for the keyboard this frame, so a table doesn't take it back.
+is_asking: bool = false,
+
 /// What has the commands of the table's row that has the keyboard, if one does.
 row: ?*const Node = null,
 
@@ -120,7 +123,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
             x.inside(n, at);
         },
         .toolbar => {
-            Toolbar.under(x.w, r);
+            if (r.h > 0) Toolbar.under(x.w, r);
             x.inside(n, at);
         },
         .menu => |label| if (n.header) menus.dropped(x, n, r, label) else {
@@ -209,7 +212,9 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         .chord => |v| controls.chord(x, n, r, v),
         .tabs => |v| {
             const picked = if (x.unanswered(n)) |now| now.picked else v.picked;
-            if (if (n.header) x.w.headerTabs("tabs", r, v.labels, picked) else x.w.tabs("tabs", r, v.labels, picked)) |i| if (i != picked) x.say(n, .{ .picked = @intCast(i) });
+            var torn: ?usize = null;
+            if (if (n.header) x.w.headerTabs("tabs", r, v.labels, picked) else x.w.tabs("tabs", r, v.labels, picked, if (v.taken.table != null) &torn else null)) |i| if (i != picked) x.say(n, .{ .picked = @intCast(i) });
+            if (torn) |i| x.say(n, .{ .torn = @intCast(i) });
         },
         .live => |v| {
             const k = x.l.state(n.id);

@@ -4,9 +4,9 @@ const std = @import("std");
 const skry = @import("wraith_ui").skry;
 const handlers = @import("lib_view").handlers;
 const Tweaks = @import("shared_tweaks");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 
@@ -62,7 +62,7 @@ fn listen(p: *Tweak, id: []const u8) void {
     p.show(id);
     p.setPlays(1);
     p.play.ask(id);
-    p.shared.inspecting = true;
+    p.shared.opens_details = true;
 }
 
 /// Its shortcut as written, or empty, in `a`.
@@ -85,7 +85,7 @@ pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View) !void {
         p.shared.tweaks.stale = true;
     }
     // Text typed for one isn't for the next
-    const f: Facts = .init(ui.with(.{ .key = .from(id), .spacing = 4 }).column(), a, p.shared, null);
+    const f: Facts = .init(ui.with(.{ .key = .from(id), .spacing = 4 }).column(), a, &p.shared.common, null);
     // Only the project's can be written
     const writes = t.plugin.len == 0 and t.places.len > 0;
     if (writes) f.ui.tabs(&[_]skry.String{ .from("Edit"), .from("Play") }, @intFromBool(p.shared.plays), .init(p, setPlays));

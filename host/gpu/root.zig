@@ -66,8 +66,12 @@ pub fn isOurs() bool {
 /// Whether the call a detour is on is the graphics driver's, like its overlay's. Copying its textures can hang the card.
 pub fn isDrivers(a: std.mem.Allocator) bool {
     const base = os.module.containingBase(hook.getCaller()) orelse return false;
-    const path = (os.module.pathOf(a, base) catch null) orelse return false;
-    defer a.free(path);
+    // On the stack unless it's long, as games make textures all the time
+    var stack: [1024]u8 = undefined;
+    var first: std.heap.BufferFirstAllocator = .init(&stack, a);
+    const in = first.allocator();
+    const path = (os.module.pathOf(in, base) catch null) orelse return false;
+    defer in.free(path);
     return os.module.isDrivers(path);
 }
 

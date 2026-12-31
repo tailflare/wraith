@@ -1271,6 +1271,7 @@ fn takeDown(p: *Plugins, e: *Entry) void {
     const plugin = e.plugin orelse return;
     // Undoes active tweaks while its code still can
     p.host.player.tweaks.release(&plugin.lifetime.things) catch p.print(.err, "out of memory to undo {s}'s tweak changes", .{e.id()});
+    plugin.clearScene() catch p.print(.err, "out of memory to undo what was done to {s}'s scene", .{e.id()});
     if (e != p.project) p.print(.debug, "stopping {s}", .{e.id()});
     plugin.stop();
     if (e != p.project) p.print(.debug, "stopped {s}, unloading it", .{e.id()});

@@ -129,6 +129,17 @@ const Change = struct {
     }
 };
 
+/// The tool a step's made in.
+pub const Tool = struct {
+    plugin: []const u8,
+    key: []const u8,
+    title: []const u8,
+
+    fn copy(t: Tool, a: Allocator) error{OutOfMemory}!Tool {
+        return .{ .plugin = try a.dupe(u8, t.plugin), .key = try a.dupe(u8, t.key), .title = try a.dupe(u8, t.title) };
+    }
+};
+
 const Step = struct {
     /// Owns everything except the values' references.
     arena: std.heap.ArenaAllocator,
@@ -140,7 +151,13 @@ const Step = struct {
 
     title: []const u8,
     plugin: []const u8,
+    tool: ?Tool,
+
+    /// None for a mark.
     changes: []Change,
+
+    /// The plugin that's set it aside, one of its own two.
+    aside_for: []const u8 = "",
 
     /// Set aside, it was undone already.
     was_undone: bool = false,
@@ -148,6 +165,18 @@ const Step = struct {
     fn deinit(x: *Step) void {
         for (x.changes) |c| c.unref();
         x.arena.deinit();
+    }
+
+    fn isMark(x: *const Step) bool {
+        return x.changes.len == 0;
+    }
+
+    /// `plugin`, if it made this or it was made in its tool.
+    fn madeBy(x: *const Step, plugin: []const u8) ?[]const u8 {
+        if (x.isMark()) return null;
+        if (std.mem.eql(u8, x.plugin, plugin)) return x.plugin;
+        const t = x.tool orelse return null;
+        return if (std.mem.eql(u8, t.plugin, plugin)) t.plugin else null;
     }
 
     /// `more` too, from where each was before the first of its. Nothing's changed without the memory.
@@ -183,7 +212,10 @@ const Step = struct {
             .had = c.ends.before != null,
             .has = c.ends.after != null,
         };
-        return .{ .id = x.id, .at = x.at, .title = .from(try a.dupe(u8, x.title)), .isUndone = is_undone, .plugin = .from(try a.dupe(u8, x.plugin)), .changes = .from(out) };
+        return .{ .id = x.id, .at = x.at, .title = .from(try a.dupe(u8, x.title)), .isUndone = is_undone, .plugin = .from(try a.dupe(u8, x.plugin)), .tool = .from(if (x.tool) |t| tool: {
+            const its = try t.copy(a);
+            break :tool @as(?W.HistoryTool, .{ .plugin = .from(its.plugin), .key = .from(its.key), .title = .from(its.title) });
+        } else null), .changes = .from(out) };
     }
 
     fn json(a: Allocator, of: *const Stored) error{OutOfMemory}![]const u8 {
@@ -300,7 +332,7 @@ fn drop(list: *std.ArrayList(Step)) void {
 }
 
 /// Makes a step from `p`'s changes, or adds to the last with `joins`. False if nothing changed.
-pub fn step(h: *History, p: *Pending, plugin: []const u8, title: []const u8, joins: bool) error{OutOfMemory}!bool {
+pub fn step(h: *History, p: *Pending, plugin: []const u8, tool: ?Tool, title: []const u8, joins: bool) error{OutOfMemory}!bool {
     var arena: std.heap.ArenaAllocator = .init(h.a);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -315,10 +347,10 @@ pub fn step(h: *History, p: *Pending, plugin: []const u8, title: []const u8, joi
         p.clear();
         return false;
     }
-    const now = @as(f64, @floatFromInt(os.time.nanos())) / std.time.ns_per_s;
+    const now = timeNow();
     if (joins and h.undone.items.len == 0 and h.done.items.len > 0) {
         const last = &h.done.items[h.done.items.len - 1];
-        if (std.mem.eql(u8, last.title, title) and std.mem.eql(u8, last.plugin, plugin)) {
+        if (!last.isMark() and std.mem.eql(u8, last.title, title) and std.mem.eql(u8, last.plugin, plugin)) {
             try last.add(changes.items);
             last.at = now;
             h.revision += 1;
@@ -333,13 +365,49 @@ pub fn step(h: *History, p: *Pending, plugin: []const u8, title: []const u8, joi
     }
     const said = try a.dupe(u8, title);
     const id = try a.dupe(u8, plugin);
-    try h.done.append(h.a, .{ .arena = arena, .id = h.count + 1, .at = now, .title = said, .plugin = id, .changes = changes.items });
+    const in = if (tool) |t| try t.copy(a) else null;
+    try h.done.append(h.a, .{ .arena = arena, .id = h.count + 1, .at = now, .title = said, .plugin = id, .tool = in, .changes = changes.items });
     h.count += 1;
     h.revision += 1;
     for (changes.items) |c| c.ref();
     p.clear();
     drop(&h.undone);
     return true;
+}
+
+fn timeNow() f64 {
+    return @as(f64, @floatFromInt(os.time.nanos())) / std.time.ns_per_s;
+}
+
+/// A step with no changes, in place of one just before it. What's undone can still be redone.
+pub fn mark(h: *History, plugin: []const u8, tool: ?Tool, title: []const u8) error{OutOfMemory}!void {
+    var arena: std.heap.ArenaAllocator = .init(h.a);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const said = try a.dupe(u8, title);
+    const id = try a.dupe(u8, plugin);
+    const in = if (tool) |t| try t.copy(a) else null;
+    h.lock.lock();
+    defer h.lock.unlock();
+    try h.done.append(h.a, .{ .arena = arena, .id = h.count + 1, .at = timeNow(), .title = said, .plugin = id, .tool = in, .changes = &.{} });
+    h.count += 1;
+    h.revision += 1;
+    h.tidy();
+}
+
+/// Drops each mark that's right before another. Under the lock.
+fn tidy(h: *History) void {
+    const all = h.done.items;
+    var n: usize = 0;
+    for (all, 0..) |*x, i| {
+        if (x.isMark() and i + 1 < all.len and all[i + 1].isMark()) {
+            x.deinit();
+            continue;
+        }
+        all[n] = x.*;
+        n += 1;
+    }
+    h.done.items.len = n;
 }
 
 /// `system` is going, and all there is of it.
@@ -364,12 +432,27 @@ pub fn undoAll(h: *History, systems: []const *System) error{OutOfMemory}!void {
     change(changes.items, .undo);
 }
 
+/// Whether any step, done or undone, changed something `ctx` `has`.
+pub fn anyChanged(h: *History, ctx: anytype, comptime has: fn (@TypeOf(ctx), What) bool) bool {
+    h.lock.lock();
+    defer h.lock.unlock();
+    for ([_]*std.ArrayList(Step){ &h.done, &h.undone, &h.aside }) |list| {
+        for (list.items) |*x| for (x.changes) |c| if (has(ctx, c.what)) return true;
+    }
+    return false;
+}
+
 /// Under the lock.
 fn takeOut(h: *History, systems: []const *System) void {
     h.revision += 1;
     for ([_]*std.ArrayList(Step){ &h.done, &h.undone, &h.aside }) |list| {
         var n: usize = 0;
         for (list.items) |*x| {
+            if (x.isMark()) {
+                list.items[n] = x.*;
+                n += 1;
+                continue;
+            }
             var left: usize = 0;
             for (x.changes) |c| if (std.mem.findScalar(*System, systems, c.what.system) != null) c.unref() else {
                 x.changes[left] = c;
@@ -385,16 +468,20 @@ fn takeOut(h: *History, systems: []const *System) void {
         }
         list.shrinkRetainingCapacity(n);
     }
+    h.tidy();
 }
 
-/// The next step in direction `way` that still applies. Drops the ones before it. Call with the lock held.
-fn find(h: *History, way: Way) ?*Step {
+/// Where the next step in direction `way` that still applies is. Drops the ones before it, but not marks. Call with the lock held.
+fn find(h: *History, way: Way) ?usize {
     const from = h.listOf(way);
-    while (from.items.len > 0) {
-        const x = &from.items[from.items.len - 1];
-        if (x.isThere()) return x;
+    var i = from.items.len;
+    while (i > 0) {
+        i -= 1;
+        const x = &from.items[i];
+        if (x.isMark()) continue;
+        if (x.isThere()) return i;
         x.deinit();
-        from.items.len -= 1;
+        _ = from.orderedRemove(i);
         h.revision += 1;
     }
     return null;
@@ -408,25 +495,40 @@ fn listOf(h: *History, way: Way) *std.ArrayList(Step) {
 pub fn next(h: *History, a: Allocator, way: Way) error{OutOfMemory}!?[]const u8 {
     h.lock.lock();
     defer h.lock.unlock();
-    return try a.dupe(u8, (h.find(way) orelse return null).title);
+    return try a.dupe(u8, h.listOf(way).items[h.find(way) orelse return null].title);
 }
 
 /// Undoes or redoes until the step `id` is the last one done, or none for 0.
 pub fn goTo(h: *History, id: u64) error{OutOfMemory}!void {
-    while (h.wayTo(id)) |way| if (!try h.go(way)) return;
+    while (try h.wayTo(id)) |way| if (!try h.go(way)) return;
 }
 
 /// Null when it's reached, or doesn't exist.
-fn wayTo(h: *History, id: u64) ?Way {
+fn wayTo(h: *History, id: u64) error{OutOfMemory}!?Way {
     h.lock.lock();
     defer h.lock.unlock();
     // Skips the ones `go` would drop, as it might pass its target otherwise
     const last = h.find(.undo);
-    _ = h.find(.redo);
+    const coming = h.find(.redo);
     if (id == 0) return if (last == null) null else .undo;
-    if (last) |x| if (x.id == id) return null;
-    for ([_]Way{ .undo, .redo }) |way| for (h.listOf(way).items) |*x| if (x.id == id) return way;
+    for (h.done.items, 0..) |*x, i| if (x.id == id) return if (last != null and last.? > i) .undo else null;
+    for (h.undone.items, 0..) |*x, i| {
+        if (x.id != id) continue;
+        if (coming != null and coming.? >= i) return .redo;
+        // A mark, with only others before it
+        try h.pass(.redo, i);
+        return null;
+    }
     return null;
+}
+
+/// Moves what's from `at` on to the other list. Under the lock.
+fn pass(h: *History, way: Way, at: usize) error{OutOfMemory}!void {
+    const from = h.listOf(way);
+    const to = h.listOf(if (way == .undo) .redo else .undo);
+    try to.ensureUnusedCapacity(h.a, from.items.len - at);
+    while (from.items.len > at) to.appendAssumeCapacity(from.pop().?);
+    h.revision += 1;
 }
 
 /// Undoes or redoes the whole next step, in the right order. False if there isn't one.
@@ -438,16 +540,14 @@ pub fn go(h: *History, way: Way) error{OutOfMemory}!bool {
     const changes = blk: {
         h.lock.lock();
         defer h.lock.unlock();
-        const x = h.find(way) orelse return false;
-        const to = h.listOf(if (way == .undo) .redo else .undo);
-        try to.ensureUnusedCapacity(h.a, 1);
+        const at = h.find(way) orelse return false;
+        const x = &h.listOf(way).items[at];
         said = try x.described(arena.allocator(), way == .undo);
         watches = try arena.allocator().dupe(*Watch, h.watches.items);
         const copy = try arena.allocator().dupe(Change, x.changes);
+        try h.pass(way, at);
         for (watches) |w| w.begin(w);
         begin(copy);
-        to.appendAssumeCapacity(h.listOf(way).pop().?);
-        h.revision += 1;
         break :blk copy;
     };
     change(changes, way);
@@ -477,7 +577,7 @@ fn change(changes: []Change, way: Way) void {
     }
 }
 
-/// Undoes `plugin`'s steps and takes them out until `restore`. Leaves any that changed a type in `but`, or that another's is over.
+/// Undoes `plugin`'s steps, and those made in its tools, and takes them out until `restore`. Leaves any that changed a type in `but`, or that another's is over.
 pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(h.a);
     defer arena.deinit();
@@ -488,8 +588,11 @@ pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error
         defer h.lock.unlock();
         const goes = try a.alloc(bool, h.done.items.len);
         for (h.done.items, goes, 0..) |*x, *to, i| {
-            to.* = std.mem.eql(u8, x.plugin, plugin) and !x.changedAny(but) and !h.isUnder(i);
-            if (to.*) try changes.appendSlice(a, x.changes);
+            const by = x.madeBy(plugin);
+            to.* = by != null and !x.changedAny(but) and !h.isUnder(i, plugin);
+            if (!to.*) continue;
+            x.aside_for = by.?;
+            try changes.appendSlice(a, x.changes);
         }
         try h.aside.ensureUnusedCapacity(h.a, h.done.items.len + h.undone.items.len);
         begin(changes.items);
@@ -500,31 +603,33 @@ pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error
         };
         h.done.items.len = n;
         n = 0;
-        for (h.undone.items) |x| if (std.mem.eql(u8, x.plugin, plugin) and !x.changedAny(but)) {
+        for (h.undone.items) |x| if (if (x.changedAny(but)) null else x.madeBy(plugin)) |by| {
             var one = x;
             one.was_undone = true;
+            one.aside_for = by;
             h.aside.appendAssumeCapacity(one);
         } else {
             h.undone.items[n] = x;
             n += 1;
         };
         h.undone.items.len = n;
+        h.tidy();
         h.revision += 1;
     }
     change(changes.items, .undo);
 }
 
-/// Whether another plugin's later step changed anything step `i` did. Under the lock.
-fn isUnder(h: *const History, i: usize) bool {
+/// Whether a later step that isn't `plugin`'s changed anything step `i` did. Under the lock.
+fn isUnder(h: *const History, i: usize, plugin: []const u8) bool {
     const x = &h.done.items[i];
     for (h.done.items[i + 1 ..]) |*later| {
-        if (std.mem.eql(u8, later.plugin, x.plugin)) continue;
+        if (later.madeBy(plugin) != null) continue;
         for (later.changes) |l| for (x.changes) |c| if (What.Context.eql(undefined, l.what, c.what, 0)) return true;
     }
     return false;
 }
 
-/// Redoes what's set aside of `plugin`'s, as the latest steps.
+/// Redoes what `plugin` set aside, as the latest steps.
 pub fn restore(h: *History, plugin: []const u8) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(h.a);
     defer arena.deinit();
@@ -536,7 +641,7 @@ pub fn restore(h: *History, plugin: []const u8) error{OutOfMemory}!void {
         var undone: usize = 0;
         var count: usize = 0;
         for (h.aside.items) |*x| {
-            if (!std.mem.eql(u8, x.plugin, plugin)) continue;
+            if (!std.mem.eql(u8, x.aside_for, plugin)) continue;
             count += 1;
             if (x.was_undone) undone += 1 else try changes.appendSlice(a, x.changes);
         }
@@ -548,7 +653,7 @@ pub fn restore(h: *History, plugin: []const u8) error{OutOfMemory}!void {
         var at: usize = 0;
         var n: usize = 0;
         for (h.aside.items) |x| {
-            if (!std.mem.eql(u8, x.plugin, plugin)) {
+            if (!std.mem.eql(u8, x.aside_for, plugin)) {
                 h.aside.items[n] = x;
                 n += 1;
                 continue;

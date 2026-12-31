@@ -358,6 +358,16 @@ pub fn tabs(v: *Builder, labels: []const skry.String, picked: u32, changed: Give
     _ = v.add(.{ .tabs = .{ .labels = v.copies(labels), .picked = picked, .changed = v.dropLater(changed) } });
 }
 
+/// As `Ui.View.tabs`, if `ui` is one of these. `taken` is called with one that's dragged off, while the mouse still has it.
+pub fn addTabs(ui: Ui.View, labels: []const skry.String, picked: u32, changed: Given("tabs", 3), taken: Given("tabs", 3)) void {
+    if (ui.table != Ui.View.from(@as(*Builder, undefined)).table) {
+        taken.drop();
+        return ui.tabs(labels, picked, changed);
+    }
+    const v: *Builder = @ptrCast(@alignCast(ui.self.?));
+    _ = v.add(.{ .tabs = .{ .labels = v.copies(labels), .picked = picked, .changed = v.dropLater(changed), .taken = v.dropLater(taken) } });
+}
+
 pub fn bar(v: *Builder, part: Given("bar", 1)) void {
     _ = v.add(.{ .bar = if (part) |x| std.math.clamp(x, 0, 1) else null });
 }

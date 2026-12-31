@@ -157,6 +157,9 @@ pub fn clean(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!vo
         // Renaming fails while any of it's open, so nothing running loses its files
         const old = if (hidden) name else try std.fmt.allocPrint(a, ".{s}.old", .{name});
         if (!hidden) dir.rename(name, dir, old, io) catch continue;
+        // All of it, even when stopped halfway
+        const was = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(was);
         dir.deleteTree(io, old) catch {};
     }
     for (copied) |path| {

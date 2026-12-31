@@ -48,6 +48,8 @@ pub fn tint(w: *const Widgets, n: *const Node) ?paint.Color {
         .danger => t.danger,
         .success => t.success,
         .warning => t.warn,
+        .changed => t.changed,
+        .added => t.added,
         .soft => t.soft,
         else => null,
     };

@@ -5,7 +5,7 @@ const wraith = @import("wraith");
 const gaps = @import("gaps.zig");
 const words = @import("words.zig");
 const Building = @import("Building.zig");
-const Inspector = @import("Inspector.zig");
+const Details = @import("Details.zig");
 const NewField = @import("NewField.zig");
 const Rows = @import("Rows.zig");
 const W = wraith.Wraith;
@@ -42,14 +42,14 @@ fn unnamed(a: std.mem.Allocator, row: Row) error{OutOfMemory}![]const u8 {
 }
 
 /// Resizes it to the typed size.
-pub fn resize(x: *Inspector) void {
+pub fn resize(x: *Details) void {
     const o = x.outlined() orelse return;
     x.problem = "";
     x.building.setSize(.{ .file = o.file.slice(), .type = o.name.slice() }, x.typed.get()) catch |err| failed(x, err);
 }
 
 /// True if `row` adds something or is a member, which start by typing.
-pub fn opened(x: *Inspector, row: Row) bool {
+pub fn opened(x: *Details, row: Row) bool {
     if (!x.builds() or row.file.len == 0) return false;
     switch (row.what) {
         .gap => define(x, row),
@@ -61,18 +61,18 @@ pub fn opened(x: *Inspector, row: Row) bool {
 }
 
 /// Asks for another field or member.
-pub fn another(x: *Inspector) void {
+pub fn another(x: *Details) void {
     for (x.rows.all.items) |one| if (one.what == .adding) return add(x, one);
 }
 
 /// Asks for another, after the last.
-fn add(x: *Inspector, row: Row) void {
+fn add(x: *Details, row: Row) void {
     const what: NewField.What = if (row.adds_member) .member else .field;
     x.new.ask(what, row, ofRow(row), if (row.adds_member) "" else unnamed(x.arena.allocator(), row) catch return, if (row.adds_member) "" else "i32") catch {};
 }
 
 /// Asks for a field in a gap, from what its bytes look like.
-fn define(x: *Inspector, row: Row) void {
+fn define(x: *Details, row: Row) void {
     const Names = struct {
         in: W.Addresses,
 
@@ -87,13 +87,13 @@ fn define(x: *Inspector, row: Row) void {
     x.new.ask(.field, row, ofRow(row), unnamed(a, row) catch return, is) catch {};
 }
 
-fn member(x: *Inspector, row: Row) void {
+fn member(x: *Details, row: Row) void {
     var buf: [24]u8 = undefined;
     x.begin(row.key, .member, if (row.value) |value| std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable else "");
 }
 
 /// A name for a new struct, from the field's.
-fn structure(x: *Inspector, row: Row) void {
+fn structure(x: *Details, row: Row) void {
     const a = x.arena.allocator();
     const name = a.dupe(u8, if (row.what == .gap) unnamed(a, row) catch return else row.name) catch return;
     name[0] = std.ascii.toUpper(name[0]);
@@ -101,7 +101,7 @@ fn structure(x: *Inspector, row: Row) void {
 }
 
 /// Actions for `row`.
-pub fn offers(x: *Inspector, a: std.mem.Allocator, all: *std.ArrayList(Inspector.Offer), row: Row) !void {
+pub fn offers(x: *Details, a: std.mem.Allocator, all: *std.ArrayList(Details.Offer), row: Row) !void {
     const is_there = row.file.len > 0;
     const gap = is_there and row.what == .gap;
     const field = is_there and row.what == .field;
@@ -126,7 +126,7 @@ pub fn offers(x: *Inspector, a: std.mem.Allocator, all: *std.ArrayList(Inspector
     try all.append(a, .line);
 }
 
-pub fn do(x: *Inspector, does: Inspector.Does, row: Row) void {
+pub fn do(x: *Details, does: Details.Does, row: Row) void {
     switch (does) {
         .define => define(x, row),
         .rename => x.begin(row.key, .name, row.name),
@@ -145,7 +145,7 @@ fn asText(is: []const u8) ?[]const u8 {
     return if (std.mem.endsWith(u8, is, "]u8")) "utf8" else if (std.mem.endsWith(u8, is, "]u16")) "utf16" else null;
 }
 
-fn retype(x: *Inspector, row: Row, item: []const u8) void {
+fn retype(x: *Details, row: Row, item: []const u8) void {
     x.problem = "";
     const to = std.mem.concat(x.shared.a, u8, &.{ row.type[0 .. std.mem.findScalar(u8, row.type, ']').? + 1], item }) catch return;
     defer x.shared.a.free(to);
@@ -153,7 +153,7 @@ fn retype(x: *Inspector, row: Row, item: []const u8) void {
 }
 
 /// Deletes everything selected.
-fn remove(x: *Inspector) void {
+fn remove(x: *Details) void {
     x.problem = "";
     var gone: usize = 0;
     var name: []const u8 = "";
@@ -168,12 +168,12 @@ fn remove(x: *Inspector) void {
 }
 
 /// Applies the text typed for `row`.
-pub fn accept(x: *Inspector, row: Row) void {
+pub fn accept(x: *Details, row: Row) void {
     x.problem = "";
     take(x, row, std.mem.trim(u8, x.typed.get(), " ")) catch |err| failed(x, err);
 }
 
-fn take(x: *Inspector, row: Row, typed: []const u8) !void {
+fn take(x: *Details, row: Row, typed: []const u8) !void {
     const b = &x.building;
     const a = x.arena.allocator();
     var of = ofRow(row);
@@ -196,7 +196,7 @@ fn take(x: *Inspector, row: Row, typed: []const u8) !void {
     }
 }
 
-fn failed(x: *Inspector, err: anyerror) void {
+fn failed(x: *Details, err: anyerror) void {
     x.refused.set(x.shared.a, x.building.why(err)) catch return;
     x.problem = x.refused.get();
 }

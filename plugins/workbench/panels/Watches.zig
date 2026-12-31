@@ -6,11 +6,11 @@ const Shared = @import("../Shared.zig");
 const Watching = @import("../Watching.zig");
 const Found = @import("../places/Found.zig");
 const Uses = @import("../places/Uses.zig");
-const units = @import("../units.zig");
+const units = @import("plugins_shared").units;
 const problem = @import("debug/problem.zig");
 const described = @import("../Described.zig");
 const handlers = @import("lib_view").handlers;
-const listing = @import("Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Watches = @This();
@@ -188,7 +188,7 @@ fn take(x: *Watches) !void {
     });
 }
 
-/// Where it is, with the Inspector saying the same of it.
+/// Where it is, with Details saying the same of it.
 fn goTo(x: *Watches, key: u64) void {
     const row = x.rows.find(key) orelse return;
     x.shared.go = .{ .in = if (row.size == 0) .disassembly else .hex, .address = row.address, .size = @max(row.size, 1) };
@@ -232,7 +232,7 @@ fn turn(x: *Watches, on: bool) void {
         if (on) {
             s.watch(what, row.address, @max(row.size, 1));
             // What it finds is here too
-            s.inspecting = false;
+            s.opens_details = false;
         } else if (s.watching.find(what, row.address)) |one| one.stop();
     }
 }

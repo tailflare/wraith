@@ -204,7 +204,10 @@ fn typedText(x: *Painting, n: *const Node, has: []const u8) ?*Widgets.Text {
 
 /// An active one takes the next key, until it has had one.
 fn takesKeys(x: *Painting, n: *const Node) void {
-    if (n.on) if (x.l.state(n.id)) |k| if (!k.asked) c.ImGui_SetKeyboardFocusHere();
+    if (n.on) if (x.l.state(n.id)) |k| if (!k.asked) {
+        c.ImGui_SetKeyboardFocusHere();
+        x.is_asking = true;
+    };
 }
 
 /// After it. It takes a frame or two, as its window may only just be opening.

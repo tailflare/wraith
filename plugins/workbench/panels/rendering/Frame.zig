@@ -4,13 +4,13 @@ const std = @import("std");
 const described = @import("../../Described.zig");
 const details = @import("details.zig");
 const stepping = @import("stepping.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const lib_view = @import("lib_view");
 const Shared = @import("../../Shared.zig");
-const Ghost = @import("../../Ghost.zig");
+const Ghost = @import("plugins_shared").Ghost;
 const Steps = @import("Steps.zig");
 const names = @import("names.zig");
-const Texture = @import("../assets/Texture.zig");
+const Texture = @import("plugins_shared").Texture;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const Rendering = @import("wraith_workbench").Wraith.Workbench.Rendering;
@@ -59,7 +59,7 @@ const hover_h = 144;
 const hover_says_h = 40;
 
 pub fn open(p: *Frame, shared: *Shared) void {
-    p.* = .{ .view = undefined, .shared = shared, .still = .init(shared), .after = .init(shared), .inside = .init(shared), .said = .init(shared.a) };
+    p.* = .{ .view = undefined, .shared = shared, .still = .init(&shared.common), .after = .init(&shared.common), .inside = .init(&shared.common), .said = .init(shared.a) };
     p.view.open(shared, p, .{ .key = .from("frame"), .title = .from("Frame"), .icon = .from("monitor-play") });
     shared.rendering.page = &p.view.page;
 }
@@ -75,7 +75,7 @@ pub fn close(p: *Frame) void {
 }
 
 pub fn used(p: *Frame) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
+    p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
 pub fn seen(p: *Frame) void {
@@ -105,7 +105,7 @@ pub fn seen(p: *Frame) void {
     p.view.changed();
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Frame = @ptrCast(@alignCast(ctx));
     try details.build(p.shared, a, ui);
 }
@@ -265,7 +265,7 @@ pub fn build(p: *Frame, a: std.mem.Allocator, in: Ui.View) !void {
 
 fn draw(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     _ = p.said.reset(.retain_capacity);
-    Steps.hear(d, &p.shared.rendering);
+    Steps.hear(d, &p.shared.rendering, &p.shared.keys.frame.now);
     p.picture(d, all);
     p.hovered(d, all);
 }

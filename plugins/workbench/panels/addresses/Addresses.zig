@@ -4,7 +4,7 @@ const std = @import("std");
 const lib_view = @import("lib_view");
 const Shared = @import("../../Shared.zig");
 const kinds = @import("../../kinds.zig");
-const Inspector = @import("Inspector.zig");
+const Details = @import("Details.zig");
 const Listing = @import("Listing.zig");
 const described = @import("../../Described.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -16,7 +16,7 @@ const Addresses = @This();
 view: described.Described(Addresses),
 shared: *Shared,
 list: Listing,
-inspector: Inspector,
+details: Details,
 
 /// The value being typed in its row.
 typing: ?struct { id: u64, what: Typed } = null,
@@ -46,7 +46,7 @@ pub fn open(p: *Addresses, shared: *Shared) void {
         .view = undefined,
         .shared = shared,
         .list = .init(shared),
-        .inspector = .{ .list = &p.list },
+        .details = .{ .list = &p.list },
     };
     p.view.open(shared, p, .{ .key = .from("addresses"), .title = .from("Addresses"), .icon = .from("bookmark") });
 }
@@ -54,7 +54,7 @@ pub fn open(p: *Addresses, shared: *Shared) void {
 pub fn close(p: *Addresses) void {
     p.view.close();
     p.list.deinit();
-    p.inspector.deinit();
+    p.details.deinit();
     p.typed.deinit();
 }
 
@@ -88,9 +88,9 @@ fn locationOf(p: *Addresses, a: std.mem.Allocator, x: Shared.New) ![]const u8 {
 
 fn addAddress(p: *Addresses) void {
     if (p.list.add(&.{.{}}) == null) return;
-    p.inspector.start(.location);
-    p.shared.inspect(p.inspected());
-    p.shared.inspecting = true;
+    p.details.start(.location);
+    p.shared.details.show(p.its());
+    p.shared.opens_details = true;
 }
 
 fn addGroup(p: *Addresses) void {
@@ -119,18 +119,18 @@ fn typeIn(p: *Addresses, id: u64, what: Typed, text: []const u8) void {
 
 // Building
 
-fn inspected(p: *Addresses) Shared.Inspected {
-    return .{ .ctx = p, .page = &p.view.page, .build = inspect };
+fn its(p: *Addresses) Shared.Details.One {
+    return .{ .ctx = p, .page = &p.view.page, .build = describe };
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Addresses = @ptrCast(@alignCast(ctx));
     p.list.follow();
-    try p.inspector.build(a, ui);
+    try p.details.build(a, ui);
 }
 
 pub fn used(p: *Addresses) void {
-    p.shared.inspect(p.inspected());
+    p.shared.details.show(p.its());
 }
 
 pub fn seen(p: *Addresses) void {

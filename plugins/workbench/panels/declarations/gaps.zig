@@ -1,7 +1,7 @@
 //! Finds the bytes of a struct that have no field, and what they could be.
 
 const std = @import("std");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 
 pub const Gap = struct {
     at: u32,

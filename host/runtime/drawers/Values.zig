@@ -11,6 +11,7 @@ const PluginDrawers = @import("PluginDrawers.zig");
 const Panel = @import("lib_ui").Panel;
 const Relay = @import("Relay.zig");
 const list = @import("../collections/list.zig");
+const Scene = @import("../scene/Scene.zig");
 const Stored = @import("../scene/Stored.zig");
 const Picking = @import("../files/Picking.zig");
 const Things = @import("../Things.zig");
@@ -27,7 +28,7 @@ const Allocator = std.mem.Allocator;
 pub const Source = struct {
     ctx: *anyopaque,
 
-    /// The current value, all in `a`. Null if there's none right now.
+    /// The current value, in `a` or its `view`. Null if there's none right now.
     now: *const fn (ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Now,
 
     /// Changes it with `edit`, whose label is for the history.
@@ -59,8 +60,23 @@ pub const Now = struct {
     /// Returns the unit with its type, and a reference for the caller. Null for the API's.
     checked: ?*const Checked = null,
 
+    /// What isn't in `a` is only valid until this is closed.
+    view: ?struct { scene: *Scene, epoch: u64 } = null,
+
     /// Fields the game doesn't have, which aren't shown, by their names in it.
     lacks: []const []const u8 = &.{},
+
+    /// Only the types of its values can be used after this.
+    fn close(n: *Now) void {
+        if (n.view) |v| v.scene.close(v.epoch);
+        n.view = null;
+        n.others = &.{};
+    }
+
+    pub fn release(n: *Now) void {
+        n.close();
+        if (n.checked) |c| c.unref();
+    }
 };
 
 /// One change, somewhere in a value.
@@ -243,29 +259,51 @@ pub const Root = struct {
     }
 
     fn describe(r: *Root, ui: Ui.View) void {
-        const b = r.drawers.builds.take() catch return;
+        const b = r.begin() catch return;
+        defer b.end();
+        b.all(ui) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
+    }
+
+    /// To `end`.
+    fn begin(r: *Root) error{OutOfMemory}!*Build {
+        const b = try r.drawers.builds.take();
         r.refs.retain();
         b.* = .{ .root = r, .arena = b.arena };
-        defer b.release();
-        b.all(ui) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
+        return b;
+    }
+
+    /// What's at `p` right now, for the caller to release the first of.
+    fn read(r: *Root, a: Allocator, of: *const Now, p: *const Build.Place) error{OutOfMemory}!?struct { Now, dyn.Value } {
+        var now = try r.source.now(r.source.ctx, a) orelse return null;
+        const x = p.in(&now, of) orelse {
+            now.release();
+            return null;
+        };
+        return .{ now, x };
     }
 };
 
-/// One build of it, with the value at that time. Lasts until the panel releases its handlers.
+/// One build of it, or of a row in one of its lists. Lasts until the panel releases its handlers, which only have where values are, or copies of them.
 pub const Build = struct {
     root: *Root,
     refs: os.atomic.RefCount(u32) = .init(1),
 
-    /// The thread that builds it, and its lists' rows, has this.
+    /// The thread that builds it has this.
     arena: std.heap.ArenaAllocator,
 
     now: Now = undefined,
     is_there: bool = false,
 
+    /// It's built, so the values it read can go.
+    fn end(b: *Build) void {
+        if (b.is_there) b.now.close();
+        b.release();
+    }
+
     pub fn release(b: *Build) void {
         if (!b.refs.release()) return;
         const r = b.root;
-        if (b.is_there) if (b.now.checked) |c| c.unref();
+        if (b.is_there) b.now.release();
         r.drawers.builds.give(b);
         r.release();
     }
@@ -315,6 +353,17 @@ pub const Build = struct {
 
         /// The selected things have different values here.
         differs: bool = false,
+
+        /// It in `now`, as what it's shown as. Null if it's gone, or another version of its type than in `was`.
+        fn in(p: *const Place, now: *const Now, was: *const Now) ?dyn.Value {
+            const x = now.value;
+            if (x.unit != was.value.unit or x.type != was.value.type or x.variant != was.value.variant) return null;
+            return p.typed(walk(x, p.path) orelse return null);
+        }
+
+        fn typed(p: *const Place, x: dyn.Value) dyn.Value {
+            return .at(p.value.unit, p.value.variant, p.value.type, x.ptr);
+        }
     };
 
     /// `name` is in full.
@@ -364,8 +413,8 @@ pub const Build = struct {
             },
             .array, .slice => {
                 const n = try x.len();
-                const is_line = n > 0 and b.isLine(try x.element(0));
-                if (n > many and is_line) return b.listed(ui, p, n);
+                // Ones to change have their fields too
+                if (n > many and (!b.now.can_set or b.isLine(try x.element(0)))) return b.listed(ui, p, n);
                 for (0..@intCast(n)) |i| try b.item(ui, try b.element(p, i));
             },
             else => b.say(ui, try b.brief(x)),
@@ -409,16 +458,24 @@ pub const Build = struct {
         }
 
         fn put(l: *List, row_: Ui.View, i: u64) Error!void {
-            const b = l.b;
+            const r = l.b.root;
+            const b = try r.begin();
+            defer b.end();
+            b.now = try r.source.now(r.source.ctx, b.arena.allocator()) orelse return;
+            b.is_there = true;
+            var of = l.p;
+            of.value = l.p.in(&b.now, &l.b.now) orelse return;
+            of.start = if (b.now.start) |s| if (walk(s, of.path)) |x| of.typed(x) else null else null;
             const ui = row_.with(.{ .grow = 1 }).column();
-            const p = try b.element(&l.p, i);
+            const p = try b.element(&of, i);
             if (!hasFields(p.value)) return b.item(ui, p);
             const said = if (b.root.drawers.find(.of(p.value))) |d| said: {
                 defer d.leave();
                 break :said try b.summary(d, p.value);
             } else null;
             const text = if (said) |x| (if (x.len > 0) x else null) else null;
-            ui.named(p.as.label).with(.{ .tone = .quiet, .grow = 1, .cut = true }).text(text orelse try b.brief(p.value));
+            const shown = text orelse try b.brief(p.value);
+            ui.named(p.as.label).with(.{ .tone = .quiet, .grow = 1, .cut = true, .tip = .from(shown) }).text(shown);
         }
     };
 
@@ -520,22 +577,19 @@ pub const Build = struct {
         if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;
         if (b.now.start_is) |start_is| {
-            const start = p.start orelse p.value;
-            const is_changed = !(dyn.equal(p.value, start) catch true);
-            if (is_changed or is_steady) row.with(.{ .key = .from("back"), .enabled = is_changed }).reset(start_is, try b.act(p, .{ .back = start }));
+            const is_changed = if (p.start) |start| !(dyn.equal(p.value, start) catch true) else false;
+            if (is_changed or is_steady) row.with(.{ .key = .from("back"), .enabled = is_changed }).reset(start_is, if (p.start) |start| try b.act(p, .{ .back = start }) else .none);
         }
         if (b.canResize(p.value)) row.with(.{ .key = .from("add"), .tone = .quiet, .icon = .from("plus"), .tip = .from("Add") }).button("", try b.act(p, .add));
         if (p.in_list) row.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try b.act(p, .remove));
     }
 
-    /// This value and the others edited with it. Only this one if any of the others is missing.
+    /// Copies of this value and the others edited with it. Only this one if any of the others is missing.
     fn everyones(b: *Build, p: *const Place) error{OutOfMemory}![]const dyn.Value {
-        const out = try b.arena.allocator().alloc(dyn.Value, 1 + b.now.others.len);
-        out[0] = p.value;
-        for (out[1..], b.now.others) |*to, other| {
-            const x = walk(other, p.path) orelse return out[0..1];
-            to.* = .at(p.value.unit, p.value.variant, p.value.type, x.ptr);
-        }
+        const a = b.arena.allocator();
+        const out = try a.alloc(dyn.Value, 1 + b.now.others.len);
+        out[0] = try PluginDrawers.copied(a, p.value);
+        for (out[1..], b.now.others) |*to, other| to.* = try PluginDrawers.copied(a, p.typed(walk(other, p.path) orelse return out[0..1]));
         return out;
     }
 
@@ -669,7 +723,8 @@ pub const Build = struct {
     /// Whether the drawer gets every selected value, so it shows differences itself.
     fn draw(b: *Build, ui: Ui.View, d: *Drawers.Added, p: *const Place) bool {
         const s = b.arena.allocator().create(Shown) catch return false;
-        s.* = .{ .b = b, .p = p.* };
+        s.* = .{ .b = b, .p = p.*, .every = b.everyones(p) catch return false };
+        s.p.value = s.every[0];
         const C = struct { b: *Build, d: *Drawers.Added, ui: Ui.View, s: *Shown };
         d.handle.of.things.tasks.runInGame(C{ .b = b, .d = d, .ui = ui, .s = s }, struct {
             fn run(c: C) void {
@@ -682,7 +737,7 @@ pub const Build = struct {
                 given.table.?.draw(given.self, view, .{ .self = c.s, .table = &Shown.table });
             }
         }.run);
-        return s.every.len > 0;
+        return s.shows_all;
     }
 
     // Changes
@@ -795,7 +850,9 @@ const Act = struct {
         const extensions = try room.arena.allocator().alloc(skry.String, x.p.as.extensions.len);
         for (extensions, x.p.as.extensions) |*to, e| to.* = .from(e);
         const kinds = [_]W.FileKind{.{ .extensions = .from(extensions) }};
-        const now = if (x.p.as.shown(x.p.value)) |v| v.get() else null;
+        var whole, const at = try x.b.root.read(room.arena.allocator(), &x.b.now, &x.p) orelse return x.drop();
+        defer whole.release();
+        const now = if (x.p.as.shown(at)) |v| v.get() else null;
         try Picking.start(x.b.root.things, .{
             .what = if (x.p.as.path == .folder) .folder else .open,
             .kinds = if (extensions.len > 0) .from(&kinds) else .empty,
@@ -816,8 +873,11 @@ pub const Shown = struct {
     b: *Build,
     p: Build.Place,
 
-    /// Once its drawer's asked for them.
-    every: []const dyn.Value = &.{},
+    /// It, then the others edited with it.
+    every: []const dyn.Value,
+
+    /// Its drawer has asked for them.
+    shows_all: bool = false,
 
     const table: W.Shown(Skry.AnyValue).Table = .{ .get = get, .canSet = canSet, .set = set, .all = all, .setAll = setAll, .range = range, .name = name, .has = has, .isHdr = isHdr };
 
@@ -841,7 +901,7 @@ pub const Shown = struct {
 
     /// One after another.
     fn side(s: *Shown) error{OutOfMemory}!skry.ConstSlice(Skry.AnyValue) {
-        if (s.every.len == 0) s.every = try s.b.everyones(&s.p);
+        s.shows_all = true;
         const size: usize = @intCast(s.p.value.size());
         const out = try s.b.arena.allocator().alignedAlloc(u8, .@"16", size * s.every.len);
         for (s.every, 0..) |x, i| @memcpy(out[i * size ..][0..size], bytesOf(x));
@@ -850,7 +910,7 @@ pub const Shown = struct {
 
     fn setAll(self: ?*anyopaque, values: skry.ConstSlice(Skry.AnyValue)) callconv(.c) void {
         const s = given(self);
-        if (!s.b.now.can_set or values.len == 0 or values.len != s.every.len) return;
+        if (!s.b.now.can_set or !s.shows_all or values.len != s.every.len) return;
         const from: [*]const u8 = @ptrCast(values.ptr);
         const x = s.p.value;
         const scratch = &s.b.root.drawers.scratch;
@@ -888,12 +948,9 @@ pub const Shown = struct {
         const scratch = &s.b.root.drawers.scratch;
         const room = scratch.take() catch return;
         defer scratch.give(room);
-        const source = s.b.root.source;
-        const now = (source.now(source.ctx, room.arena.allocator()) catch null) orelse return;
-        defer if (now.checked) |c| c.unref();
-        if (now.value.unit != s.b.now.value.unit or now.value.type != s.b.now.value.type) return;
-        const at = walk(now.value, s.p.path) orelse return;
-        if (at.size() == to.len) @memcpy(to, bytesOf(at));
+        var now, const at = (s.b.root.read(room.arena.allocator(), &s.b.now, &s.p) catch null) orelse return;
+        defer now.release();
+        @memcpy(to, bytesOf(at));
     }
 
     /// Asked for when it's drawn, on the thread that builds it.

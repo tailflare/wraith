@@ -1,16 +1,16 @@
-//! Assets: every game asset its plugins list, by folder. Unnamed ones are grouped by source. The Inspector shows the selected one, and plays it.
+//! Assets: every game asset its plugins list, by folder. Unnamed ones are grouped by source. Details shows the selected one, and plays it.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
 const described = @import("../../Described.zig");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("../../Shared.zig");
 const Finding = @import("Finding.zig");
 const Heard = @import("Heard.zig");
 const Types = @import("Types.zig");
-const ids = @import("ids.zig");
-const units = @import("../../units.zig");
-const keyOf = @import("../Rows.zig").keyOf;
+const ids = @import("plugins_shared").ids;
+const units = @import("plugins_shared").units;
+const keyOf = @import("plugins_shared").Rows.keyOf;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -51,7 +51,7 @@ keys: std.ArrayList(u64) = .empty,
 sort: Ui.Sort = .{ .column = 0 },
 picks: std.ArrayList(u64) = .empty,
 
-/// The sounds in the one the Inspector shows.
+/// The sounds in the one Details shows.
 heard: Heard,
 
 /// The one to pick and scroll to, once it's found.
@@ -147,11 +147,11 @@ pub fn goTo(p: *Browser, number: u32) void {
     p.reveal = number;
     p.finding.again();
     p.view.changed();
-    p.inspectIt();
+    p.showDetails();
 }
 
-fn inspectIt(p: *Browser) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect, .commands = commands });
+fn showDetails(p: *Browser) void {
+    p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe, .commands = commands });
 }
 
 /// A row's key for one, as 0 means none.
@@ -162,7 +162,7 @@ fn keyFor(number: u32) u64 {
 // Building
 
 pub fn used(p: *Browser) void {
-    if (p.picks.items.len > 0) p.inspectIt();
+    if (p.picks.items.len > 0) p.showDetails();
 }
 
 pub fn seen(p: *Browser) void {
@@ -187,9 +187,11 @@ pub fn seen(p: *Browser) void {
         .without = p.types.without(),
     });
     if (is_new) p.take() catch {};
-    p.view.count(p.keys.items.len);
+    const is_late = p.keys.items.len > 0 and p.finding.isLate(now);
+    if (is_late) p.keys.clearRetainingCapacity();
+    p.view.count(if (p.finding.isLate(now)) null else p.keys.items.len);
     const offered = p.offeredNow();
-    if (is_new or !std.meta.eql(offered, p.offered)) p.view.changed();
+    if (is_new or is_late or !std.meta.eql(offered, p.offered)) p.view.changed();
     p.offered = offered;
 }
 
@@ -268,7 +270,7 @@ pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
     // Their details change as they're used
     parts.live(described.often, .init(p, assets));
 
-    if (p.current()) |x| try ids.copies(a, ui_, p.shared, x.ids.slice());
+    if (p.current()) |x| try ids.copies(a, ui_, &p.shared.common, x.ids.slice());
     ui_.line();
     try O.inView(p, a, ui_, &offers(p.offeredNow()));
 }
@@ -286,7 +288,7 @@ fn assets(p: *Browser, ui: Ui.View) void {
     t.sorted(p.sort, .init(p, setSort));
     t.picked(.init(p, picked));
     t.opened(.init(p, openOne));
-    t.empty(if (p.finding.asking != null) "Looking..." else if (p.is_listing) "None yet." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty.");
+    t.empty(if (p.finding.isFinding()) "Looking..." else if (p.is_listing) "None yet." else if (p.search.get().len > 0) "No matches." else if (p.show == 1) "The game hasn't used any of these yet." else if (p.show == 2) "The game has none of these loaded." else "Empty.");
     if (p.shows_asset) |key| t.show(&[_]u64{key});
 }
 
@@ -297,7 +299,7 @@ fn assetRow(p: *Browser, ui: Ui.View, i: u64) void {
     const a = p.said.allocator();
     const all = x.ids.slice();
     const asked: Ui.Tone = if (x.asks > 0) .soft else .quiet;
-    ui.with(.{ .tone = if (ids.hasName(all)) .plain else .soft }).text(ids.nameOf(a, all));
+    ui.with(.{ .tone = if (ids.hasName(all)) .plain else .soft }).text(ids.fullNameOf(a, all));
     ui.with(.{ .tone = .soft }).text(ids.typeOf(x.type.slice(), all));
     ui.with(.{ .tone = .soft }).text(if (x.size.get()) |n| units.size(a, n) else "");
     ui.with(.{ .tone = if (x.asks > 0) .main else .quiet }).text(if (x.lastUsed > 0) units.since(a, p.shared.api.time().real() - x.lastUsed) else "");
@@ -327,11 +329,11 @@ fn of(ctx: *anyopaque) *Browser {
     return @ptrCast(@alignCast(ctx));
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
     const x = p.current() orelse return ui.with(.{ .tone = .quiet }).text("Select an asset to see more.");
     const all = x.ids.slice();
-    const f: Facts = .init(ui, a, p.shared, null);
+    const f: Facts = .init(ui, a, &p.shared.common, null);
     const top = f.heading(units.say(a, "{s}, from {s}", .{ kindOf(x.kind), x.plugin.slice() }), ids.nameOf(a, all));
     if (x.isReadable) top.with(.{ .key = .from("open"), .size = .small }).button("Open", try lib_view.handlers.press(a, openIt, .{ p, x.number }));
     top.with(.{ .key = .from("activity"), .icon = .from("activity"), .tone = .quiet, .enabled = x.asks + x.checks > 0, .tip = .from("Show when the game used it") }).button("", try lib_view.handlers.press(a, showActivity, .{ p, x.number }));
@@ -352,7 +354,9 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     if (x.loads > 0) f.say("Loaded", .soft, if (x.isLoaded) units.say(a, "{s}, and in memory now", .{units.count(a, x.loads)}) else units.count(a, x.loads));
     if (x.misses > 0) f.say("Not found", .warning, units.count(a, x.misses));
     if (x.checks > 0) f.say("Checked", .soft, units.count(a, x.checks));
-    p.shared.explore.putDetails(ui, x, ids.typeOf(x.type.slice(), all), if (x.hasSound) try p.heard.item(a) else 0);
+    const part: W.Detailed = .of(.{ .asset = .{ .asset = x.number, .item = .from(if (x.hasSound) try p.heard.item(a) else null) } });
+    _ = try p.shared.details.asset_tabs.put(ui, part, &.{.from("File")});
+    p.shared.details.asset_tabs.sections(ui, part);
 }
 
 fn showActivity(p: *Browser, number: u32) void {
@@ -451,7 +455,7 @@ fn setPicks(p: *Browser, all: []const u64) void {
 }
 
 const Does = enum { open, activity, forget, forget_all };
-const O = @import("../../offers.zig").Offers(Browser, Does, do);
+const O = @import("plugins_shared").offers.Offers(Browser, Does, do);
 
 /// Commands for the selection.
 const Offered = struct { key: u64 = 0, readable: bool = false, used: bool = false, known: bool = false, several: bool = false };
@@ -488,10 +492,10 @@ fn do(p: *Browser, what: Does) void {
     }
 }
 
-/// For the Inspector, while it shows the selected one.
+/// For Details, while it shows the selected one.
 fn commands(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
-    if (p.current()) |x| try ids.copies(a, ui, p.shared, x.ids.slice());
+    if (p.current()) |x| try ids.copies(a, ui, &p.shared.common, x.ids.slice());
     ui.line();
     try O.inView(p, a, ui, &offers(p.offeredNow()));
 }

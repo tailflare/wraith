@@ -1,9 +1,10 @@
-//! What the game's textures and shaders are called, and what's known of them for the Inspector.
+//! What the game's textures and shaders are called, and what's known of them for Details.
 
 const std = @import("std");
-const listing = @import("../Rows.zig");
-const Facts = @import("../../places/Facts.zig");
-const units = @import("../../units.zig");
+const Shared = @import("../../Shared.zig");
+const listing = @import("plugins_shared").Rows;
+const Facts = @import("plugins_shared").Facts;
+const units = @import("plugins_shared").units;
 const W = @import("wraith").Wraith;
 
 /// Another at the same address has another, unless it's just like it.
@@ -41,8 +42,8 @@ pub fn titleOf(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
 
 pub fn texture(f: Facts, t: *const W.SeenTexture) !void {
     const a = f.a;
-    try f.shared.rendering.control(f, .{ .texture = t.* });
-    try f.shared.replacing.control(f, t);
+    try Shared.of(f.common).rendering.control(f, .{ .texture = t.* });
+    try Shared.of(f.common).replacing.control(f, t);
     f.say("Size", .plain, sizeOf(a, t));
     f.say("Format", .plain, t.format.slice());
     f.say("Mips", .plain, units.count(a, t.levels));
@@ -92,7 +93,7 @@ pub fn shaderTitle(a: std.mem.Allocator, s: *const W.SeenShader) []const u8 {
 
 pub fn shader(f: Facts, s: *const W.SeenShader) !void {
     const a = f.a;
-    try f.shared.rendering.control(f, .{ .shader = s.* });
+    try Shared.of(f.common).rendering.control(f, .{ .shader = s.* });
     f.say("Stage", .plain, stageOf(s));
     if (s.format.get()) |x| f.say("Type", .plain, codeOf(x));
     f.say("Hash", .plain, hashOf(a, s));

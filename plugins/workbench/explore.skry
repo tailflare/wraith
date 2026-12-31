@@ -7,15 +7,14 @@ trait AssetControls: Skry.Owned {
     fn changed() void;
 }
 
+/// Scene, as the player left it.
+[Saved, Hidden] struct SceneLook {
+    /// What's selected is marked over the game, with the gizmo.
+    onGame: bool = false,
+}
+
 /// Where plugins that depend on the workbench add to its Explore. Drop what's added before stopping.
 trait Explore {
-    /// A tab beside Assets, or a document in the middle. While it's the last used, `inspect` builds the Inspector, again whenever the panel is.
-    fn addPanel(options: DockPanelOptions, build: fn(ui: Ui.View) void, inspect: ?fn(ui: Ui.View) void) ?DockPanel;
-
     /// A row above the list of assets, for a source's own controls. It's on the workbench's thread.
     fn addAssetControls(build: fn(ui: Ui.View) void) ?AssetControls;
-
-    /// More in the Inspector for assets of these types, as `AssetTypeInfo.name`, under what Wraith says of them. `item` is the one that's
-    /// picked of those `Assets.items` gives. It's on the workbench's thread, so read the asset in a task and call `changed` once it's there.
-    fn addAssetDetails(types: []const string, draw: fn(ui: Ui.View, asset: Asset, item: u64) void) ?DetailsSection;
 }

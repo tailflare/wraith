@@ -87,3 +87,9 @@ struct AnimationPlay {
 /// Clips played in place of the game's, layered in order. Posing goes on top.
 [Component(state), Label("Animation override"), Needs(AnimationClips), Icon("film")]
 struct AnimationOverride { plays: []const AnimationPlay }
+
+/// How every tool shows an animation's time.
+[Saved, Hidden] struct AnimationTimes {
+    /// In frames, not seconds.
+    frames: bool = false,
+}

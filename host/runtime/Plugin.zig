@@ -30,6 +30,7 @@ const Tree = @import("player/Tree.zig");
 const AddressList = @import("player/AddressList.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
 const History = @import("history/History.zig");
+const Making = @import("scene/Making.zig");
 const Scene = @import("scene/Scene.zig");
 const Store = @import("settings/Store.zig");
 const PluginSkry = @import("PluginSkry.zig");
@@ -559,6 +560,22 @@ const Starting = struct {
         s.ok = true;
     }
 };
+
+/// Undoes all that was done to the scene if any of that was to its, while its code can still give the game its values back.
+pub fn clearScene(p: *Plugin) error{OutOfMemory}!void {
+    if (!try Making.clearOf(p.host.scene, p.host.history, &p.lifetime.things)) return;
+    p.host.log.write(.debug, p.id, "what was done to the scene is undone, as it stops");
+    // Not for a game that has no frames now, like one that's paused in the background
+    _ = p.lifetime.tasks.timeout(.init(&p.lifetime, untilRound), 1000);
+}
+
+/// Waits till a whole round of the game's has been.
+fn untilRound(l: *Lifetime) void {
+    const update = l.things.display.graphics.phases.phaseOf(W.Update);
+    for (0..2) |_| l.tasks.withinPhase(update, .after, .init(l, passed)) catch return;
+}
+
+fn passed(_: *Lifetime) void {}
 
 /// Stops it and waits until it has, before it unloads.
 pub fn stop(p: *Plugin) void {

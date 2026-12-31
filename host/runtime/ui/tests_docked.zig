@@ -5,6 +5,7 @@ const os = @import("lib_os");
 const wraith = @import("wraith");
 const Harness = @import("../tests_plugins.zig").Harness;
 const Docked = @import("Docked.zig");
+const ToolDocument = @import("ToolDocument.zig");
 const W = wraith.Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = wraith.skry;
@@ -326,4 +327,265 @@ test "a path's picked over the docked tool in use, and let go as it's answered o
     try reaches(&left.times, 1);
     try testing.expectEqual(null, front.take());
     d.list.drop();
+}
+
+/// What plugins add to a tool, and what's called of it.
+const Adds = struct {
+    panel: wraith.Skry.Owned = .none,
+
+    /// `panel`, as the tool's told of it.
+    added: W.ToolPart = .none,
+
+    words: wraith.Skry.Owned = .none,
+    bytes: wraith.Skry.Owned = .none,
+    tool: W.Tool = .none,
+    list: W.DockPanel = .none,
+
+    /// The last that was opened.
+    document: W.ToolDocument = .none,
+
+    /// Those open, and all there have been.
+    open: os.atomic.Value(u32) = .init(0),
+
+    opened: os.atomic.Value(u32) = .init(0),
+    frames: os.atomic.Value(u32) = .init(0),
+    builds: os.atomic.Value(u32) = .init(0),
+    details: os.atomic.Value(u32) = .init(0),
+    shown: os.atomic.Value(u32) = .init(0),
+    used: os.atomic.Value(u32) = .init(0),
+
+    /// Of `words`, while it's open.
+    page: W.ToolPage = .none,
+
+    /// Of the last `bytes`.
+    bytes_page: W.ToolPage = .none,
+
+    /// What's to be done in the next frame.
+    asks: os.atomic.Value(enum(u32) { nothing, open_other, rename, close, let_go, move_out, put_back }) = .init(.nothing),
+
+    /// The view that was last built, by its first letter.
+    picked: os.atomic.Value(u32) = .init(0),
+
+    const View = struct {
+        of: *Adds,
+        page: W.ToolPage,
+        letter: u8,
+
+        pub fn build(v: *View, ui: Ui.View, tools: Ui.View) void {
+            v.of.picked.store(v.letter, .release);
+            _ = v.of.builds.fetchAdd(1, .release);
+            tools.button("Do it", .init(v, press));
+            ui.text("A view");
+        }
+
+        fn press(_: *View) void {}
+
+        pub fn hasDetails(_: *View) bool {
+            return true;
+        }
+
+        pub fn details(v: *View, ui: Ui.View) void {
+            _ = v.of.details.fetchAdd(1, .release);
+            ui.text("Details");
+        }
+
+        pub fn detailedAsset(_: *View) ?W.AssetPart {
+            return .{ .asset = 7 };
+        }
+
+        pub fn drop(v: *View) void {
+            _ = v.of.open.fetchSub(1, .release);
+            v.page.drop();
+            testing.allocator.destroy(v);
+        }
+    };
+
+    fn make(x: *Adds, page: W.ToolPage, letter: u8) W.ToolView {
+        const v = testing.allocator.create(View) catch {
+            page.drop();
+            return .none;
+        };
+        v.* = .{ .of = x, .page = page, .letter = letter };
+        _ = x.open.fetchAdd(1, .release);
+        _ = x.opened.fetchAdd(1, .release);
+        return .from(v);
+    }
+
+    fn openPanel(x: *Adds, page: W.ToolPage) W.ToolView {
+        return x.make(page, 'P');
+    }
+
+    fn openWords(x: *Adds, page: W.ToolPage, name: []const u8) W.ToolView {
+        if (!std.mem.eql(u8, name, "one")) {
+            page.drop();
+            return .none;
+        }
+        x.page = page;
+        return x.make(page, 'W');
+    }
+
+    fn openBytes(x: *Adds, page: W.ToolPage, _: []const u8) W.ToolView {
+        x.bytes_page = page;
+        return x.make(page, 'B');
+    }
+
+    fn frame(x: *Adds, seen: bool) void {
+        defer _ = x.frames.fetchAdd(1, .release);
+        if (!seen) return;
+        if (x.document.table != null and x.document.isUsed()) _ = x.used.fetchAdd(1, .release);
+        switch (x.asks.swap(.nothing, .acq_rel)) {
+            .nothing => {},
+            .open_other => x.tool.openDocument(.of(.{ .named = .{ .kind = .from("example.thing"), .name = .from("other"), .title = .from("Another") } })),
+            .rename => x.bytes_page.rename("moved", "Moved"),
+            .close => x.bytes_page.close(),
+            .put_back => x.page.close(),
+            .move_out => {
+                const d: *ToolDocument = @ptrCast(@alignCast(x.document.self.?));
+                d.of.moveOut(d, d.views.all.items[0].id, false);
+            },
+            .let_go => {
+                x.document.drop();
+                x.document = .none;
+            },
+        }
+    }
+
+    fn opens(x: *Adds, document: W.ToolDocument) void {
+        const named = document.subject().get().?.named;
+        std.debug.assert(std.mem.eql(u8, named.kind.slice(), "example.thing"));
+        std.debug.assert(std.mem.endsWith(u8, document.title(), if (named.title.len > 0) named.title.slice() else named.name.slice()));
+        x.document.drop();
+        x.document = document;
+        std.debug.assert(document.detailedAsset().?.asset == 7);
+        _ = x.shown.fetchAdd(1, .release);
+    }
+
+    fn takeAdded(x: *Adds, panel: W.ToolPart) void {
+        std.debug.assert(std.mem.eql(u8, "Added", panel.title()));
+        x.added = panel;
+    }
+
+    fn buildList(x: *Adds, ui: Ui.View) void {
+        ui.text("A list");
+        if (x.document.table != null and x.document.hasDetails()) x.document.details(ui);
+    }
+
+    fn arrange(x: *Adds, at: W.Layout) void {
+        const sides = at.across(0.3);
+        sides.tabs(&[_]skry.String{.from("list")});
+        sides.documents(&.{}, .init(x, buildList));
+    }
+
+    fn isPicked(x: *Adds, letter: u8) bool {
+        return x.picked.load(.acquire) == letter;
+    }
+
+    fn isOpen(x: *Adds, n: u32) bool {
+        return x.open.load(.acquire) == n;
+    }
+};
+
+test "a tool that takes them has the panels plugins add, and their views of what its documents are about" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const api = try start(&h);
+    const tools = api.tools();
+    var x: Adds = .{};
+    const thing: W.Subject = .of(.{ .named = .{ .kind = .from("example.thing"), .name = .from("one") } });
+    try testing.expect(!tools.openDocument(thing));
+    x.panel = tools.addPanel(.{ .key = .from("example.panel"), .title = .from("Added"), .beside = .from("list") }, .init(&x, Adds.openPanel));
+    x.bytes = tools.addSubjectView("example.thing", .{ .title = .from("Bytes"), .order = 1 }, .init(&x, Adds.openBytes));
+    x.words = tools.addSubjectView("example.thing", .{ .title = .from("Words"), .tools = .from(&[_]skry.String{.from("adds")}) }, .init(&x, Adds.openWords));
+    // Not for this one
+    const others = tools.addSubjectView("example.thing", .{ .title = .from("No"), .tools = .from(&[_]skry.String{.from("other")}) }, .init(&x, Adds.openBytes));
+    x.tool = tools.add(.{ .key = .from("adds"), .title = .from("Example"), .size = .{ .width = 640, .height = 400 } }, .init(&x, Adds.frame));
+    x.list = x.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&x, Adds.buildList));
+    x.tool.mode("one", .init(&x, Adds.arrange));
+    x.tool.takes(.init(&x, Adds.opens), .init(&x, Adds.takeAdded));
+
+    // The panel's a tab behind the list, so it's only opened once it's shown
+    try reaches(&x.frames, 3);
+    try testing.expectEqual(0, x.opened.load(.acquire));
+    try testing.expect(tools.openDocument(thing));
+    try until(&x, @as(u8, 'W'), Adds.isPicked);
+    try testing.expectEqual(1, x.shown.load(.acquire));
+    try testing.expectEqual(2, x.opened.load(.acquire));
+    try reaches(&x.builds, 1);
+    x.list.changed();
+    try reaches(&x.details, 1);
+    try reaches(&x.used, 1);
+    const builds = x.builds.load(.acquire);
+    x.page.changed();
+    try reaches(&x.builds, builds + 1);
+
+    // One that has nothing any more isn't there
+    x.page.setShown(false);
+    try until(&x, @as(u8, 'B'), Adds.isPicked);
+    x.page.setTitle("Letters");
+    x.page.setShown(true);
+    try until(&x, @as(u8, 'W'), Adds.isPicked);
+
+    // It goes to a document of its own as it is, and back as that's closed
+    x.asks.store(.move_out, .release);
+    try reaches(&x.shown, 2);
+    try reaches(&x.frames, x.frames.load(.acquire) + 3);
+    try testing.expect(x.page.isUsed());
+    try testing.expectEqual(2, x.opened.load(.acquire));
+    try testing.expect(tools.openDocument(thing));
+    try until(&x, @as(u8, 'B'), Adds.isPicked);
+    try testing.expect(!x.page.isUsed() and x.bytes_page.isUsed());
+    x.asks.store(.put_back, .release);
+    try until(&x, @as(u8, 'W'), Adds.isPicked);
+    try testing.expect(x.page.isUsed());
+    try testing.expectEqual(2, x.opened.load(.acquire));
+    try testing.expectEqual(2, x.open.load(.acquire));
+
+    // Only one has anything for the other, which has a document of its own
+    x.asks.store(.open_other, .release);
+    try until(&x, @as(u8, 'B'), Adds.isPicked);
+    try testing.expectEqual(3, x.shown.load(.acquire));
+    try testing.expectEqual(3, x.open.load(.acquire));
+
+    // It's open already, so its tab comes forward
+    try testing.expect(tools.openDocument(thing));
+    const frames = x.frames.load(.acquire);
+    try reaches(&x.frames, frames + 3);
+    try testing.expectEqual(3, x.shown.load(.acquire));
+    try testing.expectEqual(3, x.open.load(.acquire));
+
+    // It's called something else now, so it's opened by that
+    x.asks.store(.open_other, .release);
+    try until(&x, @as(u8, 'B'), Adds.isPicked);
+    x.asks.store(.rename, .release);
+    try reaches(&x.frames, x.frames.load(.acquire) + 2);
+    try testing.expect(tools.openDocument(.of(.{ .named = .{ .kind = .from("example.thing"), .name = .from("moved") } })));
+    try reaches(&x.frames, x.frames.load(.acquire) + 3);
+    try testing.expectEqual(3, x.shown.load(.acquire));
+
+    // And it can be closed
+    x.asks.store(.close, .release);
+    try until(&x, @as(u32, 2), Adds.isOpen);
+    x.asks.store(.open_other, .release);
+    try until(&x, @as(u32, 3), Adds.isOpen);
+    try testing.expectEqual(4, x.shown.load(.acquire));
+
+    // It's the plugin's to take back
+    x.bytes.drop();
+    try testing.expectEqual(1, x.open.load(.acquire));
+
+    // Letting go of a document leaves it open, till its tool goes
+    x.asks.store(.let_go, .release);
+    try reaches(&x.frames, x.frames.load(.acquire) + 2);
+    try testing.expectEqual(1, x.open.load(.acquire));
+    x.tool.drop();
+    x.list.drop();
+    x.panel.drop();
+    x.words.drop();
+    others.drop();
+    try testing.expect(!tools.openDocument(thing));
+    try testing.expectEqual(0, x.open.load(.acquire));
+    try testing.expect(x.added.isGone());
+    x.added.drop();
 }

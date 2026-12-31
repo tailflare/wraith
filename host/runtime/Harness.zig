@@ -54,6 +54,7 @@ pub const Plugin = struct {
     tasks: Tasks,
     things: Things,
     settings: PluginSettings,
+    tools_: Tools,
     unloaded: bool = false,
 
     pub fn unload(p: *Plugin) void {
@@ -134,7 +135,7 @@ pub const Plugin = struct {
     }
 
     pub fn tools(p: *Plugin) W.Tools {
-        return .from(@as(*Tools.Api, @ptrCast(&p.things)));
+        return .from(&p.tools_);
     }
 
     pub fn bar(p: *Plugin) W.Bar {
@@ -178,6 +179,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
         .tasks = .{ .a = a, .things = &p.things, .fibers = &h.fibers, .runtime = h.runtime, .on_fibers = on_fibers, .time = try usage.timing.find(id, .task, "") },
         .things = .{ .display = &h.display, .id = id, .tasks = &p.tasks, .settings = &p.settings },
         .settings = .{ .store = &h.settings, .things = &p.things },
+        .tools_ = .{ .things = &p.things },
     };
 }
 

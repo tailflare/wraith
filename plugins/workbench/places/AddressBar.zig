@@ -3,7 +3,7 @@
 const std = @import("std");
 const lib_view = @import("lib_view");
 const Shared = @import("../Shared.zig");
-const units = @import("../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = @import("wraith").skry;
 const W = @import("wraith").Wraith;
@@ -33,7 +33,7 @@ to: ?usize = null,
 /// At its end.
 more: ?More = null,
 
-/// Extra controls for its toolbar, with memory that lasts until the next build.
+/// Extra controls for the toolbar, with memory that lasts until the next build.
 pub const More = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) error{OutOfMemory}!void,
@@ -75,9 +75,8 @@ pub fn went(b: *AddressBar) ?usize {
     return b.to;
 }
 
-/// Goes first in `ui`, a column without gaps.
-pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View) !void {
-    const t = ui.with(.{ .spacing = 6 }).toolbar();
+/// In the toolbar `t`, with what's wrong at the top of `ui`, a column without gaps.
+pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View, t: Ui.View) !void {
     t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button("", .init(b, back));
     t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button("", .init(b, forward));
     t.with(.{ .key = .from(std.mem.asBytes(&b.asked)), .grow = 1, .on = b.asking }).field("An address, game.exe+0x1234, a name or [pointer]+8", b.text.get(), .init(b, setText), .init(b, entered), .init(b, typed));

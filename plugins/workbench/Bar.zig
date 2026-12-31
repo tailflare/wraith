@@ -75,6 +75,7 @@ fn setMode(b: *Workbench, to: u32) void {
 
 fn putBack(b: *Workbench) void {
     b.tool.putBack();
+    if (b.tool.currentMode() == modes.explore) b.panels.scene.cameras.showGames(b.tool);
 }
 
 fn hide(b: *Workbench) void {
@@ -86,6 +87,7 @@ fn view(x: *Bar, menu: Ui.View) void {
     const keys = &b.shared.keys.any.now;
     menu.command("Search everything", keys.find.slice(), .init(&b.finder, start));
     menu.line();
+    menu.command("Game view", &.{}, .init(b, showGames));
     inline for (.{
         .{ "Hex view", "hex", .hex, false },
         .{ "Disassembly", "disassembly", .disassembly, false },
@@ -104,6 +106,10 @@ fn view(x: *Bar, menu: Ui.View) void {
     }.go));
     menu.line();
     b.tool.panels(menu);
+}
+
+fn showGames(b: *Workbench) void {
+    b.panels.scene.cameras.showGames(b.tool);
 }
 
 /// Commands for the stopped thread, and for every breakpoint.

@@ -77,11 +77,14 @@ fn decoderOf(format: W.SoundFormat) ?audio.Decoder.Kind {
     return switch (format) {
         .wav => .wav,
         .ogg => .vorbis,
+        .opus => .opus,
         .mp3, .aac, .flac, .wma => .media,
         .hca => .{ .vgmstream = "hca" },
         .adx => .{ .vgmstream = "adx" },
+        .awb => .{ .vgmstream = "awb" },
         .fsb => .{ .vgmstream = "fsb" },
         .wem => .{ .vgmstream = "wem" },
+        .bink => .{ .vgmstream = "binka" },
         _ => null,
     };
 }

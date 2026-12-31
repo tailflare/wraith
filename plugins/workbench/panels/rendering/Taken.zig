@@ -221,6 +221,12 @@ fn clear(t: *Taken) void {
 }
 
 /// `frame` is its from here.
+/// As `Common.Stopped.func`.
+pub fn numbered(ctx: *anyopaque, number: u32) ?W.DrawnFrame {
+    const t: *const Taken = @ptrCast(@alignCast(ctx));
+    return if (t.number == number) t.frame else null;
+}
+
 fn show(t: *Taken, frame: W.DrawnFrame) !void {
     const was = if (t.pass) |i| t.places[i] else null;
     const spot = t.spot;

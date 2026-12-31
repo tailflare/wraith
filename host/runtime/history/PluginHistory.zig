@@ -10,6 +10,7 @@ const History = @import("History.zig");
 const PluginSkry = @import("../PluginSkry.zig");
 const Stored = @import("../scene/Stored.zig");
 const Things = @import("../Things.zig");
+const ToolThread = @import("../ui/ToolThread.zig");
 const Windows = @import("../ui/Windows.zig");
 const Type = Stored.Type;
 const W = wraith.Wraith;
@@ -338,7 +339,11 @@ pub fn join(p: *PluginHistory, title: []const u8) void {
 }
 
 fn take(p: *PluginHistory, title: []const u8, joins: bool) void {
-    _ = p.history.step(&p.pending, p.things.id, title, joins) catch p.say("out of memory to record {s} for undo", .{title});
+    _ = p.history.step(&p.pending, p.things.id, ToolThread.toolHere(), title, joins) catch p.say("out of memory to record {s} for undo", .{title});
+}
+
+pub fn mark(p: *PluginHistory, title: []const u8) void {
+    p.history.mark(p.things.id, ToolThread.toolHere(), title) catch p.say("out of memory to mark {s}", .{title});
 }
 
 pub fn moved(p: *PluginHistory, run: Moved) Skry.Owned {

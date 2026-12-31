@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const lib_view = @import("lib_view");
-const Entities = @import("Entities.zig");
+const Entities = @import("plugins_shared").Entities;
 const Scene = @import("Scene.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -25,7 +25,7 @@ search: lib_view.Text = .{},
 
 pub fn deinit(f: *Filter) void {
     f.clear();
-    const a = f.entities.shared.a;
+    const a = f.entities.common.a;
     f.ticked.deinit(a);
     f.those.deinit(a);
     f.search.deinit();
@@ -36,7 +36,7 @@ pub fn isOn(f: *const Filter) bool {
 }
 
 pub fn clear(f: *Filter) void {
-    for (f.ticked.keys()) |name| f.entities.shared.a.free(name);
+    for (f.ticked.keys()) |name| f.entities.common.a.free(name);
     f.ticked.clearRetainingCapacity();
 }
 
@@ -44,7 +44,7 @@ pub fn clear(f: *Filter) void {
 pub fn find(f: *Filter) !void {
     f.those.clearRetainingCapacity();
     if (f.entities.now.table == null) return;
-    for (f.ticked.keys()) |name| for (f.entities.now.havingNamed(name)) |e| try f.those.put(f.entities.shared.a, e, {});
+    for (f.ticked.keys()) |name| for (f.entities.now.havingNamed(name)) |e| try f.those.put(f.entities.common.a, e, {});
 }
 
 pub fn has(f: *const Filter, entity: W.EntityId) bool {
@@ -52,7 +52,7 @@ pub fn has(f: *const Filter, entity: W.EntityId) bool {
 }
 
 pub fn turn(f: *Filter, name: []const u8) !void {
-    const a = f.entities.shared.a;
+    const a = f.entities.common.a;
     if (f.ticked.fetchOrderedRemove(name)) |was| return a.free(was.key);
     const copy = try a.dupe(u8, name);
     errdefer a.free(copy);

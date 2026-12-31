@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const wraith = @import("wraith");
-const Steps = @import("Steps.zig");
+const Steps = @import("plugins_shared").Steps;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 
@@ -17,31 +17,6 @@ ranges: W.Components(W.SpeedRange),
 pub fn init(a: std.mem.Allocator, api: W.Api, steps: *Steps) Speed {
     const scene = api.scene();
     return .{ .a = a, .api = api, .steps = steps, .speeds = scene.components(W.Speed), .ranges = scene.components(W.SpeedRange) };
-}
-
-/// Whether any of `entities` can be frozen, and whether all of them are.
-pub fn frozen(s: *Speed, v: W.SceneView, entities: []const W.EntityId) struct { can: bool, is: bool } {
-    if (s.speeds.applied() != .yes) return .{ .can = false, .is = false };
-    var can = false;
-    var is = true;
-    for (entities) |one| {
-        const range = s.ranges.read(v, one) orelse continue;
-        if (!range.pauses) continue;
-        can = true;
-        is = is and if (s.speeds.undriven(one)) |x| x.paused else false;
-    }
-    return .{ .can = can, .is = can and is };
-}
-
-pub fn freeze(s: *Speed, v: W.SceneView, entities: []const W.EntityId, on: bool) void {
-    for (entities) |one| {
-        const range = s.ranges.read(v, one) orelse continue;
-        if (!range.pauses) continue;
-        var to: W.Speed = s.speeds.undriven(one) orelse .{};
-        to.paused = on;
-        s.speeds.set(one, to) catch |err| std.log.warn("can't freeze {d}: {t}", .{ @backingInt(one), err });
-    }
-    s.steps.did(if (on) "Freeze" else "Unfreeze");
 }
 
 /// The game's.

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const stepping = @import("stepping.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const Taken = @import("Taken.zig");
 const W = @import("wraith").Wraith;
 

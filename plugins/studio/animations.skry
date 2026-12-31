@@ -1,8 +1,0 @@
-namespace Wraith.Studio;
-
-/// How the Animations tab shows them.
-[Saved, Hidden]
-struct AnimationView {
-    /// Their time in frames, not seconds.
-    frames: bool = false,
-}

@@ -1,10 +1,10 @@
-//! Plays the sounds in the asset that's picked, in the Inspector.
+//! Plays the sounds in the asset that's picked, in Details.
 
 const std = @import("std");
-const Facts = @import("../../places/Facts.zig");
-const Items = @import("Items.zig");
+const Facts = @import("plugins_shared").Facts;
+const Items = @import("plugins_shared").Items;
 const Shared = @import("../../Shared.zig");
-const Sound = @import("Sound.zig");
+const Sound = @import("plugins_shared").Sound;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const wraith = @import("wraith");
@@ -28,7 +28,7 @@ at: u32 = 0,
 said: std.heap.ArenaAllocator,
 
 pub fn init(shared: *Shared) Heard {
-    return .{ .items = .init(shared), .sound = .init(shared), .said = .init(shared.a) };
+    return .{ .items = .init(&shared.common), .sound = .init(&shared.common), .said = .init(shared.a) };
 }
 
 pub fn deinit(h: *Heard) void {
@@ -49,7 +49,7 @@ pub fn build(h: *Heard, a: std.mem.Allocator, f: Facts, x: *const W.Asset) !void
         h.keep(null);
         h.number = x.number;
         h.at = 0;
-        h.items.show(x.number, null);
+        h.items.show(x.number);
     }
     if (h.items.follow()) h.show(a, x);
     const part = f.head("heard", "Sound");
@@ -76,10 +76,10 @@ fn sounds(h: *const Heard, a: std.mem.Allocator) ![]const Items.Item {
     return out.items;
 }
 
-/// The one that's shown, or 0 for an asset with only one.
-pub fn item(h: *const Heard, a: std.mem.Allocator) !u64 {
+/// The one that's shown, or null for an asset with only one.
+pub fn item(h: *const Heard, a: std.mem.Allocator) !?u64 {
     const all = try h.sounds(a);
-    return if (h.at < all.len) all[h.at].id() else 0;
+    return if (h.at < all.len) all[h.at].id() else null;
 }
 
 fn show(h: *Heard, a: std.mem.Allocator, x: *const W.Asset) void {
@@ -91,7 +91,7 @@ fn show(h: *Heard, a: std.mem.Allocator, x: *const W.Asset) void {
 fn setAt(h: *Heard, to: u32) void {
     h.at = to;
     const number = h.number orelse return;
-    const all = h.sound.shared.api.assets().get(&[_]u32{number});
+    const all = h.sound.common.api.assets().get(&[_]u32{number});
     if (all.len == 0) return;
     _ = h.said.reset(.retain_capacity);
     h.show(h.said.allocator(), &all[0]);

@@ -14,11 +14,13 @@ const Debugging = @import("Debugging.zig");
 const Documents = @import("Documents.zig");
 const Edits = @import("Edits.zig");
 const Explore = @import("Explore.zig");
+const AssetViews = @import("plugins_shared").AssetViews;
 const File = @import("File.zig");
 const Finder = @import("Finder.zig");
-const Page = @import("Described.zig").Page;
+const Page = @import("plugins_shared").Page;
+const Scene = @import("panels/scene/Scene.zig");
 const Shared = @import("Shared.zig");
-const units = @import("units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 
@@ -48,7 +50,7 @@ const Panels = struct {
     project: @import("panels/files/Files.zig"),
     scene: @import("panels/scene/Scene.zig"),
     scene_debug: @import("panels/scene/Debug.zig"),
-    inspector: @import("panels/Inspector.zig"),
+    details: @import("panels/Details.zig"),
     modules: @import("panels/Modules.zig"),
     environment: @import("panels/Environment.zig"),
     game: @import("panels/Game.zig"),
@@ -81,11 +83,18 @@ keys: W.InputContext = .none,
 
 /// Everything below exists, from the first frame.
 made: bool = false,
+
+/// The game's view was opened, as Explore was shown. It stays closed if the user closes it.
+has_shown_game: bool = false,
 shared: Shared,
 file: File,
 panels: Panels,
 pages: [panel_names.len]*Page,
 documents: Documents,
+
+/// Our ways to see assets.
+asset_views: AssetViews.All,
+
 finder: Finder,
 bar: Bar,
 status: Status,
@@ -107,14 +116,15 @@ explore: Explore = undefined,
 pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     const a = heaps.get(.main);
     const b = try a.create(Workbench);
-    b.* = .{ .a = a, .panels_a = heaps.get(.panels), .api = api, .project = project, .shared = undefined, .file = undefined, .panels = undefined, .pages = undefined, .documents = undefined, .finder = undefined, .bar = undefined, .status = undefined, .stop_bar = undefined, .empty = undefined, .settings = undefined, .settings_panel = .none, .settings_changes = .none };
+    b.* = .{ .a = a, .panels_a = heaps.get(.panels), .api = api, .project = project, .shared = undefined, .file = undefined, .panels = undefined, .pages = undefined, .documents = undefined, .asset_views = undefined, .finder = undefined, .bar = undefined, .status = undefined, .stop_bar = undefined, .empty = undefined, .settings = undefined, .settings_panel = .none, .settings_changes = .none };
     b.tool = api.tools().add(.{ .key = .from("workbench"), .title = .from("Workbench"), .icon = .from("app-window"), .size = .{ .width = 1440, .height = 860 }, .open = false, .order = 100 }, .init(b, frame));
     if (b.tool.table == null) {
         a.destroy(b);
         return error.NoTool;
     }
-    b.explore = .{ .a = a, .tool = b.tool };
-    b.explore.open(api);
+    b.explore = .{ .a = a, .api = api };
+    b.explore.open();
+    b.tool.takes(.init(b, documentOpened), .init(b, panelAdded));
     b.ready.store(true, .release);
     b.keys = api.input().context(true);
     if (b.keys.table != null) {
@@ -129,8 +139,8 @@ pub fn close(b: *Workbench) void {
     b.explore.close();
     // Its thread has ended after this
     b.tool.drop();
-    b.explore.deinit();
     if (b.made) b.free();
+    b.explore.deinit();
     b.a.destroy(b);
 }
 
@@ -142,15 +152,16 @@ fn keyed(b: *Workbench, e: W.InputEvent) void {
 fn make(b: *Workbench) void {
     const a = b.panels_a;
     b.shared = .init(a, b.api, b.tool, b.project, &b.explore);
-    b.shared.rendering.open(&b.shared);
+    b.shared.open();
     b.file = .init(&b.shared);
     inline for (panel_names, &b.pages) |name, *page| {
         const p = &@field(b.panels, name);
         p.open(&b.shared);
         page.* = &p.view.page;
     }
-    b.documents.open(&b.shared);
-    b.documents.files.declarations = &b.panels.declarations;
+    b.asset_views = AssetViews.add(&b.shared.common, "workbench");
+    b.documents.open(&b.shared, .{ .ctx = &b.panels.scene, .show = Scene.usedNow });
+    b.shared.declarations = &b.panels.declarations;
     b.finder = .init(b, a);
     b.bar = .init(b, a);
     b.status = .{ .shared = &b.shared, .arena = .init(a), .families = .init(a, b.api), .file = &b.file, .log = &b.panels.log, .stopped = &b.panels.stopped.view.page };
@@ -181,12 +192,22 @@ fn free(b: *Workbench) void {
     b.bar.deinit();
     inline for (panel_names) |name| @field(b.panels, name).close();
     b.documents.close();
+    for (b.asset_views) |one| one.drop();
     b.finder.deinit();
     b.status.deinit();
     b.stop_bar.deinit();
     b.empty.deinit();
     b.file.deinit();
     b.shared.deinit();
+}
+
+/// It's made by now, as this comes after `frame`.
+fn documentOpened(b: *Workbench, document: W.ToolDocument) void {
+    b.documents.abouts.add(document);
+}
+
+fn panelAdded(b: *Workbench, panel: W.ToolPart) void {
+    b.documents.abouts.addPanel(panel);
 }
 
 /// A task.
@@ -223,7 +244,7 @@ fn toPage(page: *Page) void {
 
 /// Shown and in use.
 fn show(_: *Workbench, page: *Page) void {
-    if (page.panel.table != null) page.panel.focus();
+    page.focus();
 }
 
 /// Adds what panels have for the address list, and shows what was undone in it.
@@ -243,20 +264,16 @@ fn list(b: *Workbench) void {
 
 /// What panels ask of the project's files.
 fn edit(b: *Workbench) void {
-    const p = &b.documents.files;
-    for (b.shared.moves.items) |one| p.renamed(one.from, one.to);
-    b.shared.moved();
     if (b.shared.saving) b.file.save();
     b.shared.saving = false;
-    b.shared.rewrites.show(&b.shared, b.empty.allocator());
+    b.shared.rewrites.show(&b.shared, b.shared.framed.allocator());
     const to = b.shared.edit orelse return;
     b.shared.edit = null;
-    const page = p.show(to.path, to.problem, to.place) catch |err| {
+    b.documents.edit(&b.shared, to) catch |err| {
         b.panels.project.failed(units.say(b.empty.allocator(), "can't open {s}: {s}", .{ to.path, b.shared.why(err) }));
         return b.show(&b.panels.project.view.page);
     };
     b.panels.project.failed("");
-    b.show(page);
 }
 
 /// Where a panel's asked to go in the game.
@@ -264,14 +281,7 @@ fn go(b: *Workbench) void {
     if (b.shared.patches.takeUndone()) |x| b.shared.go = .{ .in = if (x.is_asm) .disassembly else .hex, .address = x.address, .size = @max(x.size, 1) };
     const to = b.shared.go orelse return;
     b.shared.go = null;
-    switch (to.in) {
-        inline else => |in| {
-            const views = &@field(b.documents, @tagName(in));
-            const p = (if (to.new) null else views.last()) orelse (views.add() catch return);
-            p.show(to.address, to.size, to.source);
-            b.show(&p.view.page);
-        },
-    }
+    b.documents.go(b.shared.framed.allocator(), to) catch {};
 }
 
 /// Shows the selected stopped thread, when it stops or is selected.
@@ -286,19 +296,13 @@ fn debug(b: *Workbench) void {
         b.show(&b.panels.stopped.view.page);
     }
     const views = &b.documents.disassembly;
-    const p = views.following() orelse if (views.last() == null) views.add() catch return else return;
-    p.reveal(Debugging.ipOf(&t.cpu));
-    if (shows == .all) b.show(&p.view.page);
-}
-
-/// Shows `what` in the one of `views` that has it, or a new one.
-fn opened(b: *Workbench, views: anytype, what: anytype) void {
-    const p = views.find(what) orelse new: {
-        const made = views.add() catch return;
-        made.show(what);
-        break :new made;
+    const at = Debugging.ipOf(&t.cpu);
+    const p = views.following() orelse {
+        if (views.last() == null) views.goTo(b.shared.framed.allocator(), .{ .address = at }, true) catch {};
+        return;
     };
-    b.show(&p.view.page);
+    p.reveal(at);
+    if (shows == .all) p.in.focus();
 }
 
 /// What a panel asks to have opened, shown or closed.
@@ -306,9 +310,7 @@ fn settle(b: *Workbench) void {
     const s = &b.shared;
     if (s.over) |over| {
         s.over = null;
-        const p = (if (over.new) null else b.documents.typed.find(over)) orelse (b.documents.typed.add() catch return);
-        p.show(&b.panels.declarations, over) catch {};
-        b.show(&p.view.page);
+        b.documents.over(b.shared.framed.allocator(), over) catch {};
     }
     if (s.console) |to| {
         s.console = null;
@@ -330,21 +332,13 @@ fn settle(b: *Workbench) void {
                 b.panels.asset_use.goTo(to.number);
                 s.visit = &b.panels.asset_use.view.page;
             },
-            .opened => {
-                const views = &b.documents.assets;
-                const p = views.find(to) orelse new: {
-                    const made = views.add() catch return;
-                    made.show(to.number, to.item);
-                    break :new made;
-                };
-                b.show(&p.view.page);
-            },
+            .opened => b.tool.openDocument(.of(.{ .asset = .{ .asset = to.number, .item = .none } })),
         }
     }
     if (s.rendering.opens) |one| {
         s.rendering.opens = null;
         switch (one) {
-            .texture => |x| b.opened(&b.documents.textures, x),
+            .texture => |x| b.documents.texture(b.shared.framed.allocator(), x),
             .shader => |x| {
                 b.panels.shaders.goTo(&x);
                 b.show(&b.panels.shaders.view.page);
@@ -364,10 +358,10 @@ fn settle(b: *Workbench) void {
         };
         b.show(page);
     }
-    if (s.inspecting) {
-        s.inspecting = false;
-        b.panels.inspector.pinned = null;
-        b.show(&b.panels.inspector.view.page);
+    if (s.opens_details) {
+        s.opens_details = false;
+        s.details.pinned = null;
+        b.show(&b.panels.details.view.page);
     }
     if (s.new_file) {
         s.new_file = false;
@@ -383,18 +377,25 @@ fn frame(b: *Workbench, seen: bool) void {
         b.panels.scene.setShown(false);
         b.panels.input.setShown(false);
         b.shared.rendering.show(false);
-        b.shared.player.pause();
+        b.shared.common.hide();
         return b.shared.calls.settle();
     }
     if (!b.made) b.make();
+    _ = b.shared.framed.reset(.retain_capacity);
     b.tool.setTheme(b.shared.api.settings().of(Settings.Look).get().theme.get());
     b.panels.scene.setShown(true);
     b.panels.input.setShown(true);
-    b.shared.rendering.show(b.tool.currentMode() == modes.rendering);
+    const mode = b.tool.currentMode();
+    b.shared.rendering.show(mode == modes.rendering);
+    if (mode == modes.explore and !b.has_shown_game) {
+        b.has_shown_game = true;
+        b.panels.scene.cameras.showGames(b.tool);
+    }
     b.panels.log.follow();
     b.panels.console.follow();
     if (b.settings_changed.swap(false, .acq_rel)) {
-        b.shared.keys.read(b.api);
+        b.shared.readKeys();
+        b.panels.scene.keys_changes +%= 1;
         b.shared.again();
     }
     b.shared.follow();
@@ -403,9 +404,11 @@ fn frame(b: *Workbench, seen: bool) void {
     b.panels.breakpoints.follow();
     b.panels.stopped.follow();
     b.panels.watches.follow();
+    // First, or those would be closed as gone
+    for (b.shared.moves.items) |one| if (b.documents.files.named(one.from)) |f| f.renamed(one.to);
+    b.shared.moved();
     b.documents.follow();
     b.file.follow();
-    b.shared.explore.follow(&b.shared);
     b.shared.followPanels();
     b.shared.calls.settle();
     b.list();
@@ -419,14 +422,8 @@ const tests = struct {
     test {
         _ = @import("Importers.zig");
         _ = Explore;
-        _ = @import("panels/Rows.zig");
         _ = @import("panels/frames/scale.zig");
         _ = @import("kinds.zig");
-        _ = @import("units.zig");
-        _ = @import("Ghost.zig");
-        _ = @import("Player.zig");
-        _ = @import("panels/assets/Animation.zig");
-        _ = @import("panels/assets/Sound.zig");
         _ = @import("panels/rendering/details.zig");
         _ = @import("panels/rendering/Order.zig");
         _ = @import("panels/rendering/Taken.zig");
@@ -434,7 +431,6 @@ const tests = struct {
         _ = @import("panels/rendering/scope.zig");
         _ = @import("panels/rendering/names.zig");
         _ = @import("panels/rendering/wording.zig");
-        _ = @import("places/Picked.zig");
         _ = @import("panels/search/ways.zig");
         _ = @import("panels/console/Value.zig");
         _ = @import("panels/files/Marks.zig");

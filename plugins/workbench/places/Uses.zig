@@ -1,13 +1,13 @@
-//! Inspector sections for what uses the selected memory, or what the selected instruction uses.
+//! Sections of Details for what uses the selected memory, or what the selected instruction uses.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
 const W = @import("wraith").Wraith;
-const Facts = @import("Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("../Shared.zig");
 const Watching = @import("../Watching.zig");
-const numbers = @import("../panels/hex/numbers.zig");
-const units = @import("../units.zig");
+const numbers = @import("plugins_shared").numbers;
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const row_h = 21;
@@ -17,7 +17,7 @@ const Column = struct { title: []const u8 = "", width: f32, tone: Ui.Tone = .sof
 
 /// For the `size` bytes at `address`, which are a `kind` if that's known, `big` endian or not.
 pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKind, big: bool) !void {
-    const shared = all.shared;
+    const shared = Shared.of(all.common);
     const one = shared.watching.at(address, false);
     const f = all.head("uses", "What uses it");
     heading(&f, one);
@@ -40,7 +40,7 @@ pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKi
 
 /// Of the instruction at `address`.
 pub fn ofCode(all: *const Facts, address: usize) !void {
-    const shared = all.shared;
+    const shared = Shared.of(all.common);
     const one = shared.watching.at(address, true);
     const f = all.head("accesses", "What it accesses");
     heading(&f, one);
@@ -59,7 +59,7 @@ pub fn ofCode(all: *const Facts, address: usize) !void {
 const used_columns = [_]Column{ .{ .title = "Does", .width = 78, .tone = .quiet }, .{ .title = "Times", .width = 56 }, .{ .title = "Now", .width = 72, .tone = .second } };
 
 fn stopping(f: *const Facts, tools: Ui.View, address: usize, code: bool, running: bool) !void {
-    tools.with(.{ .key = .from("stop"), .enabled = running, .tip = .from("Keeps the results") }).button("Stop", try lib_view.handlers.press(f.a, stop, .{ f.shared, address, code }));
+    tools.with(.{ .key = .from("stop"), .enabled = running, .tip = .from("Keeps the results") }).button("Stop", try lib_view.handlers.press(f.a, stop, .{ Shared.of(f.common), address, code }));
 }
 
 fn stop(shared: *Shared, address: usize, code: bool) void {
@@ -80,24 +80,24 @@ const Listed = struct {
 
     fn put(l: *Listed, in: Ui.View, i: u64) !void {
         const f = &l.facts;
-        const x = f.shared.watching.at(l.address, l.code) orelse return;
+        const x = Shared.of(f.common).watching.at(l.address, l.code) orelse return;
         if (i >= x.uses.len) return;
         const use = &x.uses[@intCast(i)];
         const ui = in.with(.{ .grow = 1, .spacing = 6 }).row();
         if (l.code) {
-            const bytes = f.shared.api.memory().readAvailable(use.address, @min(use.size, 8), .live);
-            const value = valueOf(f.shared, f.a, null, false, bytes);
+            const bytes = Shared.of(f.common).api.memory().readAvailable(use.address, @min(use.size, 8), .live);
+            const value = valueOf(Shared.of(f.common), f.a, null, false, bytes);
             const does = units.say(f.a, "{s} {d}", .{ if (!use.writes) "reads" else if (use.reads) "changes" else "writes", use.size });
-            try l.first(ui, x, use.address, named(f.shared, f.a, use.address), .{ .hex = .{ .address = use.address, .size = use.size } });
+            try l.first(ui, x, use.address, named(Shared.of(f.common), f.a, use.address), .{ .hex = .{ .address = use.address, .size = use.size } });
             cells(ui, &used_columns, &.{ does, units.count(f.a, use.times), value });
             return;
         }
         const at = use.instruction.get();
         const key = at orelse ipOf(&use.cpu);
-        const text = if (at) |to| named(f.shared, f.a, to) else units.say(f.a, "before {s}", .{named(f.shared, f.a, key)});
+        const text = if (at) |to| named(Shared.of(f.common), f.a, to) else units.say(f.a, "before {s}", .{named(Shared.of(f.common), f.a, key)});
         var raw: [8]u8 = undefined;
         std.mem.writeInt(u64, &raw, use.value, .little);
-        const value = valueOf(f.shared, f.a, l.kind, l.big, raw[0..@min(use.size, 8)]);
+        const value = valueOf(Shared.of(f.common), f.a, l.kind, l.big, raw[0..@min(use.size, 8)]);
         try l.first(ui, x, key, text, .{ .code = key });
         cells(ui, &.{ .{ .width = 62 }, .{ .width = 72, .tone = .second } }, &.{ units.count(f.a, use.times), value });
     }
@@ -109,8 +109,8 @@ const Listed = struct {
     }
 
     fn goTo(l: *Listed, key: usize, go: Facts.Go) void {
-        if (l.facts.shared.watching.at(l.address, l.code)) |x| x.picked = key;
-        l.facts.goes.to(go);
+        if (Shared.of(l.facts.common).watching.at(l.address, l.code)) |x| x.picked = key;
+        if (l.facts.goes) |goes| goes.to(go);
     }
 };
 
@@ -127,7 +127,7 @@ fn heading(f: *const Facts, one: ?*const Watching.One) void {
 }
 
 fn problem(f: *const Facts, address: usize) void {
-    const said = &f.shared.watch_problem;
+    const said = &Shared.of(f.common).watch_problem;
     if (said.address == address and said.text.get().len > 0) f.note(.danger, said.text.get());
 }
 

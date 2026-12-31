@@ -23,7 +23,7 @@ const Drawn = @import("Drawn.zig");
 const PluginHistory = @import("../history/PluginHistory.zig");
 const Usage = @import("../Usage.zig");
 const PluginPhases = @import("../graphics/PluginPhases.zig").PluginPhases;
-const Picker = @import("Picker.zig");
+const Selection = @import("Selection.zig");
 const Rows = @import("Rows.zig");
 const Applying = @import("Applying.zig");
 const Overriding = @import("Overriding.zig");
@@ -94,6 +94,7 @@ made: std.ArrayList(*MadeType) = .empty,
 made_lock: os.sync.Mutex = .{},
 
 views: Pool(View),
+selected: Selection.Given,
 
 /// Any type's, as every one has the same table.
 pub const Components = W.Components(Skry.AnyValue);
@@ -240,7 +241,6 @@ pub const Handle = struct {
     fn tableLetGo(self: ?*anyopaque, entity: W.EntityId) callconv(.c) W.SceneError {
         const h = given(self);
         const c = &h.component;
-        if (c.kind == .state) return .from(h.of.said(entity, c.name, "", error.ReadOnly));
         return .from(h.of.said(entity, c.name, "", h.of.scene.letGoOf(h.kind, c, entity, &h.of.history.pending)));
     }
 
@@ -503,7 +503,8 @@ pub const Handle = struct {
         if (c.kind != .state) return h.of.scene.setGames(h.kind, c, entity, h.at(value), &h.of.history.pending);
         const s = try Stored.create(h.of.scene.a, c, h.at(value));
         defer s.unref();
-        return h.of.scene.set(h.kind, entity, s, &h.of.history.pending);
+        try h.of.scene.set(h.kind, entity, s, &h.of.history.pending);
+        return h.of.scene.startWith(h.kind, entity, s, h.of.things);
     }
 
     fn remove(h: *Handle, entity: W.EntityId) Scene.Error!void {
@@ -939,14 +940,14 @@ pub const View = struct {
         return v.of.scene.allEdits(v.arena.allocator()) catch return &.{};
     }
 
-    pub fn hit(v: *View, T: Skry.TypeId, ray: W.Ray) skry.Opt(W.EntityId) {
-        return .from(v.hitNamed(ray, &.{.from(v.of.nameOf(T) orelse return .none)}));
+    pub fn hit(v: *View, T: Skry.TypeId, ray: W.Ray) skry.ConstSlice(W.EntityId) {
+        return .from(v.hitNamed(ray, &.{.from(v.of.nameOf(T) orelse return .empty)}));
     }
 
-    pub fn hitNamed(v: *View, ray: W.Ray, with: []const skry.String) ?W.EntityId {
+    pub fn hitNamed(v: *View, ray: W.Ray, with: []const skry.String) []const W.EntityId {
         v.lock.lock();
         defer v.lock.unlock();
-        return v.of.scene.hit(v.arena.allocator(), ray, with) catch null;
+        return v.of.scene.hit(v.arena.allocator(), ray, with) catch return &.{};
     }
 
     pub fn components(v: *View, entity: W.EntityId) W.SceneError.Error![]const W.ComponentInfo {
@@ -1104,11 +1105,8 @@ pub fn letGoNamed(p: *PluginScene, entity: W.EntityId, component: []const u8) W.
     return .from(p.said(entity, component, "", p.scene.letGoNamed(entity, component, &p.history.pending)));
 }
 
-pub fn picker(p: *PluginScene) W.Picker {
-    return .from(Picker.create(p) catch |err| {
-        if (err == error.OutOfMemory) p.say("out of memory for a picker", .{});
-        return .none;
-    });
+pub fn selection(p: *PluginScene) W.Selection {
+    return .from(&p.selected);
 }
 
 pub fn showNamed(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, component: []const u8, changed: Drawn.Changed) void {

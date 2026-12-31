@@ -442,13 +442,26 @@ fn isBuildFolder(name: []const u8) bool {
     return false;
 }
 
-/// The plugin in `dir`, or in its `dist` if `built` and it has one.
+/// The plugin in `dir`, or in its `dist` if `built` and it has one. None for a project that's still to be built.
 fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
     if (built) {
         const dist = try std.fs.path.join(a, &.{ dir, "dist" });
         if (try read(a, a, api, io, dist)) |r| return .{ .folder = dist, .read = r };
     }
-    return .{ .folder = dir, .read = try read(a, a, api, io, dir) orelse return null };
+    const r = try read(a, a, api, io, dir) orelse return null;
+    if (built and r == .ok and !try isMade(a, io, dir, r.ok.plugin)) return null;
+    return .{ .folder = dir, .read = r };
+}
+
+/// Whether any of the code it names that's compiled is there. Its paths are from `dir`, or whole.
+fn isMade(a: std.mem.Allocator, io: std.Io, dir: []const u8, plugin: *const W.Plugin) std.mem.Allocator.Error!bool {
+    var names_any = false;
+    inline for (.{ plugin.native.get(), plugin.dotnet.get() }) |code| if (code) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |named| {
+        const path = try std.fs.path.resolve(a, &.{ dir, named orelse continue });
+        if (std.Io.Dir.cwd().access(io, path, .{})) |_| return true else |_| {}
+        names_any = true;
+    };
+    return !names_any;
 }
 
 pub const local = naming.local;
@@ -628,6 +641,24 @@ const tests = struct {
         try testing.expectEqualStrings("example.one", found.items[0].read.ok.id);
         found.clearRetainingCapacity();
         try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "games" }), true, &found);
+        try testing.expectEqual(1, found.items.len);
+
+        // Nor a project that's still to be built
+        try tmp.dir.createDirPath(io, "five");
+        try tmp.dir.writeFile(io, .{ .sub_path = "five/" ++ file_name, .data = "namespace Example.Five;\nconst plugin: Wraith.Plugin = { title: \"Five\", version: \"1.0.0\", native: { x64: \"five.dll\" } };" });
+        for ([_]usize{ 0, 1 }) |count| {
+            found.clearRetainingCapacity();
+            try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "five" }), true, &found);
+            try testing.expectEqual(count, found.items.len);
+            try tmp.dir.writeFile(io, .{ .sub_path = "five/five.dll", .data = "" });
+        }
+
+        // Its code can be anywhere
+        const whole = try std.fmt.allocPrint(a, "namespace Example.Five;\nconst plugin: Wraith.Plugin = {{ title: \"Five\", version: \"1.0.0\", native: {{ x64: {f} }} }};", .{std.json.fmt(try std.fs.path.join(a, &.{ top, "five", "five.dll" }), .{})});
+        try tmp.dir.createDirPath(io, "six");
+        try tmp.dir.writeFile(io, .{ .sub_path = "six/" ++ file_name, .data = whole });
+        found.clearRetainingCapacity();
+        try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "six" }), true, &found);
         try testing.expectEqual(1, found.items.len);
 
         // Nothing in a folder that doesn't exist

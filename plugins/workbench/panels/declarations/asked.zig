@@ -5,7 +5,7 @@ const atomic = @import("lib_atomic");
 const copied = @import("lib_memory").copied;
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
-const keyOf = @import("../Rows.zig").keyOf;
+const keyOf = @import("plugins_shared").Rows.keyOf;
 const W = wraith.Wraith;
 const skry = wraith.skry;
 

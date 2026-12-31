@@ -60,6 +60,9 @@ mixing: @import("color.zig").Mixing = .{},
 /// The last value from a `slider`, `number` or `stepper` was typed, not dragged.
 typed: bool = false,
 
+/// A tab's been dragged off `tabs`, and the mouse still has it.
+torn: bool = false,
+
 /// How far from its middle a slider's handle is held, and where the mouse was then, till it moves. For a number or a stepper, where its last step was.
 grip: struct { off: f32 = 0, at: ?f32 = null } = .{},
 

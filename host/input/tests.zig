@@ -852,14 +852,25 @@ test "ours closing with the foreground hands it to the window it's over or the g
 
     // Without it
     Focus.setForegroundForTests(other);
-    focus.ourWindowClosing(ours);
+    focus.ourWindowClosing(ours, null);
     try testing.expectEqual(other, Focus.foreground());
     Focus.setForegroundForTests(ours);
-    focus.ourWindowClosing(ours);
+    focus.ourWindowClosing(ours, null);
     try testing.expectEqual(rig.hwnd, Focus.foreground());
+
+    // Its tool's main window, only while that shows
+    _ = M.ShowWindow(other, .SW_HIDE);
+    Focus.setForegroundForTests(ours);
+    focus.ourWindowClosing(ours, other);
+    try testing.expectEqual(rig.hwnd, Focus.foreground());
+    _ = M.ShowWindow(other, .SW_SHOWNOACTIVATE);
+    Focus.setForegroundForTests(ours);
+    focus.ourWindowClosing(ours, other);
+    try testing.expectEqual(other, Focus.foreground());
+
     _ = window.setLong(ours, .GWLP_HWNDPARENT, @backingInt(other));
     Focus.setForegroundForTests(ours);
-    focus.ourWindowClosing(ours);
+    focus.ourWindowClosing(ours, null);
     try testing.expectEqual(other, Focus.foreground());
 }
 

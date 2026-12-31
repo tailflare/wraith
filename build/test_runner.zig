@@ -38,7 +38,38 @@ pub fn main(init: std.process.Init.Minimal) !void {
             std.debug.panic("unknown argument {s}", .{arg});
         }
     }
+    endWithUs();
     if (listen) try serve(init) else runAll(init);
+}
+
+/// What tests start ends with this process, even when it crashes. Zig waits for those to say what happened.
+fn endWithUs() void {
+    if (builtin.os.tag != .windows) return;
+    const win = struct {
+        extern "kernel32" fn CreateJobObjectW(attributes: ?*anyopaque, name: ?[*:0]const u16) callconv(.winapi) ?*anyopaque;
+        extern "kernel32" fn SetInformationJobObject(job: *anyopaque, class: u32, information: *const anyopaque, size: u32) callconv(.winapi) i32;
+        extern "kernel32" fn AssignProcessToJobObject(job: *anyopaque, process: *anyopaque) callconv(.winapi) i32;
+        extern "kernel32" fn GetCurrentProcess() callconv(.winapi) *anyopaque;
+
+        const Limits = extern struct {
+            times: [2]i64 = @splat(0),
+            flags: u32,
+            sets: [2]usize = @splat(0),
+            active: u32 = 0,
+            affinity: usize = 0,
+            priority: u32 = 0,
+            scheduling: u32 = 0,
+            io: [6]u64 = @splat(0),
+            memory: [4]usize = @splat(0),
+        };
+    };
+    const kill_on_close = 0x2000;
+    const extended_limits = 9;
+    // Closed with the process
+    const job = win.CreateJobObjectW(null, null) orelse return;
+    const limits: win.Limits = .{ .flags = kill_on_close };
+    if (win.SetInformationJobObject(job, extended_limits, &limits, @sizeOf(win.Limits)) == 0) return;
+    _ = win.AssignProcessToJobObject(job, win.GetCurrentProcess());
 }
 
 /// How many of the program's tests are in this part.

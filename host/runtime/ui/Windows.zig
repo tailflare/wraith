@@ -109,6 +109,9 @@ pub const Sink = struct {
 
     /// Each before anything else. A result eats it.
     message: *const fn (ctx: *anyopaque, m: *const window.Message) ?isize,
+
+    /// The tool's main window, for its others. It gets the focus as one closes.
+    main: ?Handle = null,
 };
 
 /// A window, which its holder can have after it's closed. Then it does nothing.
@@ -139,7 +142,7 @@ pub const Window = struct {
         try presents.our_windows.add(s.a, o.handle);
         errdefer presents.our_windows.remove(s.a, o.handle);
         try s.input.addWindow(o.handle, sink != null);
-        errdefer s.input.removeWindow(o.handle);
+        errdefer s.input.removeWindow(o.handle, null);
         w.on = o;
         s.all_lock.lock();
         defer s.all_lock.unlock();
@@ -156,7 +159,7 @@ pub const Window = struct {
             defer w.on = null;
             break :mine w.on orelse return;
         };
-        w.windows.input.removeWindow(o.handle);
+        w.windows.input.removeWindow(o.handle, if (w.sink) |s| s.main else null);
         presents.our_windows.remove(w.windows.a, o.handle);
         o.destroy();
     }

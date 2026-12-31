@@ -123,9 +123,9 @@ pub fn seen(p: *Files) void {
 
 pub fn used(p: *Files) void {
     const row = p.picked() orelse return;
-    const t = row.tweak orelse return p.shared.gone(p);
+    const t = row.tweak orelse return p.shared.details.gone(p);
     p.tweak.show(t.id.slice());
-    p.shared.inspect(p.inspected());
+    p.shared.details.show(p.its());
 }
 
 fn read(p: *Files) !void {
@@ -291,16 +291,16 @@ pub fn seek(p: *Files, id: []const u8) void {
     p.stale = true;
     p.pick(Tree.tweakKey(path, id));
     p.tweak.show(id);
-    p.shared.inspect(p.inspected());
-    p.shared.inspecting = true;
+    p.shared.details.show(p.its());
+    p.shared.opens_details = true;
     p.shared.raise = &p.view.page;
 }
 
-fn inspected(p: *Files) Shared.Inspected {
-    return .{ .ctx = p, .page = &p.view.page, .build = inspect };
+fn its(p: *Files) Shared.Details.One {
+    return .{ .ctx = p, .page = &p.view.page, .build = describe };
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
+fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p: *Files = @ptrCast(@alignCast(ctx));
     try p.tweak.build(a, ui);
 }

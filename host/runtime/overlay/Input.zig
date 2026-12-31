@@ -91,13 +91,15 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.G
     i.follow(f.window);
     const ours = i.viewports.underCursor();
     const at: math.Point = .{ .x = mouse.at.x - window.x, .y = mouse.at.y - window.y };
-    const in = at.x >= 0 and at.y >= 0 and at.x < @as(i32, @intCast(window.width)) and at.y < @as(i32, @intCast(window.height));
+    const io = i.surface.io;
+    // A window over the game, like a tool's, has the mouse, but not in the middle of a drag that began here
+    const covered = i.windows.underCursor() != i.windows.game() and std.mem.findScalar(bool, &io.MouseDown, true) == null;
+    const in = !covered and at.x >= 0 and at.y >= 0 and at.x < @as(i32, @intCast(window.width)) and at.y < @as(i32, @intCast(window.height));
     // Wherever it's been while nothing was told of it
     if (on and !i.on) i.moved(at);
-    // The game's title bar doesn't tell of it
+    // The game's title bar doesn't tell of it, nor does another window
     if (!(on and in) and !ours and !i.viewports.holds()) i.leave();
     i.on = on;
-    const io = i.surface.io;
     // ImGui forgets it as the focus goes, and isn't told again till it moves
     if (on and in and !ours and i.front == f.window and io.MousePos.x == -std.math.floatMax(f32)) i.moved(at);
     const all = dialog or (open_ and !points);

@@ -1,4 +1,4 @@
-//! The Inspector's call section: argument boxes, the thread to call on and the result. Remembered for each function. Tool thread only.
+//! Details' call section: argument boxes, the thread to call on and the result. Remembered for each function. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -6,11 +6,11 @@ const Call = @import("Call.zig");
 const Rows = @import("Rows.zig");
 const blank = @import("blank.zig");
 const instance = @import("instance.zig");
-const keyOf = @import("../Rows.zig").keyOf;
+const keyOf = @import("plugins_shared").Rows.keyOf;
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
-const Facts = @import("../../places/Facts.zig");
-const Inspector = @import("Inspector.zig");
+const units = @import("plugins_shared").units;
+const Facts = @import("plugins_shared").Facts;
+const Details = @import("Details.zig");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = @import("wraith").skry;
@@ -77,7 +77,7 @@ pub fn start(x: *Calls) void {
 pub fn build(x: *Calls, a: std.mem.Allocator, ui: Ui.View, rows: *Rows) !void {
     const call = x.now orelse return;
     const state = call.state();
-    const all: Facts = .init(ui.with(.{ .key = .from("call"), .spacing = 4 }).scroll(most_h), a, x.shared, null);
+    const all: Facts = .init(ui.with(.{ .key = .from("call"), .spacing = 4 }).scroll(most_h), a, &x.shared.common, null);
     const f = all.head("parts", "Call");
     const tools = f.ui.corner();
     const called = [_]skry.String{ .from("Window thread (main)"), .from("Before the game updates"), .from("While the game draws"), .from("Wraith worker") };
@@ -162,7 +162,7 @@ pub fn copyGave(x: *Calls) void {
     if (x.now) |call| x.shared.copy(call.said.get());
 }
 
-pub fn offers(x: *Calls, a: std.mem.Allocator, all: *std.ArrayList(Inspector.Offer)) !void {
+pub fn offers(x: *Calls, a: std.mem.Allocator, all: *std.ArrayList(Details.Offer)) !void {
     const call = x.now orelse return;
     const state = call.state();
     try all.append(a, if (state == .waiting) .{ .does = .cancel, .label = "Cancel the call" } else .{ .does = .call, .label = "Call with these values", .enabled = state == .idle });

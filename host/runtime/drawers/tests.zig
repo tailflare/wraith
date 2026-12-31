@@ -6,8 +6,10 @@ const io = testing.io;
 const kit = @import("lib_ui");
 const Api = @import("shared_units");
 const wraith = @import("wraith");
+const Guest = @import("Guest.zig");
 const Harness = @import("../Harness.zig");
 const PluginDrawers = @import("PluginDrawers.zig");
+const Relay = @import("Relay.zig");
 const PluginSkry = @import("../PluginSkry.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -50,6 +52,9 @@ const Test = struct {
     hero: Hero = .{},
     changes: u32 = 0,
 
+    /// It's only shown.
+    is_fixed: bool = false,
+
     /// What was in the last change that was only borrowed.
     listed: usize = 0,
 
@@ -61,6 +66,7 @@ const Test = struct {
         t.tmp = testing.tmpDir(.{});
         t.hero = .{};
         t.changes = 0;
+        t.is_fixed = false;
         t.listed = 0;
         t.last = .{};
         t.noted = 0;
@@ -114,7 +120,7 @@ const Test = struct {
 
     /// The first plugin's.
     fn build(t: *Test, ui: Ui.View) void {
-        t.drawers(Hero, 0, "Example.Hero").show(ui, t.hero, .init(t, set));
+        t.drawers(Hero, 0, "Example.Hero").show(ui, t.hero, if (t.is_fixed) .none else .init(t, set));
     }
 
     fn set(t: *Test, to: Hero) void {
@@ -279,6 +285,19 @@ test "a value's fields are each changed in a row of their own, and it's put back
     try testing.expectEqual(0, t.noted);
 }
 
+test "a long list that can't be changed only has the rows that are seen" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var many: [1000]Stats = undefined;
+    for (&many, 0..) |*x, i| x.* = .{ .might = @floatFromInt(i) };
+    t.hero.list = .from(&many);
+    t.is_fixed = true;
+    t.panel.run();
+    const items = (try t.at("List")).last.?;
+    try testing.expectEqual(many.len, items.what.list.count);
+}
+
 test "another plugin's drawer is used for its type and those that are the same, till it unloads" {
     var t: Test = undefined;
     try t.init();
@@ -320,4 +339,93 @@ test "another plugin's drawer is used for its type and those that are the same, 
     try testing.expectEqual(7, t.hero.stats.might);
     t.again();
     try testing.expectEqualStrings("7, 0", (try t.at("Stats")).corner.?.first.?.what.text);
+}
+
+test "what a guest gave is freed as it's dropped, though the panel still has it" {
+    const Theirs = struct {
+        const Theirs = @This();
+
+        clicks: u32 = 0,
+        held: u32 = 0,
+
+        fn build(x: *Theirs, ui: Ui.View) void {
+            x.held += 2;
+            ui.button("One", .owned(x, click, free));
+            ui.list(3, 20, .owned(x, row, free));
+        }
+
+        fn row(x: *Theirs, ui: Ui.View, _: u64) void {
+            x.held += 1;
+            ui.button("In a row", .owned(x, click, free));
+        }
+
+        fn click(x: *Theirs) void {
+            x.clicks += 1;
+        }
+
+        fn free(x: *Theirs) void {
+            x.held -= 1;
+        }
+    };
+    const Host = struct {
+        guests: [2]W.Guest,
+        theirs: [2]Theirs = .{ .{}, .{} },
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            for (x.guests, &x.theirs, [_][]const u8{ "first", "second" }) |g, *one, key| if (g.table != null) g.build(ui.with(.{ .key = .from(key) }).column(), .init(one, Theirs.build));
+        }
+    };
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    const things = &h.plugins[0].things;
+    var x: Host = .{ .guests = .{ .from(try Guest.make(things)), .from(try Guest.make(things)) } };
+    const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(&x, Host.build), .wake = .{ .ctx = &x, .func = struct {
+        fn woken(_: *anyopaque) void {}
+    }.woken } });
+    defer panel.destroy();
+    panel.run();
+    for (&x.theirs) |*one| try testing.expectEqual(5, one.held);
+    const first = panel.tree.?.root.first.?;
+    const one = first.first.?;
+    const other = first.next.?.first.?;
+    x.guests[0].drop();
+    x.guests[0] = .none;
+    try testing.expectEqual(0, x.theirs[0].held);
+    try testing.expectEqual(5, x.theirs[1].held);
+    panel.lock.lock();
+    _ = panel.say(one.id, .clicked, false);
+    _ = panel.say(other.id, .clicked, false);
+    panel.lock.unlock();
+    panel.run();
+    try testing.expectEqual(0, x.theirs[0].clicks);
+    try testing.expectEqual(1, x.theirs[1].clicks);
+    x.guests[1].drop();
+}
+
+test "the host's own commands are added to a guest's menu" {
+    const Host = struct {
+        guest: W.Guest,
+
+        fn build(x: *@This(), ui: Ui.View) void {
+            x.guest.build(ui.column(), .init(x, theirs));
+        }
+
+        fn theirs(x: *@This(), ui: Ui.View) void {
+            Relay.addCommands(ui.with(.{ .key = .from("more") }).menu("More"), .{ .ctx = x, .func = commands }, .none);
+        }
+
+        fn commands(_: *anyopaque, _: *kit.Menu) void {}
+    };
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    var x: Host = .{ .guest = .from(try Guest.make(&h.plugins[0].things)) };
+    defer x.guest.drop();
+    const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(&x, Host.build), .wake = .{ .ctx = &x, .func = struct {
+        fn woken(_: *anyopaque) void {}
+    }.woken } });
+    defer panel.destroy();
+    panel.run();
+    try testing.expect(panel.tree.?.root.first.?.first.?.commands);
 }

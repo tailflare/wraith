@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const placeIn = @import("shared_tweaks").placeIn;
-const listing = @import("../Rows.zig");
+const listing = @import("plugins_shared").Rows;
 const W = @import("wraith").Wraith;
 
 const Tree = @This();

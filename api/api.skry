@@ -108,8 +108,11 @@ trait Api {
     /// How a `T` is shown everywhere. `T` must be a named type in this plugin's Skry.
     fn drawers<T>() Drawers<T>;
 
-    /// The details called `name`, like `studio`. Lasts until the plugin unloads.
-    fn details(name: string) Details;
+    /// For adding to what tools say about what's picked. Lasts until the plugin unloads.
+    fn details() Details;
+
+    /// For showing what another plugin builds.
+    fn guest() ?Guest;
 
     /// Text to type in, for its panels.
     fn editors() Editors;

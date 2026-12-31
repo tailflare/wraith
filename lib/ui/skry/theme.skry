@@ -1,7 +1,7 @@
 namespace Wraith.Ui;
 
 /// What something's for, which the theme gives its look.
-enum Tone { plain, main, second, danger, warning, quiet, success, soft }
+enum Tone { plain, main, second, danger, warning, quiet, success, soft, changed, added }
 
 /// The theme's colours, by the names its file has for them. `0xRRGGBBAA`.
 struct Colors {
@@ -48,4 +48,9 @@ struct Colors {
     dangerBg: u32,
     warn: u32,
     success: u32,
+
+    /// What was edited, and what was added, like in source control.
+    changed: u32,
+
+    added: u32,
 }

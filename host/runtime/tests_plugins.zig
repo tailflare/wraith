@@ -301,6 +301,25 @@ test "Studio, as it ships, starts with no game's camera to fly, and leaves nothi
     }
 }
 
+test "the plugin for games' sounds, as it ships, starts and stops without a game's files" {
+    for ([_]bool{ true, false }) |on_fibers| {
+        var h: Harness = undefined;
+        try h.init(2);
+        defer h.deinit();
+        errdefer h.show();
+        const plugins = &h.plugins;
+        if (!on_fibers) _ = h.fibers.disable();
+        try plugins.read(io, try h.shipped("sounds", fakes.sounds), .{ .source = .builtin });
+        try plugins.start();
+        plugins.idle();
+        try testing.expectEqual(.running, plugins.named("wraith.sounds").?.state);
+        plugins.stop();
+        plugins.idle();
+        try testing.expectEqual(.stopped, plugins.named("wraith.sounds").?.state);
+        try testing.expectEqual(0, h.log.entries.len);
+    }
+}
+
 test "a plugin turned off stops with those needing it, and starts again once on" {
     var h: Harness = undefined;
     try h.init(2);

@@ -3,9 +3,9 @@
 const std = @import("std");
 const copied = @import("lib_memory").copied;
 const Shared = @import("../../Shared.zig");
-const Facts = @import("../../places/Facts.zig");
-const units = @import("../../units.zig");
-const listing = @import("../Rows.zig");
+const Facts = @import("plugins_shared").Facts;
+const units = @import("plugins_shared").units;
+const listing = @import("plugins_shared").Rows;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Places = @This();
@@ -98,8 +98,8 @@ pub fn table(p: *Places, ui: Ui.View) !void {
 }
 
 /// The selected one.
-pub fn inspect(p: *Places, a: std.mem.Allocator, ui: Ui.View) void {
-    const f: Facts = .init(ui, a, p.shared, null);
+pub fn describe(p: *Places, a: std.mem.Allocator, ui: Ui.View) void {
+    const f: Facts = .init(ui, a, &p.shared.common, null);
     const one = p.rows.picked() orelse return f.note(.quiet, "Select one to see where it is.");
     _ = f.heading(units.say(a, "Place{s}{s}, from {s}", .{ if (one.kind.len > 0) ", " else "", one.kind, one.whose }), one.name);
     f.say("Location", .plain, one.location);
@@ -123,7 +123,7 @@ fn take(p: *Places) !void {
 }
 
 const Does = enum { copy, name, address, list };
-const O = @import("../../offers.zig").Offers(Places, Does, do);
+const O = @import("plugins_shared").offers.Offers(Places, Does, do);
 
 fn do(p: *Places, what: Does) void {
     switch (what) {

@@ -3,8 +3,8 @@
 const std = @import("std");
 const lib_view = @import("lib_view");
 const rt = @import("skry_rt_zig");
-const disk = @import("disk.zig");
-const Facts = @import("places/Facts.zig");
+const disk = @import("plugins_shared").disk;
+const Facts = @import("plugins_shared").Facts;
 const Shared = @import("Shared.zig");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -207,5 +207,5 @@ pub fn control(r: *Replacing, f: Facts, what: *const W.SeenTexture) !void {
     if (one.is_working) return row.with(.{ .tone = .quiet }).text("Opening...");
     row.with(.{ .key = .from("replace"), .size = .small }).button("Pick a file...", again);
     row.with(.{ .key = .from("back"), .size = .small }).button(if (one.problem != null) "Clear" else "Put back", try lib_view.handlers.press(f.a, putBack, .{ r, what.* }));
-    if (one.problem) |err| f.note(.danger, try f.a.dupe(u8, f.shared.why(err)));
+    if (one.problem) |err| f.note(.danger, try f.a.dupe(u8, Shared.of(f.common).why(err)));
 }

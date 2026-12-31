@@ -1,13 +1,13 @@
-//! The debugger section of an instruction's inspector: what it's about to do if a thread is stopped there, and its breakpoint.
+//! The debugger section of an instruction's details: what it's about to do if a thread is stopped there, and its breakpoint.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
 const W = @import("wraith").Wraith;
 const Debugging = @import("../../Debugging.zig");
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
 const Uses = @import("../../places/Uses.zig");
 const Shared = @import("../../Shared.zig");
-const units = @import("../../units.zig");
+const units = @import("plugins_shared").units;
 const skry = @import("wraith").skry;
 
 const Break = @This();
@@ -24,7 +24,7 @@ pub fn deinit(x: *Break) void {
 
 /// What `t`'s next instruction reads and writes, with the current values.
 pub fn next(all: *const Facts, t: *const W.StoppedThread) !void {
-    const shared = all.shared;
+    const shared = Shared.of(all.common);
     const f = all.head("next", "About to");
     f.ui.corner().with(.{ .tone = .quiet }).text("not run yet");
     const found = shared.api.code().accesses(Debugging.ipOf(&t.cpu), &t.cpu) catch return f.note(.quiet, "Unknown.");

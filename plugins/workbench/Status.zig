@@ -7,10 +7,10 @@ const File = @import("File.zig");
 const Environment = @import("panels/Environment.zig");
 const Shared = @import("Shared.zig");
 const Loops = @import("Loops.zig");
-const units = @import("units.zig");
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
-const Page = @import("Described.zig").Page;
+const Page = @import("plugins_shared").Page;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
 const Status = @This();

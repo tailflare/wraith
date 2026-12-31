@@ -257,6 +257,7 @@ pub fn frame(x: *Tool) void {
     const focused = x.window.isFocused() or x.viewports.isFocused();
     const state: kit.Ui.TileState = .{ .open = visible, .focused = focused };
     if (x.state == null or !std.meta.eql(x.state.?, state)) {
+        if (visible != (x.state != null and x.state.?.open)) x.markHistory(visible);
         x.options.changed(x.options.ctx, state);
         on.surface.focus(focused);
         x.lost = !focused;
@@ -272,6 +273,13 @@ pub fn frame(x: *Tool) void {
     x.framed = false;
     x.viewports.after();
     x.after();
+}
+
+fn markHistory(x: *Tool, is_open: bool) void {
+    const tool = ToolThread.toolHere() orelse return;
+    const title = std.fmt.allocPrint(x.a, "{s} {s}", .{ if (is_open) "Opened" else "Closed", tool.title }) catch return;
+    defer x.a.free(title);
+    x.api.history().mark(title);
 }
 
 pub fn show(x: *Tool) void {

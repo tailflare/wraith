@@ -288,7 +288,7 @@ test "while a text box has the keyboard, only whileTyping bindings take keys, in
     h.present();
     try testing.expectEqualStrings("pR", plain.got());
     try testing.expectEqualStrings("pR", typed.got());
-    x.removeWindow(ours);
+    x.removeWindow(ours, null);
     _ = x.routeOurs(ours, .{ .press = .{ .control = .key(.i), .down = true } }, false);
     h.present();
     try testing.expectEqualStrings("p", plain.got());
@@ -307,7 +307,7 @@ test "a binding that isn't for tools leaves them its key, and takes it anywhere 
         const ours = try window.createHidden();
         defer window.destroy(ours);
         try x.addWindow(ours, is_tool);
-        defer x.removeWindow(ours);
+        defer x.removeWindow(ours, null);
         for ([_]bool{ true, false }) |down| _ = x.routeOurs(ours, .{ .press = .{ .control = .key(.end), .down = down } }, false);
         h.present();
         try testing.expectEqualStrings(if (is_tool) "" else "pR", heard.got());

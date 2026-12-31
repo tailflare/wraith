@@ -1,102 +1,117 @@
-//! An open declaration: a type over memory, a static or a function, with editable values. The Inspector shows the selected one's bytes.
+//! An open declaration: a type over memory, a static or a function, with editable values. Details shows the selected one's bytes.
 
 const std = @import("std");
 const Declarations = @import("Declarations.zig");
-const Inspector = @import("Inspector.zig");
+const Declared = @import("Details.zig");
 const Tree = @import("Tree.zig");
-const Bytes = @import("../hex/Inspector.zig");
+const Bytes = @import("../hex/Details.zig");
+const Opened = @import("../../Opened.zig");
 const Shared = @import("../../Shared.zig");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
-const described = @import("../../Described.zig");
 
 const Typed = @This();
 
-pub const label = "Type";
+pub const subject = "wraith.workbench.type";
+pub const label = "Values";
+pub const icon = "braces";
 
-view: described.Described(Typed),
+pub const To = Shared.Over;
+
+in: *Opened,
 shared: *Shared,
-
-/// Its sources, once it's shown.
-from: ?*Declarations = null,
 
 /// The lookups for what it shows.
 group: W.TaskGroup,
-made: Inspector,
+made: Declared,
 bytes: Bytes,
 
-/// Of `from`, when its answers were last looked at.
-copies: u32 = 0,
+/// Of `Shared.declarations`, when its answers were last looked at.
+copies: u32,
 
-pub fn open(p: *Typed, shared: *Shared) void {
+/// Without `to`, it's found by its document's name, as `nameOf` has it.
+pub fn open(p: *Typed, in: *Opened, to: ?To) !void {
+    const over = to orelse parsed(in.name) orelse return error.NotFound;
+    const shared = in.shared;
     const group = shared.api.tasks().group();
     p.* = .{
-        .view = undefined,
+        .in = in,
         .shared = shared,
         .group = group,
         .made = .init(shared, group),
         .bytes = .init(shared),
+        .copies = shared.declarations.copies,
     };
-    p.view.open(shared, p, .{ .key = .from(label), .title = .from(label), .icon = .from("braces"), .document = true });
+    errdefer p.close();
+    try p.show(over);
 }
 
 pub fn close(p: *Typed) void {
     // Waits for running lookups
     p.group.drop();
-    p.view.close();
     p.made.deinit();
     p.bytes.deinit();
 }
 
-pub fn show(p: *Typed, from: *Declarations, over: Shared.Over) !void {
-    if (p.from == null) p.copies = from.copies;
-    p.from = from;
+pub fn show(p: *Typed, over: To) !void {
     try p.made.show(over.source, over.name, over.at);
-    p.view.page.entitle(Tree.shortOf(p.made.name.get()));
 }
 
-pub fn shows(p: *const Typed, over: Shared.Over) bool {
+/// Its document's name, in `a`.
+pub fn nameOf(a: std.mem.Allocator, over: To) error{OutOfMemory}![]const u8 {
+    return std.mem.concat(a, u8, &.{ over.source, ":", over.name });
+}
+
+fn parsed(name: []const u8) ?To {
+    const source, const rest = std.mem.cutScalar(u8, name, ':') orelse return null;
+    return .{ .source = source, .name = rest };
+}
+
+pub fn shows(p: *const Typed, over: To) bool {
     return p.made.shows(over.source, over.name);
 }
 
-pub fn used(p: *Typed) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
-}
-
 pub fn seen(p: *Typed) void {
-    const from = p.from orelse return;
-    defer p.refresh(from);
-    const go = p.made.go orelse return;
-    p.made.go = null;
-    const a = p.shared.a;
-    const in = a.dupe(u8, from.listed.whoHas(p.made.source.get(), go.name)) catch return;
-    defer a.free(in);
-    const name = a.dupe(u8, go.name) catch return;
-    defer a.free(name);
-    p.show(from, .{ .source = in, .name = name, .at = go.at }) catch {};
-}
-
-/// Asks again for the ones that changed.
-fn refresh(p: *Typed, from: *Declarations) void {
+    const from = p.shared.declarations;
     from.refresh();
     if (p.copies != from.copies) from.forget(&p.made, p.copies +% 1 == from.copies);
     p.copies = from.copies;
+    const go = p.made.go orelse return;
+    p.made.go = null;
+    // It has its own document, opened before this is built again
+    const a = p.in.arena.allocator();
+    const source = a.dupe(u8, from.listed.whoHas(p.made.source.get(), go.name)) catch return;
+    p.shared.over = .{ .source = source, .name = a.dupe(u8, go.name) catch return, .at = go.at };
 }
 
-pub fn build(p: *Typed, _: std.mem.Allocator, ui: Ui.View) !void {
+pub fn build(p: *Typed, _: std.mem.Allocator, ui: Ui.View, _: Ui.View) !void {
     // Each value is read when it's shown
     ui.with(.{ .padding = 8 }).column().live(1, .init(p, describe));
 }
 
 fn describe(p: *Typed, ui: Ui.View) void {
-    const from = p.from orelse return;
     if (p.group.table == null) return;
-    p.made.build(ui, &from.listed) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
+    p.made.build(ui, &p.shared.declarations.listed) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
-    const p: *Typed = @ptrCast(@alignCast(ctx));
+pub fn details(p: *Typed, a: std.mem.Allocator, ui: Ui.View) !void {
     const row = p.made.picked();
     const at = (if (row) |x| x.at else null) orelse return ui.with(.{ .tone = .quiet }).text("Set an address to see its bytes.");
-    try p.bytes.build(a, ui, at, @max(row.?.slot.size, 1), .live, .usual(p.shared));
+    try p.bytes.build(a, ui, at, @max(row.?.slot.size, 1), .live, p.shared.common.goes.?);
+}
+
+const tests = struct {
+    test "its document's name says which it is" {
+        const testing = std.testing;
+        const name = try nameOf(testing.allocator, .{ .source = "example.tools", .name = "Foo::Bar" });
+        defer testing.allocator.free(name);
+        const over = parsed(name).?;
+        try testing.expectEqualStrings("example.tools", over.source);
+        try testing.expectEqualStrings("Foo::Bar", over.name);
+        try testing.expectEqual(null, parsed("Foo"));
+    }
+};
+
+test {
+    _ = tests;
 }

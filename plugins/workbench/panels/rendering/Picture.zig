@@ -1,38 +1,41 @@
 //! One of the game's textures, opened: as it is now, to look at and export.
 
 const std = @import("std");
-const lib_view = @import("lib_view");
 const names = @import("names.zig");
-const Described = @import("../../Described.zig").Described;
-const Facts = @import("../../places/Facts.zig");
+const Facts = @import("plugins_shared").Facts;
+const Opened = @import("../../Opened.zig");
 const Shared = @import("../../Shared.zig");
-const Texture = @import("../assets/Texture.zig");
-const units = @import("../../units.zig");
-const Text = lib_view.Text;
+const Texture = @import("plugins_shared").Texture;
+const units = @import("plugins_shared").units;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
 
 const Picture = @This();
 
-view: Described(Picture),
+pub const subject = "wraith.workbench.texture";
+pub const label = "Picture";
+pub const icon = "image";
+
+pub const To = W.SeenTexture;
+
+in: *Opened,
 shared: *Shared,
-what: W.SeenTexture = undefined,
+what: W.SeenTexture,
 texture: Texture,
-title: Text = .{},
 
 /// For a frame's text.
 said: std.heap.ArenaAllocator,
 
-pub fn open(p: *Picture, shared: *Shared) void {
-    p.* = .{ .view = undefined, .shared = shared, .texture = .init(shared), .said = .init(shared.a) };
-    p.view.open(shared, p, .{ .key = .from("game texture"), .title = .from("Texture"), .icon = .from("image"), .document = true });
+/// Only the workbench knows which it is.
+pub fn open(p: *Picture, in: *Opened, to: ?To) !void {
+    const shared = in.shared;
+    p.* = .{ .in = in, .shared = shared, .what = to orelse return error.NotFound, .texture = .init(&shared.common), .said = .init(shared.a) };
+    p.show(p.what);
 }
 
 pub fn close(p: *Picture) void {
-    p.view.close();
     p.texture.deinit();
-    p.title.deinit();
     p.said.deinit();
 }
 
@@ -40,32 +43,22 @@ pub fn shows(p: *const Picture, what: W.SeenTexture) bool {
     return p.what.handle == what.handle;
 }
 
-pub fn show(p: *Picture, what: W.SeenTexture) void {
-    p.what = what;
-    _ = p.said.reset(.retain_capacity);
+fn show(p: *Picture, what: W.SeenTexture) void {
     const a = p.said.allocator();
-    p.title.set(p.shared.a, names.titleOf(a, &what)) catch return;
-    p.view.page.entitle(p.title.get());
     // Its handle keeps those just like it apart
     const name = units.say(a, "{s} {X}", .{ names.titleOf(a, &what), what.handle });
     // The alpha of one that's drawn into is often 0
-    p.texture.showTexture(&what, !what.target, p.shared.flips_textures, name);
+    p.texture.showTexture(&what, !what.target, p.shared.common.flips_textures, name);
 }
 
-pub fn used(p: *Picture) void {
-    p.shared.inspect(.{ .ctx = p, .page = &p.view.page, .build = inspect });
-}
-
-pub fn build(p: *Picture, a: std.mem.Allocator, in: Ui.View) !void {
-    const ui = in.with(.{ .spacing = 0 }).column();
-    const tools = ui.with(.{ .key = .from("tools"), .spacing = 6, .padding = 5 }).flow();
+pub fn build(p: *Picture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     try p.texture.build(a, ui, tools);
     ui.with(.{ .key = .from("picture") }).canvas(0, .init(p, draw));
 }
 
 pub fn seen(p: *Picture) void {
     // It doesn't say when it's there
-    p.view.changed();
+    p.in.changed();
 }
 
 fn draw(p: *Picture, d: Ui.Draw, all: Vec2f) void {
@@ -73,9 +66,8 @@ fn draw(p: *Picture, d: Ui.Draw, all: Vec2f) void {
     _ = p.texture.draw(p.said.allocator(), d, all);
 }
 
-fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
-    const p: *Picture = @ptrCast(@alignCast(ctx));
-    const f: Facts = .init(ui, a, p.shared, null);
+pub fn details(p: *Picture, a: std.mem.Allocator, ui: Ui.View) !void {
+    const f: Facts = .init(ui, a, &p.shared.common, null);
     _ = f.heading("A texture of the game's", names.titleOf(a, &p.what));
     // As it was when it was opened, so without what's changed since
     var what = p.what;
@@ -83,5 +75,5 @@ fn inspect(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     what.uses = 0;
     what.writes = 0;
     try names.texture(f, &what);
-    p.texture.inspect(a, f);
+    p.texture.describe(a, f);
 }

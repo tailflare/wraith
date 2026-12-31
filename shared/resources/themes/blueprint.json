@@ -26,7 +26,9 @@
 		"dangerText": "#ffd3cc",
 		"dangerBg": "#40284f",
 		"warn": "#ffb066",
-		"success": "#7dffb8"
+		"success": "#7dffb8",
+		"changed": "#ffcb7d",
+		"added": "#a0f0b8"
 	},
 	"code": {
 		"plain": "#f3f8ff",

@@ -9,8 +9,8 @@ const Debugging = @import("../../Debugging.zig");
 const Shared = @import("../../Shared.zig");
 const described = @import("../../Described.zig");
 const problem = @import("problem.zig");
-const listing = @import("../Rows.zig");
-const units = @import("../../units.zig");
+const listing = @import("plugins_shared").Rows;
+const units = @import("plugins_shared").units;
 const handlers = lib_view.handlers;
 
 const Breakpoints = @This();
