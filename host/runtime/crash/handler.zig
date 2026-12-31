@@ -48,7 +48,7 @@ const keeping = struct {
     }
 };
 
-/// Reports the game ending itself with a code other than 0, as `abort` does. `ExitProcess` first ends the other threads, with no process, so it's reported then.
+/// Reports the game ending itself with a code only a crash has, as `abort` does. `ExitProcess` first ends the other threads, with no process, so it's reported then.
 const exits = struct {
     var on: ?*hook.Hook = null;
     var original: usize = 0;
@@ -73,10 +73,17 @@ const exits = struct {
         return @as(*const fn (HANDLE, i32) callconv(.winapi) i32, @ptrFromInt(original))(process, code);
     }
 
+    /// `abort`'s, or an exception's. Any other is the game's own to pick, and some end with 1 every time. The last ones are small negative numbers.
+    fn isCrash(code: u32) bool {
+        return code == 3 or (code >= 0x8000_0000 and code < 0xFFFF_0000);
+    }
+
     /// Reported where it's called from, unless it's Wraith ending the game after a crash.
     fn ending(code: u32) void {
         const me = os.thread.currentId();
-        if (reporting.load(.acquire) == me or reporter.isOn(me) or reported.swap(true, .acq_rel) or !take()) return;
+        if (reporting.load(.acquire) == me or reporter.isOn(me) or reported.swap(true, .acq_rel)) return;
+        if (!isCrash(code)) return log.info("the game ended itself with code {d}", .{@as(i32, @bitCast(code))});
+        if (!take()) return;
         defer state.store(.idle, .release);
         // What the game caught before, as it's in the report's log
         seen.flush();
@@ -162,7 +169,15 @@ fn filtered(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     return if (f) |after| after(info) else Debug.EXCEPTION_CONTINUE_SEARCH;
 }
 
+const tests = struct {
+    test "only a crash's codes are one" {
+        for ([_]u32{ 3, 0x8000_0003, 0xC000_0005, 0xC000_0409, 0xE06D_7363 }) |code| try std.testing.expect(exits.isCrash(code));
+        for ([_]u32{ 0, 1, 2, 259, @bitCast(@as(i32, -1)) }) |code| try std.testing.expect(!exits.isCrash(code));
+    }
+};
+
 test {
+    _ = tests;
     _ = reporter;
     _ = seen;
 }

@@ -183,7 +183,7 @@ pub const What = struct {
     }
 };
 
-/// What the game ending itself with a code other than 0 is reported as, with the code.
+/// What the game ending itself with a crash's code is reported as, with the code.
 pub const ended_code: u32 = 0xE057_4558;
 
 /// The exception a panic's raised as, with its message's address and length.
