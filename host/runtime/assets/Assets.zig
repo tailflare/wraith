@@ -275,6 +275,7 @@ pub const Handler = struct {
     /// Null for what it doesn't do, as with the rest.
     picture: ?Things.Callback(@FieldType(W.AssetHandler, "picture")),
     sound: ?Things.Callback(@FieldType(W.AssetHandler, "sound")),
+    animation: ?Things.Callback(@FieldType(W.AssetHandler, "animation")),
     items: ?Things.Callback(@FieldType(W.AssetHandler, "items")),
     read: ?Things.Callback(@FieldType(W.AssetHandler, "read")),
 
@@ -960,6 +961,7 @@ fn told(x: *const Assets, number: u32) ?W.Asset {
         .isHandled = by != null,
         .hasPicture = if (by) |h| h.picture != null else false,
         .hasSound = if (by) |h| h.sound != null else false,
+        .hasAnimation = if (by) |h| h.animation != null else false,
         .key = x.all.keys()[number].key,
     };
 }

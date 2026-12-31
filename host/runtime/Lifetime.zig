@@ -26,6 +26,7 @@ const ScriptFile = @import("ScriptFile.zig");
 const PluginGameFiles = @import("files/PluginGameFiles.zig");
 const PluginAssets = @import("assets/PluginAssets.zig");
 const Frames = @import("graphics/Frames.zig");
+const Animation = @import("scene/Animation.zig");
 const Images = @import("graphics/Images.zig");
 const Shaders = @import("graphics/Shaders.zig");
 const PluginPhases = @import("graphics/PluginPhases.zig");
@@ -450,6 +451,10 @@ const Handed = struct {
 
     pub fn assets(h: *Handed) W.Assets {
         return .from(&h.lifetime.assets);
+    }
+
+    pub fn animations(h: *Handed) W.Animations {
+        return .from(@as(*Animation.Api, @ptrCast(&h.lifetime.things)));
     }
 
     pub fn bytes(h: *Handed) W.Bytes {

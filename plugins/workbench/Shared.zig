@@ -421,6 +421,15 @@ pub fn undoing(s: *const Shared, a: std.mem.Allocator, way: Way) struct { label:
     return .{ .label = std.mem.join(a, ": ", &.{ what, title }) catch what, .keys = said, .any = true };
 }
 
+/// The axes of the game's world.
+pub fn world(s: *const Shared) W.World {
+    const scene = s.api.scene();
+    const v = scene.view();
+    if (v.table == null) return .{};
+    defer v.drop();
+    return if (scene.components(W.World).read(v, W.game_entity)) |x| x.* else .{};
+}
+
 /// Like `0x1234`.
 pub fn copyAddress(s: *const Shared, address: usize) void {
     var buf: [18]u8 = undefined;

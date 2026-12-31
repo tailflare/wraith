@@ -12,6 +12,7 @@ const PluginGameFiles = @import("../files/PluginGameFiles.zig");
 const Gate = @import("../Gate.zig");
 const jobs = @import("../jobs.zig");
 const Images = @import("../graphics/Images.zig");
+const Animation = @import("../scene/Animation.zig");
 const Sound = @import("../audio/Sound.zig");
 const Tasks = @import("../Tasks.zig");
 const Things = @import("../Things.zig");
@@ -346,6 +347,36 @@ fn soundNow(p: *PluginAssets, number: u32, item: u64) Error!W.Sound {
     }.work);
 }
 
+const Animated = skry.Result(W.AssetError, W.Animation);
+
+pub fn animation(p: *PluginAssets, number: u32, item: u64) Error!W.Animation {
+    return jobs.wait(p.things.tasks, Error, p.animationAsync(number, item));
+}
+
+pub fn animationAsync(p: *PluginAssets, number: u32, item: u64) Skry.Promise(Animated) {
+    return jobs.start(p.things.tasks, Animated, null, .{ p, number, item }, struct {
+        fn work(x: *PluginAssets, n: u32, i: u64, _: Allocator) Animated {
+            return .from(x.animationNow(n, i));
+        }
+    }.work);
+}
+
+fn animationNow(p: *PluginAssets, number: u32, item: u64) Error!W.Animation {
+    const runtime = p.things.tasks.runtime;
+    const handled = try p.handlerOf(number);
+    defer handled.by.thing.unref();
+    const c = if (handled.by.animation) |*c| c else return rt.explain(runtime, error.Unsupported, "its plugin has no animation from it", .{});
+    const Asking = struct { of: Handled, c: @TypeOf(c), item: u64, to: *Things };
+    return within(p.things, c, W.Animation, errorOf, Asking{ .of = handled, .c = c, .item = item, .to = p.things }, struct {
+        fn work(x: Asking) anyerror!W.Animation {
+            const data = try x.of.data(x.c.things);
+            defer data.drop();
+            const given = try x.c.func.call(.{ x.of.asset, data, x.item });
+            return Animation.handOver(given, x.to) catch |err| if (err == error.NotOurs) rt.explain(x.c.things.tasks.runtime, error.Failed, "the plugin returned an animation that isn't from `Animations`", .{}) else err;
+        }
+    }.work);
+}
+
 const Listed = skry.Result(W.AssetError, skry.ConstSlice(W.AssetItem));
 
 pub fn items(p: *PluginAssets, number: u32) Error![]const W.AssetItem {
@@ -524,7 +555,7 @@ const Handler = struct {
 
     handler: Assets.Handler,
 
-    const calls = [_][]const u8{ "picture", "sound", "items", "read" };
+    const calls = [_][]const u8{ "picture", "sound", "animation", "items", "read" };
 
     /// Owns what `with` has once made.
     fn create(assets: ?*Assets, things: *Things, handled: []const W.AssetType, with: W.AssetHandler) error{ OutOfMemory, Closing, NoAssets }!*Handler {
@@ -1336,6 +1367,36 @@ const tests = struct {
         const some = try opened.read(0, 9);
         defer some.owner.drop();
         try testing.expectEqual(8, some.bytes.len);
+    }
+
+    test "an animation is the asker's own" {
+        var t: Test = undefined;
+        try t.init();
+        defer t.deinit();
+        const p = &t.plugins[0];
+        const files = p.addSource("Files", .{}, .none);
+        files.list(&[_]W.AssetEntry{entryOf(&.{pathOf("a.dance")}, "", 1)});
+        const Dance = struct {
+            animations: W.Animations,
+
+            fn animation(x: *@This(), _: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!W.Animation {
+                if (item == 1) return error.NotFound;
+                return Animation.tests.sample(x.animations) catch error.Failed;
+            }
+        };
+        var dance: Dance = .{ .animations = .from(@as(*Animation.Api, @ptrCast(p.things))) };
+        const handler = p.handle(&[_]W.AssetType{.{ .name = .from("dance") }}, .{ .animation = .init(&dance, Dance.animation) });
+        const io = t.h.fibers.io();
+        const there = (try t.assets.get(t.arena.allocator(), &.{0}))[0];
+        try testing.expect(there.hasAnimation and !there.hasSound);
+        try testing.expectError(error.NotFound, rt.await(io, t.plugins[1].animationAsync(0, 1)));
+        const opened = try rt.await(io, t.plugins[1].animationAsync(0, 0));
+        defer opened.drop();
+        handler.drop();
+        files.drop();
+        t.h.plugins[0].unload();
+        try testing.expectEqual(2, opened.info().frames);
+        try testing.expectEqual(2, opened.pose(0.5).len);
     }
 
     test "what plugins give in place of one, the newest first, till they stop" {

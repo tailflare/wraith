@@ -38,6 +38,7 @@ pub const Item = struct {
     layers: []const skry.String,
     has_picture: bool = true,
     has_sound: bool = false,
+    has_animation: bool = false,
 
     /// In bytes, if they can be read.
     file_size: ?u64 = null,
@@ -126,7 +127,7 @@ fn take(x: *Items, got: anyerror![]const W.AssetItem) !void {
         const size = one.size.get();
         const layers = try x.rows.arena.allocator().alloc(skry.String, one.layers.len);
         for (layers, one.layers.slice()) |*to, l| to.* = .from(try x.rows.text(l.slice()));
-        try x.rows.add(.{ .key = one.id +% 1, .name = try x.rows.text(one.name.slice()), .width = if (size) |s| s.width else 0, .height = if (size) |s| s.height else 0, .layers = layers, .has_picture = one.hasPicture, .has_sound = one.hasSound, .file_size = one.fileSize.get() });
+        try x.rows.add(.{ .key = one.id +% 1, .name = try x.rows.text(one.name.slice()), .width = if (size) |s| s.width else 0, .height = if (size) |s| s.height else 0, .layers = layers, .has_picture = one.hasPicture, .has_sound = one.hasSound, .has_animation = one.hasAnimation, .file_size = one.fileSize.get() });
     }
     if (x.any and x.rows.all.items.len == 0) return error.NotFound;
     try x.rows.arrangeNow();

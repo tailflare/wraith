@@ -127,6 +127,9 @@ trait Api {
     /// The assets the game asks for.
     fn assets() Assets;
 
+    /// Animations in memory, like for `Assets` to show.
+    fn animations() Animations;
+
     fn bytes() Bytes;
     fn compression() Compression;
     fn clipboard() Clipboard;

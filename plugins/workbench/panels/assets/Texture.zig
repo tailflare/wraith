@@ -280,17 +280,9 @@ fn begin(t: *Texture, view: W.TextureView, source: Source, mode: Mode, alpha: bo
 fn lookAnew(t: *Texture, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.name.set(t.shared.a, name) catch t.name.clear();
     t.is_new = true;
-    t.up = t.worldUp();
+    t.up = t.shared.world().up;
     t.level = 0;
     t.look = .{ .alpha = alpha, .isFlipped = is_flipped, .isClipped = t.shared.clips_textures };
-}
-
-fn worldUp(t: *const Texture) W.Axis {
-    const scene = t.shared.api.scene();
-    const v = scene.view();
-    if (v.table == null) return .y;
-    defer v.drop();
-    return (scene.components(W.World).read(v, W.game_entity) orelse return .y).up;
 }
 
 /// Puts `view` in place of the one there is, which stays till it's there. Under `lock`.

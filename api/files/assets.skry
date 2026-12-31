@@ -219,6 +219,9 @@ struct Asset {
     /// That plugin plays it, or what's in it.
     hasSound: bool,
 
+    /// That plugin has an animation or a skeleton from it, or from what's in it.
+    hasAnimation: bool,
+
     /// Its source's key, for a handler to find its own record.
     key: u64,
 }
@@ -354,6 +357,9 @@ struct AssetItem {
     /// Whether `sound` can open it.
     hasSound: bool = false,
 
+    /// Whether `animation` can.
+    hasAnimation: bool = false,
+
     /// How many bytes `read` gives, if it can.
     fileSize: ?u64 = null,
 }
@@ -369,6 +375,9 @@ trait AssetItems {
 struct AssetHandler {
     picture: ?fn(asset: Asset, data: ByteReader, item: u64, layer: u32) AssetError!Image = null,
     sound: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Sound = null,
+
+    /// From `Api.animations`.
+    animation: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Animation = null,
 
     /// Lists what's in one that holds several.
     items: ?fn(asset: Asset, data: ByteReader, into: AssetItems) AssetError!void = null,
@@ -442,6 +451,9 @@ trait Assets {
 
     /// The sound in an asset, or in one of its items. `Unsupported` if nothing plays it.
     [Parks] fn sound(number: u32, item: u64) AssetError!Sound;
+
+    /// The animation or skeleton in an asset, or in one of its items. `Unsupported` if nothing has it.
+    [Parks] fn animation(number: u32, item: u64) AssetError!Animation;
 
     /// All of one of the items in an asset, unpacked. `Unsupported` if its handler only shows them.
     [Parks] fn readItem(number: u32, item: u64) AssetError!Skry.Blob;

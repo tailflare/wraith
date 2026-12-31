@@ -425,6 +425,7 @@ const tests = struct {
         _ = @import("units.zig");
         _ = @import("Ghost.zig");
         _ = @import("Player.zig");
+        _ = @import("panels/assets/Animation.zig");
         _ = @import("panels/assets/Sound.zig");
         _ = @import("panels/rendering/details.zig");
         _ = @import("panels/rendering/Order.zig");

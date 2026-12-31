@@ -39,6 +39,7 @@ test {
     _ = Plugins;
     _ = @import("settings/Store.zig");
     _ = @import("collections/PluginLists.zig");
+    _ = @import("scene/Animation.zig");
     _ = @import("scene/Scene.zig");
     _ = @import("scene/Space.zig");
     _ = @import("types/SkryTypes.zig");
