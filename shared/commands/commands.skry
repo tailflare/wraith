@@ -335,14 +335,14 @@ trait Daemon {
     /// The exes in a game's folder that might be it, the one it starts first.
     async fn exes(id: string) BootError![]Wraith.Exe;
 
-    /// Starts an installed game with Wraith attached, directly or through its store. A proxy loads Wraith instead if there's one. `exe` overrides the store's exe.
-    async fn play(id: string, exe: ?string, console: bool, ignoreAntiCheat: bool, plugins: Link.PluginsFrom) BootError!Injected;
+    /// Starts an installed game with Wraith attached, directly or through its store. A proxy loads Wraith instead if there's one. `exe` is which one the game is, if not the known one. With `byExe` that's started itself, not through its store.
+    async fn play(id: string, exe: ?string, byExe: bool, console: bool, ignoreAntiCheat: bool, plugins: Link.PluginsFrom) BootError!Injected;
 
     /// The games `play` is starting now.
     async fn starting() []Starting;
 
-    /// Starts an installed game without Wraith, even one with a proxy. With `args`, it's by its exe.
-    async fn playWithout(id: string, exe: ?string, args: []string) BootError!void;
+    /// Starts an installed game without Wraith, even one with a proxy. `exe` and `byExe` are as for `play`, and only with `byExe` does it get `args`.
+    async fn playWithout(id: string, exe: ?string, byExe: bool, args: []string) BootError!void;
 
     /// The player's proxy beside a game's exe, given its full path. Null if there isn't one, or it's only there while the game runs.
     async fn proxy(exe: string) BootError!?Proxy;

@@ -45,7 +45,8 @@ const usage_text =
     \\  play <id> [--exe <path>] [--console] [--ignore-anticheat]
     \\       [--plugins site|builtin] [--without-wraith]
     \\                             Start an installed game with Wraith attached, and with only
-    \\                             plugins from wraith.io or built-in ones if asked
+    \\                             plugins from wraith.io or built-in ones if asked. With --exe it's
+    \\                             by that one of its exes, not through its store
     \\  attach <id> [--exe <path>] [--console] [--ignore-anticheat]
     \\                             Attach to an installed game that's running
     \\  proxy [add|remove] <exe> [--as <dll>] [--ignore-anticheat]
@@ -453,9 +454,9 @@ fn play(c: Cli, args: []const []const u8) !void {
     const g = try gameArgs(c, args);
     try c.out.print("Starting {s}.\n", .{g.id});
     try c.out.flush();
-    if (g.without) return c.await(c.daemon.playWithout(g.id, g.exe, &.{}));
+    if (g.without) return c.await(c.daemon.playWithout(g.id, g.exe, g.exe != null, &.{}));
     try sayBlocked(c, g);
-    const in = try c.await(c.daemon.play(g.id, g.exe, g.console, g.anticheat, g.plugins orelse .anywhere));
+    const in = try c.await(c.daemon.play(g.id, g.exe, g.exe != null, g.console, g.anticheat, g.plugins orelse .anywhere));
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 

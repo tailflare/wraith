@@ -11,14 +11,59 @@ const CodeSource = originals.CodeSource;
 /// Some of a module's data, where it's loaded.
 pub const Data = struct { bytes: []const u8, base: usize };
 
-/// Finds `text` in `data` as a whole string, starting at `from`.
-pub fn nextText(data: []const u8, text: []const u8, from: usize) ?usize {
+/// A text as code can have it, in UTF-8 and UTF-16.
+pub const Text = struct {
+    narrow: []const u8,
+    wide: []const u8,
+
+    /// In `arena`. One that isn't UTF-8 has no wide one.
+    pub fn of(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}!Text {
+        const wide = std.unicode.utf8ToUtf16LeAlloc(arena, text) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidUtf8 => &.{},
+        };
+        return .{ .narrow = text, .wide = std.mem.sliceAsBytes(wide) };
+    }
+
+    /// Where it is next in `data` as a whole string, from `from`.
+    pub fn next(t: Text, data: []const u8, from: *Places) ?usize {
+        if (from.narrow) |at| if (nextNarrow(data, t.narrow, at)) |i| {
+            from.narrow = i + 1;
+            return i;
+        } else {
+            from.narrow = null;
+        };
+        const i = nextWide(data, t.wide, from.wide orelse return null) orelse {
+            from.wide = null;
+            return null;
+        };
+        from.wide = i + 1;
+        return i;
+    }
+
+    /// Where to look on from, or null once there's no more.
+    pub const Places = struct { narrow: ?usize = 0, wide: ?usize = 0 };
+};
+
+fn nextNarrow(data: []const u8, text: []const u8, from: usize) ?usize {
     if (text.len == 0) return null;
     var at = from;
     while (std.mem.indexOfPos(u8, data, at, text)) |i| : (at = i + 1) {
         const end = i + text.len;
         if (end >= data.len or data[end] != 0) continue;
         if (i > 0 and isTextByte(data[i - 1])) continue;
+        return i;
+    }
+    return null;
+}
+
+fn nextWide(data: []const u8, text: []const u8, from: usize) ?usize {
+    if (text.len == 0) return null;
+    var at = from;
+    while (std.mem.indexOfPos(u8, data, at, text)) |i| : (at = i + 1) {
+        const end = i + text.len;
+        if (end + 2 > data.len or data[end] != 0 or data[end + 1] != 0) continue;
+        if (i >= 2 and data[i - 1] == 0 and isTextByte(data[i - 2])) continue;
         return i;
     }
     return null;
@@ -36,9 +81,10 @@ pub fn find(arena: std.mem.Allocator, code: []const u8, code_base: usize, data: 
 /// `find` in code of either kind, like a 32-bit exe read from disk.
 pub fn findIn(arena: std.mem.Allocator, code: []const u8, code_base: usize, data: []const Data, text: []const u8, limit: usize, mode: @import("host_asm").insn.Mode) ![]usize {
     var out: std.ArrayList(usize) = .empty;
+    const wanted: Text = try .of(arena, text);
     for (data) |d| {
-        var at: usize = 0;
-        while (nextText(d.bytes, text, at)) |i| : (at = i + 1) {
+        var places: Text.Places = .{};
+        while (wanted.next(d.bytes, &places)) |i| {
             for (try sig_maker.references(arena, code, code_base, d.base + i, .{ .max_refs = limit, .immediates = true, .mode = mode })) |r| {
                 if (std.mem.indexOfScalar(usize, out.items, r) == null) try out.append(arena, r);
             }
@@ -50,11 +96,11 @@ pub fn findIn(arena: std.mem.Allocator, code: []const u8, code_base: usize, data
 }
 
 /// Whether the instruction at `at` still points at `text` in one of `data`, to trust a cached one.
-pub fn pointsAtText(code: []const u8, code_base: usize, at: usize, data: []const Data, text: []const u8) bool {
+pub fn pointsAtText(code: []const u8, code_base: usize, at: usize, data: []const Data, text: Text) bool {
     if (at < code_base or at - code_base >= code.len) return false;
     for (data) |d| {
-        var from: usize = 0;
-        while (nextText(d.bytes, text, from)) |i| : (from = i + 1) {
+        var places: Text.Places = .{};
+        while (text.next(d.bytes, &places)) |i| {
             if (sig_maker.refersAt(code, code_base, at, d.base + i)) return true;
         }
     }
@@ -92,11 +138,24 @@ const tests = struct {
 
     test "text as a string of its own" {
         const data = "xx\x00fdk::Manager::Load\x00Manager::Load\x00fdk::Manager::LoadLayout\x00";
-        try testing.expectEqual(3, nextText(data, "fdk::Manager::Load", 0).?);
+        try testing.expectEqual(3, nextNarrow(data, "fdk::Manager::Load", 0).?);
         // The tail of a longer one doesn't count, nor one that carries on
-        try testing.expectEqual(null, nextText(data, "Load", 0));
-        try testing.expectEqual(22, nextText(data, "Manager::Load", 0).?);
-        try testing.expectEqual(null, nextText(data, "fdk::Manager::Lo", 0));
+        try testing.expectEqual(null, nextNarrow(data, "Load", 0));
+        try testing.expectEqual(22, nextNarrow(data, "Manager::Load", 0).?);
+        try testing.expectEqual(null, nextNarrow(data, "fdk::Manager::Lo", 0));
+    }
+
+    test "UTF-16 as well, each found once" {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const wide = std.unicode.utf8ToUtf16LeStringLiteral;
+        const data = try std.mem.concat(arena.allocator(), u8, &.{ "Load\x00\x00", std.mem.sliceAsBytes(wide("Load\x00ReLoad\x00Loads\x00Load\x00")) });
+        const text: Text = try .of(arena.allocator(), "Load");
+        var places: Text.Places = .{};
+        try testing.expectEqual(0, text.next(data, &places));
+        try testing.expectEqual(6, text.next(data, &places));
+        try testing.expectEqual(6 + 2 * 18, text.next(data, &places));
+        try testing.expectEqual(null, text.next(data, &places));
     }
 
     test "code found by the text it points at" {
@@ -120,8 +179,8 @@ const tests = struct {
         const got = try find(arena.allocator(), &code, code_base, &datas, "hello", 8);
         try testing.expectEqual(1, got.len);
         const at = got[0];
-        try testing.expect(pointsAtText(&code, code_base, at, &datas, "hello"));
-        try testing.expect(!pointsAtText(&code, code_base, at, &datas, "help"));
+        try testing.expect(pointsAtText(&code, code_base, at, &datas, try .of(arena.allocator(), "hello")));
+        try testing.expect(!pointsAtText(&code, code_base, at, &datas, try .of(arena.allocator(), "help")));
     }
 };
 

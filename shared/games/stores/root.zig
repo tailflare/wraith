@@ -353,6 +353,12 @@ pub fn withPick(l: W.Launch, pick: ?[]const u8) W.Launch {
     return .{ .start = l.start, .gameExe = .from(p) };
 }
 
+/// The game's exe started itself, whatever the store would do. Null if which that is isn't known.
+pub fn byExe(l: W.Launch, pick: ?[]const u8) ?W.Launch {
+    const exe = pick orelse l.gameExe.optional() orelse return null;
+    return .{ .start = startExe(exe), .gameExe = .from(exe) };
+}
+
 const tests = struct {
     test "a pick replaces the start only if that's the game" {
         const testing = std.testing;
@@ -372,6 +378,9 @@ const tests = struct {
         const store: W.Launch = .{ .start = startStore("steam://rungameid/1"), .gameExe = .empty };
         try testing.expectEqualStrings("D:\\g\\x.exe", withPick(store, "D:\\g\\x.exe").gameExe.optional().?);
         try testing.expectEqual(null, withPick(store, null).gameExe.optional());
+        try testing.expect(!startsGame(withPick(store, "D:\\g\\x.exe")));
+        try testing.expect(startsGame(byExe(store, "D:\\g\\x.exe").?));
+        try testing.expect(byExe(store, null) == null);
     }
 };
 

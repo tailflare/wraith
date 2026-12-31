@@ -204,7 +204,39 @@ pub const SpawnOptions = struct {
 
     /// Its stdin and stdout, the only handle of ours it inherits. None if null.
     stdio: ?pipe.End = null,
+
+    /// Set in its environment, on top of ours.
+    env: []const Variable = &.{},
 };
+
+pub const Variable = struct { name: []const u8, value: []const u8 };
+
+/// Our environment with `more` in it, as Windows takes one.
+fn environment(gpa: std.mem.Allocator, more: []const Variable) error{ OutOfMemory, Unexpected }![:0]u16 {
+    const Environment = sys.Win32.System.Environment;
+    const ours: [*:0]const u16 = @ptrCast(Environment.GetEnvironmentStringsW() orelse return error.Unexpected);
+    defer _ = Environment.FreeEnvironmentStringsW(@constCast(&ours[0]));
+    var out: std.ArrayList(u16) = .empty;
+    defer out.deinit(gpa);
+    var at = ours;
+    next: while (at[0] != 0) {
+        const one = std.mem.span(at);
+        at += one.len + 1;
+        for (more) |v| {
+            const name = try sys.wide(gpa, v.name) orelse return error.Unexpected;
+            defer gpa.free(name);
+            if (one.len > name.len and one[name.len] == '=' and std.os.windows.eqlIgnoreCaseWtf16(one[0..name.len], name)) continue :next;
+        }
+        try out.appendSlice(gpa, one);
+        try out.append(gpa, 0);
+    }
+    for (more) |v| for ([_][]const u8{ v.name, "=", v.value, "\x00" }) |part| {
+        const text = std.unicode.wtf8ToWtf16LeAlloc(gpa, part) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
+        defer gpa.free(text);
+        try out.appendSlice(gpa, text);
+    };
+    return out.toOwnedSliceSentinel(gpa, 0);
+}
 
 /// Starts `exe` with `args`. Only allocates from `gpa`.
 pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, options: SpawnOptions) error{ OutOfMemory, NotFound, Unexpected }!Spawned {
@@ -222,6 +254,8 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     defer gpa.free(cmd_w);
     const cwd_w = if (options.cwd) |d| try sys.wide(gpa, d) orelse return error.NotFound else null;
     defer if (cwd_w) |d| gpa.free(d);
+    const env = if (options.env.len > 0) try environment(gpa, options.env) else null;
+    defer if (env) |e| gpa.free(e);
     var si: Threading.STARTUPINFOEXW = .{ .StartupInfo = .{ .cb = @sizeOf(Threading.STARTUPINFOEXW) } };
     var room: [64]usize = undefined;
     var size: usize = @sizeOf(@TypeOf(room));
@@ -241,8 +275,8 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
         si.StartupInfo.hStdOutput = end.handle;
     }
     var pi: Threading.PROCESS_INFORMATION = .{};
-    const flags: Threading.PROCESS_CREATION_FLAGS = .{ .DETACHED_PROCESS = options.detached, .CREATE_NEW_PROCESS_GROUP = options.detached, .CREATE_SUSPENDED = options.paused, .EXTENDED_STARTUPINFO_PRESENT = true };
-    if (!sys.ok(Threading.CreateProcessW(exe_w, &cmd_w[0], null, null, sys.of(options.stdio != null), flags, null, if (cwd_w) |d| d else null, &si.StartupInfo, &pi))) {
+    const flags: Threading.PROCESS_CREATION_FLAGS = .{ .DETACHED_PROCESS = options.detached, .CREATE_NEW_PROCESS_GROUP = options.detached, .CREATE_SUSPENDED = options.paused, .CREATE_UNICODE_ENVIRONMENT = env != null, .EXTENDED_STARTUPINFO_PRESENT = true };
+    if (!sys.ok(Threading.CreateProcessW(exe_w, &cmd_w[0], null, null, sys.of(options.stdio != null), flags, if (env) |e| e.ptr else null, if (cwd_w) |d| d else null, &si.StartupInfo, &pi))) {
         return switch (F.GetLastError()) {
             .ERROR_FILE_NOT_FOUND, .ERROR_PATH_NOT_FOUND, .ERROR_DIRECTORY => error.NotFound,
             else => error.Unexpected,
@@ -442,6 +476,17 @@ const tests = struct {
         try testing.expect(sys.ok(Threading.GetExitCodeProcess(s.handle, &code)));
         try testing.expectEqual(1, code);
         try testing.expectError(error.NotFound, spawn(testing.allocator, "C:\\example\\none.exe", &.{}, .{}));
+    }
+
+    test "a process given more in its environment" {
+        const cmd = (try envAlloc(testing.allocator, "ComSpec")).?;
+        defer testing.allocator.free(cmd);
+        // Ours is still there, but for what's given in its place
+        const check = "if \"%WRAITH_EXAMPLE%\"==\"12 3\" if \"%os%\"==\"other\" if defined SystemRoot exit 7";
+        const s = try spawn(testing.allocator, cmd, &.{ "/s", "/c", check }, .{ .detached = true, .env = &.{ .{ .name = "WRAITH_EXAMPLE", .value = "12 3" }, .{ .name = "os", .value = "other" } } });
+        defer s.close();
+        try testing.expect(exitsWithin(s.pid, 10_000));
+        try testing.expectEqual(7, s.exitCode());
     }
 
     test "an environment variable, or null" {

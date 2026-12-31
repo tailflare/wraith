@@ -8,7 +8,7 @@ attribute At { location: expr }
 [On(At, Patch, Inject)]
 attribute Sig { pattern: string, steps: []attribute }
 
-/// Code that points at this text, then each step from there in turn.
+/// Code that points at this text, in UTF-8 or UTF-16, then each step from there in turn.
 [On(At, Patch, Inject)]
 attribute Str { text: string, steps: []attribute }
 

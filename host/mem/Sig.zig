@@ -241,7 +241,8 @@ fn findRef(self: Sig, name: []const u8, text: []const u8, source: CodeSource, r:
     cached: {
         const hit = root.scans.cached(r.start, r.len, k, self.first_match) orelse break :cached;
         if (hit.source != source) break :cached;
-        if (refs.pointsAtText(code, r.start, hit.at, data, text)) {
+        const wanted = refs.Text.of(a, text) catch |err| return failed(name, err);
+        if (refs.pointsAtText(code, r.start, hit.at, data, wanted)) {
             outcome = .found;
             found = hit.at;
             matches = 1;

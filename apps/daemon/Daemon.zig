@@ -1294,11 +1294,11 @@ fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
 fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
-    const plan = stores.withPick(install.launch, p.exe);
+    const plan = try d.planOf(install, p.exe, p.by_exe);
     if (p.plugins != .builtin) Catalog.updateFor(d, install, plan.gameExe.optional());
     start.to(.starting);
     d.extendToStart();
-    const with: boot.With = .{ .console = p.console, .plugins = p.plugins };
+    const with: boot.With = .{ .console = p.console, .plugins = p.plugins, .steam_app = steamAppId(install) };
     const stop_if: Stop = .{ .daemon = d, .resolver = resolver, .start = start };
     if (plan.gameExe.optional()) |exe| switch (try d.byProxy(a, install, exe, plan.start, &.{}, with, stop_if)) {
         .none => {},
@@ -1307,7 +1307,8 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
     };
     if (stores.startsGame(plan)) {
         start.to(.attaching);
-        return .{ .in = try d.loader().launch(stores.exeOf(plan.start).?, &.{}, with) };
+        const exe = stores.exeOf(plan.start).?;
+        return .{ .in = d.loader().launch(exe, &.{}, with) catch |err| return if (err == error.NotFound) d.refuse(err, "{s} doesn't exist", .{exe}) else err };
     }
     const target: Watch.Target = if (plan.gameExe.optional()) |exe| .{ .path = exe } else .{ .folder = install.dir.slice() };
     // Watching first, so it can't start unseen
@@ -1324,6 +1325,12 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
     return .{ .in = in, .watch = w };
 }
 
+/// How `install` is started, with the player's `exe` if they picked one, by that itself with `by_exe`.
+fn planOf(d: *Daemon, install: W.Install, exe: ?[]const u8, by_exe: bool) boot.Error!W.Launch {
+    if (!by_exe) return stores.withPick(install.launch, exe);
+    return stores.byExe(install.launch, exe) orelse d.refuse(error.NotFound, "which exe {s} is isn't known", .{install.id.slice()});
+}
+
 /// The installed game a watch for `target` is for, if one is.
 fn installAt(d: *Daemon, a: std.mem.Allocator, target: Watch.Target) ?W.Install {
     if (target == .path) return stores.identifyGame(a, d.io(), target.path, d.places(a) catch return null) catch null;
@@ -1338,11 +1345,9 @@ fn installAt(d: *Daemon, a: std.mem.Allocator, target: Watch.Target) ?W.Install 
 fn startWithout(d: *Daemon, w: *Without) boot.Error!void {
     const a = w.arena.allocator();
     const install = try d.inspectedOf(a, w.id);
-    const plan = stores.withPick(install.launch, w.exe);
-    const exe = plan.gameExe.optional();
-    if (exe) |x| if (d.proxyBeside(a, x) != null) try (try d.proxyFolder(a, x)).skipOnce();
-    const start: W.Start = if (w.args.len > 0) .of(.{ .exe = .from(exe orelse return d.refuse(error.NotFound, "which exe {s} is isn't known", .{w.id})) }) else plan.start;
-    try d.loader().startPlain(start, w.args);
+    const plan = try d.planOf(install, w.exe, w.by_exe);
+    if (plan.gameExe.optional()) |x| if (d.proxyBeside(a, x) != null) try (try d.proxyFolder(a, x)).skipOnce();
+    try d.loader().startPlain(plan.start, if (w.by_exe) w.args else &.{}, steamAppId(install));
     d.playedNow(install.id.slice());
 }
 
@@ -1448,7 +1453,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, w: *Watch, exe: []const u8, st
         };
     }
     d.extendToStart();
-    try d.loader().startPlain(start, args);
+    try d.loader().startPlain(start, args, with.steam_app);
     const began = os.time.nanos();
     while (!stop_if.stopped()) : (os.thread.sleepMs(50)) {
         if (os.time.nanos() - began >= Watch.give_up_ms * std.time.ns_per_ms) return d.refuse(error.TimedOut, "{s} didn't start within 5 minutes", .{exe});
@@ -1614,6 +1619,9 @@ const Play = struct {
     console: bool,
     ignore_anticheat: bool,
 
+    /// Not through its store.
+    by_exe: bool = false,
+
     /// For one that's started.
     plugins: L.PluginsFrom = .anywhere,
 
@@ -1638,16 +1646,17 @@ const Without = struct {
     arena: std.heap.ArenaAllocator,
     id: []const u8,
     exe: ?[]const u8,
+    by_exe: bool,
     args: []const []const u8,
 
-    fn create(gpa: std.mem.Allocator, id: []const u8, exe: ?[]const u8, args: []const skry.String) error{OutOfMemory}!*Without {
+    fn create(gpa: std.mem.Allocator, id: []const u8, exe: ?[]const u8, by_exe: bool, args: []const skry.String) error{OutOfMemory}!*Without {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
         const w = try a.create(Without);
         const list = try a.alloc([]const u8, args.len);
         for (args, list) |x, *to| to.* = try a.dupe(u8, x.slice());
-        w.* = .{ .arena = undefined, .id = try a.dupe(u8, id), .exe = if (exe) |e| try a.dupe(u8, e) else null, .args = list };
+        w.* = .{ .arena = undefined, .id = try a.dupe(u8, id), .exe = if (exe) |e| try a.dupe(u8, e) else null, .by_exe = by_exe, .args = list };
         w.arena = arena;
         return w;
     }
@@ -1795,14 +1804,17 @@ const Served = struct {
         return d.later(Booted, launchLater, .{ d, copy, boot.With{ .console = console, .plugins = plugins_from } });
     }
 
-    fn launchLater(d: *Daemon, l: *Launch, with: boot.With, resolver: rt.Resolver) void {
+    fn launchLater(d: *Daemon, l: *Launch, asked: boot.With, resolver: rt.Resolver) void {
         _ = d.booting.fetchAdd(1, .acq_rel);
         defer _ = d.booting.fetchSub(1, .acq_rel);
         defer l.destroy();
         const a = l.arena.allocator();
         d.extendToStart();
         const start: W.Start = .of(.{ .exe = .from(l.exe) });
-        const by = d.byProxy(a, d.installAt(a, .{ .path = l.exe }), l.exe, start, l.args, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
+        const install = d.installAt(a, .{ .path = l.exe });
+        var with = asked;
+        with.steam_app = if (install) |i| steamAppId(i) else null;
+        const by = d.byProxy(a, install, l.exe, start, l.args, with, .{ .daemon = d, .resolver = resolver }) catch |err| return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(err));
         switch (by) {
             .none => {},
             .stopped => return resolver.fail(.cancelled),
@@ -2130,10 +2142,11 @@ const Served = struct {
         rt.resolve(resolver, R.from(skry.Slice(W.Exe).from(list)));
     }
 
-    pub fn play(s: *Served, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool, plugins_from: L.PluginsFrom) Booted {
+    pub fn play(s: *Served, id: []const u8, exe: ?[]const u8, by_exe: bool, console: bool, ignore_anticheat: bool, plugins_from: L.PluginsFrom) Booted {
         const d = s.daemon;
         const copy = Play.create(d.gpa, id, exe, console, ignore_anticheat) catch return .failed(d.runtime, error.internal);
         copy.plugins = plugins_from;
+        copy.by_exe = by_exe;
         return d.later(Booted, playLater, .{ d, copy });
     }
 
@@ -2155,9 +2168,9 @@ const Served = struct {
         if (played.watch) |*w| d.loader().follow(w, played.in.pid, .{ .console = p.console, .plugins = p.plugins }, Stop{ .daemon = d });
     }
 
-    pub fn playWithout(s: *Served, id: []const u8, exe: ?[]const u8, args: []skry.String) Ended {
+    pub fn playWithout(s: *Served, id: []const u8, exe: ?[]const u8, by_exe: bool, args: []skry.String) Ended {
         const d = s.daemon;
-        const copy = Without.create(d.gpa, id, exe, args) catch return .failed(d.runtime, error.internal);
+        const copy = Without.create(d.gpa, id, exe, by_exe, args) catch return .failed(d.runtime, error.internal);
         return d.later(Ended, playWithoutLater, .{ d, copy });
     }
 

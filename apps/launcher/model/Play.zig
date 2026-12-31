@@ -171,7 +171,7 @@ pub fn playWithout(p: *Play, id: []const u8) void {
     defer arena.deinit();
     const args = strings(arena.allocator(), if (o.start == .exe) o.args else "") catch return;
     p.begin(id, .without) catch return;
-    const call = p.m.calls.ask(d.playWithout(id, if (o.start == .exe) exe else o.exe, args), p, heardWithout);
+    const call = p.m.calls.ask(d.playWithout(id, if (o.start == .exe) exe else o.exe, o.start == .exe, args), p, heardWithout);
     if (p.starting) |*s| s.call = call;
 }
 
@@ -248,7 +248,7 @@ fn enter(p: *Play, how: How, ignore_anticheat: bool) void {
     const o = p.m.prefs.of(id);
     const exe = words.exeOf(g, o.exe);
     const entering: Entering = if (how == .attach) d.attach(id, o.exe, o.console, ignore_anticheat) else switch (o.start) {
-        .usual => d.play(id, o.exe, o.console, ignore_anticheat, p.plugins),
+        .usual => d.play(id, o.exe, false, o.console, ignore_anticheat, p.plugins),
         .wait => d.watch(exe orelse g.dir.slice(), o.console, p.plugins),
         .exe => p.launch(d, exe orelse return p.started(), o.args, o.console, p.plugins),
     };

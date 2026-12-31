@@ -51,7 +51,21 @@ fn runtimeName(arch: inject.Arch) []const u8 {
 pub const With = struct {
     console: bool = false,
     plugins: L.PluginsFrom = .anywhere,
+
+    /// Its id on Steam. Started by its exe with this, as Steam does, it isn't started over through Steam.
+    steam_app: ?[]const u8 = null,
 };
+
+/// How a game's exe is started.
+fn spawnGame(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, steam_app: ?[]const u8, paused: bool) Error!os.process.Spawned {
+    // One that Steam isn't running for needs it to start both
+    const app = if (steam_app) |id| if (pidOf("steam.exe")) |_| id else |_| null else null;
+    const env = [_]os.process.Variable{ .{ .name = "SteamAppId", .value = app orelse "" }, .{ .name = "SteamGameId", .value = app orelse "" } };
+    return os.process.spawn(gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe), .paused = paused, .env = if (app != null) &env else &.{} }) catch |err| switch (err) {
+        error.NotFound => error.NotFound,
+        else => error.Failed,
+    };
+}
 
 /// One at a time, as two can see the same game start.
 var holding: os.sync.Mutex = .{};
@@ -165,10 +179,7 @@ pub const Loader = struct {
         // Before a watch can see it
         holding.lock();
         defer holding.unlock();
-        const game = os.process.spawn(l.gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe), .paused = true }) catch |err| return switch (err) {
-            error.NotFound => error.NotFound,
-            else => error.Failed,
-        };
+        const game = try spawnGame(l.gpa, exe, args, with.steam_app, true);
         defer game.close();
         const p = inject.Process.open(game.pid) catch |err| {
             game.kill();
@@ -192,7 +203,7 @@ pub const Loader = struct {
 
     /// Starts it with `start`, waits for `w` to see it, then attaches. Null if `stop` is set first.
     pub fn watch(l: Loader, w: *Watch, start: W.Start, with: With, stop: anytype) Error!?C.Injected {
-        try l.startPlain(start, &.{});
+        try l.startPlain(start, &.{}, with.steam_app);
         if (try l.next(w, with, stop, Watch.give_up_ms)) |got| return got;
         if (stop.stopped()) return null;
         w.gave_up = true;
@@ -200,20 +211,13 @@ pub const Loader = struct {
     }
 
     /// As the player would, without Wraith: by its store's link, or an exe with `args`.
-    pub fn startPlain(l: Loader, start: W.Start, args: []const []const u8) Error!void {
+    pub fn startPlain(l: Loader, start: W.Start, args: []const []const u8, steam_app: ?[]const u8) Error!void {
         switch (start.get() orelse return) {
             .store => |store| os.process.open(l.gpa, store.slice()) catch |err| return switch (err) {
                 error.NotFound => error.NotFound,
                 else => error.Failed,
             },
-            .exe => |path| {
-                const exe = path.slice();
-                const s = os.process.spawn(l.gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe) }) catch |err| return switch (err) {
-                    error.NotFound => error.NotFound,
-                    else => error.Failed,
-                };
-                s.close();
-            },
+            .exe => |path| (try spawnGame(l.gpa, path.slice(), args, steam_app, false)).close(),
             .none => {},
         }
     }

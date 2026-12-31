@@ -1357,14 +1357,14 @@ test "a proxy beside a game loads Wraith however it's started" {
         const id = try testing.allocator.dupe(u8, added.id.slice());
         defer testing.allocator.free(id);
         // It waits for a game that ends to start again, so one that crashes is given up on here
-        const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false, .anywhere), seconds(60));
+        const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false, false, .anywhere), seconds(60));
         errdefer _ = os.process.kill(played.pid);
         try waitSession(&cli, daemon, played.pid);
         _ = os.process.kill(played.pid);
         _ = os.process.exitsWithin(played.pid, 5000);
 
         // Without Wraith once, though the proxy's there
-        try rt.await(cli.io(), daemon.playWithout(id, null, &.{}));
+        try rt.await(cli.io(), daemon.playWithout(id, null, false, &.{}));
         const alone = for (0..3000) |_| {
             if (try boot.pidOfExe(testing.allocator, exe)) |pid| break pid;
             os.thread.sleepMs(20);
@@ -1578,7 +1578,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     try testing.expect(std.fs.path.isAbsolute(machine.cli.dir.slice()));
     try testing.expectStringEndsWith(machine.startup.command.slice(), "wraith-launcher.exe\" --tray");
 
-    const in = try rt.await(cli.io(), daemon.play(id, null, false, false, .anywhere));
+    const in = try rt.await(cli.io(), daemon.play(id, null, false, false, false, .anywhere));
     defer _ = os.process.kill(in.pid);
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.starting())).len);
     try waitSession(cli, daemon, in.pid);
@@ -1611,20 +1611,26 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
     try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.attach(other_id, null, false, false)));
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.attach(other_id, null, false, true)));
-    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.play(other_id, null, false, false, .anywhere)));
+    try testing.expectError(error.AntiCheat, rt.await(cli.io(), daemon.play(other_id, null, false, false, false, .anywhere)));
     try testing.expectEqualStrings("guarded has anti-cheat (Easy Anti-Cheat)", rt.explanation(cli.runtime, error.AntiCheat));
-    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play("example-none", null, false, false, .anywhere)));
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play("example-none", null, false, false, false, .anywhere)));
     try testing.expectEqualStrings("no game example-none is installed", rt.explanation(cli.runtime, error.NotFound));
 
     // Without plugins, which reloading keeps
     _ = os.process.kill(in.pid);
     _ = os.process.exitsWithin(in.pid, 5000);
-    const bare = try rt.await(cli.io(), daemon.play(id, null, false, false, .builtin));
+    const bare = try rt.await(cli.io(), daemon.play(id, null, false, false, false, .builtin));
     defer _ = os.process.kill(bare.pid);
     try waitSession(cli, daemon, bare.pid);
     try testing.expect((try rt.await(cli.io(), daemon.attach(id, null, false, false))).reloaded);
     try waitSession(cli, daemon, bare.pid);
     for ((try rt.await(cli.io(), daemon.sessions()))) |x| if (x.pid == bare.pid) try testing.expectEqual(.builtin, x.pluginsFrom);
+
+    // By an exe the store wouldn't start
+    const missing = try std.fs.path.join(testing.allocator, &.{ r.home, "plain", "none.exe" });
+    defer testing.allocator.free(missing);
+    try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play(id, missing, true, false, false, .builtin)));
+    try testing.expect(std.mem.endsWith(u8, rt.explanation(cli.runtime, error.NotFound), "none.exe doesn't exist"));
 
     try rt.await(cli.io(), daemon.removeGame(other_id));
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeGame(other_id)));
