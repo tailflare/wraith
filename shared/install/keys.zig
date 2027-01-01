@@ -9,7 +9,6 @@ pub const SignatureHex = [128]u8;
 
 pub const Pair = struct { secret: Hex, public: Hex };
 
-/// A new key.
 pub fn generate(io: std.Io) Pair {
     while (true) {
         var seed: [Ed.KeyPair.seed_length]u8 = undefined;
@@ -35,7 +34,7 @@ pub fn sign(body: []const u8, secret: []const u8) error{Invalid}!SignatureHex {
     return std.fmt.bytesToHex(signature.toBytes(), .lower);
 }
 
-/// Fails unless `signature` is `body`'s by the public `key`.
+/// `key` is public.
 pub fn verify(body: []const u8, signature: []const u8, key: []const u8) error{BadSignature}!void {
     var key_bytes: [Ed.PublicKey.encoded_length]u8 = undefined;
     var signature_bytes: [Ed.Signature.encoded_length]u8 = undefined;

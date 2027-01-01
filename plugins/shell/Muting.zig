@@ -1,4 +1,4 @@
-//! The game muted by the player's key, and while it isn't in use or always, as they've set.
+//! Mutes the game by key, while not in use, or always, per the player's settings.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -15,7 +15,7 @@ api: W.Api,
 silence: Silence,
 changes: Skry.Owned = .none,
 
-/// For `by_key`.
+/// Guards `by_key`.
 lock: std.Io.Mutex = .init,
 by_key: Skry.Owned = .none,
 
@@ -34,7 +34,7 @@ pub fn start(m: *Muting) !void {
     if (m.changes.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn stop(m: *Muting) void {
     Silence.end(&m.changes);
     m.silence.stop();

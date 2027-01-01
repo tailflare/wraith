@@ -1,7 +1,7 @@
-//! Wraith's releases, as `pack` lays them out and repo.wraith.io has them:
+//! Wraith's releases, laid out by `pack` and served by repo.wraith.io:
 //!
-//! - `latest.json`: the newest's version. Unsigned, as is the next, so they only say which to read.
-//! - `current.json`: the one everyone gets, which the site sets. A newer one is staged, for early access.
+//! - `latest.json`: the newest version. Unsigned, like `current.json`, as they only say which to read.
+//! - `current.json`: the version everyone gets, set by the site. A newer one is staged, for early access.
 //! - `<version>/release.json`: a `Release`, signed by `release.json.sig`.
 //! - `<version>/`: its files.
 
@@ -14,15 +14,13 @@ const Why = @import("Why.zig");
 
 pub const Error = Why.Error;
 
-/// Where they are, and who signs them.
 pub const Source = struct {
-    /// A folder works too, as tests use.
+    /// Or a folder, as in tests.
     url: []const u8 = build_info.releases,
 
-    /// Public.
     key: []const u8 = build_info.releases_key,
 
-    /// The site, which counts framework downloads if `url` isn't a folder.
+    /// Counts framework downloads, unless `url` is a folder.
     site: []const u8 = build_info.site,
 
     /// Who's downloading, which the site counts apart.
@@ -45,7 +43,7 @@ pub const Which = enum {
 pub const Release = struct {
     version: []const u8,
 
-    /// What an install has in `versions\<version>`.
+    /// An install has it in `versions\<version>`.
     framework: File,
 
     /// Its `.pdb` files, at the same paths.
@@ -54,13 +52,13 @@ pub const Release = struct {
     /// The docs the site shows.
     docs: File,
 
-    /// What plugins build against, which `wraith sdk` gets for another version than the install's.
+    /// What plugins build against. `wraith sdk` downloads it for versions other than the install's.
     sdk: File,
 
-    /// The ids of the plugins it comes with, sorted, which the site keeps from anyone else's. Each one's `plugin.json` is in `plugins/<id>.json` beside it.
+    /// The sorted ids of built-in plugins, which the site reserves. Their `plugin.json`s are in `plugins/<id>.json`.
     builtins: []const []const u8,
 
-    /// Its `api_level`, the only one whose plugins it loads. 0 in releases from before it was said.
+    /// It only loads plugins for that level. 0 in old releases.
     apiLevel: u32 = 0,
 };
 
@@ -81,7 +79,7 @@ pub const signature_name = "release.json.sig";
 
 pub const Progress = fetch.Progress;
 
-/// The version of the current or newest one. `a` is an arena, here and below.
+/// `a` is an arena, here and below.
 pub fn find(a: std.mem.Allocator, io: std.Io, source: Source, which: Which, why: *Why) Error![]const u8 {
     const url = try join(a, &.{ source.url, if (which == .current) current_name else latest_name });
     const version = (try parse(Pointer, a, try fetch.text(a, io, url, why), url, why)).version;
@@ -101,12 +99,12 @@ pub fn release(a: std.mem.Allocator, io: std.Io, source: Source, version: []cons
     return r;
 }
 
-/// `file` of `version` into `to`, which is deleted if it isn't what the release says.
+/// Deletes it if its size or hash is wrong.
 pub fn download(a: std.mem.Allocator, io: std.Io, source: Source, version: []const u8, file: File, to: []const u8, progress: Progress, why: *Why) Error!void {
     try fetch.download(a, io, try join(a, &.{ source.url, version, file.name }), file.size, file.sha256, to, progress, why);
 }
 
-/// `r`'s framework into `to`, like `download`, but through the site, so it's counted.
+/// Like `download`, but through the site, so it's counted.
 pub fn downloadFramework(a: std.mem.Allocator, io: std.Io, source: Source, r: Release, to: []const u8, progress: Progress, why: *Why) Error!void {
     const url = try frameworkUrl(a, source, r);
     try fetch.download(a, io, url, r.framework.size, r.framework.sha256, to, progress, why);

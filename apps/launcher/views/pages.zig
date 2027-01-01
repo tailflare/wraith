@@ -1,4 +1,4 @@
-//! The current page, and any question over it.
+//! The current page and its dialog.
 
 const kit = @import("lib_ui");
 const Model = @import("../model/Model.zig");
@@ -23,7 +23,7 @@ const working = @import("working.zig");
 pub fn show(p: Page, ui: kit.Ui.View) !void {
     const m = p.m;
     if (m.daemon == null and !m.games.heard) return p.note(ui.with(.{ .padding = Page.edge }).column(), "Connecting...");
-    // Each page has its own panel, so it remembers what's folded and typed
+    // Its own key keeps folded sections and typed text
     const body = ui.with(.{ .key = if (m.screen == .game) .from(m.game_id.items) else .from(@tagName(m.screen)) }).column();
     try switch (m.screen) {
         .library => library.show(p, body),
@@ -35,7 +35,7 @@ pub fn show(p: Page, ui: kit.Ui.View) !void {
         .account => account.show(p, body),
         .game => game.show(p, body),
     };
-    // Over any other question, which is asked again after
+    // Other dialogs come back after the picker
     if (m.picker) |picker| {
         picker.build(ui.with(.{ .key = .from("pick"), .width = 860, .spacing = 14 }).dialog(m.picker_title, .init(picker, Picker.cancel)));
         if (picker.answer != null) Model.bell.set();

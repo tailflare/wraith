@@ -29,7 +29,7 @@ const skry_rt = @import("skry_rt");
 const lang = @import("skry_lang");
 const rt = @import("skry_rt_zig");
 
-/// What tests' plugins run in.
+/// Everything a test's plugins need.
 pub const Harness = struct {
     arena: std.heap.ArenaAllocator,
     tmp: testing.TmpDir,
@@ -50,7 +50,7 @@ pub const Harness = struct {
     host_plugin: HostPlugin,
 
     pub fn init(h: *Harness, workers: u16) !void {
-        // Counted, and reported as a leak like any of the tests'
+        // A named heap, so leaks are reported
         const a = usage.heap.named("test");
         h.arena = .init(a);
         h.tmp = testing.tmpDir(.{});
@@ -75,7 +75,7 @@ pub const Harness = struct {
     }
 
     pub fn deinit(h: *Harness) void {
-        // One that failed can leave them running
+        // A failed test can leave plugins running
         h.plugins.stop();
         h.plugins.idle();
         h.plugins.deinit();
@@ -96,13 +96,12 @@ pub const Harness = struct {
         h.arena.deinit();
     }
 
-    /// The log, for a test that failed.
     pub fn show(h: *Harness) void {
         var entries = h.log.entries.iterator();
         while (entries.next()) |e| std.debug.print("{s}: {s}\n", .{ e.scope, e.message });
     }
 
-    /// Makes a plugin folder for `id`, or a namespace like `Example.Top`. With `library`, it has that library's files and name.
+    /// Makes a plugin folder for `id`, or a namespace like `Example.Top`. `library` gives it that library's files and name.
     pub fn folder(h: *Harness, name: []const u8, id: []const u8, fields: []const u8, library: ?[]const u8) ![]const u8 {
         const a = h.arena.allocator();
         try h.tmp.dir.createDirPath(io, name);
@@ -121,12 +120,12 @@ pub const Harness = struct {
         try h.tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(h.arena.allocator(), &.{ folder_name, name }), .data = text });
     }
 
-    /// A folder with its own copy of the fake at `code`. One depending on another sees what that declares.
+    /// Makes a folder with a copy of the fake plugin `code`. It sees what its `depends` declare.
     pub fn fake(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8) ![]const u8 {
         return h.fakeWith(name, id, code, depends, "");
     }
 
-    /// `fake`, with more of its `Wraith.Plugin`'s fields, like `supersedes: { "example.base" }`.
+    /// Like `fake`, with `more` fields, like `supersedes: { "example.base" }`.
     pub fn fakeWith(h: *Harness, name: []const u8, id: []const u8, code: []const u8, depends: []const u8, more: []const u8) ![]const u8 {
         const a = h.arena.allocator();
         const dll = std.fs.path.basename(code);
@@ -138,7 +137,7 @@ pub const Harness = struct {
         return made;
     }
 
-    /// A built-in plugin as it ships, its `.skry` and `code` beside it.
+    /// A built-in plugin as it ships, with its `.skry` and `code`.
     pub fn shipped(h: *Harness, id: []const u8, code: []const u8) ![]const u8 {
         const a = h.arena.allocator();
         const cwd = std.Io.Dir.cwd();
@@ -147,7 +146,7 @@ pub const Harness = struct {
         try copyFolder(a, from, ".skry", h.tmp.dir, id);
         const arch = if (@import("builtin").cpu.arch == .x86) "x86" else "x64";
         try cwd.copyFile(code, h.tmp.dir, try std.fmt.allocPrint(a, "{s}/wraith-{s}_{s}.dll", .{ id, id, arch }), io, .{});
-        // For where it allocates to have names
+        // Names where it allocates
         const pdb = try std.fmt.allocPrint(a, "{s}.pdb", .{code[0 .. code.len - ".dll".len]});
         cwd.copyFile(pdb, h.tmp.dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ id, std.fs.path.basename(pdb) }), io, .{}) catch {};
         if (std.mem.eql(u8, id, "managed")) try cwd.copyFile("plugins/managed/wraith-clr.runtimeconfig.json", h.tmp.dir, "managed/wraith-clr.runtimeconfig.json", io, .{});
@@ -155,7 +154,7 @@ pub const Harness = struct {
         return std.fs.path.join(a, &.{ ".zig-cache", "tmp", &h.tmp.sub_path, id });
     }
 
-    /// The test plugins' library, with `oracle` for its `oracle.skry`.
+    /// The test plugins' library, with `oracle` as its `oracle.skry`.
     pub fn example(h: *Harness, oracle: []const u8, libraries: []const lang.CheckLibrary) !lang.Unit {
         const a = h.arena.allocator();
         const inputs = [_]lang.CheckInput{
@@ -172,7 +171,6 @@ pub const Harness = struct {
         try copyFolder(a, std.fs.path.dirname(fakes.wraith_skb).?, ".skb", h.tmp.dir, try std.fs.path.join(a, &.{ name, "deps" }));
     }
 
-    /// The files in `from` that end with `ending`, in `to` of `dir`.
     fn copyFolder(a: std.mem.Allocator, from: []const u8, ending: []const u8, dir: std.Io.Dir, to: []const u8) !void {
         const source = try std.Io.Dir.cwd().openDir(io, from, .{ .iterate = true });
         defer source.close(io);
@@ -180,7 +178,6 @@ pub const Harness = struct {
         while (try files.next(io)) |f| if (f.kind == .file and std.mem.endsWith(u8, f.name, ending)) try source.copyFile(f.name, dir, try std.fmt.allocPrint(a, "{s}/{s}", .{ to, f.name }), io, .{ .make_path = true });
     }
 
-    /// How often `message` is in the log.
     pub fn times(h: *Harness, message: []const u8) usize {
         var n: usize = 0;
         var i: usize = 0;
@@ -188,7 +185,6 @@ pub const Harness = struct {
         return n;
     }
 
-    /// Steps the plugins until a log line contains `text`.
     pub fn heard(h: *Harness, text: []const u8) !void {
         for (0..500) |_| {
             h.plugins.step();
@@ -208,7 +204,7 @@ test "plugins start after what they depend on and stop before it, and those that
     errdefer h.show();
     const plugins = &h.plugins;
 
-    // Read last first, so it's the order that puts them right
+    // Read in reverse, to test the ordering
     const folders = [_][]const u8{
         try h.fake("a", "example.a", fakes.zig, "{ id: \"example.b\" }"),
         try h.fake("b", "example.b", fakes.cpp, "{ id: \"example.c\", min: \"1.0\" }"),
@@ -233,7 +229,7 @@ test "plugins start after what they depend on and stop before it, and those that
     try testing.expect(plugins.settled);
     for (plugins.list.items) |e| try testing.expect(e.state == .stopped or e.state == .skipped);
 
-    // What the plugins wrote, in order, and why the rest didn't run
+    // What the plugins logged, in order, and why the others didn't run
     var said: std.ArrayList(u8) = .empty;
     var all = h.log.entries.iterator();
     while (all.next()) |e| try said.print(h.arena.allocator(), "{s}: {s}\n", .{ e.scope, e.message });
@@ -335,7 +331,7 @@ test "a plugin turned off stops with those needing it, and starts again once on"
     try testing.expectEqual(.running, plugins.named("example.top").?.state);
     try testing.expectEqual(.off, plugins.named("example.other").?.state);
 
-    // Through `control`, as a plugin or the daemon would
+    // Through `control`, like a plugin or the daemon
     const control: @import("wraith").Wraith.Plugins = .from(&plugins.control);
     try rt.await(io, control.set("example.base", false));
     plugins.idle();
@@ -349,7 +345,7 @@ test "a plugin turned off stops with those needing it, and starts again once on"
     for (plugins.list.items) |e| try testing.expectEqual(.running, e.state);
     try testing.expect(!plugins.set("example.missing", true));
 
-    // The list the daemon sees, valid until this task asks again
+    // The daemon's list, valid until this task asks again
     defer skry_rt.letGo();
     const infos = (try rt.await(io, control.list()));
     try testing.expectEqualStrings("example.base", infos[0].id.slice());
@@ -386,7 +382,6 @@ test "with fibers disabled, plugins on them start again off them, and none after
         try testing.expect(!e.on_fibers and !e.plugin.?.lifetime.tasks.usesFibers());
     }
     try testing.expectEqual(1, h.times("fibers are off, so every plugin runs on threads"));
-    // Not the third
     try testing.expectEqual(2, h.times("stopped"));
 }
 
@@ -450,7 +445,7 @@ test "a plugin that supersedes another stops it and starts in its place, and two
         for ((try rt.await(io, control.list()))) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("example.fix supersedes it", info.problem.optional().?);
     }
 
-    // Turned off, what it stood in for runs again
+    // Without the fix, the plugin it replaced runs again
     try testing.expect(plugins.set("example.fix", false));
     plugins.idle();
     try testing.expectEqual(.running, plugins.named("example.base").?.state);
@@ -489,7 +484,7 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
     for (plugins.list.items) |e| if (e != plugins.project) try testing.expectEqual(.running, e.state);
     try testing.expectEqual(1, h.times("example.other was taken out"));
 
-    // Told to start again where it is, it does, with what needs it
+    // Restarts with what depends on it
     const again = try rt.make(h.runtime, Skry.Done);
     try plugins.change(io, &.{ .{ .folder = moved, .read = .{ .from = "C:\\example\\base", .restart = true, .replaces = .installed } }, .{ .folder = top, .read = .{} }, .{ .folder = new, .read = .{} } }, again.resolver);
     plugins.idle();
@@ -501,7 +496,7 @@ test "the daemon's new list starts what's new, stops what's gone, and moves one 
     try testing.expectEqual(.installed, plugins.named("example.base").?.replaces.?);
     for (plugins.list.items) |e| if (e != plugins.project) try testing.expectEqual(.running, e.state);
 
-    // Turned off on the site where it is, it stops with what needs it, saying why, then starts again when it isn't
+    // The site disables it, which stops it and what depends on it, then enables it
     for ([_]?[]const u8{ "Broken by a patch", null }) |why| {
         const told = try rt.make(h.runtime, Skry.Done);
         try plugins.change(io, &.{ .{ .folder = moved, .read = .{ .from = "C:\\example\\base", .replaces = .installed, .disabled = why } }, .{ .folder = top, .read = .{} }, .{ .folder = new, .read = .{} } }, told.resolver);
@@ -575,11 +570,37 @@ test "a package is read, with why one can't be" {
     try rt.await(io, control.writePackage(again, p.files.slice()));
     try testing.expectEqualStrings("1.2", (try rt.await(io, control.readPackage(again))).version.slice());
     try testing.expectError(error.NotAPlugin, rt.await(io, control.writePackage(again, &.{})));
-    // There's no daemon to install one or for the catalog's
+    // No daemon to install one, or to get the catalog
     try testing.expectError(error.Failed, rt.await(io, control.installPackage(path)));
     try testing.expectError(error.Failed, rt.await(io, control.available()));
     try testing.expectEqualStrings("Wraith's daemon can't be reached", rt.explanation(h.runtime, error.Failed));
     try testing.expectError(error.Failed, rt.await(io, control.reload(null)));
+}
+
+test "a plugin's licences are listed, its own first" {
+    var h: Harness = undefined;
+    try h.init(2);
+    defer h.deinit();
+    errdefer h.show();
+    const a = h.arena.allocator();
+    const with = try h.fake("with", "example.with", fakes.c, "");
+    const without = try h.fake("without", "example.without", fakes.c, "");
+    try h.write("with", "LICENSE", "mine");
+    try h.tmp.dir.createDirPath(io, "with/licenses");
+    try h.write("with", "licenses/1-Lib.md", "theirs");
+    for ([_][]const u8{ with, without }) |f| try h.plugins.read(io, f, .{});
+    try h.plugins.start();
+    h.plugins.idle();
+    for (try h.plugins.infos(a)) |one| try testing.expectEqual(std.mem.eql(u8, one.id.slice(), "example.with"), one.hasLicenses);
+    const control: W.Plugins = .from(&h.plugins.control);
+    defer skry_rt.letGo();
+    const all = try rt.await(io, control.licenses("example.with"));
+    try testing.expectEqual(2, all.len);
+    try testing.expectEqualStrings("Example", all[0].name.slice());
+    try testing.expectEqualStrings("Lib", all[1].name.slice());
+    try testing.expectEqualStrings("theirs", all[1].text.slice());
+    try testing.expectEqual(0, (try rt.await(io, control.licenses("example.without"))).len);
+    try testing.expectError(error.NotFound, rt.await(io, control.licenses("example.none")));
 }
 
 test "one that never starts holds up no other, and gives up as it's turned off or they stop" {
@@ -609,7 +630,7 @@ test "one that never starts holds up no other, and gives up as it's turned off o
     try testing.expectEqual(.off, stuck.state);
     try testing.expectEqual(null, stuck.problem);
 
-    // Told to give up then, not now
+    // Only the earlier start was told to give up, not this one
     try testing.expect(plugins.set("example.stuck", true));
     plugins.step();
     for (0..500) |_| {
@@ -657,7 +678,7 @@ test "a plugin for other games is off, and starts as this is picked as one" {
     }
     try testing.expectEqual(1, h.times("started"));
 
-    // It starts again for another, and stops once it's none
+    // Restarts for another game, and stops with none
     try h.player.targets.pick("Trails", "Kai");
     plugins.idle();
     try testing.expectEqual(.running, e.state);
@@ -687,7 +708,7 @@ test "a plugin needs what its tag for this game says, and others once it's anoth
     try testing.expectEqual(2, e.needs.len);
     try testing.expectEqualStrings("example.one", plugins.list.items[e.needs[1]].id());
 
-    // Off with what it needs here, but not with what it needs in another game
+    // Off without what it needs here. What another game needs doesn't matter
     try testing.expect(plugins.set("example.two", false));
     plugins.idle();
     try testing.expectEqual(.running, e.state);
@@ -746,7 +767,7 @@ test "a dependency's games count only once a plugin's Skry names it" {
     plugins.idle();
 }
 
-/// Another version of `W.Window`, by its name.
+/// Another version of `W.Window`, with the same name.
 const Window = extern struct {
     self: ?*anyopaque = null,
     table: ?*const anyopaque = null,
@@ -777,22 +798,22 @@ test "what a plugin provides is had by those needing it, through others too, til
     const base = Handed.of(plugins, "example.base");
     const mid = Handed.of(plugins, "example.mid");
     const top = Handed.of(plugins, "example.top");
-    // Any trait's object does
+    // Any object works for these
     var one: Skry.Any = undefined;
     const given: Skry.Owned = .{ .self = &one, .table = @ptrCast(&one) };
     try testing.expectEqual(null, top.get(Skry.Owned).table);
-    // Its dependency doesn't see it
+    // Its dependency can't see it
     const up = mid.provide(Skry.Owned, given);
     try testing.expectEqual(null, base.get(Skry.Owned).table);
     up.drop();
-    // Guarded, the same for each
+    // Everyone gets the same guarded object
     const held = base.provide(Skry.Owned, given);
     const had = top.get(Skry.Owned);
     try testing.expect(had.table != null and had.self != given.self);
     try testing.expectEqual(had, mid.get(Skry.Owned));
     try testing.expectEqual(null, top.get(W.Window).table);
 
-    // The newest counts, then the one before again
+    // The newest counts, and dropping it brings back the last
     var two: Skry.Any = undefined;
     const newer: Skry.Owned = .{ .self = &two, .table = @ptrCast(&two) };
     const again = base.provide(Skry.Owned, newer);
@@ -803,7 +824,7 @@ test "what a plugin provides is had by those needing it, through others too, til
     try testing.expectEqual(null, top.get(Skry.Owned).table);
     try testing.expectEqual(null, base.provide(Skry.Owned, .none).table);
 
-    // Never dropped, and of another version than what asks has
+    // Never dropped, and of a version the other plugin can't use
     try testing.expect(base.provide(Window, .{ .self = &one, .table = &one }).table != null);
     {
         std.testing.log_level = .err;
@@ -815,7 +836,7 @@ test "what a plugin provides is had by those needing it, through others too, til
 }
 
 test "what's provided with another version of its library crosses a bridge, unless what gets it is the newer" {
-    // Without `Square.side`, older
+    // An older version, without `Square.side`
     const square = "trait Square: Shape { fn side() f32; }";
     for ([_]bool{ true, false }) |getter_older| {
         var h: Harness = undefined;
@@ -828,7 +849,7 @@ test "what's provided with another version of its library crosses a bridge, unle
         const top = try h.fake("top", "example.top", fakes.zig, "{ id: \"example.base\" }");
         const oracle = try std.Io.Dir.cwd().readFileAlloc(io, "tests/plugins/skry/oracle.skry", a, .unlimited);
         const older = try std.mem.replaceOwned(u8, a, oracle, square, "trait Square: Shape {}");
-        // The provider's from its files, what gets it from its `deps`
+        // The provider's is from its files, and the getter's from its `deps`
         if (!getter_older) try h.write("base", "oracle.skry", older);
         const units = [2]lang.Unit{ try h.example(older, try h.api.libraries(a)), try h.example(oracle, try h.api.libraries(a)) };
         var text: std.Io.Writer.Allocating = .init(a);
@@ -874,13 +895,12 @@ const Finding = struct {
     param: []const u8 = "",
     name: []const u8 = "",
 
-    /// How many times what it gave was dropped.
     drops: u32 = 0,
 
-    /// Till it is, it can't tell.
+    /// False if it can't tell yet.
     ready: bool = true,
 
-    /// What the generated code hands Wraith for `setLocator`, as a library would export it.
+    /// What generated code gives Wraith for `setLocator`.
     var context: ?*anyopaque = null;
 
     var located: ?*const fn (?*anyopaque, [*:0]const u8, *const anyopaque, *usize) callconv(.c) usize = null;
@@ -987,17 +1007,17 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     const by: W.DeclFinder = .from(&finding);
     var slot: usize = 0;
     const where: Finding.Where = .{ .name = .from("one") };
-    // Missed while nothing finds it, and looked for again once something does
+    // Not found, and tried again once there's a locator
     try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
     try testing.expectEqual(1, slot);
-    // Only the plugin declaring it finds it
+    // Only the declaring plugin can use it
     try testing.expectEqual(null, api.plugins().locate("Example.Find", by).table);
     try testing.expectEqual(1, slot);
     const held = W.Api.from(&base.lifetime.handed).plugins().locate("Example.Find", by);
     try testing.expect(held.table != null);
     try testing.expectEqual(0, slot);
 
-    // Till it can tell, it's asked again each time
+    // Asked each time until it's ready
     finding.ready = false;
     try testing.expectEqual(0, Finding.located.?(Finding.context, "example.top.found", &where, &slot));
     try testing.expectEqual(0, slot);
@@ -1011,16 +1031,15 @@ test "a plugin finds its own Locates attribute for those using it, with native c
     try testing.expectEqualStrings("one", finding.name);
     try testing.expectEqual(42, @as(*const fn (i32) callconv(.c) i32, @ptrFromInt(at))(41));
 
-    // Found again once it's dropped
     held.drop();
     try testing.expectEqual(0, slot);
     try testing.expectEqual(1, finding.drops);
 
-    // Let go once the code it found for goes
+    // Dropped when the code it was for unloads
     const again = W.Api.from(&base.lifetime.handed).plugins().locate("Example.Find", by);
     const other = Finding.located.?(Finding.context, "example.top.found", &where, &slot);
     try testing.expect(other != 0);
-    // The same for whoever asks
+    // The same address for everyone
     try testing.expectEqual(other, top.lifetime.locating.addressNamed(top.lifetime.managed.checked.?, "example.top.found"));
     top.lifetime.locating.forget();
     try testing.expectEqual(0, slot);
@@ -1090,7 +1109,7 @@ test "a plugin's shaders have the libraries it sees, as Slang and by their files
     for ([_][2][]const u8{ .{ "example.top", "Acme/Noise/gone.slang" }, .{ "example.top", "Acme/Noise.slang-module" }, .{ "example.top", "Acme/Noise/../top/wrong.slang" }, .{ "example.top", "Wraith/gone.slang" }, .{ "example.apart", "Acme/Noise.slang" }, .{ "project", "project/gone.slang" } }) |gone|
         try testing.expectError(error.NotFound, readLibrary(plugins, h.runtime, io, a, gone[0], gone[1]));
 
-    // What can't be shared says which, and only where it's asked for
+    // Explains what can't be shared, only when asked for
     try h.write("noise", "noise.skry", "namespace Acme.Noise;\n[ConstantBuffer] struct Noise { at: u64 }");
     try testing.expectError(error.Failed, readLibrary(plugins, h.runtime, io, a, "example.top", "Acme/Noise.slang"));
     try testing.expectEqualStrings("Acme.Noise.Noise.at: a shader's number has to be 32 bits", rt.explanation(h.runtime, error.Failed));

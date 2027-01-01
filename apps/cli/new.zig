@@ -1,4 +1,4 @@
-//! `wraith new`: makes a plugin project, asking for what its flags don't give.
+//! `wraith new`: makes a plugin project, asking for missing options.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -18,28 +18,25 @@ const stores = games.stores;
 
 pub const Language = enum { zig, c, cpp, rust, cs, lua, js, ts };
 
-/// What builds C or C++.
 pub const Build = enum { zig, cmake };
 
-/// What runs C#.
 pub const Runtime = enum {
     /// Compiled to native code, so games need no .NET.
     aot,
 
-    /// Run by .NET, the game's or one Wraith starts.
+    /// Run by .NET, the game's or Wraith's own.
     clr,
 };
 
 const Arch = enum { x64, x86, both };
 
-/// What's given or answered.
 const Choices = struct {
     folder: ?[]const u8 = null,
     name: ?[]const u8 = null,
     title: ?[]const u8 = null,
     author: ?[]const u8 = null,
 
-    /// Its id's first part.
+    /// Starts the plugin's id.
     owner: ?[]const u8 = null,
     language: ?Language = null,
     build: ?Build = null,
@@ -48,14 +45,13 @@ const Choices = struct {
     /// An installed game's id, or an exe.
     game: ?[]const u8 = null,
 
-    /// For every game on it.
     engine: ?[]const u8 = null,
 
     arch: ?Arch = null,
     yes: bool = false,
 };
 
-/// False if it couldn't, having said why.
+/// Prints why if it fails.
 pub fn run(s: Sdk, args: []const []const u8) !bool {
     var c: Choices = .{};
     var i: usize = 0;
@@ -127,7 +123,6 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     if (language == .c or language == .cpp) c.build = c.build orelse try q.choose(Build, "Built with", .cmake);
     if (language == .cs) c.runtime = c.runtime orelse try q.choose(Runtime, "Runtime: aot needs no .NET in the game, clr reloads", .aot);
 
-    // What it's for
     var install: ?W.Install = null;
     if (c.engine == null) {
         const answer = c.game orelse try q.ask("Game: an installed game's id, its exe, or nothing for any", "");
@@ -139,7 +134,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
             install = null;
         }
     }
-    // Scripts run at any
+    // Scripts run on any
     const script: ?[]const u8 = switch (language) {
         .lua => plugins.lua,
         .js, .ts => plugins.js,
@@ -195,7 +190,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
         try s.wrong.print("can't write {s}: {t}\n", .{ whole, err });
         return false;
     };
-    // Apart, as `write` leaves out names with a dot
+    // `write` skips names starting with a dot
     const zig_built = language == .zig or c.build == .zig;
     const ignored = if (zig_built) "dist/\n.zig-cache/\nzig-out/\n" else if (language == .rust) "dist/\ntarget/\nCargo.lock\n" else if (language == .cs) "dist/\nbin/\nobj/\n" else if (language == .ts) "dist/\nnode_modules/\n" else "dist/\n";
     lib_files.writeOne(s.io, try std.fs.path.join(s.a, &.{ whole, ".gitignore" }), ignored) catch |err| {
@@ -217,14 +212,13 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
     return true;
 }
 
-/// Who this PC's signed in to wraith.io as.
 fn signedInAs(a: std.mem.Allocator) !?[]const u8 {
     const target = try installing.signInName(a, publishing.site);
     const there = os.credentials.read(a, target) catch |err| return if (err == error.OutOfMemory) err else null;
     return (there orelse return null).user;
 }
 
-/// For LuaLS, with the typings `wraith sdk` writes.
+/// For LuaLS, with typings from `wraith sdk`.
 const luarc =
     \\{
     \\    "runtime.version": "Lua 5.4",
@@ -234,7 +228,7 @@ const luarc =
     \\
 ;
 
-/// Asks on stdin, each answer typed, or takes the defaults if `in` is null.
+/// Asks on stdin. Uses defaults if `in` is null.
 const Asker = struct {
     s: Sdk,
     in: ?*std.Io.Reader,
@@ -263,7 +257,7 @@ const Asker = struct {
         }
     }
 
-    /// One of `E`'s names, asked again till it is one.
+    /// Asks until the answer is one of `E`'s names.
     fn choose(q: *Asker, comptime E: type, question: []const u8, default: E) !E {
         var names: std.ArrayList(u8) = .empty;
         inline for (@typeInfo(E).@"enum".field_names, 0..) |n, i| try names.print(q.s.a, "{s}{s}", .{ if (i > 0) ", " else "", n });
@@ -276,7 +270,7 @@ const Asker = struct {
     }
 };
 
-/// `value` as one of `E`, or null having said what it can be.
+/// Prints the choices if `value` isn't one.
 fn oneOf(s: Sdk, comptime E: type, what: []const u8, value: []const u8) !?E {
     if (std.meta.stringToEnum(E, value)) |x| return x;
     try s.wrong.print("\"{s}\" isn't a {s}. It can be", .{ value, what });
@@ -285,7 +279,6 @@ fn oneOf(s: Sdk, comptime E: type, what: []const u8, value: []const u8) !?E {
     return null;
 }
 
-/// The game installed with id `answer`, or the one whose exe it is, with what its files say.
 fn gameOf(s: Sdk, answer: []const u8) !?W.Install {
     const roots = try core.Roots.ofUser(s.a);
     const places = try stores.Places.ofMachine(s.a, try roots.addedGames(s.a));
@@ -308,14 +301,14 @@ fn gameOf(s: Sdk, answer: []const u8) !?W.Install {
     return null;
 }
 
-/// A word starting with a letter, as a Skry name is.
+/// Starts with a letter, like a Skry name.
 fn isName(name: []const u8) bool {
     if (name.len == 0 or !std.ascii.isAlphabetic(name[0])) return false;
     for (name) |c| if (!std.ascii.isAlphanumeric(c)) return false;
     return true;
 }
 
-/// `native`, or `dotnet` for C# run by .NET, for the architectures it's built for.
+/// The `native` field, or `dotnet` for C# on .NET.
 fn codeOf(a: std.mem.Allocator, module: []const u8, arch: Arch, runtime: ?Runtime) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     if (runtime == .clr) {
@@ -335,7 +328,6 @@ fn codeOf(a: std.mem.Allocator, module: []const u8, arch: Arch, runtime: ?Runtim
     return out.items;
 }
 
-/// A `targets` for installed game `g`.
 fn targetsOf(a: std.mem.Allocator, g: W.Install, arch: Arch) ![]const u8 {
     const id = g.id.slice();
     const exe = g.launch.gameExe.optional() orelse stores.exeOf(g.launch.start);
@@ -345,7 +337,6 @@ fn targetsOf(a: std.mem.Allocator, g: W.Install, arch: Arch) ![]const u8 {
     return std.fmt.allocPrint(a, "\ntargets Game {{\n    [{s}]\n    {s}: windows-{t},\n}}\n", .{ attributes.items, try nameOf(a, g.name.optional() orelse id), arch });
 }
 
-/// A `targets` for every game on engine `id`.
 fn engineTargets(a: std.mem.Allocator, id: []const u8, arch: Arch) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "\ntargets {s} {{\n", .{try nameOf(a, games.detect.rules.labelOfId(id))});
@@ -356,7 +347,7 @@ fn engineTargets(a: std.mem.Allocator, id: []const u8, arch: Arch) ![]const u8 {
     return out.items;
 }
 
-/// A Skry name from the title, with each word capitalized.
+/// Turns the title into a Skry name.
 fn nameOf(a: std.mem.Allocator, title: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var starts = true;
@@ -369,7 +360,7 @@ fn nameOf(a: std.mem.Allocator, title: []const u8) error{OutOfMemory}![]const u8
     return if (out.items.len > 0) out.items else "Mine";
 }
 
-/// `text` as it goes between a Skry string's quotes.
+/// Escapes `text` for a Skry string.
 fn skryString(a: std.mem.Allocator, text: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "{f}", .{std.zig.fmtString(text)});
 }

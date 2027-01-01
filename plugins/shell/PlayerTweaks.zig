@@ -1,4 +1,4 @@
-//! The tweaks' shortcuts, and the small list of them over the game. The list can be dragged while the bar is open. On the render thread.
+//! The tweaks' shortcuts, and their list over the game, which drags while the bar is open. Render thread only.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -18,34 +18,33 @@ const log = std.log.scoped(.tweaks);
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Whoever calls it: each frame, its list and each key.
+/// Held by all that calls it: the frame callback, the list and each key.
 refs: atomic.RefCount(u32) = .init(1),
 tweaks: Tweaks,
 context: W.InputContext = .none,
 
-/// The version of the shortcuts when last bound.
+/// The shortcuts' version when last bound.
 bound: u64 = 0,
 
 drawing: Skry.Owned = .none,
 
-/// Where the list is.
 at: Vec2f = .{ .x = 12, .y = 40 },
 
-/// Where it was when pressed.
+/// `at` when the drag started.
 from: Vec2f = .{},
 
 wants: *const Wants,
 
-/// How the player has them. Any thread.
+/// The player's settings. Any thread.
 pub const Wants = struct {
     lists: atomic.Value(bool) = .init(false),
 
-    /// A toast for each key.
+    /// Shows a toast for each key press.
     says: atomic.Value(bool) = .init(true),
 
     opacity: atomic.Value(f32) = .init(0.9),
 
-    /// Of everything over the game.
+    /// For everything over the game.
     scale: atomic.Value(f32) = .init(1),
 };
 
@@ -82,8 +81,6 @@ fn frame(p: *PlayerTweaks) void {
         p.drawing = .none;
     }
 }
-
-// Their keys
 
 const Key = struct {
     of: *PlayerTweaks,
@@ -126,7 +123,6 @@ const Key = struct {
     }
 };
 
-/// The current values, if any changed.
 fn bind(p: *PlayerTweaks) void {
     const now = hashOf(p.tweaks.all);
     if (now == p.bound) return;
@@ -135,7 +131,7 @@ fn bind(p: *PlayerTweaks) void {
     p.context = .none;
     if (now == 0) return;
     p.context = p.api.input().context(false);
-    // It's unloading
+    // The plugin is unloading
     if (p.context.table == null) return;
     for (p.tweaks.all) |*t| if (t.key.get()) |chord| {
         p.bindOne(t, chord) catch |err| log.err("can't set the key for {s}: {t}", .{ t.id.slice(), err });
@@ -147,7 +143,7 @@ fn bindOne(p: *PlayerTweaks, t: *const W.TweakInfo, chord: Ui.Chord) !void {
     _ = try p.context.bind(chord, .{}, .owned(try Key.create(p, t), Key.pressed, Key.drop));
 }
 
-/// 0 if none has one.
+/// 0 without shortcuts.
 fn hashOf(all: []const W.TweakInfo) u64 {
     var h: std.hash.Wyhash = .init(0);
     var has = false;
@@ -163,12 +159,9 @@ fn hashOf(all: []const W.TweakInfo) u64 {
     return if (has) h.final() | 1 else 0;
 }
 
-// The list
-
 const row_h = 20;
 const pad = 10;
 
-/// From a row's left to its title.
 const mark_w = 20;
 
 fn isListed(t: *const W.TweakInfo) bool {
@@ -200,7 +193,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         if (g.pressed) p.from = p.at;
         if (g.held) p.at = p.from.add(g.at.sub(g.from));
     }
-    // Held by its edges, as the screen may be smaller than it was
+    // The screen may be smaller than before
     if (p.api.graphics().frame()) |f| {
         const scale = f.dpiScale * p.wants.scale.load(.monotonic);
         p.at.x = std.math.clamp(p.at.x, 0, @max(@as(f32, @floatFromInt(f.size.width)) / scale - size.x, 0));
@@ -223,12 +216,11 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
     }
 }
 
-/// In the middle of a row from `at`.
 fn line(d: Ui.Draw, at: Vec2f, said: []const u8, style: Ui.TextStyle) void {
     _ = d.text(.{ .x = at.x, .y = at.y + @round((row_h - d.measure(said, style).y) / 2) }, said, style);
 }
 
-/// How it's doing: filled while it's on, and pointed if it runs once.
+/// Filled while on, pointed if it runs once.
 fn mark(d: Ui.Draw, at: Vec2f, t: *const W.TweakInfo) void {
     const colors = d.colors();
     const color = if (t.state == .failed) colors.danger else if (!t.on) colors.dim else if (t.state == .running) colors.success else colors.warn;

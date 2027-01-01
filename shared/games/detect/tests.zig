@@ -1,5 +1,3 @@
-//! A folder of empty files for tests to detect in.
-
 const std = @import("std");
 const testing = std.testing;
 
@@ -8,7 +6,7 @@ pub const Tree = struct {
     root: [:0]const u8,
     state: std.heap.ArenaAllocator,
 
-    /// Ending in `\` is a folder.
+    /// Paths ending in `\` are folders.
     pub fn init(files: []const []const u8) !Tree {
         const io = testing.io;
         var tmp = testing.tmpDir(.{});

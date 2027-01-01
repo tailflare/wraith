@@ -19,10 +19,10 @@ const W = @import("wraith").Wraith;
 const stack_words = 4096;
 const dump_ms = 30_000;
 
-/// How many crashes a game's folder has.
+/// Per game.
 const most_crashes = 5;
 
-/// `arena` is never freed, as a thread stuck in the display's driver may still use it.
+/// `arena` is never freed, as a stuck display driver thread may use it.
 pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, at: L.Crash) L.AfterCrash {
     const report = arena.create(Report) catch return .handBack;
     report.* = write(arena, io, at) catch return .handBack;
@@ -69,7 +69,7 @@ fn write(a: std.mem.Allocator, io: std.Io, at: L.Crash) !Report {
     const dir = std.fs.path.dirname(at.path.slice()) orelse ".";
     const cwd = std.Io.Dir.cwd();
     cwd.createDirPath(io, dir) catch {};
-    // First, as it's quick and the dump may not be
+    // First, as the dump can be slow
     var text: std.Io.Writer.Allocating = .init(a);
     r.writeText(&text.writer) catch {};
     append(io, r.files.report, text.written()) catch {};
@@ -81,7 +81,7 @@ fn write(a: std.mem.Allocator, io: std.Io, at: L.Crash) !Report {
     return r;
 }
 
-/// Appends, as a game can crash again after the first one was handled.
+/// Appends, as a game can crash again.
 fn append(io: std.Io, path: []const u8, text: []const u8) !void {
     const file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .read = true });
     defer file.close(io);
@@ -91,7 +91,7 @@ fn append(io: std.Io, path: []const u8, text: []const u8) !void {
     try file.writePositionalAll(io, text, at + gap.len);
 }
 
-/// The game, read from outside.
+/// Read from outside.
 const Game = struct {
     process: F.HANDLE,
     modules: []const Module,
@@ -108,7 +108,7 @@ const Game = struct {
         return sys.ok(Debug.ReadProcessMemory(g.process, @ptrFromInt(at), out.ptr, out.len, &n)) and n == out.len;
     }
 
-    /// All of a list, or none of it.
+    /// Empty if any of it can't be read.
     fn listAt(g: *const Game, a: std.mem.Allocator, from: anytype) []const @TypeOf(from).Item {
         const out = a.alloc(@TypeOf(from).Item, from.len) catch return &.{};
         return if (from.len == 0 or g.readInto(from.at, std.mem.sliceAsBytes(out))) out else &.{};
@@ -131,7 +131,7 @@ const Game = struct {
         return std.fmt.allocPrint(a, "{s}+0x{x}", .{ m.in.name, at - m.in.base }) catch "?";
     }
 
-    /// Words on the stack that point into code: a guess, but it needs no unwinding.
+    /// Words on the stack that point into code. A guess, without unwinding.
     fn stack(g: *Game, a: std.mem.Allocator, sp: usize) []const Report.Frame {
         var out: std.ArrayList(Report.Frame) = .empty;
         for (0..stack_words) |i| {
@@ -147,7 +147,6 @@ const Game = struct {
 const Module = struct {
     in: os.symbols.Remote.Module,
 
-    /// Its executable sections.
     code: []const Range,
 
     const Range = struct { start: usize, len: usize };
@@ -176,7 +175,7 @@ fn modulesOf(a: std.mem.Allocator, process: F.HANDLE, pid: u32) []const Module {
     return out.items;
 }
 
-/// The executable sections in a PE's headers, loaded at `base`.
+/// Executable sections from a PE's headers, loaded at `base`.
 fn codeOf(a: std.mem.Allocator, headers: []const u8, base: usize) ![]const Module.Range {
     var r: std.Io.Reader = .fixed(headers);
     if (!std.mem.eql(u8, try r.take(2), "MZ")) return error.NotPe;
@@ -206,7 +205,6 @@ fn registersOf(a: std.mem.Allocator, context: *const Debug.CONTEXT) []const Repo
     return out;
 }
 
-/// The panic message, if it's one of ours.
 fn panicOf(a: std.mem.Allocator, game: *const Game, record: *const Debug.EXCEPTION_RECORD) ?[]const u8 {
     if (@as(u32, @bitCast(@backingInt(record.ExceptionCode))) != shared.panic_code or record.NumberParameters < 2) return null;
     const text = a.alloc(u8, record.ExceptionInformation[1]) catch return "?";
@@ -243,7 +241,7 @@ fn pluginsOf(a: std.mem.Allocator, game: *const Game, from: shared.List(shared.P
     return out;
 }
 
-/// Its addresses by what has them, as Windows says.
+/// By use, from Windows.
 fn memoryOf(process: F.HANDLE) Report.Memory {
     var m: Report.Memory = .{};
     const Status = sys.Win32.System.ProcessStatus;
@@ -265,7 +263,7 @@ fn memoryOf(process: F.HANDLE) Report.Memory {
     return m;
 }
 
-/// Wraith's and its plugins' that were ever used, the biggest first.
+/// Every heap ever used, biggest first.
 fn heapsOf(a: std.mem.Allocator, game: *const Game, in: shared.Heaps) []const Report.Heap {
     var out: std.ArrayList(Report.Heap) = .empty;
     var at = game.read(usize, in.first) catch return &.{};
@@ -290,7 +288,6 @@ fn heapsOf(a: std.mem.Allocator, game: *const Game, in: shared.Heaps) []const Re
     return out.items;
 }
 
-/// In the order of their addresses.
 fn loadedOf(a: std.mem.Allocator, modules: []const Module) []const Report.Module {
     const out = a.alloc(Report.Module, modules.len) catch return &.{};
     for (modules, out) |*m, *to| to.* = .{
@@ -324,7 +321,7 @@ fn dump(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8, at:
             d.done.set();
         }
     };
-    // Outlives this if it's late
+    // Never freed, as a late thread may outlive this
     const d = a.create(Dumping) catch return false;
     d.* = .{ .a = a, .process = process, .pid = pid, .path = path, .at = at };
     const thread = os.thread.spawn("Wraith crash dump", d, Dumping.run) catch return false;
@@ -332,7 +329,7 @@ fn dump(a: std.mem.Allocator, process: F.HANDLE, pid: u32, path: []const u8, at:
     return d.done.wait(dump_ms) and d.ok;
 }
 
-/// Deletes all but the newest `count` crashes in `path`, each a base and the files beside it.
+/// Keeps the newest `count` crashes. Files with one base name are one crash.
 fn prune(a: std.mem.Allocator, io: std.Io, path: []const u8, count: usize) !void {
     var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
     defer dir.close(io);
@@ -370,7 +367,7 @@ const tests = struct {
         defer tmp.cleanup();
         const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
 
-        // What the runtime leaves
+        // As the runtime leaves it
         var stack: [8]usize = .{ 0, 0x10, here(), 0, 0, 0, 0, 0 };
         var record: Debug.EXCEPTION_RECORD = .{ .ExceptionCode = @fromBackingInt(@bitCast(@as(u32, 0xC0000005))), .NumberParameters = 2 };
         record.ExceptionInformation[0..2].* = .{ 1, 0x10 };
@@ -434,7 +431,7 @@ const tests = struct {
         defer tmp.cleanup();
         for (0..5) |i| {
             for ([_][]const u8{ shared.report_ext, shared.dump_ext }) |ext| try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "game-{d}-crash{s}", .{ i, ext }), .data = "" });
-            // Apart in time, the newest last
+            // Space out their times, newest last
             os.thread.sleepMs(20);
         }
         try tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "" });

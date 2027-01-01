@@ -1,4 +1,4 @@
-//! Somewhere plugins come from besides the site: a folder or a static site, with a `plugins-<API level>.json` like the site's, the packages, and if signed a `.sig` and `key.txt`.
+//! A source of plugins besides the site: a folder or a static site, with a `plugins-<API level>.json`, the packages, and if signed a `.sig` and `key.txt`.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -14,29 +14,26 @@ const Index = @import("shared_plugins").Index;
 
 const Repository = @This();
 
-/// The site's address, as it's built in.
 pub const site = "wraith.io";
 
 pub const key_name = "key.txt";
 
-/// One the player added, as it's saved.
 pub const Added = struct {
-    /// An `https://` URL or a folder's full path, without a slash at its end.
+    /// An `https://` URL or a folder's full path, without a trailing slash.
     address: []const u8,
 
-    /// Its public key when it was added. Null if it isn't signed.
+    /// From when it was added. Null if unsigned.
     key: ?[]const u8 = null,
 };
 
 added: Added,
 
-/// Empty if it can't be had.
+/// Empty if it can't be read.
 plugins: W.PluginIndex = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty },
 
-/// Why it can't be had, or why the copy saved last is used.
+/// Why it can't be read, or why the saved copy is used.
 problem: ?[]const u8 = null,
 
-/// `text` as an address, in `a`.
 pub fn addressOf(a: Allocator, text: []const u8, why: *Why) Error![]const u8 {
     const at = std.mem.trim(u8, text, " \t\r\n\"");
     if (std.ascii.startsWithIgnoreCase(at, "http://")) return why.fail("{s} isn't safe to get plugins from, as anyone on the way could change them. Use https", .{at});
@@ -50,12 +47,11 @@ pub fn addressOf(a: Allocator, text: []const u8, why: *Why) Error![]const u8 {
     return std.fs.path.resolve(a, &.{at}) catch return error.OutOfMemory;
 }
 
-/// Whether `a` and `b` are the same one.
 pub fn same(a: []const u8, b: []const u8) bool {
     return if (std.mem.startsWith(u8, a, "https://")) std.mem.eql(u8, a, b) else std.ascii.eqlIgnoreCase(a, b);
 }
 
-/// The repository at `address`, with its key if it has one. Fails if there's none there for this Wraith.
+/// Fails if it has nothing for this Wraith.
 pub fn look(a: Allocator, api: *const Api, io: std.Io, address: []const u8, why: *Why) Error!Repository {
     const key = if (try install.fetch.textIfAny(a, io, try fileIn(a, address, key_name), why)) |text| std.mem.trim(u8, text, " \t\r\n") else null;
     const at = try fileIn(a, address, root.plugins_name);
@@ -64,7 +60,7 @@ pub fn look(a: Allocator, api: *const Api, io: std.Io, address: []const u8, why:
     return .{ .added = .{ .address = address, .key = key }, .plugins = try parse(a, api, got.text, address, why) };
 }
 
-/// Each of `all`, or the copies saved in `folder` last of those that can't be had. `a` is a threadsafe arena.
+/// Falls back to the last copy in `folder`. `a` is a threadsafe arena.
 pub fn getAll(a: Allocator, api: *const Api, io: std.Io, all: []const Added, folder: []const u8) error{OutOfMemory}![]Repository {
     const got = try a.alloc(root.Got, all.len);
     var group: std.Io.Group = .init;
@@ -88,7 +84,6 @@ pub fn getAll(a: Allocator, api: *const Api, io: std.Io, all: []const Added, fol
     return out;
 }
 
-/// Each of `all` as it's saved in `folder`, without asking for new ones.
 pub fn getAllSaved(a: Allocator, api: *const Api, io: std.Io, all: []const Added, folder: []const u8) error{OutOfMemory}![]Repository {
     const out = try a.alloc(Repository, all.len);
     for (out, all) |*r, x| {
@@ -104,7 +99,7 @@ fn readSaved(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, x: A
     return parse(a, api, file.text, x.address, &why) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-/// What was got of `x`, saved in `folder` if it can be read.
+/// Saves the download in `folder` if it's valid.
 fn readAndSave(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, x: Added, got: *const root.Got, why: *Why) Error!W.PluginIndex {
     const file = got.file catch |err| {
         why.text = got.why.text;
@@ -119,7 +114,6 @@ fn parse(a: Allocator, api: *const Api, text: []const u8, address: []const u8, w
     return try Index.read(a, api, text) orelse why.fail("{s} has a {s} Wraith can't read", .{ address, root.plugins_name });
 }
 
-/// Where the copy of the one at `address` is saved in `folder`.
 fn savedIn(a: Allocator, folder: []const u8, address: []const u8) error{OutOfMemory}![]const u8 {
     const lower = try std.ascii.allocLowerString(a, address);
     var sum: [32]u8 = undefined;
@@ -127,7 +121,7 @@ fn savedIn(a: Allocator, folder: []const u8, address: []const u8) error{OutOfMem
     return std.fs.path.join(a, &.{ folder, "repositories", &std.fmt.bytesToHex(sum, .lower) });
 }
 
-/// Where `file`, a release's, is in the one at `address`. It's beside the index or on the web, never elsewhere on this PC.
+/// Must be beside the index or on the web, never elsewhere on this PC.
 pub fn fileIn(a: Allocator, address: []const u8, file: []const u8) error{OutOfMemory}![]const u8 {
     return std.mem.join(a, "/", &.{ address, file });
 }
@@ -195,7 +189,7 @@ const tests = struct {
         try testing.expectEqual(1, all[2].plugins.plugins.len);
         try testing.expectEqual(0, all[1].plugins.plugins.len);
 
-        // Signed by another key since, so it's not read
+        // Now signed by another key, so it's not read
         const other = install.keys.generate(io);
         try publish(io, in_signed, &other, "{\"plugins\":[],\"disabled\":[],\"pulled\":[]}");
         const forged = try getAll(a, &api, io, &.{x.added}, saved);

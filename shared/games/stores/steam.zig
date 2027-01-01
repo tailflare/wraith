@@ -59,7 +59,7 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: stores.Places, int
     }
 }
 
-/// Steam's folder, then each in `libraryfolders.vdf`, once.
+/// Steam's own first, without duplicates.
 fn libraries(arena: std.mem.Allocator, io: std.Io, steam_dir: []const u8) stores.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(arena, steam_dir);
@@ -70,7 +70,6 @@ fn libraries(arena: std.mem.Allocator, io: std.Io, steam_dir: []const u8) stores
             .object => |o| o.string("path") orelse continue,
             .string => continue,
         };
-        // Only absolute paths can be found again
         if (!std.fs.path.isAbsolute(library)) continue;
         for (out.items) |seen| {
             if (std.ascii.eqlIgnoreCase(files.trimDir(seen), files.trimDir(library))) break;
@@ -79,7 +78,7 @@ fn libraries(arena: std.mem.Allocator, io: std.Io, steam_dir: []const u8) stores
     return out.items;
 }
 
-/// In `<library>\steamapps\common\<folder>`, by the manifest with that folder.
+/// By the folder in `<library>\steamapps\common\<folder>`.
 pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, _: stores.Places) stores.Error!?stores.Found {
     var dirs = @import("lib_os").path.ancestors(exe, std.math.maxInt(usize));
     while (dirs.next()) |dir| {
@@ -128,14 +127,13 @@ fn lastPlayed(app: vdf.Object) ?i64 {
     return if (at > 0) at else null;
 }
 
-/// A tall picture for a tile, or a wide one for a banner.
 pub const Shape = enum { tall, wide };
 
-/// Steam's file names, best first, then the other shape as a fallback. Newer Steam often only has the 460x215 `library_header.jpg`.
+/// Best first, then the other shape. Newer Steam often only has the 460x215 `library_header.jpg`.
 const tall_names = [_][]const u8{ "library_600x900.jpg", "library_600x900_2x.jpg", "library_capsule.jpg", "header.jpg", "library_header.jpg", "library_hero.jpg" };
 const wide_names = [_][]const u8{ "library_hero.jpg", "header.jpg", "library_header.jpg", "library_600x900.jpg", "library_capsule.jpg" };
 
-/// The path of `appid`'s picture in Steam's library cache under `root`, either layout, or null.
+/// In Steam's library cache under `root`, in either layout.
 pub fn art(arena: std.mem.Allocator, io: std.Io, root: []const u8, appid: []const u8, shape: Shape) stores.Error!?[]const u8 {
     if (appid.len == 0) return null;
     for (appid) |c| if (!std.ascii.isDigit(c)) return null;

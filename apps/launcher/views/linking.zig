@@ -29,7 +29,7 @@ pub fn show(p: Page, ui: Ui.View) !void {
         o.with(.{ .grow = 1 }).text(name);
     }
     if (l.list.heard and shown == 0) p.note(rows, "No games found.");
-    // Fills what's left, so nothing moves as fewer are found
+    // Keeps the layout still when fewer match
     rows.canvas(0, .none);
 
     const ends = d.row();

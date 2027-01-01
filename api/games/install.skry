@@ -2,12 +2,11 @@ namespace Wraith;
 
 enum Arch { x86, x64 }
 
-/// An anti-cheat detection found.
 struct AntiCheat {
     id: string,
     label: string,
 
-    /// What gave it away.
+    /// The file it was detected by.
     file: string,
 }
 
@@ -22,7 +21,7 @@ struct EngineInfo {
     /// Like `2021.3.16`.
     version: ?string,
 
-    /// The file that gave it away, if found from files.
+    /// The file it was detected by, if any.
     file: ?string,
 }
 
@@ -34,7 +33,7 @@ union Start: StartKind { store: string, exe: string, none }
 struct Launch {
     start: Start,
 
-    /// Null if not known, so the player has to choose.
+    /// Null if unknown, so the player has to choose.
     gameExe: ?string,
 }
 
@@ -50,7 +49,7 @@ struct Install {
     dir: string,
     launch: Launch,
 
-    /// The game it is, by id, if Wraith knows it.
+    /// The game's id, if Wraith knows it.
     game: ?string,
 
     /// The store's build, like `steam:18234455`.
@@ -69,11 +68,10 @@ struct Install {
     arch: ?Arch,
 }
 
-/// An exe in an install's folder.
 struct Exe {
     path: string,
     size: u64,
 
-    /// The one the store starts.
+    /// The store starts it.
     store: bool,
 }

@@ -1,4 +1,4 @@
-//! Where plugins come from: wraith.io, and what the player adds.
+//! Where plugins come from: wraith.io and ones the player adds.
 
 const std = @import("std");
 const C = @import("shared_commands").Commands;
@@ -10,12 +10,10 @@ const Repositories = @This();
 
 m: *Model,
 
-/// The player's looking at them.
 is_open: bool = false,
 
 list: Cached(C.Repository, "Wraith.Commands.Repository") = .{},
 
-/// The address being typed.
 typed: std.ArrayList(u8) = .empty,
 
 adding: bool = false,
@@ -37,7 +35,7 @@ pub fn close(r: *Repositories) void {
     r.m.changed();
 }
 
-/// Again, if they're shown.
+/// Only if it's open.
 pub fn load(r: *Repositories) void {
     const d = r.m.daemon orelse return;
     if (r.is_open) r.m.calls.askQuietly(d.repositories(), r, heard);
@@ -75,7 +73,7 @@ fn add(r: *Repositories, address: []const u8) void {
 
 fn added(r: *Repositories, answer: ?C.Repository) void {
     r.adding = false;
-    // What was typed stays, to be put right
+    // The player can fix it
     if (answer != null) r.typed.clearRetainingCapacity();
     r.load();
     r.m.changed();

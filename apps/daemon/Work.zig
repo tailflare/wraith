@@ -1,4 +1,4 @@
-//! What's being done to plugins, for `pluginWork`, whoever asked for it.
+//! Tracks installs and updates of plugins, for `pluginWork`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,7 +18,7 @@ changes: *Changes,
 lock: os.sync.Mutex = .{},
 doing: W.PluginDoing = .nothing,
 
-/// Ours.
+/// We free it.
 id: []u8 = &.{},
 title: []u8 = &.{},
 done: u64 = 0,
@@ -29,7 +29,7 @@ pub fn deinit(w: *Work) void {
     w.gpa.free(w.title);
 }
 
-/// Now doing `doing` to `id`, called `title`, or to several if `id`'s empty.
+/// An empty `id` means several plugins.
 pub fn begin(w: *Work, doing: W.PluginDoing, id: []const u8, title: []const u8) void {
     const id_copy = w.gpa.dupe(u8, id) catch return;
     const title_copy = w.gpa.dupe(u8, title) catch return w.gpa.free(id_copy);
@@ -47,12 +47,11 @@ pub fn begin(w: *Work, doing: W.PluginDoing, id: []const u8, title: []const u8) 
     w.changes.mark(.plugin_work);
 }
 
-/// Done with what `begin` said.
 pub fn end(w: *Work) void {
     w.begin(.nothing, "", "");
 }
 
-/// Tells each plugin download to `w`.
+/// Reports plugin download progress to `w`.
 pub fn report(w: *Work) catalog.installs.Report {
     return .{ .ctx = w, .getting = getting, .progress = progress };
 }
@@ -68,7 +67,7 @@ fn progress(ctx: ?*anyopaque, done: u64, total: u64) void {
     {
         w.lock.lock();
         defer w.lock.unlock();
-        // Told a few hundred times at most, rather than for each piece
+        // At most about 250 reports
         if (w.total == total and done != total and done -| w.done < total / 250) return;
         w.done = done;
         w.total = total;
@@ -76,7 +75,6 @@ fn progress(ctx: ?*anyopaque, done: u64, total: u64) void {
     w.changes.mark(.plugin_work);
 }
 
-/// Settles `resolver` with how it is now.
 pub fn answer(w: *Work, resolver: rt.Resolver) void {
     w.lock.lock();
     defer w.lock.unlock();

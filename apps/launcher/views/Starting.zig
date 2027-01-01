@@ -1,4 +1,4 @@
-//! A game starting, over its picture: the ghost with the step it's on, then a glitch as Wraith attaches.
+//! A starting game over its picture: a ghost and the step, then a glitch.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -12,14 +12,14 @@ const Ui = kit.Ui;
 
 const Starting = @This();
 
-/// How long the ghost takes to come or go, then the glitch, in seconds.
+/// For the ghost to appear or go, in seconds.
 const goes = 0.3;
 const glitches = 0.4;
 
-/// How long all of it takes once Wraith's in.
+/// After Wraith attaches, in milliseconds.
 pub const ends_ms = @as(comptime_int, (goes + glitches) * 1000);
 
-/// Of `ease`, unlike any its canvas has.
+/// For `ease`. Unique on the canvas.
 const there_id = 0x7374_6172_7401;
 const in_id = 0x7374_6172_7402;
 
@@ -30,7 +30,6 @@ says: []const u8 = "",
 
 more: []const u8 = "",
 
-/// Wraith's in it.
 in: bool,
 
 pub fn of(m: *const Model, g: *const W.Install) !Starting {
@@ -62,7 +61,6 @@ pub fn deinit(s: *const Starting) void {
     s.a.free(s.more);
 }
 
-/// The store that starts it, if one does.
 fn storeOf(m: *const Model, g: *const W.Install) ?[]const u8 {
     if (m.prefs.of(g.id.slice()).start != .usual) return null;
     switch (g.launch.start.get() orelse return null) {
@@ -73,15 +71,14 @@ fn storeOf(m: *const Model, g: *const W.Install) ?[]const u8 {
     return store.label();
 }
 
-/// How it is this frame.
 pub const Now = struct {
-    /// From 0 to 1.
+    /// The ghost, from 0 to 1.
     there: f32,
 
     /// Null while the picture's still.
     jolt: ?Jolt,
 
-    /// Draws the picture with `drawn`, cut in strips while it glitches.
+    /// Cuts `drawn` into strips while it glitches.
     pub fn picture(n: Now, d: Ui.Draw, size: Vec2f, ctx: anytype, drawn: fn (@TypeOf(ctx), Ui.Draw) void) void {
         const j = n.jolt orelse return drawn(ctx, d);
         var from: f32 = 0;
@@ -93,7 +90,7 @@ pub const Now = struct {
 };
 
 const Jolt = struct {
-    /// Where the strips meet, and how far each moves, as parts of its size.
+    /// Where strips meet and how far each moves, as fractions.
     cuts: [2]f32,
     by: [3]f32,
 
@@ -113,14 +110,14 @@ pub fn now(s: *const Starting, d: Ui.Draw) Now {
     return .{ .there = there, .jolt = if (s.in and !kit.motion.isReduced()) joltAt(in) else null };
 }
 
-/// `in` from 0 to 1, the first of it the ghost's going.
+/// From 0 to 1. The ghost fades first.
 fn joltAt(in: f32) ?Jolt {
     const t = (in * (goes + glitches) - goes) / glitches;
     if (t < 0 or in >= 1) return null;
     return jolts[@min(jolts.len - 1, @as(usize, @intFromFloat(t * jolts.len)))];
 }
 
-/// Over the picture, inside `edge`, with the ghost around `middle` in `room` across.
+/// The ghost is at `middle`, in `room` across.
 pub fn draw(s: *const Starting, d: Ui.Draw, n: Now, edge: []const Vec2f, middle: Vec2f, room: f32, side: f32) void {
     const c = d.colors();
     if (n.jolt) |j| switch (j.tint) {
@@ -130,7 +127,7 @@ pub fn draw(s: *const Starting, d: Ui.Draw, n: Now, edge: []const Vec2f, middle:
     };
     if (n.there <= 0) return;
     d.shape(edge, colors.fade(c.bg, 0.55 * n.there));
-    // Its size is how it comes and goes
+    // It grows and shrinks with visibility
     const grown: f32 = if (!kit.motion.isReduced()) n.there else if (s.says.len > 0) 1 else 0;
     if (grown > 0.05) d.mascot(middle, side * grown, .color, true);
     if (s.says.len == 0) return;

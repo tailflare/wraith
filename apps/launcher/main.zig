@@ -1,5 +1,5 @@
-//! `wraith-launcher.exe`: the player's games, using the daemon. `--tray` starts it in the tray.
-//! Only one runs. A second one passes on its link or `.wrp` and exits.
+//! `wraith-launcher.exe`: the player's games. `--tray` starts it in the tray.
+//! Only one runs. A second passes on its link or `.wrp` and exits.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,7 @@ const App = @import("App.zig");
 const HiDpi = os.sys.Win32.UI.HiDpi;
 const log = std.log.scoped(.launcher);
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = core;
 }
@@ -40,7 +40,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
-    // Drawn at each monitor's own scale, so its text is sharp
+    // Sharp text at each monitor's scale
     _ = HiDpi.SetProcessDpiAwarenessContext(HiDpi.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     // When started in the tray, do nothing if it's already running
@@ -61,14 +61,14 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// Has `.wrp` files open in an installed Wraith, for one installed before setup did.
+/// Registers `.wrp` files, for installs from before setup did.
 fn openFiles(arena: std.mem.Allocator, io: std.Io) !void {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, arena)) orelse return;
     const install = try Install.of(arena, io, bin) orelse return;
     try (installing.desktop.Files{}).registerFirst(arena, try install.entry(arena));
 }
 
-/// The version that's just been installed, once the old daemon's gone, as this one would start it.
+/// Waits for the old daemon to exit, or the new launcher would connect to it.
 fn startNewer(arena: std.mem.Allocator, io: std.Io, r: App.Restart) !void {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, arena)) orelse return;
     const install = try Install.of(arena, io, bin) orelse return;
@@ -78,7 +78,7 @@ fn startNewer(arena: std.mem.Allocator, io: std.Io, r: App.Restart) !void {
     started.close();
 }
 
-/// To the running launcher, which comes to the front. It may still be starting.
+/// The running launcher comes to the front. It may still be starting.
 fn handOver(io: std.Io, link: []const u8) u8 {
     for (0..20) |_| {
         if (window.Single.handOver(App.name, link)) return 0;

@@ -1,4 +1,4 @@
-//! Compiles what `Wraith.ShaderSource` says with Slang, for the helper and `build/shaders.zig`.
+//! Compiles a `Wraith.ShaderSource` with Slang, for the helper and `build/shaders.zig`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,11 +10,11 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 
-/// Slang, loaded for good.
+/// Never unloaded.
 pub const Compiler = struct {
     global: *S.IGlobalSession,
 
-    /// `slang` and `dxc` are the folders their DLLs are in, as whole paths.
+    /// Both are full paths of folders with DLLs.
     pub fn init(a: Allocator, slang: []const u8, dxc: []const u8) error{ OutOfMemory, NotLoaded }!Compiler {
         const dll = try std.fs.path.join(a, &.{ slang, "slang.dll" });
         defer a.free(dll);
@@ -30,7 +30,7 @@ pub const Compiler = struct {
         return .{ .global = global.? };
     }
 
-    /// Compiles `source`. Includes come from `files`, or disk if null. The result is in `a`, an arena.
+    /// Includes come from `files`, or disk if null. The result is in `a`, an arena.
     pub fn compile(c: Compiler, a: Allocator, source: W.ShaderSource, files: ?Files) error{OutOfMemory}!Made {
         var said: Said = .{ .a = a };
         var made: Made = .{};
@@ -49,7 +49,7 @@ pub const Compiler = struct {
             .dxil => .{ .SLANG_DXIL, "sm_6_0" },
             .spirv => .{ .SLANG_SPIRV, "sm_6_0" },
             .glsl => .{ .SLANG_GLSL, "glsl_450" },
-            // Its built-in ones are too old for Slang, so this only lists what it generates for
+            // Slang's own D3D9 profiles are too old, so this is only its HLSL target
             .d3d9 => .{ .SLANG_HLSL, "sm_4_0" },
             _ => return said.wrong("unknown target", .{}),
         };
@@ -126,7 +126,6 @@ pub const Compiler = struct {
 };
 
 pub const Made = struct {
-    /// Null if it didn't compile.
     bytecode: ?[]const u8 = null,
 
     messages: []const W.ShaderMessage = &.{},
@@ -134,7 +133,7 @@ pub const Made = struct {
     /// D3D9's alone.
     registers: []const W.ShaderRegister = &.{},
 
-    /// As JSON, as `slangc -reflection-json` writes it. Empty if it didn't compile, or for D3D9.
+    /// Like `slangc -reflection-json`. Empty for D3D9, or if it didn't compile.
     reflection: []const u8 = "",
 
     pub fn compiled(m: *const Made) W.ShaderCompiled {
@@ -142,23 +141,23 @@ pub const Made = struct {
     }
 };
 
-/// The folder Slang looks in for what isn't beside a file, which starts with a library's name.
+/// Slang's search folder, for includes that aren't beside the file.
 const libraries = "library:";
 
-/// `path` relative to that, with `/`, if it's inside.
+/// Null if `path` is outside it.
 fn inLibrary(path: []const u8) ?[]const u8 {
     return if (std.mem.startsWith(u8, path, libraries)) std.mem.trimStart(u8, path[libraries.len..], "/\\") else null;
 }
 
-/// Where what a shader includes is.
+/// Reads what a shader includes.
 pub const Files = struct {
     context: *anyopaque,
 
-    /// Reads the file at `path`, a full path or a library's, like `Acme/Noise.slang`. `why` has any problem.
+    /// `path` is full, or a library's, like `Acme/Noise.slang`. `why` has any problem.
     read: *const fn (context: *anyopaque, a: Allocator, path: []const u8, why: *[]const u8) W.FilesError.Error![]const u8,
 };
 
-/// `Files` as Slang has them. It outlives the session.
+/// `Files` as Slang's file system. Must outlive the session.
 const System = struct {
     vtbl: *const S.ISlangFileSystem.VTable = &S.ISlangFileSystem.Impl(System).vtable,
     files: Files,
@@ -201,7 +200,7 @@ const System = struct {
     }
 };
 
-/// Everything Slang and the compilers it calls said.
+/// Messages from Slang and the compilers it calls.
 const Said = struct {
     a: Allocator,
     text: std.ArrayList(u8) = .empty,
@@ -261,7 +260,7 @@ fn messagesOf(a: Allocator, text: []const u8, failed: bool) error{OutOfMemory}![
             } else l.text = .from(try std.fmt.allocPrint(a, "{s}\n{s}({d},{d}): {s}", .{ before, m.file.slice(), m.line, m.column, m.text.slice() }));
             continue;
         }
-        // FXC says some over and over
+        // FXC repeats some messages
         for (out.items) |o| if (o.line == m.line and o.column == m.column and o.warning == m.warning and std.mem.eql(u8, o.file.slice(), m.file.slice()) and std.mem.eql(u8, o.text.slice(), m.text.slice())) continue :next;
         try out.append(a, m);
     }
@@ -271,7 +270,7 @@ fn messagesOf(a: Allocator, text: []const u8, failed: bool) error{OutOfMemory}![
     return out.items;
 }
 
-/// Extra messages from Slang after the real error, about our file name and giving up.
+/// Slang's messages after the real error, about our file name and giving up.
 fn aftermath(text: []const u8) bool {
     return std.mem.eql(u8, text, "import failed due to compilation error") or std.mem.eql(u8, text, "compilation ceased");
 }
@@ -304,7 +303,7 @@ fn prefixed(line: []const u8) ?Read {
         var place = std.mem.splitAny(u8, line[open + 1 .. end], ",-");
         const at = std.fmt.parseInt(u32, place.first(), 10) catch return null;
         const column = std.fmt.parseInt(u32, place.next() orelse "0", 10) catch 0;
-        // After the compiler's name, like `fxc 47.0: `
+        // Skip the compiler's name
         const start = if (std.mem.indexOf(u8, line[0..open], ": ")) |i| i + 2 else 0;
         return .{ .{ .warning = warning, .file = .from(line[start..open]), .line = at, .column = column, .text = .from(line[end + mark.len ..]) }, .whole };
     }

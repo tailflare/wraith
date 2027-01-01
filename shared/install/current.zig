@@ -1,8 +1,7 @@
-//! Which of an install's versions is in use. On std alone, as the proxies use it too.
+//! Which of an install's versions is in use. Only uses std, for the proxies.
 
 const std = @import("std");
 
-/// An install's folder of versions.
 pub const versions = "versions";
 
 /// The file in `versions` naming the one in use.
@@ -18,14 +17,13 @@ pub fn version(a: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMem
     return if (isVersion(said)) try a.dupe(u8, said) else null;
 }
 
-/// The folder of that version's programs.
 pub fn bin(a: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMemory}!?[]const u8 {
     const v = try version(a, io, dir) orelse return null;
     defer a.free(v);
     return try std.fs.path.join(a, &.{ dir, versions, v, "bin" });
 }
 
-/// Like `1.2.3` or `1.2.3-alpha.1`, so it's safe as a folder's name too.
+/// Like `1.2.3` or `1.2.3-alpha.1`, all safe as folder names.
 pub fn isVersion(text: []const u8) bool {
     _ = std.SemanticVersion.parse(text) catch return false;
     return true;

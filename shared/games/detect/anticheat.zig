@@ -19,7 +19,7 @@ pub fn of(name: []const u8) ?AntiCheat {
     return null;
 }
 
-/// For drivers known by their file's path. NetEase's loads from a temp folder as `NEP<random>.sys`.
+/// For drivers known by their path. NetEase's loads from a temp folder as `NEP<random>.sys`.
 pub fn ofDriverPath(path: []const u8) ?AntiCheat {
     const file = path[(std.mem.lastIndexOfAny(u8, path, "\\/") orelse return null) + 1 ..];
     const dir = path[0 .. path.len - file.len - 1];
@@ -28,7 +28,7 @@ pub fn ofDriverPath(path: []const u8) ?AntiCheat {
     return null;
 }
 
-/// Each product once, with the first file that gave it away.
+/// With the first file that gave it away.
 pub const List = struct {
     items: std.ArrayList(W.AntiCheat) = .empty,
 
@@ -82,13 +82,12 @@ fn walk(arena: std.mem.Allocator, io: std.Io, path: []const u8, depth: usize, bu
     }
 }
 
-/// Running anywhere on the machine: processes and drivers, rather than with one game.
+/// Anti-cheat running on the PC, for any game.
 pub fn system(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const W.AntiCheat {
     var list: List = .{};
     var processes: os.process.Processes = try .init();
     defer processes.deinit();
     while (processes.next()) |p| try list.check(arena, p.name);
-    // Some drivers only give themselves away by where their file is
     for (try os.drivers.runningAlloc(arena)) |name| {
         try list.check(arena, name);
         try list.check(arena, try std.mem.concat(arena, u8, &.{ name, ".sys" }));

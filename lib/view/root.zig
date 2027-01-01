@@ -1,4 +1,4 @@
-//! Helpers for building panels with `Wraith.Ui.View`, for plugins too. Draws nothing.
+//! Helpers for building panels, for plugins too. Draws nothing.
 
 pub const handlers = @import("handlers.zig");
 pub const parts = @import("parts.zig");

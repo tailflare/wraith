@@ -31,7 +31,7 @@ pub const Clues = struct {
     hints: Hints = .empty,
     windowed: bool = false,
 
-    /// Something only games are made with.
+    /// Only games use its engine.
     engine: bool = false,
 
     anticheat: bool = false,
@@ -57,7 +57,7 @@ pub fn score(c: Clues) i32 {
     return total + graphics;
 }
 
-/// Plenty that isn't a game draws with Direct3D and reads gamepads, so that alone isn't enough.
+/// Many other programs use Direct3D and gamepads, so those alone aren't enough.
 pub fn isLikely(c: Clues) bool {
     const telling: Hints = .initMany(&.{ .steam, .epic, .gog, .xbox, .middleware });
     return score(c) >= rules.likely_score and (c.engine or c.anticheat or c.hints.intersectWith(telling).count() != 0);

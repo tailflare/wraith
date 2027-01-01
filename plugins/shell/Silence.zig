@@ -1,4 +1,4 @@
-//! Something of the game's that's off while it isn't in use, or always, as the player has it.
+//! Turns something of the game's off while not in use, or always, per the setting.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -11,20 +11,20 @@ const Silence = @This();
 
 const io = @import("shared_builtin").io;
 
-/// How often the focus is looked at, as a game in the background may not be drawing.
+/// Not per frame, as a game in the background may not draw.
 const look_ns = 100 * std.time.ns_per_ms;
 
 api: W.Api,
 
-/// Turns it off till what's returned is dropped.
+/// Off until the returned value is dropped.
 hold: *const fn (api: W.Api) Skry.Owned,
 
-/// What looks at the focus, while that matters.
+/// Checks the focus, while that matters.
 looking: W.TaskGroup = .none,
 
 when: atomic.Value(When) = .init(.always),
 
-/// For what follows.
+/// Guards the fields below.
 lock: std.Io.Mutex = .init,
 never: Skry.Owned = .none,
 is_looking: bool = false,
@@ -35,7 +35,7 @@ pub fn start(s: *Silence, when: When) !void {
     s.follow(when);
 }
 
-/// In a task.
+/// Call in a task.
 pub fn stop(s: *Silence) void {
     s.when.store(.always, .release);
     s.looking.drop();
@@ -52,7 +52,7 @@ pub fn follow(s: *Silence, when: When) void {
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
     s.when.store(when, .release);
-    // Held as other settings change, so an unmuted game stays so
+    // Once, so changing other settings doesn't mute it again
     if (when != .never) end(&s.never) else if (s.never.table == null) s.never = s.hold(s.api);
     if (isByFocus(when) and !s.is_looking) s.is_looking = s.looking.start(.init(s, look));
 }
@@ -61,7 +61,6 @@ fn isByFocus(when: When) bool {
     return when == .game or when == .gameOrWraith;
 }
 
-/// A task that runs while the focus matters.
 fn look(s: *Silence) void {
     var held: Skry.Owned = .none;
     defer held.drop();
@@ -71,12 +70,12 @@ fn look(s: *Silence) void {
         if (!isByFocus(when)) {
             s.lock.lockUncancelable(io);
             defer s.lock.unlock(io);
-            // Changed again in the meantime
+            // The setting changed again
             if (isByFocus(s.when.load(.acquire))) continue;
             s.is_looking = false;
             return;
         }
-        // Its window isn't known until it's drawn
+        // The game's window isn't known until it draws
         const away = s.api.time().frames().count() > 0 and !isUsed(s.api.windows(), when);
         // Briefly nothing has the focus when it moves between windows
         if (away and was_away and held.table == null) held = s.hold(s.api);
@@ -86,7 +85,7 @@ fn look(s: *Silence) void {
     }
 }
 
-/// What has to be for it to be on has the focus.
+/// The window `when` needs has the focus.
 fn isUsed(windows: W.Windows, when: When) bool {
     const front = windows.focused();
     return front != 0 and (when != .game or front == windows.game());

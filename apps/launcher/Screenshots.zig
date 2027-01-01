@@ -1,4 +1,4 @@
-//! Print Screen screenshots of all monitors, the one with the mouse with Ctrl, or the front window with Alt. Saves a PNG and optionally an EXR, and copies it. Uses the in-game screenshot settings.
+//! Print Screen captures all monitors, Ctrl the one under the mouse, Alt the front window. Uses the in-game settings.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,7 @@ const log = std.log.scoped(.screenshots);
 
 const Screenshots = @This();
 
-/// Brightness left unchanged when tone mapping, with white as 1.
+/// Tone mapping changes values above this. White is 1.
 const knee = 0.8;
 
 const title = "Screenshot";
@@ -29,12 +29,11 @@ const title = "Screenshot";
 a: std.mem.Allocator,
 io: std.Io,
 
-/// What its toasts are drawn with.
 looks: kit.ToastWindow.Options,
 
-// The model's thread's
+// Model thread only
 
-/// What says how each went, while it's on.
+/// Null while off.
 toasts: ?*kit.ToastWindow = null,
 
 keys: ?*window.Thread = null,
@@ -45,18 +44,17 @@ hook: ?M.HHOOK = null,
 held: bool = false,
 shooting: ?os.thread.Thread = null,
 
-/// One's being taken or saved.
+/// One is being taken or saved.
 busy: os.atomic.Value(bool) = .init(false),
 
-/// What the one being taken is of.
 of: Of = .monitors,
 
 const Of = union(enum) { monitors, monitor: math.Rect, window: F.HWND };
 
-/// Whose the key is, as Windows tells the hook nothing of it. Only its thread's.
+/// Owns the hook, as Windows passes it no context. Hook thread only.
 var current: ?*Screenshots = null;
 
-/// On or off. Nothing if it's so already.
+/// Does nothing if it's already so.
 pub fn turn(s: *Screenshots, on: bool) void {
     if (!on) {
         s.failed = false;
@@ -73,7 +71,7 @@ pub fn turn(s: *Screenshots, on: bool) void {
     if (s.hook == null) s.broke(error.NoHook);
 }
 
-/// Logs the error once, until it's turned on again.
+/// Logs once until it's turned on again.
 fn broke(s: *Screenshots, err: anyerror) void {
     log.err("can't use Print Screen: {t}", .{err});
     _ = s.say(.{ .kind = .failure, .title = .from("Screenshots are off"), .text = .from("Windows won't let Wraith use the Print Screen key."), .seconds = 8 });
@@ -88,7 +86,7 @@ pub fn stop(s: *Screenshots) void {
     s.toasts = null;
 }
 
-/// Its id, or 0 with nothing to say it. Any thread while it's on.
+/// Returns the toast's id, or 0 without a window. Any thread while on.
 fn say(s: *Screenshots, toast: Ui.Toast) u32 {
     return if (s.toasts) |t| t.push(toast) else 0;
 }
@@ -100,7 +98,7 @@ fn stopKeys(s: *Screenshots) void {
     t.stop();
 }
 
-// On the keys' thread
+// Key hook's thread
 
 fn listen(s: *Screenshots) void {
     current = s;
@@ -124,7 +122,7 @@ fn onKey(code: i32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi) F.LRESULT {
     return M.CallNextHookEx(sys.none(M.HHOOK), code, w, l);
 }
 
-/// Whether it's taken from everyone else.
+/// True hides the key from other programs.
 fn key(s: *Screenshots, down: bool, alt: bool) bool {
     if (!down) {
         defer s.held = false;
@@ -152,7 +150,7 @@ fn key(s: *Screenshots, down: bool, alt: bool) bool {
     return true;
 }
 
-// Runs on its own thread
+// On its own thread
 
 fn shoot(s: *Screenshots) void {
     defer s.busy.store(false, .release);
@@ -174,7 +172,7 @@ fn shoot(s: *Screenshots) void {
 
 const Said = struct { kind: Ui.ToastKind, text: []const u8 };
 
-/// What to say of it, in place of `toast`, which says it's being saved.
+/// Returns the message to replace `toast`.
 fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
     const saving: Ui.Toast = .{ .title = .from(title), .text = .from("Saving..."), .seconds = 0 };
     const unseen = if (s.toasts) |t| t.unseen else false;
@@ -186,7 +184,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
         .window => |w| frameOf(w),
     });
     defer shot.deinit();
-    // Hide our window, as it'd be in the picture
+    // Show it after, to keep it out of the picture
     if (!unseen) toast.* = s.say(saving);
 
     var wrong: std.ArrayList(u8) = .empty;
@@ -203,7 +201,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
         .height = shot.height,
         .format = .r16g16b16a16_sfloat,
         .space = .scrgb,
-        // The brightness of SDR white
+        // SDR white, in nits
         .white = 80,
         .knee = knee,
         .pixels = std.mem.sliceAsBytes(shot.pixels),
@@ -211,7 +209,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
     var exr: File = .{ .s = s, .image = image, .kind = .exr, .path = try std.mem.concat(a, u8, &.{ path, ".exr" }) };
     if (want.exr) exr.start();
     defer exr.wait();
-    // Tone mapped once, for both that need it
+    // Once, for the PNG and the clipboard
     const flat = try images.convert(s.a, s.io, image, .b8g8r8a8_unorm);
     defer s.a.free(flat.pixels);
     var png: File = .{ .s = s, .image = flat, .kind = .png, .path = try std.mem.concat(a, u8, &.{ path, ".png" }) };
@@ -228,7 +226,7 @@ fn take(s: *Screenshots, a: std.mem.Allocator, toast: *u32) !Said {
     };
 }
 
-/// A file being written on its own thread.
+/// Written on its own thread.
 const File = struct {
     s: *Screenshots,
     image: images.Image,
@@ -263,14 +261,14 @@ const File = struct {
     }
 };
 
-/// What the player's set in game for every game. Only the game writes it.
+/// Only the game writes them.
 fn settings(a: std.mem.Allocator, io: std.Io) !Settings {
     const path = try (try core.Roots.ofUser(a)).chosen(a, null);
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| return if (err == error.FileNotFound) .{} else err;
     return settingsIn(a, text);
 }
 
-/// Missing or invalid settings use their defaults, like in the game.
+/// Missing or invalid settings use defaults.
 fn settingsIn(a: std.mem.Allocator, text: []const u8) !Settings {
     var out: Settings = .{};
     var at = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
@@ -291,12 +289,12 @@ fn settingsIn(a: std.mem.Allocator, text: []const u8) !Settings {
     return out;
 }
 
-/// The next path in `folder`, without its extension.
+/// The next free path, without an extension.
 fn pathIn(a: std.mem.Allocator, io: std.Io, folder: []const u8, at: W.Date) ![]const u8 {
     var n: u32 = 1;
     while (true) : (n += 1) {
         const path = try std.fs.path.join(a, &.{ folder, try names.nameOf(a, "Windows", at, n) });
-        // Another taken in the same second
+        // Two in the same second
         std.Io.Dir.cwd().access(io, try std.mem.concat(a, u8, &.{ path, ".png" }), .{}) catch return path;
     }
 }
@@ -328,7 +326,6 @@ const tests = struct {
 
     test "its key is taken from others only while it's down, and one at a time" {
         var s: Screenshots = .{ .a = testing.allocator, .io = testing.io, .looks = undefined };
-        // What a save in progress leaves behind
         s.busy.store(true, .release);
         try testing.expect(!s.key(false, false));
         try testing.expect(s.key(true, false) and s.held);

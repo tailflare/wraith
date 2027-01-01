@@ -1,11 +1,11 @@
-//! `--allow <sid> <exe>`: lets a user add files beside a game's exe. Started as administrator, by the daemon.
+//! `--allow <sid> <exe>`: lets a user add files beside an exe. Run as administrator.
 
 const std = @import("std");
 const os = @import("lib_os");
 
 pub fn run(a: std.mem.Allocator, io: std.Io, sid: []const u8, exe: []const u8) !void {
     if (!std.fs.path.isAbsolute(exe)) return error.NotAnExe;
-    // Links in it are followed, so it's the folder that changes that's checked
+    // Resolve links, so we change the folder we checked
     const path = try std.Io.Dir.cwd().realPathFileAlloc(io, exe, a);
     if (!std.ascii.endsWithIgnoreCase(path, ".exe")) return error.NotAnExe;
     const dir = std.fs.path.dirname(path) orelse return error.NotAnExe;

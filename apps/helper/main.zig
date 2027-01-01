@@ -1,12 +1,12 @@
-//! `wraith-helper_<arch>`: does risky work in its own process. Serves `Wraith.Link.Helper` on stdin and stdout.
-//! Its one other job is `--allow`, which it's started as administrator for.
+//! `wraith-helper_<arch>`: serves `Wraith.Link.Helper` on stdin and stdout, for risky work.
+//! Also runs `--allow`, as administrator.
 
 const std = @import("std");
 const os = @import("lib_os");
 const Served = @import("Served.zig");
 const allow = @import("allow.zig");
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = @import("shared_core");
 }
@@ -19,7 +19,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("Wraith starts this when it needs it.\n", .{});
         std.process.exit(1);
     };
-    // Now, as a thread may be stuck in the display's driver
+    // Now, as a display driver thread may be stuck
     os.process.abort(0);
 }
 

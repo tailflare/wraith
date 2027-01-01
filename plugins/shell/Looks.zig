@@ -22,7 +22,7 @@ quatds: Whole(math.Quatd),
 mat4fs: Numbers(math.Mat4f, Cells),
 mat4ds: Numbers(math.Mat4d, Cells),
 
-/// They last until the plugin unloads. Don't move `l`. `a` is used from any thread.
+/// Don't move `l` after this. `a` is used from any thread.
 pub fn start(l: *Looks, api: W.Api, a: std.mem.Allocator) void {
     inline for (@typeInfo(Looks).@"struct".field_names) |name| {
         @field(l, name) = .{ .ones = .init(a) };
@@ -30,7 +30,7 @@ pub fn start(l: *Looks, api: W.Api, a: std.mem.Allocator) void {
     }
 }
 
-/// One that the panel has all of. Numbers are edited in f64.
+/// For types whose numbers all fit. Edited as f64.
 fn Whole(comptime T: type) type {
     const is_turn = T == math.Quatf or T == math.Quatd;
     const is_color = T == math.Color;
@@ -78,14 +78,14 @@ fn Whole(comptime T: type) type {
     };
 }
 
-/// Each moves as fast as the rest, whatever it is.
+/// The same drag speed for every number, unless `range` sets one.
 fn alike(range: Ui.Range) Ui.Range {
     var out = range;
     if (out.speed == 0 and out.step == 0 and out.max <= out.min) out.speed = 0.005;
     return out;
 }
 
-/// `T` from `As(T)`: `n` numbers, in rows of `across`.
+/// `T` as `n` numbers of `As(T)`, `across` per row.
 fn Numbers(comptime T: type, comptime As: fn (type) type) type {
     const as = As(T);
     return struct {
@@ -177,7 +177,7 @@ fn Cells(comptime T: type) type {
             return .{ .m = @as(@Vector(n, E), @floatCast(@as(@Vector(n, f64), x))) };
         }
 
-        /// Its numbers for the rest.
+        /// Only the identity has one.
         pub fn summary(x: T) []const u8 {
             return if (std.meta.eql(x, T.identity)) "Identity" else "";
         }

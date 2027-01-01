@@ -1,4 +1,4 @@
-//! Proxies only there while a game's started or runs. We keep them open, so Windows deletes them if we end. One still loaded then stays, so they're listed, for the next daemon to take out.
+//! Proxies that exist only while a game starts or runs. We hold them open, so Windows deletes them if we exit. Loaded ones stay, so a file lists them for the next daemon.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,27 +16,27 @@ const TemporaryProxies = @This();
 gpa: std.mem.Allocator,
 io: std.Io,
 
-/// The list's file, ours.
+/// We free it.
 path: []const u8,
 
 lock: os.sync.Mutex = .{},
 entries: std.ArrayList(Entry) = .empty,
 
-/// Its store may start the game over, so one stays this long after.
+/// A store may restart the game.
 after_ms: u32 = 30_000,
 
 const Entry = struct {
-    /// Ours.
+    /// We free it.
     exe: []const u8,
 
-    /// Null once let go, and for one an earlier daemon left.
+    /// Null once released, or if an earlier daemon left it.
     dll: ?F.HANDLE = null,
     said: ?F.HANDLE = null,
 
-    /// The starts waiting on it.
+    /// Starts using it.
     waits: u32 = 0,
 
-    /// When its game was last seen running, or 0.
+    /// When its game last ran, or 0.
     seen: u64 = 0,
 
     fn close(e: *Entry) void {
@@ -47,7 +47,7 @@ const Entry = struct {
     }
 };
 
-/// `path` is taken.
+/// Takes ownership of `path`.
 pub fn init(gpa: std.mem.Allocator, io: std.Io, path: []const u8) TemporaryProxies {
     var t: TemporaryProxies = .{ .gpa = gpa, .io = io, .path = path };
     t.read() catch |err| log.warn("can't read which proxies an earlier daemon left: {t}", .{err});
@@ -65,7 +65,7 @@ pub fn deinit(t: *TemporaryProxies) void {
     t.gpa.free(t.path);
 }
 
-/// Puts one in for a start, which ends with `letGo`. Nothing if the player's own is there.
+/// Adds one until `letGo`. Does nothing if the player has one.
 pub fn take(t: *TemporaryProxies, folder: Folder, bin: []const u8, tell: proxies.Tell) boot.Error!void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -76,7 +76,7 @@ pub fn take(t: *TemporaryProxies, folder: Folder, bin: []const u8, tell: proxies
             t.gpa.free(exe);
             return error.Failed;
         };
-        // First, in case we end before it's held
+        // List it first, in case we exit before holding it
         t.write() catch |err| log.warn("can't list the proxy beside {s}, so it may be left there: {t}", .{ exe, err });
         break :at t.entries.items.len - 1;
     };
@@ -89,7 +89,7 @@ pub fn take(t: *TemporaryProxies, folder: Folder, bin: []const u8, tell: proxies
 }
 
 fn put(e: *Entry, folder: Folder, bin: []const u8, tell: proxies.Tell) boot.Error!void {
-    // Left by an earlier daemon and loaded, so only what it reads is missing
+    // The game has an earlier daemon's loaded, so only write its settings
     if (isRunning(folder.a, e.exe) and try folder.find() != null) {
         try folder.say(tell);
     } else {
@@ -99,7 +99,7 @@ fn put(e: *Entry, folder: Folder, bin: []const u8, tell: proxies.Tell) boot.Erro
     if (e.said == null) e.said = try hold(folder.a, try folder.saidPath());
 }
 
-/// The start's over, and its game may be running.
+/// The start ended. Its game may still run.
 pub fn letGo(t: *TemporaryProxies, exe: []const u8) void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -108,7 +108,7 @@ pub fn letGo(t: *TemporaryProxies, exe: []const u8) void {
     t.takeOut(false);
 }
 
-/// About once a second. How many there are.
+/// About once a second. Returns how many there are.
 pub fn tick(t: *TemporaryProxies) usize {
     t.lock.lock();
     defer t.lock.unlock();
@@ -122,7 +122,7 @@ pub fn has(t: *TemporaryProxies, exe: []const u8) bool {
     return t.indexOf(exe) != null;
 }
 
-/// Takes out `exe`'s, for one that stays. `Denied` while it's used.
+/// Call before adding a permanent one. `Denied` while in use.
 pub fn forget(t: *TemporaryProxies, exe: []const u8) boot.Error!void {
     var arena: std.heap.ArenaAllocator = .init(t.gpa);
     defer arena.deinit();
@@ -135,7 +135,7 @@ pub fn forget(t: *TemporaryProxies, exe: []const u8) boot.Error!void {
     if (t.indexOf(exe) != null) return error.Denied;
 }
 
-/// Those whose games have ended, or `now` without waiting to see if they start over. One that can't go yet is tried again. Under the lock.
+/// Removes proxies whose games exited, at once if `now`. Call with the lock held.
 fn takeOut(t: *TemporaryProxies, now: bool) void {
     var arena: std.heap.ArenaAllocator = .init(t.gpa);
     defer arena.deinit();
@@ -168,12 +168,12 @@ fn indexOf(t: *TemporaryProxies, exe: []const u8) ?usize {
     return null;
 }
 
-/// Also if it can't be told, as one in use has to stay.
+/// True if unknown, as one in use must stay.
 fn isRunning(a: std.mem.Allocator, exe: []const u8) bool {
     return (boot.pidOfExe(a, exe) catch return true) != null;
 }
 
-/// Opens it so Windows deletes it once closed. Others can still read and load it.
+/// Windows deletes the file once closed. Others can still load it.
 fn hold(a: std.mem.Allocator, path: []const u8) boot.Error!F.HANDLE {
     const wide = std.unicode.wtf8ToWtf16LeAllocZ(a, path) catch return error.Failed;
     const access: FileSystem.FILE_ACCESS_RIGHTS = .{ .DELETE = true };
@@ -235,14 +235,14 @@ const tests = struct {
         try testing.expectEqual(null, try folder.find());
         try testing.expectError(error.FileNotFound, tmp.dir.access(io, "game/wraith_path.txt", .{}));
 
-        // The player's own stays
+        // The player's stays
         _ = try folder.put(bin, tell, null);
         try t.take(folder, bin, tell);
         try testing.expect(!t.has(exe));
         t.letGo(exe);
         try testing.expect(try folder.find() != null);
 
-        // As if that was left by a daemon that ended with its game running
+        // As if a daemon exited while its game ran
         try tmp.dir.writeFile(io, .{ .sub_path = "machine/proxies.json", .data = try std.json.Stringify.valueAlloc(a, &[_][]const u8{exe}, .{}) });
         var after: TemporaryProxies = .init(testing.allocator, io, try testing.allocator.dupe(u8, list));
         defer after.deinit();

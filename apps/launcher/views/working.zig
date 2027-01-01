@@ -1,4 +1,4 @@
-//! What's being done to plugins, over everything until the list shows it.
+//! Plugin work, shown until the list updates.
 
 const std = @import("std");
 const kit = @import("lib_ui");

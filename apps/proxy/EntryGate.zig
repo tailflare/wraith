@@ -1,4 +1,4 @@
-//! Holds the game's main thread at its entry point until `open`, so Wraith loads first. A one-time jump that restores the original bytes.
+//! Holds the game at its entry point until `open`, so Wraith loads first. The jump restores the original bytes.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -15,19 +15,19 @@ var opened: os.sync.Signal = .{};
 var wait_ms: u32 = 0;
 var timed_out: os.atomic.Value(bool) = .init(false);
 
-/// Nothing waits if the entry point already ran, as when loaded later.
+/// No effect if the entry point already ran.
 pub fn hold(timeout_ms: u32) !void {
     try holdAt(try entryPoint(exeBase()), timeout_ms);
 }
 
-/// What `hold` wrote over.
+/// What `hold` overwrote.
 pub fn held() L.Held {
     var h: L.Held = .{ .at = at, .size = if (at == 0) 0 else patch_len };
     h.was[0..patch_len].* = original;
     return h;
 }
 
-/// Any thread can call it.
+/// Any thread.
 pub fn open() void {
     opened.set();
 }
@@ -124,7 +124,7 @@ fn exeBase() usize {
     return @bitCast(@backingInt(sys.Win32.System.LibraryLoader.GetModuleHandleW(null)));
 }
 
-/// The exe's, from its PE headers.
+/// Read from the PE headers.
 fn entryPoint(base: usize) !usize {
     const dos: [*]const u8 = @ptrFromInt(base);
     if (!std.mem.eql(u8, dos[0..2], "MZ")) return error.InvalidImage;
@@ -143,7 +143,7 @@ const tests = struct {
     const Target = struct {
         var calls: u32 = 0;
 
-        /// Long enough for the jump, and its args show the registers held.
+        /// Fits the jump. The result shows if registers were preserved.
         noinline fn run(a: u32, b: u32, c: u32, d: u32) callconv(.c) u32 {
             calls += 1;
             return a *% 1000003 +% b *% 10007 +% c *% 101 +% d;

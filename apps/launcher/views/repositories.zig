@@ -1,4 +1,4 @@
-//! Where plugins come from, to add to and remove from.
+//! Adds and removes plugin repositories.
 
 const kit = @import("lib_ui");
 const C = @import("shared_commands").Commands;

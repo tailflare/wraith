@@ -1,4 +1,4 @@
-//! Runs a model on its own thread, connected to the daemon. Reconnects if that's lost.
+//! Runs a model on its own thread. Reconnects to the daemon if needed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,7 +13,7 @@ const log = std.log.scoped(.launcher);
 
 const Client = @This();
 
-/// Any thread's.
+/// Any thread.
 a: std.mem.Allocator,
 io: std.Io,
 runtime: rt.Runtime,
@@ -27,10 +27,9 @@ after: After = undefined,
 line: ?*core.Line = null,
 reaching: ?*Reaching = null,
 
-/// When to try to reach the daemon again, in nanoseconds.
+/// When to reconnect, in nanoseconds.
 again: u64 = 0,
 
-/// Run after each of the model's steps.
 pub const After = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) void };
 
 pub fn init(a: std.mem.Allocator, io: std.Io) !Client {
@@ -39,7 +38,7 @@ pub fn init(a: std.mem.Allocator, io: std.Io) !Client {
     return .{ .a = a, .io = io, .runtime = .from(try skry_rt.Runtime.create(a)), .unit = unit };
 }
 
-/// `m` belongs to the thread until `stop`.
+/// Owns `m` until `stop`.
 pub fn start(c: *Client, m: *Model, after: After) !void {
     c.m = m;
     c.after = after;
@@ -72,7 +71,7 @@ fn run(c: *Client) void {
     skry_rt.letGo();
 }
 
-/// On another thread, as the daemon may have to start first.
+/// On another thread, as the daemon may have to start.
 fn connect(c: *Client) void {
     if (c.line) |l| if (l.gone.load(.acquire)) c.leave();
     const r = c.reaching orelse {
@@ -117,7 +116,7 @@ fn ring(_: *anyopaque) void {
     Model.bell.set();
 }
 
-/// For work that may finish after everything else is freed.
+/// For work that can outlive everything else.
 const alone = std.heap.page_allocator;
 
 const Reaching = struct {

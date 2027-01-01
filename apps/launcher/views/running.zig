@@ -62,7 +62,6 @@ fn setConsole(m: *Model, on: bool) void {
 // The column widths. The first and the game's share the rest
 const widths = .{ .process = 150, .arch = 40, .pid = 60, .game = 180, .runtime = 90, .acts = 210 };
 
-/// What its columns are.
 fn heads(ui: Ui.View, runtime: []const u8) void {
     const top = ui.row();
     inline for (.{ "PROCESS", "ARCH", "PID", "GAME" }, .{ widths.process, widths.arch, widths.pid, widths.game }, .{ 1, 0, 0, 2 }) |name, width, grow| top.with(.{ .size = .small, .tone = .quiet, .width = width, .grow = grow }).text(name);

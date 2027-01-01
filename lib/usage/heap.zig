@@ -1,4 +1,4 @@
-//! Counts memory as it's allocated. `find` gets an owner's heap by name, `named` one of our own.
+//! Counts memory as it's allocated. `find` gets an owner's heap, `named` one of Wraith's.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -10,10 +10,9 @@ const traces = @import("traces.zig");
 
 const Alignment = std.mem.Alignment;
 
-/// What every heap takes from. Tests check it for leaks.
+/// Tests check it for leaks.
 const child = if (builtin.is_test) std.testing.allocator else pages.small;
 
-/// One owner's heap under one name.
 pub const Record = struct {
     owner: []const u8,
     name: []const u8,
@@ -26,10 +25,10 @@ pub const Record = struct {
     /// Every allocation made, including freed ones.
     allocs: atomic.Value(usize) = .init(0),
 
-    /// `traces` is told of each.
+    /// Traced by `traces`.
     followed: atomic.Value(bool) = .init(false),
 
-    /// How long its calls take, while `timing.timeCalls`.
+    /// Timed while `timing.timeCalls` is on.
     calls: std.EnumArray(Call, timing.Tally) = .initFill(.{}),
 
     pub const Call = enum { alloc, resize, free };
@@ -73,7 +72,7 @@ pub const Record = struct {
 
     fn remapOf(ctx: *anyopaque, memory: []u8, alignment: Alignment, to: usize, ret: usize) ?[*]u8 {
         const r = of(ctx);
-        // Remove it first, as someone else can get its address as soon as it's moved
+        // Remove it first, as another thread can get its address once it moves
         const was = if (r.followed.load(.monotonic)) traces.lift(@intFromPtr(memory.ptr)) else null;
         const time = r.calls.getPtr(.resize);
         const started = time.begin();
@@ -107,7 +106,6 @@ pub const Record = struct {
 
 pub var records: Records(Record) = .{};
 
-/// `owner`'s heap called `name`.
 pub fn find(owner: []const u8, name: []const u8) error{OutOfMemory}!*Record {
     return records.find(.{ .owner = owner, .name = name });
 }
@@ -117,7 +115,6 @@ pub fn first() ?*Record {
     return records.first();
 }
 
-/// The total still allocated, for everyone.
 pub fn liveBytes() usize {
     var n: usize = 0;
     var at = first();
@@ -125,7 +122,7 @@ pub fn liveBytes() usize {
     return n;
 }
 
-/// Our own heap called `name`, found on first use, so it can be a constant.
+/// Found on first use, so it can be a constant.
 pub fn named(comptime name: []const u8) std.mem.Allocator {
     return .{ .ptr = &struct {
         var slot: Slot = .{ .name = name };

@@ -1,4 +1,4 @@
-//! Who's signed in on this PC, through the browser and a `wraith://connect` link.
+//! The signed in account, from the browser and a `wraith://connect` link.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,19 +14,19 @@ m: *Model,
 /// The daemon's last answer, one at most.
 now: Cached(C.Account, "Wraith.Commands.Account") = .{},
 
-/// Guards `picture`, which the window's thread draws.
+/// Guards `picture`, which the window thread draws.
 lock: os.sync.Mutex = .{},
 
-/// Their picture, made from `now`'s when it changes.
+/// Remade when `now`'s changes.
 picture: ?*Image = null,
 
 /// What `picture` was made from.
 picture_data: std.ArrayList(u8) = .empty,
 
-/// A code a link brought that the daemon hasn't been given yet.
+/// From a link, not yet sent.
 code: std.ArrayList(u8) = .empty,
 
-/// What the player asked for, from the window's thread.
+/// From the window thread.
 sign_in_wanted: os.atomic.Value(bool) = .init(false),
 sign_out_wanted: os.atomic.Value(bool) = .init(false),
 
@@ -41,12 +41,10 @@ pub fn joined(acc: *Account) void {
     acc.giveCode();
 }
 
-/// The daemon's last answer.
 pub fn info(acc: *const Account) ?*const C.Account {
     return if (acc.now.items.len == 1) &acc.now.items[0] else null;
 }
 
-/// Asks for it, as it's changed.
 pub fn ask(acc: *Account) void {
     const d = acc.m.daemon orelse return;
     acc.m.calls.askQuietly(d.account(), acc, heard);
@@ -59,11 +57,11 @@ fn heard(acc: *Account, answer: ?C.Account) void {
     acc.m.changed();
 }
 
-/// Makes `picture` from `data`, unless it's what it was made from. Empty for none.
+/// Skips unchanged data. Empty clears it.
 fn see(acc: *Account, data: []const u8) void {
     if (std.mem.eql(u8, data, acc.picture_data.items)) return;
     acc.m.write(&acc.picture_data, data);
-    // Drawn at most 96 points, on any display
+    // Drawn at 96 points at most
     const next = if (data.len > 0) Image.read(acc.m.a, data, .{ .width = 256, .height = 256 }) catch null else null;
     acc.lock.lock();
     const old = acc.picture;
@@ -72,7 +70,7 @@ fn see(acc: *Account, data: []const u8) void {
     if (old) |p| p.release();
 }
 
-/// Their picture, or null, from any thread. The caller releases it.
+/// Any thread. The caller releases it.
 pub fn look(acc: *Account) ?*Image {
     acc.lock.lock();
     defer acc.lock.unlock();
@@ -80,7 +78,7 @@ pub fn look(acc: *Account) ?*Image {
     return acc.picture;
 }
 
-/// The code in a `wraith://connect?code=` link, or null if it isn't one.
+/// From a `wraith://connect?code=` link. Null for others.
 pub fn codeOf(link: []const u8) ?[]const u8 {
     const scheme = "wraith:";
     if (!std.ascii.startsWithIgnoreCase(link, scheme)) return null;
@@ -97,7 +95,7 @@ pub fn codeOf(link: []const u8) ?[]const u8 {
     return code[0..end];
 }
 
-/// Gives the daemon the code `link` has. False if it isn't a `wraith://connect` link.
+/// Sends the daemon the code. False for other links.
 pub fn follow(acc: *Account, link: []const u8) bool {
     const code = codeOf(link) orelse return false;
     acc.m.write(&acc.code, code);
@@ -112,26 +110,26 @@ fn giveCode(acc: *Account) void {
     acc.code.clearRetainingCapacity();
 }
 
-/// From any thread.
+/// Any thread.
 pub fn wantSignIn(acc: *Account) void {
     acc.sign_in_wanted.store(true, .release);
     Model.bell.set();
 }
 
-/// From any thread.
+/// Any thread.
 pub fn wantSignOut(acc: *Account) void {
     acc.sign_out_wanted.store(true, .release);
     Model.bell.set();
 }
 
-/// On each of the model's steps while the daemon's there.
+/// Each model step. Does nothing without the daemon.
 pub fn step(acc: *Account) void {
     const d = acc.m.daemon orelse return;
     if (acc.sign_in_wanted.swap(false, .acq_rel)) _ = acc.m.calls.ask(d.signIn(), acc, done);
     if (acc.sign_out_wanted.swap(false, .acq_rel)) _ = acc.m.calls.ask(d.signOut(), acc, done);
 }
 
-/// What it did comes as it's watched.
+/// The account comes through `changes`.
 fn done(acc: *Account, _: ?void) void {
     acc.m.changed();
 }

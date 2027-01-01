@@ -22,7 +22,6 @@ pub fn has(p: *const Picks, key: u64) bool {
     return p.keys.contains(key);
 }
 
-/// Whether any of `shown` is.
 pub fn any(p: *const Picks, shown: []const u64) bool {
     for (shown) |k| if (p.has(k)) return true;
     return false;
@@ -33,13 +32,12 @@ pub fn clear(p: *Picks) void {
     p.keys.clearRetainingCapacity();
 }
 
-/// Out of memory, it's left unpicked.
+/// Dropped if out of memory.
 fn add(p: *Picks, key: u64) void {
     p.keys.put(p.a, key, {}) catch return;
     p.version +%= 1;
 }
 
-/// Just this one.
 pub fn one(p: *Picks, key: u64) void {
     p.clear();
     p.add(key);
@@ -47,7 +45,7 @@ pub fn one(p: *Picks, key: u64) void {
     p.at = key;
 }
 
-/// Selects only these, with the last one as clicked.
+/// Puts the keyboard on the last.
 pub fn these(p: *Picks, keys: []const u64) void {
     p.clear();
     for (keys) |key| p.add(key);
@@ -55,14 +53,14 @@ pub fn these(p: *Picks, keys: []const u64) void {
     p.at = p.from;
 }
 
-/// Whether it's all of `keys`, each of which is there once, and no others.
+/// `keys` must have no duplicates.
 pub fn are(p: *const Picks, keys: []const u64) bool {
     if (keys.len != p.keys.count()) return false;
     for (keys) |key| if (!p.has(key)) return false;
     return true;
 }
 
-/// Row `i` of `shown` was clicked: selects only it, adds it with `more`, or selects from the last one with `range`.
+/// Selects only row `i`, adds it with `more`, or selects from the last clicked with `range`.
 pub fn click(p: *Picks, shown: []const u64, i: usize, more: bool, range: bool) void {
     const key = shown[i];
     if (range) if (p.from) |from| if (std.mem.findScalar(u64, shown, from)) |start| {
@@ -77,7 +75,7 @@ pub fn click(p: *Picks, shown: []const u64, i: usize, more: bool, range: bool) v
     p.at = key;
 }
 
-/// Moves the keyboard by `by` rows, and returns the row it's on.
+/// Moves the keyboard, and returns its new row.
 pub fn move(p: *Picks, shown: []const u64, by: isize, range: bool) ?usize {
     if (shown.len == 0) return null;
     const last: isize = @intCast(shown.len - 1);
@@ -104,11 +102,11 @@ const tests = struct {
         p.click(&shown, 1, false, false);
         p.click(&shown, 3, false, true);
         try std.testing.expectEqual(3, p.keys.count());
-        // Sorted the other way, a range still starts where it did
+        // The range's start survives sorting the other way
         const other = [_]u64{ 50, 40, 30, 20, 10 };
         p.click(&other, 4, false, true);
         try std.testing.expect(p.has(10) and p.has(20) and p.keys.count() == 2);
-        // Where it started has gone
+        // The range's start is gone
         p.click(&.{ 30, 40 }, 1, false, true);
         try std.testing.expect(p.has(40) and p.keys.count() == 1);
     }

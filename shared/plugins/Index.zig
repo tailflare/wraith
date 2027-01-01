@@ -1,4 +1,4 @@
-//! The site's `plugins-<API level>.json`: a `Wraith.PluginIndex` of every published plugin and its releases of that level.
+//! The site's `plugins-<API level>.json`: every published plugin's releases for that level.
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
@@ -10,7 +10,7 @@ const Allocator = std.mem.Allocator;
 
 pub const file_name = std.fmt.comptimePrint("plugins-{d}.json", .{W.api_level});
 
-/// Parses `text`, or null if it isn't one. Ignores fields it doesn't know, and leaves out releases it can't read. Allocated in `a`, an arena.
+/// Null if invalid. Ignores unknown fields, and releases it can't read. `a` is an arena.
 pub fn read(a: Allocator, api: *const Api, text: []const u8) error{OutOfMemory}!?W.PluginIndex {
     var tree = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     try leaveOutBad(a, api, &tree);
@@ -23,7 +23,7 @@ fn valueOf(a: Allocator, api: *const Api, name: []const u8, j: std.json.Value) e
     return x;
 }
 
-/// One bad release would otherwise fail the whole index.
+/// Otherwise one bad release would fail the whole index.
 fn leaveOutBad(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOfMemory}!void {
     if (tree.* != .object) return;
     const list = tree.object.getPtr("plugins") orelse return;
@@ -41,13 +41,12 @@ fn leaveOutBad(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOf
     }
 }
 
-/// Plugin `id`'s, if it has any.
 pub fn find(index: *const W.PluginIndex, id: []const u8) ?*const W.IndexedPlugin {
     for (index.plugins.slice()) |*p| if (std.mem.eql(u8, p.id.slice(), id)) return p;
     return null;
 }
 
-/// Its newest release this Wraith loads, of its API level, or exactly `version` if it's given.
+/// The newest loadable release, or exactly `version`.
 pub fn pick(p: *const W.IndexedPlugin, version: ?[]const u8) ?*const W.IndexedRelease {
     var best: ?*const W.IndexedRelease = null;
     for (p.releases.slice()) |*r| {
@@ -62,12 +61,12 @@ pub fn pick(p: *const W.IndexedPlugin, version: ?[]const u8) ?*const W.IndexedRe
     return best;
 }
 
-/// The release with this SHA-256 if it was taken down so it doesn't load.
+/// Taken down, so it must not load.
 pub fn disabled(index: *const W.PluginIndex, sha256: []const u8) ?*const W.TakenDown {
     return takenDown(index.disabled.slice(), sha256);
 }
 
-/// The release with this SHA-256 if it was taken down so it's taken out.
+/// Taken down, so it must be removed.
 pub fn pulled(index: *const W.PluginIndex, sha256: []const u8) ?*const W.TakenDown {
     return takenDown(index.pulled.slice(), sha256);
 }
@@ -110,7 +109,7 @@ const tests = struct {
         try testing.expect(pulled(&index, "dd") == null);
         try testing.expectEqual(null, try read(a, &api, "{\"plugins\":3}"));
 
-        // Fields this Wraith doesn't know are ignored, everywhere
+        // Unknown fields are ignored at every level
         var newer = try std.mem.replaceOwned(u8, a, text, "\"version\":\"1.10.0\"", "\"version\":\"1.10.0\",\"added\":1");
         newer = try std.mem.replaceOwned(u8, a, newer, "\"essential\":true", "\"essential\":true,\"added\":[1]");
         newer = try std.mem.replaceOwned(u8, a, newer, "\"disabled\":", "\"added\":{},\"disabled\":");

@@ -6,7 +6,7 @@ const W = @import("wraith").Wraith;
 const Ast = lang.Ast;
 const Allocator = std.mem.Allocator;
 
-/// A family: games sharing types, each with other addresses.
+/// Games that share types but have different addresses.
 pub const Set = struct {
     name: []const u8,
     tags: []const Tag,
@@ -16,41 +16,39 @@ pub const Tag = struct {
     name: []const u8,
     platforms: lang.Unit.Platforms,
 
-    /// The tag before it that it's built on.
+    /// An earlier tag it's built on.
     base: ?u32 = null,
 
-    /// What the game runs as, like `game.exe`.
+    /// Like `game.exe`.
     exes: []const []const u8 = &.{},
 
     /// Store ids, like `steam.1245620`.
     ids: []const []const u8 = &.{},
 
-    /// Its game's engine, like `unity`. With no game, every game on it.
+    /// Like `unity`. Without exes or ids, it means every game on that engine.
     engine: ?[]const u8 = null,
 
-    /// What its `Depends` lists, for this game only.
+    /// From its `Depends`, for this game only.
     depends: []const W.Dependency = &.{},
 
-    /// What its `Features` and `Without` list, for this game only.
+    /// From its `Features` and `Without`, for this game only.
     features: []const []const u8 = &.{},
     without: []const []const u8 = &.{},
 
-    /// What its `Packed` says, if it is, like `auto` or `a.dll!B`.
+    /// From its `Packed`, like `auto` or `a.dll!B`.
     packed_until: ?[]const u8 = null,
 
     start_with_proxy: bool = false,
 
-    /// Whether it names nothing to tell its game by.
     pub fn namesNothing(t: Tag) bool {
         return t.exes.len == 0 and t.ids.len == 0 and t.engine == null;
     }
 
-    /// Whether it's for every game using its engine.
     pub fn forEngine(t: Tag) bool {
         return t.engine != null and t.exes.len == 0 and t.ids.len == 0;
     }
 
-    /// How it matches the game at `here`. A store id is what counts. An exe tells apart tags that share an id, and matches by itself only a copy no id matches.
+    /// Store ids come first. An exe tells apart tags that share an id, and can match alone, for a copy with an unknown id.
     pub fn match(t: Tag, here: Here) ?Match {
         const exe = here.exe.len > 0 and for (t.exes) |x| {
             if (std.ascii.eqlIgnoreCase(x, here.exe)) break true;
@@ -66,17 +64,16 @@ pub const Tag = struct {
     }
 };
 
-/// Whether a plugin declaring `sets` is for the game at `here`. One declaring none is for every game.
+/// True without `sets`, which means every game.
 pub fn fits(sets: []const Set, here: Here) bool {
     if (sets.len == 0) return true;
     for (sets) |set| for (set.tags) |t| if (t.is(here)) return true;
     return false;
 }
 
-/// How a tag matches a game, the best first.
+/// Best first.
 pub const Match = enum { id_and_exe, id, exe, engine };
 
-/// The running game.
 pub const Here = struct {
     /// Like `game.exe`.
     exe: []const u8 = "",
@@ -85,7 +82,7 @@ pub const Here = struct {
     engine: ?[]const u8 = null,
 };
 
-/// The engine a tag naming the game at `here` says it uses.
+/// From a tag for the game at `here`.
 pub fn statedEngine(tags: []const Tag, here: Here) ?[]const u8 {
     for (tags) |t| if (t.engine != null and !t.forEngine() and t.match(here) != null) return t.engine;
     return null;
@@ -167,7 +164,6 @@ pub fn dependencyText(a: Allocator, d: W.Dependency) error{OutOfMemory}![]const 
     return if (d.min.optional()) |min| std.mem.concat(a, u8, &.{ d.id.slice(), "@", min }) else a.dupe(u8, d.id.slice());
 }
 
-/// `Packed` as `auto`, `Packed(steam)` as `steam`, and `Packed({ call: "a.dll!B" })` as `a.dll!B`.
 fn says(attributes: []const Ast.Attribute, name: []const u8) bool {
     for (attributes) |x| if (std.mem.eql(u8, x.name[x.name.len - 1], name)) return true;
     return false;
@@ -188,7 +184,7 @@ fn packedIn(a: Allocator, attributes: []const Ast.Attribute) error{OutOfMemory}!
     return null;
 }
 
-/// What the attribute called `name` lists, one or more.
+/// The text in every attribute called `name`.
 fn textsOf(a: Allocator, attributes: []const Ast.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (attributes) |x| {
@@ -202,7 +198,7 @@ fn textsOf(a: Allocator, attributes: []const Ast.Attribute, name: []const u8) er
     return out.items;
 }
 
-/// `source` with its `targets` blanked out, so positions stay the same.
+/// Blanks out `targets`, so positions stay the same.
 pub fn without(a: Allocator, source: []const u8) error{OutOfMemory}![]const u8 {
     const out = try a.dupe(u8, source);
     const ast = lang.parse(a, source, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else out;

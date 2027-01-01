@@ -1,4 +1,4 @@
-//! Like Zig's `smp_allocator`, but far from any module's code, so scripts can have what's free near it.
+//! Like Zig's `smp_allocator`, but far from any module, so scripts get the space near them.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -7,20 +7,20 @@ const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 const PageAllocator = std.heap.PageAllocator;
 
-/// Smaller allocations are cut from one of these, by size, and it's never returned.
+/// Smaller allocations are cut from blocks of this size, which are never returned.
 pub const size = 64 << 10;
 
 const smallest = std.math.log2(@sizeOf(usize));
 const classes = std.math.log2(size) - smallest;
 
-/// A share of what's free, usually one thread's.
+/// Usually used by one thread.
 const Share = struct {
     lock: atomic.SpinLock align(std.atomic.cache_line) = .{},
 
-    /// Where each class is up to in its block, at a multiple of `size` if it's used up.
+    /// Where each class is in its block. A multiple of `size` means it's used up.
     next: [classes]usize = @splat(0),
 
-    /// Each class's first freed one, which starts with the next.
+    /// Each class's first freed slot, which starts with the next's address.
     freed: [classes]usize = @splat(0),
 
     inline fn take(s: *Share, class: usize) ?[*]u8 {
@@ -41,7 +41,7 @@ var shares: [128]Share = @splat(.{});
 threadlocal var current: u32 = 0;
 var used: atomic.Value(u32) = .init(0);
 
-/// As many as there are processors.
+/// One per processor.
 fn count() u32 {
     const known = used.load(.monotonic);
     if (known != 0) return known;
@@ -80,12 +80,11 @@ fn classOf(len: usize, alignment: Alignment) usize {
     return @max(@bitSizeOf(usize) - @clz(len - 1), @backingInt(alignment), smallest) - smallest;
 }
 
-/// Whole pages, far away if there's room.
+/// Far from modules if there's room.
 pub fn map(len: usize, alignment: Alignment) ?[*]u8 {
     return os.memory.allocFar(len, alignment.toByteUnits()) orelse PageAllocator.map(len, alignment);
 }
 
-/// Only whole pages.
 pub const paged: Allocator = .{ .ptr = undefined, .vtable = &.{
     .alloc = struct {
         fn f(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
@@ -112,7 +111,7 @@ fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
         return p;
     }
     first.lock.unlock();
-    // Another's may have one, before a new block
+    // Try another share before mapping a block
     const s = lockNext();
     defer s.lock.unlock();
     if (s.take(class)) |p| return p;
@@ -142,7 +141,7 @@ fn free(_: *anyopaque, memory: []u8, alignment: Alignment, ret: usize) void {
 }
 
 const tests = struct {
-    /// As it's used, so its pages are known.
+    /// Recorded as in real use.
     const recorded = @import("pages.zig").small;
 
     test "threads share it, and what one frees another gets" {

@@ -6,23 +6,23 @@ const blocks = @import("blocks.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
-/// Pages are taken in no less than this, starting at a multiple of it.
+/// Page allocations are multiples of this, and aligned to it.
 const block = blocks.size;
 
 pub const Span = struct { start: usize, len: usize };
 
-/// Straight from pages, for what counts heaps and so can't be in one.
+/// Straight from pages, for the code that counts heaps.
 pub const allocator = Recorded(blocks.paged, 1).allocator;
 
-/// `blocks`, which packs smaller allocations into blocks and never returns those. Each block starts with its first allocation.
+/// Each block is recorded by its first allocation.
 pub const small = Recorded(blocks.allocator, block / 2 + 1).allocator;
 
 var lock: atomic.SpinLock = .{};
 
-/// By start.
+/// Sorted by start.
 var spans: std.ArrayList(Span) = .empty;
 
-/// All current ones, allocated with `a`, which may be a heap.
+/// Allocated with `a`, which may be a heap.
 pub fn copy(a: Allocator) error{OutOfMemory}![]Span {
     var out: std.ArrayList(Span) = .empty;
     errdefer out.deinit(a);
@@ -32,18 +32,18 @@ pub fn copy(a: Allocator) error{OutOfMemory}![]Span {
             defer lock.unlock();
             if (out.capacity > spans.items.len) {
                 out.appendSliceAssumeCapacity(spans.items);
-                // Where they are's here too
+                // Include the list's own memory
                 out.appendAssumeCapacity(.{ .start = @intFromPtr(spans.items.ptr), .len = spans.capacity * @sizeOf(Span) });
                 break;
             }
         }
-        // Outside the lock, as it may take pages itself
+        // Outside the lock, as it may allocate pages
         try out.ensureTotalCapacity(a, out.capacity * 2 + 256);
     }
     return out.toOwnedSlice(a);
 }
 
-/// An allocator that gets its own pages for anything of at least `least`, and frees them right away. The rest go to `child`.
+/// Gives allocations of at least `least` their own pages, freed right away. The rest go to `child`.
 fn Recorded(comptime child: Allocator, comptime least: usize) type {
     return struct {
         const allocator: Allocator = .{ .ptr = undefined, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
@@ -68,7 +68,7 @@ fn Recorded(comptime child: Allocator, comptime least: usize) type {
         }
 
         fn free(_: *anyopaque, memory: []u8, alignment: Alignment, ret: usize) void {
-            // Remove them first, as someone else can get them as soon as they're free
+            // Remove them first, as another thread can get them once they're free
             if (isPages(memory.len, alignment)) given(@intFromPtr(memory.ptr));
             child.rawFree(memory, alignment, ret);
         }
@@ -79,7 +79,7 @@ fn Recorded(comptime child: Allocator, comptime least: usize) type {
     };
 }
 
-/// Out of memory, it's only found by searches.
+/// Out of memory, searches just won't skip them.
 fn taken(start: usize, len: usize) void {
     lock.lock();
     defer lock.unlock();
@@ -106,7 +106,7 @@ fn place(start: usize) usize {
     }.order);
 }
 
-/// Once nothing allocates.
+/// Call once nothing allocates.
 pub fn release() void {
     lock.lock();
     defer lock.unlock();
@@ -126,10 +126,9 @@ const tests = struct {
 
     test "what heaps have is in their pages, till they give them back" {
         for ([_]Allocator{ allocator, small }) |a| {
-            // Either side of the size where they stop being cut from a block
+            // Around the sizes where allocations stop being cut from a block
             for ([_]usize{ 1, 8, 24, 100, 4096, 5000, block / 4, block / 2 - 1, block / 2, block / 2 + 1, block - 1, block, block + 1, 10 * block }) |len| {
                 errdefer std.debug.print("{d} bytes\n", .{len});
-                // Enough for more than one block
                 var all: [40][]u8 = undefined;
                 for (&all) |*x| x.* = try a.alloc(u8, len);
                 for (all) |x| try testing.expect(try has(@intFromPtr(x.ptr), x.len));

@@ -57,7 +57,7 @@ pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, _: stores
     return null;
 }
 
-/// In an Xbox (GDK) game's folder, by its `MicrosoftGame.config`. Their folders are locked.
+/// Has a `MicrosoftGame.config`. These folders are locked.
 pub fn isGdk(io: std.Io, exe: []const u8) bool {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     var dirs = os.path.ancestors(exe, files.max_depth);

@@ -1,5 +1,3 @@
-//! The process list, for attaching to one.
-
 const std = @import("std");
 const kit = @import("lib_ui");
 const C = @import("shared_commands").Commands;
@@ -54,7 +52,7 @@ fn one(p: Page, ui: Ui.View, x: *const C.Process) !void {
     const tags = says.with(.{ .spacing = 6 }).row();
     if (of.isIn(x.pid)) tags.with(.{ .size = .small, .tone = .main }).tag("ATTACHED");
     try p.found(tags, .small, x.engine.get(), x.anticheat.slice());
-    // As many as fit
+    // Room for four
     for (x.clues.slice()[0..@min(x.clues.slice().len, 4)]) |clue| tags.with(.{ .size = .small }).tag(try p.upper(clue.slice()));
     if (x.arch.get()) |arch| o.with(.{ .size = .small, .tone = .quiet }).text(@tagName(arch));
     o.with(.{ .size = .small, .tone = .quiet, .width = 50 }).text(try p.print("{d}", .{x.pid}));

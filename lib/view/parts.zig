@@ -5,7 +5,7 @@ const Vec2f = @import("lib_math").Vec2f;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Press = @import("handlers.zig").Press;
 
-/// Makes `row` one of several choices, where `on` is the current one.
+/// One of several choices. `on` is the current one.
 pub fn option(row: Ui.View, on: bool, clicked: Press) void {
     row.press(clicked);
     row.backdrop(if (on) .from(drawOn) else .from(drawOff));
@@ -22,12 +22,12 @@ fn drawOff(d: Ui.Draw, size: Vec2f) void {
     if (over > 0) d.rect(.zero, size, fade(d.colors().second, 0.12 * over), 0, 0);
 }
 
-/// A still ghost over what an empty place says, in the middle of it. What to do about it goes in what's returned.
+/// A still ghost above `says`. Put buttons in the returned view.
 pub fn empty(ui: Ui.View, says: []const u8, place: enum {
-    /// The rest of the panel.
+    /// Fills the panel.
     page,
 
-    /// As high as it needs, like in a box.
+    /// Only as tall as needed.
     part,
 }, comptime look: Ui.Ghost) Ui.View {
     const all = ui.with(.{ .key = .from("empty"), .spacing = 14 }).column();
@@ -55,13 +55,11 @@ fn Ghost(comptime look: Ui.Ghost) type {
     };
 }
 
-/// `color`, as `Draw` has them, less solid.
 pub fn fade(color: u32, alpha: f32) u32 {
     const was: f32 = @floatFromInt(color & 0xFF);
     return (color & 0xFFFFFF00) | @as(u32, @intFromFloat(@round(was * std.math.clamp(alpha, 0, 1))));
 }
 
-/// `from` as far to `to` as `part`, each as `Draw` has them.
 pub fn mix(from: u32, to: u32, part: f32) u32 {
     var out: u32 = 0;
     for (0..4) |i| {

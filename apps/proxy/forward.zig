@@ -19,7 +19,7 @@ pub fn fileName(comptime dll: Dll) []const u8 {
     return @tagName(dll) ++ ".dll";
 }
 
-/// From the `.def` for the target arch, which the build links too so the ordinals hold.
+/// From the `.def` the build also links, so ordinals match.
 fn exportsOf(comptime dll: Dll) []const Export {
     const arch = if (builtin.cpu.arch == .x86) "x86" else "x64";
     return comptime parseDef(@embedFile(arch ++ "/" ++ @tagName(dll) ++ ".def"));
@@ -42,7 +42,7 @@ fn parseDef(comptime def: []const u8) []const Export {
     return list;
 }
 
-/// Exports `dll`'s functions. Each jumps to Windows' own once `load` has run.
+/// Each export jumps to Windows' once `load` ran.
 pub fn Forwarder(comptime dll: Dll) type {
     const exports = exportsOf(dll);
     return struct {
@@ -55,7 +55,7 @@ pub fn Forwarder(comptime dll: Dll) type {
         fn Stub(comptime i: usize) type {
             return struct {
 
-                // Args stay as the caller set them. `void`, as what it jumps to returns to the caller
+                // Arguments stay untouched. `void`, as the target returns to the caller
                 fn entry() callconv(.naked) void {
                     switch (builtin.cpu.arch) {
                         // r11 and eax are scratch on entry, not argument registers
@@ -79,7 +79,7 @@ pub fn Forwarder(comptime dll: Dll) type {
             };
         }
 
-        /// Call from `DllMain`. Exports this Windows lacks trap if called.
+        /// Call from `DllMain`. Exports this Windows lacks trap.
         pub fn load() error{ LoadFailed, PathTooLong }!void {
             const base = try systemModule(fileName(dll));
             for (exports, &slots) |e, *slot| {
@@ -94,7 +94,7 @@ fn unavailable() callconv(.naked) noreturn {
     asm volatile ("ud2");
 }
 
-/// Windows' own `name`, by its full path, so never us.
+/// By full path, so never our DLL.
 fn systemModule(comptime name: []const u8) error{ LoadFailed, PathTooLong }!F.HMODULE {
     const wide_name = std.unicode.utf8ToUtf16LeStringLiteral("\\" ++ name);
     var path: [F.MAX_PATH:0]u16 = undefined;
@@ -121,7 +121,7 @@ const tests = struct {
             if (std.mem.eql(u8, e.name, "GetFileVersionInfoSizeW")) break i;
         } else unreachable;
         const GetSize = fn (path: [*:0]const u16, handle: ?*u32) callconv(.winapi) u32;
-        // Through a volatile so the optimizer can't see it's naked
+        // Hides from the optimizer that it's naked
         var stub: *const GetSize = @ptrCast(&Version.Stub(index).entry);
         const get_size = @as(*volatile *const GetSize, &stub).*;
         const real: *const GetSize = @ptrCast(Loader.GetProcAddress(try systemModule("version.dll"), "GetFileVersionInfoSizeW").?);
@@ -139,7 +139,7 @@ const tests = struct {
             try testing.expect(exports.len > 0);
             for (exports) |e| {
                 if (e.noname or !fixedOrdinals(dll)) continue;
-                // Missing is fine, but anything present must keep its ordinal
+                // May be missing, but its ordinal must match
                 const by_name = Loader.GetProcAddress(base, e.name.ptr) orelse continue;
                 if (Loader.GetProcAddress(base, @ptrFromInt(e.ordinal)) != by_name) {
                     std.debug.print("{s}: {s} isn't @{d} on this Windows\n", .{ fileName(dll), e.name, e.ordinal });

@@ -1,16 +1,16 @@
 namespace Wraith;
 
 error HttpError {
-    /// Its link isn't a whole `http` or `https` one, or its method or a header has what it can't, like a line break.
+    /// The link isn't a full `http` or `https` one, or the method or a header is invalid, like with a line break.
     InvalidRequest,
 
-    /// The site can't be found or connected to, or its certificate isn't good.
+    /// The site can't be reached, or its certificate is invalid.
     Unreachable,
 
-    /// Nothing came for as long as the request allows.
+    /// Nothing arrived within `timeout`.
     TimedOut,
 
-    /// The site didn't answer `download` with a file.
+    /// The answer to `download` wasn't a file.
     NoFile,
 
     /// `download`'s file can't be written.
@@ -30,7 +30,7 @@ struct HttpRequest {
     headers: []const HttpHeader = {},
     body: []const u8 = {},
 
-    /// How many milliseconds nothing can arrive for.
+    /// Longest wait for any data, in milliseconds.
     timeout: u32 = 30000,
 }
 
@@ -38,7 +38,7 @@ struct HttpAnswer {
     /// Like 200 or 404.
     status: u16,
 
-    /// Where it came from, past any redirects.
+    /// After any redirects.
     url: string,
 
     headers: []const HttpHeader,
@@ -47,11 +47,11 @@ struct HttpAnswer {
     body: []const u8,
 }
 
-/// Asks sites for things, through the player's proxy. Cookies are only sent as headers. Any thread.
+/// Web requests, through the player's proxy. Cookies are only sent as headers. Any thread.
 trait Http {
-    /// Waits for all of the answer, whatever its status.
+    /// Suspends until the whole answer is in, whatever its status.
     [Parks] fn fetch(request: HttpRequest) HttpError!HttpAnswer;
 
-    /// Saves the answer as a file, which is replaced once all of it has come. `progress` is told how much has, and stays yours.
+    /// Saves the answer, replacing the file once complete. `progress` gets how much has arrived, and stays yours.
     [Parks] fn download(request: HttpRequest, to: FilesFrom, path: string, progress: ?Progress) HttpError!HttpAnswer;
 }

@@ -1,15 +1,15 @@
 namespace Wraith.Shell;
 
 [Saved, Order(-5)] struct Overlay {
-    /// A small list of active tweaks and ones with shortcuts. Drag it while the bar is open.
+    /// Lists active tweaks and those with shortcuts. Drag it while the bar is open.
     [Label("Show tweaks on screen")]
     tweaksOnScreen: bool = false,
 
-    /// A toast each time a tweak's key turns it on or off.
+    /// Shows a toast when a tweak's key turns it on or off.
     [Label("Notify when a key toggles a tweak")]
     tweakToasts: bool = true,
 
-    /// Past it the oldest lines go, here and in every window with the log.
+    /// When full, the oldest lines go, here and in every window with the log.
     [Label("Log size (MB)"), Range(1, 64)]
     logSize: u32 = 1,
 }

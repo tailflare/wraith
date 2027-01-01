@@ -1,5 +1,3 @@
-//! The game page's state: its plugins, and any proxy beside it.
-
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const C = @import("shared_commands").Commands;
@@ -12,22 +10,22 @@ const Game = @This();
 
 m: *Model,
 
-/// The process the plugins are from, or 0.
+/// `plugins`' process, or 0.
 pid: u32 = 0,
 
 plugins: Cached(W.PluginInfo, "Wraith.PluginInfo") = .{},
 asking: bool = false,
 
-/// They've changed since the ask in flight, so they're asked again.
+/// Changed since the request, so ask again after it.
 again: bool = false,
 
-/// The plugins to pick from for it, and which game they're for.
+/// Available for the game, by its id.
 listed: Cached(W.PluginListing, "Wraith.PluginListing") = .{},
 listed_for: std.ArrayList(u8) = .empty,
 asking_listed: bool = false,
 listed_again: bool = false,
 
-/// The plugin asking whether to turn it off, or empty.
+/// The plugin being confirmed, or empty.
 warning: std.ArrayList(u8) = .empty,
 
 /// Its exe, or empty.
@@ -37,7 +35,7 @@ exe: std.ArrayList(u8) = .empty,
 proxy: ?C.Proxy = null,
 known: bool = false,
 
-/// It starts with one that's only there while it runs.
+/// A temporary one, only while it runs.
 with_proxy: bool = false,
 
 pub const ProxyUse = enum { never, playing, always };
@@ -55,13 +53,12 @@ pub fn install(g: *const Game) ?*const W.Install {
     return if (g.m.screen == .game) g.m.gameOf(g.m.game_id.items) else null;
 }
 
-/// The exe known to be the game, or the one it runs from.
+/// The known exe, or the running one.
 fn exeOf(g: *const Game, i: *const W.Install) ?[]const u8 {
     if (words.exeOf(i, g.m.prefs.of(i.id.slice()).exe)) |exe| return exe;
     return if (g.m.sessionOf(i.id.slice())) |s| s.exe.slice() else null;
 }
 
-/// Updates the game and its details.
 pub fn step(g: *Game) void {
     const i = g.install() orelse return;
     if (!std.mem.eql(u8, i.id.slice(), g.listed_for.items)) {
@@ -85,7 +82,7 @@ pub fn step(g: *Game) void {
     g.askProxy();
 }
 
-/// The daemon's connected again, so nothing's asked for.
+/// Reconnected, so nothing is pending.
 pub fn joined(g: *Game) void {
     g.asking = false;
     g.again = false;
@@ -95,7 +92,7 @@ pub fn joined(g: *Game) void {
 
 const Of = struct { g: *Game, pid: u32 };
 
-/// The running game's, if there is one.
+/// Only if it's running.
 pub fn askPlugins(g: *Game) void {
     const d = g.m.daemon orelse return;
     if (g.pid == 0) return;
@@ -145,7 +142,7 @@ fn heardListed(f: For, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     g.m.changed();
 }
 
-/// In the running game at once, and from its next start.
+/// Applies now if running, and from the next start.
 pub fn setPlugin(g: *Game, id: []const u8, on: bool) void {
     const d = g.m.daemon orelse return;
     g.warning.clearRetainingCapacity();
@@ -157,14 +154,14 @@ fn heardSet(g: *Game, _: ?void) void {
     g.askListed();
 }
 
-/// Starts plugin `id`, or every one with "", again from its newest files.
+/// From its newest files. Empty for every plugin.
 pub fn reloadPlugins(g: *Game, id: []const u8) void {
     const d = g.m.daemon orelse return;
     if (g.pid == 0) return;
     _ = g.m.calls.ask(d.reloadPlugins(g.pid, if (id.len == 0) null else id), g, heardSet);
 }
 
-/// Asks first about turning it off.
+/// Asks first.
 pub fn warn(g: *Game, id: []const u8) void {
     g.m.write(&g.warning, id);
     g.m.changed();
@@ -175,7 +172,7 @@ pub fn unwarn(g: *Game) void {
     g.m.changed();
 }
 
-/// Quiet if its folder can't be read, as changing it says so.
+/// No error here, as changing the proxy gives one.
 fn askProxy(g: *Game) void {
     g.known = false;
     g.proxy = null;
@@ -204,7 +201,7 @@ fn heardWithProxy(g: *Game, answer: ?bool) void {
     g.m.changed();
 }
 
-/// First asks which exe it is, for its folder if only administrators can add to it, and about anti-cheat, if needed.
+/// Asks for the exe, folder access and about anti-cheat first, if needed.
 pub fn useProxy(g: *Game, use: ProxyUse) void {
     const i = g.install() orelse return;
     const d = g.m.daemon orelse return;

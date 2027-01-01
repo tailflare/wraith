@@ -1,4 +1,4 @@
-//! Captures the whole screen in floats by duplicating each display's output. Scales them so SDR white matches. The thread must be per-monitor DPI aware.
+//! Captures the screen as floats, scaled so SDR white matches on all displays. The thread must be per-monitor DPI aware.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,18 +18,18 @@ a: std.mem.Allocator,
 width: u32,
 height: u32,
 
-/// Linear RGBA where SDR white is 1, from the top left with no gaps. Black outside displays.
+/// Linear RGBA where SDR white is 1, from the top, unpadded. Black outside displays.
 pixels: [][4]f16,
 
 pub const Error = gpu.Failure || error{
-    /// No display there can be read, as when the PC's locked.
+    /// No display can be read, like when the PC is locked.
     NoDisplay,
 };
 
-/// How long to wait for a display's contents, in milliseconds.
+/// For a display's image, in milliseconds.
 const within_ms = 250;
 
-/// The contents of `area` of the screen, or all of it. Free it with `deinit`.
+/// The whole screen if `area` is null. Free with `deinit`.
 pub fn read(a: std.mem.Allocator, area: ?math.Rect) Error!Desktop {
     var displays: std.ArrayList(Display) = .empty;
     defer {
@@ -66,7 +66,6 @@ pub fn deinit(d: Desktop) void {
     d.a.free(d.pixels);
 }
 
-/// One display's output, being duplicated.
 const Display = struct {
     device: *D.ID3D11Device,
     context: *D.ID3D11DeviceContext,
@@ -77,7 +76,7 @@ const Display = struct {
 
     turned: Turned,
 
-    /// What its values are by, for white to be 1.
+    /// Makes white 1.
     scale: f32,
 
     fn init(adapter: *Dxgi.IDXGIAdapter1, output: *Dxgi.IDXGIOutput, desc: *const Dxgi.DXGI_OUTPUT_DESC) !Display {
@@ -117,12 +116,12 @@ const Display = struct {
         com.release(d.device);
     }
 
-    /// Into `out`, which is `want` of the screen.
+    /// `out` covers `want` of the screen.
     fn take(d: *Display, out: *const Desktop, want: math.Rect) Error!void {
         var read_: ?*D.ID3D11Texture2D = null;
         defer if (read_) |t| com.release(t);
         const till = os.time.nanos() + within_ms * std.time.ns_per_ms;
-        // The first can be from before anything was drawn
+        // The first frame can be empty
         while (true) {
             const left = (till -| os.time.nanos()) / std.time.ns_per_ms;
             var info: Dxgi.DXGI_OUTDUPL_FRAME_INFO = .{};
@@ -157,14 +156,13 @@ const Display = struct {
     }
 };
 
-/// How a display is rotated.
 const Turned = enum {
     not,
     right,
     over,
     left,
 
-    /// Converts pixel `x`, `y` of a `width` by `height` display to where it is in its unrotated image.
+    /// Maps a display pixel to the unrotated image.
     fn sent(t: Turned, x: usize, y: usize, width: usize, height: usize) [2]usize {
         return switch (t) {
             .not => .{ x, y },
@@ -175,7 +173,7 @@ const Turned = enum {
     }
 };
 
-/// Copies a display's rows, `pitch` bytes each, to its place in `out`, which covers `want` of the screen.
+/// `pitch` is in bytes. `out` covers `want` of the screen.
 fn put(out: *const Desktop, want: math.Rect, at: math.Rect, turned: Turned, scale: f32, rows: [*]const u8, pitch: usize) void {
     const seen = shared(want, at) orelse return;
     for (0..seen.height) |row| {
@@ -226,7 +224,7 @@ fn rectOf(r: sys.Win32.Foundation.RECT) math.Rect {
     return .{ .x = r.left, .y = r.top, .width = @intCast(r.right - r.left), .height = @intCast(r.bottom - r.top) };
 }
 
-/// The least that has both.
+/// The smallest containing both.
 fn around(a: math.Rect, b: math.Rect) math.Rect {
     const x = @min(a.x, b.x);
     const y = @min(a.y, b.y);
@@ -254,7 +252,7 @@ const tests = struct {
     const testing = std.testing;
 
     test "two displays in one picture, one turned and one brighter, and only what's wanted of them" {
-        // 2 by 1, and a rotated one that's shown as 1 by 2 but sent as 2 by 1
+        // 2 by 1, and a rotated one shown as 1 by 2
         const first = [_][4]f16{ .{ 1, 0, 0, 0 }, .{ 2, 0, 0, 0 } };
         const second = [_][4]f16{ .{ 4, 0, 0, 0 }, .{ 8, 0, 0, 0 } };
         const at = [_]math.Rect{ .{ .x = -2, .y = 0, .width = 2, .height = 1 }, .{ .x = 0, .y = 0, .width = 1, .height = 2 } };
@@ -272,7 +270,7 @@ const tests = struct {
     }
 
     test "each way a display's turned is undone" {
-        // As shown, 2 wide and 3 high
+        // Shown as 2 wide and 3 high
         for ([_]Turned{ .not, .right, .over, .left }, [_][2]usize{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 2 }, .{ 2, 0 } }) |t, corner| {
             try testing.expectEqual(corner, t.sent(0, 0, 2, 3));
         }

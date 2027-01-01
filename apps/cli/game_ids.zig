@@ -66,7 +66,7 @@ fn collect(a: Allocator, source: []const u8, items: []const Ast.Item, index: []c
             const listed = try textsIn(a, x) orelse continue;
             const ids = try stores.catalog.allIds(a, index, listed);
             if (same(listed, ids)) continue;
-            // As it's written, up to its arguments
+            // The name, up to its arguments
             const name = source[x.at..x.end];
             var text: std.ArrayList(u8) = .empty;
             try text.appendSlice(a, name[0 .. (std.mem.findScalar(u8, name, '(') orelse continue) + 1]);
@@ -78,7 +78,6 @@ fn collect(a: Allocator, source: []const u8, items: []const Ast.Item, index: []c
     };
 }
 
-/// The ids `x` lists, or null if any isn't text.
 fn textsIn(a: Allocator, x: Ast.Attribute) error{OutOfMemory}!?[]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (x.args orelse return null) |arg| switch (arg.value.kind) {
@@ -148,7 +147,7 @@ const tests = struct {
         try collect(a, source, (try lang.parse(a, source, null)).items, index, &edits);
         try testing.expectEqualStrings(wanted, try applied(a, source, edits.items));
 
-        // Again changes nothing
+        // Running again changes nothing
         var more: std.ArrayList(Edit) = .empty;
         try collect(a, wanted, (try lang.parse(a, wanted, null)).items, index, &more);
         try testing.expectEqual(0, more.items.len);

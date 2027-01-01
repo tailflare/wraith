@@ -18,10 +18,10 @@ thread: ?os.thread.Thread = null,
 /// An incomplete line.
 pending: std.ArrayList(u8) = .empty,
 
-/// Set once the other end's gone or broke the protocol.
+/// The other end is gone or broke the protocol.
 gone: os.atomic.Value(bool) = .init(false),
 
-/// Heard, on the line's thread, once it's gone.
+/// Called on the line's thread when the other end goes.
 on_gone: ?struct { context: *anyopaque, call: *const fn (*anyopaque) void } = null,
 
 /// Promises for its calls come from `runtime`.
@@ -34,7 +34,6 @@ pub fn create(gpa: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, conn: os.
     return l;
 }
 
-/// Starts reading on its own thread.
 pub fn start(l: *Line) error{SystemResources}!void {
     l.thread = try os.thread.spawn("Wraith link", l, run);
 }
@@ -59,7 +58,7 @@ fn run(l: *Line) void {
     while (true) l.step() catch return;
 }
 
-/// Waits for messages and handles them, if the line isn't started. Once it fails, it always will.
+/// For a line that isn't started. Once it fails, it always will.
 pub fn step(l: *Line) error{Gone}!void {
     const p = &l.pending;
     var chunk: [4096]u8 = undefined;

@@ -11,12 +11,12 @@ pub const Row = struct {
         tweak,
         problem,
 
-        /// The title of the plugin that the following tweaks are from.
+        /// Title of the plugin whose tweaks follow.
         plugin,
     } = .tweak,
     depth: u32,
 
-    /// It has contents, shown or not.
+    /// Has rows inside, shown or folded.
     folds: bool = false,
 
     pub fn key(r: Row) u64 {
@@ -28,7 +28,7 @@ pub const Row = struct {
     }
 };
 
-/// Of the tweak `id`, or what `name` says is of it.
+/// For tweak `id`, or its part `name`.
 pub fn keyOf(id: []const u8, name: []const u8) u64 {
     var h: std.hash.Wyhash = .init(0);
     h.update(id);
@@ -44,7 +44,7 @@ fn pluginKey(t: *const W.TweakInfo) u64 {
 pub const Turned = std.hash_map.Auto(u64, void);
 
 pub const Filter = struct {
-    /// Finds it in titles and files, and shows matches without their groups.
+    /// Searches titles and files. Matches show without their groups.
     text: []const u8 = "",
 
     only_on: bool = false,
@@ -74,7 +74,7 @@ pub fn isActive(t: *const W.TweakInfo) bool {
     return t.on or t.isPartOn or t.state == .starting or t.state == .running;
 }
 
-/// `tweaks` come after their group, with each plugin's together, and must outlive the rows. Plugin titles are skipped if they're all the project's.
+/// `tweaks` must outlive the rows, come after their group, and be together by plugin. Skips titles if all are the project's.
 pub fn build(r: *Rows, tweaks: []const W.TweakInfo, filter: Filter, turned: *const Turned) error{OutOfMemory}!void {
     r.all.clearRetainingCapacity();
     const titled = for (tweaks) |*t| {
@@ -90,7 +90,7 @@ pub fn build(r: *Rows, tweaks: []const W.TweakInfo, filter: Filter, turned: *con
         }
         var depth: u32 = @intFromBool(titled);
         if (filter.text.len == 0 and t.parent.slice().len > 0) {
-            // Hidden if its parent is, or is folded
+            // Hidden with its parent
             const in = r.rowOf(t.parent.slice()) orelse continue;
             r.all.items[in].folds = true;
             if (turned.contains(r.all.items[in].key())) continue;
@@ -158,13 +158,13 @@ const tests = struct {
         try r.build(&all, .{}, &turned);
         try expect(&r, "Fun0> More1> Run1 Fly0 Fly1! ");
 
-        // A search finds things in folded groups, and shows them without the group
+        // A search finds folded tweaks, and shows them without the group
         try r.build(&all, .{ .text = "jum" }, &turned);
         try expect(&r, "Jump0 ");
         try r.build(&all, .{ .text = "fun" }, &turned);
         try expect(&r, "");
 
-        // Plugins' are under their titles, which fold too
+        // Plugins' titles fold too
         for (all[3..]) |*t| t.plugin = .from("example.tools");
         all[3].parent = .empty;
         for (&all, 0..) |*t, i| t.pluginTitle = .from(if (i < 3) "Project" else "Tools");
@@ -174,7 +174,7 @@ const tests = struct {
         try turned.put(testing.allocator, keyOf("example.tools", ":"), {});
         try r.build(&all, .{}, &turned);
         try expect(&r, "Fun0> Fun1> More2> Run0> ");
-        // Wraith's own are first
+        // Wraith's come first
         all[4].plugin = .from("wraith.shell");
         all[4].problem = .empty;
         const sorted = try arranged(testing.allocator, &all);

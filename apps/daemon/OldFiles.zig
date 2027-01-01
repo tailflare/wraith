@@ -1,4 +1,4 @@
-//! Deletes old logs and crash reports, as a game's own are only thinned out while it's played.
+//! Deletes old logs and crash reports. Games only clean up their own while played.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,15 +9,14 @@ const log = std.log.scoped(.daemon);
 
 const OldFiles = @This();
 
-/// How often it looks, from when the daemon starts.
 const check_every_ns = std.time.ns_per_day;
 
-/// How long since they were last written.
+/// Since last written.
 const oldest_ns = 30 * std.time.ns_per_day;
 
 daemon: *Daemon,
 
-/// `os.time.nanos` at the last look, none at first.
+/// `os.time.nanos` at the last check.
 checked: ?u64 = null,
 
 /// On the daemon's thread, about once a second.
@@ -36,7 +35,6 @@ fn clean(d: *Daemon) void {
     if (n > 0) log.info("deleted {d} old files of logs and crash reports", .{n});
 }
 
-/// Those last written before `before`, and how many went.
 fn deleteIn(a: std.mem.Allocator, io: std.Io, roots: Roots, before: i96) !usize {
     var n = try deleteFrom(io, try roots.logs(a, null), .logs, before);
     for ([_]struct { []const u8, Kind }{ .{ try roots.gameLogs(a), .logs }, .{ try roots.gameCrashes(a), .crashes } }) |in| {
@@ -70,7 +68,7 @@ const Kind = enum {
     }
 };
 
-/// Those in `path` last written before `before`. One that's open stays.
+/// Files last written before `before`. Open ones stay.
 fn deleteFrom(io: std.Io, path: []const u8, kind: Kind, before: i96) !usize {
     var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| switch (err) {
         error.FileNotFound => return 0,
@@ -113,7 +111,7 @@ const tests = struct {
         const not_ours = [_][]const u8{ "logs/games/played/notes.txt", "elsewhere/old-1.log" };
         const new = [_][]const u8{ "logs/wraith/wraith-daemon-2.log", "logs/games/played/played-2.log", "crashes/played/played-1-crash.dmp" };
         for (old ++ not_ours) |f| try write(tmp.dir, f);
-        // Files' times are only as fine as Windows' clock ticks
+        // File times follow Windows' clock ticks
         os.thread.sleepMs(50);
         const between = std.Io.Clock.real.now(io).nanoseconds;
         os.thread.sleepMs(50);

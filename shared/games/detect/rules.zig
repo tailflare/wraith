@@ -33,12 +33,11 @@ pub fn labelOfId(id: []const u8) []const u8 {
     return if (e == .custom) id else labelOf(e);
 }
 
-/// Apps use NW.js and Electron too, so those don't mean it's a game.
+/// False for NW.js and Electron, which apps use too.
 pub fn isForGames(e: Engine) bool {
     return e != .nwjs and e != .electron;
 }
 
-/// What in a folder gives an engine away.
 pub const How = union(enum) {
     file: []const u8,
     dir: []const u8,
@@ -46,13 +45,12 @@ pub const How = union(enum) {
     /// Below the folder, like `bin\engine.dll`.
     path: []const u8,
 
-    /// A file named `prefix…suffix`.
     affix: [2][]const u8,
 
-    /// `UnityPlayer.dll`, or `<Game>_Data`. They also give the variant and version.
+    /// `UnityPlayer.dll`, or `<Game>_Data`. Also gives the variant and version.
     unity,
 
-    /// A `.pck` named after an exe. Other `.pck`s are often Wwise banks.
+    /// Named after an exe. Other `.pck`s are often Wwise banks.
     godot,
 
     /// `RGSS<n>*.dll` in the folder or `System`, where `n` is the version.
@@ -65,7 +63,7 @@ pub const EngineCheck = struct {
     variant: ?[]const u8 = null,
 };
 
-/// The first that matches wins, so an engine beats the runtime it ships in, like RPG Maker MV's NW.js.
+/// The first match wins, so an engine comes before the runtime it ships in, like NW.js.
 pub const engine_checks = [_]EngineCheck{
     .{ .engine = .unity, .how = .unity },
     .{ .engine = .unreal, .how = .{ .path = "Engine\\Binaries" } },
@@ -146,7 +144,7 @@ pub const AntiCheat = enum {
     }
 };
 
-/// Files, folders, processes, modules and drivers named exactly so.
+/// Files, folders, processes, modules and drivers, by exact name.
 pub const anticheat_names = [_]struct { []const u8, AntiCheat }{
     .{ "start_protected_game.exe", .easy_anti_cheat },
     .{ "eac_launcher.exe", .easy_anti_cheat },
@@ -198,7 +196,6 @@ pub const anticheat_names = [_]struct { []const u8, AntiCheat }{
     .{ "warframe.x64.exe", .warframe },
 };
 
-/// Names with these in them.
 pub const anticheat_within = [_]struct { []const u8, AntiCheat }{
     .{ "easyanticheat", .easy_anti_cheat },
     .{ "battleye", .battleye },
@@ -213,20 +210,20 @@ pub const anticheat_within = [_]struct { []const u8, AntiCheat }{
     .{ "fredaikisanticheat", .fredaikis },
 };
 
-/// Installers and redistributables a game ships: no engine, anti-cheat or game exes in them.
+/// Skipped when looking for engines, anti-cheat and exes.
 pub const redist_folders = [_][]const u8{ "_CommonRedist", "CommonRedist", "Redist", "_Redist", "Redistributables", "__Installer", "DirectX", "vcredist", "Prerequisites" };
 
-/// More folders with no game exes, beside the redists and anti-cheat's own.
+/// More folders without game exes.
 pub const junk_folders = [_][]const u8{ "Installer", "Installers", "__overlay", "ThirdParty", "DotNetCore", "dotnet" };
 
-/// Exes that aren't the game, beside anti-cheat's: names starting `unins`, or with these in them.
+/// Names that start with `unins` or contain these, besides anti-cheat's.
 pub const junk_exes = [_][]const u8{
     "crashhandler", "crashreport", "crashpad",  "crash_reporter", "redist", "setup",     "prereq",
     "dotnetfx",     "oalinst",     "physx",     "vc_redist",      "helper", "uninstall", "webengineprocess",
     "subprocess",   "checker",     "-runtime-",
 };
 
-/// Clues a process is a game, beside its engine and anti-cheat. Only the best graphics API counts.
+/// Besides its engine and anti-cheat. Only the best graphics API counts.
 pub const Hint = enum {
     steam,
     epic,
@@ -283,12 +280,12 @@ pub const Hint = enum {
 
 pub const window_weight = 20;
 
-/// Only games ship it. For an elevated game it might be the only clue.
+/// Only games ship it. It may be the only clue for an elevated game.
 pub const anticheat_weight = 60;
 
 pub const engine_weight = 40;
 
-/// From here up it's likely a game, if anything says so but how it draws and takes input.
+/// Also needs a clue other than graphics and input.
 pub const likely_score = 60;
 
 pub const module_hints = [_]struct { []const u8, Hint }{
@@ -305,10 +302,8 @@ pub const module_hints = [_]struct { []const u8, Hint }{
     .{ "embeddedbrowserwebview.dll", .browser }, .{ "xul.dll", .browser },
 };
 
-/// Modules starting so.
 pub const middleware_prefixes = [_][]const u8{ "fmod", "bink", "aksoundengine", "physx", "nvngx_dlss", "amd_ags", "amd_fidelityfx", "gfsdk_", "sl.interposer" };
 
-/// Paths with these in them.
 pub const path_hints = [_]struct { []const u8, Hint }{
     .{ "\\steamapps\\common\\", .steam },
     .{ "\\epic games\\", .epic },
@@ -317,7 +312,7 @@ pub const path_hints = [_]struct { []const u8, Hint }{
     .{ "\\xboxgames\\", .xbox },
 };
 
-/// Not the store's games: its own launcher.
+/// The store's own launcher, not its games.
 pub const path_not_hints = [_]struct { []const u8, Hint }{
     .{ "\\epic games\\launcher\\", .epic },
 };

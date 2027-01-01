@@ -1,4 +1,4 @@
-//! Gamepads left to the game, and when they vibrate, as the player has it.
+//! Leaves gamepads to the game and sets when they vibrate, per the player's settings.
 
 const wraith = @import("wraith");
 const Shell = @import("wraith_shell").Wraith.Shell;
@@ -32,7 +32,7 @@ pub fn start(p: *Pads) !void {
     if (p.changes.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn stop(p: *Pads) void {
     Silence.end(&p.changes);
     p.silence.stop();

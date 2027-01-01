@@ -1,4 +1,4 @@
-//! Making a repository: `wraith repo key`, and `wraith publish --repo` into a folder to share or put on any static site.
+//! Makes repositories: `wraith repo key` and `wraith publish --repo`, to share or host as static files.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,7 +13,7 @@ const index_name = catalog.plugins_name;
 const key_name = catalog.Repository.key_name;
 const Value = std.json.Value;
 
-/// Writes a new secret key to `path`. False if it can't, having said why.
+/// Writes a new secret key. Prints why if it fails.
 pub fn makeKey(io: std.Io, out: *std.Io.Writer, wrong: *std.Io.Writer, path: []const u8) !bool {
     if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
         try wrong.print("{s} is there already\n", .{path});
@@ -28,17 +28,16 @@ pub fn makeKey(io: std.Io, out: *std.Io.Writer, wrong: *std.Io.Writer, path: []c
     return true;
 }
 
-/// A repository's folder, as plugins are put in it.
 pub const Folder = struct {
     s: Sdk,
     path: []const u8,
 
     secret: ?[]const u8,
 
-    /// Its index, with what this Wraith doesn't know left as it is.
+    /// The index, keeping fields this Wraith doesn't know.
     index: Value,
 
-    /// Null if it can't be published to, having said why.
+    /// Prints why if it can't be published to.
     pub fn open(s: Sdk, path: []const u8, key_path: ?[]const u8) !?Folder {
         const secret: ?[]const u8 = if (key_path) |p| std.mem.trim(u8, std.Io.Dir.cwd().readFileAlloc(s.io, p, s.a, .unlimited) catch |err| return none(s, "can't read {s}: {t}", .{ p, err }), " \t\r\n") else null;
         const signs: ?keys.Hex = if (secret) |x| keys.publicOf(x) catch return none(s, "{s} isn't a key. Make one with wraith repo key <file>", .{key_path.?}) else null;
@@ -55,7 +54,7 @@ pub const Folder = struct {
         return .{ .s = s, .path = path, .secret = secret, .index = index };
     }
 
-    /// Whether it has `id` at `version`, as a release never changes.
+    /// Releases never change.
     pub fn has(f: *const Folder, id: []const u8, version: []const u8) bool {
         const p = f.find(id) orelse return false;
         const releases = p.object.get("releases") orelse return false;
@@ -71,7 +70,7 @@ pub const Folder = struct {
         return null;
     }
 
-    /// Lists `p`, whose package is in the folder. False if it can't, having said why.
+    /// Lists `p`, already in the folder. Prints why if it fails.
     pub fn add(f: *Folder, p: Sdk.Packed) !bool {
         const a = f.s.a;
         const manifest = try manifestOf(a, p.wrp) orelse {
@@ -97,7 +96,7 @@ pub const Folder = struct {
         const got = try one.object.getOrPut(a, "releases");
         if (!got.found_existing or got.value_ptr.* != .array) got.value_ptr.* = .{ .array = .empty };
         const releases = &got.value_ptr.array;
-        // The newest first
+        // Newest first
         const at = for (releases.items, 0..) |r, i| {
             if (plugins.older(versionOf(r), p.version)) break i;
         } else releases.items.len;
@@ -140,7 +139,6 @@ fn manifestOf(a: std.mem.Allocator, wrp: []const u8) !?Value {
     return null;
 }
 
-/// `name` in `folder`, if it's there.
 fn readIn(s: Sdk, folder: []const u8, name: []const u8) !?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ folder, name }), s.a, .unlimited) catch |err| if (err == error.FileNotFound) null else err;
 }

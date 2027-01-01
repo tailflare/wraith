@@ -1,4 +1,4 @@
-//! The launcher running: its model on one thread, its window on another, and its tray icon.
+//! Runs the launcher: a model thread, a window thread and a tray icon.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,12 +14,12 @@ const about = @import("shared_about");
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 const log = std.log.scoped(.launcher);
 
-/// Hides the window once the game's cover has finished.
+/// After the game's cover animation.
 const hide_timer: usize = 0x5752_4849;
 
 const App = @This();
 
-/// Names the one running, which another hands over to.
+/// So a second launcher can find this one.
 pub const name = "WraithLauncher";
 
 model: Model,
@@ -27,22 +27,22 @@ screens: Screens,
 shown: *kit.Window,
 screenshots: Screenshots,
 
-/// The model's thread's, closed with it.
+/// Model thread only.
 licenses: about.LicensesWindow,
+plugin_licenses: about.LicensesWindow,
 
-// Its window's thread's
+// Window thread only
 tray: ?window.Tray = null,
 menu: ?*kit.PopupMenu = null,
 icon: window.Icon,
 system: *const kit.fonts.System,
 
-// What the player's settings say of the tray, for the window's thread
+// Read by the window thread
 to_tray: struct { closed: os.atomic.Value(bool) = .init(true), minimized: os.atomic.Value(bool) = .init(false) } = .{},
 
 pub const Options = struct {
     icon: window.Icon,
 
-    /// The player's settings file.
     settings: []const u8,
 
     /// Start in the tray.
@@ -52,24 +52,24 @@ pub const Options = struct {
     link: ?[]const u8 = null,
 };
 
-/// Why it ended, if a newer version's to start in its place.
+/// Set to start a newer version.
 pub const Restart = struct {
-    /// The daemon it had, which has to end first.
+    /// The old daemon, which has to exit first.
     daemon: ?u32,
 
     /// It was in the tray.
     hidden: bool,
 };
 
-/// Till the player quits it, or the daemon stops. `arena` outlives it.
+/// Until the player quits or the daemon stops. `arena` must outlive it.
 pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: Options) !?Restart {
     var system: kit.fonts.System = .open(io);
     defer system.close(io);
     var client: Client = try .init(a, io);
     defer client.deinit();
     const app = try arena.create(App);
-    app.* = .{ .model = undefined, .screens = undefined, .shown = undefined, .licenses = .init(a), .screenshots = .{ .a = a, .io = io, .looks = .{ .surface = .{ .system = &system, .theme = undefined }, .theme = .{ .ctx = app, .func = themeNow } } }, .icon = options.icon, .system = &system };
-    app.model.init(a, io, client.runtime, &client.unit, options.settings, .{ .ctx = app, .changed = changed, .moved = moved, .say = say, .hide = hide, .quit = quit, .licenses = showLicenses });
+    app.* = .{ .model = undefined, .screens = undefined, .shown = undefined, .licenses = .init(a), .plugin_licenses = .init(a), .screenshots = .{ .a = a, .io = io, .looks = .{ .surface = .{ .system = &system, .theme = undefined }, .theme = .{ .ctx = app, .func = themeNow } } }, .icon = options.icon, .system = &system };
+    app.model.init(a, io, client.runtime, &client.unit, options.settings, .{ .ctx = app, .changed = changed, .moved = moved, .say = say, .hide = hide, .quit = quit, .licenses = showLicenses, .pluginLicenses = showPluginLicenses });
     defer app.model.deinit();
     try app.screens.init(a, &app.model, try .read(arena));
     defer app.screens.deinit();
@@ -85,6 +85,7 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
     });
     defer app.shown.close();
     defer app.licenses.deinit();
+    defer app.plugin_licenses.deinit();
     defer app.screenshots.stop();
     app.screenshots.looks.surface.theme = themeNow(app).*;
     app.heed();
@@ -97,13 +98,13 @@ pub fn run(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, options: 
     window.Single.mark(app.shown.on.handle, name);
     if (!options.hidden or app.tray == null) app.shown.on.show(true);
     app.shown.wait();
-    // Its thread's done with the model
+    // Its thread is done with the model
     client.stop();
     if (!app.model.restarting) return null;
     return .{ .daemon = app.model.daemon_pid, .hidden = !window.isVisible(app.shown.on.handle) };
 }
 
-// Called on the model's thread
+// Model thread
 
 fn of(ctx: *anyopaque) *App {
     return @ptrCast(@alignCast(ctx));
@@ -150,14 +151,21 @@ fn quit(ctx: *anyopaque) void {
 
 fn showLicenses(ctx: *anyopaque) void {
     const app = of(ctx);
-    app.licenses.show(.{ .system = app.system, .theme = themeNow(app).* }) catch |err| {
-        const why = std.fmt.allocPrint(app.model.a, "The licences can't be shown: {t}", .{err}) catch return app.model.say("Out of memory.");
-        defer app.model.a.free(why);
-        app.model.say(why);
-    };
+    app.licenses.show(.{ .system = app.system, .theme = themeNow(app).* }) catch |err| app.notShown(err);
 }
 
-// The window's thread's
+fn showPluginLicenses(ctx: *anyopaque, title: []const u8, all: []const about.License) void {
+    const app = of(ctx);
+    app.plugin_licenses.showPlugin(title, all, .{ .system = app.system, .theme = themeNow(app).* }) catch |err| app.notShown(err);
+}
+
+fn notShown(app: *App, err: anyerror) void {
+    const why = std.fmt.allocPrint(app.model.a, "The licences can't be shown: {t}", .{err}) catch return app.model.say("Out of memory.");
+    defer app.model.a.free(why);
+    app.model.say(why);
+}
+
+// Window thread only
 
 fn addTray(app: *App) void {
     app.tray = window.Tray.add(app.shown.on.handle, app.icon.small, "Wraith") catch |err| no: {
@@ -173,7 +181,7 @@ fn removeTray(app: *App) void {
     app.menu = null;
 }
 
-/// The tray icon's, at the mouse.
+/// At the mouse.
 fn openMenu(app: *App) void {
     if (app.menu) |m| m.close();
     app.menu = kit.PopupMenu.open(app.model.a, .{
@@ -186,7 +194,7 @@ fn openMenu(app: *App) void {
     };
 }
 
-/// If it hasn't been opened again since.
+/// Unless it was opened again since.
 fn closeMenu(app: *App) void {
     const m = app.menu orelse return;
     if (!m.left.load(.acquire)) return;
@@ -194,7 +202,7 @@ fn closeMenu(app: *App) void {
     app.menu = null;
 }
 
-// The menu's thread's
+// Menu thread only
 
 fn menuGone(ctx: *anyopaque) void {
     const app = of(ctx);
@@ -208,7 +216,7 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
     if (m.command(.{ .label = "Quit" })) app.shown.closed.set();
 }
 
-// The window's thread's
+// Window thread only
 
 fn hideSoon(app: *App) void {
     if (kit.motion.isReduced() or M.SetTimer(app.shown.on.handle, hide_timer, Starting.ends_ms, null) == 0) app.shown.on.hide();
@@ -237,7 +245,7 @@ fn onMessage(ctx: *anyopaque, on: *window.Window, m: *const window.Message) ?isi
         on.hide();
         return 0;
     }
-    // Another was started, with a link if it had one
+    // A second launcher started, maybe with a link
     if (window.Single.received(m)) |link| {
         if (link.len > 0) app.model.follow(link);
         app.open();

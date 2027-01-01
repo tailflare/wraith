@@ -1,4 +1,4 @@
-//! `Wraith.Link.Helper`, served to who started this.
+//! Serves `Wraith.Link.Helper` to the parent process.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -22,13 +22,12 @@ io: std.Io,
 runtime: rt.Runtime,
 unit: core.Unit,
 
-/// Running work.
 group: std.Io.Group = .init,
 
 /// Its other end's.
 files: L.ShaderFiles = .none,
 
-/// The shaders' DLLs', beside its own.
+/// Has the shader compilers' DLLs.
 folder: []const u8,
 
 /// Serves on stdin and stdout until the other end closes.
@@ -53,7 +52,7 @@ pub fn compileShader(s: *Served, source: W.ShaderSource) Skry.Promise(Shader) {
         pair.resolver.fail(.internal);
         return pair.promise;
     };
-    // Not included here, as what it includes is loaded on this thread
+    // A task, as this thread receives the included files
     s.group.concurrent(s.io, shaderLater, .{ s, @as(*const W.ShaderSource, @ptrCast(@alignCast(copy.value.ptr))), pair.resolver }) catch pair.resolver.fail(.internal);
     return pair.promise;
 }
@@ -96,7 +95,7 @@ pub fn reportCrash(s: *Served, at: L.Crash) Skry.Promise(L.AfterCrash) {
         pair.resolver.fail(.internal);
         return pair.promise;
     };
-    // Not here, as the game may go while the player's asked
+    // A task, as the game may go while the player is asked
     s.group.concurrent(s.io, crashLater, .{ s, @as(*const L.Crash, @ptrCast(@alignCast(copy.value.ptr))), pair.resolver }) catch pair.resolver.fail(.internal);
     return pair.promise;
 }

@@ -1,8 +1,6 @@
-//! Numbers as text.
-
 const std = @import("std");
 
-/// With a comma at every third digit.
+/// With a comma every three digits.
 pub fn commas(buf: *[26]u8, n: u64) []const u8 {
     var left = n;
     var at: usize = buf.len;
@@ -20,7 +18,7 @@ pub fn commas(buf: *[26]u8, n: u64) []const u8 {
     }
 }
 
-/// Of a file, like `1.5 GB`.
+/// Like `1.5 GB`.
 pub fn size(a: std.mem.Allocator, bytes: u64) error{OutOfMemory}![]const u8 {
     const n: f64 = @floatFromInt(bytes);
     if (bytes >= 1 << 30) return std.fmt.allocPrint(a, "{d:.1} GB", .{n / (1 << 30)});
@@ -28,7 +26,7 @@ pub fn size(a: std.mem.Allocator, bytes: u64) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "{d:.0} KB", .{if (bytes == 0) 0 else @max(n / 1024, 1)});
 }
 
-/// An amount of memory, like `12.3 MB`.
+/// Like `12.3 MB`.
 pub const Memory = struct {
     bytes: u64,
 
@@ -42,7 +40,7 @@ pub const Memory = struct {
     }
 };
 
-/// How long something's run, like `2h 0m 5s`.
+/// Like `2h 0m 5s`.
 pub const Up = struct {
     ms: u64,
 

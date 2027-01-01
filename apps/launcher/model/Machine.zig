@@ -1,4 +1,4 @@
-//! The daemon's settings: how Wraith looks, start with Windows, PATH and dev folders.
+//! The daemon's settings: look, startup, PATH and dev folders.
 
 const std = @import("std");
 const C = @import("shared_commands").Commands;
@@ -11,15 +11,15 @@ const Machine = @This();
 
 m: *Model,
 
-// One each, once they're known
+// Empty until known
 startup: Cached(C.Startup, "Wraith.Commands.Startup") = .{},
 cli: Cached(C.Cli, "Wraith.Commands.Cli") = .{},
 folders: Cached(C.DevFolder, "Wraith.Commands.DevFolder") = .{},
 
-/// Dev plugins reload as they're rebuilt, once known.
+/// Null until known.
 reloads: ?bool = null,
 
-/// Wraith updates to releases before everyone gets them, once known.
+/// Null until known.
 early_access: ?bool = null,
 
 pub fn deinit(x: *Machine) void {
@@ -28,7 +28,7 @@ pub fn deinit(x: *Machine) void {
     x.folders.clear();
 }
 
-/// As the daemon has them now. Asked again each time they change.
+/// Call again when they change.
 pub fn load(x: *Machine) void {
     const d = x.m.daemon orelse return;
     x.m.calls.askQuietly(d.machine(), x, heard);
@@ -67,7 +67,7 @@ pub fn setPluginReloads(x: *Machine, id: []const u8, on: bool) void {
     _ = x.m.calls.ask(d.setDevPluginReloads(id, on), x, heardFolders);
 }
 
-/// Loads the installed or built-in copy of `id` in place of its dev build, or not.
+/// Loads the installed or built-in copy, not the dev build.
 pub fn useInstalled(x: *Machine, id: []const u8, on: bool) void {
     const d = x.m.daemon orelse return;
     _ = x.m.calls.ask(d.useInstalled(id, on), x, heardFolders);
@@ -79,7 +79,7 @@ fn showTheme(x: *Machine, theme: W.Theme) void {
     x.m.changed();
 }
 
-/// Of every game too.
+/// Every game's too.
 pub fn setTheme(x: *Machine, theme: W.Theme) void {
     const d = x.m.daemon orelse return;
     x.showTheme(theme);
@@ -92,7 +92,7 @@ fn showReduceMotion(x: *Machine, on: bool) void {
     x.m.changed();
 }
 
-/// Of every game too.
+/// Every game's too.
 pub fn setReduceMotion(x: *Machine, on: bool) void {
     const d = x.m.daemon orelse return;
     x.showReduceMotion(on);
@@ -140,13 +140,12 @@ pub fn removeFolder(x: *Machine, folder: []const u8) void {
     _ = x.m.calls.ask(d.devRemove(folder), x, heardFolders);
 }
 
-/// Loads the plugins in `folder`, or not.
 pub fn setFolder(x: *Machine, folder: []const u8, on: bool) void {
     const d = x.m.daemon orelse return;
     _ = x.m.calls.ask(d.setDevFolder(folder, on), x, heardFolders);
 }
 
-/// How many plugins in the folders that are on can't load.
+/// Plugins in enabled folders that can't load.
 pub fn problems(x: *const Machine) usize {
     var n: usize = 0;
     for (x.folders.items) |f| {

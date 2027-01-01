@@ -2,7 +2,6 @@ namespace Wraith;
 
 enum Level: u8 { err, warn, info, debug, trace }
 
-/// What was written once.
 struct LogEntry {
     level: Level,
 
@@ -15,9 +14,8 @@ struct LogEntry {
     message: string,
 }
 
-/// Some of the log, and where the rest starts.
 struct LogPage {
-    /// Oldest first. Empty if there are none yet.
+    /// Oldest first.
     entries: []const LogEntry,
 
     /// Pass this to `since` for the next entries.
@@ -28,13 +26,13 @@ struct LogPage {
 trait Log {
     fn write(level: Level, message: string) void;
 
-    /// Logs that `what` failed, and why, from what this task was last told.
+    /// Logs that `what` failed, with this task's last error.
     fn failed(what: string) void;
 
     /// Log lines from `from` on, one page at a time. Cheap enough to call every frame.
     fn since(from: u64) LogPage;
 
-    /// The most bytes it holds. Set from the player's settings.
+    /// In bytes, from the player's settings.
     fn limit() u64;
 
     fn setLimit(bytes: u64) void;

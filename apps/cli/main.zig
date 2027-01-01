@@ -1,4 +1,4 @@
-//! `wraith`: the command line. Each command asks this user's daemon, starting it if it isn't running.
+//! `wraith`: the command line. Commands go to this user's daemon, starting it if needed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,7 +19,7 @@ const GameIds = @import("game_ids.zig");
 const C = shared_commands.Commands;
 const W = wraith.Wraith;
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = @import("shared_core");
 }
@@ -133,7 +133,7 @@ pub fn main(init: std.process.Init) !u8 {
     const quiet = all.len > 1 and std.mem.eql(u8, all[1], "--quiet");
     const args = if (quiet) all[1..] else all;
     var buf: [4096]u8 = undefined;
-    // Streams, as others may write to the same file before and after
+    // Others may write to the same file before and after
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buf);
     var nowhere: std.Io.Writer.Discarding = .init(&.{});
     const out = if (quiet) &nowhere.writer else &stdout.interface;
@@ -200,7 +200,7 @@ pub fn main(init: std.process.Init) !u8 {
     defer skry_rt.letGo();
     var unit = try shared_commands.unit(gpa);
     defer unit.deinit();
-    // A stop needn't start one
+    // Don't start a daemon to stop it
     const stopping = command == stop;
     const found = reach(gpa, !stopping) catch |err| {
         try wrong.print("can't reach the daemon: {t}\n", .{err});
@@ -236,7 +236,7 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// The daemon, started first if `start` and it isn't running.
+/// The running daemon, started if `start`.
 fn reach(gpa: std.mem.Allocator, start: bool) !?os.pipe.Connection {
     if (!start) return core.daemon.find(gpa);
     return try core.daemon.connect(gpa);
@@ -254,7 +254,7 @@ const Cli = struct {
         return rt.await(c.io, p);
     }
 
-    /// A path whole, from where this was run, as the daemon runs elsewhere.
+    /// Makes a path absolute, as the daemon is in another folder.
     fn whole(c: Cli, path: []const u8) ![]const u8 {
         return std.Io.Dir.cwd().realPathFileAlloc(c.io, path, c.arena) catch |err| switch (err) {
             error.FileNotFound => rt.explain(c.runtime, error.NotFound, "{s} doesn't exist", .{path}),
@@ -262,7 +262,7 @@ const Cli = struct {
         };
     }
 
-    /// A repository's address. A folder from where this was run is made whole, if it's there.
+    /// A repository's address. An existing folder's path is made absolute.
     fn address(c: Cli, text: []const u8) ![]const u8 {
         if (std.mem.find(u8, text, "://") != null or std.mem.eql(u8, text, "wraith.io")) return text;
         return c.wholeIfThere(text);
@@ -306,7 +306,7 @@ const commands: std.StaticStringMap(Command) = .initComptime(.{
     .{ "sign-out", signOut },
 });
 
-/// The game `arg` is: its id, or the pid of one running Wraith.
+/// The game with this id, or running as this pid.
 fn gameOf(c: Cli, arg: []const u8) ![]const u8 {
     const pid = std.fmt.parseInt(u32, arg, 10) catch return arg;
     for ((try c.await(c.daemon.sessions()))) |x| if (x.pid == pid) return c.arena.dupe(u8, x.install.id.slice());
@@ -361,7 +361,7 @@ fn processes(c: Cli, args: []const []const u8) !void {
     }
 }
 
-/// `--console` first, if it's there, so what follows can be anything.
+/// Takes a leading `--console`, so the rest can be anything.
 fn consoleFirst(args: []const []const u8) struct { bool, []const []const u8 } {
     const console = args.len > 0 and std.mem.eql(u8, args[0], "--console");
     return .{ console, if (console) args[1..] else args };
@@ -425,7 +425,6 @@ fn games(c: Cli, args: []const []const u8) !void {
     }
 }
 
-/// What follows `play` and `attach`.
 const GameArgs = struct { id: []const u8, exe: ?[]const u8 = null, console: bool = false, anticheat: bool = false, plugins: ?link.Link.PluginsFrom = null, without: bool = false };
 
 fn gameArgs(c: Cli, args: []const []const u8) !GameArgs {
@@ -460,7 +459,7 @@ fn play(c: Cli, args: []const []const u8) !void {
     try c.out.print("Attached to {d} ({t}).\n", .{ in.pid, in.arch });
 }
 
-/// Says if its proxy can't be put in, so Wraith may get in late.
+/// Warns if the proxy can't be added, as Wraith may load late.
 fn sayBlocked(c: Cli, g: GameArgs) !void {
     if (!try c.await(c.daemon.startsWithProxy(g.id))) return;
     const exe = g.exe orelse for (try c.await(c.daemon.games())) |x| {
@@ -489,7 +488,7 @@ fn proxy(c: Cli, args: []const []const u8) !void {
         if (args.len == 2) return c.out.print("{s}\n", .{if (try c.await(c.daemon.startsWithProxy(args[1]))) "on" else "off"});
         const on = std.mem.eql(u8, args[2], "on");
         if (args.len != 3 or (!on and !std.mem.eql(u8, args[2], "off"))) return error.Usage;
-        // So a wrong id is an error
+        // Fails for a wrong id
         _ = try c.await(c.daemon.startsWithProxy(args[1]));
         try c.await(c.daemon.setStartsWithProxy(args[1], on));
         return c.out.print("{s}\n", .{if (on) "On." else "Off."});
@@ -566,10 +565,10 @@ fn usage(c: Cli, args: []const []const u8) !void {
     try timingsIn(c, u.timings.slice(), 0, 0);
 }
 
-/// The timings inside `within`, and inside each of those, indented by `depth`.
+/// Prints the timings inside `within`, indented by `depth`.
 fn timingsIn(c: Cli, all: []const W.TimingUsage, within: u32, depth: usize) !void {
     for (all) |t| if (t.within == within) {
-        // A plugin's own scopes are by the names it gave them
+        // A plugin's own scopes have the names it gave them
         const name = switch (t.kind) {
             .scope => orElse(t.name, "scope"),
             .task => orElse(t.name, "tasks"),
@@ -605,7 +604,6 @@ fn plugin(c: Cli, args: []const []const u8) !void {
     try c.out.print("{s} {s}.\n", .{ args[1], if (on) "on" else "off" });
 }
 
-/// `on` or `off`, else null for neither.
 fn onOff(args: []const []const u8) error{Usage}!?bool {
     if (args.len == 0) return null;
     if (args.len == 1 and std.mem.eql(u8, args[0], "on")) return true;
@@ -723,7 +721,7 @@ fn update(c: Cli, args: []const []const u8) !void {
         if (changes.len == 0) try c.out.print("{s} is the newest.\n", .{args[0]});
         return;
     }
-    // Wraith still updates if they can't, as a newer one may be what they need
+    // Still update Wraith, as the plugins may need it
     if (c.await(c.daemon.updatePlugins(null))) |changes| try printChanges(c, changes) else |err| {
         const why = rt.explanation(c.runtime, err);
         try c.out.print("Can't update plugins: {s}\n", .{if (why.len > 0) why else @errorName(err)});
@@ -734,7 +732,7 @@ fn update(c: Cli, args: []const []const u8) !void {
     try c.out.print("Updating to Wraith {s}.\n", .{newest});
     try c.out.flush();
     try c.await(c.daemon.updateWraith());
-    // Gone, so what's run next is the new one
+    // So the next command runs the new version
     if (c.daemon_pid) |pid| _ = os.process.exitsWithin(pid, 30_000);
     try c.out.print("Updated to Wraith {s}.\n", .{newest});
 }
@@ -774,9 +772,9 @@ fn signOut(c: Cli, args: []const []const u8) !void {
 
 fn stop(c: Cli, args: []const []const u8) !void {
     if (args.len != 0) return error.Usage;
-    // Its pipe closing first is as good
+    // A closed pipe also means it stopped
     c.await(c.daemon.stop()) catch |err| if (err != error.gone) return err;
-    // Gone, so its files can be replaced
+    // So its files can be replaced
     if (c.daemon_pid) |pid| if (!os.process.exitsWithin(pid, 10_000)) return rt.explain(c.runtime, error.TimedOut, "the daemon didn't exit", .{});
     try c.out.writeAll("Stopped.\n");
 }

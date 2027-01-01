@@ -11,7 +11,6 @@ const Processes = @This();
 
 m: *Model,
 
-/// The player's picking one.
 is_open: bool = false,
 
 /// Include Windows' own and ones without a window.
@@ -23,7 +22,7 @@ find: std.ArrayList(u8) = .empty,
 /// Its pid.
 chosen: ?u32 = null,
 
-/// When it was last clicked, as a double click attaches.
+/// For double clicks, which attach.
 clicked: u64 = 0,
 
 pub const Found = struct { likely: []const *const C.Process, rest: []const *const C.Process };
@@ -65,7 +64,7 @@ pub fn setFind(p: *Processes, text: []const u8) void {
     p.m.write(&p.find, text);
 }
 
-/// Processes whose name, title or pid matches the search.
+/// By name, title or pid.
 pub fn found(p: *const Processes, a: std.mem.Allocator) !Found {
     const typed = std.mem.trim(u8, p.find.items, " ");
     const pid = std.fmt.parseInt(u32, typed, 10) catch null;
@@ -78,7 +77,6 @@ pub fn found(p: *const Processes, a: std.mem.Allocator) !Found {
     return .{ .likely = likely.items, .rest = rest.items };
 }
 
-/// Whether Wraith is attached to it.
 pub fn isIn(p: *const Processes, pid: u32) bool {
     for (p.m.sessions.items) |s| if (s.pid == pid) return true;
     return false;
@@ -92,7 +90,7 @@ pub fn choose(p: *Processes, pid: u32) void {
     if (twice) p.go();
 }
 
-/// Into the one chosen, asking about its anti-cheat first.
+/// Asks about its anti-cheat first.
 pub fn go(p: *Processes) void {
     const pid = p.chosen orelse return;
     const one = for (p.list.items) |*x| {

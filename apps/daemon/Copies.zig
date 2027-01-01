@@ -1,4 +1,4 @@
-//! Copies of plugins and the runtime for games to load, so the originals can be replaced while games run.
+//! Copies of plugins and the runtime for games, so the originals can be replaced.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -8,30 +8,29 @@ const Copies = @This();
 gpa: std.mem.Allocator,
 io: std.Io,
 
-/// This run's, `cache\wraith\loaded\<random>`. Ours.
+/// This run's `cache\wraith\loaded\<random>`. We free it.
 folder: []const u8,
 
 /// Guards what's below.
 lock: os.sync.Mutex = .{},
 
-/// The number the next copy has.
 next: u32 = 1,
 
 made: std.ArrayList(Copy) = .empty,
 
 const Copy = struct {
-    /// The folder it's a copy of, and of what files there, or all if empty. Ours.
+    /// The folder and files copied, or all if empty. We free them.
     from: []const u8,
     files: []const []const u8,
 
-    /// Its files' paths, sizes and times, hashed, as they were when it was made.
+    /// Hash of the files' paths, sizes and times.
     stamp: u64,
 
-    /// Ours.
+    /// We free it.
     path: []const u8,
 };
 
-/// Clears what earlier runs left in `loaded`, but for what games still hold, and makes this run's folder.
+/// Also clears earlier runs' copies that no game holds.
 pub fn init(gpa: std.mem.Allocator, io: std.Io, loaded: []const u8) !Copies {
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, loaded);
@@ -49,7 +48,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, loaded: []const u8) !Copies {
     return .{ .gpa = gpa, .io = io, .folder = folder };
 }
 
-/// Takes out this run's folder, unless a game still holds some of it, which the next run clears.
+/// The next run clears files a game still holds.
 pub fn deinit(c: *Copies) void {
     takeOut(c.gpa, c.io, std.fs.path.dirname(c.folder) orelse ".", std.fs.path.basename(c.folder));
     for (c.made.items) |x| c.free(x);
@@ -64,19 +63,19 @@ fn free(c: *Copies, x: Copy) void {
     c.gpa.free(x.path);
 }
 
-/// Renamed first, so a folder something holds is left whole.
+/// Renames it first, so a folder in use stays whole.
 fn takeOut(gpa: std.mem.Allocator, io: std.Io, parent: []const u8, name: []const u8) void {
     const cwd = std.Io.Dir.cwd();
     const from = std.fs.path.join(gpa, &.{ parent, name }) catch return;
     defer gpa.free(from);
     const gone = std.fmt.allocPrint(gpa, "{s}\\.{s}.gone", .{ parent, name }) catch return;
     defer gpa.free(gone);
-    // One gone already is what's being taken out
+    // A name with a dot was renamed already
     if (name[0] != '.') cwd.rename(from, cwd, gone, io) catch return;
     cwd.deleteTree(io, if (name[0] == '.') from else gone) catch {};
 }
 
-/// A copy of `from`, or only of `files` in it if any are given, made again only if one changed. Ours, till `sweep`.
+/// Copies `from`, or only `files`. Reuses an unchanged copy. Valid until `sweep`.
 pub fn of(c: *Copies, from: []const u8, files: []const []const u8, name: []const u8) ![]const u8 {
     const stamp = try c.stampOf(from, files);
     c.lock.lock();
@@ -102,7 +101,7 @@ pub fn of(c: *Copies, from: []const u8, files: []const []const u8, name: []const
     return path;
 }
 
-/// The newest copy made of all of `from`, as it was then, or null if there's none.
+/// The newest full copy, maybe out of date.
 pub fn last(c: *Copies, from: []const u8) ?[]const u8 {
     c.lock.lock();
     defer c.lock.unlock();
@@ -121,7 +120,7 @@ fn sameFiles(x: []const []const u8, y: []const []const u8) bool {
     return true;
 }
 
-/// Removes copies not in `used`, but the newest of each, which a game may be about to load, and any still held.
+/// Removes copies not in `used`, except each one's newest and any in use.
 pub fn sweep(c: *Copies, used: []const []const u8) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -146,7 +145,7 @@ fn newest(c: *Copies, i: usize) bool {
     return true;
 }
 
-/// Whether the copy at `path` could be taken out.
+/// False if the copy is still in use.
 fn tookOut(c: *Copies, path: []const u8) bool {
     const cwd = std.Io.Dir.cwd();
     const away = std.fmt.allocPrint(c.gpa, "{s}\\.{s}.gone", .{ c.folder, std.fs.path.basename(path) }) catch return false;
@@ -185,7 +184,7 @@ fn copy(c: *Copies, from: []const u8, files: []const []const u8, to: []const u8)
     var dest = try cwd.openDir(c.io, to, .{});
     defer dest.close(c.io);
     if (files.len > 0) {
-        // A file that isn't there, like a missing `.pdb`, is left out
+        // Skip missing files, like a `.pdb`
         for (files) |f| source.copyFile(f, dest, f, c.io, .{ .make_path = true }) catch |err| if (err != error.FileNotFound) return err;
         return;
     }
@@ -217,7 +216,6 @@ const tests = struct {
 
         var c: Copies = try .init(testing.allocator, io, loaded);
         defer c.deinit();
-        // An earlier run's is cleared
         try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "loaded/old-run", .{}));
         const first = try c.of(from, &.{}, "example.tools");
         try testing.expectEqualStrings(first, try c.of(from, &.{}, "example.tools"));
@@ -230,11 +228,10 @@ const tests = struct {
         defer testing.allocator.free(sub);
         try testing.expectEqual(4, (try std.Io.Dir.cwd().statFile(io, sub, .{})).size);
 
-        // Only some files
         const some = try c.of(from, &.{"code/a.dll"}, "runtime");
         try testing.expect(std.mem.endsWith(u8, some, "runtime-3"));
 
-        // The newest of each stays, unless what it's of is gone
+        // The newest stays, unless its source is gone
         c.sweep(&.{});
         try testing.expectEqual(2, c.made.items.len);
         try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, first, .{}));

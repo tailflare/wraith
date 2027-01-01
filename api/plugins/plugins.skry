@@ -8,7 +8,7 @@ enum PluginState {
     starting,
     running,
 
-    /// Its start failed, and it's being undone.
+    /// It failed to start, and is being undone.
     failing,
 
     stopping,
@@ -41,34 +41,46 @@ struct PluginInfo {
     /// Ids of active plugins that need it, which stop when it's turned off.
     neededBy: []string,
 
-    /// The copy a dev build loads in place of.
+    /// The copy a dev build replaces.
     replaces: ?PluginSource,
 
-    /// It's for this game, as it's picked. One that isn't stays off till the game's picked as one it's for.
+    /// It's for this game, as picked. If not, it stays off until the player picks one it's for.
     fits: bool = true,
+
+    /// `PluginControl.licenses` has some.
+    hasLicenses: bool = false,
 }
 
-/// `Failed`: Wraith's daemon can't be reached.
+/// A plugin's own licence, or one of something it uses.
+struct PluginLicense {
+    /// What it's for, like `Zydis`.
+    name: string,
+
+    /// Markdown.
+    text: string,
+}
+
+/// `Failed`: Wraith's daemon or a file can't be reached.
 error PluginError { NotFound, Failed }
 
 /// How a `PluginTag` stands out, as the site shows it.
 enum TagTone { plain, main, second, warning, danger }
 
-/// What the site marks a plugin as, like Featured.
+/// A label from the site, like Featured.
 struct PluginTag {
     id: string,
     title: string,
     tone: TagTone,
 }
 
-/// A plugin where players pick them: from the catalog, built in, or installed without it.
+/// A plugin players can pick: from the catalog, built in, or installed without it.
 struct PluginListing {
     id: string,
 
-    /// What its newest release in the catalog this Wraith loads says, or else its installed copy. Its `files` are left out.
+    /// From its newest catalog release this Wraith loads, else its installed copy. Without `files`.
     manifest: PluginManifest,
 
-    /// Its installed version, if it is.
+    /// The installed version, if any.
     installed: ?string,
 
     builtin: bool,
@@ -76,7 +88,7 @@ struct PluginListing {
     /// Put in the plugins folder by hand, so never updated or uninstalled.
     byHand: bool,
 
-    /// Got by itself for the games it's for, and only turned off.
+    /// Installed automatically for its games. It can only be turned off.
     essential: bool,
 
     tags: []PluginTag,
@@ -84,28 +96,31 @@ struct PluginListing {
     /// How many of the player's games it's for.
     yours: u32,
 
-    /// The repository it's from, `wraith.io` or another's address. Null if it's built in, was put there by hand or was installed from a file.
+    /// `wraith.io` or another's address. Null if built in, put there by hand or installed from a file.
     repository: ?string,
 
-    /// Every one of the player's repositories with it, the one it'd be installed from first.
+    /// The player's repositories with it, the one it would be installed from first.
     repositories: []string,
 
     /// Its page on the site, if it's in the catalog.
     page: ?string,
 
-    /// Turned off in the game asked for.
+    /// Turned off in the requested game.
     off: bool,
 
-    /// The installed plugins that depend on it, directly or through others, by id. Uninstalling it uninstalls them.
+    /// Installed plugins that depend on it, directly or not, by id. Uninstalling it uninstalls them.
     neededBy: []string,
 
-    /// Why the site turned off its installed version, which doesn't load, if it did.
+    /// Why the site disabled its installed version, which doesn't load.
     disabled: ?string,
 
-    /// The title of the plugin that runs in its place in the game asked for.
+    /// The title of the plugin replacing it in the requested game.
     supersededBy: ?string,
 
-    /// The API level its installed version is for, if games don't load it as it's another Wraith's.
+    /// Its installed copy has licences to show.
+    hasLicenses: bool = false,
+
+    /// Its installed version's API level, if that's for another Wraith, so games don't load it.
     otherLevel: ?u32,
 }
 
@@ -116,21 +131,20 @@ struct PluginChange {
     /// Null if it was uninstalled.
     version: ?string,
 
-    /// Null if it's new.
+    /// The version before. Null if it's new.
     was: ?string,
 }
 
-/// What's being done to plugins.
 enum PluginDoing { nothing, checking, installing, updating, uninstalling }
 
-/// What the daemon's doing to plugins, for anyone to show, whoever asked for it.
+/// What the daemon is doing to plugins, whoever asked.
 struct PluginWork {
     doing: PluginDoing,
 
     /// The plugin's id, or empty for several.
     id: string,
 
-    /// Its title, or empty if it's not known.
+    /// Empty if unknown.
     title: string,
 
     /// Bytes downloaded, of `total`. Both 0 until it downloads.
@@ -139,18 +153,15 @@ struct PluginWork {
     total: u64,
 }
 
-/// Which have changed since the `change` given to `Plugins.changes`. All of them for 0.
+/// What changed since the `change` given to `Plugins.changes`. All of it for 0.
 struct PluginsChanged {
-    /// Different each time any changes.
+    /// New after every change.
     change: u64,
 
-    /// As `list`.
     list: bool,
 
-    /// As `available`.
     available: bool,
 
-    /// As `work`.
     work: bool,
 }
 
@@ -162,17 +173,16 @@ error CatalogError {
     Failed,
 }
 
-/// A plugin in one `.wrp` file, which is a zip of its folder with a `plugin.json`.
+/// A plugin in a `.wrp` file, a zip of its folder with a `plugin.json`.
 struct PluginPackage {
     id: string,
     version: string,
     plugin: Plugin,
     files: []const FileData,
 
-    /// What it depends on in any game.
+    /// Its dependencies in any game.
     needs: []Dependency,
 
-    /// The installed version, if any.
     installed: ?string,
 }
 
@@ -181,7 +191,6 @@ error PackageError {
     /// The file doesn't exist, or its path isn't a full one.
     NotFound,
 
-    /// It isn't a plugin.
     NotAPlugin,
 
     Failed,
@@ -189,14 +198,17 @@ error PackageError {
 
 /// Controls the plugins in one game. Available to plugins and through the daemon.
 trait PluginControl {
-    /// Every plugin it has, in the order they start.
+    /// In the order they start.
     async fn list() []PluginInfo;
 
-    /// Turns it on or off in this game, and saves that. It and anything that needs it stops or starts right away.
+    /// Turns it on or off in this game, and saves that. It and what needs it stop or start right away.
     async fn set(id: string, on: bool) PluginError!void;
 
-    /// Starts `id`, or every plugin, again from its newest files, with what needs it.
+    /// Restarts `id`, or every plugin, from its newest files, with what needs it.
     async fn reload(id: ?string) PluginError!void;
+
+    /// Its `LICENSE`, then each file of its `licenses` folder.
+    async fn licenses(id: string) PluginError![]PluginLicense;
 }
 
 /// What a `[Locates]` attribute finds. A static is a fn with no params.
@@ -208,17 +220,17 @@ struct Located {
 
     params: []const TypeParam,
 
-    /// What it returns, with an empty name.
+    /// The return type, with an empty name.
     result: TypeParam,
 }
 
 enum FoundKind { nowhere, address, place, call }
 
-/// What a `DeclFinder` found. Wraith holds it till the finder's dropped or what uses it stops.
+/// Wraith holds it until the finder is dropped or what uses it stops.
 union Found: FoundKind {
     nowhere,
 
-    /// The finder's to keep.
+    /// The finder still owns it.
     address: usize,
 
     /// Where a field is.
@@ -228,27 +240,26 @@ union Found: FoundKind {
 }
 
 struct FoundCall {
-    /// Called in place of the function, with a pointer to each argument and where its result goes.
+    /// Called instead of the function, with pointers to each argument and to the result.
     run: fn(args: []const *void, result: *void) void,
 }
 
-/// Finds the declarations with one of a plugin's `[Locates]` attributes, the first time each is used, on that thread.
+/// Finds declarations with one of a plugin's `[Locates]` attributes, on first use, on that thread.
 trait DeclFinder {
     /// Null to be asked again later.
     fn locate(found: Located, where: *const void) ?Found;
 }
 
-/// How a plugin provides something.
 enum ProviderKind {
     /// Applies a component's state to the game.
     applies,
 
-    /// Has a component's values from the game.
+    /// Reads a component's values from the game.
     reads,
 
     phase,
 
-    /// A trait's object, for other plugins.
+    /// Shares a trait's object with other plugins.
     api,
 
     /// Draws a type's values.
@@ -269,11 +280,11 @@ struct Provider {
     title: string,
     kind: ProviderKind,
 
-    /// The full name of its type, like `Wraith.HideHud`. A panel's or tool's is its key, and a tile's is its label.
+    /// Its type's full name, like `Wraith.HideHud`. For a panel or tool, its key. For a tile, its label.
     name: string,
 }
 
-/// What a plugin gets: the plugins in its game, as anyone may control them, and packages of them.
+/// The game's plugins, what they share, and packages of them.
 trait Plugins: PluginControl {
     /// Provides `it` to plugins that depend on this one, until dropped. The newest wins.
     fn provide<T: trait>(it: T) ?Skry.Owned;
@@ -284,47 +295,46 @@ trait Plugins: PluginControl {
     /// Packs `files`, a plugin's folder, into a `.wrp` at the full path `path`.
     async fn writePackage(path: string, files: []const FileData) PackageError!void;
 
-    /// Reads the `.wrp` at `path`, a full path.
+    /// `path` is a full path.
     async fn readPackage(path: string) PackageError!PluginPackage;
 
-    /// Installs the `.wrp` at `path`, a full path, after what it depends on from the catalog. It replaces any with its id. Running games start it.
+    /// Installs the `.wrp` at the full path `path`, after its dependencies from the catalog. Replaces any with its id. Running games start it.
     async fn installPackage(path: string) CatalogError![]PluginChange;
 
-    /// Installs those of `depends` that aren't here, or are too old, from the catalog, or none if any can't be. Running games start them.
+    /// Installs missing or outdated `depends` from the catalog, or none if any can't be. Running games start them.
     async fn installNeeded(depends: []const Dependency) CatalogError![]PluginChange;
 
-    /// The plugins for this game: the catalog's, built-ins and those installed without it.
+    /// Plugins for this game: the catalog's, built-ins, and those installed without it.
     async fn available() CatalogError![]PluginListing;
 
     /// The player's games, this one first, with every id Wraith knows for each.
     async fn games() CatalogError![]PluginGame;
 
-    /// `games`, each with every id the site has for it.
+    /// Returns `games` with every id the site has.
     async fn updateGameIds(games: []const PluginGame) CatalogError![]PluginGame;
 
-    /// Installs `id` from the catalog at its newest, after what it depends on. Running games start it.
+    /// Installs the newest `id` from the catalog, after its dependencies. Running games start it.
     async fn install(id: string) CatalogError![]PluginChange;
 
     /// Updates `id` from the catalog, or every plugin it installed. Running games restart them.
     async fn update(id: ?string) CatalogError![]PluginChange;
 
-    /// Uninstalls `id` and every installed plugin that depends on it, if none was put there by hand or is an essential.
+    /// Uninstalls `id` and installed plugins that depend on it. Fails if any was put there by hand or is essential.
     async fn uninstall(id: string) CatalogError![]PluginChange;
 
-    /// Answers once any has changed since `change`, saying which, or at once if that's 0.
+    /// Suspends until something changes after `change`, and says what. At once for 0.
     async fn changes(change: u64) PluginsChanged;
 
-    /// What the daemon's doing to plugins.
     async fn work() PluginWork;
 
-    /// Finds what every plugin declares with `attribute`, a `[Locates]` one of this plugin's, like `UnityPlugin.Unity`. Null if it isn't this plugin's, or something finds it already. Dropping it forgets what it found.
+    /// Finds what plugins declare with `attribute`, one of this plugin's `[Locates]`, like `UnityPlugin.Unity`. Null if it isn't this plugin's, or already has a finder. Dropping it forgets what it found.
     fn locate(attribute: string, by: DeclFinder) ?Skry.Owned;
 
-    /// Every plugin providing `T`, the newest first. Wraith's own aren't in it.
+    /// Plugins providing `T`, newest first, without Wraith's own.
     ///
     ///     for (api.plugins().providers(Wraith.HideHud)) |x| log(x.title);
     fn providers<T>() []const Provider;
 
-    /// As `providers`, of everything.
+    /// As `providers`, for everything.
     fn provided() []const Provider;
 }

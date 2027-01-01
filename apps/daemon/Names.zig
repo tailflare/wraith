@@ -1,4 +1,4 @@
-//! What staff on the site call engines, features and tags. What can't be read is left out, as names aren't worth failing for.
+//! The site's names for engines, features and tags. Skips unreadable entries.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -16,18 +16,17 @@ engines: Map = .empty,
 features: Map = .empty,
 tags: Map = .empty,
 
-/// Allocated in `a`, an arena, and pointing into `c`.
+/// In the arena `a`, pointing into `c`.
 pub fn of(a: Allocator, c: *const catalog.Catalog) error{OutOfMemory}!Names {
     return .{ .engines = try section(a, c.engines, "engines"), .features = try section(a, c.features, "features"), .tags = try section(a, c.tags, "tags") };
 }
 
-/// Engine `id`'s, in any case, or null if staff haven't listed it.
+/// Ignores case. Null if the site doesn't list it.
 pub fn engine(n: *const Names, id: []const u8) ?[]const u8 {
     for (n.engines.keys(), n.engines.values()) |k, v| if (std.ascii.eqlIgnoreCase(k, id)) return string(v, "name");
     return null;
 }
 
-/// Those of `ids` staff have, in `a`.
 pub fn tagsOf(n: *const Names, a: Allocator, ids: []const skry.String) error{OutOfMemory}!skry.Slice(W.PluginTag) {
     var out: std.ArrayList(W.PluginTag) = .empty;
     for (ids) |id| {
@@ -38,7 +37,7 @@ pub fn tagsOf(n: *const Names, a: Allocator, ids: []const skry.String) error{Out
     return .from(out.items);
 }
 
-/// All but the tags, which come with each plugin, in `a`.
+/// All but tags, which come with each plugin. In `a`.
 pub fn answer(n: *const Names, a: Allocator) error{OutOfMemory}!C.Names {
     var engines: std.ArrayList(C.EngineName) = .empty;
     for (n.engines.keys(), n.engines.values()) |id, v| try engines.append(a, .{ .id = try text(a, id), .name = try text(a, string(v, "name") orelse continue) });

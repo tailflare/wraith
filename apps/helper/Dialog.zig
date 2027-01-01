@@ -16,7 +16,7 @@ const Rect = paint.Rect;
 
 const Dialog = @This();
 
-/// How long our window has to be drawn.
+/// For our window to get ready.
 const window_ms = 5000;
 
 const Tab = enum { stack, log, registers, plugins, memory, modules, environment };
@@ -26,21 +26,20 @@ io: std.Io,
 report: *const Report,
 theme: kit.Theme,
 
-/// The report's text, for the clipboard.
 text: [:0]const u8,
 
 summary: []const u8,
 
-/// Whichever's first to change it is who asks.
+/// Set by whoever asks first, our window or the message box.
 asking: os.atomic.Value(Asking) = .init(.none),
 
-/// Our window's ready, or can't be.
+/// Our window is ready or failed.
 settled: os.sync.Signal = .{},
 
 fonts: kit.fonts.System = undefined,
 window: *kit.Window = undefined,
 
-// Its window's thread's
+// Window thread only
 tab: Tab = .stack,
 copied: bool = false,
 
@@ -54,7 +53,7 @@ pub fn ask(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, report: *
     _ = HiDpi.SetProcessDpiAwarenessContext(HiDpi.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const d = init(a, arena, io, report) catch return .handBack;
     if (!d.ready(open, window_ms)) return d.box(arena);
-    // As Windows puts it behind a topmost game if it can't have the focus
+    // Windows puts it behind a topmost game without the focus
     if (os.sys.opt(M.GetForegroundWindow())) |front| native.bringOver(&.{d.window.on.handle}, front);
     d.window.on.show(false);
     d.window.on.focus();
@@ -72,7 +71,7 @@ fn init(a: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, report: *con
     return d;
 }
 
-/// Whether `make` opens a window within `ms`. Runs on its own thread, as it may get stuck.
+/// Runs `make` on its own thread, as it may hang. False if it fails or takes over `ms`.
 fn ready(d: *Dialog, comptime make: fn (d: *Dialog) anyerror!void, ms: u32) bool {
     const Making = struct {
         fn run(x: *Dialog) void {
@@ -99,7 +98,7 @@ fn open(d: *Dialog) anyerror!void {
         .banner = "Wraith",
         .color = d.theme.colors.danger,
         .buttons = &.{ .maximize, .close },
-        // The game may be, and fullscreen
+        // The game may be topmost
         .topmost = true,
         .visible = false,
     });
@@ -116,8 +115,6 @@ fn box(d: *const Dialog, arena: std.mem.Allocator) After {
 fn folder(d: *const Dialog) []const u8 {
     return std.fs.path.dirname(d.report.files.report) orelse ".";
 }
-
-// Its frames
 
 const edge = 28;
 const button_h = 40;
@@ -158,7 +155,7 @@ fn close(d: *Dialog, answer: After) void {
     d.window.closed.set();
 }
 
-/// Draws what happened at the top of `in`. Returns where it ends.
+/// Returns the bottom edge.
 fn what(d: *const Dialog, w: *kit.Widgets, in: Rect) f32 {
     const t = &w.theme.colors;
     var heading = w.heavy(28, 3).in(t.dangerText);
@@ -185,7 +182,6 @@ fn what(d: *const Dialog, w: *kit.Widgets, in: Rect) f32 {
 const tab_h = 36;
 const row_h = 18;
 
-/// The rest of the report, a tab each.
 fn details(d: *Dialog, w: *kit.Widgets, in: Rect) void {
     const t = &w.theme.colors;
     var x = in.x;
@@ -198,7 +194,7 @@ fn details(d: *Dialog, w: *kit.Widgets, in: Rect) void {
     w.p.fill(r, t.side);
     w.p.outline(.rect(r), t.line, 1);
 
-    // Each scrolls on its own
+    // Each tab scrolls on its own
     c.ImGui_PushIDInt(@backingInt(d.tab));
     defer c.ImGui_PopID();
     const inside = w.scroll("rows", r.inset(1));
@@ -238,7 +234,7 @@ fn details(d: *Dialog, w: *kit.Widgets, in: Rect) void {
     inside.close(w, row.y + 8 - inside.from.y);
 }
 
-/// Draws one, wrapped, and moves `row` past it.
+/// Wraps, and moves `row` past it.
 fn line(w: *kit.Widgets, row: *Rect, color: paint.Color, comptime fmt: []const u8, args: anytype) void {
     const text = std.fmt.allocPrint(w.scratch(), fmt, args) catch return;
     row.y += @max(w.p.block(w.mono(12).in(color), row.x, row.y, .{ .room = row.w, .fit = .wrap }, text).y, row_h);

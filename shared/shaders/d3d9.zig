@@ -8,7 +8,7 @@ const Fxc = Win32.Graphics.Direct3D.Fxc;
 const ID3DBlob = Win32.Graphics.Direct3D.ID3DBlob;
 const Allocator = std.mem.Allocator;
 
-/// Shader models it can be, as `Wraith.ShaderSource.profile` says them. The first is the usual one.
+/// The shader models `Wraith.ShaderSource.profile` can name, default first.
 const models = [_][]const u8{ "sm_3_0", "sm_2_b", "sm_2_a", "sm_2_0" };
 
 pub const Compiled = struct {
@@ -17,11 +17,9 @@ pub const Compiled = struct {
 
     registers: []const W.ShaderRegister,
 
-    /// As the compiler gives it.
     said: []const u8,
 };
 
-/// Null if D3D9 has no such stage or model.
 pub fn profileOf(a: Allocator, stage: S.SlangStage, model: []const u8) error{OutOfMemory}!?[:0]const u8 {
     const kind: []const u8 = switch (stage) {
         .SLANG_STAGE_VERTEX => "vs",
@@ -35,7 +33,7 @@ pub fn profileOf(a: Allocator, stage: S.SlangStage, model: []const u8) error{Out
     return null;
 }
 
-/// Results are in `a`, an arena.
+/// `a` is an arena.
 pub fn compile(a: Allocator, hlsl: []const u8, entry: [:0]const u8, profile: [:0]const u8) error{OutOfMemory}!Compiled {
     var code: ?*ID3DBlob = null;
     var why: ?*ID3DBlob = null;
@@ -57,7 +55,7 @@ fn bytesOf(blob: *ID3DBlob) []const u8 {
     return @as([*]const u8, @ptrCast(blob.GetBufferPointer().?))[0..blob.GetBufferSize()];
 }
 
-/// The table of constants in a comment at its start, as `d3dx9shader.h` lays it out.
+/// The constant table, in a comment at the start, laid out as in `d3dx9shader.h`.
 const Table = struct {
     a: Allocator,
     bytes: []const u8,
@@ -70,7 +68,7 @@ const Table = struct {
         return std.mem.readInt(T, t.bytes[at..][0..@sizeOf(T)], .little);
     }
 
-    /// Less the `_0` Slang puts after each name.
+    /// Without the `_0` Slang adds.
     fn nameAt(t: *const Table, at: usize) []const u8 {
         return plain(std.mem.sliceTo(t.bytes[at..], 0));
     }
@@ -111,7 +109,7 @@ const Table = struct {
         }
     }
 
-    /// Adds the registers of `name`, starting at `next`. Ones from `end` on are unused and skipped.
+    /// Registers from `end` on are unused and skipped.
     fn add(t: *Table, name: []const u8, type_at: usize, kind: W.ShaderRegisterKind, next: *u32, end: u32) error{OutOfMemory}!void {
         const is = t.typeAt(type_at);
         if (is.class == .@"struct") {
@@ -143,7 +141,7 @@ fn plain(name: []const u8) []const u8 {
 fn registersOf(a: Allocator, bytecode: []align(4) const u8) error{OutOfMemory}![]const W.ShaderRegister {
     const tokens = std.mem.bytesAsSlice(u32, bytecode);
     var i: usize = 1;
-    // Comments are first, each saying how many tokens it has
+    // Comments come first, each with its size in tokens
     while (i + 1 < tokens.len and tokens[i] & 0xffff == 0xfffe) {
         const len = tokens[i] >> 16;
         if (len > 1 and tokens[i + 1] == @as(u32, @bitCast([4]u8{ 'C', 'T', 'A', 'B' }))) {

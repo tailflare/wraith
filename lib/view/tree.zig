@@ -1,4 +1,4 @@
-//! The rows of a table that's a tree, in the order they're shown.
+//! A tree table's rows, in display order.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -10,7 +10,7 @@ pub fn Tree(comptime Row: type) type {
         a: std.mem.Allocator,
         rows: std.ArrayList(Row) = .empty,
 
-        // Of each row
+        // One per row
         keys: std.ArrayList(u64) = .empty,
         shapes: std.ArrayList(Ui.Shape) = .empty,
 
@@ -37,19 +37,17 @@ pub fn Tree(comptime Row: type) type {
             t.shapes.appendAssumeCapacity(shape);
         }
 
-        /// Leaves the first `n`.
         pub fn cut(t: *Self, n: usize) void {
             t.rows.shrinkRetainingCapacity(n);
             t.keys.shrinkRetainingCapacity(n);
             t.shapes.shrinkRetainingCapacity(n);
         }
 
-        /// By its place, as a table asks for it.
+        /// By index, as tables ask for it.
         pub fn at(t: *const Self, i: u64) ?*const Row {
             return if (i < t.rows.items.len) &t.rows.items[@intCast(i)] else null;
         }
 
-        /// Where `key`'s row is.
         pub fn placeOf(t: *const Self, key: u64) ?usize {
             return std.mem.findScalar(u64, t.keys.items, key);
         }
@@ -58,7 +56,6 @@ pub fn Tree(comptime Row: type) type {
             return &t.rows.items[t.placeOf(key) orelse return null];
         }
 
-        /// Whether `key`'s row can be opened and closed.
         pub fn folds(t: *const Self, key: u64) bool {
             return t.shapes.items[t.placeOf(key) orelse return false].folds;
         }

@@ -1,17 +1,16 @@
-//! `wraith publish`: checks and uploads to the site, as drafts of who's signed in, or from GitHub Actions by trusted publishing.
+//! `wraith publish`: uploads drafts as the signed in user, or publishes from GitHub Actions.
 
 const std = @import("std");
 const os = @import("lib_os");
 const installing = @import("shared_install");
 const Sdk = @import("sdk.zig");
 
-/// Where it uploads unless `--site` says.
+/// The default for `--site`.
 pub const site = "https://wraith.io";
 
-/// What GitHub's token has to be for, whichever site it goes to.
+/// The audience GitHub's token needs on any site.
 const audience = "https%3A%2F%2Fwraith.io";
 
-/// What's asked of the site before building.
 pub const Plan = struct {
     id: []const u8,
     version: []const u8,
@@ -20,15 +19,14 @@ pub const Plan = struct {
 
 pub const Checked = enum { new, already, refused };
 
-/// Who it uploads as.
 pub const As = union(enum) {
-    /// No one: it builds and packs, but never talks to the site.
+    /// Builds and packs without the site.
     simulate,
 
-    /// The GitHub Actions job it's in.
+    /// The current GitHub Actions job.
     oidc,
 
-    /// This PC's sign in, by its token.
+    /// This PC's sign in token.
     signed_in: []const u8,
 };
 
@@ -39,10 +37,10 @@ pub const Uploads = struct {
 
     as: As,
 
-    /// Whether any's a draft, to be published on the site.
+    /// Some uploads are unpublished drafts.
     drafted: bool = false,
 
-    /// Null if it can't, having said why.
+    /// Prints why if it fails.
     pub fn init(s: Sdk, to: []const u8, how: enum { simulate, oidc, signed_in }) !?Uploads {
         const as: As = switch (how) {
             .simulate => .simulate,
@@ -63,7 +61,7 @@ pub const Uploads = struct {
         u.client.deinit();
     }
 
-    /// Opens the page to publish drafts on, if there are any.
+    /// Opens the page to publish drafts on, if any.
     pub fn finish(u: *Uploads) !void {
         if (!u.drafted) return;
         const page = try std.fmt.allocPrint(u.s.a, "{s}/publish", .{u.site});
@@ -71,10 +69,10 @@ pub const Uploads = struct {
         os.process.open(u.s.a, page) catch {};
     }
 
-    /// Whether the site would take it, before it's built. Refused says why.
+    /// Asks the site before building. Prints why if refused.
     pub fn check(u: *Uploads, p: Plan) !Checked {
         if (u.as == .simulate) {
-            // Any version, so 0.0.0 examples can't go out but are packed
+            // Lets 0.0.0 examples be packed
             return .new;
         }
         const Said = struct { already: bool = false, status: ?[]const u8 = null, @"error": ?[]const u8 = null };
@@ -85,7 +83,7 @@ pub const Uploads = struct {
         return .already;
     }
 
-    /// Its `.wrp`. One the site has already is left as it is. False if it failed, having said why.
+    /// Uploads the `.wrp`, unless the site has it. Prints why if it fails.
     pub fn upload(u: *Uploads, p: Sdk.Packed) !bool {
         if (u.as == .simulate) {
             try u.s.out.print("{s} {s} would be uploaded to {s}\n", .{ p.id, p.version, u.site });
@@ -104,7 +102,7 @@ pub const Uploads = struct {
         return if (std.mem.eql(u8, status, "draft")) "uploaded as a draft" else "waiting for review";
     }
 
-    /// The site's answer, or null if it refused, having said why. Each of a job's gets a new token, as they only last minutes.
+    /// Prints why if refused. GitHub tokens last minutes, so each post gets a new one.
     fn post(u: *Uploads, comptime T: type, path: []const u8, body: []const u8, content_type: []const u8) !?T {
         const key = switch (u.as) {
             .simulate => unreachable,
@@ -136,7 +134,7 @@ pub const Uploads = struct {
         return said;
     }
 
-    /// GitHub's OIDC token for the running job. Null if it can't be had, having said why.
+    /// The running job's OIDC token. Prints why if it fails.
     fn token(u: *Uploads) !?[]const u8 {
         const a = u.s.a;
         const from = try os.process.envAlloc(a, "ACTIONS_ID_TOKEN_REQUEST_URL") orelse unreachable;

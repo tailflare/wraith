@@ -21,13 +21,13 @@ pub const self_arch: Arch = if (builtin.cpu.arch == .x86) .x86 else .x64;
 
 const call_ms = 30_000;
 
-/// How long a call into a paused process can take before resuming it, as it may need a lock a paused thread holds.
+/// Then resume the process, as a paused thread may hold a lock the call needs.
 const stall_ms = 250;
 
 /// A jump to itself.
 const spin = [_]u8{ 0xEB, 0xFE };
 
-/// How long a process just started has to get its loader up.
+/// For a new process to set up its loader.
 const ready_ms = 5000;
 
 /// Another process, opened for injecting.
@@ -36,7 +36,7 @@ pub const Process = struct {
     handle: F.HANDLE,
     arch: Arch,
 
-    /// It hasn't set up what its thread callbacks use yet, so calls end with none.
+    /// Too early for DLL thread callbacks, so calls skip them.
     is_starting: bool = false,
 
     /// `ArchMismatch` for an x64 one from x86.
@@ -53,23 +53,23 @@ pub const Process = struct {
         _ = F.CloseHandle(p.handle);
     }
 
-    /// A module's base by file name, any case, 32-bit ones too. Null if it isn't loaded.
+    /// Ignores case. Includes 32-bit modules. Null if it isn't loaded.
     pub fn findModule(p: Process, name: []const u8) Error!?usize {
         return p.findBy(name, .name);
     }
 
-    /// Whether one's loaded, without waiting for a process that's just started.
+    /// Doesn't wait for a process that's starting.
     pub fn hasModule(p: Process, name: []const u8) bool {
         return (p.findModuleNow(name, .name) catch null) != null;
     }
 
-    /// A module's base by its full path, any case, as two of one name can be loaded from different folders.
+    /// Ignores case. By full path, as names can repeat.
     pub fn findModuleAt(p: Process, path: []const u8) Error!?usize {
         return p.findBy(path, .path);
     }
 
     fn findBy(p: Process, name: []const u8, by: By) Error!?usize {
-        // A process just started can't list them for a moment
+        // New processes can't list modules for a moment
         for (0..50) |i| {
             if (i != 0) os.thread.sleepMs(10);
             return p.findModuleNow(name, by) catch |err| switch (err) {
@@ -98,7 +98,7 @@ pub const Process = struct {
         return null;
     }
 
-    /// An export's address, read from the module in the process, so in its own bitness. Follows forwards.
+    /// Read from the process, so works for either bitness. Follows forwards.
     pub fn findExport(p: Process, gpa: std.mem.Allocator, base: usize, name: []const u8) Error!usize {
         var dos: [64]u8 = undefined;
         try p.read(base, &dos);
@@ -126,7 +126,7 @@ pub const Process = struct {
         defer gpa.free(ordinals);
         try p.read(base + std.mem.readInt(u32, ed[36..40], .little), std.mem.sliceAsBytes(ordinals));
 
-        // As much of each as tells, with room for `_` and `@`
+        // Enough to compare, with room for `_` and `@`
         const start = try gpa.alloc(u8, name.len + 2);
         defer gpa.free(start);
         const index = for (names, 0..) |at, i| {
@@ -137,7 +137,7 @@ pub const Process = struct {
         try p.read(base + std.mem.readInt(u32, ed[28..32], .little) + @as(usize, ordinals[index]) * 4, &rva_bytes);
         const rva = std.mem.readInt(u32, &rva_bytes, .little);
 
-        // Inside the export directory is a forward, like `NTDLL.RtlAllocateHeap`
+        // Inside the directory means a forward, like `NTDLL.RtlAllocateHeap`
         if (rva >= dir_rva and rva < dir_rva + dir_size) {
             const forward = try p.readString(gpa, base + rva);
             defer gpa.free(forward);
@@ -157,17 +157,17 @@ pub const Process = struct {
         return p.loadPaused(gpa, path, null);
     }
 
-    /// Releases one load of the module at `base`.
+    /// Drops one reference.
     pub fn unloadModule(p: Process, gpa: std.mem.Allocator, base: usize) Error!void {
         const kernel32 = try p.findModule("kernel32.dll") orelse return error.Failed;
         _ = try p.call(try p.findExport(gpa, kernel32, "FreeLibrary"), base);
     }
 
-    /// Has a paused or starting process spin at its entry point until `release`. One past it goes on.
+    /// Spins at the entry point until `release`. No effect past it.
     pub fn holdAtEntry(p: Process) Error!L.Held {
         var info: Threading.PROCESS_BASIC_INFORMATION = undefined;
         if (@backingInt(Native.NtQueryInformationProcess(p.handle, .ProcessBasicInformation, @ptrCast(&info), @sizeOf(@TypeOf(info)), null)) < 0) return error.Failed;
-        // The PEB at our bitness, which has the exe's base for a WoW64 one too
+        // The PEB at our bitness. Right for WoW64 too
         var word: [@sizeOf(usize)]u8 = undefined;
         try p.read(@intFromPtr(info.PebBaseAddress) + 2 * @sizeOf(usize), &word);
         const base = std.mem.readInt(usize, &word, .little);
@@ -179,16 +179,15 @@ pub const Process = struct {
         const at = base + std.mem.readInt(u32, &rva, .little);
         var held: L.Held = .{ .at = at, .size = spin.len };
         try p.read(at, held.was[0..spin.len]);
-        // Another daemon's, which lets it go
+        // Another daemon holds it
         if (std.mem.eql(u8, held.was[0..spin.len], &spin)) return .{ .at = at };
         try p.patch(at, &spin);
         return held;
     }
 
-    /// Lets one held at its entry point go on.
     pub fn release(p: Process, held: L.Held) void {
         if (held.size == 0) return;
-        // Something else can be holding it there too, which puts our spin back as it lets go
+        // Something else may have patched it too. Wait for our spin to return
         for (0..ready_ms) |_| {
             var now: [spin.len]u8 = undefined;
             p.read(@intCast(held.at), &now) catch return;
@@ -199,7 +198,7 @@ pub const Process = struct {
         p.patch(@intCast(held.at), held.was[0..held.size]) catch {};
     }
 
-    /// Waits for a process just let go to load `name`.
+    /// For a just-released process.
     pub fn waitModule(p: Process, name: []const u8) Error!void {
         var waited: u32 = 0;
         while (true) : (waited += 1) {
@@ -210,7 +209,7 @@ pub const Process = struct {
         }
     }
 
-    /// Pauses it, as one that's running there could read half of it.
+    /// Pauses it, as it could run a partial write.
     fn patch(p: Process, at: usize, bytes: []const u8) Error!void {
         try p.pause();
         defer p.unpause();
@@ -224,7 +223,7 @@ pub const Process = struct {
         _ = Debug.FlushInstructionCache(p.handle, @ptrFromInt(at), bytes.len);
     }
 
-    /// Like `load`, for a new process. Holds it so the DLL loads before its own code runs.
+    /// Loads before the game's code runs.
     pub fn loadStarting(p: Process, gpa: std.mem.Allocator, path: []const u8) Error!void {
         var paused = false;
         defer if (paused) p.unpause();
@@ -233,7 +232,7 @@ pub const Process = struct {
             if (p.exited()) return error.Exited;
             try p.pause();
             paused = true;
-            // Up once kernel32's listed
+            // Ready once kernel32 is listed
             if ((p.findModuleNow("kernel32.dll", .name) catch null) != null) break;
             p.unpause();
             paused = false;
@@ -251,11 +250,11 @@ pub const Process = struct {
         defer gpa.free(wide);
         const at = try p.put(std.mem.sliceAsBytes(wide[0 .. wide.len + 1]));
         defer p.free(at);
-        // The module's base cut to 32 bits, 0 for failing
+        // The base cut to 32 bits, or 0 on failure
         if (try p.callPaused(load_library, at, paused) == 0) return error.Failed;
     }
 
-    /// Copies `bytes` into new memory there. Free with `free`.
+    /// Free with `free`.
     pub fn put(p: Process, bytes: []const u8) Error!usize {
         const at = Memory.VirtualAllocEx(p.handle, null, bytes.len, .{ .MEM_COMMIT = true, .MEM_RESERVE = true }, .{ .PAGE_READWRITE = true }) orelse return lastError();
         errdefer p.free(@intFromPtr(at));
@@ -267,12 +266,12 @@ pub const Process = struct {
         _ = Memory.VirtualFreeEx(p.handle, @ptrFromInt(at), 0, .MEM_RELEASE);
     }
 
-    /// Calls `address` with `arg` on a new thread there, giving its exit code.
+    /// Runs on a new thread and returns its exit code.
     pub fn call(p: Process, address: usize, arg: usize) Error!u32 {
         return p.callPaused(address, arg, null);
     }
 
-    /// Lets a paused process go if the call stalls.
+    /// Resumes the process if the call stalls.
     fn callPaused(p: Process, address: usize, arg: usize, paused: ?*bool) Error!u32 {
         const quiet: ?usize = if (p.is_starting) try p.putQuiet(address) else null;
         // It may still be running there if it timed out
@@ -292,7 +291,7 @@ pub const Process = struct {
         return code;
     }
 
-    /// Code there that calls `address`, then ends its thread with no callbacks. Free with `free`.
+    /// Calls `address`, then ends the thread without DLL callbacks. Free with `free`.
     fn putQuiet(p: Process, address: usize) Error!usize {
         const kernel32 = try p.findModule("kernel32.dll") orelse return error.Failed;
         const end = try p.findExport(std.heap.page_allocator, kernel32, "TerminateThread");
@@ -305,7 +304,6 @@ pub const Process = struct {
         return @intFromPtr(at);
     }
 
-    /// False if it timed out.
     fn waitFor(p: Process, thread: F.HANDLE, ms: u32) Error!bool {
         var handles = [_]F.HANDLE{ thread, p.handle };
         return switch (@backingInt(Threading.WaitForMultipleObjects(handles.len, &handles[0], sys.of(false), ms))) {
@@ -334,10 +332,10 @@ pub const Process = struct {
         if (!sys.ok(Debug.ReadProcessMemory(p.handle, @ptrFromInt(at), into.ptr, into.len, &n)) or n != into.len) return error.Failed;
     }
 
-    /// The zero-ended text at `at`, or as much of it as `buf` has room for.
+    /// Null-terminated, or as much as fits.
     fn readStart(p: Process, at: usize, buf: []u8) Error![]const u8 {
         if (p.read(at, buf)) return std.mem.sliceTo(buf, 0) else |_| {}
-        // It may end just before what can't be read
+        // It may end before unreadable memory
         for (buf, 0..) |*b, i| {
             p.read(at + i, b[0..1]) catch |err| return if (i == 0) err else buf[0..i];
             if (b.* == 0) return buf[0..i];
@@ -345,7 +343,6 @@ pub const Process = struct {
         return buf;
     }
 
-    /// The whole of it.
     fn readString(p: Process, gpa: std.mem.Allocator, at: usize) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(gpa);
@@ -358,7 +355,7 @@ pub const Process = struct {
     }
 };
 
-/// Of any process Windows lets us ask about.
+/// Works for any process we can query.
 pub fn archOfPid(pid: u32) Error!Arch {
     const handle = sys.opt(Threading.OpenProcess(.{ .PROCESS_QUERY_LIMITED_INFORMATION = true }, sys.of(false), pid)) orelse return lastError();
     defer _ = F.CloseHandle(handle);
@@ -377,7 +374,7 @@ fn archOf(handle: F.HANDLE) Error!Arch {
     };
 }
 
-/// ASCII in any case, the rest as it is.
+/// Ignores case for ASCII only.
 fn nameEquals(wide: []const u16, name: []const u8) bool {
     var w = std.unicode.Utf16LeIterator.init(std.mem.sliceTo(wide, 0));
     var n = (std.unicode.Utf8View.init(name) catch return false).iterator();
@@ -408,7 +405,7 @@ fn lastError() Error {
     };
 }
 
-/// A thread's start that calls `address`, then `end` (`TerminateThread`) on itself with what it gave.
+/// Calls `address`, then ends the thread with its result, using `end` (`TerminateThread`).
 fn quietCode(buffer: *[64]u8, arch: Arch, address: usize, end: usize) []const u8 {
     var w: std.Io.Writer = .fixed(buffer);
     write(&w, arch, address, end) catch unreachable;
@@ -442,7 +439,7 @@ const tests = struct {
     const testing = std.testing;
 
     test "a call into one that's starting gives its answer with no thread callbacks" {
-        // Only a thread's end with callbacks frees its fiber-local values
+        // Fiber-local values are only freed by a normal thread end
         const Called = struct {
             var freed: os.atomic.Value(u32) = .init(0);
             var index: u32 = 0;
@@ -481,7 +478,7 @@ const tests = struct {
     }
 
     test "a process that isn't there" {
-        // Pids are multiples of four, so this is never one
+        // Pids are multiples of four
         try testing.expectError(error.NotFound, Process.open(3));
     }
 
@@ -501,7 +498,6 @@ const tests = struct {
                 defer p.close();
                 const held = try p.holdAtEntry();
                 child.go();
-                // It's spinning by then
                 os.thread.sleepMs(30);
                 p.release(held);
                 if (!os.process.exitsWithin(child.pid, 10_000)) return error.StillHeld;

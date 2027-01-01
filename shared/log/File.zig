@@ -1,4 +1,4 @@
-//! A log file. Lines are only queued, and a thread of ours writes them, so no one logging waits on the disk.
+//! A log file. Lines are queued for its own thread, so logging never waits on the disk.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,7 +6,7 @@ const W = @import("wraith").Wraith;
 
 const File = @This();
 
-/// How many logs a folder has, the one opened included.
+/// Per folder, including the new one.
 pub const keep = 20;
 
 const io = std.Io.Threaded.global_single_threaded.io();
@@ -14,12 +14,12 @@ const io = std.Io.Threaded.global_single_threaded.io();
 gpa: std.mem.Allocator,
 file: std.Io.File,
 
-/// Guards `queue`, held only to add to it or swap it out.
+/// Only held to add to `queue` or swap it out.
 lock: os.sync.Mutex = .{},
 
 queue: std.ArrayList(u8) = .empty,
 
-/// What the writer has taken from `queue`. Swapped with it, so its memory is reused.
+/// Swapped with `queue`, to reuse the memory.
 writing: std.ArrayList(u8) = .empty,
 
 /// Held while writing, so `flush` and the writer take turns.
@@ -31,7 +31,7 @@ writer: ?os.thread.Thread = null,
 
 pub const Error = error{ OutOfMemory, CantOpen };
 
-/// Opens `name` in `dir`, making its folders and deleting all but the newest other logs there. `gpa` is for queued lines and this, which `close` frees.
+/// Also deletes the oldest logs in `dir`. `gpa` is for the queue and the file itself, which `close` frees.
 pub fn open(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) Error!*File {
     std.Io.Dir.cwd().createDirPath(io, dir) catch return error.CantOpen;
     prune(gpa, dir, name) catch {};
@@ -41,12 +41,12 @@ pub fn open(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) Error!*Fi
     errdefer file.close(io);
     const f = try gpa.create(File);
     f.* = .{ .gpa = gpa, .file = file };
-    // Without it, lines are still written by `flush` and `close`
+    // Without the thread, `flush` and `close` still write lines
     f.writer = os.thread.spawn("wraith log", f, writeOut) catch null;
     return f;
 }
 
-/// Writes what's queued, then closes it.
+/// Writes the queue first.
 pub fn close(f: *File) void {
     if (f.writer) |w| {
         f.stopping.store(true, .release);
@@ -60,7 +60,7 @@ pub fn close(f: *File) void {
     f.gpa.destroy(f);
 }
 
-/// `HH:MM:SS.mmm level (scope): message`, at `at` from `os.time.unix` in local time. Dropped if out of memory.
+/// `HH:MM:SS.mmm level (scope): message`, in local time. `at` is from `os.time.unix`. Dropped if out of memory.
 pub fn write(f: *File, level: W.Level, at: i64, scope: []const u8, message: []const u8) void {
     f.lock.lock();
     defer f.lock.unlock();
@@ -81,7 +81,7 @@ pub fn writeRaw(f: *File, text: []const u8) void {
     f.wake.set();
 }
 
-/// Writes what's queued, on this thread.
+/// On this thread.
 pub fn flush(f: *File) void {
     f.write_lock.lock();
     defer f.write_lock.unlock();
@@ -106,7 +106,7 @@ fn levelName(level: W.Level) []const u8 {
     return if (level == .err) "error" else std.enums.tagName(W.Level, level) orelse "?";
 }
 
-/// All but the newest `keep - 1` `.log` files in `dir`, other than `except`. One open elsewhere stays.
+/// Leaves the newest `keep - 1`, `except` and files open elsewhere.
 fn prune(gpa: std.mem.Allocator, dir_path: []const u8, except: []const u8) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();

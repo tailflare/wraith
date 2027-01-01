@@ -1,16 +1,16 @@
-//! The site's game index, `games.json`: `games`, each game by its slug with its pictures, and `ids`, from each slug and store id to its slug. The daemon saves the latest, so games don't need the network.
+//! The site's game index, `games.json`. `games` has each game by its slug, with its pictures. `ids` maps each slug and store id to a slug. The daemon saves the latest, so games don't need the network.
 
 const std = @import("std");
 
 pub const Shape = enum { wide, tall };
 
-/// The slug for install `id`, like `steam.1245620`, if the index has it.
+/// Install `id`'s slug.
 pub fn slugOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const ids = try section(a, text, "ids") orelse return null;
     return string(ids.get(id));
 }
 
-/// `id` and every other id its game goes by. Manifests match games by these.
+/// With every other id of its game, which manifests match by.
 pub fn idsOf(a: std.mem.Allocator, text: ?[]const u8, id: []const u8) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(a, id);
@@ -24,7 +24,7 @@ pub fn idsOf(a: std.mem.Allocator, text: ?[]const u8, id: []const u8) error{OutO
     return out.items;
 }
 
-/// The slug of each game `listed` names, then every store id of theirs and what the site doesn't know, both in order.
+/// The slugs in `listed`, sorted, then their store ids and unknown ids, sorted.
 pub fn allIds(a: std.mem.Allocator, text: []const u8, listed: []const []const u8) error{OutOfMemory}![]const []const u8 {
     var slugs: std.array_hash_map.String(void) = .empty;
     var ids: std.array_hash_map.String(void) = .empty;
@@ -47,21 +47,19 @@ fn before(_: void, x: []const u8, y: []const u8) bool {
     return std.mem.lessThan(u8, x, y);
 }
 
-/// Where install `id`'s picture of that shape is in the catalog, like `pictures/<sha256>.jpg`. Null for any other path, so the index can't point anywhere else.
+/// Install `id`'s picture, like `pictures/<sha256>.jpg`. Null for any other path, so the index can't point elsewhere.
 pub fn pictureOf(a: std.mem.Allocator, text: []const u8, id: []const u8, shape: Shape) error{OutOfMemory}!?[]const u8 {
     const game = try gameOf(a, text, id) orelse return null;
     const path = string(game.get(@tagName(shape))) orelse return null;
     return if (isPicture(path)) path else null;
 }
 
-/// The engine install `id`'s game uses, like `unity`, if the site knows.
 pub fn engineOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const game = try gameOf(a, text, id) orelse return null;
     const engine = string(game.get("engine")) orelse return null;
     return if (engine.len > 0) engine else null;
 }
 
-/// What the site calls install `id`'s game, if it knows it.
 pub fn nameOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const game = try gameOf(a, text, id) orelse return null;
     return string(game.get("name"));
@@ -69,7 +67,6 @@ pub fn nameOf(a: std.mem.Allocator, text: []const u8, id: []const u8) error{OutO
 
 pub const Game = struct { slug: []const u8, name: []const u8 };
 
-/// Every game the site has, by name.
 pub fn games(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const Game {
     const all = try section(a, text, "games") orelse return &.{};
     const out = try a.alloc(Game, all.count());
@@ -98,7 +95,7 @@ fn isPicture(path: []const u8) bool {
     return true;
 }
 
-/// A picture's MIME type, by its extension.
+/// Goes by the extension.
 pub fn typeOf(path: []const u8) ?[]const u8 {
     const ext = std.fs.path.extension(path);
     if (std.mem.eql(u8, ext, ".jpg")) return "image/jpeg";

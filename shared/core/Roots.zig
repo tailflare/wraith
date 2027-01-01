@@ -1,4 +1,4 @@
-//! The folders Wraith uses. Roaming has settings that follow the player, local has data for this PC. Each has `wraith` and `plugins\<id>`, with `games` in them for per-game files.
+//! The folders Wraith uses. Roaming has settings that follow the player, local has data for this PC. Each has `wraith` and `plugins\<id>`, with per-game files in `games`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,7 +10,7 @@ local: []const u8,
 
 const Error = error{OutOfMemory};
 
-/// A dev build's too, so it has the player's games and plugins. Its daemon has its own pipe, so both can run.
+/// Also used by dev builds, for the player's games and plugins. Their daemon has its own pipe, so both can run.
 const name = "Wraith";
 
 /// `%APPDATA%\Wraith` and `%LOCALAPPDATA%\Wraith`.
@@ -18,7 +18,7 @@ pub fn ofUser(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }!Roots {
     return .{ .roaming = try under(arena, "APPDATA"), .local = try under(arena, "LOCALAPPDATA") };
 }
 
-/// Both in `dir`, as tests have them.
+/// For tests.
 pub fn in(dir: []const u8) Roots {
     return .{ .roaming = dir, .local = dir };
 }
@@ -27,12 +27,12 @@ fn under(arena: std.mem.Allocator, variable: []const u8) error{ OutOfMemory, Une
     return std.fs.path.join(arena, &.{ try os.process.envAlloc(arena, variable) orelse return error.Unexpected, name });
 }
 
-/// Roaming: what the player chose for all of Wraith. Only the daemon writes it.
+/// Roaming: the player's settings for all of Wraith. Only the daemon writes it.
 pub fn settings(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.roaming, "settings", "wraith", "global.json" });
 }
 
-/// Roaming: what the player chose for one game.
+/// Roaming: the player's settings for one game.
 pub fn gameSettings(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return ofGame(a, r.roaming, "settings", install, ".json");
 }
@@ -47,17 +47,16 @@ pub fn gameData(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 
     return ofGame(a, r.roaming, "data", install, ".json");
 }
 
-/// Roaming: what one game's assets are called, as they've been used.
+/// Roaming: names found for one game's assets.
 pub fn gameNames(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return ofGame(a, r.roaming, "data", install, ".names");
 }
 
-/// Local: shaders compiled, for every game.
 pub fn shaders(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "shaders" });
 }
 
-/// Local: the SDKs `wraith sdk` downloaded, each in a folder named by its version.
+/// Local: the SDKs `wraith sdk` downloaded, by version.
 pub fn sdks(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "sdk" });
 }
@@ -67,17 +66,17 @@ pub fn dependencies(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "dependencies" });
 }
 
-/// Local: the last good copy of the site's catalog, and the plugins downloaded from it.
+/// Local: the site's catalog as last saved, and plugins downloaded from it.
 pub fn catalog(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "catalog" });
 }
 
-/// Local: the picture of whoever's signed in, named as the site names it.
+/// Local: the signed-in player's picture, named as on the site.
 pub fn account(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "account" });
 }
 
-/// Local: the copies of plugins and the runtime that games load, a folder for each run of the daemon.
+/// Local: copies of plugins and the runtime for games to load, a folder per daemon run.
 pub fn loaded(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "wraith", "loaded" });
 }
@@ -93,22 +92,22 @@ fn ofGame(a: std.mem.Allocator, root: []const u8, kind: []const u8, install: []c
     return std.fs.path.join(a, &.{ root, kind, "wraith", "games", file });
 }
 
-/// Roaming: the plugin the player's making for one game, as they've saved it.
+/// Roaming: the plugin the player is making for one game, as last saved.
 pub fn project(r: Roots, a: std.mem.Allocator, install: []const u8) Error![]u8 {
     return std.fs.path.join(a, &.{ r.roaming, "projects", install });
 }
 
-/// Roaming: the plugins the player's installed, each in a folder named by its id.
+/// Roaming: the player's installed plugins, each in a folder named by its id.
 pub fn plugins(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.roaming, "plugins" });
 }
 
-/// Roaming: what plugin `id` keeps, for every game or `install`.
+/// Roaming: what plugin `id` saves, for every game or `install`.
 pub fn pluginData(r: Roots, a: std.mem.Allocator, id: []const u8, install: ?[]const u8) Error![]u8 {
     return std.fs.path.join(a, if (install) |i| &.{ r.roaming, "data", "plugins", id, "games", i } else &.{ r.roaming, "data", "plugins", id });
 }
 
-/// Local: what plugin `id` can do without.
+/// Local: plugin `id`'s cache, which is safe to delete.
 pub fn pluginCache(r: Roots, a: std.mem.Allocator, id: []const u8) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "cache", "plugins", id });
 }
@@ -128,12 +127,12 @@ pub fn gameLogs(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "logs", "games" });
 }
 
-/// Local: logs of games with this exe name, without the extension, or of Wraith's own programs with null.
+/// Local: logs of games with this exe name, without the extension. Null for Wraith's own programs.
 pub fn logs(r: Roots, a: std.mem.Allocator, exe: ?[]const u8) Error![]u8 {
     return std.fs.path.join(a, if (exe) |e| &.{ r.local, "logs", "games", e } else &.{ r.local, "logs", "wraith" });
 }
 
-/// Local: what searches find, while they're open.
+/// Local: the results of open searches.
 pub fn searches(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "searches" });
 }
@@ -153,7 +152,7 @@ pub fn devPlugins(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "machine", "dev_plugins.zon" });
 }
 
-/// Local: the exes with a proxy beside them that's to be taken out.
+/// Local: exes with a temporary proxy to remove.
 pub fn temporaryProxies(r: Roots, a: std.mem.Allocator) Error![]u8 {
     return std.fs.path.join(a, &.{ r.local, "machine", "proxies.json" });
 }

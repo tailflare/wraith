@@ -1,51 +1,49 @@
 namespace Wraith;
 
-/// Memory that's counted for its plugin, under one name. Any thread.
+/// Memory counted for its plugin, under one name. Any thread.
 trait Heap {
     /// `alignment` is a power of two up to 4096. `caller` starts its trace.
     fn alloc(size: usize, alignment: usize, caller: usize) ?*void;
 
-    /// Grows or shrinks it where it is. False if it can't.
+    /// In place. False if it can't.
     fn resize(memory: *void, size: usize, alignment: usize, to: usize, caller: usize) bool;
 
     /// Like `resize`, but may move it if that's cheaper than copying. Null if it can't, with nothing changed.
     fn remap(memory: *void, size: usize, alignment: usize, to: usize, caller: usize) ?*void;
 
-    /// With the size and alignment it has.
+    /// Takes its current size and alignment.
     fn free(memory: *void, size: usize, alignment: usize, caller: usize) void;
 }
 
 /// Named work in a plugin, like `images`, to track its time, memory and tasks. Any thread.
 trait Scope {
-    /// Puts this task in the scope until `leave`. Tasks it starts are in it too. The innermost scope counts.
+    /// Puts this task in the scope until `leave`, and tasks it starts. Only the innermost scope counts.
     fn enter() Entered;
 
     /// Call on the same task, with the result of `enter`. Counts the time since then.
     fn leave(entered: Entered) void;
 
-    /// Its memory, whichever scope the task is in.
+    /// The scope's, whatever scope the task is in.
     fn heap() Heap;
 }
 
 /// Returned by `enter`, for `leave`.
 struct Entered {
-    /// When it began, in nanoseconds.
+    /// In nanoseconds.
     started: u64,
 
     /// For Wraith: the previous scope.
     outer: ?*void,
 
-    /// For Wraith: what it was timed in.
+    /// For Wraith: the timing it's in.
     within: ?*void,
 }
 
-/// A heap's owner and name, as in `HeapUsage`.
 struct HeapName {
     owner: string,
     name: string,
 }
 
-/// What one owner holds under one name.
 struct HeapUsage {
     /// The plugin's id, or empty for Wraith's own.
     owner: string,
@@ -73,7 +71,7 @@ struct HeapTrace {
 }
 
 enum TimingKind {
-    /// Frames of the game or a tool, each from one to the next. Contains everything that ran in them.
+    /// The game's or a tool's frames, each until the next. Contains everything that ran in them.
     frame,
 
     /// Showing a frame, including waiting for the display.
@@ -82,13 +80,13 @@ enum TimingKind {
     /// A plugin's own `Scope`.
     scope,
 
-    /// Its tasks, by the scope they started in, each until it waits or ends.
+    /// A plugin's tasks, by starting scope, each until it waits or ends.
     task,
 
-    /// Its `load`, `start`, `stop` and `unload`, waits included.
+    /// A plugin's `load`, `start`, `stop` and `unload`, waits included.
     plugin,
 
-    /// Its callbacks in a `Phase`, waits included, by its name.
+    /// A plugin's callbacks in a `Phase`, by its name, waits included.
     phase,
 
     /// Input handlers, in frames with input.
@@ -97,16 +95,16 @@ enum TimingKind {
     /// Drawing a tool's frames, named after the tool's first title.
     tool,
 
-    /// Calls into one of its hooks, including the original. Only with `timeCalls`.
+    /// Calls into a plugin's hook, including the original. Only with `timeCalls`.
     hook,
 
-    /// Calls into one of its heaps, like `images alloc`, while `timeCalls`.
+    /// Calls into a plugin's heap, like `images alloc`. Only with `timeCalls`.
     heap,
 }
 
-/// How long one thing takes in one place, in nanoseconds. What runs in two others has one for each.
+/// Time one thing takes in one place, in nanoseconds. If it runs in two places, it has two.
 struct TimingUsage {
-    /// Stays the same until the game closes. 0 for a heap's.
+    /// Stays the same until the game closes. 0 for a heap.
     id: u32,
 
     /// The `id` of the timing this ran inside. 0 for a `frame` or a worker task.
@@ -137,14 +135,13 @@ struct UsageFigures {
     process: ProcessMemory,
 }
 
-/// Memory and time in one game, by who used it. Also available over the daemon.
+/// Memory and time used in one game, by plugin. Also available over the daemon.
 trait Usage {
     async fn figures() UsageFigures;
 
-    /// Resets every timing.
     async fn resetTimings() void;
 
-    /// Turns on timing of hook and heap calls. Slightly slows each, so it's off by default.
+    /// Times hook and heap calls. Slightly slows each, so it's off by default.
     async fn timeCalls(on: bool) void;
 
     /// Records where `heaps` allocate from, starting over. Empty stops it. Slow.

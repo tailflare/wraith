@@ -1,7 +1,7 @@
 namespace Wraith.Shell;
 
 [Saved, Order(-4)] struct Input {
-    /// Nothing of Wraith's or its plugins' takes the gamepads from the game.
+    /// Wraith and its plugins never take the gamepads from the game.
     [Label("Ignore gamepads")]
     gameKeepsPads: bool = false,
 

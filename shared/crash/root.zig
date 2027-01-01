@@ -6,7 +6,6 @@ const os = @import("lib_os");
 const sys = os.sys;
 const Debug = sys.Win32.System.Diagnostics.Debug;
 
-/// Text in the game's memory.
 pub const Text = extern struct {
     at: usize = 0,
     len: usize = 0,
@@ -16,7 +15,6 @@ pub const Text = extern struct {
     }
 };
 
-/// A list in the game's memory.
 pub fn List(comptime T: type) type {
     return extern struct {
         at: usize = 0,
@@ -30,9 +28,9 @@ pub fn List(comptime T: type) type {
     };
 }
 
-/// What a report says besides the crash, which the runtime has ready.
+/// The rest of a report, which the runtime has ready.
 pub const Details = extern struct {
-    /// When Wraith got in, by `lib_usage.timing.now`.
+    /// By `lib_usage.timing.now`.
     started: u64 = 0,
 
     facts: List(Fact) = .{},
@@ -53,7 +51,7 @@ pub const Plugin = extern struct {
     folder: Text,
     problem: Text,
 
-    /// Where its `Wraith.PluginState` is, as it changes.
+    /// Where its `Wraith.PluginState` is, as that changes.
     state: usize,
 };
 
@@ -68,9 +66,9 @@ pub const Heaps = extern struct {
     count: usize = 0,
 };
 
-/// Where the log's last lines are, as the helper can't follow the log itself.
+/// The log's last lines, as the helper can't walk the log itself.
 pub const Recent = extern struct {
-    /// How many there have been.
+    /// Lines ever added.
     count: u64 = 0,
 
     lines: [room]Line = @splat(.{}),
@@ -83,35 +81,34 @@ pub const Recent = extern struct {
         message: Text = .{},
     };
 
-    /// Adds one. Not thread safe. Old ones are overwritten after `room` more.
+    /// Not thread safe. Overwritten after `room` more.
     pub fn add(r: *Recent, level: []const u8, scope: []const u8, message: []const u8) void {
         r.lines[@intCast(r.count % room)] = .{ .level = .of(level), .scope = .of(scope), .message = .of(message) };
         r.count += 1;
     }
 
-    /// The `n`th there has been is about to go.
+    /// Clears line `n`, counted from the first ever, before its text is freed.
     pub fn forget(r: *Recent, n: u64) void {
         if (r.count - n <= room) r.lines[@intCast(n % room)] = .{};
     }
 
-    /// The `i`th there is, oldest first, or null.
+    /// Oldest first.
     pub fn at(r: *const Recent, i: usize) ?*const Line {
         if (i >= @min(r.count, room)) return null;
         return &r.lines[@intCast((r.count -| room + i) % room)];
     }
 };
 
-/// What the helper writes, each a report's base and its extension.
+/// Added to a report's base name.
 pub const report_ext = ".txt";
 pub const json_ext = ".json";
 pub const dump_ext = ".dmp";
 
-/// A crash's base in `dir`, like `kai-42-crash`, less what `exe` is in and its extension.
+/// Like `kai-42-crash`, from `exe`'s name.
 pub fn baseAlloc(a: std.mem.Allocator, dir: []const u8, exe: []const u8, pid: u32) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(a, "{s}{c}{s}-{d}-crash", .{ dir, std.fs.path.sep, std.fs.path.stem(exe), pid });
 }
 
-/// What an exception is.
 pub const What = struct {
     code: u32,
 
@@ -121,7 +118,7 @@ pub const What = struct {
     continuable: bool,
     fault: ?Fault = null,
 
-    /// What the game ended itself with.
+    /// The exit code, if the game ended itself.
     exit: ?usize = null,
 
     pub const Fault = struct {
@@ -135,7 +132,6 @@ pub const What = struct {
         const code: u32 = @bitCast(@backingInt(record.ExceptionCode));
         const info = &record.ExceptionInformation;
         var what: What = .{ .code = code, .name = nameOf(code), .continuable = record.ExceptionFlags & 1 == 0 };
-        // Access violations and in-page errors say which address was used, and how
         if ((code == 0xC0000005 or code == 0xC0000006) and record.NumberParameters >= 2) what.fault = .{
             .access = switch (info[0]) {
                 0 => "reading",
@@ -183,18 +179,18 @@ pub const What = struct {
     }
 };
 
-/// What the game ending itself with a crash's code is reported as, with the code.
+/// Reported when the game exits with a crash's code.
 pub const ended_code: u32 = 0xE057_4558;
 
-/// The exception a panic's raised as, with its message's address and length.
+/// Raised by a panic, with its message's address and length.
 pub const panic_code: u32 = 0xE057_5250;
 
-/// Use as `pub const panic` in DLLs that load into the game, so panics are reported like other crashes.
+/// For `pub const panic` in DLLs in the game, so panics are reported as crashes.
 pub const panic = std.debug.FullPanic(panicked);
 
 fn panicked(message: []const u8, _: ?usize) noreturn {
     @branchHint(.cold);
-    // Nothing's logged, as it may hold the log's lock or a heap's
+    // Don't log, as this thread may hold the log's lock or a heap's
     var said = [2]usize{ @intFromPtr(message.ptr), message.len };
     Debug.RaiseException(panic_code, 1, said.len, &said[0]);
     @trap();

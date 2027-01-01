@@ -1,4 +1,4 @@
-//! The log at the bottom of the Develop page. `tell` is for the model's thread, the rest for the window's.
+//! The log on the Develop page. `run` and `tell` are for the model thread, the rest for the window thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,10 +18,10 @@ a: std.mem.Allocator,
 m: *Model,
 lines: kit.Lines,
 
-/// Whose it is, or the daemon's.
+/// Null for the daemon.
 pid: ?u32 = null,
 
-/// Over the rest.
+/// Guards the rest.
 lock: os.sync.Mutex = .{},
 shown: bool = false,
 
@@ -45,14 +45,14 @@ pub fn deinit(b: *LogBox) void {
     b.sources.arena.deinit();
 }
 
-/// Saves whether it's folded.
+/// Saves the folded state.
 pub fn run(b: *LogBox) void {
     b.lock.lock();
     defer b.lock.unlock();
     if (b.folded != b.m.prefs.saved.foldLog) b.m.prefs.set(.foldLog, b.folded);
 }
 
-/// What the model knows has changed.
+/// Call when the model changed.
 pub fn tell(b: *LogBox) void {
     b.lock.lock();
     defer b.lock.unlock();
@@ -83,22 +83,20 @@ fn find(b: *LogBox, to: *Sources) !void {
     to.pids = pids.items;
 }
 
-/// The space left above it on page `r`.
+/// On page `r`, above the log.
 pub fn room(b: *LogBox, r: Rect) Rect {
     b.lock.lock();
     defer b.lock.unlock();
     return if (b.shown) .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h - b.highOn(r) } else r;
 }
 
-/// Under it on the page.
 const below = 24;
 
-/// How much of page `r` it takes.
 fn highOn(b: *const LogBox, r: Rect) f32 {
     return if (b.folded) Tools.along_h + 3 + below else @round(r.h * 0.42);
 }
 
-/// Draws it on page `r`, if that's the Develop page.
+/// Only on the Develop page.
 pub fn draw(b: *LogBox, ui: *kit.Widgets, r: Rect) void {
     b.lock.lock();
     defer b.lock.unlock();
@@ -140,7 +138,6 @@ fn tools(ctx: *anyopaque, t: *Tools) void {
     b.m.logs.pick(b.pid);
 }
 
-/// Its name, and the button that folds it.
 fn title(b: *LogBox, t: *Tools) void {
     const icon: u21 = if (b.folded) kit.icon.named("chevron-up") else kit.icon.named("chevron-down");
     if (t.button(if (b.folded) "Show the log" else "Fold the log", .{ .bare = true, .icon = icon })) {

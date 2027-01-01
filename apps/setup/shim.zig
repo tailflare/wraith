@@ -1,4 +1,4 @@
-//! `wraith.exe` in an install's `bin`, the folder on PATH: runs the current version's `wraith.exe`, or `--wraith`'s, with the same arguments and console, and exits as it does.
+//! `wraith.exe` on PATH. Runs the current version's, or `--wraith`'s, with the same arguments, console and exit code.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !u8 {
     return run(a, io, try std.fs.path.join(a, &.{ bin, "wraith.exe" }), args[1..]);
 }
 
-/// The `wraith.exe` at `path`, or the one a checkout there built.
+/// The one at `path`, or built in a checkout there.
 fn built(a: std.mem.Allocator, io: std.Io, path: []const u8) ![]const u8 {
     var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return path;
     dir.close(io);
@@ -42,7 +42,7 @@ fn run(a: std.mem.Allocator, io: std.Io, exe: []const u8, args: []const [:0]cons
     const argv = try a.alloc([]const u8, args.len + 1);
     argv[0] = exe;
     for (args, argv[1..]) |arg, *to| to.* = arg;
-    // Ctrl+C reaches both, and the real one decides what it means
+    // Ctrl+C reaches both, so let the real one handle it
     _ = Console.SetConsoleCtrlHandler(null, os.sys.of(true));
     var child = try std.process.spawn(io, .{ .argv = argv });
     return switch (try child.wait(io)) {

@@ -1,4 +1,4 @@
-//! Wraith's version and its updates, which the daemon looks for: shown as it installs one, and offered while a game runs Wraith.
+//! Wraith's version and updates. The daemon installs them, or only offers them while a game has Wraith.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,43 +13,40 @@ m: *Model,
 /// The daemon's last answer, one at most.
 now: Cached(C.Updates, "Wraith.Commands.Updates") = .{},
 
-/// This launcher asked for an update that isn't over.
+/// Asked for here, and running.
 asked: bool = false,
 
-/// The player asked for one, from the window's thread.
+/// Set by the window thread.
 wanted: os.atomic.Value(bool) = .init(false),
 
-/// The player asked the daemon to look now, from the window's thread.
+/// Set by the window thread.
 check_wanted: os.atomic.Value(bool) = .init(false),
 
-/// A look the player asked for isn't over.
+/// The player's check is running.
 checking: bool = false,
 
-/// A look the player asked for is over.
+/// The player's check finished.
 looked: bool = false,
 
 pub fn deinit(u: *Updates) void {
     u.now.clear();
 }
 
-/// The daemon's last answer.
 pub fn info(u: *const Updates) ?*const C.Updates {
     return if (u.now.items.len == 1) &u.now.items[0] else null;
 }
 
-/// Whether the whole window shows it.
+/// It takes over the window.
 pub fn showing(u: *const Updates) bool {
     const x = u.info() orelse return u.asked;
     return u.asked or x.step == .downloading or x.step == .installing or x.step == .restarting;
 }
 
-/// What can be offered, null if nothing is.
 pub fn offered(u: *const Updates) ?[]const u8 {
     const x = u.info() orelse return null;
     return if (x.step == .idle and x.canUpdate) x.newest.optional() else null;
 }
 
-/// Asks for them, as they've changed.
 pub fn ask(u: *Updates) void {
     const d = u.m.daemon orelse return;
     u.m.calls.askQuietly(d.updates(), u, heard);
@@ -61,25 +58,25 @@ fn heard(u: *Updates, answer: ?C.Updates) void {
     u.m.changed();
 }
 
-/// From any thread.
+/// Any thread.
 pub fn want(u: *Updates) void {
     u.wanted.store(true, .release);
     Model.bell.set();
 }
 
-/// On each of the model's steps while the daemon's there.
+/// Each model step. Does nothing without the daemon.
 pub fn step(u: *Updates) void {
     if (u.wanted.swap(false, .acq_rel)) u.update();
     if (u.check_wanted.swap(false, .acq_rel)) u.check();
 }
 
-/// From any thread.
+/// Any thread.
 pub fn wantCheck(u: *Updates) void {
     u.check_wanted.store(true, .release);
     Model.bell.set();
 }
 
-/// The daemon looks for a newer one now, whenever it last did. What it finds comes as it's watched.
+/// A new version arrives through `changes`.
 fn check(u: *Updates) void {
     const d = u.m.daemon orelse return;
     if (u.checking) return;
@@ -94,7 +91,6 @@ fn checked(u: *Updates, answer: ?void) void {
     u.m.changed();
 }
 
-/// Installs the newest version.
 pub fn update(u: *Updates) void {
     const d = u.m.daemon orelse return;
     if (u.asked) return;
@@ -104,7 +100,7 @@ pub fn update(u: *Updates) void {
 }
 
 fn updated(u: *Updates, answer: ?void) void {
-    // Done, the daemon restarts, and so does this
+    // The daemon and launcher restart, so leave `asked` set
     if (answer == null) u.asked = false;
     u.m.changed();
 }

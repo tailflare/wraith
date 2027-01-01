@@ -1,4 +1,4 @@
-//! Turns games' details into text.
+//! Turns game details into text.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -51,7 +51,7 @@ pub fn orderNames(x: []const u8, y: []const u8) std.math.Order {
     return std.math.order(x.len - i, y.len - j);
 }
 
-/// Reads the number at `at` without leading zeros, and moves past it.
+/// Skips leading zeros and moves `at` past it.
 fn digits(s: []const u8, at: *usize) []const u8 {
     const from = at.*;
     while (at.* < s.len and std.ascii.isDigit(s[at.*])) at.* += 1;
@@ -65,20 +65,20 @@ pub fn detected(a: std.mem.Allocator, d: W.EngineInfo) error{OutOfMemory}![]cons
     return std.mem.concat(a, u8, &.{ d.label.slice(), if (version.len > 0) " " else "", version, if (variant.len > 0) " · " else "", variant });
 }
 
-/// The player's pick of a game's exe, or the one it's known to be.
+/// The player's, or the known one.
 pub fn exeOf(g: *const W.Install, picked: ?[]const u8) ?[]const u8 {
     return picked orelse g.launch.gameExe.optional();
 }
 
 pub const size = @import("lib_view").numbers.size;
 
-/// `path` relative to `folder`, if it's inside.
+/// Unchanged if it's outside.
 pub fn within(folder: []const u8, path: []const u8) []const u8 {
     const f = std.mem.trimEnd(u8, folder, "\\");
     return if (path.len > f.len + 1 and std.ascii.startsWithIgnoreCase(path, f) and path[f.len] == '\\') path[f.len + 1 ..] else path;
 }
 
-/// Splits a command line into words, with quotes around ones with spaces.
+/// Quotes group words with spaces.
 pub fn split(a: std.mem.Allocator, line: []const u8) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;

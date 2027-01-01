@@ -1,4 +1,4 @@
-//! For tests: releases in a folder, made as the real ones are.
+//! Releases in a folder for tests, made like the real ones.
 
 const std = @import("std");
 const keys = @import("keys.zig");
@@ -16,7 +16,6 @@ top: []const u8,
 
 key: keys.Pair,
 
-/// `a` is an arena.
 pub fn init(a: std.mem.Allocator, io: std.Io, top: []const u8) Site {
     return .{ .a = a, .io = io, .top = top, .key = keys.generate(io) };
 }
@@ -25,7 +24,7 @@ pub fn source(s: *const Site) error{OutOfMemory}!releases.Source {
     return .{ .url = try std.fs.path.join(s.a, &.{ s.top, "site" }), .key = &s.key.public };
 }
 
-/// Releases `version`, each of its files only saying that.
+/// Each file only contains the version.
 pub fn publish(s: *const Site, version: []const u8) !void {
     const dist = try std.fs.path.join(s.a, &.{ s.top, "dist" });
     const cwd = std.Io.Dir.cwd();
@@ -37,7 +36,7 @@ pub fn publish(s: *const Site, version: []const u8) !void {
         try cwd.createDirPath(s.io, std.fs.path.dirname(to).?);
         try cwd.writeFile(s.io, .{ .sub_path = to, .data = version });
     }
-    // A built-in plugin, and what isn't one
+    // A built-in plugin, and a deeper `plugin.json` that isn't one
     for ([_][2][]const u8{ .{ "framework/bin/plugins/shell/plugin.json", "{\"id\": \"wraith.shell\", \"version\": \"0.0.0\"}" }, .{ "framework/bin/plugins/shell/sub/plugin.json", "{\"id\": \"not.one\"}" } }) |file| {
         const to = try std.fs.path.join(s.a, &.{ dist, file[0] });
         try cwd.createDirPath(s.io, std.fs.path.dirname(to).?);
@@ -47,7 +46,7 @@ pub fn publish(s: *const Site, version: []const u8) !void {
     try packing.pack(s.a, s.io, dist, (try s.source()).url, version, &s.key.secret, &why);
 }
 
-/// Everyone gets `version`, as the site makes it.
+/// Makes `version` the one everyone gets.
 pub fn makeCurrent(s: *const Site, version: []const u8) !void {
     const path = try std.fs.path.join(s.a, &.{ (try s.source()).url, releases.current_name });
     const said = try std.json.Stringify.valueAlloc(s.a, releases.Pointer{ .version = version }, .{});

@@ -1,4 +1,4 @@
-//! Wraith's install: its versions, its releases, and what Windows knows of it.
+//! Wraith's install: its versions, releases, and setup in Windows.
 
 const std = @import("std");
 
@@ -11,12 +11,11 @@ pub const desktop = @import("desktop.zig");
 pub const Why = @import("Why.zig");
 pub const FakeSite = @import("fake.zig");
 
-/// Where Credential Manager has this PC's sign in to `site`.
+/// This PC's sign-in to `site`, in Credential Manager.
 pub fn signInName(a: std.mem.Allocator, site: []const u8) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(a, "Wraith {s}", .{site});
 }
 
-/// Whether `version` is newer than `than`.
 pub fn isNewer(version: []const u8, than: []const u8) bool {
     const x = std.SemanticVersion.parse(version) catch return false;
     const y = std.SemanticVersion.parse(than) catch return false;

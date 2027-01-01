@@ -4,21 +4,20 @@ const std = @import("std");
 const os = @import("lib_os");
 const build_info = @import("build_info");
 
-/// The daemon's pipe name, `wraith-dev-<SID>` or `wraith-release-<SID>`, so dev builds never reach the installed daemon.
+/// Differs for dev builds, so they never reach the installed daemon.
 pub fn pipeName(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     const sid = try os.user.sidAlloc(gpa);
     defer gpa.free(sid);
     return std.fmt.allocPrint(gpa, "wraith-{s}-{s}", .{ if (build_info.release) "release" else "dev", sid });
 }
 
-/// To this user's daemon if it's running.
 pub fn find(gpa: std.mem.Allocator) !?os.pipe.Connection {
     const name = try pipeName(gpa);
     defer gpa.free(name);
     return os.pipe.connect(gpa, name, 2000) catch |err| if (err == error.NotFound) null else err;
 }
 
-/// To this user's daemon, starting it from beside this code's exe or DLL first if it isn't running.
+/// Starts it from beside this code's exe or DLL if it isn't running.
 pub fn connect(gpa: std.mem.Allocator) !os.pipe.Connection {
     if (try find(gpa)) |c| return c;
     const name = try pipeName(gpa);

@@ -1,4 +1,4 @@
-//! The daemon's saved settings: how it looks, dev folders and how their plugins load, and each game's disabled plugins and last played time. Any thread.
+//! The daemon's saved settings, and each game's disabled plugins and last played time. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,45 +12,40 @@ gpa: std.mem.Allocator,
 io: std.Io,
 roots: Roots,
 
-/// Held over each change, and each read so it isn't of half a write.
+/// Held to read and write, so no read is partial.
 lock: os.sync.Mutex = .{},
 
 pub const Error = error{ OutOfMemory, Unwritable };
 
 /// All of Wraith's `settings`.
 const Wide = struct {
-    /// Its name in `Wraith.Theme`.
+    /// A name in `Wraith.Theme`.
     theme: []const u8 = "",
 
-    /// Null for as Windows has it.
+    /// Null to follow Windows.
     reduceMotion: ?bool = null,
 
-    /// Wraith updates to releases before everyone gets them.
+    /// Update Wraith to releases before everyone gets them.
     earlyAccess: bool = false,
 
-    /// Dev plugins reload as they're rebuilt.
     devReloads: bool = true,
 
-    /// The ids of dev plugins that don't.
     devNotReloaded: []const []const u8 = &.{},
 
-    /// The ids of plugins whose installed or built-in copy loads in place of their dev build.
+    /// Plugins that don't load their dev build.
     useInstalled: []const []const u8 = &.{},
 
-    /// The dev folders whose plugins don't load.
     devFoldersOff: []const []const u8 = &.{},
 
-    /// Where plugins come from besides wraith.io.
+    /// Added besides wraith.io.
     repositories: []const Repository.Added = &.{},
 };
 
-/// How dev plugins load.
 pub const Dev = struct {
     reloads: bool,
     not_reloaded: []const []const u8,
     use_installed: []const []const u8,
 
-    /// Whether dev plugin `id` reloads as it's rebuilt.
     pub fn reloadsOf(d: Dev, id: []const u8) bool {
         return d.reloads and indexOf(d.not_reloaded, id) == null;
     }
@@ -58,16 +53,15 @@ pub const Dev = struct {
 
 /// A game's `settings`.
 const Chosen = struct {
-    /// The ids of its plugins that are off.
     off: []const []const u8 = &.{},
 
-    /// Whether it starts with a proxy. Null for as its plugins say.
+    /// Null leaves it to the game's plugins.
     startsWithProxy: ?bool = null,
 };
 
 /// A game's `data`.
 const Known = struct {
-    /// When Wraith was last attached, in Unix seconds.
+    /// In Unix seconds.
     lastPlayed: ?i64 = null,
 };
 
@@ -93,7 +87,6 @@ pub fn setTheme(s: *Settings, to: W.Theme) Error!void {
     try s.write(a, path, wide);
 }
 
-/// Null until the player sets it.
 pub fn reduceMotion(s: *Settings) error{OutOfMemory}!?bool {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -115,7 +108,6 @@ pub fn setReduceMotion(s: *Settings, on: bool) Error!void {
     try s.write(a, path, wide);
 }
 
-/// Whether Wraith updates to releases before everyone gets them.
 pub fn earlyAccess(s: *Settings) error{OutOfMemory}!bool {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -137,24 +129,22 @@ pub fn setEarlyAccess(s: *Settings, on: bool) Error!void {
     try s.write(a, path, wide);
 }
 
-/// Where plugins come from besides wraith.io, in `a`.
 pub fn repositories(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const Repository.Added {
     s.lock.lock();
     defer s.lock.unlock();
     return (try s.read(Wide, a, try s.roots.settings(a))).repositories;
 }
 
-/// Adds `one`, or gives the one at its address its key.
+/// Adds `one`, or updates the key at its address.
 pub fn addRepository(s: *Settings, one: Repository.Added) Error!void {
     _ = try s.changeRepositories(one.address, one);
 }
 
-/// False if there's none at `address`.
 pub fn removeRepository(s: *Settings, address: []const u8) Error!bool {
     return s.changeRepositories(address, null);
 }
 
-/// Whether there was one at `address`, which `to` takes the place of.
+/// False if `address` wasn't there. Null `to` removes it.
 fn changeRepositories(s: *Settings, address: []const u8, to: ?Repository.Added) Error!bool {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -179,7 +169,6 @@ fn changeRepositories(s: *Settings, address: []const u8, to: ?Repository.Added) 
     return had;
 }
 
-/// How dev plugins load, in `a`.
 pub fn dev(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}!Dev {
     s.lock.lock();
     defer s.lock.unlock();
@@ -211,21 +200,18 @@ pub fn setDev(s: *Settings, change: DevChange) Error!void {
     try s.write(a, path, wide);
 }
 
-/// `list` with `item` in it or not.
 fn listed(a: std.mem.Allocator, list: []const []const u8, item: []const u8, in: bool) error{OutOfMemory}![]const []const u8 {
     const at = indexOf(list, item);
     if ((at != null) == in) return list;
     return if (at) |i| without(a, list, i) else with(a, list, item);
 }
 
-/// The dev folders, in `a`.
 pub fn devFolders(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
     s.lock.lock();
     defer s.lock.unlock();
     return s.readDev(a);
 }
 
-/// Those whose plugins load.
 pub fn devFoldersOn(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]const []const u8 {
     s.lock.lock();
     defer s.lock.unlock();
@@ -235,7 +221,7 @@ pub fn devFoldersOn(s: *Settings, a: std.mem.Allocator) error{OutOfMemory}![]con
     return out.items;
 }
 
-/// Adds a dev folder, unless it's there already, any case.
+/// Ignores case.
 pub fn addDev(s: *Settings, folder: []const u8) Error!void {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -246,7 +232,7 @@ pub fn addDev(s: *Settings, folder: []const u8) Error!void {
     if (indexOf(was, folder) == null) try s.writeDev(a, try with(a, was, folder));
 }
 
-/// Removes a dev folder, if it's there. It's on if it's added again.
+/// If added again, it's on.
 pub fn removeDev(s: *Settings, folder: []const u8) Error!void {
     try s.setDev(.{ .folder = .{ folder, true } });
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
@@ -258,14 +244,12 @@ pub fn removeDev(s: *Settings, folder: []const u8) Error!void {
     if (indexOf(was, folder)) |i| try s.writeDev(a, try without(a, was, i));
 }
 
-/// The ids of the plugins off in `game`, in `a`.
 pub fn offIn(s: *Settings, a: std.mem.Allocator, game: []const u8) error{OutOfMemory}![]const []const u8 {
     s.lock.lock();
     defer s.lock.unlock();
     return (try s.read(Chosen, a, try s.roots.gameSettings(a, game))).off;
 }
 
-/// Plugin `id` off or on in `game`.
 pub fn setOff(s: *Settings, game: []const u8, id: []const u8, off: bool) Error!void {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -280,7 +264,6 @@ pub fn setOff(s: *Settings, game: []const u8, id: []const u8, off: bool) Error!v
     try s.write(a, path, chosen);
 }
 
-/// Whether `game` starts with a proxy, or null until the player picks.
 pub fn startsWithProxy(s: *Settings, game: []const u8) error{OutOfMemory}!?bool {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -302,7 +285,7 @@ pub fn setStartsWithProxy(s: *Settings, game: []const u8, on: bool) Error!void {
     try s.write(a, path, chosen);
 }
 
-/// When Wraith was last in `game`, in Unix seconds.
+/// In Unix seconds.
 pub fn lastPlayed(s: *Settings, game: []const u8) error{OutOfMemory}!?i64 {
     var arena: std.heap.ArenaAllocator = .init(s.gpa);
     defer arena.deinit();
@@ -341,7 +324,7 @@ fn writeDev(s: *Settings, a: std.mem.Allocator, folders: []const []const u8) Err
     try s.writeText(try s.roots.devPlugins(a), out.written());
 }
 
-/// Reads a `T` from the JSON at `path`, or its defaults if missing or broken.
+/// Defaults if it's missing or broken.
 fn read(s: *Settings, comptime T: type, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!T {
     const text = try s.textOf(a, path) orelse return .{};
     return std.json.parseFromSliceLeaky(T, a, text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {

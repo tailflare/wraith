@@ -1,4 +1,4 @@
-//! The games being started by `play`, and how far each is, for `starting`.
+//! Games being started by `play`, for `starting`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,13 +14,12 @@ changes: *Changes,
 /// Guards what's below.
 lock: os.sync.Mutex = .{},
 
-/// Their makers'.
+/// Owned by their tasks.
 all: std.ArrayList(*Start) = .empty,
 
 pub const Start = struct {
     starts: *Starts,
 
-    /// The game's.
     id: []const u8,
 
     step: C.StartStep = .checking,
@@ -51,7 +50,7 @@ pub fn deinit(s: *Starts) void {
     s.all.deinit(s.gpa);
 }
 
-/// `start` stays where it is until its `end`.
+/// `start` must not move until `end`.
 pub fn begin(s: *Starts, start: *Start) error{OutOfMemory}!void {
     {
         s.lock.lock();
@@ -61,7 +60,6 @@ pub fn begin(s: *Starts, start: *Start) error{OutOfMemory}!void {
     s.changes.mark(.starting);
 }
 
-/// Settles `resolver` with how they are now.
 pub fn answer(s: *Starts, resolver: rt.Resolver) void {
     s.lock.lock();
     defer s.lock.unlock();

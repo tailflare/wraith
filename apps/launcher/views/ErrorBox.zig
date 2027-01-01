@@ -1,4 +1,4 @@
-//! The last error, in a corner over everything until dismissed.
+//! The last error, in a corner until dismissed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,7 @@ const ErrorBox = @This();
 
 a: std.mem.Allocator,
 
-/// Over `text`, which is empty for nothing.
+/// Guards `text`, empty for none.
 lock: os.sync.Mutex = .{},
 text: std.ArrayList(u8) = .empty,
 

@@ -1,4 +1,4 @@
-//! Saves the game's next frame to the player's Pictures and the clipboard, and shows a toast.
+//! Saves the game's next frame to Pictures and the clipboard, with a toast.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -11,13 +11,12 @@ const names = @import("shared_screenshots");
 
 const Screenshots = @This();
 
-/// Each one blocks its thread.
+/// Each call blocks its thread.
 const io = @import("shared_builtin").io;
 
-/// How long the game has to show a frame.
 const frame_ms = 2000;
 
-/// Frames that can still show the HUD after hiding it: one queued and one already started.
+/// Frames that can still show the HUD: one queued, one started.
 const still_shown = 2;
 
 const title = "Screenshot";
@@ -26,16 +25,15 @@ a: std.mem.Allocator,
 api: W.Api,
 group: W.TaskGroup = .none,
 
-/// One's being taken or saved.
 busy: atomic.Value(bool) = .init(false),
 
-/// Don't move it after this, as its tasks point at it.
+/// `s` must not move after this.
 pub fn start(s: *Screenshots) error{Closing}!void {
     s.group = s.api.tasks().group();
     if (s.group.table == null) return error.Closing;
 }
 
-/// In a task. One being saved is first.
+/// Call in a task. Waits for a screenshot being saved.
 pub fn stop(s: *Screenshots) void {
     s.group.drop();
     s.group = .none;
@@ -60,11 +58,11 @@ fn takeOne(s: *Screenshots) void {
     defer arena.deinit();
     const a = arena.allocator();
     const want = s.api.settings().of(Shell.Screenshots).get();
-    // It only exists until this task gets something else
+    // The setting's text only lasts until this task's next call
     const folder = a.dupe(u8, names.folderOf(want.folder.slice())) catch return;
     const image = s.captured(&want) catch |err| return s.tell(0, .{ .kind = .failure, .text = s.why(err) });
     defer image.drop();
-    // Shown after the capture, so it's never in one
+    // After the capture, so the toast is never in it
     const toast = s.api.toasts().push(.{ .title = .from(title), .text = .from("Saving..."), .seconds = 0 });
     s.tell(toast, s.save(a, image, folder, &want) catch |err| .{ .kind = .failure, .text = s.why(err) });
 }
@@ -72,7 +70,7 @@ fn takeOne(s: *Screenshots) void {
 fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     const huds = s.api.scene().components(W.HideHud);
     if (!want.hideHud or huds.applied() != .yes) return s.next(want);
-    // Driven, so it's no step to undo, and one the player has set is there after
+    // Driven, so no undo step, and the player's setting comes back after
     const hud = huds.drive(W.game_entity, "Screenshot");
     if (hud.table == null) return error.Closing;
     defer hud.drop();
@@ -81,7 +79,7 @@ fn captured(s: *Screenshots, want: *const Shell.Screenshots) !W.Image {
     return s.next(want);
 }
 
-/// Waits out the frames that may have the HUD still.
+/// Waits out frames that may have the HUD.
 fn letShow(s: *Screenshots) void {
     for (0..still_shown) |_| s.api.tasks().within(W.DrawUi, .after, .from(passed)) catch return;
 }
@@ -98,7 +96,7 @@ const Said = struct {
     text: []const u8,
 };
 
-/// Each part of it whether or not the others can be, and all at once.
+/// All parts at once, even if some fail.
 fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u8, want: *const Shell.Screenshots) !Said {
     const files = s.api.files();
     var wrong: std.ArrayList(u8) = .empty;
@@ -108,7 +106,7 @@ fn save(s: *Screenshots, a: std.mem.Allocator, image: W.Image, folder: []const u
 
     const with_exr = want.exr and image.info().colorSpace != .srgb;
     const linear: @TypeOf(image.encodeAsync(.exr)) = if (with_exr) image.encodeAsync(.exr) else .none;
-    // Tone mapped once, for both that need it
+    // Tone mapped once, for both parts
     const flat = made: {
         errdefer if (with_exr) linear.drop();
         break :made try image.convert(.b8g8r8a8_unorm);
@@ -141,7 +139,7 @@ fn pathIn(s: *Screenshots, a: std.mem.Allocator, folder: []const u8) ![]const u8
     var n: u32 = 1;
     while (true) : (n += 1) {
         const path = try std.fs.path.join(a, &.{ folder, try names.nameOf(a, what, at, n) });
-        // Another taken in the same second
+        // Another was taken in the same second
         _ = s.api.files().info(.pictures, try std.mem.concat(a, u8, &.{ path, ".png" })) catch |err| return if (err == error.NotFound) path else err;
     }
 }
@@ -163,7 +161,7 @@ fn why(s: *const Screenshots, err: anyerror) []const u8 {
     return if (err == error.NoFrames) "No frame to take yet." else @errorName(err);
 }
 
-/// In place of the toast `id` is, if it's still there.
+/// Shows a new one if it's gone.
 fn tell(s: *const Screenshots, id: u32, said: Said) void {
     if (said.kind != .success) std.log.warn("screenshot: {s}", .{said.text});
     const toast: Ui.Toast = .{ .kind = said.kind, .title = .from(title), .text = .from(said.text) };

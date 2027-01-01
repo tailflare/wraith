@@ -1,4 +1,4 @@
-//! The launcher's state and actions, without any UI. Used only from the thread that calls `step`, except for `go`.
+//! The launcher's state and actions, without UI. Only for `step`'s thread, except `go` and `follow`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,6 +17,7 @@ const Linking = @import("Linking.zig");
 const Logs = @import("Logs.zig");
 const Machine = @import("Machine.zig");
 const Play = @import("Play.zig");
+const License = @import("shared_about").License;
 const Plugins = @import("Plugins.zig");
 const Repositories = @import("Repositories.zig");
 const Prefs = @import("Prefs.zig");
@@ -31,7 +32,7 @@ const Done = wraith.Skry.Done;
 
 const Model = @This();
 
-/// Set when there's something to do. Never freed, as late work may still set it.
+/// Set when there's work. Never freed, as late work may set it.
 pub var bell: os.sync.Signal = .{};
 
 a: std.mem.Allocator,
@@ -40,23 +41,21 @@ unit: *const Unit,
 front: Front,
 calls: Calls,
 
-/// None while it can't be reached.
 daemon: ?C.Daemon = null,
 
-/// The daemon's process, while it's reached.
 daemon_pid: ?u32 = null,
 
-/// It's ending as a newer version takes over, so this starts again as that.
+/// For a newer version, so the launcher restarts too.
 restarting: bool = false,
 
-/// The daemon's last `changes` answer, and whether one's asked for.
+/// The last `changes` number, and if a request is pending.
 seen: u64 = 0,
 watching: bool = false,
 games: Cached(W.Install, "Wraith.Install") = .{},
 sessions: Cached(Link.Session, "Wraith.Link.Session") = .{},
 asking_sessions: bool = false,
 
-/// They've changed since the ask in flight, so they're asked again.
+/// Changed since the request, so ask again after it.
 sessions_again: bool = false,
 
 /// The games running without Wraith, as last heard.
@@ -64,18 +63,17 @@ attachable: Cached(C.Attachable, "Wraith.Commands.Attachable") = .{},
 
 asking_attachable: bool = false,
 
-/// Anti-cheat running anywhere on the PC, as last heard.
+/// Anywhere on the PC.
 anticheat: Cached(W.AntiCheat, "Wraith.AntiCheat") = .{},
 
 asking_anticheat: bool = false,
 running_again: bool = false,
 
-/// How many covers are being asked for.
 fetching: u32 = 0,
 
 screen: Screen = .library,
 
-/// Which game's it is, for `.game`.
+/// For `.game`.
 game_id: std.ArrayList(u8) = .empty,
 
 covers: Covers,
@@ -93,7 +91,7 @@ logs: Logs,
 updates: Updates,
 account: Account,
 
-/// What the player's picking a path with, over any page, and who it's for.
+/// Shown over any page.
 picker: ?*Picker = null,
 picker_title: []const u8 = "",
 picked: Picked = undefined,
@@ -101,7 +99,7 @@ picked: Picked = undefined,
 /// The picker has something new to show.
 picker_news: os.atomic.Value(bool) = .init(false),
 
-// The page `go` opens next, from any thread
+// Set by `go`, from any thread
 lock: os.sync.Mutex = .{},
 wanted: ?Screen = null,
 wanted_id: std.ArrayList(u8) = .empty,
@@ -111,30 +109,30 @@ pub const Screen = enum { library, running, plugins, develop, settings, about, a
 
 const Picked = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, path: []const u8) void };
 
-/// Whoever shows it. Called on the model's thread.
+/// Shows the model. Called on its thread.
 pub const Front = struct {
     ctx: *anyopaque,
 
-    /// Called when something shown has changed.
     changed: *const fn (ctx: *anyopaque) void,
 
-    /// Another screen's shown, from its top.
+    /// Another screen, from its top.
     moved: *const fn (ctx: *anyopaque) void,
 
-    /// What went wrong, for the player.
     say: *const fn (ctx: *anyopaque, why: []const u8) void,
 
-    /// Wraith attached to a game and the player wants the launcher hidden.
+    /// Attached, and the player wants it hidden.
     hide: *const fn (ctx: *anyopaque) void,
 
-    /// The daemon's stopping.
     quit: *const fn (ctx: *anyopaque) void,
 
-    /// The licences are asked for, in their own window.
+    /// In their own window.
     licenses: *const fn (ctx: *anyopaque) void,
+
+    /// The licences are freed once it returns.
+    pluginLicenses: *const fn (ctx: *anyopaque, title: []const u8, all: []const License) void,
 };
 
-/// In place, as its parts point at it. `prefs_path` outlives it.
+/// In place, as its parts point at it. `prefs_path` must outlive it.
 pub fn init(m: *Model, a: std.mem.Allocator, io: std.Io, runtime: rt.Runtime, unit: *const Unit, prefs_path: []const u8, front: Front) void {
     m.* = .{
         .a = a,
@@ -215,7 +213,7 @@ fn watch(m: *Model) void {
 
 fn heardChanges(m: *Model, answer: ?C.Changes) void {
     m.watching = false;
-    // Not again till it's back
+    // Wait for it to reconnect
     const c = answer orelse return;
     m.seen = c.change;
     if (c.sessions) {
@@ -237,7 +235,7 @@ fn heardChanges(m: *Model, answer: ?C.Changes) void {
     m.watch();
 }
 
-/// Call before the connection closes, as its pending calls end too.
+/// Call before closing, as pending calls end too.
 pub fn left(m: *Model) void {
     m.daemon = null;
     m.calls.drop();
@@ -255,7 +253,7 @@ pub fn canEnter(m: *const Model) bool {
     return m.daemon != null and m.play.starting == null and m.running.busy == 0;
 }
 
-/// Handles pending work. Returns whether there's more. Otherwise wait for `bell`.
+/// Handles pending work. True if there's more, else wait for `bell`.
 pub fn step(m: *Model) bool {
     m.moveOn();
     m.hearPicked();
@@ -271,13 +269,13 @@ pub fn step(m: *Model) bool {
     return more;
 }
 
-/// Requests every game running, with and without Wraith, and anti-cheat running.
+/// All running games, and anti-cheat.
 pub fn refreshRunning(m: *Model) void {
     m.askSessions();
     m.askRunning();
 }
 
-/// Requests the games running without Wraith, and anti-cheat running.
+/// Games without Wraith, and anti-cheat.
 pub fn askRunning(m: *Model) void {
     const d = m.daemon orelse return;
     if (m.asking_anticheat or m.asking_attachable) {
@@ -290,14 +288,13 @@ pub fn askRunning(m: *Model) void {
     m.calls.askQuietly(d.attachable(), m, hearAttachable);
 }
 
-/// Once both have been heard.
+/// Asks again if needed, after both answers.
 fn heardRunning(m: *Model) void {
     if (!m.running_again or m.asking_anticheat or m.asking_attachable) return;
     m.running_again = false;
     m.askRunning();
 }
 
-/// Requests the games running Wraith.
 pub fn askSessions(m: *Model) void {
     const d = m.daemon orelse return;
     if (m.asking_sessions) {
@@ -322,7 +319,7 @@ fn hearSessions(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.sessions(undef
     m.sessions.set(m.a, m.unit, list);
     if (m.play.entered) |e| if (m.sessionOf(e.id) != null) m.play.settled();
     m.changed();
-    // When they were last played has changed too
+    // Last played times changed too
     m.askGames();
 }
 
@@ -336,7 +333,7 @@ fn hearAttachable(m: *Model, answer: ?Calls.Answer(@TypeOf(C.Daemon.attachable(u
     if (same) return;
     const was_there = if (m.play.entered) |e| m.isAttachable(e.pid) else false;
     m.attachable.set(m.a, m.unit, list);
-    // It ended without a session
+    // It exited without a session
     if (was_there and !m.isAttachable(m.play.entered.?.pid)) m.play.settled();
     m.changed();
 }
@@ -358,7 +355,7 @@ pub fn askGames(m: *Model) void {
     _ = m.calls.ask(d.games(), m, hearGames);
 }
 
-/// Done once they've been asked for again.
+/// Done once answered.
 pub fn refresh(m: *Model) Done {
     const d = m.daemon orelse return .none;
     const call = m.calls.ask(d.games(), m, hearGames) orelse return .none;
@@ -417,7 +414,7 @@ fn trouble(ctx: *anyopaque, why: []const u8) void {
     m.say(why);
 }
 
-/// `to` next, of game `id` if it's a game's. Any thread.
+/// `id` is for the game screen. Any thread.
 pub fn go(m: *Model, to: Screen, id: []const u8) void {
     m.lock.lock();
     defer m.lock.unlock();
@@ -426,7 +423,7 @@ pub fn go(m: *Model, to: Screen, id: []const u8) void {
     bell.set();
 }
 
-/// A `wraith://` link, which opens its screen, or signs in, or a `.wrp`'s path. Any thread.
+/// Opens a `wraith://` link's screen or a `.wrp`, or signs in. Any thread.
 pub fn follow(m: *Model, link: []const u8) void {
     m.lock.lock();
     defer m.lock.unlock();
@@ -468,7 +465,6 @@ pub fn gameOf(m: *const Model, id: []const u8) ?*const W.Install {
     return null;
 }
 
-/// The game's, while it runs Wraith.
 pub fn sessionOf(m: *const Model, id: []const u8) ?*const Link.Session {
     for (m.sessions.items) |*s| if (std.mem.eql(u8, s.install.id.slice(), id)) return s;
     return null;
@@ -480,21 +476,19 @@ fn isAttachable(m: *const Model, pid: u32) bool {
     } else false;
 }
 
-/// The game's, while it runs without Wraith.
 pub fn attachableOf(m: *const Model, id: []const u8) ?*const C.Attachable {
     if (m.sessionOf(id) != null or m.play.enteredOf(id) != null) return null;
     for (m.attachable.items) |*x| if (std.mem.eql(u8, x.id.slice(), id)) return x;
     return null;
 }
 
-/// Every game running without Wraith.
 pub fn without(m: *const Model, a: std.mem.Allocator) error{OutOfMemory}![]const *const C.Attachable {
     var out: std.ArrayList(*const C.Attachable) = .empty;
     for (m.attachable.items) |*x| if (m.gameOf(x.id.slice()) != null and m.attachableOf(x.id.slice()) == x) try out.append(a, x);
     return out.items;
 }
 
-/// Replaces `to`'s contents with `text`, which may be part of it.
+/// `text` may be part of `to`.
 pub fn write(m: *Model, to: *std.ArrayList(u8), text: []const u8) void {
     const copy = m.a.dupe(u8, text) catch return;
     defer m.a.free(copy);
@@ -502,11 +496,11 @@ pub fn write(m: *Model, to: *std.ArrayList(u8), text: []const u8) void {
     to.appendSlice(m.a, copy) catch {};
 }
 
-// What the player picks
+// Player actions
 
 pub const programs: []const Picker.Kind = &.{.{ .name = "Programs", .extensions = &.{"exe"} }};
 
-/// Has the player pick a path, unless they already are. Calls `then` with it.
+/// Does nothing if a picker is open.
 pub fn pick(m: *Model, title: []const u8, options: Picker.Options, ctx: anytype, comptime then: fn (@TypeOf(ctx), []const u8) void) void {
     if (m.picker != null) return;
     m.startPicker(title, options) catch |err| return m.say(if (err == error.OutOfMemory) "Out of memory." else "Windows won't start another thread.");
@@ -536,7 +530,7 @@ fn dropPicker(m: *Model) void {
     m.a.free(m.picker_title);
 }
 
-/// On its reader's thread.
+/// On the picker's reader thread.
 fn heardPicker(ctx: *anyopaque) void {
     const m: *Model = @ptrCast(@alignCast(ctx));
     m.picker_news.store(true, .release);
@@ -551,7 +545,7 @@ fn hearPicked(m: *Model) void {
     m.changed();
 }
 
-/// One the player picks the exe of.
+/// The player picks the exe.
 pub fn addGame(m: *Model) void {
     m.pick("ADD A GAME", .{ .kinds = programs, .tag = "programs" }, m, pickedGame);
 }

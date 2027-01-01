@@ -1,4 +1,4 @@
-//! Updates Wraith: finds a newer version, installs it, and hands over to it.
+//! Finds and installs a newer Wraith, and restarts into it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,30 +13,28 @@ const log = std.log.scoped(.daemon);
 
 const Updates = @This();
 
-/// How often it looks by itself, from when it starts. What it finds it installs, unless a game runs Wraith.
+/// Updates install by themselves unless a game has Wraith.
 const check_every_ns = std.time.ns_per_day;
 
 daemon: *Daemon,
 
-/// The install's version, or the build's if it isn't in one. Ours.
+/// The build's outside an install. We free it.
 version: []const u8,
 
-/// Work under way, which closing cuts short.
 group: std.Io.Group = .init,
 
 /// One check or update at a time.
 working: std.Io.Mutex = .init,
 
-/// `os.time.nanos` at the last check, none at first.
+/// 0 before the first.
 checked: os.atomic.Value(u64) = .init(0),
 
-/// The versions it replaced have been deleted, or tried.
 cleaned: bool = false,
 
 /// Guards what's below.
 lock: os.sync.Mutex = .{},
 
-/// Ours.
+/// We free it.
 newest: ?[]const u8 = null,
 step: C.UpdateStep = .idle,
 done: u64 = 0,
@@ -47,7 +45,6 @@ pub fn init(d: *Daemon) error{OutOfMemory}!Updates {
     return .{ .daemon = d, .version = in_use orelse try d.gpa.dupe(u8, build_info.version) };
 }
 
-/// Ends what's under way.
 pub fn close(u: *Updates) void {
     u.group.cancel(u.daemon.io());
 }
@@ -70,7 +67,7 @@ pub fn tick(u: *Updates) void {
     Daemon.begin(&u.group, u.daemon.io(), byItself, .{u}) catch {};
 }
 
-/// What the last update replaced.
+/// Deletes versions replaced by updates.
 fn clean(u: *Updates) void {
     var arena: std.heap.ArenaAllocator = .init(u.daemon.gpa);
     defer arena.deinit();
@@ -80,7 +77,7 @@ fn clean(u: *Updates) void {
     u.daemon.options.install.?.clean(arena.allocator(), io) catch {};
 }
 
-/// Installs a newer one unless a game runs Wraith, else only says there's one.
+/// Only offers it if a game has Wraith.
 fn byItself(u: *Updates) void {
     if (u.daemon.inGames()) return u.check() catch {};
     if (u.update(.unless_in_games) catch false) u.daemon.restart();
@@ -90,7 +87,7 @@ pub fn checkLater(u: *Updates, resolver: rt.Resolver) void {
     rt.resolve(resolver, C.BootError.from(u.check()));
 }
 
-/// Whether it gets releases before everyone does. What it's offering changes once it's looked again.
+/// Also checks for updates.
 pub fn setEarlyAccess(u: *Updates, on: bool) Error!void {
     const d = u.daemon;
     d.settings.setEarlyAccess(on) catch |err| return d.refuse(error.Failed, "can't save early access: {t}", .{err});
@@ -111,7 +108,7 @@ pub fn updateLater(u: *Updates, resolver: rt.Resolver) void {
 const When = enum {
     now,
 
-    /// Only if no game runs Wraith once it's downloaded, and quietly if there's none newer.
+    /// Only if no game has Wraith after the download. Nothing newer isn't an error.
     unless_in_games,
 };
 
@@ -128,7 +125,7 @@ fn check(u: *Updates) Error!void {
     _ = u.look(arena.allocator(), &why) catch |err| return u.refuse(err, &why);
 }
 
-/// Whether one was installed.
+/// True if one was installed.
 fn update(u: *Updates, when: When) Error!bool {
     const d = u.daemon;
     const install = d.options.install orelse return d.refuse(error.Failed, "dev builds can't update", .{});
@@ -152,7 +149,7 @@ fn refuse(u: *Updates, err: installing.Why.Error, why: *const installing.Why) Er
     return u.daemon.refuse(error.Failed, "{s}", .{if (err == error.OutOfMemory) "out of memory" else why.text});
 }
 
-/// The version to update to, if it's newer than this one.
+/// Null if this is the newest.
 fn look(u: *Updates, a: std.mem.Allocator, why: *installing.Why) installing.Why.Error!?[]const u8 {
     u.to(.checking);
     u.checked.store(os.time.nanos(), .monotonic);
@@ -175,7 +172,7 @@ fn get(u: *Updates, a: std.mem.Allocator, install: installing.Install, when: Whe
     const release = try releases.release(a, io, source, version, why);
     u.to(.downloading);
     try install.add(a, io, source, release, .{ .progress = .{ .ctx = u, .func = downloaded }, .unpacking = .{ .ctx = u, .func = unpacking } }, why);
-    // A game came in while it downloaded, so it's offered instead
+    // A game attached meanwhile, so only offer it
     if (when == .unless_in_games and u.daemon.inGames()) return false;
     u.to(.installing);
     try install.use(a, io, version, why);
@@ -188,7 +185,7 @@ fn downloaded(ctx: ?*anyopaque, done: u64, total: u64) void {
     {
         u.lock.lock();
         defer u.lock.unlock();
-        // Told a few hundred times at most, rather than for each piece
+        // At most about 250 reports
         if (u.total == total and done != total and done -| u.done < total / 250) return;
         u.done = done;
         u.total = total;
@@ -214,7 +211,6 @@ fn to(u: *Updates, step: C.UpdateStep) void {
     u.daemon.changes.mark(.updates);
 }
 
-/// Settles `resolver` with how it is now.
 pub fn answer(u: *Updates, resolver: rt.Resolver) void {
     const a = rt.holding(&resolver);
     const now: C.Updates = now: {

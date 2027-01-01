@@ -20,7 +20,7 @@ const log = std.log.scoped(.daemon);
 const cwd = std.Io.Dir.cwd;
 const Error = W.ShaderError.Error;
 
-/// How long one can take. Big ones can keep DXC busy for most of a minute.
+/// DXC can take most of a minute on big shaders.
 const compile_s = 180;
 const longest: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(compile_s), .clock = .awake } };
 
@@ -32,14 +32,14 @@ roots: core.Roots,
 
 helpers: *Helpers,
 
-/// Helpers that can be started now: one for each of the CPU's threads.
+/// One per CPU thread.
 free: std.Io.Semaphore,
 
 /// Where a game's files are. It waits for the game.
 pub const Files = struct {
     context: *anyopaque,
 
-    /// Reads the file at `path`, like `Wraith.Link.Runtime.readShader`, in `a`. Any thread.
+    /// In `a`, like `Wraith.Link.Runtime.readShader`. Any thread.
     read: *const fn (context: *anyopaque, a: Allocator, path: []const u8) W.FilesError.Error![]const u8,
 
     fn get(f: Files, a: Allocator, path: []const u8) W.FilesError.Error![]const u8 {
@@ -47,7 +47,7 @@ pub const Files = struct {
     }
 };
 
-/// What it gives is in `a`, an arena. On a thread that may block.
+/// In the arena `a`. May block.
 pub fn compile(s: *Shaders, a: Allocator, from: Files, asked: W.ShaderSource) Error!W.ShaderCompiled {
     return s.find(a, from, asked) catch |err| switch (err) {
         error.NotFound, error.Unsupported, error.Failed => |e| e,
@@ -80,7 +80,7 @@ fn find(s: *Shaders, a: Allocator, from: Files, asked: W.ShaderSource) (Error ||
     return compiled;
 }
 
-/// `Wraith.Link.ShaderFiles` for one being compiled, on its helper's line's thread.
+/// Called on the helper's line thread.
 const Given = struct {
     shaders: *Shaders,
     from: Files,
@@ -88,7 +88,7 @@ const Given = struct {
     code: []const u8,
     arena: std.heap.ArenaAllocator,
 
-    /// Every other file it used, as it was then.
+    /// Other files used, with their contents then.
     files: std.ArrayList(L.SavedShaderFile) = .empty,
 
     const Data = skry.Result(W.FilesError, skry.ConstSlice(u8));
@@ -119,7 +119,7 @@ fn hashOf(a: Allocator, data: []const u8) error{OutOfMemory}![]const u8 {
     return a.dupe(u8, &std.fmt.bytesToHex(hash, .lower));
 }
 
-/// The cache path for `asked`. Ignores its code, so an edited file only has one.
+/// Ignores the code, so each edit replaces the last result.
 fn placeOf(s: *Shaders, a: Allocator, asked: W.ShaderSource) error{ OutOfMemory, Failed }![]const u8 {
     var key = asked;
     key.code = .from(null);
@@ -141,7 +141,7 @@ fn compilersNow(s: *Shaders, a: Allocator) error{OutOfMemory}![]const u8 {
     return out.items;
 }
 
-/// Null if it isn't cached or something it used has changed.
+/// Null if anything it used changed.
 fn saved(s: *Shaders, a: Allocator, from: Files, at: []const u8, source: W.ShaderSource, compilers: []const u8) error{OutOfMemory}!?W.ShaderCompiled {
     const text = cwd().readFileAlloc(s.io, at, a, .unlimited) catch return null;
     const value = dyn.json.read(a, &s.unit.unit, s.unit.variant, s.unit.typeOf("Wraith.Link.SavedShader"), text, null) catch return null;
@@ -160,7 +160,7 @@ fn json(s: *Shaders, a: Allocator, name: []const u8, x: anytype) error{ OutOfMem
     return out.written();
 }
 
-/// Compiles it in a new helper.
+/// In a new helper.
 fn make(s: *Shaders, a: Allocator, given: *Given, source: W.ShaderSource) (Error || error{OutOfMemory})!W.ShaderCompiled {
     s.free.waitUncancelable(s.io);
     defer s.free.post(s.io);
@@ -174,7 +174,7 @@ fn make(s: *Shaders, a: Allocator, given: *Given, source: W.ShaderSource) (Error
     return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
 }
 
-/// DXIL or SPIR-V as text, in `a`. On a thread that may block.
+/// DXIL or SPIR-V as text, in `a`. May block.
 pub fn disassemble(s: *Shaders, a: Allocator, bytecode: []const u8) Error!skry.String {
     s.free.waitUncancelable(s.io);
     defer s.free.post(s.io);
@@ -187,7 +187,7 @@ pub fn disassemble(s: *Shaders, a: Allocator, bytecode: []const u8) Error!skry.S
     return .from(a.dupe(u8, text) catch return rt.explain(s.runtime, error.Failed, "out of memory", .{}));
 }
 
-/// Why `helper` never answered, while `doing` something.
+/// Why `helper` never answered.
 fn failure(s: *Shaders, helper: *const Helpers.Helper, err: anyerror, comptime doing: []const u8, what: anytype) Error {
     if (err == error.Timeout) return s.refuse(doing ++ " took over {d} s", what ++ .{compile_s});
     if (s.helpers.closed) return s.refuse("Wraith is stopping", .{});

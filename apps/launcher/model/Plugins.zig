@@ -1,10 +1,11 @@
-//! Plugins to pick from: the catalog's, those installed by hand and built-ins. Installing, updating and uninstalling them.
+//! Plugins from the catalog, by hand and built in. Installs, updates and uninstalls them.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const C = @import("shared_commands").Commands;
 const listing = @import("shared_plugin_listing");
 const engines = @import("shared_games").detect.rules;
+const License = @import("shared_about").License;
 const Calls = @import("Calls.zig");
 const Model = @import("Model.zig");
 const Cached = @import("cached.zig").Cached;
@@ -15,28 +16,30 @@ m: *Model,
 all: Cached(W.PluginListing, "Wraith.PluginListing") = .{},
 asking: bool = false,
 
-/// What the site calls engines and features, one at most.
+/// Names for engines and features. At most one.
 names: Cached(C.Names, "Wraith.Commands.Names") = .{},
 
-/// It's changed since the ask in flight, so it's asked again.
+/// Changed since the request, so ask again after it.
 again: bool = false,
 
 show: Show = .yours,
 find: std.ArrayList(u8) = .empty,
 
-/// What this launcher asked to be done to plugins, shown over the window until the list shows it.
+/// Asked for here, shown until the list updates.
 busy: std.ArrayList(Work) = .empty,
 
-/// What the daemon's doing to plugins, for anyone, one at most.
+/// The daemon's, for anyone. At most one.
 work: Cached(W.PluginWork, "Wraith.PluginWork") = .{},
 asking_work: bool = false,
 work_again: bool = false,
 
-/// How many times the list's been asked for.
 asks: u64 = 0,
 
-/// The plugin asking whether to uninstall it and those that need it, or empty.
+/// Being confirmed, with those that need it, or empty.
 warning: std.ArrayList(u8) = .empty,
+
+/// Whose licences were last requested.
+licensed: std.ArrayList(u8) = .empty,
 
 /// The plugin a link offers to install, or empty.
 offer: std.ArrayList(u8) = .empty,
@@ -44,13 +47,13 @@ offer: std.ArrayList(u8) = .empty,
 /// The version it offers, or empty for the newest.
 offer_version: std.ArrayList(u8) = .empty,
 
-/// The path of the `.wrp` to install, or empty.
+/// To install, or empty.
 file_path: std.ArrayList(u8) = .empty,
 
-/// What it is, one at most.
+/// At most one.
 file: Cached(C.PackageFile, "Wraith.Commands.PackageFile") = .{},
 
-/// How many times one's been read.
+/// To ignore late answers.
 file_reads: u64 = 0,
 
 file_installed: bool = false,
@@ -63,18 +66,16 @@ pub const Work = struct {
 
     doing: W.PluginDoing,
 
-    /// The ask whose answer shows it, or 0 while the daemon does it.
+    /// The request whose answer shows it. 0 while it runs.
     until: u64 = 0,
 };
 
-/// What the window shows being done.
 pub const Shown = struct {
     doing: W.PluginDoing,
 
     /// "" for several.
     id: []const u8,
 
-    /// "" if it's not known.
     title: []const u8 = "",
     done: u64 = 0,
     total: u64 = 0,
@@ -87,6 +88,7 @@ pub fn deinit(p: *Plugins) void {
     p.warning.deinit(p.m.a);
     p.offer.deinit(p.m.a);
     p.offer_version.deinit(p.m.a);
+    p.licensed.deinit(p.m.a);
     p.file_path.deinit(p.m.a);
     p.file.clear();
     for (p.busy.items) |w| p.m.a.free(w.id);
@@ -102,7 +104,6 @@ pub fn joined(p: *Plugins) void {
     p.readFile();
 }
 
-/// What the daemon said it's doing last.
 pub fn daemonWork(p: *const Plugins) ?*const W.PluginWork {
     return if (p.work.items.len == 1) &p.work.items[0] else null;
 }
@@ -145,9 +146,9 @@ fn heard(asked: Asked, answer: ?Calls.Answer(@TypeOf(C.Daemon.available(undefine
     const p = asked.p;
     if (asked.n == p.asks) p.asking = false;
     if (answer) |x| p.all.set(p.m.a, p.m.unit, x);
-    // Listing plugins gets the catalog, which has them
+    // Listing got the catalog, which has the names
     if (p.m.daemon) |d| p.m.calls.askQuietly(d.names(), p, heardNames);
-    // Done, as the list shows it, or the daemon's gone and it never will
+    // The list shows it, or the daemon is gone
     var i: usize = 0;
     while (i < p.busy.items.len) {
         const w = p.busy.items[i];
@@ -175,10 +176,10 @@ pub fn engineName(p: *const Plugins, id: []const u8) []const u8 {
     return engines.labelOfId(id);
 }
 
-/// What the window's blocked by, if anything: what the daemon's doing, or what this launcher asked for till the list shows it.
+/// The daemon's, or ours until the list shows it.
 pub fn working(p: *const Plugins) ?Shown {
     if (p.daemonWork()) |w| switch (w.doing) {
-        // Playing shows it on its button
+        // The Play button shows these
         .nothing, .checking => {},
         else => return .{ .doing = w.doing, .id = w.id.slice(), .title = w.title.slice(), .done = w.done, .total = w.total },
     };
@@ -201,7 +202,6 @@ pub fn setShow(p: *Plugins, show: Show) void {
     p.m.changed();
 }
 
-/// Without a search.
 pub fn showAll(p: *Plugins) void {
     p.setFind("");
     p.setShow(.all);
@@ -212,7 +212,7 @@ pub fn setFind(p: *Plugins, text: []const u8) void {
     p.m.changed();
 }
 
-/// Those `show` and `find` pick, built-ins apart.
+/// Lists built-ins separately.
 pub fn picked(p: *const Plugins, a: std.mem.Allocator, builtins: bool) error{OutOfMemory}![]const *const W.PluginListing {
     var out: std.ArrayList(*const W.PluginListing) = .empty;
     for (p.all.items) |*l| {
@@ -257,7 +257,7 @@ const Busy = struct {
         return .{ .p = p, .id = copy };
     }
 
-    /// The daemon's done. It ends with the next list.
+    /// The next list removes it.
     fn end(b: Busy) void {
         const p = b.p;
         for (p.busy.items) |*w| if (w.id.ptr == b.id.ptr) {
@@ -287,21 +287,21 @@ pub fn install(p: *Plugins, id: []const u8) void {
     p.installFrom(id, null);
 }
 
-/// From `repository`, or the first with it.
+/// Null uses the first that has it.
 pub fn installFrom(p: *Plugins, id: []const u8, repository: ?[]const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .installing) orelse return;
     _ = p.m.calls.ask(d.installPlugin(b.id, null, repository), b, Busy.changed);
 }
 
-/// Plugin `id`, or every one with "".
+/// Empty for every plugin.
 pub fn update(p: *Plugins, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const b = Busy.start(p, id, .updating) orelse return;
     _ = p.m.calls.ask(d.updatePlugins(if (id.len == 0) null else b.id), b, Busy.changed);
 }
 
-/// What `wraith://install/<id>` or `wraith://install/<id>@<version>` offers.
+/// From `wraith://install/<id>` or `wraith://install/<id>@<version>`.
 pub const Offer = struct { id: []const u8, version: ?[]const u8 };
 
 pub fn offerOf(link: []const u8) ?Offer {
@@ -319,14 +319,14 @@ pub fn offerOf(link: []const u8) ?Offer {
     return .{ .id = id, .version = version };
 }
 
-/// Not empty, and only letters, digits, `.`, `-`, `_` and `also`.
+/// Only letters, digits, `.`, `-`, `_` and `also`. Not empty.
 fn plain(text: []const u8, also: []const u8) bool {
     if (text.len == 0) return false;
     for (text) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, ".-_", c) == null and std.mem.indexOfScalar(u8, also, c) == null) return false;
     return true;
 }
 
-/// Offers what `link` does, or the `.wrp` at a full path. False if it isn't a link Wraith knows.
+/// Offers `link`'s plugin, or a `.wrp` by full path. False for unknown links.
 pub fn follow(p: *Plugins, link: []const u8) bool {
     if (std.fs.path.isAbsolute(link)) {
         p.setFile(link);
@@ -358,13 +358,13 @@ fn openFile(p: *Plugins, path: []const u8) void {
 fn setFile(p: *Plugins, path: []const u8) void {
     p.file.clear();
     p.file_installed = false;
-    // Answers for the last one are too late
+    // Ignore answers for the last file
     p.file_reads += 1;
     p.m.write(&p.file_path, path);
     p.m.changed();
 }
 
-/// Reads the one to install, if it hasn't been.
+/// If it isn't read yet.
 pub fn readFile(p: *Plugins) void {
     const d = p.m.daemon orelse return;
     if (p.file_path.items.len == 0 or p.file.heard) return;
@@ -376,7 +376,7 @@ fn heardFile(asked: Asked, answer: ?C.PackageFile) void {
     const p = asked.p;
     if (asked.n != p.file_reads) return;
     p.file.set(p.m.a, p.m.unit, &.{answer orelse {
-        // It's read again once there's a daemon
+        // Read again once connected
         if (p.m.daemon != null) p.dismissFile();
         return;
     }});
@@ -400,7 +400,23 @@ pub fn dismiss(p: *Plugins) void {
     p.m.changed();
 }
 
-/// Asks first about uninstalling it.
+/// In their own window.
+pub fn showLicenses(p: *Plugins, id: []const u8) void {
+    const d = p.m.daemon orelse return;
+    p.m.write(&p.licensed, if (p.listingOf(id)) |l| l.manifest.plugin.title.slice() else id);
+    _ = p.m.calls.ask(d.pluginLicenses(id), p, heardLicenses);
+}
+
+fn heardLicenses(p: *Plugins, answer: ?[]const W.PluginLicense) void {
+    const all = answer orelse return;
+    if (all.len == 0) return;
+    const given = p.m.a.alloc(License, all.len) catch return p.m.say("Out of memory.");
+    defer p.m.a.free(given);
+    for (all, given) |*one, *to| to.* = .{ .name = one.name.slice(), .text = one.text.slice() };
+    p.m.front.pluginLicenses(p.m.front.ctx, p.licensed.items, given);
+}
+
+/// Asks first.
 pub fn warn(p: *Plugins, id: []const u8) void {
     p.m.write(&p.warning, id);
     p.m.changed();

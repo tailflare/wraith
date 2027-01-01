@@ -1,4 +1,4 @@
-//! Lays a release out as repo.wraith.io has it, from the folders `zig build dist` makes: each of `parts` zipped.
+//! Lays out a release like repo.wraith.io, from the folders `zig build dist` makes. Zips each of `parts`.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -25,7 +25,7 @@ pub const needed = [_][]const u8{
     "bin/wraith_x86.dll",
 };
 
-/// `dist` as `version` into the folder `out`, signed with `secret`. `a` is an arena.
+/// Signed with `secret`. `a` is an arena.
 pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8, version: []const u8, secret: []const u8, why: *Why) Why.Error!void {
     if (!current.isVersion(version)) return why.fail("{s} isn't a version like 1.2.3 or 1.2.3-alpha.1", .{version});
     var read: [parts.len][]const files.File = undefined;
@@ -56,7 +56,6 @@ pub fn pack(a: std.mem.Allocator, io: std.Io, dist: []const u8, out: []const u8,
     // Wraith's manifest, for the features it declares
     for (read[2]) |f| if (std.mem.eql(u8, f.path, wraith_path)) try p.write(&.{ version, "plugins", "wraith.json" }, f.data);
 
-    // What points at the newest
     try p.write(&.{releases.latest_name}, try std.json.Stringify.valueAlloc(a, releases.Pointer{ .version = version }, .{}));
 }
 
@@ -65,12 +64,12 @@ const wraith_path = "plugins/wraith.json";
 
 const Builtin = struct { id: []const u8, manifest: []const u8 };
 
-/// Each `bin/plugins/<folder>/plugin.json`, by its id, sorted. They go beside `release.json`, for the site.
+/// Each `bin/plugins/<folder>/plugin.json` by id, put beside `release.json` for the site.
 fn builtinsOf(a: std.mem.Allocator, framework: []const files.File, why: *Why) Why.Error![]const Builtin {
     var all: std.ArrayList(Builtin) = .empty;
     for (framework) |f| {
         if (!std.mem.startsWith(u8, f.path, plugins_path) or !std.mem.endsWith(u8, f.path, "/plugin.json")) continue;
-        // Only the plugin's manifest, not one deeper in it
+        // Skip any deeper in the plugin
         if (std.mem.count(u8, f.path[plugins_path.len..], "/") != 1) continue;
         const said = std.json.parseFromSliceLeaky(struct { id: []const u8 }, a, f.data, .{ .ignore_unknown_fields = true }) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else why.fail("can't read {s}: {t}", .{ f.path, err });

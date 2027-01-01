@@ -1,4 +1,4 @@
-//! Starting a game, and the questions before it: anti-cheat, and which exe to use.
+//! Starts games, asking about anti-cheat and the exe first.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -22,10 +22,10 @@ starting: ?Starting = null,
 
 asking: union(enum) { nothing, anticheat: Guarded, blocked: Blocked, exe: Exes } = .nothing,
 
-/// The game it just got into, till its session is here.
+/// Just attached, until its session arrives.
 entered: ?Entered = null,
 
-/// Which plugins the last game played was to have, for one that's asked about first.
+/// For the last played game, after any questions.
 plugins: L.PluginsFrom = .anywhere,
 
 pub const Entered = struct { id: []const u8, pid: u32 };
@@ -38,7 +38,7 @@ pub const Starting = struct {
     call: ?*Calls.Call = null,
 };
 
-/// How far a game's starting is, `without` Wraith or not.
+/// `without` means without Wraith.
 pub const Step = enum { none, without, waiting, checking, starting, attaching };
 
 /// What to do if the player continues anyway.
@@ -68,32 +68,29 @@ pub const Guarded = struct {
     pub const Found = struct { label: []const u8, file: []const u8 };
 };
 
-/// A game whose proxy only administrators can add.
+/// Only an administrator can add its proxy.
 pub const Blocked = struct {
     arena: std.heap.ArenaAllocator,
     id: []const u8,
     name: []const u8,
     exe: []const u8,
 
-    /// What's done once it's allowed.
     then: union(enum) { play, use: Game.ProxyUse },
 
-    /// Windows is asking.
+    /// The admin prompt is open.
     allowing: bool = false,
 };
 
-/// Which exe in a game's folder is the game.
 pub const Exes = struct {
     arena: std.heap.ArenaAllocator,
     id: []const u8,
     list: Cached(W.Exe, "Wraith.Exe") = .{},
     chosen: ?[]const u8 = null,
 
-    /// One from anywhere.
+    /// Not from the list.
     other: ?[]const u8 = null,
 };
 
-/// What gets into a game.
 pub const Entering = @TypeOf(C.Daemon.launch(undefined, undefined, undefined, undefined, undefined));
 
 pub fn deinit(p: *Play) void {
@@ -102,25 +99,23 @@ pub fn deinit(p: *Play) void {
     p.settled();
 }
 
-/// How far game `id`'s starting is.
 pub fn stepOf(p: *const Play, id: []const u8) Step {
     const s = p.starting orelse return .none;
     return if (std.mem.eql(u8, s.id, id)) s.step else .none;
 }
 
-/// Game `id`'s process, if it's the one it just got into.
+/// Null unless Wraith just attached.
 pub fn enteredOf(p: *const Play, id: []const u8) ?u32 {
     const e = p.entered orelse return null;
     return if (std.mem.eql(u8, e.id, id)) e.pid else null;
 }
 
-/// The game it just got into has its session, or has ended.
+/// It has its session, or exited.
 pub fn settled(p: *Play) void {
     if (p.entered) |e| p.m.a.free(e.id);
     p.entered = null;
 }
 
-/// The daemon's step has changed.
 pub fn askStep(p: *Play) void {
     const d = p.m.daemon orelse return;
     if (p.starting != null) p.m.calls.askQuietly(d.starting(), p, heardSteps);
@@ -153,13 +148,12 @@ pub fn close(p: *Play) void {
     p.asking = .nothing;
 }
 
-/// Starts it with Wraith attached and the plugins `from` allows, using the player's options.
+/// With the plugins `from` allows and the player's options.
 pub fn play(p: *Play, id: []const u8, from: L.PluginsFrom) void {
     p.plugins = from;
     p.into(id, .play, false);
 }
 
-/// Starts it without Wraith.
 pub fn playWithout(p: *Play, id: []const u8) void {
     const d = p.m.daemon orelse return;
     const g = p.m.gameOf(id) orelse return;
@@ -185,7 +179,6 @@ fn heardWithout(p: *Play, _: ?void) void {
     p.started();
 }
 
-/// Into it, running already.
 pub fn attach(p: *Play, id: []const u8) void {
     p.into(id, .attach, false);
 }
@@ -240,7 +233,6 @@ fn startingExe(p: *const Play) ?[]const u8 {
     return words.exeOf(p.m.gameOf(s.id) orelse return null, p.m.prefs.of(s.id).exe);
 }
 
-/// Into the one that's starting.
 fn enter(p: *Play, how: How, ignore_anticheat: bool) void {
     const d = p.m.daemon orelse return p.started();
     const id = (p.starting orelse return).id;
@@ -255,7 +247,7 @@ fn enter(p: *Play, how: How, ignore_anticheat: bool) void {
     p.hears(p.m.calls.ask(entering, p, heardIn));
 }
 
-/// `args` as typed.
+/// As typed.
 pub fn launch(p: *Play, d: C.Daemon, exe: []const u8, args: []const u8, console: bool, from: L.PluginsFrom) Entering {
     var arena: std.heap.ArenaAllocator = .init(p.m.a);
     defer arena.deinit();
@@ -284,19 +276,18 @@ fn started(p: *Play) void {
     p.m.changed();
 }
 
-/// Stops waiting for it.
 pub fn giveUp(p: *Play) void {
     if (p.starting) |s| if (s.call) |call| call.cancel();
 }
 
-// Its anti-cheat
+// Anti-cheat
 
-/// Whether to ask before going into a game that has `found`, as it or the PC has anti-cheat.
+/// Has anti-cheat in `found`, or some runs on the PC.
 pub fn guarded(p: *const Play, found: []const W.AntiCheat) bool {
     return found.len > 0 or p.m.anticheat.items.len > 0;
 }
 
-/// Asks whether to go in though it has `found`, or anti-cheat's running.
+/// Asks whether to attach despite `found` or running anti-cheat.
 pub fn guard(p: *Play, name: []const u8, found: []const W.AntiCheat, then: Then) void {
     var g: Guarded = .{ .arena = .init(p.m.a), .name = "", .found = &.{}, .running = &.{}, .then = then };
     fill(&g, name, found, p.m.anticheat.items) catch return g.arena.deinit();
@@ -305,7 +296,7 @@ pub fn guard(p: *Play, name: []const u8, found: []const W.AntiCheat, then: Then)
     p.m.changed();
 }
 
-/// Copies the details, as the originals can change.
+/// The originals can change.
 fn fill(g: *Guarded, name: []const u8, found: []const W.AntiCheat, running: []const W.AntiCheat) !void {
     g.name = try g.arena.allocator().dupe(u8, name);
     g.found = try copy(g.arena.allocator(), found);
@@ -337,7 +328,7 @@ pub fn goAnyway(p: *Play) void {
     }
 }
 
-// A folder only administrators can add to
+// Folders that need an administrator
 
 pub fn askBlocked(p: *Play, id: []const u8, exe: []const u8, then: @FieldType(Blocked, "then")) void {
     const g = p.m.gameOf(id) orelse return;
@@ -355,7 +346,7 @@ fn fillBlocked(b: *Blocked, id: []const u8, name: []const u8, exe: []const u8) !
     b.exe = try a.dupe(u8, exe);
 }
 
-/// Has Windows ask the player.
+/// Opens the admin prompt.
 pub fn allow(p: *Play) void {
     const d = p.m.daemon orelse return;
     const b = if (p.asking == .blocked) &p.asking.blocked else return;
@@ -365,7 +356,7 @@ pub fn allow(p: *Play) void {
     _ = p.m.calls.ask(d.allowProxy(b.exe), p, heardAllowed);
 }
 
-/// Still asks if they said no, as they may play without it.
+/// If refused, they may still play without it.
 fn heardAllowed(p: *Play, answer: ?bool) void {
     const b = if (p.asking == .blocked) &p.asking.blocked else return;
     b.allowing = false;
@@ -373,7 +364,7 @@ fn heardAllowed(p: *Play, answer: ?bool) void {
     if (answer orelse false) p.unblocked();
 }
 
-/// Turns its proxy off, till it's turned on again on its page.
+/// Turns it off until it's turned on on its page.
 pub fn playWithoutProxy(p: *Play) void {
     const d = p.m.daemon orelse return;
     const b = if (p.asking == .blocked) &p.asking.blocked else return;
@@ -387,7 +378,7 @@ fn unblocked(p: *Play) void {
     p.asking = .nothing;
     defer b.arena.deinit();
     switch (b.then) {
-        // Its anti-cheat was asked about first
+        // Anti-cheat was asked about
         .play => p.into(b.id, .play, true),
         .use => |use| p.m.game.putProxy(use),
     }
@@ -417,7 +408,7 @@ fn exes(p: *Play) ?*Exes {
 fn heardExes(p: *Play, answer: ?Calls.Answer(@TypeOf(C.Daemon.exes(undefined, undefined)))) void {
     const e = p.exes() orelse return;
     e.list.set(p.m.a, p.m.unit, if (answer) |list| list else &.{});
-    // The player's own pick might not be one of them
+    // The player's may not be in the list
     if (e.chosen) |c| if (!has(e, c)) {
         e.other = c;
     }
@@ -447,7 +438,7 @@ fn pickedExe(p: *Play, path: []const u8) void {
     if (!has(e, path)) e.other = e.chosen;
 }
 
-/// Uses this exe for the game from now on.
+/// From now on.
 pub fn useExe(p: *Play) void {
     const e = p.exes() orelse return;
     const chosen = e.chosen orelse return;

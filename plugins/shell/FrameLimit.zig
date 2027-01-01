@@ -1,4 +1,4 @@
-//! The player's frame rate limits, always and in the background, and what lowers input lag.
+//! Frame rate limits, always and in the background, and options for less input lag.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -15,10 +15,10 @@ api: W.Api,
 changes: Skry.Owned = .none,
 frames: Skry.Owned = .none,
 
-/// There's a limit in the background, so each frame looks whether that's where the game is.
+/// There's a background limit, so check the focus each frame.
 looks: atomic.Value(bool) = .init(false),
 
-/// Over what follows.
+/// Guards the fields below.
 lock: std.Io.Mutex = .init,
 always: Limit = .{},
 background: Limit = .{},
@@ -31,7 +31,7 @@ const Limit = struct {
     fps: f64 = 0,
     held: Skry.Owned = .none,
 
-    /// 0 for none.
+    /// 0 for no limit.
     fn set(l: *Limit, api: W.Api, fps: f64) void {
         if (fps == l.fps) return;
         l.held.drop();
@@ -48,7 +48,7 @@ pub fn start(f: *FrameLimit) !void {
     if (f.changes.table == null or f.frames.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn stop(f: *FrameLimit) void {
     inline for (.{ &f.changes, &f.frames, &f.always.held, &f.background.held, &f.late, &f.queue }) |x| {
         x.drop();
@@ -78,11 +78,10 @@ fn follow(f: *FrameLimit, to: Saved.Display) void {
     f.queue = if (f.queued > 0) pacing.queue(f.queued) else .none;
 }
 
-/// Each frame, as Windows says who's in front only when asked.
 fn look(f: *FrameLimit) void {
     if (!f.looks.load(.acquire)) return;
     const windows = f.api.windows();
-    // It may have no window yet
+    // The game may have no window yet
     const is_behind = windows.game() != 0 and windows.focused() == 0;
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);

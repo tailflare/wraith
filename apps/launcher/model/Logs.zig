@@ -1,4 +1,4 @@
-//! The daemon's or a game's log, read while the Develop page is open. The model's thread reads it and the window's shows it.
+//! The daemon's or a game's log, read while Develop is open. Model thread reads, window thread shows.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,31 +18,31 @@ asking: bool = false,
 /// Where to read from next.
 next: u64 = 0,
 
-/// When it was last asked for, in nanoseconds.
+/// In nanoseconds.
 asked: u64 = 0,
 
-/// Which `pick` `next` is of.
+/// The `pick` that `next` belongs to.
 reading: u32 = 0,
 
-/// Over the rest.
+/// Guards the rest.
 lock: os.sync.Mutex = .{},
 
-/// The game's, or the daemon's.
+/// Null for the daemon.
 pid: ?u32 = null,
 
 picks: u32 = 0,
 
-/// Read but not shown yet. Reading pauses until it's taken.
+/// Not shown yet. Reading pauses until taken.
 read: Entries = .{},
 
-/// How long to wait when there's nothing new.
+/// When there's nothing new.
 const pause = 300 * std.time.ns_per_ms;
 
 pub fn deinit(x: *Logs) void {
     x.read.clear();
 }
 
-/// Connected to a new daemon, which has a new log.
+/// A new daemon starts a new log.
 pub fn joined(x: *Logs) void {
     if (x.pid == null) x.next = 0;
 }
@@ -76,7 +76,7 @@ const Ask = struct {
         const x = ask.x;
         x.asking = false;
         const page = answer orelse return;
-        // Wraith was reloaded, so it's a new log
+        // Reloaded, so the log is new
         const restarted = page.next < x.next;
         x.next = if (restarted) 0 else page.next;
         const list = page.entries.slice();
@@ -88,7 +88,7 @@ const Ask = struct {
     }
 };
 
-/// The log of `pid`, or the daemon's own, from its start.
+/// Null for the daemon's. From the start.
 pub fn pick(x: *Logs, pid: ?u32) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -98,7 +98,7 @@ pub fn pick(x: *Logs, pid: ?u32) void {
     Model.bell.set();
 }
 
-/// Entries read since the last call. The caller frees them.
+/// Since the last call. The caller frees them.
 pub fn take(x: *Logs) Entries {
     x.lock.lock();
     defer x.lock.unlock();

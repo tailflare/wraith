@@ -1,4 +1,4 @@
-//! What's at a URL or in a file, whole or downloaded to a file and checked.
+//! Reads a URL or a file, whole or downloaded to a file and checked.
 
 const std = @import("std");
 const Why = @import("Why.zig");
@@ -7,7 +7,7 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const Error = Why.Error;
 
-/// Called as a download goes on, in bytes.
+/// In bytes, during a download.
 pub const Progress = struct {
     ctx: ?*anyopaque = null,
     func: *const fn (ctx: ?*anyopaque, done: u64, total: u64) void = ignore,
@@ -15,7 +15,6 @@ pub const Progress = struct {
     pub fn ignore(_: ?*anyopaque, _: u64, _: u64) void {}
 };
 
-/// All of what's at `url`, in `a`.
 pub fn text(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) Error![]const u8 {
     var body: Body = undefined;
     try body.open(a, io, url, why);
@@ -31,10 +30,9 @@ pub fn textIfAny(a: std.mem.Allocator, io: std.Io, url: []const u8, why: *Why) E
     return body.reader.allocRemaining(a, .unlimited) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else why.fail("{s} stopped downloading", .{url});
 }
 
-/// What a site answered a `post` with.
 pub const Answer = struct { status: u16, text: []const u8 };
 
-/// Sends `json` to `url`, with `token` as a bearer token if there's one, and gives the answer, whatever its status, in `a`.
+/// Posts with `token` as a bearer token if given. Returns any status.
 pub fn post(a: std.mem.Allocator, io: std.Io, url: []const u8, json: []const u8, token: ?[]const u8, why: *Why) Error!Answer {
     var client: std.http.Client = .{ .allocator = a, .io = io };
     defer client.deinit();
@@ -54,7 +52,7 @@ pub fn post(a: std.mem.Allocator, io: std.Io, url: []const u8, json: []const u8,
     return .{ .status = @backingInt(response.head.status), .text = said };
 }
 
-/// What's at `url` into `to`, which is deleted unless it's `size` bytes with this `sha256`, in hex.
+/// Deletes it unless it's `size` bytes with this `sha256`, in hex.
 pub fn download(a: std.mem.Allocator, io: std.Io, url: []const u8, size: u64, sha256: []const u8, to: []const u8, progress: Progress, why: *Why) Error!void {
     const cwd = std.Io.Dir.cwd();
     const out = cwd.createFile(io, to, .{}) catch |err| return why.fail("can't write {s}: {t}", .{ to, err });
@@ -79,14 +77,13 @@ pub fn download(a: std.mem.Allocator, io: std.Io, url: []const u8, size: u64, sh
     if (done != size or !std.ascii.eqlIgnoreCase(&std.fmt.bytesToHex(sha.finalResult(), .lower), sha256)) return why.fail("{s} isn't the size and SHA-256 it should be", .{url});
 }
 
-/// What's at a URL, or in a file. Don't move it once it's open.
+/// A URL's or file's. Don't move it once open.
 const Body = struct {
     from: union(enum) { web: Web, file: struct { file: std.Io.File, reader: std.Io.File.Reader } },
     reader: *std.Io.Reader,
     io: std.Io,
     buf: [16 << 10]u8,
 
-    /// Whether opening it failed as there's nothing there.
     is_missing: bool,
 
     const Web = struct { client: std.http.Client, request: std.http.Client.Request, response: std.http.Client.Response, redirects: [8 << 10]u8 };
@@ -108,7 +105,7 @@ const Body = struct {
         w.client = .{ .allocator = a, .io = io };
         errdefer w.client.deinit();
         const uri = std.Uri.parse(url) catch return why.fail("{s} isn't a URL", .{url});
-        // As it's stored, so its size is the release's
+        // Uncompressed, to match the release's size
         w.request = w.client.request(.GET, uri, .{ .headers = .{ .accept_encoding = .{ .override = "identity" } } }) catch |err| return unreached(url, err, why);
         errdefer w.request.deinit();
         w.request.sendBodiless() catch |err| return unreached(url, err, why);

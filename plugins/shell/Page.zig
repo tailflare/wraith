@@ -1,4 +1,4 @@
-//! One of the shell's windows, with the memory it's built from. Freed shortly after `close`, when nothing is using it.
+//! A shell window and its memory. Freed shortly after `close`, when unused.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,7 +18,7 @@ pub fn Page(comptime T: type) type {
         pub fn open(a: std.mem.Allocator, api: W.Api, options: W.PanelOptions, of: T) !*Self {
             const p = try a.create(Self);
             p.* = .{ .a = a, .arena = .init(a), .of = of };
-            // It's freed if it can't be added
+            // Freed if the panel can't be added
             const panel = api.panels().add(options, .owned(p, build, free), .none);
             if (panel.table == null) return error.Closing;
             p.panel = panel;

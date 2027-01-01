@@ -4,7 +4,7 @@ const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 
-/// Entries from `from` on, in `arena`. If out of memory, ask again.
+/// In `arena`. Returns none if out of memory, so ask again.
 pub fn since(arena: *std.heap.ArenaAllocator, log: W.Log, from: u64) Ui.LinesPage {
     const page = log.since(from);
     const entries = page.entries.slice();
@@ -31,7 +31,7 @@ pub fn of(e: *const W.LogEntry) Ui.Line {
     };
 }
 
-/// Wraith's own parts, and plugins, go without its name.
+/// Without `wraith.`, for Wraith's own parts and plugins.
 fn nameOf(scope: []const u8) []const u8 {
     const ours = "wraith.";
     return if (std.mem.startsWith(u8, scope, ours)) scope[ours.len..] else scope;

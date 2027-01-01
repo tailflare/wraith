@@ -1,4 +1,4 @@
-//! The sidebar: screens, recent games, and icons for settings, about and what's going on, with more on hover. `tell` is for the model's thread, `draw` for the window's.
+//! The sidebar. `tell` is for the model thread, `draw` for the window thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -33,30 +33,27 @@ const Shown = struct {
     screen: Model.Screen = .library,
     sessions: usize = 0,
 
-    /// How many games are running without Wraith.
     without: usize = 0,
 
-    /// How many plugins have updates.
     updates: usize = 0,
 
-    /// How many dev plugins can't load, if shown.
+    /// Dev plugins that can't load. Null if hidden.
     problems: ?usize = null,
     version: []const u8 = "",
 
-    /// A newer version, offered.
     newest: ?[]const u8 = null,
 
-    /// The names of anti-cheat running on the PC, or empty.
+    /// Running on the PC, or empty.
     anticheat: []const u8 = "",
 
     recent: []const Recent = &.{},
 
-    /// Who's signed in, null for a guest.
+    /// Null for a guest.
     name: ?[]const u8 = null,
     signing_in: bool = false,
     problem: ?[]const u8 = null,
 
-    /// The account's page on the site, empty till it's known.
+    /// On the site. Empty until known.
     page: []const u8 = "",
 
     /// Their picture, held till the next `tell`.
@@ -73,7 +70,6 @@ const Recent = struct {
     id: []const u8,
     live: bool,
 
-    /// The current page.
     picked: bool,
 
     cover: *Covers.Cover,
@@ -88,7 +84,7 @@ pub fn deinit(n: *Nav) void {
     n.shown.deinit();
 }
 
-/// What the model knows has changed.
+/// Call when the model changed.
 pub fn tell(n: *Nav) void {
     const m = n.m;
     var next: Shown = .{ .arena = .init(n.a), .up = m.daemon != null, .screen = m.screen, .sessions = m.sessions.items.len, .updates = m.plugins.updates(), .problems = if (m.prefs.saved.showDevelop) m.machine.problems() else null };
@@ -117,7 +113,7 @@ fn namesOf(a: std.mem.Allocator, all: []const W.AntiCheat) ![]const u8 {
     return names.items;
 }
 
-/// Running games first, then the most recent.
+/// Running games first, then by last played.
 fn recentOf(a: std.mem.Allocator, m: *Model) ![]const Recent {
     const most = 5;
     var all: std.ArrayList(*const W.Install) = .empty;
@@ -193,7 +189,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     at.x += at.w + 4;
     if (iconButton(ui, "about", at, kit.icon.named("info"), t.text, n.shown.screen == .about, "About")) n.m.go(.about, "");
 
-    // What's going on, from the right
+    // From the right
     at.x = icons.right() - at.w;
     const daemon = if (n.shown.up)
         std.fmt.allocPrint(ui.scratch(), "The daemon's online, with {d} {s}", .{ n.shown.sessions, if (n.shown.sessions == 1) "game" else "games" }) catch ""
@@ -213,7 +209,7 @@ pub fn draw(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     madeBy(ui, .{ .x = r.x, .y = icons.bottom() + 12, .w = r.w, .h = 18 }, n.shown.version);
 }
 
-/// Who's signed in, with a picture and their name, or Guest. Click to sign in, or for the account's page.
+/// Click to sign in, or open the account's page.
 fn account(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     const t = &ui.theme.colors;
     const p = ui.p;
@@ -240,7 +236,7 @@ fn account(n: *Nav, ui: *kit.Widgets, r: Rect) void {
     if (shown.name != null) n.m.go(.account, "") else n.m.account.wantSignIn();
 }
 
-/// A square icon to click, with what it's for on hover. Whether it's clicked.
+/// True if clicked.
 fn iconButton(ui: *kit.Widgets, id: [*:0]const u8, r: Rect, of: u21, color: paint.Color, on: bool, said: []const u8) bool {
     const t = &ui.theme.colors;
     const s = ui.item(id, r, on);
@@ -250,7 +246,7 @@ fn iconButton(ui: *kit.Widgets, id: [*:0]const u8, r: Rect, of: u21, color: pain
     return s.clicked;
 }
 
-/// "v1.2.0 made with a heart by Tailflare", centred in `r`, without the version till it's known.
+/// "v1.2.0 made with a heart by Tailflare", centred. No version until known.
 fn madeBy(ui: *kit.Widgets, r: Rect, version: []const u8) void {
     const s = ui.body(12).in(ui.theme.colors.dim);
     const heart = 12;
@@ -266,7 +262,7 @@ fn madeBy(ui: *kit.Widgets, r: Rect, version: []const u8) void {
     ui.p.textIn(s, .{ .x = x, .y = r.y, .w = after, .h = r.h }, .left, "by Tailflare");
 }
 
-/// The logo and name. Click for the library.
+/// Click to open the library.
 fn brand(n: *Nav, ui: *kit.Widgets, x: f32, y: f32) void {
     const p = ui.p;
     const side = 50;
@@ -277,7 +273,7 @@ fn brand(n: *Nav, ui: *kit.Widgets, x: f32, y: f32) void {
     p.textIn(name, .{ .x = x + side + 8, .y = y, .w = width - 36 - side - 8, .h = side }, .left, "WRAITH");
 }
 
-/// Whether it's clicked.
+/// True if clicked.
 fn recent(ui: *kit.Widgets, r: Rect, one: *const Recent) bool {
     const t = &ui.theme.colors;
     const p = ui.p;

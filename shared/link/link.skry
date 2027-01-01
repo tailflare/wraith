@@ -1,4 +1,4 @@
-/// How the daemon and a game's runtime talk: loading it, then the daemon's pipe.
+/// How the daemon and a game's runtime talk: loading it, then over the daemon's pipe.
 namespace Wraith.Link;
 
 /// The runtime's file per arch, and the two functions it exports.
@@ -16,16 +16,16 @@ enum ProxyDll { version, winmm, dinput8, dsound, winhttp }
 /// In every proxy, so the daemon can tell ours from another mod's.
 const proxyMarker: cstring = "wraith proxy dll";
 
-/// The file beside a proxy with the install's folder, or the runtime's for a dev build, and on the lines after, the daemon's pipe if it isn't the default, and where to log the start.
+/// The file beside a proxy with the folder to load from, then optionally the daemon's pipe and where to log the start.
 const proxyPath: cstring = "wraith_path.txt";
 
 /// Beside a proxy to start its game once without Wraith. The proxy deletes it.
 const proxySkip: cstring = "wraith_skip.txt";
 
-/// Next to a proxy that can't tell where to log.
+/// Used when a proxy wasn't told where to log.
 const proxyLog: cstring = "wraith_proxy.log";
 
-/// Which plugins a game has, picked as it's started.
+/// Which plugins a game gets, picked as it starts.
 enum PluginsFrom {
     anywhere,
 
@@ -51,44 +51,43 @@ struct Init {
 
     held: Held,
 
-    /// The daemon's pipe in UTF-16, zero ended. Empty for the user's own daemon, started if needed.
+    /// In UTF-16, null-terminated. Empty for the user's own daemon, started if needed.
     pipe: [256]u16,
 }
 
-/// The code a loader replaced to pause the game at its entry point, until it's restored.
+/// The code a loader replaced to pause the game at its entry point.
 struct Held {
     at: u64,
 
-    /// Of `was`, 0 if it isn't held.
+    /// Of `was`, or 0 if the game isn't paused.
     size: u32,
 
     was: [16]u8,
 }
 
-/// `wraith_unload`'s argument when another runtime's about to load, as in a reload. Null if none is.
+/// `wraith_unload`'s argument when another runtime loads next. Null otherwise.
 struct Unload {
     /// Set to memory in the game with state for the next runtime, or 0. Pass it in `Init`, then free it with `VirtualFreeEx`.
     handover: u64,
 }
 
-/// A game running Wraith, as reported by its runtime when it connects.
+/// Sent by a game's runtime when it connects.
 struct Session {
     pid: u32,
     exe: string,
     arch: Wraith.Arch,
 
-    /// The runtime's version.
     version: string,
 
     install: Wraith.Install,
 
-    /// As `Init.pluginsFrom` said.
+    /// From `Init.pluginsFrom`.
     pluginsFrom: PluginsFrom = anywhere,
 }
 
-/// A plugin folder for a game, as the daemon picks it.
+/// A plugin folder the daemon picked for a game.
 struct Found {
-    /// Where it's read from: a copy, if it has code, so where it's installed or built isn't held.
+    /// A copy if it has code, so the original isn't locked.
     folder: string,
 
     /// Where it's installed or built.
@@ -96,31 +95,30 @@ struct Found {
 
     source: Wraith.PluginSource,
 
-    /// The address of the repository it's installed from. Null for one from a file.
+    /// Of the repository it came from. Null for a file.
     repository: ?string,
 
     /// Turned off in this game by the player.
     off: bool,
 
-    /// Started again even if it's where it was.
+    /// Restart it even in the same folder.
     restart: bool,
 
-    /// The copy a dev build loads in place of.
+    /// The copy a dev build loads instead of.
     replaces: ?Wraith.PluginSource,
 
-    /// Why the site turned this version off, so it doesn't load, if it did.
+    /// Why the site disabled this version. It then doesn't load.
     disabled: ?string,
 }
 
 /// What a runtime's told as it joins.
 struct Joined {
-    /// The plugins its game has.
     plugins: []Found,
 
-    /// Opens the console with the log, as `Init.console` does, for a game a proxy got into.
+    /// Like `Init.console`, for a game started by a proxy.
     console: bool,
 
-    /// The roots of Wraith's files: what follows the player to another PC, and what belongs to this one.
+    /// `roaming` follows the player to other PCs, and `local` stays on this one.
     roaming: string,
     local: string,
 
@@ -130,10 +128,10 @@ struct Joined {
     /// Wraith's folder, with its helpers and .NET. The runtime is loaded from a copy.
     bin: string,
 
-    /// The engine a plugin's tag for the game says, over what detection found.
+    /// From a plugin's tag for the game. Overrides the detected one.
     engine: ?Wraith.EngineInfo,
 
-    /// Which of the site's games it is, if the player said.
+    /// Which of the site's games it is, if the player picked one.
     game: ?string,
 }
 
@@ -141,7 +139,7 @@ struct Joined {
 struct Look {
     theme: Wraith.Theme,
 
-    /// Nothing moves by itself, and what shows or hides only fades.
+    /// Turns off movement, and only fades things in and out.
     reduceMotion: bool,
 }
 
@@ -150,28 +148,28 @@ trait Runtime {
     /// The player changed it.
     async fn setLook(look: Look) void;
 
-    /// Of the game's log, as `Wraith.Log.since`.
+    /// The game's log, like `Wraith.Log.since`.
     async fn readLog(from: u64) Wraith.LogPage;
 
-    /// Reads a shader file for `plugin` as the game has it: a full path, or one in a library, like `Acme/Noise.slang` or `Acme/Noise/blur.slang`.
+    /// As the game has it. Takes a full path, or one in a library, like `Acme/Noise.slang` or `Acme/Noise/blur.slang`.
     async fn readShader(path: string, plugin: string) Wraith.FilesError![]const u8;
 
-    /// The game's plugins changed. Answers once those that went or changed have stopped, and the new ones are read.
+    /// Answers once removed and changed plugins have stopped, and new ones are read.
     async fn setPlugins(plugins: []Found) void;
 }
 
 /// Served by the daemon to each runtime, which serves `Wraith.PluginControl` and `Wraith.Usage` back.
 trait Daemon {
-    /// The runtime's first call, saying which game it's attached to.
+    /// The runtime's first call.
     async fn join(session: Session) Joined;
 
-    /// Turns a plugin on or off in its game, and saves that.
+    /// Also saves it.
     async fn setPlugin(id: string, on: bool) void;
 
-    /// Gives its game its plugins again, with `id`, or every one, started again.
+    /// Restarts plugin `id`, or all, from the newest files.
     async fn reloadPlugins(id: ?string) Wraith.PluginError!void;
 
-    /// As `Wraith.Plugins`, for its game.
+    /// As `Wraith.Plugins`, for this game.
     async fn available() Wraith.CatalogError![]Wraith.PluginListing;
     async fn games() Wraith.CatalogError![]Wraith.PluginGame;
     async fn updateGameIds(games: []const Wraith.PluginGame) Wraith.CatalogError![]Wraith.PluginGame;
@@ -181,38 +179,38 @@ trait Daemon {
     async fn update(id: ?string) Wraith.CatalogError![]Wraith.PluginChange;
     async fn uninstall(id: string) Wraith.CatalogError![]Wraith.PluginChange;
 
-    /// Like `Wraith.Shaders.compile` for `plugin`. `file` has to be a full path and `target` has to be set.
+    /// For `plugin`. `file` must be a full path, and `target` must be set.
     async fn compileShader(source: Wraith.ShaderSource, plugin: string) Wraith.ShaderError!Wraith.ShaderCompiled;
 
     /// Like `Wraith.Shaders.disassemble`, for DXIL and SPIR-V.
     async fn disassembleShader(bytecode: []const u8) Wraith.ShaderError!string;
 
-    /// As `Wraith.Plugins.changes`. `list` says any game's plugins have changed.
+    /// Like `Wraith.Plugins.changes`. `list` says any game's plugins changed.
     async fn pluginChanges(change: u64) Wraith.PluginsChanged;
 
     /// As `Wraith.Plugins.work`.
     async fn pluginWork() Wraith.PluginWork;
 
-    /// Its game's plugins have changed, as `Wraith.PluginControl.list` gives them.
+    /// Listed by `Wraith.PluginControl.list`.
     async fn pluginsChanged() void;
 }
 
-/// Served by `wraith-helper_<arch>` on stdin and stdout. Exits with whoever started it.
+/// Served by `wraith-helper_<arch>` on stdin and stdout. Exits with the process that started it.
 trait Helper {
-    /// Compiles `source`, which has its `code`. Only on x64.
+    /// `source` needs its `code`. Only on x64.
     async fn compileShader(source: Wraith.ShaderSource) Wraith.ShaderError!Wraith.ShaderCompiled;
 
     /// DXIL or SPIR-V as text. Only on x64.
     async fn disassembleShader(bytecode: []const u8) Wraith.ShaderError!string;
 
-    /// Writes its report and a minidump, then asks the player what happens now. At the game's bitness only.
+    /// Writes a report and a minidump, then asks the player what to do. At the game's bitness only.
     async fn reportCrash(crash: Crash) AfterCrash;
 
-    /// A minidump of any process of the helper's bitness, as it runs, into the file at `path`.
+    /// Writes a minidump to `path`. Only for the helper's bitness.
     async fn dump(pid: u32, path: string) DumpError!void;
 }
 
-/// A crash, sent to the helper by the runtime. The crashed thread waits for the answer.
+/// Sent by the runtime, whose crashed thread waits for the answer.
 struct Crash {
     pid: u32,
     thread: u32,
@@ -220,16 +218,16 @@ struct Crash {
     /// Its `EXCEPTION_POINTERS`, in the game's memory.
     pointers: u64,
 
-    /// The log's last lines, a `shared_crash.Recent` in the game's memory.
+    /// A `shared_crash.Recent` in the game's memory.
     recent: u64,
 
-    /// What else the report says, a `shared_crash.Details` in the game's memory.
+    /// A `shared_crash.Details` in the game's memory.
     details: u64,
 
-    /// Where its files go, a whole path less their extensions.
+    /// The full path of its files, without extensions.
     path: string,
 
-    /// The player's, for the helper's window.
+    /// For the helper's window.
     theme: Wraith.Theme,
 }
 
@@ -237,7 +235,6 @@ enum AfterCrash {
     /// To the game's handler, or Windows'.
     handBack,
 
-    /// The game ends.
     end,
 }
 
@@ -245,11 +242,11 @@ error DumpError { Failed }
 
 /// Served back to the helper, for what a shader includes.
 trait ShaderFiles {
-    /// Reads the file at `path`. See `Runtime.readShader`.
+    /// See `Runtime.readShader`.
     async fn read(path: string) Wraith.FilesError![]const u8;
 }
 
-/// One in the daemon's cache, good while the compilers and each file are the same.
+/// In the daemon's cache. Valid while the compilers and each file are the same.
 struct SavedShader {
     compilers: string,
     files: []SavedShaderFile,

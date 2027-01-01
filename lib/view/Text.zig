@@ -1,5 +1,3 @@
-//! Text typed into a field, of any length.
-
 const std = @import("std");
 
 const Text = @This();
@@ -7,7 +5,7 @@ const Text = @This();
 /// Null terminated past its end, once it has any.
 bytes: std.ArrayList(u8) = .empty,
 
-/// Whoever first set it or drew it gave it, as its owner's may be another.
+/// From whoever first set or drew it, which may not be its owner.
 a: ?std.mem.Allocator = null,
 
 pub fn deinit(t: *Text) void {
@@ -18,7 +16,7 @@ pub fn get(t: *const Text) []const u8 {
     return t.bytes.items;
 }
 
-/// `a` gives it memory if it has none yet.
+/// Uses `a` if it has no allocator yet.
 pub fn set(t: *Text, a: std.mem.Allocator, to: []const u8) error{OutOfMemory}!void {
     if (t.a == null) t.a = a;
     try t.bytes.ensureTotalCapacity(t.a.?, to.len + 1);

@@ -12,15 +12,15 @@ const DevWatch = @This();
 
 d: *Daemon,
 
-/// Null if the system couldn't make one, so every folder is checked.
+/// Null if the system couldn't make one, so folders are polled.
 watch: ?os.Watch = null,
 
 stopping: os.atomic.Value(bool) = .init(false),
 
-/// The dev folders changed, so they're watched again.
+/// The dev folders changed, so follow them again.
 moved: os.atomic.Value(bool) = .init(false),
 
-// Only on its task
+// Watch task only
 folders: std.ArrayList(Folder) = .empty,
 stamps: std.ArrayList(Stamp) = .empty,
 changed_at: ?u64 = null,
@@ -32,14 +32,13 @@ const check_ns = 5 * std.time.ns_per_s;
 const Folder = struct {
     path: []const u8,
 
-    /// Null while it can't be watched.
     key: ?u64,
 };
 
-/// A build's files as last seen.
+/// Hash of a build's files at the last check.
 const Stamp = struct { folder: []const u8, id: []const u8, stamp: u64 };
 
-/// What builds aren't searched for in, like build caches and version control.
+/// Not searched for builds.
 const skipped = [_][]const u8{ ".git", ".hg", ".svn", "node_modules", ".zig-cache", "zig-pkg", "target", "obj", ".vs", ".vscode", ".idea" };
 
 pub fn init(d: *Daemon) DevWatch {
@@ -55,13 +54,13 @@ pub fn deinit(w: *DevWatch) void {
     if (w.watch) |*x| x.deinit();
 }
 
-/// Ends `run`. Any thread.
+/// Call from any thread.
 pub fn stop(w: *DevWatch) void {
     w.stopping.store(true, .release);
     if (w.watch) |*x| x.stop();
 }
 
-/// The dev folders changed. Any thread.
+/// Call when the dev folders change, from any thread.
 pub fn again(w: *DevWatch) void {
     w.moved.store(true, .release);
     if (w.watch) |*x| x.stop();
@@ -111,7 +110,6 @@ fn anyUnwatched(w: *const DevWatch) bool {
     return false;
 }
 
-/// Watches the dev folders that are on, and stops watching those they don't.
 fn follow(w: *DevWatch) void {
     var arena: std.heap.ArenaAllocator = .init(w.d.gpa);
     defer arena.deinit();
@@ -157,7 +155,7 @@ fn forgetStamps(w: *DevWatch) void {
     w.stamps.clearRetainingCapacity();
 }
 
-/// Stamps every dev build. If `act`, gives games their plugins again for one that's new, gone or rebuilt.
+/// Hashes every dev build. If `act`, reloads changed ones.
 fn check(w: *DevWatch, act: bool) void {
     w.checked_at = os.time.nanos();
     var arena: std.heap.ArenaAllocator = .init(w.d.gpa);
@@ -208,7 +206,7 @@ fn save(w: *DevWatch, now: []const Stamp) void {
     }
 }
 
-/// Its files' paths, sizes and times, hashed, past build caches and version control. 0 if it can't be read.
+/// Hash of paths, sizes and times, skipping build caches. 0 if unreadable.
 fn stampOf(a: std.mem.Allocator, io: std.Io, folder: []const u8) u64 {
     var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return 0;
     defer dir.close(io);

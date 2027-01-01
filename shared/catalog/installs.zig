@@ -1,4 +1,4 @@
-//! Plugins installed from the catalog. Each has a `.catalog.json` saying which release it is, so plugins put there by hand are left alone.
+//! Plugins from the catalog. Each has a `.catalog.json` saying which release it is. Plugins put there by hand have none, and are left alone.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -16,18 +16,17 @@ const Allocator = std.mem.Allocator;
 
 pub const Error = Why.Error;
 
-/// In each installed plugin's folder. Packages can't have names starting with a dot, so none has one.
+/// Packages can't have it, as their names can't start with a dot.
 pub const record_name = ".catalog.json";
 
-/// Which release it is.
 pub const Record = struct {
     version: []const u8,
     sha256: []const u8,
 
-    /// Got as one, so it can only be turned off.
+    /// Installed as an essential, so it can only be turned off.
     essential: bool = false,
 
-    /// The address of the repository it's from, the only one that updates it. Null for one installed from a file.
+    /// The repository it came from, which alone updates it. Null for a file.
     repository: ?[]const u8 = Repository.site,
 
     pub fn isFrom(r: *const Record, address: []const u8) bool {
@@ -37,6 +36,7 @@ pub const Record = struct {
 
 pub const Installed = struct {
     id: []const u8,
+    title: []const u8,
     version: []const u8,
     folder: []const u8,
     games: []const plugins.games.Set,
@@ -46,32 +46,28 @@ pub const Installed = struct {
     /// Null if it was put there by hand.
     record: ?Record,
 
-    /// Its `plugin.skry` can't be read, like one another Wraith had, so its id is its folder's and little's known.
+    /// Its `plugin.skry` can't be read, so its id is the folder's name.
     unread: bool = false,
 };
 
-/// Where plugins go.
 pub const Place = struct {
-    /// What plugins are read with.
     api: *const Api,
 
-    /// Where they're installed, `Roots.plugins`.
+    /// The install folder, `Roots.plugins`.
     plugins: []const u8,
 
-    /// Where they're downloaded to first.
     downloads: []const u8,
 
-    /// The ids of the built-in plugins, which are never installed.
+    /// Never installed.
     builtins: []const []const u8 = &.{},
 
-    /// The ids of dev builds, which are had without being installed.
+    /// Dev builds, which count as installed.
     dev: []const []const u8 = &.{},
 
-    /// Who's told as each is downloaded.
     report: Report = .{},
 };
 
-/// Told before each plugin's downloaded, then how much of it has been.
+/// Called before each plugin downloads, then with its progress.
 pub const Report = struct {
     ctx: ?*anyopaque = null,
     getting: *const fn (ctx: ?*anyopaque, id: []const u8, title: []const u8, new: bool) void = ignore,
@@ -80,18 +76,16 @@ pub const Report = struct {
     fn ignore(_: ?*anyopaque, _: []const u8, _: []const u8, _: bool) void {}
 };
 
-/// What was installed, updated or taken out.
 pub const Change = struct {
     id: []const u8,
 
-    /// Null if it's taken out.
+    /// Null if it was removed.
     version: ?[]const u8,
 
-    /// Null if it's new.
     was: ?[]const u8,
 };
 
-/// The plugins in `folder` with what's recorded of each. `a` is an arena, here and below.
+/// With their records. `a` is an arena, here and below.
 pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) error{OutOfMemory}![]Installed {
     var found: std.ArrayList(plugins.Found) = .empty;
     try plugins.scan(a, api, io, folder, false, &found);
@@ -102,16 +96,16 @@ pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8) 
             .ok => |d| d,
             .bad => {
                 const r = record orelse continue;
-                try out.append(a, .{ .id = std.fs.path.basename(f.folder), .version = r.version, .folder = f.folder, .games = &.{}, .depends = &.{}, .library = false, .record = r, .unread = true });
+                try out.append(a, .{ .id = std.fs.path.basename(f.folder), .title = std.fs.path.basename(f.folder), .version = r.version, .folder = f.folder, .games = &.{}, .depends = &.{}, .library = false, .record = r, .unread = true });
                 continue;
             },
         };
-        try out.append(a, .{ .id = d.id, .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .library = d.plugin.library, .record = record });
+        try out.append(a, .{ .id = d.id, .title = d.plugin.title.slice(), .version = d.version, .folder = f.folder, .games = d.games, .depends = d.depends, .library = d.plugin.library, .record = record });
     }
     return out.items;
 }
 
-/// What was recorded of the plugin in `folder` as it was installed, or null if it was put there by hand.
+/// Null if it was put there by hand.
 pub fn recordIn(a: Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}!?Record {
     const path = try std.fs.path.join(a, &.{ folder, record_name });
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
@@ -142,13 +136,13 @@ const From = union(enum) {
     }
 };
 
-/// Where plugin `id` comes from: where its installed copy did, or anywhere but `first` before the rest.
+/// Only where the installed copy came from, or else anywhere, `first` first.
 fn fromOf(have: []const Installed, id: []const u8, first: []const u8) From {
     if (find(have, id)) |h| if (h.record) |r| if (r.repository) |address| return .{ .only = address };
     return .{ .first = first };
 }
 
-/// Installs `id` from `c`, after what it depends on that's missing or too old, or nothing if any can't be had. A null `version` is the newest this Wraith loads. A null `repository` is where the installed copy is from, or the first with it.
+/// Installs `id` and any missing or old dependencies, or nothing if one can't be found. A null `version` is the newest. A null `repository` is where the installed copy came from, or the first with it.
 pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, version: ?[]const u8, repository: ?[]const u8, essential: bool, why: *Why) Error![]Change {
     var changes: std.ArrayList(Change) = .empty;
     var seen: std.ArrayList([]const u8) = .empty;
@@ -160,7 +154,7 @@ pub fn add(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id
     return changes.items;
 }
 
-/// Installs `package`, in place of any with its id, after what it depends on from `c`, as `add` does.
+/// Installs `package` after its dependencies from `c`, as `add` does.
 pub fn addPackage(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, package: *const plugins.Package, why: *Why) Error![]Change {
     const d = &package.definition;
     if (isBuiltin(place, d.id)) return why.fail("{s} comes with Wraith, so it can't be installed", .{d.id});
@@ -178,7 +172,7 @@ pub fn addPackage(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Pl
     return changes.items;
 }
 
-/// The repository with the file of plugin `id` that has `sha256`, or null if none does.
+/// The repository whose file for plugin `id` has this `sha256`, or null.
 pub fn havingFile(a: Allocator, c: *const catalog.Catalog, id: []const u8, sha256: []const u8) error{OutOfMemory}!?[]const u8 {
     for (try c.stocks(a, Repository.site)) |s| {
         const p = Index.find(s.plugins, id) orelse continue;
@@ -192,7 +186,7 @@ fn writeRecord(a: Allocator, io: std.Io, folder: []const u8, record: Record, why
     files.writeOne(io, path, try std.json.Stringify.valueAlloc(a, record, .{})) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
 }
 
-/// Installs those of `depends`, which are `by`'s, that aren't here or are too old, as `add` does.
+/// Installs those of `depends` that are missing or too old, as `add` does.
 pub fn addNeeded(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, by: []const u8, depends: []const W.Dependency, why: *Why) Error![]Change {
     try checkNeeds(a, io, c, place, by, depends, Repository.site, why);
     var changes: std.ArrayList(Change) = .empty;
@@ -201,7 +195,7 @@ pub fn addNeeded(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Pla
     return changes.items;
 }
 
-/// Fails if anything `id`, from the repository at `first`, needs, directly or not, isn't here and can't be had from `c`.
+/// Fails if a dependency, direct or not, isn't installed or in `c`. `first` is the repository `id` is from.
 fn checkNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, id: []const u8, depends: []const W.Dependency, first: []const u8, why: *Why) Error!void {
     var seen: std.ArrayList([]const u8) = .empty;
     try seen.append(a, id);
@@ -224,7 +218,7 @@ fn checkIn(a: Allocator, c: *const catalog.Catalog, place: Place, have: []const 
     }
 }
 
-/// Whether `dep` of `id`'s has to be installed. Fails if one put there by hand is too old.
+/// Fails if one put there by hand is too old.
 fn isNeeded(place: Place, have: []const Installed, id: []const u8, dep: W.Dependency, why: *Why) Error!bool {
     const dep_id = dep.id.slice();
     if (isBuiltin(place, dep_id)) return false;
@@ -256,11 +250,10 @@ fn addNeeds(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, i
 const Found = struct {
     release: *const W.IndexedRelease,
 
-    /// The repository with it.
     address: []const u8,
 };
 
-/// `id`'s release at `version`, or its newest this Wraith loads, saying why if there's none. One older than `min` is only given if there's nothing newer.
+/// The newest loadable, if `version` is null. One older than `min` is only returned if there's nothing newer.
 fn release(a: Allocator, c: *const catalog.Catalog, id: []const u8, version: ?[]const u8, min: ?[]const u8, from: From, why: *Why) Error!Found {
     var old: ?Found = null;
     var failed: ?[]const u8 = null;
@@ -287,14 +280,13 @@ fn release(a: Allocator, c: *const catalog.Catalog, id: []const u8, version: ?[]
     return if (from == .only) why.fail("{s} isn't in {s}", .{ id, from.only }) else why.fail("{s} isn't in any of your repositories", .{id});
 }
 
-/// `url` saying the daemon asked for it, so the site counts it apart.
+/// So the site counts it apart.
 fn fromDaemon(a: Allocator, url: []const u8) error{OutOfMemory}![]const u8 {
     if (!std.mem.startsWith(u8, url, "https://")) return url;
     const join: u8 = if (std.mem.findScalar(u8, url, '?') == null) '?' else '&';
     return std.fmt.allocPrint(a, "{s}{c}source=daemon", .{ url, join });
 }
 
-/// Where to get `r`, a release of the repository at `address`.
 fn fileOf(a: Allocator, address: []const u8, r: *const W.IndexedRelease, why: *Why) Error![]const u8 {
     const file = r.file.slice();
     if (std.mem.eql(u8, address, Repository.site)) return fromDaemon(a, file);
@@ -302,7 +294,7 @@ fn fileOf(a: Allocator, address: []const u8, r: *const W.IndexedRelease, why: *W
     return if (std.mem.startsWith(u8, file, "https://")) file else Repository.fileIn(a, address, file);
 }
 
-/// Downloads `r`, checks it and installs it, unless it's installed already.
+/// Does nothing if it's already installed.
 fn put(a: Allocator, io: std.Io, place: Place, found: Found, essential: bool, changes: *std.ArrayList(Change), why: *Why) Error!void {
     const r = found.release;
     const id = r.manifest.id.slice();
@@ -330,7 +322,7 @@ fn put(a: Allocator, io: std.Io, place: Place, found: Found, essential: bool, ch
     try changes.append(a, .{ .id = id, .version = version, .was = if (was) |w| w.version else null });
 }
 
-/// The plugins in `all` that depend on `id`, directly or through others, nearest first.
+/// Direct or not, nearest first.
 pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOfMemory}![]const *const Installed {
     var out: std.ArrayList(*const Installed) = .empty;
     var next: usize = 0;
@@ -350,7 +342,7 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
     }
 }
 
-/// Whether `have`, of `all`, loads in the game at `here`. A library only does if one that isn't in `off` depends on it.
+/// A library only loads if a plugin not in `off` depends on it.
 pub fn loadsIn(a: Allocator, all: []const Installed, have: *const Installed, here: plugins.games.Here, off: []const []const u8) error{OutOfMemory}!bool {
     if (!plugins.games.fits(have.games, here)) return false;
     if (!have.library) return true;
@@ -363,7 +355,7 @@ pub fn loadsIn(a: Allocator, all: []const Installed, have: *const Installed, her
     return false;
 }
 
-/// Takes out `id` and every plugin that depends on it, unless one was put there by hand. An essential's installed again when a game it's for is played.
+/// Removes `id` and what depends on it. Fails if any was put there by hand. Essentials return when a game they're for is played.
 pub fn remove(a: Allocator, io: std.Io, place: Place, id: []const u8, why: *Why) Error![]Change {
     if (isBuiltin(place, id)) return why.fail("{s} comes with Wraith, so it can only be turned off", .{id});
     const all = try installed(a, place.api, io, place.plugins);
@@ -390,7 +382,7 @@ fn removable(have: *const Installed, why: *Why) Error!void {
 
 fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!void {
     const cwd = std.Io.Dir.cwd();
-    // Renamed first, so a plugin in use is left whole
+    // Renamed first, so a plugin in use stays whole
     const gone = try std.fmt.allocPrint(a, "{s}\\.{s}.gone", .{ std.fs.path.dirname(have.folder) orelse ".", have.id });
     cwd.deleteTree(io, gone) catch {};
     cwd.rename(have.folder, cwd, gone, io) catch |err| return switch (err) {
@@ -400,7 +392,7 @@ fn takeOut(a: Allocator, io: std.Io, have: *const Installed, why: *Why) Error!vo
     cwd.deleteTree(io, gone) catch {};
 }
 
-/// Takes out the essentials the site no longer has for this Wraith, which nobody picked, but for those another plugin needs.
+/// Removes essentials the site dropped, unless another plugin needs them. Plugins the player picked stay.
 fn takeOutGone(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, changes: *std.ArrayList(Change), problems: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     if (c.missing != null) return;
     const all = try installed(a, place.api, io, place.plugins);
@@ -419,13 +411,12 @@ fn takeOutGone(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place
     }
 }
 
-/// What `prepare` did, and what it couldn't.
 pub const Prepared = struct {
     changes: []const Change,
     problems: []const []const u8,
 };
 
-/// Before a game is played: installs or updates its essentials, takes out those the site no longer has, replaces or takes out releases the catalog pulled or disabled, and if `all`, updates its other plugins. What can't be done is skipped, so it never stops the game.
+/// Run before a game starts. Installs and updates its essentials, and replaces or removes releases the site dropped or disabled. With `all`, updates the other plugins too. Failures are skipped, so the game still starts.
 pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place, here: plugins.games.Here, all: bool) error{OutOfMemory}!Prepared {
     var changes: std.ArrayList(Change) = .empty;
     var problems: std.ArrayList([]const u8) = .empty;
@@ -433,7 +424,7 @@ pub fn prepare(a: Allocator, io: std.Io, c: *const catalog.Catalog, place: Place
     for (try essentials.forGame(a, &c.plugins, here)) |r| {
         const id = r.manifest.id.slice();
         if (isBuiltin(place, id)) continue;
-        // One from elsewhere was picked over it
+        // The player picked one from elsewhere
         if (find(try installed(a, place.api, io, place.plugins), id)) |have| if (have.record == null or !have.record.?.isFrom(Repository.site)) continue;
         const done = add(a, io, c, place, id, null, Repository.site, true, &why) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -481,7 +472,7 @@ const tests = struct {
 
     const testing = std.testing;
 
-    /// A test catalog of packages it makes in `top`.
+    /// Makes its packages in `top`.
     const Site = struct {
         a: Allocator,
         api: *const Api,
@@ -491,10 +482,10 @@ const tests = struct {
         disabled: []const u8 = "",
         pulled: []const u8 = "",
 
-        /// Whether its files are said by name, as beside the index.
+        /// Lists files as if beside the index.
         is_beside: bool = false,
 
-        /// Packs a plugin called `name` and lists it, with `more` of its `Wraith.Plugin` and its `targets`.
+        /// `more` goes in its `Wraith.Plugin`.
         fn publish(s: *Site, name: []const u8, version: []const u8, essential: bool, more: []const u8, targets: []const u8) ![]const u8 {
             const a = s.a;
             var why: []const u8 = "";
@@ -554,7 +545,7 @@ const tests = struct {
         try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\" };" });
         try testing.expectError(error.Failed, remove(a, io, place, "example.mine", &why));
 
-        // A Unity game gets its essential, and again once it's uninstalled
+        // A Unity game gets its essential, and again after it's uninstalled
         const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
         const outcome = try prepare(a, io, &c, place, here, false);
         try testing.expectEqual(0, outcome.problems.len);
@@ -564,7 +555,7 @@ const tests = struct {
         try testing.expectEqual(null, try versionOf(a, io, place, "example.unity"));
         try testing.expectEqual(1, (try prepare(a, io, &c, place, here, false)).changes.len);
 
-        // Updated, with everything else, only when told to
+        // The rest only update when told to
         site.releases.clearRetainingCapacity();
         _ = try site.publish("Base", "1.0", false, "", "");
         _ = try site.publish("Tools", "1.1", false, "", "");
@@ -574,7 +565,7 @@ const tests = struct {
         try testing.expectEqual(1, (try prepare(a, io, &c, place, here, true)).changes.len);
         try testing.expectEqualStrings("1.1", (try versionOf(a, io, place, "example.tools")).?);
 
-        // Turned off, so it's updated even when the rest aren't
+        // Disabled, so it updates even when the rest don't
         site.releases.clearRetainingCapacity();
         _ = try site.publish("Base", "1.0", false, "", "");
         _ = try site.publish("Tools", "1.2", false, "", "");
@@ -620,13 +611,13 @@ const tests = struct {
         var c = try site.catalogOf();
         try testing.expectEqual(3, (try prepare(a, io, &c, place, here, false)).changes.len);
         _ = try add(a, io, &c, place, "example.picked", null, null, false, &why);
-        // As one's left by a Wraith whose ids were other
+        // Left by a Wraith that named ids differently
         try tmp.dir.createDirPath(io, "plugins/unity");
         try tmp.dir.writeFile(io, .{ .sub_path = "plugins/unity/plugin.skry", .data = "namespace UnityPlugin;\nconst plugin: Wraith.Plugin = { title: \"Unity\", id: \"unity\", version: \"0.5\" };" });
         try writeRecord(a, io, try std.fs.path.join(a, &.{ place.plugins, "unity" }), .{ .version = "0.5", .sha256 = "", .essential = true }, &why);
         try testing.expectEqualStrings("0.5", (try versionOf(a, io, place, "unity")).?);
 
-        // Without the site's list nothing goes
+        // Without the site's list nothing is removed
         const none: catalog.Catalog = blk: {
             var x: catalog.Catalog = .none;
             x.missing = "offline";
@@ -736,7 +727,7 @@ const tests = struct {
             try testing.expectEqualStrings("1.0", again[0].was.?);
         }
 
-        // It's from a file, so it's taken out as others are
+        // One from a file can be removed like any other
         try testing.expectEqual(null, (try recordIn(a, io, try std.fs.path.join(a, &.{ place.plugins, "example.mine" }))).?.repository);
         try testing.expectEqual(1, (try remove(a, io, place, "example.mine", &why)).len);
 
@@ -782,7 +773,7 @@ const tests = struct {
         for ([_][]const u8{ "example.base", "example.mid", "example.top" }) |id| try testing.expectEqual(null, try versionOf(a, io, place, id));
         try testing.expectEqualStrings("1.0", (try versionOf(a, io, place, "example.other")).?);
 
-        // One put there by hand needs it, so nothing goes
+        // One put there by hand needs it, so nothing is removed
         _ = try add(a, io, &c, place, "example.mid", null, null, false, &why);
         try tmp.dir.createDirPath(io, "plugins/mine");
         try tmp.dir.writeFile(io, .{ .sub_path = "plugins/mine/plugin.skry", .data = "namespace Example.Mine;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.0\", depends: { { id: \"example.mid\" } } };" });
@@ -831,7 +822,7 @@ const tests = struct {
         const here: plugins.games.Here = .{ .ids = &.{"steam.1"}, .engine = "unity" };
         try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);
 
-        // Installed from the site, so another's newer one isn't taken for it
+        // It's from the site, so another's newer release is ignored
         _ = try remove(a, io, place, "example.base", &why);
         _ = try add(a, io, &c, place, "example.base", null, Repository.site, false, &why);
         try testing.expectEqual(0, (try prepare(a, io, &c, place, here, true)).changes.len);

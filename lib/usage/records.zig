@@ -4,20 +4,18 @@ const std = @import("std");
 const atomic = @import("lib_atomic");
 const pages = @import("pages.zig");
 
-/// `T` has `owner`, `name`, `next: ?*T` and `same`, which compares what else it's found by.
+/// `T` has `owner`, `name`, `next: ?*T` and `same`, which compares the rest of its key.
 pub fn Records(comptime T: type) type {
     return struct {
         const Self = @This();
 
         first_: atomic.Value(?*T) = .init(null),
 
-        /// Held to add one.
         lock: atomic.SpinLock = .{},
 
-        /// Straight from pages, so it counts itself nowhere.
+        /// Straight from pages, so no heap counts it.
         arena: std.heap.ArenaAllocator = .init(pages.allocator),
 
-        /// The one matching `key`, or a new one made from it.
         pub fn find(s: *Self, key: T) error{OutOfMemory}!*T {
             s.lock.lock();
             defer s.lock.unlock();
@@ -35,7 +33,7 @@ pub fn Records(comptime T: type) type {
             return r;
         }
 
-        /// The newest, its `next` the one before.
+        /// The newest, with older ones in `next`.
         pub fn first(s: *const Self) ?*T {
             return s.first_.load(.acquire);
         }

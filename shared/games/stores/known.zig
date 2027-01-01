@@ -1,4 +1,4 @@
-//! Games Wraith knows in any store, so their settings and plugins are shared. Has their files, Steam ids and launchers.
+//! Games Wraith recognizes in any store, so settings and plugins are shared.
 
 const std = @import("std");
 
@@ -6,7 +6,6 @@ pub const Game = struct {
     id: []const u8,
     label: []const u8,
 
-    /// Its own launcher, if that isn't the game.
     boot: ?[]const u8 = null,
 
     /// The exe to attach to.
@@ -17,16 +16,15 @@ pub const Game = struct {
     launchers: []const Launcher = &.{},
 };
 
-/// Its own installer's uninstall entry.
 pub const Installer = struct {
     /// Under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, 32-bit view.
     uninstall: []const u8,
 
-    /// The game's folder is this many levels up from the entry's `DisplayIcon`.
+    /// How many levels up the game's folder is from the entry's `DisplayIcon`.
     icon_depth: usize,
 };
 
-/// A third-party launcher that starts it. Its config being there means it's set up.
+/// Set up if its config exists.
 pub const Launcher = struct {
     name: []const u8,
 

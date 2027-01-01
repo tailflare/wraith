@@ -3,7 +3,7 @@
 const kit = @import("lib_ui");
 const paint = kit.paint;
 
-/// Over the ground of `r`. It stays where it is as the page scrolls.
+/// Doesn't scroll with the page.
 pub fn draw(ui: *kit.Widgets, r: paint.Rect) void {
     const p = ui.p;
     const t = &ui.theme.colors;

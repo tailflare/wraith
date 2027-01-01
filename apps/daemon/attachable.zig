@@ -1,4 +1,4 @@
-//! Finds installed games that are running, by the exes running from their folders.
+//! Finds running installed games by their exes' folders.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,7 +10,6 @@ const Image = @import("processes.zig").Image;
 const Candidate = struct {
     image: *const Image,
 
-    /// The exe is known to be the game's.
     known: bool,
 
     size: u64,
@@ -20,7 +19,7 @@ const Candidate = struct {
     }
 };
 
-/// Which of `installs` are running, with the known game exe, or else the biggest. Results point into `installs` and `images`.
+/// Running `installs`, each with its known or biggest exe. Points into `installs` and `images`.
 pub fn find(a: std.mem.Allocator, io: std.Io, installs: []const W.Install, images: []const Image) error{OutOfMemory}![]C.Attachable {
     const best = try a.alloc(?Candidate, installs.len);
     defer a.free(best);
@@ -37,7 +36,7 @@ pub fn find(a: std.mem.Allocator, io: std.Io, installs: []const W.Install, image
     return out.toOwnedSlice(a);
 }
 
-/// The install with this exe, or else the deepest folder containing it, as they can be nested.
+/// Matches the exe, else the deepest folder, as they can be nested.
 fn ownerOf(installs: []const W.Install, path: []const u8) ?usize {
     var found: ?usize = null;
     for (installs, 0..) |*g, i| {
@@ -46,7 +45,7 @@ fn ownerOf(installs: []const W.Install, path: []const u8) ?usize {
         if (games.detect.exes.isIn(g.dir.slice(), path) and (found == null or g.dir.len > installs[found.?].dir.len)) found = i;
     }
     const g = &installs[found orelse return null];
-    // Its launcher, which starts the game
+    // The game's launcher, so skip it
     if (g.launch.gameExe.optional() != null) if (games.stores.exeOf(g.launch.start)) |starts| if (os.path.same(starts, path)) return null;
     return found;
 }

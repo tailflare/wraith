@@ -30,7 +30,7 @@ fn value(arena: std.mem.Allocator, key: []const u8, name: []const u8) stores.Err
     return os.registry.stringAlloc(arena, .machine, .x86, key, name) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-/// The game's own info, else a DLC's, which has the game's id but not its name.
+/// The game's own info, or a DLC's, which has the game's id but not its name.
 pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, _: stores.Places) stores.Error!?stores.Found {
     var dirs = os.path.ancestors(exe, files.max_depth);
     while (dirs.next()) |dir| {

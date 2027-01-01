@@ -1,9 +1,7 @@
-//! How an entity's marked in the game.
-
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
 
-/// Its box, or a point where it is if it has none, with its name above.
+/// With its name above. A point if it has no box.
 pub fn mark(d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, entity: W.EntityId, color: u32, thickness: f32) void {
     const above = if (scene.components(W.Bounds).read(view, entity)) |box| above: {
         world.box(box.min, box.max, color, thickness);

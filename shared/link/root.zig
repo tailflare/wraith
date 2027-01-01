@@ -1,17 +1,16 @@
-//! What the daemon and a game's runtime say to each other: the link conversation's types and unit.
+//! What the daemon and a game's runtime say to each other.
 
 const std = @import("std");
 const Unit = @import("shared_units");
 
-/// Generated from `link.skry`.
 pub const Link = @import("wraith_link").Wraith.Link;
 
-/// The conversation's unit, which has the API's too, for RPC.
+/// Includes the API's.
 pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
     return .of(gpa, "Wraith.Link");
 }
 
-/// `unit`, from what `api` has already read. `api` has to outlast it.
+/// Reuses what `api` has read. `api` must outlast it.
 pub fn unitIn(api: *const Unit) error{Unsupported}!Unit {
     return api.other("Wraith.Link");
 }

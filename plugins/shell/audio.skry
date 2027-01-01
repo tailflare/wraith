@@ -5,7 +5,7 @@ namespace Wraith.Shell;
     [Label("Mute the game")]
     mute: []const Ui.Chord,
 
-    /// When the game's heard. Plugins' sounds always play. The key and the workbench's button unmute it even with Never.
+    /// When the game can be heard. Plugins' sounds always play. The key and the workbench's button unmute even with Never.
     [Label("Game sound")]
     heard: When = always,
 }

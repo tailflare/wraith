@@ -1,5 +1,5 @@
-//! `wraith-setup.exe`: installs Wraith for this user, downloading its newest release. `--uninstall` takes it out.
-//! It's also each release's `Wraith.exe`, which opens the launcher when it's in an install.
+//! `wraith-setup.exe`: installs Wraith for this user. `--uninstall` removes it.
+//! Also a release's `Wraith.exe`, which opens the launcher.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -25,7 +25,7 @@ const atomic = os.atomic;
 
 const log = std.log.scoped(.setup);
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = core;
 }
@@ -56,7 +56,7 @@ pub fn main(init: std.process.Init) !u8 {
     const self = try os.Library.pathAlloc(null, arena);
     const self_dir = std.fs.path.dirname(self) orelse ".";
 
-    // In an install it's what opens the launcher, given anything but setup's own arguments
+    // In an install, open the launcher unless given setup's arguments
     const here: Install = .{ .dir = self_dir };
     const in_install = try here.version(arena, io) != null;
     if (in_install and (args.len < 2 or !std.mem.eql(u8, args[1], "--uninstall"))) return openLauncher(arena, io, here, args[1..]);
@@ -87,7 +87,7 @@ pub fn main(init: std.process.Init) !u8 {
     _ = Com.CoInitializeEx(null, @bitCast(Com.COINIT{ .COINIT_APARTMENTTHREADED = true }));
     defer Com.CoUninitialize();
     const places: Setup.Places = .{ .start_menu = try os.shell.folderAlloc(arena, .start_menu), .desktop = try os.shell.folderAlloc(arena, .desktop) };
-    // The copy `handOff` made goes as it ends
+    // The copy deletes itself
     defer if (a.uninstall and std.mem.startsWith(u8, std.fs.path.basename(self), copy_prefix)) deleteLater(arena, self);
     var app: App = .{ .gpa = gpa, .io = io, .places = places, .delete_data = a.delete_data };
     defer app.deinit();
@@ -96,12 +96,12 @@ pub fn main(init: std.process.Init) !u8 {
             if (!a.quiet) message(arena, "Wraith isn't installed.");
             return 1;
         };
-        // An exe can't delete itself, so a copy outside does it
+        // An exe can't delete itself, so a copy does
         if (std.ascii.eqlIgnoreCase(self_dir, std.mem.trimEnd(u8, dir, "\\/"))) return handOff(arena, io, self, dir, a);
         app.mode = .uninstall;
         try app.setDir(dir);
     } else if (try Setup.registered(arena, io, places)) |found| {
-        // The daemon updates Wraith, so setup only offers to take it out
+        // The daemon updates Wraith, so only offer to uninstall
         if (a.quiet) return 1;
         app.mode = .uninstall;
         app.installed = true;
@@ -129,7 +129,6 @@ pub fn main(init: std.process.Init) !u8 {
     return if (app.page.load(.acquire) == .done) 0 else 1;
 }
 
-/// The current version's launcher, given `args`.
 fn openLauncher(arena: std.mem.Allocator, io: std.Io, here: Install, args: []const []const u8) u8 {
     const bin = (here.bin(arena, io) catch null) orelse return 1;
     const exe = std.fs.path.join(arena, &.{ bin, "wraith-launcher.exe" }) catch return 1;
@@ -143,15 +142,15 @@ fn openLauncher(arena: std.mem.Allocator, io: std.Io, here: Install, args: []con
 
 const copy_prefix = "wraith-uninstall-";
 
-/// Deletes `self` once it's ended, through cmd, as an exe can't delete itself.
+/// After it exits, using cmd.
 fn deleteLater(arena: std.mem.Allocator, self: []const u8) void {
     const cmd = (os.process.envAlloc(arena, "ComSpec") catch return) orelse return;
-    // Two seconds, by pinging, as `timeout` needs a console
+    // Waits two seconds, as `timeout` needs a console
     const started = os.process.spawn(arena, cmd, &.{ "/c", "ping", "-n", "3", "127.0.0.1", ">", "nul", "&", "del", "/f", "/q", self }, .{ .detached = true }) catch return;
     started.close();
 }
 
-/// A copy of this exe in the temp folder runs the uninstall, so this one can go.
+/// Uninstalls from a copy in the temp folder, so this one can go.
 fn handOff(arena: std.mem.Allocator, io: std.Io, self: []const u8, dir: []const u8, a: Args) !u8 {
     const temp = try os.process.envAlloc(arena, "TEMP") orelse return error.Unexpected;
     const copy = try std.fmt.allocPrint(arena, "{s}\\{s}{d}.exe", .{ temp, copy_prefix, std.os.windows.GetCurrentProcessId() });
@@ -177,17 +176,17 @@ fn message(arena: std.mem.Allocator, text: []const u8) void {
 
 const Page = enum(u8) { ask, busy, done, failed };
 
-/// What the window shows, and the work, on its own thread while the window shows.
+/// The work runs on its own thread.
 const App = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
     places: Setup.Places,
     mode: enum { install, uninstall } = .install,
 
-    /// Setup was run with Wraith installed, so it offers to uninstall it.
+    /// Was before setup, so offer to uninstall.
     installed: bool = false,
 
-    // The window's thread's, read by the work as it starts
+    // Window thread. The work reads them at its start
     on_path: bool = true,
     on_desktop: bool = true,
     delete_data: bool,
@@ -202,13 +201,13 @@ const App = struct {
     done: atomic.Value(u64) = .init(0),
     total: atomic.Value(u64) = .init(0),
 
-    /// The work's, set before `page` says it's over.
+    /// Set by the work thread before `page`.
     arena: ?std.heap.ArenaAllocator = null,
     version: []const u8 = "",
     why: []const u8 = "",
     thread: ?std.Thread = null,
 
-    // The window's thread's, while the folder's picked
+    // Window thread only, while picking
     picker: ?*Picker = null,
     picking: ?*kit.Panel = null,
 
@@ -217,7 +216,7 @@ const App = struct {
 
     window: *kit.Window = undefined,
 
-    /// The window's, for the licences' too.
+    /// Also for the licences window.
     surface: kit.Surface.Options = undefined,
     licenses: ?about.LicensesWindow = null,
 
@@ -246,7 +245,7 @@ const App = struct {
         var system: kit.fonts.System = .open(app.io);
         defer system.close(app.io);
         app.surface = .{ .system = &system, .theme = try .parse(arena, resources.themeCalled("neon").json) };
-        // Closed while the fonts it uses are open
+        // Before the fonts it uses
         defer if (app.licenses) |*l| {
             l.deinit();
             app.licenses = null;
@@ -338,7 +337,7 @@ const App = struct {
         app.done.store(done, .monotonic);
     }
 
-    // Picking the folder, on the window's thread
+    // Folder picker. Window thread only
 
     fn startPicker(app: *App) !void {
         if (app.picker != null) return;
@@ -358,7 +357,7 @@ const App = struct {
         app.picker = null;
     }
 
-    /// On its reader's thread.
+    /// On the picker's reader thread.
     fn heardPicker(ctx: *anyopaque) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         app.picker_news.store(true, .release);
@@ -371,7 +370,6 @@ const App = struct {
         p.build(ui.with(.{ .width = 660, .spacing = 10 }).dialog("INSTALL FOLDER", .init(p, Picker.cancel)));
     }
 
-    /// Shows the picker, if it's open.
     fn pick(app: *App, ui: *kit.Widgets, all: Rect) void {
         const panel = app.picking orelse return;
         if (app.picker_news.swap(false, .acq_rel)) panel.changed();
@@ -381,7 +379,7 @@ const App = struct {
         app.dropPicker();
     }
 
-    /// A `Wraith` folder in `picked`, unless it's one already.
+    /// Adds `Wraith`, unless it's called that.
     fn setPicked(app: *App, picked: []const u8) !void {
         if (std.ascii.eqlIgnoreCase(std.fs.path.basename(picked), "Wraith")) return app.setDir(picked);
         const dir = try std.fs.path.join(app.gpa, &.{ picked, "Wraith" });
@@ -389,7 +387,7 @@ const App = struct {
         try app.setDir(dir);
     }
 
-    // The window's thread's
+    // Window thread only
 
     fn draw(ctx: *anyopaque, s: *kit.Surface) void {
         const app: *App = @ptrCast(@alignCast(ctx));
@@ -416,13 +414,12 @@ const App = struct {
         }
     }
 
-    /// What's used and whose, in a window beside this.
+    /// In their own window.
     fn showLicenses(app: *App) void {
         if (app.licenses == null) app.licenses = .init(app.gpa);
         app.licenses.?.show(app.surface) catch |err| log.err("the licences can't be shown: {t}", .{err});
     }
 
-    /// Below the rest, in the middle of the foot.
     fn licensesButton(app: *App, ui: *kit.Widgets, foot: Rect) void {
         const w = 140;
         if (ui.button("licences", .{ .x = foot.x + (foot.w - w) / 2, .y = foot.y, .w = w, .h = foot.h }, .edge, "LICENCES")) app.showLicenses();
@@ -493,7 +490,6 @@ const App = struct {
         }
     }
 
-    /// A tick box with its label, centred on `middle`.
     fn ticked(ui: *kit.Widgets, id: [*:0]const u8, middle: f32, y: f32, label: []const u8, on: *bool) void {
         const s = ui.body(14).in(ui.theme.colors.soft);
         const w = kit.Widgets.tick_w + 10 + s.width(label);

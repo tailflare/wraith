@@ -1,4 +1,4 @@
-//! Whether to go into a game that has anti-cheat, or while some runs on the PC.
+//! Asks before attaching with anti-cheat in the game or on the PC.
 
 const std = @import("std");
 const kit = @import("lib_ui");

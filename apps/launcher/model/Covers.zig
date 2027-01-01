@@ -1,4 +1,4 @@
-//! Game pictures, tall for cards and wide for game pages. Loaded when first drawn, and dropped when enough others have been.
+//! Game pictures, loaded when first drawn and dropped after enough others. Tall for cards, wide for pages.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -8,10 +8,10 @@ const C = @import("shared_commands").Commands;
 
 const Covers = @This();
 
-/// Any thread's.
+/// Any thread.
 a: std.mem.Allocator,
 
-/// Signaled when one is needed, on the thread drawing it.
+/// Signaled by the drawing thread when one is needed.
 bell: *os.sync.Signal,
 
 /// Guards everything here.
@@ -19,10 +19,9 @@ lock: os.sync.Mutex = .{},
 all: std.array_hash_map.Custom(Key, *Cover, Key.Context, true) = .empty,
 frame: u64 = 1,
 
-/// The display scale, for how big to load them.
+/// Decides the size to load.
 scale: f32 = 1,
 
-/// How many to keep loaded.
 const max_covers = 128;
 
 pub const Shape = C.Shape;
@@ -42,7 +41,7 @@ const Key = struct {
     };
 };
 
-/// A game's, for as long as `Covers` is.
+/// Valid as long as `Covers`.
 pub const Cover = struct {
     covers: *Covers,
     id: []const u8,
@@ -50,7 +49,7 @@ pub const Cover = struct {
     state: enum { unseen, wanted, asked, here, none } = .unseen,
     image: ?*Image = null,
 
-    /// It's changed since it was asked for.
+    /// Changed since it was requested.
     stale: bool = false,
 
     /// The last frame it was drawn in.
@@ -81,7 +80,6 @@ pub fn deinit(c: *Covers) void {
     c.all.deinit(c.a);
 }
 
-/// Game `id`'s.
 pub fn of(c: *Covers, id: []const u8, shape: Shape) error{OutOfMemory}!*Cover {
     c.lock.lock();
     defer c.lock.unlock();
@@ -94,7 +92,7 @@ pub fn of(c: *Covers, id: []const u8, shape: Shape) error{OutOfMemory}!*Cover {
     return x;
 }
 
-/// Before each frame is drawn, at the display's `scale`.
+/// Call before each frame.
 pub fn begin(c: *Covers, scale: f32) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -102,7 +100,7 @@ pub fn begin(c: *Covers, scale: f32) void {
     c.scale = scale;
 }
 
-/// The next one to load: the most recently seen, then the first requested.
+/// The most recently drawn first, then the first requested.
 pub fn next(c: *Covers) ?*Cover {
     c.lock.lock();
     defer c.lock.unlock();
@@ -114,12 +112,12 @@ pub fn next(c: *Covers) ?*Cover {
     return best;
 }
 
-/// What `next`'s file is, read here, or null if it has none.
+/// `file` is the answer for `next`'s cover.
 pub fn give(c: *Covers, x: *Cover, file: ?[]const u8) void {
     c.lock.lock();
     const scale = c.scale;
     c.lock.unlock();
-    // The biggest they're drawn
+    // The largest it's drawn
     const most: math.Size = if (x.shape == .wide) .{ .width = 1920, .height = 1080 } else .{ .width = @ceil(240 * scale), .height = @ceil(320 * scale) };
     const image = if (file) |f| Image.read(c.a, f, most) catch null else null;
     c.lock.lock();
@@ -130,7 +128,7 @@ pub fn give(c: *Covers, x: *Cover, file: ?[]const u8) void {
     c.trim();
 }
 
-/// Game `id`'s have changed, so they're requested again as they're next drawn.
+/// Changed, so ask again when drawn.
 pub fn forget(c: *Covers, id: []const u8) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -148,14 +146,14 @@ fn drop(_: *Covers, x: *Cover) void {
     x.stale = false;
 }
 
-/// The request failed, so it's requested again when it's next drawn.
+/// Failed, so try again when drawn.
 pub fn unasked(c: *Covers, x: *Cover) void {
     c.lock.lock();
     defer c.lock.unlock();
     x.state = .unseen;
 }
 
-/// Frees the one seen longest ago, if there are too many and it's not on the screen.
+/// Frees the least recently drawn if there are too many, unless it's visible.
 fn trim(c: *Covers) void {
     var count: usize = 0;
     var oldest: ?*Cover = null;
@@ -194,7 +192,7 @@ const tests = struct {
         c.give(one, file);
         one.look().?.release();
 
-        // Changed once it's here, and as it's asked for
+        // Changed after loading, then while loading
         c.forget("one");
         try std.testing.expectEqual(null, one.look());
         try std.testing.expectEqual(one, c.next().?);

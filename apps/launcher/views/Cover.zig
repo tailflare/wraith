@@ -1,4 +1,4 @@
-//! A game's cover. Valid until the panel is rebuilt, on the drawing thread.
+//! A game's cover. Valid until the panel rebuilds. Drawing thread only.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -16,20 +16,19 @@ const Cover = @This();
 a: std.mem.Allocator,
 cover: *Covers.Cover,
 
-/// Its own.
+/// A copy.
 name: []const u8,
 
 palette: colors.Palette,
 live: bool,
 
-/// It has anti-cheat.
 guarded: bool,
 
 starting: Starting,
 
 const Of = struct { cover: *Covers.Cover, name: []const u8, palette: colors.Palette, live: bool, guarded: bool, starting: Starting };
 
-/// Takes `of.starting`, even if it fails.
+/// Owns `of.starting`, even on failure.
 pub fn create(a: std.mem.Allocator, of: Of) !*Cover {
     errdefer of.starting.deinit();
     const f = try a.create(Cover);
@@ -89,7 +88,7 @@ const Face = struct {
     }
 };
 
-/// Its emblem and its name, for a game with no picture.
+/// An emblem and name, without a picture.
 fn plain(f: *const Cover, d: Ui.Draw, size: Vec2f, top: f32, grown: f32, jolt: Jolt) void {
     const middle: Vec2f = Vec2f.add(.{ .x = size.x / 2, .y = top + size.y * 0.12 + 60 }, jolt.by);
     emblems.draw(d, f.cover.id, middle, 120 * grown, jolt.on(f.palette.sun), f.palette.ground);
@@ -112,14 +111,13 @@ fn plain(f: *const Cover, d: Ui.Draw, size: Vec2f, top: f32, grown: f32, jolt: J
     _ = d.text(at.add(jolt.by), f.name, style);
 }
 
-/// What a cover's drawn by as it glitches, in four steps as the mouse comes over it.
+/// Runs in four steps when the mouse moves over it.
 const Jolt = struct {
     by: Vec2f = .zero,
 
-    /// A tint over the whole picture.
     tint: ?u32 = null,
 
-    /// `t` from 0 to 1 through it.
+    /// `t` goes from 0 to 1.
     fn at(t: f32, d: Ui.Draw) Jolt {
         const steps = [_]Jolt{ .{ .by = .{ .x = -4, .y = 0 }, .tint = d.colors().second }, .{ .by = .{ .x = 3, .y = -1 } }, .{ .by = .{ .x = -2, .y = 1 }, .tint = d.colors().accent }, .{ .by = .{ .x = 2, .y = 0 } } };
         return if (t >= 1) .{} else steps[@intFromFloat(t * steps.len)];

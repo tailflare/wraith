@@ -1,4 +1,4 @@
-//! What the CLI and the launcher ask of the daemon: the commands conversation's types and unit.
+//! What the CLI and the launcher ask the daemon.
 
 const std = @import("std");
 const Unit = @import("shared_units");
@@ -6,7 +6,7 @@ const Unit = @import("shared_units");
 /// Generated from `commands.skry`.
 pub const Commands = @import("wraith_commands").Wraith.Commands;
 
-/// The conversation's unit, which has the link's and the API's too, for RPC.
+/// Includes the link's and the API's.
 pub fn unit(gpa: std.mem.Allocator) Unit.Error!Unit {
     return .of(gpa, "Wraith.Commands");
 }

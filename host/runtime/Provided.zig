@@ -1,4 +1,4 @@
-//! `Wraith.Plugins` for one plugin. Provided objects are guarded, so dropping one refuses calls and waits out those running.
+//! `Wraith.Plugins` for one plugin. Dropping a provided object refuses new calls and waits for running ones.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,24 +22,23 @@ const log = std.log.scoped(.plugins);
 
 plugin: *Plugin,
 
-/// The owner of what it provides.
 things: *Things,
 
-/// Each provided object's guards, freed with it, as its dependents may hold the object till then.
+/// Freed with this, as dependents may hold the objects until then.
 guarded: std.ArrayList(*Guarded) = .empty,
 
-/// Plugins the project's code got something from, which stay loaded till it ends.
+/// Used by the project's code. They stay loaded until it ends.
 using: std.ArrayList(*Plugins.Entry) = .empty,
 
 lock: os.sync.Mutex = .{},
 
-/// A provided object's own owner, under its plugin's, with guards for it.
+/// A provided object's owner, under its plugin's, with its guards.
 const Guarded = struct {
     owner: rt.Owner,
     guards: *skry_rt.Guards,
 };
 
-/// Once nothing of its dependents' runs.
+/// Call once no dependent's code runs.
 pub fn deinit(p: *Provided) void {
     const a = p.plugin.host.a;
     for (p.guarded.items) |g| {
@@ -51,7 +50,7 @@ pub fn deinit(p: *Provided) void {
     p.using.deinit(a);
 }
 
-/// Its code never ended, so what it uses never unloads.
+/// Its code never ended, so the plugins it uses never unload.
 pub fn stay(p: *Provided) void {
     for (p.using.items) |e| e.plugin.?.is_stuck = true;
     p.letGo();
@@ -61,7 +60,7 @@ fn letGo(p: *Provided) void {
     while (p.using.pop()) |e| p.plugin.host.scripts.?.letGo(e);
 }
 
-/// The id of a plugin it uses that's stopping, so its code has to end.
+/// A plugin it uses that's stopping, so its code has to end.
 pub fn leaving(p: *Provided) ?[]const u8 {
     p.lock.lock();
     defer p.lock.unlock();
@@ -69,11 +68,11 @@ pub fn leaving(p: *Provided) ?[]const u8 {
     return null;
 }
 
-/// What one plugin gives, the newest of a trait counting.
+/// One plugin's. The newest for a trait is used.
 pub const List = Things.Newest(Given, unheard);
 
 const Given = struct {
-    /// Its trait's. The name's its code's own.
+    /// Its name belongs to the plugin's code.
     of: Skry.TypeId,
 
     it: Skry.Any,
@@ -102,7 +101,7 @@ pub fn provide(p: *Provided, T: Skry.TypeId, it: Skry.Any) Skry.Owned {
     });
 }
 
-/// `it`, wrapped so calls into it stop once its own owner closes.
+/// Refuses calls into `it` once its own owner closes.
 fn guard(p: *Provided, T: Skry.TypeId, it: Skry.Any) !struct { it: Skry.Any, guarded: *Guarded } {
     const l = &p.plugin.lifetime;
     const a = p.plugin.host.a;
@@ -121,7 +120,7 @@ fn guard(p: *Provided, T: Skry.TypeId, it: Skry.Any) !struct { it: Skry.Any, gua
     return .{ .it = .{ .self = @ptrFromInt(wrapped[0]), .table = @ptrFromInt(wrapped[1]) }, .guarded = g };
 }
 
-/// What `provide` gives: ending it stops what it provided being got, and calls into it.
+/// From `provide`. Ending it withdraws the object and refuses calls.
 const Provision = struct {
     thing: Things.Thing,
     a: std.mem.Allocator,
@@ -219,12 +218,12 @@ fn bridgeTo(p: *Provided, a: std.mem.Allocator, from: *Plugin, of: [2]Skry.TypeI
     const theirs = try sideOf(a, from, of[1], why);
     const found = try p.plugin.host.bridges.between(a, .{ .unit = mine.unit, .variant = mine.variant }, .{ .unit = theirs.unit, .variant = theirs.variant }, why) orelse return error.Failed;
     if (found.first == .old) return .{ found.bridge, .new };
-    // It's enough if only what the library uses is newer
+    // The libraries it uses can be newer
     if (!try hasAll(a, theirs.unit, mine.unit)) return fail(a, why, "it needs a newer {s}", .{mine.name});
     return .{ found.bridge, .old };
 }
 
-/// Whether `there` can take the place of `here`, another version of its library, apart from what that uses.
+/// `there` can replace `here`, another version of its library. Ignores the libraries they use.
 fn hasAll(a: std.mem.Allocator, there: *const lang.Unit, here: *const lang.Unit) error{OutOfMemory}!bool {
     for (here.decls, 0..) |d, i| {
         if (d.instance != null or d.visibility != .public or here.libraryOf(@fromBackingInt(@intCast(i))) != null) continue;
@@ -234,7 +233,7 @@ fn hasAll(a: std.mem.Allocator, there: *const lang.Unit, here: *const lang.Unit)
     return true;
 }
 
-/// The library `plugin`'s code has trait `T` from.
+/// Declares `T` in `plugin`'s code.
 fn sideOf(a: std.mem.Allocator, plugin: *Plugin, T: Skry.TypeId, why: *[]const u8) error{ OutOfMemory, Failed }!Side {
     const name = T.name.slice();
     const all = plugin.host.scripts;
@@ -283,6 +282,10 @@ pub fn list(p: *Provided) Skry.Promise(skry.Slice(W.PluginInfo)) {
 
 pub fn set(p: *Provided, id: []const u8, on: bool) Skry.Promise(W.PluginError) {
     return p.plugin.host.plugins.set(id, on);
+}
+
+pub fn licenses(p: *Provided, id: []const u8) Skry.Promise(Plugins.Control.Licenses) {
+    return p.plugin.host.plugins.licenses(id);
 }
 
 pub fn writePackage(p: *Provided, path: []const u8, files: []const W.FileData) Skry.Promise(W.PackageError) {

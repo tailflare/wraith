@@ -1,4 +1,4 @@
-//! What screens are built with: the model, click handlers and shared parts.
+//! What screens are built from.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -56,7 +56,7 @@ pub fn picked(p: Page, comptime func: anytype, args: anytype) !Picked {
 
 // Parts
 
-/// Starts a page with a title. Returns the places for its content and for things beside the title.
+/// Returns the content area, and the one beside the title.
 pub fn titled(_: Page, ui: Ui.View, title: []const u8) struct { Ui.View, Ui.View } {
     const all = ui.with(.{ .padding = edge, .spacing = 18 }).column();
     const head = all.with(.{ .spacing = 14 }).flow();
@@ -64,7 +64,6 @@ pub fn titled(_: Page, ui: Ui.View, title: []const u8) struct { Ui.View, Ui.View
     return .{ all, head };
 }
 
-/// Under `title`.
 pub fn box(_: Page, ui: Ui.View, title: []const u8) Ui.View {
     const b = ui.with(.{ .spacing = 14 }).box();
     b.heading(title);
@@ -82,14 +81,14 @@ pub fn fact(_: Page, ui: Ui.View, what: []const u8) Ui.View {
     return f;
 }
 
-/// On or off, with what that does.
+/// Disabled while `on` is null.
 pub fn setting(_: Page, ui: Ui.View, label: []const u8, on: ?bool, about: []const u8, tip: []const u8, changed: Toggled) void {
     const s = ui.with(.{ .spacing = 0 }).column();
     s.with(.{ .enabled = on != null, .tip = .from(tip) }).toggle(label, on orelse false, changed);
     if (about.len > 0) s.with(.{ .tone = .quiet }).text(about);
 }
 
-/// What detection found of a game, in its colours.
+/// Tags for the engine and anti-cheat.
 pub fn found(p: Page, tags: Ui.View, size: Ui.Size, engine: ?W.EngineInfo, anticheat: []const W.AntiCheat) !void {
     if (engine) |e| tags.with(.{ .size = size, .tone = .second }).tag(try p.upper(try words.detected(p.a, e)));
     for (anticheat) |one| tags.with(.{ .size = size, .tone = .danger }).tag(try p.upper(one.label.slice()));

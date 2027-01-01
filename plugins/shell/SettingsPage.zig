@@ -1,5 +1,3 @@
-//! The Settings window.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const Settings = @import("shared_settings");

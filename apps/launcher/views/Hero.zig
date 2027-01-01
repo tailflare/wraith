@@ -16,7 +16,7 @@ a: std.mem.Allocator,
 cover: *Covers.Cover,
 starting: Starting,
 
-/// Takes `starting`, even if it fails.
+/// Owns `starting`, even on failure.
 pub fn create(a: std.mem.Allocator, cover: *Covers.Cover, starting: Starting) !*Hero {
     errdefer starting.deinit();
     const h = try a.create(Hero);
@@ -38,14 +38,14 @@ pub fn draw(h: *Hero, d: Ui.Draw, size: Vec2f) void {
     const now = h.starting.now(d);
     now.picture(d, size, Face{ .h = h, .image = image, .size = size }, Face.draw);
     if (image != null) {
-        // As the ground under the words
+        // Darker under the text
         d.shade(&all, .zero, .{ .x = size.x, .y = 0 }, &[_]Ui.ColorStop{
             .{ .at = 0, .color = colors.fade(ground, 0.88) },
             .{ .at = 0.4, .color = colors.fade(ground, 0.75) },
             .{ .at = 0.85, .color = colors.fade(ground, 0.1) },
         });
     }
-    // Beside the words
+    // Beside the text
     h.starting.draw(d, now, &all, .{ .x = size.x * 0.79, .y = size.y * 0.42 }, size.x * 0.38, @min(170, size.y * 0.5));
     const tube = [_]Vec2f{ .{ .x = 0, .y = size.y - 2 }, .{ .x = size.x, .y = size.y - 2 }, size, .{ .x = 0, .y = size.y } };
     const accent = d.colors().accent;
@@ -66,7 +66,7 @@ const Face = struct {
     }
 };
 
-/// A grid going off into the distance.
+/// Recedes into the distance.
 fn floor(d: Ui.Draw, size: Vec2f) void {
     const far = size.y - 110;
     const middle = size.x / 2;

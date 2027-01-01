@@ -1,11 +1,8 @@
-//! Matches names against a search, and ranks them.
-
 const std = @import("std");
 
-/// The most `of` gives.
 pub const worst = 4;
 
-/// How well `name` fits, 0 the best, or null if it hasn't each of the words in `text`.
+/// 0 is best. Null if it lacks a word of `text`.
 pub fn of(name: []const u8, text: []const u8) ?u32 {
     var it = std.mem.tokenizeScalar(u8, text, ' ');
     const first = it.next() orelse return 0;

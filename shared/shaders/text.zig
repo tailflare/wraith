@@ -10,7 +10,7 @@ pub const Error = error{ OutOfMemory, NotLoaded, Unknown, Broken };
 
 const spirv_magic = "\x03\x02\x23\x07";
 
-/// `folder` has the DLLs. The text is in `a`.
+/// `folder` has the DLLs. In `a`.
 pub fn of(a: Allocator, folder: []const u8, bytecode: []const u8) Error![]const u8 {
     if (std.mem.startsWith(u8, bytecode, spirv_magic)) return ofSpirv(a, folder, bytecode);
     if (std.mem.startsWith(u8, bytecode, "DXBC")) return ofDxil(a, folder, bytecode);

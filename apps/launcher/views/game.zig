@@ -1,4 +1,4 @@
-//! A game: playing it, its plugins, and how it starts.
+//! The game page: play, plugins, and launch options.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -44,7 +44,7 @@ fn back(p: Page, ui: Ui.View) !void {
     ui.with(.{ .size = .small }).button("← LIBRARY", try p.press(Model.go, .{ p.m, Model.Screen.library, "" }));
 }
 
-/// What it is, and playing it.
+/// The banner, with the play buttons.
 fn hero(p: Page, page: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {
     const m = p.m;
     const id = g.id.slice();
@@ -110,7 +110,7 @@ fn archOf(g: *const W.Install, s: ?*const Link.Session) ?W.Arch {
     return if (s) |x| x.arch else g.arch.get();
 }
 
-/// One of the game's plugins, from what's running or what would.
+/// From the running game, or what would load.
 const Row = struct {
     id: []const u8,
     title: []const u8,
@@ -122,15 +122,14 @@ const Row = struct {
     state: ?W.PluginState = null,
     replaces: ?W.PluginSource = null,
 
-    /// The titles of those that stop with it.
+    /// Plugins that stop with it.
     needed_by: []const []const u8 = &.{},
 
-    /// For this game, as it's picked.
+    /// For an added game, that depends on the game picked for it.
     fits: bool = true,
 
     const Kind = enum { installed, by_hand, dev, builtin, essential };
 
-    /// Turning it off asks first.
     fn warned(r: Row) bool {
         return r.kind == .builtin or r.kind == .essential or r.needed_by.len > 0;
     }
@@ -192,7 +191,6 @@ fn unsortedRows(p: Page) ![]Row {
     return out.items;
 }
 
-/// The titles of the installed plugins `ids` names.
 fn titlesOf(p: Page, game: *const Game, ids: []const skry.String) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (ids) |id| if (listing.find(game.listed.items, id.slice())) |l| if (l.installed.optional() != null) try out.append(p.a, l.manifest.plugin.title.slice());
@@ -207,7 +205,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     if (!game.listed.heard and !game.plugins.heard) return p.note(ui, "Loading...");
     const rows = try rowsOf(p);
     var mine: usize = 0;
-    // Built-ins that are off show with the rest, so they're found again
+    // Show disabled built-ins too, so they're easy to find
     for (rows) |r| if (r.fits and (r.kind != .builtin or !r.on)) {
         try row(p, ui, r);
         mine += 1;
@@ -274,13 +272,14 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
         head.with(.{ .tip = .from(tip) }).toggle("", true, try p.toggled(askOff, .{ game, id }));
     } else head.with(.{ .tip = .from(tip) }).toggle("", r.on, try p.toggled(Game.setPlugin, .{ game, id }));
     if (r.problem) |why| c.with(.{ .tone = .danger }).text(why) else if (r.summary) |summary| p.note(c, summary);
-    // From the list of every game's, so it names those for other games that go with it
+    // Warn about plugins for other games too
     if (r.kind == .installed) if (p.m.plugins.listingOf(r.id)) |l| {
         if (p.m.plugins.isBusy(id)) {
             c.with(.{ .size = .small, .tone = .main }).text("WORKING...");
         } else {
             const foot = c.with(.{ .spacing = 10 }).row();
             foot.gap();
+            try plugins_view.licensesButton(p, foot, l);
             try plugins_view.uninstallButton(p, foot, l);
             try plugins_view.uninstallWarning(p, c, l);
         }
@@ -307,7 +306,7 @@ fn askOff(game: *Game, id: []const u8, on: bool) void {
     game.warn(id);
 }
 
-/// What's installed or updated as the game starts.
+/// Happens when the game starts.
 fn updates(p: Page, ui: Ui.View) !void {
     var any = false;
     for (p.m.game.listed.items) |*l| any = any or startsWith(l);
@@ -336,7 +335,7 @@ fn changesSaid(p: Page, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(p.a, " when you play");
 }
 
-/// An essential that isn't installed, or an update to one that's on.
+/// A missing essential, or an update to an enabled plugin.
 fn startsWith(l: *const W.PluginListing) bool {
     return (l.essential and l.installed.optional() == null and l.supersededBy.optional() == null) or (listing.hasUpdate(l) and !l.off);
 }
@@ -348,7 +347,7 @@ fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !
         const said = try words.detected(p.a, e);
         if (e.file.optional()) |file| try gaveAway(p, engine, said, file) else engine.text(said);
     } else engine.text("Unknown");
-    // Those from a store are known by its id
+    // Store games are known by their id
     if (g.added) {
         const which = p.fact(box, "GAME ON WRAITH.IO").row();
         which.with(.{ .size = .small, .grow = 1 }).text(g.game.optional() orelse "Not picked");
@@ -360,7 +359,7 @@ fn details(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !
     p.fact(box, "ARCHITECTURE").text(if (archOf(g, s)) |arch| @tagName(arch) else "Unknown");
 }
 
-/// With the file that says so.
+/// With the file that shows it.
 fn gaveAway(_: Page, ui: Ui.View, what: []const u8, file: []const u8) !void {
     ui.text(what);
     ui.with(.{ .size = .small, .tone = .quiet }).text(file);
@@ -379,7 +378,7 @@ fn starts(p: Page, ui: Ui.View, g: *const W.Install) !void {
     p.fact(box, "ID").with(.{ .size = .small }).text(g.id.slice());
 }
 
-/// How Play and Reload go about it, and other ways in.
+/// How Play and Reload work, and other ways to attach.
 fn advanced(p: Page, ui: Ui.View, g: *const W.Install, s: ?*const Link.Session) !void {
     const m = p.m;
     const id = g.id.slice();

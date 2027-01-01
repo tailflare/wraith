@@ -1,4 +1,4 @@
-//! The site's catalog: its plugins, games, and names for engines, features and tags, each signed by a `.sig`. The last good copies are saved, so being offline doesn't stop anything.
+//! The site's catalog: its plugins, games, and names for engines, features and tags, all signed. The last good copies are saved for working offline.
 
 const std = @import("std");
 const build_info = @import("build_info");
@@ -22,19 +22,17 @@ pub const Error = Why.Error;
 pub const games_name = "games.json";
 pub const plugins_name = plugins.Index.file_name;
 
-/// The first `needed` are what a catalog can't do without.
+/// The first `needed` of these are required.
 const names = [_][]const u8{ plugins_name, games_name, "engines.json", "features.json", "tags.json" };
 const needed = 2;
 
-/// Where it is, and who signs it.
 pub const Source = struct {
-    /// A folder works too, as tests use.
+    /// Or a folder, as in tests.
     url: []const u8 = build_info.catalog,
 
-    /// Public.
     key: []const u8 = build_info.catalog_key,
 
-    /// The site, for links to plugins' pages.
+    /// For links to plugin pages.
     site: []const u8 = build_info.site,
 };
 
@@ -44,27 +42,24 @@ pub const Catalog = struct {
     /// `games.json`, for `idsOf` and `pictureOf`.
     games: []const u8,
 
-    /// `engines.json`, `features.json` and `tags.json`, each empty if there's none.
+    /// `engines.json`, `features.json` and `tags.json`. Empty if missing.
     engines: []const u8 = "",
     features: []const u8 = "",
     tags: []const u8 = "",
 
-    /// Why the saved copy is used instead of the site's, if it is.
+    /// Why the saved copy is used.
     offline: ?[]const u8 = null,
 
-    /// Why there's nothing of the site's, not even saved.
+    /// Why there's nothing, not even a saved copy.
     missing: ?[]const u8 = null,
 
-    /// Those the player added.
     others: []const Repository = &.{},
 
-    /// With nothing in it.
     pub const none: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = "" };
 
-    /// A repository's plugins.
     pub const Stock = struct { address: []const u8, plugins: *const W.PluginIndex };
 
-    /// Every repository's, the one at `first` before the rest and the site's before others'.
+    /// `first`'s, then the site's, then the others'.
     pub fn stocks(c: *const Catalog, a: std.mem.Allocator, first: []const u8) error{OutOfMemory}![]const Stock {
         const out = try a.alloc(Stock, c.others.len + 1);
         out[0] = .{ .address = Repository.site, .plugins = &c.plugins };
@@ -77,32 +72,30 @@ pub const Catalog = struct {
         return out;
     }
 
-    /// The plugins of the one at `address`, or null if it isn't the player's.
     pub fn stockOf(c: *const Catalog, address: []const u8) ?*const W.PluginIndex {
         if (std.mem.eql(u8, address, Repository.site)) return &c.plugins;
         for (c.others) |*o| if (Repository.same(o.added.address, address)) return &o.plugins;
         return null;
     }
 
-    /// Why the one at `address` couldn't be read, if it couldn't.
     pub fn problemOf(c: *const Catalog, address: []const u8) ?[]const u8 {
         if (std.mem.eql(u8, address, Repository.site)) return c.missing orelse c.offline;
         for (c.others) |*o| if (Repository.same(o.added.address, address)) return o.problem;
         return null;
     }
 
-    /// `id` and every other id its game goes by.
+    /// With every other id the game goes by.
     pub fn idsOf(c: Catalog, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}![]const []const u8 {
         return games.stores.catalog.idsOf(a, c.games, id);
     }
 
-    /// Where install `id`'s picture of that shape is under the catalog, if it has one.
+    /// The picture's path in the catalog.
     pub fn pictureOf(c: Catalog, a: std.mem.Allocator, id: []const u8, shape: games.stores.catalog.Shape) error{OutOfMemory}!?[]const u8 {
         return games.stores.catalog.pictureOf(a, c.games, id, shape);
     }
 };
 
-/// The picture at `path` under the catalog, from `pictureOf`, saved in `folder` the first time. It's named by its SHA-256, which is checked, so the signed `games.json` vouches for it.
+/// The picture at `path`, from `pictureOf`, saved in `folder` the first time. Its name is its SHA-256, so the signed `games.json` covers it.
 pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const u8, path: []const u8, why: *Why) Error![]const u8 {
     const saved = try std.fs.path.join(a, &.{ folder, path });
     if (install.fetch.text(a, io, saved, why)) |data| return data else |err| if (err == error.OutOfMemory) return err;
@@ -116,7 +109,7 @@ pub fn picture(a: std.mem.Allocator, io: std.Io, source: Source, folder: []const
     return data;
 }
 
-/// The picture at `url` whose MD5 is `md5`, in hex, saved in `folder` the first time.
+/// Saved in `folder` the first time. `md5` is in hex.
 pub fn storePicture(a: std.mem.Allocator, io: std.Io, folder: []const u8, url: []const u8, md5: []const u8, why: *Why) Error![]const u8 {
     const saved = try std.fs.path.join(a, &.{ folder, "stores", md5 });
     if (install.fetch.text(a, io, saved, why)) |data| return data else |err| if (err == error.OutOfMemory) return err;
@@ -128,12 +121,12 @@ pub fn storePicture(a: std.mem.Allocator, io: std.Io, folder: []const u8, url: [
     return data;
 }
 
-/// The copy saved in `folder` last, without asking the site.
+/// The last saved copy, without asking the site.
 pub fn getSaved(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
     return read(a, api, io, folder, source.key, why);
 }
 
-/// The site's, saved in `folder` once it's checked, or the last copy saved there if the site's can't be had. `a` is an arena.
+/// The site's catalog, saved in `folder` once checked, or else the last copy. `a` is an arena.
 pub fn get(a: std.mem.Allocator, api: *const Api, io: std.Io, source: Source, folder: []const u8, why: *Why) Error!Catalog {
     if (fresh(a, api, io, source, folder, why)) |c| return c else |err| if (err == error.OutOfMemory) return err;
     const failed = why.text;
@@ -183,20 +176,20 @@ pub fn save(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const 
     files.writeOne(io, sig, file.signature orelse return) catch |err| return why.fail("can't write {s}: {t}", .{ sig, err });
 }
 
-/// The copy saved in `folder`, checked again, as what's saved could have been changed.
+/// Checked again, as saved files could have been changed.
 fn read(a: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8, key: []const u8, why: *Why) Error!Catalog {
     var texts: [names.len][]const u8 = undefined;
     for (&texts, names, 0..) |*t, name, i| t.* = if (i < needed) (try signed(a, io, folder, name, key, why)).text else try savedText(a, io, folder, name, key);
     return parse(a, api, texts, folder, why);
 }
 
-/// `name` as it's saved in `folder`, or empty if it isn't.
+/// Empty if it's missing or its signature is bad.
 fn savedText(a: std.mem.Allocator, io: std.Io, folder: []const u8, name: []const u8, key: []const u8) error{OutOfMemory}![]const u8 {
     var why: Why = .{ .a = a };
     return if (signed(a, io, folder, name, key, &why)) |s| s.text else |err| if (err == error.OutOfMemory) error.OutOfMemory else "";
 }
 
-/// A file, and its signature if it has to be signed.
+/// The signature is null if it doesn't need one.
 pub const Signed = struct { text: []const u8, signature: ?[]const u8 };
 
 pub const Got = struct {
@@ -208,7 +201,7 @@ pub const Got = struct {
     }
 };
 
-/// `name` in `from`, a URL or a folder, checked against the `.sig` beside it if there's a `key`.
+/// `from` is a URL or a folder. With a `key`, checks the `.sig` beside it.
 pub fn signed(a: std.mem.Allocator, io: std.Io, from: []const u8, name: []const u8, key: ?[]const u8, why: *Why) Error!Signed {
     const at = try std.mem.join(a, "/", &.{ from, name });
     const text = try install.fetch.text(a, io, at, why);
@@ -272,7 +265,7 @@ const tests = struct {
         try testing.expectEqualStrings("{\"engines\":{}}", c.engines);
         try testing.expectEqualStrings("", c.tags);
 
-        // One it can do without is wrong, so only that's as it was saved
+        // A bad optional file falls back to its saved copy
         try publish(io, site, &install.keys.generate(io).secret, "engines.json", "{}");
         try publish(io, site, &pair.secret, "tags.json", "{\"tags\":{}}");
         const some = try get(a, &api, io, source, saved, &why);
@@ -287,14 +280,14 @@ const tests = struct {
         try testing.expectEqualStrings(games_json, offline.games);
         try testing.expectEqualStrings("{\"tags\":{}}", offline.tags);
 
-        // Signed by another key: the saved copy, which is still good, is used
+        // Signed by another key, so the good saved copy is used
         const other = install.keys.generate(io);
         try publish(io, site, &other.secret, games_name, "{}");
         const forged = try get(a, &api, io, source, saved, &why);
         try testing.expect(std.mem.indexOf(u8, forged.offline.?, "isn't signed") != null);
         try testing.expectEqualStrings(games_json, forged.games);
 
-        // And with nothing good saved, it fails with why the site's wasn't used
+        // With no good saved copy, it fails, saying why the site's wasn't used
         try testing.expectError(error.Failed, get(a, &api, io, source, try std.fs.path.join(a, &.{ top, "empty" }), &why));
         try testing.expect(std.mem.indexOf(u8, why.text, "isn't signed") != null);
     }
@@ -311,7 +304,6 @@ const tests = struct {
         const c: Catalog = .{ .plugins = .{ .plugins = .empty, .disabled = .empty, .pulled = .empty }, .games = games_json };
         const path = (try c.pictureOf(a, "steam.1", .wide)).?;
         try testing.expectEqual(null, try c.pictureOf(a, "steam.1", .tall));
-        // The SHA-256 of "picture"
         try tmp.dir.createDirPath(io, "site/pictures");
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ "site", path }), .data = "picture" });
         try tmp.dir.writeFile(io, .{ .sub_path = "site/pictures/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", .data = "other" });

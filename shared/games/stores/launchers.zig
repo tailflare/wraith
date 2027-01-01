@@ -28,7 +28,6 @@ fn setUp(arena: std.mem.Allocator, io: std.Io, places: stores.Places) stores.Err
     return out.items;
 }
 
-/// The launcher set up to start this copy, if one is.
 pub fn setUpFor(arena: std.mem.Allocator, io: std.Io, places: stores.Places, f: stores.Found) stores.Error!?[]const u8 {
     const k = f.known orelse return null;
     for (try setUp(arena, io, places)) |s| {
@@ -37,7 +36,7 @@ pub fn setUpFor(arena: std.mem.Allocator, io: std.Io, places: stores.Places, f: 
     return null;
 }
 
-/// A copy only the launcher knows. A store's find of the same game wins, as it's listed first.
+/// A copy only the launcher knows. A store's entry wins, as it's listed first.
 pub fn discover(arena: std.mem.Allocator, io: std.Io, places: stores.Places, into: *std.ArrayList(stores.Found)) stores.Error!void {
     for (try setUp(arena, io, places)) |s| {
         if (!files.exists(io, s.game_dir)) continue;

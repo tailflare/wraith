@@ -8,15 +8,14 @@ const Rect = paint.Rect;
 const Vec2f = @import("lib_math").Vec2f;
 const fade = paint.fade;
 
-/// What the whole screen says.
 pub const Shown = struct {
     heading: []const u8,
     line: []const u8 = "",
 
-    /// What's being done, under the bar.
+    /// Under the bar.
     step: []const u8 = "",
 
-    /// From 0 to 1, or null if it can't be told.
+    /// From 0 to 1, or null if unknown.
     done: ?f32 = null,
 };
 
@@ -49,7 +48,7 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
     const color = fade(t.second, 0.35);
     const from = p.mark();
     const cell = 44;
-    // Each line meets the others far off, and spreads out towards us
+    // Lines spread out from the distance towards the viewer
     const across: i32 = @intFromFloat(@ceil(r.w / cell));
     var i: i32 = -across;
     while (i <= across) : (i += 1) {
@@ -69,7 +68,7 @@ pub fn backdrop(ui: *kit.Widgets, r: Rect) void {
     p.fadeOut(from, r.bottom(), horizon);
 }
 
-/// Big and glowing, centred on `middle`. Returns where it ends.
+/// Large and glowing, centred on `middle`. Returns its bottom.
 pub fn heading(ui: *kit.Widgets, middle: f32, y: f32, text: []const u8) f32 {
     var s = ui.display(28, 5);
     s.glow = .{ .color = fade(ui.theme.colors.second, 0.6), .radius = 16 };
@@ -78,14 +77,14 @@ pub fn heading(ui: *kit.Widgets, middle: f32, y: f32, text: []const u8) f32 {
     return y + 36;
 }
 
-/// Under a heading, wrapping if it's long. Returns where it ends.
+/// Goes under a heading, and wraps. Returns its bottom.
 pub fn line(ui: *kit.Widgets, middle: f32, y: f32, text: []const u8) f32 {
     const s = ui.body(15).in(ui.theme.colors.soft);
     const w = 560;
     return y + ui.p.block(s, middle - w / 2, y, .{ .room = w, .fit = .wrap, .side = .center }, text).y;
 }
 
-/// How far it's got, with `step` and the percent under it. One that can't be told runs back and forth.
+/// The bar, with `step` and the percent under it. If unknown, a light runs across.
 pub fn progress(ui: *kit.Widgets, r: Rect, done: ?f32, step: []const u8) void {
     const t = &ui.theme.colors;
     const p = ui.p;
@@ -112,7 +111,7 @@ pub fn progress(ui: *kit.Widgets, r: Rect, done: ?f32, step: []const u8) void {
     }
 }
 
-/// A light running along `r`, `time` of the way from 0 to 1.
+/// `time` goes from 0 to 1.
 fn sweep(ui: *kit.Widgets, r: Rect, time: f32) void {
     const p = ui.p;
     p.clip(r);

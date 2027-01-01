@@ -1,11 +1,11 @@
 namespace Wraith.Shell;
 
-/// Flies the camera anywhere, with the game's controls off. Turned off, everything is as it was before.
+/// Flies the camera anywhere, with the game's controls off. Turning it off puts everything back.
 [Tweak("Freecam"), Key("F6"), Provided(Wraith.Camera), Scope(global)] struct Freecam;
 
-/// The camera's keys and speed are in Camera flying.
+/// The camera's keys and speed are under Camera flying.
 [Saved, Label("Freecam"), Order(-2)] struct FreecamSettings {
-    /// Lists the keys over the game while it flies.
+    /// Lists the keys over the game while the camera flies.
     [Label("Show controls")]
     controls: bool = true,
 

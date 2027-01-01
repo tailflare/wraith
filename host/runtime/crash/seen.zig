@@ -1,4 +1,4 @@
-//! Logs faults as they happen, including ones the game handles. The faulting thread only copies data, and ours logs it.
+//! Logs faults as they happen, even handled ones. The faulting thread only copies data, and ours logs it.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -13,7 +13,7 @@ const log = std.log.scoped(.crash);
 const slots = 4;
 const stack_words = 512;
 
-/// How many it logs at most, for games that fault on purpose.
+/// Some games fault on purpose.
 const most = 48;
 
 const Slot = struct {
@@ -22,7 +22,7 @@ const Slot = struct {
     ip: usize = 0,
     thread: u32 = 0,
 
-    /// A panic's, a copy. Empty for the rest.
+    /// A panic's message, copied.
     message: []u8 = &.{},
 
     stack: [stack_words]usize = undefined,
@@ -31,10 +31,9 @@ const Slot = struct {
 
 var all: [slots]Slot = @splat(.{});
 
-/// Before every other handler, and after them.
+/// Called first, and last.
 var handles: [2]?*anyopaque = @splat(null);
 
-/// The game's exe.
 var exe: struct { base: usize = 0, size: usize = 0 } = .{};
 
 var thread: ?os.thread.Thread = null;
@@ -48,9 +47,9 @@ pub fn start() !void {
     thread = try os.thread.spawn("Wraith faults seen", {}, run);
     errdefer stop();
     exe = .{ .base = os.module.mainBase(), .size = try os.module.imageSize(os.module.mainBase()) };
-    // Another tool's crash handler, like Dalamud's, may take the exe's and pass nothing on
+    // Another tool's crash handler, like Dalamud's, may take faults in the exe
     handles[0] = Debug.AddVectoredExceptionHandler(1, raisedInExe) orelse return error.CantInstall;
-    // Elsewhere others handle some, like our own read faults, so those aren't logged
+    // Elsewhere only if no other handler takes them, as ours does for our own reads
     handles[1] = Debug.AddVectoredExceptionHandler(0, raisedElsewhere) orelse return error.CantInstall;
 }
 
@@ -77,7 +76,7 @@ fn raisedElsewhere(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
 
 fn isInExe(info: *const Debug.EXCEPTION_POINTERS) bool {
     const ip = ipOf(info.ContextRecord.?);
-    // Our own reads are only in it in tests
+    // Our reads are only in the exe in tests
     return ip -% exe.base < exe.size and !mem.probe.isOurs(ip);
 }
 
@@ -85,13 +84,13 @@ fn ipOf(context: *const Debug.CONTEXT) usize {
     return if (builtin.cpu.arch == .x86) context.Eip else context.Rip;
 }
 
-/// On the thread at fault, which may hold any lock.
+/// On the faulting thread, which may hold any lock.
 fn note(info: *Debug.EXCEPTION_POINTERS) void {
     const record = info.ExceptionRecord.?;
     switch (@as(u32, @bitCast(@backingInt(record.ExceptionCode)))) {
-        // Access violations, and bad pages, instructions, alignment and integer maths. Not C++'s throws
+        // Access violations, and bad pages, instructions, alignment and integer maths. Not C++ throws
         0xC0000005, 0xC0000006, 0xC000001D, 0xC0000096, 0x80000002, 0xC0000094, 0xC0000095 => copy(record, info.ContextRecord.?),
-        // Unreal's fatal errors, and our panics, which the game can catch
+        // Unreal's fatal errors, and our panics. The game can catch both
         1, shared.panic_code => copy(record, info.ContextRecord.?),
         else => {},
     }
@@ -108,7 +107,7 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     s.message = if (s.what.code == shared.panic_code and record.NumberParameters >= 2) said(record.ExceptionInformation[0], record.ExceptionInformation[1]) else &.{};
     s.stack_len = 0;
     const sp: usize = if (x86) context.Esp else context.Rsp;
-    // Near the top of a stack there's less to read
+    // Less is readable near the top of the stack
     var n: usize = stack_words;
     while (n >= 16) : (n /= 2) if (os.memory.readSafe(sp, std.mem.sliceAsBytes(s.stack[0..n]))) {
         s.stack_len = n;
@@ -118,7 +117,7 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     wake.set();
 }
 
-/// Straight from the system, as the thread may hold a heap's lock.
+/// From the system, as the thread may hold a heap's lock.
 fn said(at: usize, len: usize) []u8 {
     const out = std.heap.page_allocator.alloc(u8, len) catch return &.{};
     if (os.memory.readSafe(at, out)) return out;
@@ -133,7 +132,7 @@ fn run(_: void) void {
     }
 }
 
-/// Logs what's copied and not yet logged, on this thread.
+/// On this thread.
 pub fn flush() void {
     for (&all) |*s| {
         if (s.fill.cmpxchgStrong(.full, .filling, .acq_rel, .acquire) != null) continue;
@@ -171,7 +170,7 @@ fn write(s: *const Slot) void {
 const tests = struct {
     const testing = std.testing;
 
-    /// Takes calls to what isn't code, as another tool's handler would.
+    /// Handles calls to invalid code, like another tool would.
     fn takeCall(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
         if (info.ExceptionRecord.?.ExceptionCode != os.sys.Win32.Foundation.STATUS_ACCESS_VIOLATION) return Debug.EXCEPTION_CONTINUE_SEARCH;
         const context = info.ContextRecord.?;

@@ -1,4 +1,4 @@
-//! Screenshot paths and names, for the game and Windows.
+//! Shared by the game and Windows.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -12,7 +12,7 @@ pub fn folderOf(folder: []const u8) []const u8 {
 /// The file name of a screenshot of `what` at `at`, without the extension. `n` starts at 1 and goes up if it's taken.
 pub fn nameOf(a: std.mem.Allocator, what: []const u8, at: W.Date, n: u32) error{OutOfMemory}![]u8 {
     const name = try std.fmt.allocPrint(a, "{s} {d:0>4}-{d:0>2}-{d:0>2} {d:0>2}-{d:0>2}-{d:0>2}", .{ what, at.year, at.month, at.day, at.hour, at.minute, at.second });
-    // What Windows won't have in one
+    // Not allowed in Windows file names
     for (name) |*c| if (c.* < ' ' or std.mem.findScalar(u8, "<>:\"/\\|?*", c.*) != null) {
         c.* = '_';
     }

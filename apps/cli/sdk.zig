@@ -22,16 +22,14 @@ io: std.Io,
 out: *std.Io.Writer,
 wrong: *std.Io.Writer,
 
-/// What plugins are read with.
 api: *const Api,
 
-/// Plugins taken from a path by `--fork`.
+/// Plugins `--fork` takes from a path.
 forks: []const Fork = &.{},
 
-/// A plugin by id, and its folder or `.skb`.
 pub const Fork = struct { id: []const u8, path: []const u8 };
 
-/// A plugin depended on, and its folder or `.skb`.
+/// A dependency, and its folder or `.skb`.
 const Dependency = struct { definition: plugins.Definition, from: lang.library.From };
 
 /// The libraries in each SDK's `skb` folder, given to every plugin.
@@ -39,7 +37,7 @@ const libraries = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Gpu", "Wraith.
 
 pub const Doing = enum { sdk, build, pack, publish };
 
-/// Does each plugin in the folder given, or the current one. False if any failed.
+/// Does `doing` to plugins in the given or current folder. False if any failed.
 pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
     var s = sdk;
     var debug = false;
@@ -100,7 +98,7 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
                 .sdk => true,
                 .build => try s.build(f.folder, d, debug),
                 .pack => try s.pack(f.folder, d, "") != null,
-                // Asked first, so one the site has or won't take isn't built
+                // Ask first, to not build what the site won't take
                 .publish => if (repo) |*r| try s.publishTo(r, f.folder, d) else switch (try uploading.?.check(.{ .id = d.id, .version = d.version, .apiLevel = W.api_level })) {
                     .refused => false,
                     .already => true,
@@ -118,7 +116,7 @@ pub fn run(sdk: Sdk, args: []const []const u8, doing: Doing) !bool {
     return good;
 }
 
-/// Packs it into `repo`, unless it has this version.
+/// Packs into `repo`, unless it has this version.
 fn publishTo(s: Sdk, repo: *Repo.Folder, folder: []const u8, d: plugins.Definition) !bool {
     if (repo.has(d.id, d.version)) {
         try s.out.print("{s} {s} is already published\n", .{ d.id, d.version });
@@ -128,7 +126,7 @@ fn publishTo(s: Sdk, repo: *Repo.Folder, folder: []const u8, d: plugins.Definiti
     return repo.add(p);
 }
 
-/// Writes `.wraith` in `folder`, plugin `d`'s: its `.skb` and its `deps`, and what its build needs.
+/// Writes the plugin's `.wraith`: its `.skb`, `deps` and build files.
 pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     const version = d.plugin.wraith.slice();
     const sdk = (if (version.len == 0 or std.mem.eql(u8, version, build_info.version)) try s.installed() else try s.downloaded(version)) orelse return false;
@@ -140,7 +138,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
         return false;
     };
     defer dir.close(s.io);
-    // Made, so nobody commits it
+    // Keep generated files out of git
     try write(s.io, dir, ".gitignore", "*\n");
 
     var given: std.ArrayList(lang.library.Given) = .empty;
@@ -157,7 +155,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     const rust = built_with == .cargo;
     const cs = built_with == .dotnet;
     const native = built_with == .zig or built_with == .cmake;
-    // Each library's outputs at once, each in its folder
+    // In parallel, each in its own folder
     var made: std.ArrayList(Made) = .empty;
     try made.append(s.a, .{ .root = d.name, .path = skb_folder, .as = .skb });
     if (zig) try made.append(s.a, .{ .root = null, .path = "zig/skry.zig", .as = .{ .zig = .{ .skry = true } } });
@@ -174,7 +172,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
             try made.append(s.a, .{ .root = g.name, .path = try std.fmt.allocPrint(s.a, "include/{s}.h", .{name}), .as = .{ .c = .{} } });
             try made.append(s.a, .{ .root = g.name, .path = try std.fmt.allocPrint(s.a, "include/{s}.hpp", .{name}), .as = .{ .cpp = .{} } });
         }
-        // Each plugin's, those it depends on first
+        // Each plugin's module, dependencies first
         if (i >= sdk_count) try modules.print(s.a, "{s}\"{s}\"", .{ if (modules.items.len > 0) ", " else "", name });
     }
     if (!try s.writeAll(dir, given.items, made.items)) return false;
@@ -202,7 +200,7 @@ pub fn generate(s: Sdk, folder: []const u8, d: plugins.Definition) !bool {
     return true;
 }
 
-/// `.wraith/lua` or `.wraith/js`: each library's types for editors, by the language's tool from the `.skb`.
+/// Writes each library's editor types, using the language's tool.
 fn scriptTypes(s: Sdk, language: []const u8, folder: []const u8, to: []const u8, name: []const u8, given: []const lang.library.Given) !bool {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(s.a, &.{ try s.scriptTool(language), "--out", try std.fs.path.join(s.a, &.{ to, language }) });
@@ -214,7 +212,7 @@ fn scriptTypes(s: Sdk, language: []const u8, folder: []const u8, to: []const u8,
     return s.runIn(folder, argv.items);
 }
 
-/// The tool installed with the plugin that runs `language`, like `wraith-lua-sdk.exe`.
+/// Ships with the runtime plugin, like `wraith-lua-sdk.exe`.
 fn scriptTool(s: Sdk, language: []const u8) ![]const u8 {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
     return std.fs.path.join(s.a, &.{ bin, "plugins", language, try std.fmt.allocPrint(s.a, "wraith-{s}-sdk.exe", .{language}) });
@@ -228,10 +226,9 @@ fn scriptCheck(s: Sdk, language: []const u8, folder: []const u8, d: plugins.Defi
     return s.runIn(folder, argv.items);
 }
 
-/// A file in the plugin, and where it's read from, in the project's folder.
 const ScriptFile = struct { path: []const u8, from: []const u8 };
 
-/// Each file in `language`, as any can be imported: what its build made, then the project's, but for its `wrs`.
+/// Every file in `language`, as any can be imported. Build output first.
 fn scriptFiles(s: Sdk, language: []const u8, folder: []const u8, d: plugins.Definition) ![]const ScriptFile {
     const extension = try std.fmt.allocPrint(s.a, ".{s}", .{language});
     var names: std.ArrayList([]const u8) = .empty;
@@ -250,7 +247,7 @@ fn scriptFiles(s: Sdk, language: []const u8, folder: []const u8, d: plugins.Defi
     return files.items;
 }
 
-/// What a project's built with, by the file it has. Null if it isn't built.
+/// Found from the project's files.
 pub const Build = enum { zig, cmake, cargo, dotnet, typescript };
 
 pub fn buildOf(io: std.Io, folder: []const u8) ?Build {
@@ -268,7 +265,7 @@ pub fn buildOf(io: std.Io, folder: []const u8) ?Build {
 /// One output of a library, or of Skry's own types if `root` is null.
 const Made = struct { root: ?[]const u8, path: []const u8, as: lang.As };
 
-/// Writes each of `made` in `dir`, each library's at once.
+/// Writes `all` to `dir`, one task per library.
 fn writeAll(s: Sdk, dir: std.Io.Dir, given: []const lang.library.Given, all: []const Made) !bool {
     var done: std.ArrayList(bool) = .empty;
     try done.appendNTimes(s.a, false, all.len);
@@ -303,7 +300,7 @@ fn sameRoot(x: ?[]const u8, y: ?[]const u8) bool {
     return std.mem.eql(u8, x.?, y.?);
 }
 
-/// `.wraith/zig`'s files besides the generated ones: the SDK's, and what's written for the project.
+/// Writes `.wraith/zig`'s files from the SDK and the project's build files.
 fn zigFiles(s: Sdk, sdk: []const u8, dir: std.Io.Dir, d: plugins.Definition, modules: []const u8) !bool {
     for ([_][]const u8{ "lib_math.zig", "skry_rt_zig.zig", "build.zig" }) |name| if (!try s.copy(sdk, dir, try std.fmt.allocPrint(s.a, "zig/{s}", .{name}), try std.fmt.allocPrint(s.a, "zig/{s}", .{name}))) return false;
     var zig = try dir.createDirPathOpen(s.io, "zig", .{});
@@ -319,7 +316,7 @@ fn zigFiles(s: Sdk, sdk: []const u8, dir: std.Io.Dir, d: plugins.Definition, mod
     return true;
 }
 
-/// `.wraith/rust`'s manifests, each crate depending on Skry's and those before it, and the SDK's `wraith_sdk`.
+/// Writes `.wraith/rust`'s manifests and `wraith_sdk`. Crates depend on earlier ones.
 fn rustFiles(s: Sdk, sdk: []const u8, dir: std.Io.Dir, given: []const lang.library.Given) !bool {
     var deps: std.ArrayList(u8) = .empty;
     try write(s.io, dir, "rust/skry/Cargo.toml", try std.fmt.allocPrint(s.a, cargo_toml, .{ "skry", "" }));
@@ -336,7 +333,7 @@ fn rustFiles(s: Sdk, sdk: []const u8, dir: std.Io.Dir, given: []const lang.libra
     return true;
 }
 
-/// The SDK's `from` into `to` in `dir`. Says what's wrong if it can't.
+/// Prints why if it can't.
 fn copy(s: Sdk, sdk: []const u8, dir: std.Io.Dir, from: []const u8, to: []const u8) !bool {
     const data = std.Io.Dir.cwd().readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ sdk, from }), s.a, .unlimited) catch |err| {
         try s.wrong.print("{s} has no {s}: {t}\n", .{ sdk, from, err });
@@ -347,7 +344,7 @@ fn copy(s: Sdk, sdk: []const u8, dir: std.Io.Dir, from: []const u8, to: []const 
     return true;
 }
 
-/// The plugins in `folder`: itself, each folder in it, or each in those.
+/// Searches `folder` and two levels of subfolders.
 pub fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
     var found: std.ArrayList(plugins.Found) = .empty;
     try plugins.scan(s.a, s.api, s.io, folder, false, &found);
@@ -359,7 +356,7 @@ pub fn projectsIn(s: Sdk, folder: []const u8) ![]const plugins.Found {
     return found.items;
 }
 
-/// Plugin `dep`'s library. A folder uses the SDK's and those in `known`.
+/// A folder uses the SDK's libraries and `known`.
 fn library(s: Sdk, dep: Dependency, known: []const plugins.Definition) !lang.library.Given {
     const d = dep.definition;
     if (dep.from != .folder) return .{ .name = d.name, .from = dep.from };
@@ -370,14 +367,13 @@ fn library(s: Sdk, dep: Dependency, known: []const plugins.Definition) !lang.lib
     return .{ .name = d.name, .from = dep.from, .uses = uses.items };
 }
 
-/// Whether Skry with these files is checked with `k`'s, as the host has it. One with games has to be named.
+/// These files are checked with `k`'s, as in the host. Plugins for certain games must be named.
 fn isUsed(sources: []const []const u8, k: plugins.Definition) bool {
     if (k.games.len == 0) return true;
     for (sources) |source| if (plugins.names(source, k.name)) return true;
     return false;
 }
 
-/// The text of the Skry in `folder`.
 fn sourcesIn(s: Sdk, folder: []const u8) ![]const []const u8 {
     var dir = try std.Io.Dir.cwd().openDir(s.io, folder, .{ .iterate = true });
     defer dir.close(s.io);
@@ -412,7 +408,7 @@ fn depend(s: Sdk, project: []const u8, d: plugins.Definition, given: *std.ArrayL
     return true;
 }
 
-/// Whether each feature `d` lists is declared by Wraith, a built-in or one of `deps`.
+/// Wraith, a built-in or one of `deps` must declare each feature.
 fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []const plugins.Definition) !bool {
     var known: std.ArrayList(plugins.Definition) = .empty;
     try known.append(s.a, plugins.wraith(build_info.version));
@@ -426,7 +422,7 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []con
     }
     var good = true;
     for (names.items) |name| {
-        // The longest id it starts with, as a feature of wraith.unity's isn't Wraith's
+        // Longest id first, as wraith.unity's features aren't Wraith's
         var owner: ?plugins.Definition = null;
         for (known.items) |k| if (plugins.featureIn(k.id, name) != null and (owner == null or k.id.len > owner.?.id.len)) {
             owner = k;
@@ -444,14 +440,13 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []con
     return good;
 }
 
-/// Whether `feature`, in what's Wraith's by its name, is of a plugin that isn't here, like `unity.console`.
+/// `feature` belongs to a plugin that isn't here, like `unity.console`.
 fn isOther(all: plugins.Definition, feature: []const u8) bool {
     const first = feature[0 .. std.mem.findScalar(u8, feature, '.') orelse return false];
     for (all.plugin.declares.slice()) |f| if (std.mem.eql(u8, f.id.slice(), first)) return false;
     return true;
 }
 
-/// Where the plugins that come with Wraith are.
 fn builtins(s: Sdk) ![]const u8 {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
     return std.fs.path.join(s.a, &.{ bin, "plugins" });
@@ -462,7 +457,7 @@ fn isKnown(known: []const plugins.Definition, id: []const u8) bool {
     return false;
 }
 
-/// Plugin `id`, new enough: its fork, the repo, built-ins, then the catalog.
+/// Looks in forks, the repo, built-ins, then the catalog.
 fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?Dependency {
     for (s.forks) |f| if (std.mem.eql(u8, f.id, id)) return s.forked(f.path);
     var older: ?[]const u8 = null;
@@ -476,7 +471,7 @@ fn find(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8) !?Depende
     return s.download(project, id, min, older);
 }
 
-/// The first plugin `id` in `place` at `min` or newer. `older` gets an older one.
+/// Sets `older` if there's only an older one.
 fn newEnough(s: Sdk, place: []const u8, id: []const u8, min: ?[]const u8, older: *?[]const u8) !?plugins.Found {
     for (try s.projectsIn(place)) |f| switch (f.read) {
         .ok => |d| if (std.mem.eql(u8, d.id, id)) {
@@ -488,7 +483,7 @@ fn newEnough(s: Sdk, place: []const u8, id: []const u8, min: ?[]const u8, older:
     return null;
 }
 
-/// A `--fork`: a folder to check, or a `.skb` with its plugin beside it.
+/// A `--fork`: a folder, or a `.skb` beside its plugin.
 fn forked(s: Sdk, path: []const u8) !?Dependency {
     const is_skb = std.mem.endsWith(u8, path, ".skb");
     const folder = if (is_skb) std.fs.path.dirname(path) orelse "." else path;
@@ -579,7 +574,7 @@ fn download(s: Sdk, project: []const u8, id: []const u8, min: ?[]const u8, older
     return .{ .definition = d, .from = from };
 }
 
-/// Runs its build into `.wraith/out`, then makes `dist` what was built and the plugin's other files.
+/// Builds in `.wraith/out`, then fills `dist`.
 fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cwd = std.Io.Dir.cwd();
     const languages = try plugins.languagesIn(s.a, d.plugin);
@@ -589,7 +584,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         return true;
     }
     const out = try std.fs.path.join(s.a, &.{ folder, ".wraith", "out" });
-    // Neither cleans anything out of it
+    // Build tools leave old files
     cwd.deleteTree(s.io, out) catch {};
     try s.out.flush();
     if (built_with) |with| {
@@ -612,7 +607,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
             try s.wrong.print("{s}: {?t} didn't make {s}, named in " ++ plugins.file_name ++ ": {t}\n", .{ folder, built_with, dll, err });
             return false;
         } });
-        // Its symbols, for crash reports. `wraith pack` puts them in `extra/`
+        // For crash reports. `wraith pack` puts them in `extra/`
         const pdb = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, dll, ".dll") orelse dll});
         if (cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, pdb }), s.a, .unlimited)) |data| try files.append(s.a, .{ .path = pdb, .data = data }) else |_| {}
     }
@@ -637,13 +632,12 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
     return true;
 }
 
-/// `zig build` into `out`.
 fn zigBuild(s: Sdk, folder: []const u8, out: []const u8, debug: bool) !bool {
     try s.sameZig(folder);
     return s.runIn(folder, &.{ "zig", "build", "--prefix", out, if (debug) "-Doptimize=debug" else "-Doptimize=fast" });
 }
 
-/// The project's own TypeScript into `out`, installed first if it hasn't been.
+/// Builds TypeScript into `out`, installing packages if needed.
 fn typescriptBuild(s: Sdk, folder: []const u8, out: []const u8) !bool {
     const tsc = "node_modules/typescript/bin/tsc";
     if (std.Io.Dir.cwd().access(s.io, try std.fs.path.join(s.a, &.{ folder, tsc }), .{})) |_| {} else |_| {
@@ -652,7 +646,7 @@ fn typescriptBuild(s: Sdk, folder: []const u8, out: []const u8) !bool {
     return s.runIn(folder, &.{ "node", tsc, "-p", ".", "--outDir", out });
 }
 
-/// CMake for each architecture `native` names, each in its own folder in `.wraith/build`, into `out`.
+/// Runs CMake for each architecture in `native`, in `.wraith/build`.
 fn cmakeBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cmake = try s.cmakePath() orelse return false;
     const n = d.plugin.native.get() orelse return true;
@@ -665,7 +659,7 @@ fn cmakeBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition
     return true;
 }
 
-/// Cargo for each architecture `native` names, into `.wraith/build/cargo`, then the library it made into `out`.
+/// Runs Cargo for each architecture in `native`, in `.wraith/build/cargo`.
 fn cargoBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition, debug: bool) !bool {
     const n = d.plugin.native.get() orelse return true;
     const target_dir = try std.fs.path.join(s.a, &.{ folder, ".wraith", "build", "cargo" });
@@ -678,7 +672,7 @@ fn cargoBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition
         try argv.appendSlice(s.a, &.{ "cargo", "build", "--lib", "--message-format=json-render-diagnostics", "--target", triple, "--target-dir", target_dir });
         if (!debug) try argv.append(s.a, "--release");
         try s.out.flush();
-        // Its messages read as JSON, its diagnostics shown as they come
+        // Read messages as JSON, showing diagnostics as they arrive
         var child = std.process.spawn(s.io, .{ .argv = argv.items, .cwd = .{ .path = folder }, .stdout = .pipe }) catch |err| {
             try s.wrong.print("can't run cargo: {t}. It has to be on PATH\n", .{err});
             return false;
@@ -702,7 +696,6 @@ fn cargoBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition
             return false;
         };
         try cwd.copyFile(made, cwd, try std.fs.path.join(s.a, &.{ bin, dll }), s.io, .{});
-        // Its symbols, for crash reports
         const pdb = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, made, ".dll") orelse made});
         const pdb_to = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, dll, ".dll") orelse dll});
         cwd.copyFile(pdb, cwd, try std.fs.path.join(s.a, &.{ bin, pdb_to }), s.io, .{}) catch {};
@@ -710,7 +703,7 @@ fn cargoBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition
     return true;
 }
 
-/// NativeAOT for each arch `native` names, and `dotnet build` for each `dotnet` names.
+/// NativeAOT for each architecture in `native`, `dotnet build` for `dotnet`.
 fn dotnetBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definition, debug: bool) !bool {
     const cwd = std.Io.Dir.cwd();
     const bin = try std.fs.path.join(s.a, &.{ out, "bin" });
@@ -723,7 +716,6 @@ fn dotnetBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definitio
         const to = try std.fs.path.join(s.a, &.{ folder, ".wraith", "build", "dotnet", "native", arch });
         if (!try s.dotnet(folder, &.{ "publish", "-r", try std.fmt.allocPrint(s.a, "win-{s}", .{arch}), "-p:PublishAot=true" }, arch, name, config, to)) return false;
         try cwd.copyFile(try std.fmt.allocPrint(s.a, "{s}/{s}.dll", .{ to, name }), cwd, try std.fs.path.join(s.a, &.{ bin, dll }), s.io, .{});
-        // Its symbols, for crash reports
         cwd.copyFile(try std.fmt.allocPrint(s.a, "{s}/{s}.pdb", .{ to, name }), cwd, try std.fs.path.join(s.a, &.{ bin, try std.fmt.allocPrint(s.a, "{s}.pdb", .{name}) }), s.io, .{}) catch {};
     }
     if (d.plugin.dotnet.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }, archs) |named, arch| {
@@ -734,7 +726,7 @@ fn dotnetBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definitio
     return true;
 }
 
-/// Runs dotnet `verb` for `arch` into `to`, with its own artifacts folder.
+/// Runs dotnet `verb` with its own artifacts folder.
 fn dotnet(s: Sdk, folder: []const u8, verb: []const []const u8, arch: []const u8, name: []const u8, config: []const u8, to: []const u8) !bool {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.append(s.a, "dotnet");
@@ -789,7 +781,7 @@ fn cmakePath(s: Sdk) !?[]const u8 {
     return null;
 }
 
-/// Runs `argv` in `folder`, its output passed on. False if it failed, having said so.
+/// Runs `argv`, showing its output.
 fn runIn(s: Sdk, folder: []const u8, argv: []const []const u8) !bool {
     var child = std.process.spawn(s.io, .{ .argv = argv, .cwd = .{ .path = folder } }) catch |err| {
         try s.wrong.print("can't run {s}: {t}. It has to be on PATH\n", .{ argv[0], err });
@@ -804,7 +796,7 @@ fn runIn(s: Sdk, folder: []const u8, argv: []const []const u8) !bool {
     return false;
 }
 
-/// Adds the plugin's files that aren't built, and a `skry.json` from its `plugin.skry`.
+/// Adds files that aren't built, and a `skry.json`.
 fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayList(lib_files.File)) !bool {
     const skb = try std.fs.path.join(s.a, &.{ folder, ".wraith", skb_folder });
     try files.appendSlice(s.a, lib_files.read(s.a, s.io, skb) catch |err| {
@@ -840,36 +832,34 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
         try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, f.from, err });
         return false;
     } });
-    if (dir.access(s.io, assets_folder, .{})) |_| {
-        const assets = try lib_files.read(s.a, s.io, try std.fs.path.join(s.a, &.{ folder, assets_folder }));
-        for (assets) |f| {
-            const path = try std.fmt.allocPrint(s.a, assets_folder ++ "/{s}", .{f.path});
+    for ([_][]const u8{ assets_folder, plugins.licenses.folder_name }) |whole| if (dir.access(s.io, whole, .{})) |_| {
+        const there = try lib_files.read(s.a, s.io, try std.fs.path.join(s.a, &.{ folder, whole }));
+        for (there) |f| {
+            const path = try std.fmt.allocPrint(s.a, "{s}/{s}", .{ whole, f.path });
             for (given.items) |g| {
                 if (std.mem.eql(u8, g.path, path)) break;
             } else try files.append(s.a, .{ .path = path, .data = f.data });
         }
     } else |_| {}
-    for ([_][]const u8{ "README.md", "CHANGELOG.md", "LICENSE" }) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| switch (err) {
+    for ([_][]const u8{ "README.md", "CHANGELOG.md", plugins.licenses.own_name }) |name| try files.append(s.a, .{ .path = name, .data = dir.readFileAlloc(s.io, name, s.a, .unlimited) catch |err| switch (err) {
         error.FileNotFound => continue,
         else => |e| return e,
     } });
     return true;
 }
 
-/// Whatever's in it is installed with the plugin.
+/// Installed with the plugin.
 const assets_folder = "assets";
 
-/// Where `generate` writes in `.wraith` the plugin's own `.skb` and its `deps`.
 const skb_folder = "skb";
 
-/// What `pack` made.
 pub const Packed = struct {
     id: []const u8,
     version: []const u8,
     wrp: []const u8,
 };
 
-/// Builds it for release, then writes `<id>-<version>.wrp` here. Null if it failed, having said why.
+/// Builds for release, then writes `<id>-<version>.wrp`. Prints why if it fails.
 fn pack(s: Sdk, folder: []const u8, d: plugins.Definition, to: []const u8) !?Packed {
     var files: std.ArrayList(lib_files.File) = .empty;
     if (buildOf(s.io, folder) != null or (try plugins.languagesIn(s.a, d.plugin)).len > 0) {
@@ -916,7 +906,7 @@ fn save(s: Sdk, path: []const u8, data: []const u8) !bool {
     return true;
 }
 
-/// Each file in `dir` ending in `extension` that `out` hasn't, but in hidden folders, `dist`, `node_modules` and other libraries.
+/// Adds `extension` files, skipping build output and other libraries.
 fn filesIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, extension: []const u8, out: *std.ArrayList([]const u8)) !void {
     var it = dir.iterate();
     while (try it.next(s.io)) |e| {
@@ -939,7 +929,7 @@ fn filesIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, extension: []const u8, o
     }
 }
 
-/// The `.skry` in `dir` as Skry finds them, skipping hidden folders.
+/// Finds `.skry` files like Skry does, skipping hidden folders.
 fn skryIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, out: *std.ArrayList([]const u8)) !void {
     var it = dir.iterate();
     while (try it.next(s.io)) |e| {
@@ -958,16 +948,16 @@ fn skryIn(s: Sdk, dir: std.Io.Dir, prefix: []const u8, out: *std.ArrayList([]con
     }
 }
 
-/// Says if the Zig `folder` builds with isn't the one Wraith was built with, as a plugin's should be.
+/// Warns if `folder` uses a different Zig than Wraith's.
 fn sameZig(s: Sdk, folder: []const u8) !void {
-    // In the folder, as some pick a version by the project
+    // Some version managers pick Zig by folder
     const r = std.process.run(s.a, s.io, .{ .argv = &.{ "zig", "version" }, .cwd = .{ .path = folder } }) catch return;
     const version = std.mem.trim(u8, r.stdout, " \r\n");
     if (r.term != .exited or r.term.exited != 0 or version.len == 0) return;
     if (!std.mem.eql(u8, version, builtin.zig_version_string)) try s.wrong.print("Zig {s} is on PATH, but Wraith {s} was built with Zig {s}\n", .{ version, build_info.version, builtin.zig_version_string });
 }
 
-/// This Wraith's SDK, beside its `bin`.
+/// Next to Wraith's `bin`.
 pub fn installed(s: Sdk) !?[]const u8 {
     const bin = std.fs.path.dirname(try os.Library.pathAlloc(null, s.a)) orelse ".";
     const sdk = try std.fs.path.join(s.a, &.{ std.fs.path.dirname(bin) orelse bin, "sdk" });
@@ -1000,7 +990,7 @@ fn downloaded(s: Sdk, version: []const u8) !?[]const u8 {
     const zip = try std.fs.path.join(s.a, &.{ cache, r.sdk.name });
     installing.releases.download(s.a, s.io, source, version, r.sdk, zip, .{}, &why) catch |err| return s.failed(err, why);
     defer cwd.deleteFile(s.io, zip) catch {};
-    // Unpacked beside it first, so a stopped one isn't taken for whole
+    // Unpack beside it first, so a partial one isn't used
     const partial = try std.fmt.allocPrint(s.a, "{s}.partial", .{sdk});
     cwd.deleteTree(s.io, partial) catch {};
     installing.Install.unzip(s.io, cwd, zip, partial) catch |err| {
@@ -1027,19 +1017,18 @@ fn isSdk(io: std.Io, dir: []const u8) bool {
     return true;
 }
 
-/// A library's name in `native`, without `.dll`, for CMake, or empty.
+/// For CMake, without `.dll`. Empty if there's none.
 fn cmakeName(a: std.mem.Allocator, dll: ?[]const u8) ![]const u8 {
     const name = dll orelse return "";
     return a.dupe(u8, std.mem.cutSuffix(u8, name, ".dll") orelse name);
 }
 
-/// A library's name in `native`, without `.dll`, as Zig, or `null`.
+/// As Zig code, without `.dll`, or `null`.
 fn nativeName(a: std.mem.Allocator, dll: ?[]const u8) ![]const u8 {
     const name = dll orelse return "null";
     return std.fmt.allocPrint(a, "\"{f}\"", .{std.zig.fmtString(std.mem.cutSuffix(u8, name, ".dll") orelse name)});
 }
 
-/// The SDK's `zig/<name>` into `<name>` in `to`. Says what's wrong if it can't.
 fn copyFolder(s: Sdk, sdk: []const u8, to: std.Io.Dir, name: []const u8) !bool {
     const from_path = try std.fs.path.join(s.a, &.{ sdk, "zig", name });
     var from = std.Io.Dir.cwd().openDir(s.io, from_path, .{ .iterate = true }) catch |err| {
@@ -1060,7 +1049,7 @@ fn write(io: std.Io, dir: std.Io.Dir, path: []const u8, data: []const u8) !void 
     try dir.writeFile(io, .{ .sub_path = path, .data = data });
 }
 
-/// The package's, for `.wraith` as `.wraith`, the same each time.
+/// Fixed, for the generated `.wraith` package.
 const fingerprint = (@as(u64, std.hash.Crc32.hash("wraith")) << 32) | 0x5d4b1a01;
 
 const build_zig_zon =

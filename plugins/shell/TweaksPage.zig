@@ -1,4 +1,4 @@
-//! The Tweaks window: every tweak by plugin and group, to turn on and reorder, with what the picked one has beside them.
+//! The Tweaks window: every tweak by plugin and group, with the picked one's details beside them.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -22,7 +22,7 @@ api: W.Api,
 tweaks: Tweaks,
 rows: Rows,
 
-/// For its rows, until the next build.
+/// For the rows, until the next build.
 row_a: Allocator = undefined,
 
 /// Rows the player folded or unfolded.
@@ -32,16 +32,14 @@ search: []const u8 = "",
 keys: Keys(Saved.TweakKeys),
 only_on: bool = false,
 
-/// The picked one.
 play: Tweaks.Play,
 
-/// The row to pick, once a command asks for its key.
+/// The row to scroll to, after a command asks for its shortcut.
 seeks: u64 = 0,
 
-/// The picked one has values the game can change, so they're looked at every frame.
+/// The game can change the picked tweak's values, so check every frame.
 has_values: atomic.Value(bool) = .init(false),
 
-/// Which of its changes it has built.
 built: atomic.Value(u32) = .init(0),
 
 pub fn init(a: Allocator, api: W.Api) TweaksPage {
@@ -57,7 +55,7 @@ pub fn deinit(p: *TweaksPage) void {
     p.play.deinit();
 }
 
-/// Whether what it shows has changed. Any thread.
+/// Any thread.
 pub fn isStale(p: *const TweaksPage) bool {
     return p.has_values.load(.monotonic) or p.built.load(.monotonic) != p.api.tweaks().changes();
 }
@@ -96,7 +94,7 @@ pub fn build(p: *TweaksPage, a: Allocator, ui: Ui.View) !void {
 
     const beside = sides.scroll(0).with(.{ .padding = 12, .spacing = 8 }).column();
     const t = picked orelse return beside.with(.{ .tone = .quiet }).text("Pick a tweak to change its values and key.");
-    // Text typed for one isn't for the next
+    // Keyed by tweak, so typed text doesn't carry over
     const its = beside.with(.{ .key = .from(try a.dupe(u8, t.id.slice())), .spacing = 8 }).column();
     try p.play.switchIn(a, its.with(.{ .key = .from("name") }).subject(t.title.slice()), t);
     const from = try tipOf(a, t);
@@ -112,7 +110,7 @@ fn pick(p: *TweaksPage, all: []const u64) void {
     if (row.what != .plugin) p.play.show(row.tweak.id.slice());
 }
 
-/// The next key pressed is its.
+/// Takes the next key pressed.
 fn listen(p: *TweaksPage, id: []const u8) void {
     p.seeks = Rows.keyOf(id, "");
     p.play.ask(id);
@@ -168,9 +166,6 @@ fn move(p: *TweaksPage, key: u64, to: u64, place: Ui.RowPlace) void {
     if (moved.what == .tweak and by.what == .tweak) p.play.did(moved.tweak.id.slice(), p.tweaks.drop(moved.tweak, by.tweak, place == .after));
 }
 
-// Its rows
-
-/// Till the next build, as the tweaks they're of are.
 fn rowOf(p: *TweaksPage, ui: Ui.View, i: u64) void {
     if (i >= p.rows.all.items.len) return;
     const row = &p.rows.all.items[@intCast(i)];
@@ -207,7 +202,7 @@ fn tweakRow(p: *TweaksPage, ui: Ui.View, t: *const W.TweakInfo) !void {
     ui.with(.{ .enabled = p.tweaks.anyOn() }).command("All off", &.{}, .init(p, allOff));
 }
 
-/// The plugins that do one of Wraith's.
+/// Names the plugins that provide it.
 fn tipOf(a: Allocator, t: *const W.TweakInfo) error{OutOfMemory}!skry.String {
     var said: std.ArrayList(u8) = .empty;
     for (t.providers.slice(), 0..) |title, i| try said.print(a, "{s}{s}", .{ if (i == 0) "From " else ", ", title.slice() });

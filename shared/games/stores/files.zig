@@ -1,11 +1,10 @@
-//! Reading stores' small files. Missing is null or empty, not an error.
+//! A missing file is null or empty, not an error.
 
 const std = @import("std");
 
-/// Manifests and info files are small.
 pub const max_file = 4 << 20;
 
-/// How far up from an exe a store's files can be.
+/// How far up from an exe to look for a store's files.
 pub const max_depth = 6;
 
 pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8) error{OutOfMemory}!?[]u8 {
@@ -50,7 +49,7 @@ pub fn exists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-/// Without a trailing slash, as stores write folders both ways.
+/// Stores write folders with and without the trailing slash.
 pub fn trimDir(dir: []const u8) []const u8 {
     return std.mem.trimEnd(u8, dir, "\\/");
 }

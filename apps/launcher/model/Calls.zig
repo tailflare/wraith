@@ -1,4 +1,4 @@
-//! Pending daemon requests. Answers are handled in `step`, so nothing waits. Model thread only.
+//! Pending daemon requests. `step` handles answers, so nothing blocks. Model thread only.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,7 +14,7 @@ runtime: rt.Runtime,
 /// Signaled when one is answered, on any thread.
 bell: *os.sync.Signal,
 
-/// Told why one failed.
+/// Called when a call fails.
 trouble: Trouble,
 
 all: std.ArrayList(*Call) = .empty,
@@ -27,7 +27,7 @@ pub const Call = struct {
     does: *const Does,
     quiet: bool,
 
-    /// Its promise is gone, so don't use it.
+    /// The promise is gone.
     cancelled: bool = false,
 
     done: ?rt.Resolver = null,
@@ -36,11 +36,11 @@ pub const Call = struct {
         settled: *const fn (x: *Call) bool,
         cancel: *const fn (x: *Call) void,
 
-        /// Calls its handler with any answer, then frees it.
+        /// Calls the handler, then frees the call.
         end: *const fn (x: *Call, answered: bool) void,
     };
 
-    /// The next `step` hears nothing from it, unless it's answered already.
+    /// The handler gets null next `step`, unless it's answered.
     pub fn cancel(x: *Call) void {
         if (x.cancelled or x.does.settled(x)) return;
         x.cancelled = true;
@@ -48,7 +48,7 @@ pub const Call = struct {
         x.calls.bell.set();
     }
 
-    /// Done once it's been heard.
+    /// After the handler ran.
     pub fn promise(x: *Call) Done {
         const pair = rt.make(x.calls.runtime, Done) catch return .none;
         x.done = pair.resolver;
@@ -56,7 +56,7 @@ pub const Call = struct {
     }
 };
 
-/// What `P` gives, without the errors it can give instead.
+/// Without the errors.
 pub fn Answer(comptime P: type) type {
     return @typeInfo(rt.Awaited(P, error{Canceled})).error_union.payload;
 }
@@ -66,12 +66,12 @@ pub fn deinit(c: *Calls) void {
     c.all.deinit(c.a);
 }
 
-/// Calls `then` with the result of `p`, or null if it failed, which is shown as an error. Returns null if already answered.
+/// `then` gets the result, or null after a shown error. Returns null if already answered.
 pub fn ask(c: *Calls, p: anytype, ctx: anytype, comptime then: fn (@TypeOf(ctx), ?Answer(@TypeOf(p))) void) ?*Call {
     return c.put(p, ctx, then, false);
 }
 
-/// Like `ask`, for requests the player didn't make, so errors aren't shown.
+/// Like `ask`, without showing errors.
 pub fn askQuietly(c: *Calls, p: anytype, ctx: anytype, comptime then: fn (@TypeOf(ctx), ?Answer(@TypeOf(p))) void) void {
     _ = c.put(p, ctx, then, true);
 }
@@ -132,13 +132,13 @@ fn take(c: *Calls, p: anytype, quiet: bool) ?Answer(@TypeOf(p)) {
     };
 }
 
-/// Not a word of one that was cancelled, or of the daemon going, which shows anyway.
+/// Silent if cancelled or the daemon is gone, which shows elsewhere.
 fn failed(c: *Calls, err: anyerror, quiet: bool) void {
     const why = rt.explanation(c.runtime, err);
     if (!quiet and err != error.cancelled and err != error.gone) c.trouble.func(c.trouble.ctx, if (why.len > 0) why else @errorName(err));
 }
 
-/// Handles one finished call. Returns whether there was one.
+/// False if there was nothing to do.
 pub fn step(c: *Calls) bool {
     for (c.all.items, 0..) |x, i| if (x.cancelled or x.does.settled(x)) {
         _ = c.all.orderedRemove(i);
@@ -148,7 +148,7 @@ pub fn step(c: *Calls) bool {
     return false;
 }
 
-/// None of them will be answered, as the daemon's gone.
+/// Ends every call unanswered.
 pub fn drop(c: *Calls) void {
     while (c.all.pop()) |x| x.does.end(x, false);
 }
@@ -225,7 +225,7 @@ const tests = struct {
         defer t.calls.deinit();
         const P = Skry.Promise(u32);
 
-        // The other side finishes before it's heard
+        // The other side finishes first
         const one = try rt.make(runtime, P);
         const call = t.calls.ask(one.promise, &t, Test.hear).?;
         call.cancel();
@@ -236,13 +236,13 @@ const tests = struct {
         try testing.expect(!t.calls.step());
         try testing.expectEqualSlices(?u32, &.{null}, t.heard[0..t.count]);
 
-        // And after
+        // It finishes after
         const two = try rt.make(runtime, P);
         t.calls.ask(two.promise, &t, Test.hear).?.cancel();
         try testing.expect(bell.wait(0) and t.calls.step());
         rt.resolve(two.resolver, @as(u32, 2));
 
-        // The daemon goes first
+        // The daemon leaves first
         const three = try rt.make(runtime, P);
         t.calls.ask(three.promise, &t, Test.hear).?.cancel();
         t.calls.drop();

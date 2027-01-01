@@ -1,11 +1,11 @@
-//! What a plugin's id and version can be, for what doesn't read plugins too.
+//! Rules for plugin ids and versions, also for code that doesn't read plugins.
 
 const std = @import("std");
 
-/// An owner whose plugins are only for this PC. The site takes none of them.
+/// For plugins that stay on this PC. The site doesn't accept them.
 pub const local = "local";
 
-/// Its owner and its own name, like `example.free-cam`.
+/// An owner and a name, like `example.free-cam`.
 pub fn isId(id: []const u8) bool {
     return isPath(id) and std.mem.countScalar(u8, id, '.') == 1;
 }
@@ -17,18 +17,17 @@ pub fn isPath(id: []const u8) bool {
     while (it.next()) |word| : (words += 1) {
         for (word) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c)) return false;
     }
-    // Tokenizing skips empty words, so the separators are counted too
+    // Splitting skips empty words, so count the separators too
     var separators: usize = 0;
     for (id) |c| separators += @intFromBool(c == '.' or c == '-');
     return words > 0 and separators == words - 1 and id[0] != '.' and id[0] != '-';
 }
 
-/// One with an owner who can publish it.
 pub fn isPublic(id: []const u8) bool {
     return isId(id) and !std.mem.startsWith(u8, id, local ++ ".");
 }
 
-/// The id of one that says none, by its library's name in lower case. In `a`.
+/// For a plugin without an id: its library's name in lowercase. In `a`.
 pub fn idOf(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
     const lower = try std.ascii.allocLowerString(a, name);
     if (isId(lower)) return lower;
@@ -37,7 +36,7 @@ pub fn idOf(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u
     return std.mem.concat(a, u8, &.{ local ++ ".", lower });
 }
 
-/// An id for a plugin called `title` by `owner`, or `local`, like `example.fun-tools`. In `a`, empty without a title.
+/// Like `example.fun-tools`, for a plugin called `title`. In `a`, empty without a title.
 pub fn idFor(a: std.mem.Allocator, owner: []const u8, title: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
@@ -66,7 +65,7 @@ fn addWords(a: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8) err
     }
 }
 
-/// `1.2.0`, or `1.2` or `1`: up to three numbers joined by dots.
+/// Up to three numbers, like `1.2.0`, `1.2` or `1`.
 pub fn isVersion(text: []const u8) bool {
     var it = std.mem.splitScalar(u8, text, '.');
     var n: usize = 0;
@@ -77,7 +76,7 @@ pub fn isVersion(text: []const u8) bool {
     return true;
 }
 
-/// Whether version `have` is older than `min`, a missing part counting as 0.
+/// Missing parts count as 0.
 pub fn older(have: []const u8, min: []const u8) bool {
     var h = std.mem.splitScalar(u8, have, '.');
     var m = std.mem.splitScalar(u8, min, '.');
@@ -90,7 +89,7 @@ pub fn older(have: []const u8, min: []const u8) bool {
     }
 }
 
-/// A library's name for a plugin called `title` by `author`, like `ExampleTools`, in `a`. Empty without letters or digits.
+/// Like `ExampleTools`, in `a`. Empty without letters or digits.
 pub fn nameFor(a: std.mem.Allocator, author: []const u8, title: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);

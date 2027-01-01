@@ -1,4 +1,4 @@
-//! The Game speed tweak, listed while a plugin can change this game's.
+//! The Game speed tweak, listed while a plugin can change the speed.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,7 +18,7 @@ pub fn attach(s: *SpeedTweak) !void {
     if (s.attached.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn detach(s: *SpeedTweak) void {
     s.attached.drop();
     s.attached = .none;

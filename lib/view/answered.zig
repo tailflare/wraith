@@ -1,9 +1,9 @@
-//! Answers still on their way, looked at each frame instead of waited for.
+//! Checks promises each frame instead of waiting.
 const wraith_ui = @import("wraith_ui");
 const skry = wraith_ui.skry;
 const Failure = wraith_ui.Skry.Failure.Error;
 
-/// What the promise in `slot`, which can be optional, came to, leaving the slot empty. Null while it's on its way, or without one. What it points at lasts until this thread's next answer.
+/// The result of the promise in `slot`, which is then empty. Null while pending. What it points to lasts until this thread's next answer.
 pub fn answered(slot: anytype) ?Answer(@TypeOf(slot.*)) {
     const is_optional = @typeInfo(@TypeOf(slot.*)) == .optional;
     const p = if (is_optional) (slot.* orelse return null) else slot.*;
@@ -23,7 +23,7 @@ fn Value(comptime P: type) type {
     return @typeInfo(@typeInfo(@TypeOf(P.take)).@"fn".param_types[1].?).pointer.child;
 }
 
-/// In Zig's types: a result's own errors join the promise's.
+/// The result's errors are merged with the promise's.
 fn Answer(comptime Slot: type) type {
     const I = skry.Idiom(Value(if (@typeInfo(Slot) == .optional) @typeInfo(Slot).optional.child else Slot));
     return switch (@typeInfo(I)) {

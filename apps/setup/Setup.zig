@@ -1,4 +1,4 @@
-//! What setup does: Wraith's newest release installed for this user and registered with Windows, and all of it taken out again.
+//! Installs, registers and uninstalls Wraith for this user.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,9 +14,9 @@ pub const Error = Why.Error;
 pub const shortcut_name = "Wraith.lnk";
 const about = "Plugins and tools for your games";
 
-/// Where it registers, all under this user. Tests point them elsewhere.
+/// All for this user. Tests use others.
 pub const Places = struct {
-    /// Where the install's folder is said.
+    /// Has the install folder.
     key: []const u8 = "Software\\Wraith",
     uninstall_key: []const u8 = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Wraith",
 
@@ -26,7 +26,7 @@ pub const Places = struct {
     /// `.wrp` files, which the launcher installs.
     files: desktop.Files = .{},
 
-    /// Where the launcher's put to start with Windows, if the player asked.
+    /// For start with Windows, if it's on.
     run_key: []const u8 = desktop.run_key,
 
     /// The Start menu's programs folder. Null for no shortcut.
@@ -35,7 +35,6 @@ pub const Places = struct {
     /// The desktop, where a shortcut goes if asked. Null for none.
     desktop: ?[]const u8 = null,
 
-    /// Whether the user's PATH can change.
     path: bool = true,
 };
 
@@ -45,7 +44,7 @@ pub const Choices = struct {
     dir: []const u8,
     on_path: bool,
 
-    /// A shortcut on the desktop, or none, taking out one that's there.
+    /// False removes an existing one.
     on_desktop: bool,
     places: Places,
     source: releases.Source = .{ .by = .setup },
@@ -53,7 +52,6 @@ pub const Choices = struct {
 
 pub const Step = enum(u8) { finding, downloading, installing, registering };
 
-/// Told as it goes.
 pub const Report = struct {
     ctx: ?*anyopaque = null,
 
@@ -64,14 +62,14 @@ pub const Report = struct {
     fn ignore(_: ?*anyopaque, _: Step, _: []const u8) void {}
 };
 
-/// The install the registry names, if Wraith's there.
+/// From the registry, if it's still there.
 pub fn registered(a: std.mem.Allocator, io: std.Io, places: Places) error{OutOfMemory}!?Install {
     const dir = os.registry.stringAlloc(a, .user, .native, places.key, dir_value) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     const i: Install = .{ .dir = dir orelse return null };
     return if (try i.version(a, io) != null) i else null;
 }
 
-/// The current release into `c.dir`, made current and registered. Gives its version. `a` is an arena.
+/// Installs and registers the current release. Returns its version. `a` is an arena.
 pub fn install(a: std.mem.Allocator, io: std.Io, c: Choices, report: Report, why: *Why) Error![]const u8 {
     report.step(report.ctx, .finding, "");
     const version = try releases.find(a, io, c.source, .current, why);
@@ -124,7 +122,7 @@ fn register(a: std.mem.Allocator, p: Places, dir: []const u8, entry: []const u8,
         .{ p.scheme_key, "", "URL:Wraith" },
         .{ p.scheme_key, "URL Protocol", "" },
         .{ try std.fmt.allocPrint(a, "{s}\\DefaultIcon", .{p.scheme_key}), "", try std.fmt.allocPrint(a, "{s},0", .{quoted}) },
-        // What browsers name it as they ask to open a link, which is otherwise the setup's description
+        // What browsers show when opening a link, else setup's description
         .{ try std.fmt.allocPrint(a, "{s}\\shell\\open", .{p.scheme_key}), "FriendlyAppName", "Wraith" },
         .{ try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{p.scheme_key}), "", try std.fmt.allocPrint(a, "{s} \"%1\"", .{quoted}) },
     };
@@ -144,11 +142,11 @@ pub const Removal = struct {
     dir: []const u8,
     places: Places,
 
-    /// The player's settings, plugins and logs, if they asked for them to go too.
+    /// Settings, plugins and logs, if chosen.
     data: []const []const u8 = &.{},
 };
 
-/// Wraith stopped and taken out of `r.dir` and Windows. Only what setup made goes, then the folder if it's empty. `a` is an arena.
+/// Deletes only what setup made, and the folder if it's empty. `a` is an arena.
 pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!void {
     stopAll(a, io, r.dir);
     const p = r.places;
@@ -162,7 +160,7 @@ pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!
     const cwd = std.Io.Dir.cwd();
     for ([_]?[]const u8{ p.start_menu, p.desktop }) |folder| if (folder) |f| cwd.deleteFile(io, try std.fs.path.join(a, &.{ f, shortcut_name })) catch {};
 
-    // What was stopped may hold its files for a moment
+    // Stopped programs may hold files a moment
     var tries: u32 = 0;
     while (try removeFiles(a, io, r.dir)) |left| : (tries += 1) {
         if (tries == 20) return why.fail("{s} is in use and can't be deleted", .{left});
@@ -172,7 +170,7 @@ pub fn uninstall(a: std.mem.Allocator, io: std.Io, r: Removal, why: *Why) Error!
     for (r.data) |d| cwd.deleteTree(io, d) catch |err| return why.fail("{s} can't be deleted: {t}", .{ d, err });
 }
 
-/// What setup put in `dir` deleted. Gives the first that couldn't be.
+/// Returns the first path that couldn't be deleted.
 fn removeFiles(a: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMemory}!?[]const u8 {
     const cwd = std.Io.Dir.cwd();
     for ([_][]const u8{ "versions", Install.cli_dir }) |sub| {
@@ -189,7 +187,7 @@ fn removeFiles(a: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMem
     return null;
 }
 
-/// The daemon asked to stop, then whatever still runs from `dir` ended.
+/// Asks the daemon, then ends what still runs from `dir`.
 fn stopAll(a: std.mem.Allocator, io: std.Io, dir: []const u8) void {
     _ = io;
     const i: Install = .{ .dir = dir };
@@ -262,9 +260,8 @@ const tests = struct {
         const opens = (try os.registry.stringAlloc(a, .user, .native, try std.fmt.allocPrint(a, "{s}\\shell\\open\\command", .{places.files.kind_key}), "")).?;
         try testing.expectEqualStrings(command, opens);
 
-        // Started with Windows, which uninstalling undoes
         try os.registry.setString(a, .user, places.run_key, desktop.run_value, "x", .plain);
-        // Something of the player's in the folder stays, and so does the folder
+        // A player's file stays, and so does the folder
         try tmp.dir.writeFile(io, .{ .sub_path = "Programs/Wraith/notes.txt", .data = "mine" });
         try tmp.dir.createDirPath(io, "data");
         try uninstall(a, io, .{ .dir = dir, .places = places, .data = &.{try std.fs.path.join(a, &.{ top, "data" })} }, &why);

@@ -1,14 +1,14 @@
-//! Processes in this user's session that Wraith could get into, likeliest games first.
+//! Processes Wraith could attach to, likeliest games first.
 
 const std = @import("std");
 const os = @import("lib_os");
 const detect = @import("shared_games").detect;
 const C = @import("shared_commands").Commands;
 
-/// Our own, which has a window but isn't a game.
+/// Has a window but isn't a game.
 const launcher = "wraith-launcher.exe";
 
-/// Processes with a window, without Windows' own, unless `all`. Allocated in `arena`.
+/// Processes with a window, except Windows' own. `all` lists everything. In `arena`.
 pub fn list(arena: std.mem.Allocator, io: std.Io, all: bool) error{ OutOfMemory, Unexpected }![]C.Process {
     const self = std.os.windows.GetCurrentProcessId();
     const session = try os.process.sessionOf(self);
@@ -32,10 +32,9 @@ pub fn list(arena: std.mem.Allocator, io: std.Io, all: bool) error{ OutOfMemory,
     return out;
 }
 
-/// A process and its exe's full path.
 pub const Image = struct { pid: u32, path: []const u8 };
 
-/// This user's processes that we can open, without Windows' own.
+/// This user's that we can open, except Windows' own.
 pub fn images(arena: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]Image {
     const session = try os.process.sessionOf(std.os.windows.GetCurrentProcessId());
     var found: std.ArrayList(Image) = .empty;
@@ -57,7 +56,7 @@ fn likelierFirst(_: void, a: Ranked, b: Ranked) bool {
     return std.ascii.lessThanIgnoreCase(a.process.name.slice(), b.process.name.slice());
 }
 
-/// The first with a title, as a game can have nameless ones too. Null if it has no window.
+/// The first that isn't empty. Null if there's no window.
 fn titleOf(windows: []const os.process.Window, pid: u32) ?[]const u8 {
     var found: ?[]const u8 = null;
     for (windows) |w| {
@@ -68,7 +67,7 @@ fn titleOf(windows: []const os.process.Window, pid: u32) ?[]const u8 {
     return found;
 }
 
-/// By its path and, if it has a window, its files and modules. The rest aren't worth the time.
+/// Only checks files and modules if it has a window, as that's slow.
 fn inspect(arena: std.mem.Allocator, io: std.Io, pid: u32, name: []const u8, title: ?[]const u8) error{OutOfMemory}!Ranked {
     var p: C.Process = .{ .pid = pid, .name = .from(name), .title = .from(title), .likely = false };
     var clues: detect.hints.Clues = .{ .windowed = title != null };

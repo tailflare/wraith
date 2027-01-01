@@ -1,4 +1,4 @@
-//! `wraith-daemon`: tracks games, attaches Wraith and manages plugins, once for each user.
+//! `wraith-daemon`: tracks games, attaches Wraith and manages plugins. One per user.
 //! `wraith-daemon [--name <pipe>] [--home <folder>] [--lease-ms <ms>]`
 
 const std = @import("std");
@@ -11,7 +11,7 @@ const Daemon = @import("Daemon.zig");
 
 pub const std_options: std.Options = .{ .log_level = .info, .logFn = Log.fromStd };
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = @import("shared_core");
 }
@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
         .install = install,
         .lease_ms = lease_ms,
     }) catch |err| switch (err) {
-        // Another's serving this user
+        // Another is serving this user
         error.Taken => return,
         else => |e| return e,
     };
@@ -64,7 +64,7 @@ fn openLog(a: std.mem.Allocator, daemon: *Daemon) !void {
     try daemon.logged.openFile(try daemon.options.roots.logs(a, null), name, heading);
 }
 
-/// Games onto the version that's just been installed, whose first call starts its daemon.
+/// The first call starts the new version's daemon.
 fn moveGames(a: std.mem.Allocator, io: std.Io, install: Install, moving: []const Daemon.Moving) !void {
     const exe = try std.fs.path.join(a, &.{ try install.bin(a, io) orelse return, "wraith.exe" });
     for (moving) |m| {

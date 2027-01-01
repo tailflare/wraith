@@ -1,4 +1,4 @@
-//! `wraith-helper` processes, one per job, so a crash or hang there doesn't affect anything else.
+//! One `wraith-helper` per job, so a crash or hang only affects that job.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,7 +17,6 @@ io: std.Io,
 runtime: rt.Runtime,
 unit: *const core.Unit,
 
-/// Where they and their DLLs are.
 utils: []const u8,
 
 /// Guards the rest.
@@ -25,7 +24,7 @@ lock: os.sync.Mutex = .{},
 running: std.ArrayList(os.process.Spawned) = .empty,
 closed: bool = false,
 
-/// Stops them all, so their work fails. No more start after this.
+/// Kills every helper, failing its job. None start after this.
 pub fn close(s: *Helpers) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -39,7 +38,6 @@ pub fn deinit(s: *Helpers) void {
     s.gpa.free(s.utils);
 }
 
-/// A running helper.
 pub const Helper = struct {
     of: *Helpers,
     process: os.process.Spawned,
@@ -52,7 +50,7 @@ pub const Helper = struct {
     }
 };
 
-/// `files` is served to it, if it's asked for any. `Failed` says why.
+/// The helper can read shaders from `files`.
 pub fn start(s: *Helpers, arch: W.Arch, files: L.ShaderFiles) error{ OutOfMemory, Failed }!Helper {
     var both = os.pipe.pair(s.gpa) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else s.refuse("can't make a pipe for the helper", .{});
     const process = s.spawn(arch, both.theirs) catch |err| {

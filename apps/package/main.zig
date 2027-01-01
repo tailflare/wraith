@@ -39,7 +39,7 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// Writes each built-in's `plugin.json` into its folder in `framework/bin/plugins`, and a copy to `docs/plugins/<id>.json`, with Wraith's as `wraith.json`.
+/// Writes each built-in's `plugin.json` to its folder and `docs/plugins/<id>.json`. Wraith's is `wraith.json`.
 fn describe(a: std.mem.Allocator, io: std.Io, dist: []const u8) !void {
     const api = try Api.init(a);
     const manifest = try plugins.Manifest.write(a, &api, &plugins.wraith(build_info.version), &.{});

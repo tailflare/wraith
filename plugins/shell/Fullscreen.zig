@@ -1,4 +1,4 @@
-//! The player's fullscreen and recording settings, and a dialog if the game was already in exclusive fullscreen.
+//! The fullscreen and recording settings, and a dialog if the game was already in exclusive fullscreen.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,10 +18,10 @@ frames: Skry.Owned = .none,
 dialog: W.Panel = .none,
 borderless: atomic.Value(bool) = .init(true),
 
-/// It's been seen in exclusive fullscreen. The render thread's.
+/// Seen in exclusive fullscreen. Render thread only.
 seen: bool = false,
 
-/// Over `said`.
+/// Guards `said`.
 lock: std.Io.Mutex = .init,
 said: Skry.Owned = .none,
 unrecorded: Skry.Owned = .none,
@@ -35,7 +35,7 @@ pub fn start(f: *Fullscreen) !void {
     if (f.changes.table == null or f.dialog.table == null or f.frames.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn stop(f: *Fullscreen) void {
     inline for (.{ &f.changes, &f.frames, &f.dialog, &f.said, &f.unrecorded }) |x| {
         x.drop();
@@ -47,7 +47,7 @@ fn follow(f: *Fullscreen, to: Saved.Display) void {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
     f.borderless.store(to.borderless, .release);
-    // The new one first, so the default never applies in between
+    // Take the new one first, so the default never applies in between
     const before = f.said;
     f.said = f.api.graphics().fullscreen(.{ .borderless = to.borderless });
     before.drop();
@@ -57,7 +57,7 @@ fn follow(f: *Fullscreen, to: Saved.Display) void {
     } else if (f.unrecorded.table == null) f.unrecorded = f.api.graphics().record(false);
 }
 
-/// Each frame, as a game can come back to fullscreen after Wraith is attached.
+/// Called each frame, as a game can go back to fullscreen.
 fn look(f: *Fullscreen) void {
     if (f.seen) return;
     const frame = f.api.graphics().frame() orelse return;

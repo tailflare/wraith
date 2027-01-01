@@ -1,4 +1,4 @@
-//! Attaches Wraith to a game and detaches it, whether it's running, we start it, or something else does.
+//! Attaches Wraith to games and detaches it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -26,7 +26,6 @@ pub fn pidOf(target: []const u8) Error!u32 {
     return error.NotFound;
 }
 
-/// The process running the exe at `path`, if one is.
 pub fn pidOfExe(gpa: std.mem.Allocator, path: []const u8) error{ OutOfMemory, Unexpected }!?u32 {
     const name = std.fs.path.basename(path);
     var all = try os.process.Processes.init();
@@ -47,18 +46,16 @@ fn runtimeName(arch: inject.Arch) []const u8 {
     });
 }
 
-/// What a game's started with.
 pub const With = struct {
     console: bool = false,
     plugins: L.PluginsFrom = .anywhere,
 
-    /// Its id on Steam. Started by its exe with this, as Steam does, it isn't started over through Steam.
+    /// Passed like Steam does, so the exe doesn't restart through Steam.
     steam_app: ?[]const u8 = null,
 };
 
-/// How a game's exe is started.
 fn spawnGame(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, steam_app: ?[]const u8, paused: bool) Error!os.process.Spawned {
-    // One that Steam isn't running for needs it to start both
+    // Without Steam, the game must restart through it
     const app = if (steam_app) |id| if (pidOf("steam.exe")) |_| id else |_| null else null;
     const env = [_]os.process.Variable{ .{ .name = "SteamAppId", .value = app orelse "" }, .{ .name = "SteamGameId", .value = app orelse "" } };
     return os.process.spawn(gpa, exe, args, .{ .detached = true, .cwd = std.fs.path.dirname(exe), .paused = paused, .env = if (app != null) &env else &.{} }) catch |err| switch (err) {
@@ -67,23 +64,23 @@ fn spawnGame(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     };
 }
 
-/// One at a time, as two can see the same game start.
+/// One game at a time, as two watches can see the same start.
 var holding: os.sync.Mutex = .{};
 
-/// Where the runtime is, and the daemon's pipe it joins on.
+/// The runtime, and the daemon pipe it connects to.
 pub const Loader = struct {
     gpa: std.mem.Allocator,
     bin: []const u8,
     pipe: []const u8,
 
-    /// What games load the runtime from, so it can be built again while they run.
+    /// Lets the runtime be rebuilt while games run.
     copies: *Copies,
 
-    /// Loads the runtime into `pid` and starts it. Unloads a running one first.
+    /// Loads the runtime into `pid`, unloading a running one first.
     pub fn load(l: Loader, pid: u32, how: How, with: With) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
         defer p.close();
-        // A proxy holds it at its entry point itself
+        // A proxy holds the game itself
         if (how == .starting and !l.isProxied(pid)) {
             holding.lock();
             defer holding.unlock();
@@ -108,7 +105,7 @@ pub const Loader = struct {
         return (beside.find() catch return false) != null;
     }
 
-    /// Loads the runtime in `pid` again, going on from where it was. `NotOurs` if it isn't in.
+    /// Keeps its state. `NotOurs` if Wraith isn't loaded.
     pub fn reload(l: Loader, pid: u32, with: With) Error!C.Injected {
         const p = inject.Process.open(pid) catch |err| return mapped(err);
         defer p.close();
@@ -124,7 +121,7 @@ pub const Loader = struct {
         const reloaded = how == .running and (p.findModule(name) catch |err| return mapped(err)) != null;
         var unloaded: L.Unload = .{};
         if (reloaded) try unloadFrom(gpa, p, name, &unloaded);
-        // It may still be reading its argument if it timed out
+        // After a timeout, the game may still read it
         var reading = false;
         defer if (unloaded.handover != 0 and !reading) p.free(@intCast(unloaded.handover));
 
@@ -146,7 +143,7 @@ pub const Loader = struct {
             .running, .held => p.load(gpa, path),
             .starting => p.loadStarting(gpa, path),
         }) catch |err| return mapped(err);
-        // Not by name, as a proxy may have loaded another
+        // By path, as a proxy may have loaded another
         const base = (p.findModuleAt(path) catch |err| return mapped(err)) orelse return error.Failed;
         const start = p.findExport(gpa, base, std.mem.span(L.initExport)) catch |err| return mapped(err);
         const at = p.put(std.mem.asBytes(&init)) catch |err| return mapped(err);
@@ -157,9 +154,9 @@ pub const Loader = struct {
             return mapped(err);
         };
         switch (code) {
-            // It's 0 too if the game closed meanwhile
+            // Also 0 if the game closed
             0 => if (p.exited()) return error.NotFound,
-            // A proxy got it in first, and keeps it loaded
+            // A proxy loaded it first and keeps it
             L.alreadyIn => p.unloadModule(gpa, base) catch |err| return mapped(err),
             else => return error.Failed,
         }
@@ -173,7 +170,7 @@ pub const Loader = struct {
         };
     }
 
-    /// Starts `exe` in its folder with Wraith attached before its code runs. Stops it if that fails.
+    /// Attaches before `exe`'s code runs. Stops it if that fails.
     pub fn launch(l: Loader, exe: []const u8, args: []const []const u8, with: With) Error!C.Injected {
         if (!std.fs.path.isAbsolute(exe)) return error.NotFound;
         // Before a watch can see it
@@ -192,7 +189,7 @@ pub const Loader = struct {
         };
     }
 
-    /// `paused` is let go once it can't get past its entry point. Under `holding`.
+    /// Attaches at the entry point, then resumes `paused`. Call with `holding` locked.
     fn held(l: Loader, p: inject.Process, paused: ?os.process.Spawned, with: With) Error!C.Injected {
         const at_entry = p.holdAtEntry() catch |err| return mapped(err);
         if (paused) |game| game.go();
@@ -201,7 +198,7 @@ pub const Loader = struct {
         return l.into(p, .{ .held = at_entry }, with);
     }
 
-    /// Starts it with `start`, waits for `w` to see it, then attaches. Null if `stop` is set first.
+    /// Attaches once `w` sees the game. Null if stopped first.
     pub fn watch(l: Loader, w: *Watch, start: W.Start, with: With, stop: anytype) Error!?C.Injected {
         try l.startPlain(start, &.{}, with.steam_app);
         if (try l.next(w, with, stop, Watch.give_up_ms)) |got| return got;
@@ -210,7 +207,7 @@ pub const Loader = struct {
         return error.TimedOut;
     }
 
-    /// As the player would, without Wraith: by its store's link, or an exe with `args`.
+    /// Uses its store link, or an exe with `args`.
     pub fn startPlain(l: Loader, start: W.Start, args: []const []const u8, steam_app: ?[]const u8) Error!void {
         switch (start.get() orelse return) {
             .store => |store| os.process.open(l.gpa, store.slice()) catch |err| return switch (err) {
@@ -222,7 +219,7 @@ pub const Loader = struct {
         }
     }
 
-    /// Follows a game its store restarted soon after attaching, up to a few times. `w` is from before `pid` started.
+    /// Attaches again if the store restarts the game. `w` must be older than `pid`.
     pub fn follow(l: Loader, w: *Watch, pid: u32, with: With, stop: anytype) void {
         var last = pid;
         for (0..max_restarts) |_| {
@@ -233,7 +230,7 @@ pub const Loader = struct {
         }
     }
 
-    /// The next to start that it gets into. Null if stopped first, or if none starts within `timeout_ms`.
+    /// The next match. Null if stopped, or none within `timeout_ms`.
     fn next(l: Loader, w: *Watch, with: With, stop: anytype, timeout_ms: u32) Error!?C.Injected {
         const start = os.time.nanos();
         while (!stop.stopped()) {
@@ -253,7 +250,7 @@ pub const Loader = struct {
         return null;
     }
 
-    /// Retries while the process is starting. Later tries don't count as early, as it may be rendering by then.
+    /// Retries while it's starting, as `running`, as it may be rendering by then.
     fn loadRetrying(l: Loader, pid: u32, with: With, stop: anytype) Error!C.Injected {
         var waited: u32 = 0;
         var how: How = .starting;
@@ -275,10 +272,10 @@ pub const How = union(enum) {
     /// Already running. Reloads Wraith if it's attached.
     running,
 
-    /// Just started. Held at its entry point, or paused once its loader is ready if it has a proxy.
+    /// Held at its entry point, or paused if it has a proxy.
     starting,
 
-    /// Held at its entry point, so in before its own code runs.
+    /// At its entry point, before the game's code runs.
     held: L.Held,
 };
 
@@ -286,13 +283,13 @@ const max_restarts = 5;
 const restart_window_ms = 10_000;
 const restart_start_ms = 30_000;
 
-/// Often enough to see one before it gets past its entry point.
+/// Catches a process before its entry point.
 const poll_ms = 5;
 
 const retry_ms = 30_000;
 const retry_step_ms = 500;
 
-/// Whether `pid` ends within `ms`, unless stopped first.
+/// Gives up if `stop` is set.
 fn exitsSoon(pid: u32, ms: u32, stop: anytype) bool {
     var waited: u32 = 0;
     while (waited < ms and !stop.stopped()) : (waited += 100) {
@@ -301,7 +298,7 @@ fn exitsSoon(pid: u32, ms: u32, stop: anytype) bool {
     return false;
 }
 
-/// Stops the runtime in `pid` and unloads it. `NotOurs` if it isn't in.
+/// `NotOurs` if Wraith isn't loaded.
 pub fn unload(gpa: std.mem.Allocator, pid: u32) Error!void {
     const p = inject.Process.open(pid) catch |err| return mapped(err);
     defer p.close();
@@ -310,13 +307,13 @@ pub fn unload(gpa: std.mem.Allocator, pid: u32) Error!void {
     try unloadFrom(gpa, p, name, null);
 }
 
-/// Unloads the runtime, and returns once its code is gone. `out` gets state for the next one.
+/// Returns once the code is gone. `out` gets the state for the next one.
 fn unloadFrom(gpa: std.mem.Allocator, p: inject.Process, name: []const u8, out: ?*L.Unload) Error!void {
     const base = (p.findModule(name) catch |err| return mapped(err)) orelse return;
     const stop = p.findExport(gpa, base, std.mem.span(L.unloadExport)) catch |err| return mapped(err);
     const at = if (out) |o| p.put(std.mem.asBytes(o)) catch |err| return mapped(err) else 0;
     const left = p.call(stop, at) catch |err| {
-        // Still to be written if it timed out
+        // After a timeout, it may still write to it
         if (at != 0 and err != error.TimedOut) p.free(at);
         return mapped(err);
     };

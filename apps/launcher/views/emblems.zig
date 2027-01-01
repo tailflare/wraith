@@ -7,13 +7,13 @@ const colors = @import("colors.zig");
 
 /// In a circle of radius 1.
 const Emblem = struct {
-    /// Its outline, or all of the circle.
+    /// Null for the full circle.
     outline: ?[]const Vec2f = null,
 
-    /// Shapes cut out of it.
+    /// Cut out of the outline.
     holes: []const []const Vec2f = &.{},
 
-    /// Bands cut across it, from 0 at the top to 1.
+    /// Bands cut across, from 0 at the top to 1.
     bars: []const [2]f32 = &.{ .{ 0.6, 0.635 }, .{ 0.72, 0.765 }, .{ 0.85, 0.905 } },
 };
 
@@ -32,7 +32,7 @@ const wolf: Emblem = .{
     .holes = pair(&.{ .{ 0.16, 0.1 }, .{ 0.5, -0.12 }, .{ 0.42, 0.1 } }) ++ pair(&.{ .{ 0.4, -0.66 }, .{ 0.49, -0.82 }, .{ 0.55, -0.5 } }),
 };
 
-/// A shrine's gate.
+/// A shrine gate.
 const torii: Emblem = .{
     .outline = whole(&.{ .{ 0, -0.7 }, .{ 0.5, -0.74 }, .{ 1, -0.86 }, .{ 0.92, -0.5 }, .{ 0.66, -0.46 }, .{ 0.66, -0.2 }, .{ 0.8, -0.2 }, .{ 0.8, -0.02 }, .{ 0.68, -0.02 }, .{ 0.74, 0.9 }, .{ 0.5, 0.9 }, .{ 0.46, -0.02 }, .{ 0, -0.02 } }),
     .holes = pair(&.{ .{ 0.08, -0.46 }, .{ 0.46, -0.46 }, .{ 0.46, -0.2 }, .{ 0.08, -0.2 } }),
@@ -44,7 +44,7 @@ const skull: Emblem = .{
     .bars = &.{},
 };
 
-/// Mirrors a shape from its right half, given from the top middle down.
+/// Mirrors a right half, listed from the top down.
 fn whole(comptime half: []const [2]f32) []const Vec2f {
     comptime {
         var out: []const Vec2f = &.{};
@@ -57,7 +57,7 @@ fn whole(comptime half: []const [2]f32) []const Vec2f {
     }
 }
 
-/// One on the right, and the same on the left.
+/// Mirrors `right` to the left.
 fn pair(comptime right: []const [2]f32) []const []const Vec2f {
     comptime {
         var a: []const Vec2f = &.{};
@@ -70,9 +70,9 @@ fn pair(comptime right: []const [2]f32) []const []const Vec2f {
     }
 }
 
-/// Draws game `id`'s icon, always the same one, with `ground` in its gaps.
+/// Always the same. `ground` fills its gaps.
 pub fn draw(d: Ui.Draw, id: []const u8, middle: Vec2f, across: f32, color: u32, ground: u32) void {
-    // Other bits than its colours are by
+    // Not the bits the colors use
     const e = all[(colors.hash(id) >> 12) % all.len];
     const radius = across / 2;
     if (e.outline) |o| fill(d, o, middle, radius, color) else d.circle(middle, radius, color, 0);

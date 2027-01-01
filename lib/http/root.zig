@@ -1,4 +1,4 @@
-//! HTTP through WinHTTP, so with the player's proxy and Windows' certificates. It waits through a `std.Io`, so a task's thread is free meanwhile.
+//! HTTP through WinHTTP, so with the player's proxy and Windows' certificates. Waits through a `std.Io`, which frees a task's thread meanwhile.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,7 +16,7 @@ pub const Request = struct {
     headers: []const Header = &.{},
     body: []const u8 = "",
 
-    /// How many ms nothing can arrive for.
+    /// The longest wait for data, in milliseconds.
     timeout: u32 = 30_000,
 };
 
@@ -31,7 +31,7 @@ pub const Error = error{
     BadCertificate,
     TimedOut,
 
-    /// It ended before all of it came.
+    /// It ended too early.
     CutShort,
 
     Failed,
@@ -61,7 +61,7 @@ pub const Session = struct {
     handle: *anyopaque,
 
     pub fn open() error{Failed}!Session {
-        // Mod loaders put one of their own beside the game
+        // Mod loaders put their own beside the game
         const base = os.module.systemBase("winhttp.dll") catch return error.Failed;
         var fns: Fns = undefined;
         inline for (@typeInfo(Fns).@"struct".field_names) |name| {
@@ -71,33 +71,33 @@ pub const Session = struct {
         return .{ .fns = fns, .handle = handle };
     }
 
-    /// After every request on it.
+    /// Call after every request on it.
     pub fn close(s: *const Session) void {
         _ = s.fns.WinHttpCloseHandle(s.handle);
     }
 };
 
-/// A request and its answer, for one task at a time. It can't move once it's opened.
+/// A request and its answer, for one task at a time. Can't move once opened.
 pub const Call = struct {
-    /// It outlasts this.
+    /// Must outlast this.
     session: *const Session,
 
     io: std.Io,
 
-    /// What's allocated is freed with it, so it's an arena.
+    /// An arena, as nothing is freed one by one.
     a: Allocator,
 
     asked: Request,
     connection: ?*anyopaque = null,
     request: ?*anyopaque = null,
 
-    /// Set as the last thing asked of it is done.
+    /// The last operation finished.
     done: Event = .unset,
 
-    /// Set as nothing more is heard of it.
+    /// No more callbacks will come.
     closed: Event = .unset,
 
-    /// What the last thing gave, or why it failed.
+    /// The last operation's result, or its error.
     length: u32 = 0,
     code: u32 = 0,
 
@@ -107,36 +107,36 @@ pub const Call = struct {
     host: []const u8 = "",
     status: u16 = 0,
 
-    /// Where it came from, past any redirects.
+    /// The final address, after redirects.
     url: []const u8 = "",
 
     headers: []const Header = &.{},
 
-    /// How long the body is, if that's known.
+    /// Length of the body, if known.
     size: ?u64 = null,
 
-    /// How much of it has been read.
+    /// How much of the body was read.
     got: u64 = 0,
 
-    /// The biggest body WinHTTP takes whole.
+    /// The most WinHTTP takes in one write.
     most_at_once: usize = std.math.maxInt(u32),
 
     pub fn init(session: *const Session, io: std.Io, a: Allocator, asked: Request) Call {
         return .{ .session = session, .io = io, .a = a, .asked = asked };
     }
 
-    /// Always call it, even once something failed.
+    /// Always call it, even after a failure.
     pub fn deinit(c: *Call) void {
         const f = &c.session.fns;
         if (c.request) |r| {
             _ = f.WinHttpCloseHandle(r);
-            // It can still write to what it was given till then
+            // WinHTTP can write to its buffers until then
             c.closed.waitUncancelable(c.io);
         }
         if (c.connection) |x| _ = f.WinHttpCloseHandle(x);
     }
 
-    /// Sends it and waits for the answer's headers.
+    /// Sends it, and waits for the headers.
     pub fn open(c: *Call) Error!void {
         const f = &c.session.fns;
         const at = try c.connect();
@@ -146,7 +146,7 @@ pub const Call = struct {
             .WINHTTP_FLAG_ESCAPE_DISABLE = true,
             .WINHTTP_FLAG_ESCAPE_DISABLE_QUERY = true,
         }) orelse return c.lastError();
-        // From here on it's told as the request closes
+        // From here on, closing the request calls back
         var context = @intFromPtr(c);
         const heard: ?H.WINHTTP_STATUS_CALLBACK = f.WinHttpSetStatusCallback(c.request.?, hear, H.WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0);
         if (@intFromPtr(heard) == std.math.maxInt(usize) or !sys.ok(f.WinHttpSetOption(c.request, H.WINHTTP_OPTION_CONTEXT_VALUE, &context, @sizeOf(usize)))) {
@@ -186,7 +186,7 @@ pub const Call = struct {
         }
     }
 
-    /// The next of the body, 0 once it's over.
+    /// 0 at the end.
     pub fn read(c: *Call, into: []u8) Error!usize {
         c.done.reset();
         const n = try c.wait(c.session.fns.WinHttpReadData(c.request.?, into.ptr, @intCast(@min(into.len, 1 << 30)), null));
@@ -195,13 +195,13 @@ pub const Call = struct {
         return n;
     }
 
-    /// The rest of the body, in `a`.
+    /// The rest of the body, allocated with `a`.
     pub fn readAll(c: *Call, a: Allocator) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(a);
         if (c.size) |size| try out.ensureTotalCapacityPrecise(a, std.math.cast(usize, size - c.got) orelse return error.OutOfMemory);
         while (true) {
-            // Once it's full, whether it's over
+            // When full, check that it's over
             var past: [1]u8 = undefined;
             const is_full = c.size != null and out.items.len == out.capacity;
             if (!is_full) try out.ensureUnusedCapacity(a, if (c.size == null) 64 << 10 else 1);
@@ -212,12 +212,10 @@ pub const Call = struct {
         }
     }
 
-    /// Whether the site said it went well.
     pub fn isSuccess(c: *const Call) bool {
         return c.status / 100 == 2;
     }
 
-    /// `err`, in words.
     pub fn explain(c: *const Call, err: Error) Explained {
         return .{ .of = c, .err = err };
     }
@@ -259,7 +257,7 @@ pub const Call = struct {
         const url = try sys.wide(c.a, c.asked.url) orelse return error.InvalidUrl;
         var parts: H.URL_COMPONENTS = std.mem.zeroes(H.URL_COMPONENTS);
         parts.dwStructSize = @sizeOf(H.URL_COMPONENTS);
-        // It points into the link for those with a length
+        // This makes it point into the link
         parts.dwHostNameLength = std.math.maxInt(u32);
         parts.dwUrlPathLength = std.math.maxInt(u32);
         parts.dwExtraInfoLength = std.math.maxInt(u32);
@@ -287,7 +285,7 @@ pub const Call = struct {
         try c.set(H.WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, @intCast(ms));
         try c.set(H.WINHTTP_OPTION_DECOMPRESSION, H.WINHTTP_DECOMPRESSION_FLAG_GZIP | H.WINHTTP_DECOMPRESSION_FLAG_DEFLATE);
         try c.set(H.WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, H.WINHTTP_PROTOCOL_FLAG_HTTP2);
-        // Whoever asks says which, as they're for everyone on the session
+        // Cookies would be shared by everyone on the session
         try c.set(H.WINHTTP_OPTION_DISABLE_FEATURE, H.WINHTTP_DISABLE_COOKIES);
         for (c.asked.headers) |h| try c.addHeader(h.name, h.value);
     }
@@ -332,7 +330,7 @@ pub const Call = struct {
         }
     }
 
-    /// For what was just asked of it, if that `began`.
+    /// `began` is the operation's result.
     fn wait(c: *Call, began: sys.Win32.Foundation.BOOL) Error!u32 {
         if (!sys.ok(began)) return c.lastError();
         try c.done.wait(c.io);
@@ -356,9 +354,9 @@ pub const Call = struct {
         };
     }
 
-    /// On WinHTTP's threads, so it only notes what's come and wakes who waits.
+    /// On WinHTTP's threads, so it only records the event and wakes the waiter.
     fn hear(_: *anyopaque, context: usize, status: u32, info: ?*anyopaque, length: u32) callconv(.winapi) void {
-        // As it's opened
+        // While opening
         if (context == 0) return;
         const c: *Call = @ptrFromInt(context);
         const io = c.io;
@@ -368,7 +366,7 @@ pub const Call = struct {
             H.WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE => c.finish(0, @as(*align(1) const u32, @ptrCast(info.?)).*),
             H.WINHTTP_CALLBACK_STATUS_REQUEST_ERROR => c.finish(@as(*const H.WINHTTP_ASYNC_RESULT, @ptrCast(@alignCast(info.?))).dwError, 0),
             H.WINHTTP_CALLBACK_STATUS_SECURE_FAILURE => c.problems = @as(*align(1) const u32, @ptrCast(info.?)).*,
-            // It can be gone right after
+            // It can be freed right after
             H.WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING => c.closed.set(io),
             else => {},
         }
@@ -390,7 +388,7 @@ fn textOf(a: Allocator, text: []const u16) error{OutOfMemory}![]const u8 {
     return std.unicode.wtf16LeToWtf8Alloc(a, text);
 }
 
-/// What's asked of the site, with what a link can't have in it escaped.
+/// The path and query, with characters a link can't have escaped.
 fn targetOf(a: Allocator, path: []const u8, rest: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     if (!std.mem.startsWith(u8, path, "/")) try out.append(a, '/');
@@ -423,14 +421,14 @@ fn headersOf(a: Allocator, raw: []const u8) error{OutOfMemory}![]const Header {
 pub const tests = struct {
     const testing = std.testing;
 
-    /// Answers one connection at a time on this PC, by the path asked for.
+    /// Answers one connection at a time on this PC, by path.
     pub const TestSite = struct {
         server: std.Io.net.Server,
         io: std.Io,
         thread: os.thread.Thread = undefined,
         ending: os.atomic.Value(bool) = .init(false),
 
-        /// All of the last request.
+        /// The whole last request.
         last: std.ArrayList(u8) = .empty,
 
         /// Set by a test, for `/late`.
@@ -446,7 +444,7 @@ pub const tests = struct {
         pub fn stop(s: *TestSite) void {
             s.ending.store(true, .release);
             s.go.set(s.io);
-            // Lets it out of its wait for another
+            // Wakes it from waiting for a connection
             if (s.server.socket.address.connect(s.io, .{ .mode = .stream })) |x| x.close(s.io) else |_| {}
             s.thread.join();
             s.server.deinit(s.io);
@@ -502,7 +500,6 @@ pub const tests = struct {
         pub const big = 300_000;
     };
 
-    /// `asked` of `site`, all of it, or why not.
     fn tryCall(s: *const Session, a: Allocator, asked: Request) !struct { u16, []const u8, []const Header, []const u8 } {
         var c: Call = .init(s, testing.io, a, asked);
         defer c.deinit();

@@ -1,4 +1,4 @@
-//! Serves this user's daemon pipe until its lease runs out, which whatever needs it extends. One per user. The CLI and launcher use `Wraith.Commands.Daemon`, and games use `Wraith.Link.Daemon`.
+//! Serves this user's daemon pipe until its lease ends. The CLI and launcher use `Wraith.Commands.Daemon`, games use `Wraith.Link.Daemon`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -48,7 +48,7 @@ const Daemon = @This();
 
 const log = std.log.scoped(.daemon);
 
-/// How long a game's given to join once it starts with a proxy, which holds it 15 s at most.
+/// For a proxied game to join. The proxy holds it 15 s at most.
 const proxied_ms = 20_000;
 
 /// How long a stop waits for launchers to quit.
@@ -60,7 +60,7 @@ server: os.pipe.Server,
 threaded: std.Io.Threaded,
 runtime: rt.Runtime,
 
-/// The commands conversation's, which has the link's.
+/// The commands library, with the link.
 unit: core.Unit,
 
 settings: Settings,
@@ -70,69 +70,67 @@ updates: Updates,
 old_files: OldFiles,
 account: Account,
 
-/// Which parts have changed, for `changes`.
+/// For `changes`.
 changes: Changes,
 
-/// What's being done to plugins.
 work: Work,
 starts: Starts,
 
-/// What the launcher shows as Wraith's log, once `main` has `std.log` write there.
+/// For the launcher. `main` points `std.log` here.
 logged: Log,
 
-/// Boots, unloads and calls into games under way.
+/// Boots, unloads and calls into games.
 group: std.Io.Group = .init,
 
-/// Held while plugins are installed, updated or taken out, one change at a time.
+/// Held to install, update or remove plugins.
 changing_plugins: std.Io.Mutex = .init,
 
-/// What games load plugins and the runtime from.
+/// Games load plugins and the runtime from these.
 copies: Copies,
 
-/// Reloads dev plugins as they're rebuilt.
 dev_watch: DevWatch,
 
-/// Set as it closes, ending waits for games to start.
+/// Ends waits for games to start.
 stopping: os.atomic.Value(bool) = .init(false),
 
-/// Games being got into, or waited for, which an update holds off for.
+/// Games being waited for or attached to. Updates wait for 0.
 booting: os.atomic.Value(u32) = .init(0),
 
-/// When running games and anti-cheat were last looked at, for `changes`, on the daemon's thread.
+/// Last check of games and anti-cheat. Daemon thread only.
 looked: u64 = 0,
 
-/// A hash of what was seen then, and whether a look is under way.
+/// Hash of what that check saw.
 seen: os.atomic.Value(u64) = .init(0),
 looking: os.atomic.Value(bool) = .init(false),
 
-/// A hash of the last catalog's games and engines.
+/// Hash of the last catalog's games and engines.
 catalog_seen: os.atomic.Value(u64) = .init(0),
 
-/// When it exits, in `os.time.nanos`. Only ever put off, by `extend`.
+/// When to exit, in `os.time.nanos`. `extend` only moves it later.
 lease: os.atomic.Value(u64) = .init(0),
 
 temporary: TemporaryProxies,
 
-/// Exes starting by proxy, and what with.
+/// Exes starting with a proxy, and their options.
 proxied: std.ArrayList(Proxied) = .empty,
 
-/// Guards `conns`, each one's session, `consoles` and `proxied`.
+/// Guards `conns`, their sessions, `consoles` and `proxied`.
 lock: os.sync.Mutex = .{},
 conns: std.ArrayList(*Conn) = .empty,
 
-/// How many there have been.
+/// Connections so far.
 connected: u64 = 0,
 
-/// Whether each game it booted has the console, for reloading it the same.
+/// Booted games with the console, so a reload keeps it.
 consoles: std.hash_map.Auto(u32, bool) = .empty,
 
-/// The games to get back into as the version that takes over. Read once `run` returns.
+/// Games to reattach after an update. Read after `run`.
 moving: std.ArrayList(Moving) = .empty,
 
 /// Guards `found`.
 found_lock: os.sync.Mutex = .{},
 
-/// The installed games, from the last search. Null if one was added or removed since.
+/// From the last search. Null after a game is added or removed.
 found: ?Found = null,
 
 const Found = struct { arena: std.heap.ArenaAllocator, games: []const W.Install };
@@ -145,28 +143,25 @@ pub const Options = struct {
     /// The pipe. Tests give their own.
     name: []const u8,
 
-    /// Its folders.
     roots: Roots,
 
-    /// The folder with the runtime DLLs and built-in plugins. A full path, as games start in their own folders.
+    /// Has the runtime DLLs and built-ins. Absolute, as games start in their own folders.
     bin: []const u8,
 
-    /// The install it's in, unless it's a dev build.
+    /// Null for a dev build.
     install: ?installing.Install = null,
 
-    /// Where it updates from.
     source: installing.releases.Source = .{},
 
-    /// Where plugins come from.
     catalog: catalog.Source = .{},
 
-    /// How long it stays after it was last needed.
+    /// How long it stays after last needed.
     lease_ms: u32 = 30_000,
 
     /// How often it checks its lease.
     tick_ms: u32 = 1000,
 
-    /// Include games from stores, not just added ones. Tests don't.
+    /// Include store games. Off in tests.
     stores: bool = true,
 };
 
@@ -174,29 +169,29 @@ pub const Options = struct {
 const Conn = struct {
     daemon: *Daemon,
 
-    /// Unique.
+    /// Never reused.
     id: u64,
 
     line: *core.Line,
 
-    /// The runtime's at the other end, if it's a game.
+    /// Only set for a game.
     plugins: W.PluginControl,
     usage: W.Usage,
     runtime: L.Runtime,
 
-    /// Once its runtime's joined, a `Wraith.Link.Session`, under the daemon's lock.
+    /// A `Wraith.Link.Session` once it joins. Guarded by the daemon's lock.
     session: ?dyn.copy.Copy = null,
 
-    /// `stopping`'s, settled as the daemon stops, under the daemon's lock.
+    /// For `stopping`. Guarded by the daemon's lock.
     stopper: ?rt.Resolver = null,
 
-    /// Its stopper's settled, so the stop waits for it to go.
+    /// Told to stop, so the daemon waits for it.
     told: bool = false,
 
-    /// The plugin folders its runtime was given, so their copies stay, under the daemon's lock. Ours.
+    /// Plugin folders it was given, so their copies stay. Guarded by the daemon's lock. We free them.
     given: std.ArrayList([]const u8) = .empty,
 
-    /// How many times it's been given new plugins, so an older answer leaves `given` be.
+    /// Times it got new plugins, so late answers don't change `given`.
     regiven: u32 = 0,
 
     served: Served,
@@ -234,7 +229,7 @@ const Conn = struct {
             for (found) |f| d.give(c, f.folder.slice()) catch return failed(pair);
         }
         var stated = [1]W.Install{session.install};
-        // The game can't say, as only the daemon reads the list
+        // The game can't say, as only the daemon reads the links
         const linked = d.linkOf(rt.holding(&pair.resolver), session.install.id.slice()) catch return failed(pair);
         if (linked) |game| stated[0].game = .from(game);
         Catalog.stateGames(d, rt.holding(&pair.resolver), &stated) catch return failed(pair);
@@ -277,7 +272,7 @@ const Conn = struct {
         return .ready(c.daemon.runtime);
     }
 
-    /// Its game's id, once it's joined.
+    /// Null until it joins.
     fn gameOf(c: *Conn, a: std.mem.Allocator) ?[]const u8 {
         const d = c.daemon;
         d.lock.lock();
@@ -391,13 +386,13 @@ const Conn = struct {
     }
 };
 
-/// Reads a plugin's shader files from its game's runtime, while it's connected.
+/// Reads a plugin's shaders through its game.
 const GameFiles = struct {
     daemon: *Daemon,
     conn: u64,
     plugin: []const u8,
 
-    /// How long a game has to answer, as one can be stuck.
+    /// In case the game hangs.
     const answer_ms = 10_000;
 
     fn read(context: *anyopaque, a: std.mem.Allocator, path: []const u8) W.FilesError.Error![]const u8 {
@@ -414,7 +409,7 @@ const GameFiles = struct {
     }
 };
 
-/// `Taken` if this user's daemon is running already.
+/// Fails with `Taken` if it's already running.
 pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     const d = try gpa.create(Daemon);
     errdefer gpa.destroy(d);
@@ -445,7 +440,7 @@ pub fn create(gpa: std.mem.Allocator, options: Options) !*Daemon {
     errdefer d.account.deinit();
     d.server = try .init(gpa, options.name, .{ .first = true });
     errdefer d.server.deinit();
-    // Once it's the only daemon, as it clears what others left
+    // Clears other runs' files, so only as the sole daemon
     const loaded = try options.roots.loaded(gpa);
     defer gpa.free(loaded);
     d.copies = try .init(gpa, d.io(), loaded);
@@ -501,18 +496,17 @@ pub fn extend(d: *Daemon, ms: u32) void {
     _ = d.lease.fetchMax(os.time.nanos() + @as(u64, ms) * std.time.ns_per_ms, .acq_rel);
 }
 
-/// Stays while a game's waited for, and as long as usual after.
+/// Covers waiting for a game, plus the usual time.
 fn extendToStart(d: *Daemon) void {
     d.extend(Watch.give_up_ms + d.options.lease_ms);
 }
 
-/// Till its lease runs out or it's stopped.
 pub fn run(d: *Daemon) void {
     d.extend(d.options.lease_ms);
     while (true) {
         const conn = d.server.accept(d.options.tick_ms) catch |err| switch (err) {
             error.TimedOut => {
-                // Proxies are only let go of here
+                // Only this releases proxies
                 if (d.reap() + d.temporary.tick() > 0) d.extend(d.options.lease_ms);
                 d.updates.tick();
                 d.old_files.tick();
@@ -538,7 +532,6 @@ fn add(d: *Daemon, conn: os.pipe.Connection) void {
     d.serve(line) catch line.destroy();
 }
 
-/// The other end's `name`, a `T`.
 fn clientOf(d: *Daemon, line: *core.Line, comptime T: type, name: []const u8) !T {
     const pair = try line.peer.client(d.unit.decl(name));
     return .{ .self = @ptrFromInt(@as(usize, @intCast(pair.self))), .table = @ptrFromInt(@as(usize, @intCast(pair.table))) };
@@ -565,7 +558,7 @@ fn serve(d: *Daemon, line: *core.Line) !void {
     d.conns.appendAssumeCapacity(c);
 }
 
-/// Removes clients that have disconnected, and returns how many are left.
+/// Removes closed clients and returns how many are left.
 fn reap(d: *Daemon) usize {
     var gone: std.ArrayList(*Conn) = .empty;
     defer gone.deinit(d.gpa);
@@ -587,12 +580,10 @@ fn reap(d: *Daemon) usize {
     return left;
 }
 
-/// How the player wants it now.
 fn lookNow(d: *Daemon) error{OutOfMemory}!L.Look {
     return .{ .theme = try d.settings.theme(), .reduceMotion = try d.settings.reduceMotion() orelse window.isMotionReduced() };
 }
 
-/// Tells every game and program.
 fn tellLook(d: *Daemon) void {
     const now = d.lookNow() catch return log.err("out of memory, so games keep how they looked", .{});
     {
@@ -603,17 +594,17 @@ fn tellLook(d: *Daemon) void {
     d.changes.mark(.machine);
 }
 
-/// `err` with why, for whoever asked, and in the log.
+/// Logs why, and returns `err` with it.
 pub fn refuse(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
     log.warn(fmt, args);
     return rt.explain(d.runtime, err, fmt, args);
 }
 
-/// As `refuse`, unless a reason's been given already.
+/// Like `refuse`, unless `err` has a reason.
 fn refuseOr(d: *Daemon, err: anytype, comptime fmt: []const u8, args: anytype) @TypeOf(err) {
     const why = rt.explanation(d.runtime, err);
     if (why.len == 0) return d.refuse(err, fmt, args);
-    // Reading it took it from this task
+    // Reading it cleared it
     return rt.explain(d.runtime, err, "{s}", .{why});
 }
 
@@ -631,7 +622,7 @@ fn free(d: *Daemon, c: *Conn) void {
         log.info("{s} has left, {d}", .{ nameOf(s), s.pid });
         d.playedNow(s.install.id.slice());
     }
-    // Its call has already given up, so this only frees it
+    // The caller gave up, so this only frees it
     if (c.stopper) |r| rt.resolve(r, C.Ending.stopped);
     d.changes.forget(c.id);
     if (c.session) |*s| {
@@ -644,7 +635,7 @@ fn free(d: *Daemon, c: *Conn) void {
     d.sweep();
 }
 
-/// Adds `folder` to what `c`'s runtime was given. Under the lock.
+/// Call with the lock held.
 fn give(d: *Daemon, c: *Conn, folder: []const u8) error{OutOfMemory}!void {
     const copy = try d.gpa.dupe(u8, folder);
     errdefer d.gpa.free(copy);
@@ -656,7 +647,7 @@ fn takeBack(d: *Daemon, c: *Conn) void {
     c.given.clearRetainingCapacity();
 }
 
-/// Takes out the copies no game was given.
+/// Removes copies no game was given.
 fn sweep(d: *Daemon) void {
     d.lock.lock();
     defer d.lock.unlock();
@@ -666,12 +657,12 @@ fn sweep(d: *Daemon) void {
     d.copies.sweep(used.items);
 }
 
-/// Gives each game its plugins again, as they've changed. Once one has them, the copies it let go of are taken out.
+/// Sends games their changed plugins, then removes unused copies.
 pub fn reload(d: *Daemon) void {
     _ = d.reloadWith(.none, null);
 }
 
-/// As `reload`, starting `again` again, in the game `only` connects, or every game. Whether a game has any of them.
+/// Like `reload`, restarting `again` in `only`'s game or all. True if any game has them.
 pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
     var named = false;
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
@@ -700,7 +691,7 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
         d.lock.lock();
         const asked: ?struct { Skry.Done, u32 } = for (d.conns.items) |c| {
             if (c.id != g.conn) continue;
-            // Both lists are held till it answers
+            // Keep both lists until it answers
             for (folders) |f| d.give(c, f) catch {};
             c.regiven += 1;
             break .{ c.runtime.setPlugins(found), c.regiven };
@@ -716,7 +707,7 @@ pub fn reloadWith(d: *Daemon, again: Restart, only: ?u64) bool {
     return named;
 }
 
-/// Reloads `conn`'s game, starting `id`, or every plugin, again. Fails as a `C.BootError` if `for_commands`, else a `W.PluginError`.
+/// Restarts `id` or every plugin. Fails with `C.BootError` if `for_commands`, else `W.PluginError`.
 fn reloadFor(d: *Daemon, conn: u64, id: ?[]const u8, resolver: rt.Resolver, for_commands: bool) void {
     const one: [1][]const u8 = .{id orelse ""};
     const named = d.reloadWith(if (id != null) .{ .some = &one } else .all, conn);
@@ -752,7 +743,7 @@ fn freeAll(gpa: std.mem.Allocator, list: []const []const u8) void {
     for (list) |x| gpa.free(x);
 }
 
-/// Launchers told to quit that are still connected.
+/// Some launchers haven't quit yet.
 fn launchersLeft(d: *Daemon) bool {
     d.lock.lock();
     defer d.lock.unlock();
@@ -760,12 +751,12 @@ fn launchersLeft(d: *Daemon) bool {
     return false;
 }
 
-/// Wakes `run`, which returns. Any thread.
+/// Call from any thread.
 pub fn stop(d: *Daemon) void {
     d.server.stop();
 }
 
-/// Which plugins a reload starts again even if they're where they were.
+/// Plugins to restart even if unchanged.
 pub const Restart = union(enum) {
     none,
     all,
@@ -785,14 +776,12 @@ const DevBuild = struct {
     found: plugins.Found,
     id: ?[]const u8,
 
-    /// Its dev folder, in those looked in.
     in: usize,
 
-    /// Another build of the same id, so neither loads.
+    /// Another build with the same id. Neither loads.
     twin: ?usize = null,
 };
 
-/// Every build in `folders`, in their order.
 pub fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) error{OutOfMemory}![]DevBuild {
     var found: std.ArrayList(plugins.Found) = .empty;
     var in: std.ArrayList(usize) = .empty;
@@ -821,15 +810,14 @@ const Others = struct {
         return .{ .found = found.items, .builtins = builtins };
     }
 
-    /// Where the first with `id` is from, if any is.
     fn sourceOf(o: Others, id: []const u8) ?W.PluginSource {
         for (o.found, 0..) |f, i| if (f.read == .ok and std.mem.eql(u8, f.read.ok.id, id)) return if (i < o.builtins) .builtin else .installed;
         return null;
     }
 };
 
-/// The plugin folders for `game`, of those `from` allows. The first with an id wins: dev builds, built-ins, then installed.
-/// Two dev builds of one id both lose, and so does one whose other copy the player picked.
+/// Picks the folders `from` allows. Dev builds win, then built-ins, then installed.
+/// Two dev builds of an id both lose, as does one whose other copy the player picked.
 fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom, again: Restart) error{OutOfMemory}![]L.Found {
     var out: std.ArrayList(L.Found) = .empty;
     var ids: std.ArrayList([]const u8) = .empty;
@@ -886,7 +874,7 @@ fn pick(d: *Daemon, a: std.mem.Allocator, game: []const u8, from: L.PluginsFrom,
     return out.items;
 }
 
-/// Where a game reads `f` from: a copy if it has code, which would be held. The last one made, unless `fresh`.
+/// Plugins with code are copied, as loading locks them. Uses the last copy unless `fresh`.
 fn copyOf(d: *Daemon, f: plugins.Found, fresh: bool) []const u8 {
     const def = switch (f.read) {
         .ok => |x| x,
@@ -939,7 +927,7 @@ fn devFolders(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]C.DevFolder
     return out;
 }
 
-/// The connection to the runtime in `pid`. Call with the lock held.
+/// Call with the lock held.
 fn connOf(d: *Daemon, pid: u32) ?*Conn {
     for (d.conns.items) |c| if (c.sessionOf()) |s| if (s.pid == pid) return c;
     return null;
@@ -950,7 +938,7 @@ fn failed(pair: anytype) @TypeOf(pair.promise) {
     return pair.promise;
 }
 
-/// Starts `call` as a task in `group`, which frees what it was told as it ends.
+/// Runs `call` as a task, which frees its arguments.
 pub fn begin(group: *std.Io.Group, on: std.Io, comptime call: anytype, args: anytype) std.Io.ConcurrentError!void {
     const Task = struct {
         fn run(all: @TypeOf(args)) @typeInfo(@TypeOf(call)).@"fn".return_type.? {
@@ -961,7 +949,7 @@ pub fn begin(group: *std.Io.Group, on: std.Io, comptime call: anytype, args: any
     return group.concurrent(on, Task.run, .{args});
 }
 
-/// Runs `call` with `args` and its promise's resolver as a task in the group, or right here if it can't.
+/// Runs `call` as a task, or directly if it can't.
 fn later(d: *Daemon, comptime P: type, comptime call: anytype, args: anytype) P {
     return d.laterIn(&d.group, P, call, args);
 }
@@ -973,7 +961,7 @@ fn laterIn(d: *Daemon, group: *std.Io.Group, comptime P: type, comptime call: an
     return pair.promise;
 }
 
-/// Every launcher told why it's ending, and every game out of Wraith, and into `moving` if they're to be moved.
+/// Tells launchers why and detaches from games, listing ones to reattach in `moving`.
 fn end(d: *Daemon, why: C.Ending) void {
     var told: std.ArrayList(rt.Resolver) = .empty;
     defer told.deinit(d.gpa);
@@ -989,14 +977,14 @@ fn end(d: *Daemon, why: C.Ending) void {
         }
     }
     for (told.items) |r| rt.resolve(r, why);
-    // Those moving to the new version stay to show it
+    // After an update, launchers stay to show it
     var waited: u32 = 0;
     while (why == .stopped and waited < quit_ms and d.launchersLeft()) : (waited += 20) os.thread.sleepMs(20);
     for (d.moving.items) |m| boot.unload(d.gpa, m.pid) catch |err| log.warn("can't detach from {d}: {t}", .{ m.pid, err });
     if (why == .stopped) d.moving.clearRetainingCapacity();
 }
 
-/// Whether a game runs Wraith, or is being got into.
+/// A game has Wraith, or is being attached to.
 pub fn inGames(d: *Daemon) bool {
     if (d.booting.load(.acquire) > 0) return true;
     d.lock.lock();
@@ -1005,14 +993,14 @@ pub fn inGames(d: *Daemon) bool {
     return false;
 }
 
-/// As the version just installed, which `main` starts.
+/// `main` then starts the installed version.
 pub fn restart(d: *Daemon) void {
     d.stopping.store(true, .release);
     d.end(.updating);
     d.stop();
 }
 
-/// Where a proxy finds Wraith: the install, so it's whichever version's in use.
+/// The install folder, so proxies use the current version.
 fn whereWraithIs(d: *Daemon) []const u8 {
     return if (d.options.install) |i| i.dir else d.options.bin;
 }
@@ -1021,13 +1009,12 @@ fn loader(d: *Daemon) boot.Loader {
     return .{ .gpa = d.gpa, .bin = d.options.bin, .pipe = d.options.name, .copies = &d.copies };
 }
 
-/// Into the game `target` names.
 fn bootInto(d: *Daemon, target: []const u8, console: bool, plugins_from: ?L.PluginsFrom) boot.Error!C.Injected {
     const pid = try boot.pidOf(target);
     return d.booted(try d.loader().load(pid, .running, .{ .console = console, .plugins = plugins_from orelse d.pluginsFrom(pid) }), console);
 }
 
-/// What the game running as `pid` has, for reloading it the same. Under the lock.
+/// The game's options, for a reload. Call with the lock held.
 fn withIn(d: *Daemon, pid: u32) boot.With {
     return .{ .console = d.consoles.get(pid) orelse false, .plugins = if (d.connOf(pid)) |c| c.sessionOf().?.pluginsFrom else .anywhere };
 }
@@ -1038,7 +1025,7 @@ fn pluginsFrom(d: *Daemon, pid: u32) L.PluginsFrom {
     return d.withIn(pid).plugins;
 }
 
-/// Remembers whether it has the console, for reloading it the same.
+/// Remembers the console for reloads.
 fn booted(d: *Daemon, injected: C.Injected, console: bool) C.Injected {
     d.lock.lock();
     defer d.lock.unlock();
@@ -1046,12 +1033,11 @@ fn booted(d: *Daemon, injected: C.Injected, console: bool) C.Injected {
     return injected;
 }
 
-/// A wait for a game. It ends if its caller's gone, or the daemon's closing.
+/// Stops waiting when the caller gives up or the daemon closes.
 const Stop = struct {
     daemon: *Daemon,
     resolver: ?rt.Resolver = null,
 
-    /// Told as it's found.
     start: ?*Starts.Start = null,
 
     pub fn found(s: Stop, is_found: bool) void {
@@ -1064,20 +1050,19 @@ const Stop = struct {
     }
 };
 
-/// Where to find games: stores and added ones.
 fn places(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!stores.Places {
     const added = try d.options.roots.addedGames(a);
     return if (d.options.stores) stores.Places.ofMachine(a, added) else .{ .added = added };
 }
 
-/// Every game installed, looked for now.
+/// Searches for installed games now.
 fn look(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]W.Install {
     const list = try stores.discover(a, d.io(), try d.places(a));
     try d.remember(list);
     return list;
 }
 
-/// `list` as `found`.
+/// Saves a copy in `found`.
 fn remember(d: *Daemon, list: []const W.Install) error{ OutOfMemory, Unexpected }!void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     errdefer arena.deinit();
@@ -1088,7 +1073,7 @@ fn remember(d: *Daemon, list: []const W.Install) error{ OutOfMemory, Unexpected 
     d.found = .{ .arena = arena, .games = games };
 }
 
-/// The player's games, with their engines if the launcher's asked for them since they changed.
+/// With engines, if the launcher asked since the list changed.
 pub fn knownGames(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const W.Install {
     {
         d.found_lock.lock();
@@ -1098,7 +1083,7 @@ pub fn knownGames(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}![]const W
     return d.look(a) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else &.{};
 }
 
-/// Which of the site's games install `id` is, in `a`, if the player said.
+/// The site's game for install `id`, in `a`.
 fn linkOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}!?[]const u8 {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
@@ -1108,7 +1093,7 @@ fn linkOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}!?
     return null;
 }
 
-/// Says which of the site's games install `id` is, or that it's none.
+/// Saves which site game `id` is, or that it's none.
 fn linkTo(d: *Daemon, id: []const u8, game: ?[]const u8) boot.Error!void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
@@ -1137,7 +1122,7 @@ fn forget(d: *Daemon) void {
     d.changes.mark(.games);
 }
 
-/// Every 2 seconds while anyone's watching, looks for games and anti-cheat starting or ending, which nothing tells of.
+/// While watched, looks every 2 seconds, as nothing sends an event.
 fn lookAtRunning(d: *Daemon) void {
     if (!d.changes.watched() or os.time.nanos() -| d.looked < 2 * std.time.ns_per_s) return;
     if (d.looking.swap(true, .acq_rel)) return;
@@ -1170,20 +1155,19 @@ fn runningGames(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected
     return attachable.find(a, d.io(), try d.look(a), images);
 }
 
-/// The installed game `id`. Doesn't log missing ones, as the launcher asks for any game's picture.
+/// Doesn't log missing ones, as the launcher asks for any game's picture.
 pub fn installOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.Install {
     for (d.look(a) catch return error.Failed) |i| if (std.mem.eql(u8, i.id.slice(), id)) return i;
     return rt.explain(d.runtime, error.NotFound, "no game {s} is installed", .{id});
 }
 
-/// `install`'s picture from Steam's library cache or Epic, else the site's, saved the first time.
+/// From Steam's cache or Epic, else the site, saved the first time.
 fn pictureOf(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     if (try d.steamPicture(a, install, shape)) |p| return p;
     if (try d.epicPicture(a, install, shape)) |p| return p;
     return d.catalogPicture(a, install, shape);
 }
 
-/// From Steam's library cache, if it's a Steam game and Steam has one.
 fn steamPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     const appid = steamAppId(install) orelse return null;
     const where = try d.places(a);
@@ -1193,7 +1177,7 @@ fn steamPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.S
     return .{ .type = .from("image/jpeg"), .data = .from(data) };
 }
 
-/// From Epic, where its launcher's saved catalog says, if it's an Epic game.
+/// From the URL in the Epic launcher's saved catalog.
 fn epicPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     const id = install.id.slice();
     if (!std.mem.startsWith(u8, id, "epic.")) return null;
@@ -1211,7 +1195,7 @@ fn epicPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Sh
     return .{ .type = .from(type_name), .data = .from(@constCast(data)) };
 }
 
-/// The catalog saved last, or the site's if none is. Null if it can't be had, with `why`.
+/// The last saved catalog, or the site's if there's none.
 fn catalogOf(d: *Daemon, a: std.mem.Allocator, why: *installing.Why) error{OutOfMemory}!?catalog.Catalog {
     const folder = d.options.roots.catalog(a) catch return null;
     return catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, why) catch |err| switch (err) {
@@ -1220,7 +1204,6 @@ fn catalogOf(d: *Daemon, a: std.mem.Allocator, why: *installing.Why) error{OutOf
     };
 }
 
-/// The site's, by its id or the game it is.
 fn catalogPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C.Shape) error{OutOfMemory}!?C.Picture {
     var why: installing.Why = .{ .a = a };
     const c = try d.catalogOf(a, &why) orelse return null;
@@ -1239,7 +1222,7 @@ fn catalogPicture(d: *Daemon, a: std.mem.Allocator, install: W.Install, shape: C
     return .{ .type = .from(stores.catalog.typeOf(path).?), .data = .from(@constCast(data)) };
 }
 
-/// A Steam install's app id, from its id or its store link.
+/// Read from its id or store link.
 fn steamAppId(install: W.Install) ?[]const u8 {
     const id = install.id.slice();
     if (std.mem.startsWith(u8, id, "steam.")) return id["steam.".len..];
@@ -1251,36 +1234,34 @@ fn steamAppId(install: W.Install) ?[]const u8 {
     return if (std.mem.startsWith(u8, start, prefix)) start[prefix.len..] else null;
 }
 
-/// The folder for PATH.
 fn cliDir(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
     return if (d.options.install) |i| i.cliDir(a) else binOf(a);
 }
 
-/// What opens the launcher.
 fn launcherExe(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
     return if (d.options.install) |i| i.entry(a) else std.fs.path.join(a, &.{ try binOf(a), "wraith-launcher.exe" });
 }
 
-/// The daemon's own folder, where `wraith.exe` and the launcher are beside it.
+/// Also has `wraith.exe` and the launcher.
 fn binOf(a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const u8 {
     const exe = os.Library.pathAlloc(null, a) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
     return std.fs.path.dirname(exe) orelse error.Unexpected;
 }
 
-/// What `play` injected into, and the watch that saw it start.
+/// The game and the watch that saw it start.
 const Played = struct {
     in: C.Injected,
     watch: ?Watch = null,
 };
 
-/// Install `id` with what its folder says, like its engine and anti-cheat, and the engine plugins say it has.
+/// With what its folder shows, and the engine plugins say it has.
 pub fn inspectedOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) boot.Error!W.Install {
     var stated = [1]W.Install{stores.withFolder(a, d.io(), try d.installOf(a, id)) catch return error.Failed};
     Catalog.stateGames(d, a, &stated) catch return error.Failed;
     return stated[0];
 }
 
-/// The install `p` names. Fails if it has anti-cheat, unless ignored.
+/// Fails if it has anti-cheat, unless ignored.
 fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
     const install = try d.inspectedOf(a, p.id);
     const name = install.name.optional() orelse p.id;
@@ -1290,7 +1271,6 @@ fn playable(d: *Daemon, a: std.mem.Allocator, p: *Play) boot.Error!W.Install {
     return install;
 }
 
-/// Null if its caller gave up first.
 fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boot.Error!?Played {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
@@ -1311,7 +1291,7 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
         return .{ .in = d.loader().launch(exe, &.{}, with) catch |err| return if (err == error.NotFound) d.refuse(err, "{s} doesn't exist", .{exe}) else err };
     }
     const target: Watch.Target = if (plan.gameExe.optional()) |exe| .{ .path = exe } else .{ .folder = install.dir.slice() };
-    // Watching first, so it can't start unseen
+    // Watch first, so it can't start unseen
     var w = Watch.init(d.gpa, target) catch return error.Failed;
     errdefer w.deinit();
     const seen = d.loader().watch(&w, plan.start, with, stop_if) catch |err| {
@@ -1325,13 +1305,12 @@ fn playIn(d: *Daemon, p: *Play, resolver: rt.Resolver, start: *Starts.Start) boo
     return .{ .in = in, .watch = w };
 }
 
-/// How `install` is started, with the player's `exe` if they picked one, by that itself with `by_exe`.
+/// Uses the player's `exe` if given, and runs it directly if `by_exe`.
 fn planOf(d: *Daemon, install: W.Install, exe: ?[]const u8, by_exe: bool) boot.Error!W.Launch {
     if (!by_exe) return stores.withPick(install.launch, exe);
     return stores.byExe(install.launch, exe) orelse d.refuse(error.NotFound, "which exe {s} is isn't known", .{install.id.slice()});
 }
 
-/// The installed game a watch for `target` is for, if one is.
 fn installAt(d: *Daemon, a: std.mem.Allocator, target: Watch.Target) ?W.Install {
     if (target == .path) return stores.identifyGame(a, d.io(), target.path, d.places(a) catch return null) catch null;
     for (d.look(a) catch return null) |i| {
@@ -1341,7 +1320,6 @@ fn installAt(d: *Daemon, a: std.mem.Allocator, target: Watch.Target) ?W.Install 
     return null;
 }
 
-/// Starts `w`'s game as the player would.
 fn startWithout(d: *Daemon, w: *Without) boot.Error!void {
     const a = w.arena.allocator();
     const install = try d.inspectedOf(a, w.id);
@@ -1351,7 +1329,7 @@ fn startWithout(d: *Daemon, w: *Without) boot.Error!void {
     d.playedNow(install.id.slice());
 }
 
-/// Attaches to `p`'s running game, using the player's exe or the best match.
+/// Uses the player's exe, or the best match.
 fn attachTo(d: *Daemon, p: *Play) boot.Error!C.Injected {
     const a = p.arena.allocator();
     const install = try d.playable(a, p);
@@ -1365,7 +1343,7 @@ fn proxyFolder(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!pro
     return .{ .a = a, .io = d.io(), .exe = exe };
 }
 
-/// Our proxy beside `exe`, brought up to date if its game isn't using it.
+/// Updates our proxy, if no game is using it.
 fn proxyBeside(d: *Daemon, a: std.mem.Allocator, exe: []const u8) ?C.Proxy {
     const folder = d.proxyFolder(a, exe) catch return null;
     const there = (folder.find() catch return null) orelse return null;
@@ -1376,14 +1354,14 @@ fn proxyBeside(d: *Daemon, a: std.mem.Allocator, exe: []const u8) ?C.Proxy {
     };
 }
 
-/// What a proxy beside `exe` is told.
+/// The settings for a proxy beside `exe`.
 fn tellProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!proxies.Tell {
     const name = std.fmt.allocPrint(a, "wraith-proxy-{s}.log", .{std.fs.path.stem(exe)}) catch return error.Failed;
     const logs = d.options.roots.logs(a, null) catch return error.Failed;
     return .{ .where = d.whereWraithIs(), .pipe = d.pipeToName(a), .log = std.fs.path.join(a, &.{ logs, name }) catch return error.Failed };
 }
 
-/// Puts a proxy beside `exe` till `letGo` and its game's end, if `install` starts with one. False if it doesn't, or can't.
+/// Adds a temporary proxy if `install` needs one, until `letGo` and the game's exit. False if it didn't.
 fn takeProxy(d: *Daemon, a: std.mem.Allocator, install: W.Install, exe: []const u8) bool {
     const wanted = d.startsWithProxy(a, install, exe) catch return false;
     if (!wanted) return false;
@@ -1395,7 +1373,7 @@ fn takeProxy(d: *Daemon, a: std.mem.Allocator, install: W.Install, exe: []const 
     return true;
 }
 
-/// The player's pick, else whether a plugin that's on says so.
+/// The player's choice, else if an enabled plugin asks.
 fn startsWithProxy(d: *Daemon, a: std.mem.Allocator, install: W.Install, exe: ?[]const u8) error{OutOfMemory}!bool {
     const id = install.id.slice();
     if (try d.settings.startsWithProxy(id)) |on| return on;
@@ -1412,23 +1390,22 @@ fn saysProxy(f: plugins.Found, off: []const []const u8, here: plugins.games.Here
     return false;
 }
 
-/// The pipe name to give a proxy, or null if it's this user's daemon's, which the runtime knows.
+/// Null for the usual daemon, which the runtime knows.
 fn pipeToName(d: *Daemon, a: std.mem.Allocator) ?[]const u8 {
     const usual = core.daemon.pipeName(a) catch return d.options.name;
     return if (std.mem.eql(u8, usual, d.options.name)) null else d.options.name;
 }
 
 const ByProxy = union(enum) {
-    /// It has no proxy.
     none,
 
     stopped,
     in: C.Injected,
 };
 
-/// Starts a game by the player's proxy, or a temporary one if `install` starts with one.
+/// Uses the player's proxy, or a temporary one.
 fn byProxy(d: *Daemon, a: std.mem.Allocator, install: ?W.Install, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!ByProxy {
-    // Before the proxy's in, so it can't start unseen
+    // Watch first, so it can't start unseen
     var w = Watch.init(a, .{ .path = exe }) catch return error.Failed;
     defer w.deinit();
     const taken = if (install) |i| d.takeProxy(a, i, exe) else false;
@@ -1437,7 +1414,7 @@ fn byProxy(d: *Daemon, a: std.mem.Allocator, install: ?W.Install, exe: []const u
     return if (try d.startProxied(a, &w, exe, start, args, with, stop_if)) |in| .{ .in = in } else .stopped;
 }
 
-/// Waits for its runtime to connect, as long as any start's waited for. Null if stopped first.
+/// Waits for the game's runtime to connect. Null if stopped.
 fn startProxied(d: *Daemon, a: std.mem.Allocator, w: *Watch, exe: []const u8, start: W.Start, args: []const []const u8, with: boot.With, stop_if: Stop) boot.Error!?C.Injected {
     {
         d.lock.lock();
@@ -1467,14 +1444,14 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, w: *Watch, exe: []const u8, st
             if (stop_if.stopped()) return null;
             return d.refuse(error.TimedOut, "the proxy beside {s} didn't load Wraith. See {s}", .{ exe, (try d.tellProxy(a, exe)).log });
         }
-        // Gone already, as when its store starts it over
+        // Exited already, like when its store restarts it
         stop_if.found(false);
         w.ignore(pid) catch return error.Failed;
     }
     return null;
 }
 
-/// By a helper of its bitness.
+/// Uses a helper of its bitness.
 fn dumpOf(d: *Daemon, pid: u32, path: []const u8) boot.Error!void {
     const arch = inject.archOfPid(pid) catch |err| return d.refuse(if (err == error.NotFound) error.NotFound else error.Failed, "can't dump {d}: {t}", .{ pid, err });
     const helper = d.helpers.start(if (arch == .x86) .x86 else .x64, .none) catch |err| return if (err == error.OutOfMemory) rt.explain(d.runtime, error.Failed, "out of memory", .{}) else error.Failed;
@@ -1486,14 +1463,13 @@ fn dumpOf(d: *Daemon, pid: u32, path: []const u8) boot.Error!void {
     };
 }
 
-/// The arch of the runtime connected from `pid`.
 fn archOf(d: *Daemon, pid: u32) ?W.Arch {
     d.lock.lock();
     defer d.lock.unlock();
     return (d.connOf(pid) orelse return null).sessionOf().?.arch;
 }
 
-/// `exe`'s folder changed by the player's call: a proxy put in, or taken out.
+/// Adds a proxy for the player.
 fn putProxy(d: *Daemon, a: std.mem.Allocator, exe: []const u8, dll: ?L.ProxyDll, ignore_anticheat: bool) boot.Error!C.Proxy {
     const folder = try d.proxyFolder(a, exe);
     if (!ignore_anticheat) {
@@ -1522,7 +1498,7 @@ fn onlyAdmins(d: *Daemon, exe: []const u8) bool {
     return !(os.access.canAdd(d.gpa, dir) catch return false);
 }
 
-/// Has the player let us add files beside `exe`. False if they say no.
+/// Asks for write access to `exe`'s folder. False if refused.
 fn allow(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!bool {
     _ = try d.proxyFolder(a, exe);
     if (!d.onlyAdmins(exe)) return true;
@@ -1539,7 +1515,7 @@ fn allow(d: *Daemon, a: std.mem.Allocator, exe: []const u8) boot.Error!bool {
     return true;
 }
 
-/// Saves `change`, then gives running games their plugins again, as which copy loads may have changed.
+/// Saves `change` and resends games their plugins, as other copies may load.
 fn devSet(d: *Daemon, change: Settings.DevChange) Served.Dev {
     const R = skry.Result(C.BootError, skry.Slice(C.DevFolder));
     const pair = rt.make(d.runtime, Served.Dev) catch return .none;
@@ -1587,7 +1563,7 @@ fn isFolder(at: std.Io, path: []const u8) bool {
     return true;
 }
 
-/// A copy of `launch`'s arguments, as they only last until the call returns.
+/// Copies the arguments, which only last for the call.
 const Launch = struct {
     arena: std.heap.ArenaAllocator,
     exe: []const u8,
@@ -1611,7 +1587,6 @@ const Launch = struct {
     }
 };
 
-/// A `play` call's text, copied.
 const Play = struct {
     arena: std.heap.ArenaAllocator,
     id: []const u8,
@@ -1622,7 +1597,6 @@ const Play = struct {
     /// Not through its store.
     by_exe: bool = false,
 
-    /// For one that's started.
     plugins: L.PluginsFrom = .anywhere,
 
     fn create(gpa: std.mem.Allocator, id: []const u8, exe: ?[]const u8, console: bool, ignore_anticheat: bool) error{OutOfMemory}!*Play {
@@ -1641,7 +1615,6 @@ const Play = struct {
     }
 };
 
-/// A `playWithout` call, with its own memory.
 const Without = struct {
     arena: std.heap.ArenaAllocator,
     id: []const u8,
@@ -1827,7 +1800,7 @@ const Served = struct {
             return rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(why));
         };
         rt.resolve(resolver, skry.Result(C.BootError, C.Injected).from(d.booted(injected, with.console)));
-        // Its store may start it over, as Steam does one it didn't start
+        // Steam restarts games it didn't start
         d.loader().follow(&w, injected.pid, with, Stop{ .daemon = d });
     }
 
@@ -1941,7 +1914,7 @@ const Served = struct {
         return d.later(Ended, setLater, .{ d, list });
     }
 
-    /// Each running copy's answer. It saves it too.
+    /// Waits for every running copy. Games save it themselves.
     fn setLater(d: *Daemon, asked: []Skry.Promise(W.PluginError), resolver: rt.Resolver) void {
         defer d.gpa.free(asked);
         var found = true;
@@ -2038,12 +2011,12 @@ const Served = struct {
     }
 
     fn gamesLater(d: *Daemon, resolver: rt.Resolver) void {
-        // Folders' listings are big, so only the games themselves are held with the answer
+        // Listings are big, so copy only the games into the answer
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const a = arena.allocator();
         const list = d.look(a) catch return resolver.fail(.internal);
-        // All at once, as most of it is waiting for disks
+        // In parallel, as it mostly waits for disks
         var reads: std.Io.Group = .init;
         for (list) |*i| reads.concurrent(d.io(), inspect, .{ d, a, i }) catch inspect(d, a, i);
         reads.await(d.io()) catch return resolver.fail(.cancelled);
@@ -2052,7 +2025,7 @@ const Served = struct {
         rt.resolve(resolver, skry.Slice(W.Install).from(d.unit.copiesOf("Wraith.Install", W.Install, list, rt.holding(&resolver)) catch return resolver.fail(.internal)));
     }
 
-    /// Adds when it was last played and what its files say. Skips that if out of memory.
+    /// Adds its last played time and what its files show.
     fn inspect(d: *Daemon, a: std.mem.Allocator, i: *W.Install) void {
         if (d.settings.lastPlayed(i.id.slice()) catch null) |ours| i.lastPlayed = .from(@max(ours, i.lastPlayed.get() orelse 0));
         i.* = stores.withFolder(a, d.io(), i.*) catch return;
@@ -2103,7 +2076,7 @@ const Served = struct {
         defer arena.deinit();
         const a = arena.allocator();
         var why: installing.Why = .{ .a = a };
-        // The newest, as a game may have just been added to it
+        // A game may have just been added
         const folder = d.options.roots.catalog(a) catch return resolver.fail(.internal);
         const c = catalog.get(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch return rt.resolve(resolver, R.from(d.refuse(error.Failed, "can't get wraith.io's games: {s}", .{why.text})));
         const all = stores.catalog.games(a, c.games) catch return resolver.fail(.internal);
@@ -2265,7 +2238,7 @@ const Served = struct {
 
     fn pictureLater(d: *Daemon, id: []const u8, shape: C.Shape, resolver: rt.Resolver) void {
         const R = skry.Result(C.BootError, skry.Opt(C.Picture));
-        // The catalog's read on several threads, which can't share what the answer holds
+        // Threads can't share the answer's memory
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
         const a = arena.allocator();
@@ -2418,6 +2391,14 @@ const Served = struct {
         const version_copy = if (version) |v| a.dupe(u8, v) catch return failed(pair) else null;
         const repository_copy = if (repository) |r| a.dupe(u8, r) catch return failed(pair) else null;
         begin(&d.group, d.io(), Catalog.installLater, .{ d, id_copy, version_copy, repository_copy, pair.resolver }) catch Catalog.installLater(d, id_copy, version_copy, repository_copy, pair.resolver);
+        return pair.promise;
+    }
+
+    pub fn pluginLicenses(s: *Served, id: []const u8) Skry.Promise(Catalog.Licenses) {
+        const d = s.daemon;
+        const pair = rt.make(d.runtime, Skry.Promise(Catalog.Licenses)) catch return .none;
+        const copy = rt.holding(&pair.resolver).dupe(u8, id) catch return failed(pair);
+        begin(&d.group, d.io(), Catalog.licensesLater, .{ d, copy, pair.resolver }) catch Catalog.licensesLater(d, copy, pair.resolver);
         return pair.promise;
     }
 

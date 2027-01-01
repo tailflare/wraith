@@ -1,5 +1,5 @@
 //! Epic Games Store: the launcher's `.item` manifests, and `.egstore` beside each game. A game's id is its namespace, as
-//! each of its builds has its own AppName.
+//! its builds have different AppNames.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,7 +16,7 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: stores.Places, int
     }
 }
 
-/// Finds the install by the launcher's records, the deepest if nested, or by `.egstore` for a moved copy.
+/// The deepest install in the launcher's records, or by `.egstore` for a moved copy.
 pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: stores.Places) stores.Error!?stores.Found {
     const all = try items(arena, io, places);
     var installed: ?Item = null;
@@ -41,7 +41,7 @@ pub fn identify(arena: std.mem.Allocator, io: std.Io, exe: []const u8, places: s
     return null;
 }
 
-/// A picture Epic has of a game. Its launcher only saves where it is.
+/// The launcher only saves its URL.
 pub const Art = struct {
     url: []const u8,
 
@@ -51,7 +51,7 @@ pub const Art = struct {
 
 const Shape = @import("steam.zig").Shape;
 
-/// The picture of the installed game `namespace`, from the launcher's saved catalog. Null if it has none.
+/// From the launcher's saved catalog.
 pub fn art(arena: std.mem.Allocator, io: std.Io, places: stores.Places, namespace: []const u8, shape: Shape) stores.Error!?Art {
     const id = for (try items(arena, io, places)) |item| {
         if (item.isGame() and std.mem.eql(u8, item.CatalogNamespace, namespace)) break item.CatalogItemId;

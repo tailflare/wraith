@@ -1,4 +1,4 @@
-//! Tells `wraith-helper` about a crash over a pipe. All is set up ahead, with memory from Windows, as the process may be broken by then.
+//! Reports a crash to `wraith-helper` over a pipe. All set up early, with Windows' memory, as a crashed process may be broken.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,10 +12,10 @@ const L = @import("shared_link").Link;
 const Debug = os.sys.Win32.System.Diagnostics.Debug;
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 
-/// Only one thread at a time uses it.
+/// Used by one thread at a time.
 var memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 
-/// What the helper is sent, filled in ahead of time.
+/// For the helper. Filled in early.
 pub var crash: L.Crash = undefined;
 
 var helper_exe: []const u8 = "";
@@ -25,20 +25,19 @@ var runtime: rt.Runtime = .none;
 var line: *core.Line = undefined;
 var helper: L.Helper = .none;
 
-/// The helper's process, once it's started.
 var helper_pid: u32 = 0;
 
-/// The helper's end of the pipe, until it starts.
+/// The helper's end, until it starts.
 var theirs: ?os.pipe.End = null;
 
 var thread: ?os.thread.Thread = null;
 var thread_id: os.atomic.Value(u32) = .init(0);
 var stopping: os.atomic.Value(bool) = .init(false);
 
-/// There's one to tell of, or it's `stopping`.
+/// For a crash, or to stop.
 var wake: os.sync.Signal = .{};
 
-/// It's been told of, and `after`'s set.
+/// The helper answered, and `after` is set.
 var told: os.sync.Signal = .{};
 
 pub fn start(recent: *const shared.Recent, details: *const shared.Details, unit: *const core.Unit) !void {
@@ -49,7 +48,7 @@ pub fn start(recent: *const shared.Recent, details: *const shared.Details, unit:
     errdefer runtime.drop();
     var both = try os.pipe.pair(a);
     errdefer both.theirs.close();
-    // Only this module's threads use it, one at a time, so its locks never wait
+    // One of our threads at a time, so its locks never wait
     line = core.Line.create(a, std.Io.Threaded.global_single_threaded.io(), runtime, both.ours, unit) catch |err| {
         both.ours.deinit();
         return err;
@@ -62,7 +61,7 @@ pub fn start(recent: *const shared.Recent, details: *const shared.Details, unit:
     theirs = both.theirs;
 }
 
-/// Ends the helper too. Nothing if it never started.
+/// Ends the helper too.
 pub fn stop() void {
     const t = thread orelse return;
     stopping.store(true, .release);
@@ -78,30 +77,30 @@ pub fn stop() void {
     _ = memory.reset(.free_all);
 }
 
-/// `exe` reports them at `path`, less their files' extensions. Both are copied.
+/// `exe` writes to `path` plus each file's extension. Both are copied.
 pub fn reportIn(exe: []const u8, path: []const u8) !void {
     const a = memory.allocator();
     crash.path = .from(try a.dupe(u8, path));
     helper_exe = try a.dupe(u8, exe);
 }
 
-/// Whether `id` is the reporting thread, which can't report itself.
+/// The reporting thread can't report itself.
 pub fn isOn(id: u32) bool {
     return thread_id.load(.acquire) == id;
 }
 
-/// On the thread that crashed, which waits for what the player wants.
+/// On the crashed thread. Waits for the player's choice.
 pub fn report(id: u32, info: *Debug.EXCEPTION_POINTERS) L.AfterCrash {
     if (thread == null or helper_exe.len == 0) return .handBack;
     if (theirs) |end| {
-        // Here, as this thread may have the process's heap locked, which starting one takes
+        // On this thread, as it may hold the process's heap lock, which spawning needs
         const process = os.process.spawn(memory.allocator(), helper_exe, &.{}, .{ .detached = true, .stdio = end }) catch return .handBack;
         helper_pid = process.pid;
         process.close();
         end.close();
         theirs = null;
     }
-    // Else its window can't have the focus, as the game does
+    // So its window can take the focus
     _ = M.AllowSetForegroundWindow(helper_pid);
     crash.thread = id;
     crash.pointers = @intFromPtr(info);
@@ -112,7 +111,7 @@ pub fn report(id: u32, info: *Debug.EXCEPTION_POINTERS) L.AfterCrash {
 
 fn run(_: void) void {
     thread_id.store(os.thread.currentId(), .release);
-    // Make this thread's thread-locals now, as the heaps may be locked later
+    // Makes this thread's thread-locals now, as heaps may be locked later
     skry_rt.letGo();
     while (true) {
         _ = wake.wait(null);
@@ -127,7 +126,7 @@ fn tell() !L.AfterCrash {
     if (asked.table == null) return error.OutOfMemory;
     defer asked.drop();
     while (!asked.settled()) line.step() catch {
-        // Fails it, and any after
+        // Fails this call and later ones
         line.peer.close();
         break;
     };
@@ -159,7 +158,7 @@ const tests = struct {
             try reportIn(ends, "C:\\example\\crash");
             try testing.expectEqual(.handBack, report(1, &info));
             try testing.expectEqual(null, theirs);
-            // The next crash too
+            // The next fails too
             try testing.expectEqual(.handBack, report(1, &info));
         }
     }

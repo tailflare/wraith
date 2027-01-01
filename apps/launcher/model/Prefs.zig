@@ -1,4 +1,4 @@
-//! The launcher's settings and each game's start options, saved to a file.
+//! The launcher's settings and games' start options, in a file.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -8,14 +8,12 @@ const Prefs = @This();
 a: std.mem.Allocator,
 io: std.Io,
 
-/// The settings file.
 path: []const u8,
 
-/// What was read, until the launcher quits.
+/// Holds `saved` until the launcher quits.
 arena: std.heap.ArenaAllocator,
 saved: Saved = .{},
 
-/// Changed since the last save.
 dirty: bool = false,
 
 pub const Saved = struct {
@@ -25,54 +23,53 @@ pub const Saved = struct {
     /// Close to the tray instead of quitting.
     closeToTray: bool = true,
 
-    /// Minimizing the window puts it in the tray rather than on the taskbar.
+    /// Minimize to the tray instead of the taskbar.
     minimizeToTray: bool = false,
 
-    /// The daemon's last theme, used until it connects.
+    /// The daemon's last, until it connects.
     theme: W.Theme = .neon,
 
-    /// The daemon's last too.
+    /// The daemon's last, until it connects.
     reduceMotion: bool = false,
 
-    /// How solid the window's ground is.
+    /// Of the window's background.
     opacity: f32 = 0.9,
 
     showDevelop: bool = false,
 
-    /// Only the top of the Develop page's log shows.
+    /// Only the log's title bar shows.
     foldLog: bool = false,
 
-    /// Print Screen is the launcher's, to take screenshots of Windows with.
+    /// Print Screen takes our screenshots.
     screenshots: bool = false,
 
-    /// Games got into from the Running page open their console with the log.
+    /// From the Running page.
     runningConsole: bool = false,
 
     sort: Sort = .recent,
 
-    /// Games with changed options, by id.
+    /// By id, if changed.
     games: std.json.ArrayHashMap(Options) = .{},
 };
 
 pub const Sort = enum { recent, name, store, engine };
 
 pub const Start = enum {
-    /// Through its store, if it has one.
+    /// Through its store, if any.
     usual,
 
-    /// Straight from its exe, with `args`.
+    /// Directly from its exe, with `args`.
     exe,
 
-    /// By the player, and Wraith waits for it.
+    /// The player starts it.
     wait,
 };
 
-/// How a game's started.
 pub const Options = struct {
-    /// The player's own pick of the game's exe.
+    /// The exe the player picked.
     exe: ?[]const u8 = null,
 
-    /// Opens the game's console with the log.
+    /// With the log.
     console: bool = false,
 
     start: Start = .usual,
@@ -94,13 +91,11 @@ pub fn deinit(p: *Prefs) void {
     p.arena.deinit();
 }
 
-/// Whatever of `Saved` it's for.
 pub fn set(p: *Prefs, comptime which: std.meta.FieldEnum(Saved), to: @FieldType(Saved, @tagName(which))) void {
     @field(p.saved, @tagName(which)) = to;
     p.dirty = true;
 }
 
-/// Game `id`'s.
 pub fn of(p: *const Prefs, id: []const u8) Options {
     return p.saved.games.map.get(id) orelse .{};
 }
@@ -120,14 +115,14 @@ pub fn setStart(p: *Prefs, id: []const u8, start: Start) void {
 
 pub fn setArgs(p: *Prefs, id: []const u8, args: []const u8) void {
     const o = p.options(id) orelse return;
-    // Typed one letter at a time, so the old text can be freed
+    // Runs on each letter typed, so free the old text
     const a = p.arena.allocator();
     const was = o.args;
     o.args = a.dupe(u8, args) catch return;
     a.free(was);
 }
 
-/// To change. Null without the memory.
+/// Added if missing. Null if out of memory.
 fn options(p: *Prefs, id: []const u8) ?*Options {
     const a = p.arena.allocator();
     p.dirty = true;
@@ -138,7 +133,7 @@ fn options(p: *Prefs, id: []const u8) ?*Options {
     return slot.value_ptr;
 }
 
-/// Saves if anything changed. If it fails, changes last until the launcher quits.
+/// If it fails, changes last until the launcher quits.
 pub fn save(p: *Prefs) void {
     if (!p.dirty) return;
     p.dirty = false;

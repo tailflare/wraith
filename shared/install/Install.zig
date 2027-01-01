@@ -4,7 +4,7 @@
 //! - `bin\wraith.exe`: the `wraith` command, for PATH.
 //! - `versions\<version>`: each version, and `current.txt` naming the one in use.
 //!
-//! The first two are copied from the version's own `install` folder.
+//! The first two are copied from the version's `install` folder.
 
 const std = @import("std");
 const files = @import("lib_files");
@@ -27,10 +27,10 @@ const sep = std.fs.path.sep_str;
 /// What `use` copies out of a version.
 pub const copied = [_][]const u8{ entry_name, cli_dir ++ sep ++ "wraith.exe" };
 
-/// What a version must have to be used.
+/// A version needs this to be used.
 const daemon_path = "bin" ++ sep ++ "wraith-daemon.exe";
 
-/// The install whose programs are in `bin`, or null, as for a dev build. Part of `bin`.
+/// Null for a dev build. `dir` is a slice of `programs`.
 pub fn of(a: std.mem.Allocator, io: std.Io, programs: []const u8) error{OutOfMemory}!?Install {
     const versions = std.fs.path.dirname(std.fs.path.dirname(programs) orelse return null) orelse return null;
     if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(versions), current.versions)) return null;
@@ -43,7 +43,6 @@ pub fn version(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!
     return current.version(a, io, i.dir);
 }
 
-/// The current version's programs.
 pub fn bin(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!?[]const u8 {
     return current.bin(a, io, i.dir);
 }
@@ -56,15 +55,14 @@ pub fn cliDir(i: Install, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
     return std.fs.path.join(a, &.{ i.dir, cli_dir });
 }
 
-/// What's told as a version is added.
 pub const Report = struct {
     progress: releases.Progress = .{},
 
-    /// It's downloaded, and being unpacked.
+    /// The download is done, and unpacking starts.
     unpacking: ?struct { ctx: ?*anyopaque, func: *const fn (ctx: ?*anyopaque) void } = null,
 };
 
-/// Downloads `r` and unpacks it, unless it's there. It isn't in use till `use`. `a` is an arena.
+/// Does nothing if it's there already. Call `use` to switch to it. `a` is an arena.
 pub fn add(i: Install, a: std.mem.Allocator, io: std.Io, source: releases.Source, r: releases.Release, report: Report, why: *Why) Error!void {
     const versions = try std.fs.path.join(a, &.{ i.dir, current.versions });
     const cwd = std.Io.Dir.cwd();
@@ -82,9 +80,9 @@ pub fn add(i: Install, a: std.mem.Allocator, io: std.Io, source: releases.Source
     defer dir.deleteTree(io, partial) catch {};
     unzip(io, dir, zip, partial) catch |err| return why.fail("can't unpack Wraith {s}: {t}", .{ r.version, err });
     dir.access(io, try std.fs.path.join(a, &.{ partial, daemon_path }), .{}) catch return why.fail("Wraith {s} has no {s}", .{ r.version, daemon_path });
-    // What's there is half of one, without a daemon
+    // Without a daemon it's incomplete
     dir.deleteTree(io, r.version) catch {};
-    // An antivirus may be reading what's just been written
+    // Antivirus may still be reading the new files
     var tries: u32 = 0;
     while (true) : (tries += 1) {
         dir.rename(partial, dir, r.version, io) catch |err| {
@@ -107,7 +105,7 @@ pub fn unzip(io: std.Io, dir: std.Io.Dir, zip: []const u8, to: []const u8) !void
     try std.zip.extract(out, &reader, .{});
 }
 
-/// Makes `v`, which is added, the version in use. `a` is an arena.
+/// `v` must be added first. `a` is an arena.
 pub fn use(i: Install, a: std.mem.Allocator, io: std.Io, v: []const u8, why: *Why) Error!void {
     const cwd = std.Io.Dir.cwd();
     for (copied) |path| {
@@ -117,12 +115,12 @@ pub fn use(i: Install, a: std.mem.Allocator, io: std.Io, v: []const u8, why: *Wh
         try setAside(a, io, to, why);
         cwd.copyFile(from, cwd, to, io, .{}) catch |err| return why.fail("can't write {s}: {t}", .{ to, err });
     }
-    // Last, and whole, so what reads it gets the old one or the new
+    // Last and atomic, so readers get the old version or the new
     const path = try std.fs.path.join(a, &.{ i.dir, current.versions, current.name });
     files.writeOne(io, path, v) catch |err| return why.fail("can't write {s}: {t}", .{ path, err });
 }
 
-/// Renames `file` out of the way, which works while it's running, unlike replacing it. `a` is an arena.
+/// Renames `file`, which works while it's running, unlike replacing it. `a` is an arena.
 fn setAside(a: std.mem.Allocator, io: std.Io, file: []const u8, why: *Why) Error!void {
     const cwd = std.Io.Dir.cwd();
     // Older ones may still be running too
@@ -142,7 +140,7 @@ fn setAside(a: std.mem.Allocator, io: std.Io, file: []const u8, why: *Why) Error
     };
 }
 
-/// Deletes every version but the current one, and what updates left. What's in use stays till the next time. `a` is an arena.
+/// Deletes other versions and update leftovers. Files in use wait for the next time. `a` is an arena.
 pub fn clean(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!void {
     const v = try i.version(a, io) orelse return;
     const versions = try std.fs.path.join(a, &.{ i.dir, current.versions });
@@ -154,10 +152,10 @@ pub fn clean(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!vo
         const hidden = name[0] == '.';
         // Only ours
         if (!hidden and !current.isVersion(name)) continue;
-        // Renaming fails while any of it's open, so nothing running loses its files
+        // Renaming fails while any file is open, so running programs don't lose theirs
         const old = if (hidden) name else try std.fmt.allocPrint(a, ".{s}.old", .{name});
         if (!hidden) dir.rename(name, dir, old, io) catch continue;
-        // All of it, even when stopped halfway
+        // Finish deleting even if cancelled
         const was = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(was);
         dir.deleteTree(io, old) catch {};

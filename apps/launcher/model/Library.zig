@@ -1,5 +1,3 @@
-//! Which of the games installed are shown, and in what order.
-
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const Model = @import("Model.zig");
@@ -15,7 +13,6 @@ engine: Facet = .{ .any = "ANY ENGINE", .of = engineOf },
 
 pub const Label = struct { id: []const u8, label: []const u8 };
 
-/// The library's filters.
 pub const Facet = struct {
     any: []const u8,
     of: *const fn (g: *const W.Install) Label,
@@ -44,7 +41,7 @@ pub fn deinit(l: *Library) void {
     l.engine.chosen.deinit(l.m.a);
 }
 
-/// Whether only some of them are shown, however many that is.
+/// On, even if it hides nothing.
 pub fn isPicky(l: *const Library) bool {
     return l.only_running or l.store.chosen.items.len > 0 or l.engine.chosen.items.len > 0;
 }
@@ -61,7 +58,7 @@ pub fn matching(l: *const Library, a: std.mem.Allocator) ![]const *const W.Insta
     return out.items;
 }
 
-/// How many of `found` each filter matches, in order.
+/// Games in `found` that pass the filters, sorted.
 pub fn picked(l: *const Library, a: std.mem.Allocator, found: []const *const W.Install) ![]const *const W.Install {
     var out: std.ArrayList(*const W.Install) = .empty;
     for (found) |g| if (l.store.has(g) and l.engine.has(g)) try out.append(a, g);
@@ -69,7 +66,7 @@ pub fn picked(l: *const Library, a: std.mem.Allocator, found: []const *const W.I
     return out.items;
 }
 
-/// What games can have for `f`, by its label but with no engine last. Any is first, with no id.
+/// Sorted, with "no engine" last and "Any" first, with an empty id.
 pub fn labelsOf(l: *const Library, a: std.mem.Allocator, f: *const Facet) ![]const Label {
     var all: std.array_hash_map.String(Label) = .empty;
     for (l.m.games.items) |*g| {
@@ -77,7 +74,7 @@ pub fn labelsOf(l: *const Library, a: std.mem.Allocator, f: *const Facet) ![]con
         const slot = try all.getOrPut(a, of.id);
         if (!slot.found_existing) slot.value_ptr.* = .{ .id = of.id, .label = try std.ascii.allocUpperString(a, of.label) };
     }
-    // Keep an active filter listed after its last game is gone
+    // Keep a chosen filter after its last game is gone
     if (f.chosen.items.len > 0 and !all.contains(f.chosen.items)) {
         const id = try a.dupe(u8, f.chosen.items);
         try all.put(a, id, .{ .id = id, .label = try std.ascii.allocUpperString(a, id) });
@@ -114,13 +111,12 @@ fn before(l: *const Library, x: *const W.Install, y: *const W.Install) bool {
     };
 }
 
-// What the player does
+// Player actions
 
 pub fn setFind(l: *Library, text: []const u8) void {
     l.m.write(&l.find, text);
 }
 
-/// Without a search or filters.
 pub fn showAll(l: *Library) void {
     l.setFind("");
     l.clear();
@@ -136,7 +132,7 @@ pub fn flipRunning(l: *Library) void {
     l.only_running = !l.only_running;
 }
 
-/// By its id in `labelsOf`.
+/// From `labelsOf`.
 pub fn choose(l: *Library, f: *Facet, id: []const u8) void {
     l.m.write(&f.chosen, id);
 }

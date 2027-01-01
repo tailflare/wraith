@@ -1,4 +1,4 @@
-//! The whole window while Wraith updates. `tell` is for the model's thread, `draw` for the window's.
+//! Fills the window while Wraith updates. `tell` is for the model thread, `draw` for the window thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -57,7 +57,7 @@ fn of(u: *Update) !Shown {
     } };
 }
 
-/// Whether it's drawn over `r`.
+/// False if nothing is updating.
 pub fn draw(u: *Update, ui: *kit.Widgets, r: Rect) bool {
     u.lock.lock();
     defer u.lock.unlock();

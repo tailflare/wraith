@@ -1,4 +1,4 @@
-//! Making plugins: the folders they load from, how they reload, and the `wraith` command.
+//! Dev folders, plugin reloads, and the `wraith` command.
 
 const kit = @import("lib_ui");
 const C = @import("shared_commands").Commands;

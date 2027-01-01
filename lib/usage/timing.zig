@@ -1,32 +1,29 @@
-//! Counts time by who spends it and where. `find` gets an owner's record, and `begin` times a run. Runs nest on the same task, up to the frame they're in: the game's, a tool's, or none.
+//! Counts time by who spends it and where. Runs nest on a task, inside the game's frame, a tool's, or neither.
 const atomic = @import("lib_atomic");
 const os = @import("lib_os");
 const heap = @import("heap.zig");
 const Records = @import("records.zig").Records;
 
 pub const Kind = enum {
-    /// The game's frames or a tool's, from one to the next.
+    /// The game's or a tool's, from one to the next.
     frame,
 
-    /// Showing one, waiting for the display included.
+    /// Includes the wait for the display.
     show,
 
-    /// One of a plugin's scopes, by name.
     scope,
 
-    /// Runs of its tasks, each until it waits or ends.
+    /// Each run lasts until the task waits or ends.
     task,
 
-    /// Its load, start, stop and unload.
+    /// Load, start, stop and unload.
     plugin,
 
-    /// Its callbacks in one of a frame's phases.
+    /// A plugin's callbacks in one phase.
     phase,
 
-    /// Input handlers, each frame with input.
     input,
 
-    /// Drawing its tools' frames.
     tool,
 
     /// Calls into a hook, by its address.
@@ -41,9 +38,9 @@ pub const Figures = struct {
     last: u64 = 0,
 };
 
-/// Timings of one thing. Any thread.
+/// For any thread.
 pub const Tally = struct {
-    /// Held for a few stores, so its figures agree.
+    /// Held for a few stores, so the figures agree.
     lock: atomic.SpinLock = .{},
 
     figures: Figures = .{},
@@ -70,7 +67,7 @@ pub const Tally = struct {
         t.figures = .{};
     }
 
-    /// For things only timed while `timeCalls` is on. Null when it's off.
+    /// Null while `timeCalls` is off.
     pub fn begin(_: *Tally) ?u64 {
         return if (calls_timed.load(.monotonic)) now() else null;
     }
@@ -82,12 +79,12 @@ pub const Tally = struct {
 
 var calls_timed: atomic.Value(bool) = .init(false);
 
-/// Whether hooks' and heaps' calls are timed, which slows each a little.
+/// Times hook and heap calls, which slows each a little.
 pub fn timeCalls(on: bool) void {
     calls_timed.store(on, .monotonic);
 }
 
-/// A record in one place: what it took while running in `within`. Lives forever, like its record.
+/// A record's time inside `within`. Lives forever.
 pub const Node = struct {
     record: *Record,
     within: ?*Node,
@@ -95,7 +92,7 @@ pub const Node = struct {
     /// Never 0.
     id: u32,
 
-    /// Its record's next.
+    /// The record's next node.
     next: ?*Node = null,
 
     tally: Tally = .{},
@@ -105,19 +102,19 @@ var last_id: atomic.Value(u32) = .init(1);
 
 var game_record: Record = .{ .owner = "", .name = "", .kind = .frame };
 
-/// The game's frames, which all its threads' work is in.
+/// The game's frames, with all its threads' work.
 pub var game: Node = .{ .record = &game_record, .within = null, .id = 1 };
 
-/// Work in it isn't part of a frame. Not counted itself.
+/// For work outside any frame. Isn't counted itself.
 pub var background: Node = .{ .record = &game_record, .within = null, .id = 0 };
 
-/// What this thread or its task is inside of. `host/fibers` moves it with tasks. Null until first used.
+/// What this thread or task runs inside. `host/fibers` moves it with tasks.
 threadlocal var within: ?*Node = null;
 
-/// Whether this is one of our threads that `lib_os` doesn't know about. Set it before anything is timed.
+/// For threads of ours that `lib_os` doesn't know. Set it before timing anything.
 pub var is_ours: ?*const fn () bool = null;
 
-/// What this task's in. Never inlined, nor is `set`, as a task can change threads between two.
+/// Never inlined, like `set`, as a task can change threads between calls.
 pub noinline fn here() *Node {
     if (within) |n| return n;
     const ours = os.thread.isOurs() or if (is_ours) |f| f() else false;
@@ -126,19 +123,18 @@ pub noinline fn here() *Node {
     return n;
 }
 
-/// Who the running code belongs to: a plugin's id, empty for Wraith, or null for the game. Inside a hook it's whoever called the hooked function, as the original runs there too.
+/// A plugin's id, empty for Wraith, or null for the game. In a hook it's the hooked function's caller, as the original runs there too.
 pub fn whose() ?[]const u8 {
     var n = here();
     while (n.within) |up| : (n = up) switch (n.record.kind) {
         .hook => {},
-        // Doesn't include hooks' calls while they aren't timed
+        // Hook calls aren't included while not timed
         .task => if (up != &game and up.record.kind != .hook) break,
         else => break,
     };
     return if (n == &game) null else n.record.owner;
 }
 
-/// This task's in `n` from here on.
 pub noinline fn set(n: *Node) void {
     within = n;
 }
@@ -158,13 +154,13 @@ pub const Span = struct {
     }
 };
 
-/// Ends runs of `r` that never got their `end`, like after an exception.
+/// Ends runs that never reached `end`, like after an exception.
 pub fn leave(r: *const Record) void {
     var at: ?*Node = here();
     while (at) |n| : (at = n.within) if (n.record == r) return set(n.within orelse return);
 }
 
-/// Times a run of `r` until its `end`, including anything run inside it. Null counts nothing.
+/// Includes what runs inside it. Null counts nothing.
 pub fn begin(r: ?*Record) Span {
     const outer = here();
     const node = if (r) |x| x.in(outer) else null;
@@ -181,15 +177,15 @@ pub const Record = struct {
     name: []const u8,
     kind: Kind,
 
-    /// A hook's.
+    /// For hooks.
     address: usize = 0,
 
     next: ?*Record = null,
 
-    /// One for each place it's run in, newest first.
+    /// One per place it runs in, newest first.
     nodes: atomic.Value(?*Node) = .init(null),
 
-    /// Its node in `n`. Null if it's already inside itself, so nothing is counted twice, or if it can't be made.
+    /// Null if it's already inside itself, so time isn't counted twice, or can't be made.
     pub fn in(r: *Record, n: *Node) ?*Node {
         var up: ?*Node = n;
         while (up) |x| : (up = x.within) if (x.record == r and x != &background) return null;
@@ -200,14 +196,13 @@ pub const Record = struct {
         return r.make(n);
     }
 
-    /// Its node without a parent.
     pub fn top(r: *Record) error{OutOfMemory}!*Node {
         records.lock.lock();
         defer records.lock.unlock();
         return r.make(null) orelse error.OutOfMemory;
     }
 
-    /// Under the lock.
+    /// Call while holding the lock.
     fn make(r: *Record, n: ?*Node) ?*Node {
         if (r.lookup(n)) |found| return found;
         const new = records.arena.allocator().create(Node) catch return null;
@@ -222,17 +217,17 @@ pub const Record = struct {
         return null;
     }
 
-    /// Counts a run here that took `ns`.
+    /// Counted in the current node.
     pub fn add(r: *Record, ns: u64) void {
         if (r.in(here())) |n| n.tally.add(ns);
     }
 
-    /// Counts from `started`, a `now`, until now.
+    /// `started` is a `now`.
     pub fn end(r: *Record, started: u64) void {
         r.add(now() -| started);
     }
 
-    /// The totals from everywhere it runs, with `last` from the newest.
+    /// Totals over every node, with the newest `last`.
     pub fn get(r: *Record) Figures {
         var all: Figures = .{};
         var at = r.nodes.load(.acquire);
@@ -262,12 +257,11 @@ pub fn find(owner: []const u8, kind: Kind, name: []const u8) error{OutOfMemory}!
     return records.find(.{ .owner = owner, .name = name, .kind = kind });
 }
 
-/// A hook's at `address`.
 pub fn findHook(owner: []const u8, address: usize) error{OutOfMemory}!*Record {
     return records.find(.{ .owner = owner, .name = "", .kind = .hook, .address = address });
 }
 
-/// Every one but the game's frames, newest first.
+/// Newest first, without the game's frames.
 pub fn first() ?*Record {
     return records.first();
 }
@@ -307,7 +301,7 @@ const tests = struct {
         inner.add(5);
         const a = begin(outer);
         const b = begin(inner);
-        // In itself it isn't counted again
+        // Inside itself it isn't counted again
         const c = begin(outer);
         try testing.expectEqual(null, c.node);
         _ = c.end();
@@ -335,7 +329,7 @@ const tests = struct {
         const again = begin(try findHook("example.hooks", 0x2000));
         try testing.expectEqualStrings("example.draws", whose().?);
         for ([_]Span{ again, drawing, detour, called }) |s| _ = s.end();
-        // Its tasks elsewhere count as the plugin's
+        // The plugin's tasks count as its own, even in the background
         set(&background);
         try testing.expectEqualStrings("", whose().?);
         const working = begin(try find("example.hooks", .task, ""));

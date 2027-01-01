@@ -10,10 +10,10 @@ const Folder = @import("Folder.zig");
 /// Unreal puts them in `<Project>\Binaries\Win64`.
 const max_depth = 6;
 
-/// More than this and it's not a game's folder.
+/// Past this it isn't a game's.
 const max_exes = 200;
 
-/// The store's first, if it's among them, then biggest first.
+/// The store's exe first if it's there, then biggest first.
 pub fn list(arena: std.mem.Allocator, io: std.Io, dir: []const u8, store_exe: ?[]const u8) error{OutOfMemory}![]W.Exe {
     var found: std.ArrayList(W.Exe) = .empty;
     try walk(arena, io, dir, 0, &found);
@@ -43,7 +43,7 @@ fn walk(arena: std.mem.Allocator, io: std.Io, path: []const u8, depth: usize, fo
     }
 }
 
-/// Whether `exe` is one `list` has for `dir`, without looking there.
+/// Whether `list` would have `exe` for `dir`, without using the disk.
 pub fn isIn(dir: []const u8, exe: []const u8) bool {
     if (!os.path.within(dir, exe)) return false;
     var folders = std.mem.tokenizeAny(u8, exe[std.mem.trimEnd(u8, dir, "\\/").len..], "\\/");

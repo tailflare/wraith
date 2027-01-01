@@ -1,4 +1,4 @@
-//! What an exe's built for, from its PE header.
+//! From an exe's PE header.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -36,7 +36,6 @@ pub const tests = struct {
         try testing.expectError(error.NotFound, ofExe(testing.io, tree.path("gone.exe")));
     }
 
-    /// The start of an exe for `machine`, for tests.
     pub fn fake(machine: std.coff.IMAGE.FILE.MACHINE) [0x46]u8 {
         var head: [0x46]u8 = @splat(0);
         head[0..2].* = "MZ".*;

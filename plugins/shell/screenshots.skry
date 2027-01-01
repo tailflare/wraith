@@ -12,15 +12,15 @@ namespace Wraith.Shell;
     [Label("Copy to the clipboard")]
     copies: bool = true,
 
-    /// Beside the PNG, with all the range the game has.
+    /// Saved beside the PNG, with the game's full range.
     [Label("Also save an EXR in HDR games")]
     exr: bool = true,
 
-    /// The bars, windows and toasts over the game, and what plugins draw.
+    /// Leaves out the bars, windows and toasts over the game, and what plugins draw.
     [Label("Hide the overlay")]
     hideOverlay: bool = true,
 
-    /// The game's own UI, for as long as it takes, where a plugin can.
+    /// Hides the game's own UI during the screenshot, if a plugin can.
     [Label("Hide the HUD")]
     hideHud: bool = false,
 }

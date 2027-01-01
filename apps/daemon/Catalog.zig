@@ -1,4 +1,4 @@
-//! The site's catalog: what it has, installing, and updating a game's plugins.
+//! Lists and installs the site's plugins, and updates a game's.
 
 const std = @import("std");
 const rt = @import("skry_rt_zig");
@@ -24,14 +24,14 @@ const log = std.log.scoped(.daemon);
 
 const Error = C.BootError.Error;
 
-/// The site's and that of each of `others`, or the copies saved last of those that can't be had.
+/// Gets each catalog, or its last saved copy if that fails.
 fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error{OutOfMemory}!catalog.Catalog {
     const folder = d.options.roots.catalog(a) catch |err| {
         var c: catalog.Catalog = .none;
         c.missing = try std.fmt.allocPrint(a, "can't find where the catalog's saved: {t}", .{err});
         return c;
     };
-    // At once, as it's mostly waiting
+    // In parallel, as it's mostly waiting
     var got = d.io().async(Repository.getAll, .{ a, &d.unit, d.io(), others, folder });
     var why: Why = .{ .a = a };
     const site = catalog.get(a, &d.unit, d.io(), d.options.catalog, folder, &why);
@@ -45,14 +45,14 @@ fn get(d: *Daemon, a: std.mem.Allocator, others: []const Repository.Added) error
     };
     if (c.offline) |reason| log.info("using the catalog saved last, as {s}", .{reason});
     c.others = try loaded;
-    // The games it lists say what engine each has
+    // The catalog's games say their engines
     const now = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, c.games), c.engines);
     if (d.catalog_seen.swap(now, .acq_rel) != now) d.changes.mark(.games);
     for (c.others) |*o| if (o.problem) |reason| log.info("{s} is as it was last, as {s}", .{ o.added.address, reason });
     return c;
 }
 
-/// Each install's engine: the site's, else what a plugin's tag says, else the one detected, by the site's name for it. One added by hand is called what the site calls it.
+/// Sets each install's engine: the site's, else a plugin tag's, else the detected one. Also names added games.
 pub fn stateGames(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{OutOfMemory}!void {
     const saved = try getSaved(d, a);
     const tags = try engineTags(d, a, if (saved) |*c| &c.plugins else null);
@@ -78,10 +78,10 @@ fn engineNamed(id: []const u8) W.EngineInfo {
     return .{ .id = .from(id), .label = .from(rules.labelOfId(id)), .variant = .from(null), .version = .from(null), .file = .from(null) };
 }
 
-/// `text` is the catalog's games, if it's saved.
+/// `text` is the saved catalog's games, if any.
 fn stateEngine(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]const u8, install: *W.Install) error{OutOfMemory}!void {
     const said = (if (text) |t| try siteEngine(a, t, install) else null) orelse try taggedEngine(a, tags, text, install) orelse return;
-    // What detection found of the same engine says more
+    // Detection knows more about the same engine
     if (install.engine.get()) |found| if (std.ascii.eqlIgnoreCase(found.id.slice(), said)) return;
     install.engine = .from(engineNamed(said));
 }
@@ -94,7 +94,7 @@ fn taggedEngine(a: std.mem.Allocator, tags: []const plugins.games.Tag, text: ?[]
     return plugins.games.statedEngine(tags, .{ .exe = exe, .ids = ids.items });
 }
 
-/// Every plugin's tags that name an engine, Wraith's built-ins too.
+/// Every plugin tag with an engine, built-ins included.
 fn engineTags(d: *Daemon, a: std.mem.Allocator, saved: ?*const W.PluginIndex) error{OutOfMemory}![]const plugins.games.Tag {
     var out: std.ArrayList(plugins.games.Tag) = .empty;
     if (saved) |index| for (index.plugins.slice()) |*p| {
@@ -111,14 +111,14 @@ fn engineTags(d: *Daemon, a: std.mem.Allocator, saved: ?*const W.PluginIndex) er
     return out.items;
 }
 
-/// The saved catalog, or null if none is. Never asks the site.
+/// Never contacts the site.
 fn getSaved(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!?catalog.Catalog {
     var why: Why = .{ .a = a };
     const folder = d.options.roots.catalog(a) catch return null;
     return catalog.getSaved(a, &d.unit, d.io(), d.options.catalog, folder, &why) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
 }
 
-/// The copies saved last, with others' too. Never asks for new ones.
+/// Includes other repositories. Never fetches.
 pub fn allSaved(d: *Daemon, a: std.mem.Allocator) error{OutOfMemory}!catalog.Catalog {
     var c = try getSaved(d, a) orelse catalog.Catalog.none;
     const folder = d.options.roots.catalog(a) catch return c;
@@ -186,7 +186,7 @@ pub fn removeRepository(d: *Daemon, address: []const u8) Error!void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
     var why: Why = .{ .a = arena.allocator() };
-    // As it's saved, unless it's one that never could be
+    // Use its saved form, or the text if it's invalid
     const at = Repository.addressOf(arena.allocator(), address, &why) catch address;
     const had = d.settings.removeRepository(at) catch |err| return d.refuse(error.Failed, "can't save the repositories: {t}", .{err});
     if (!had) return d.refuse(error.NotFound, "{s} isn't one of your repositories", .{at});
@@ -205,26 +205,26 @@ fn namesOf(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator) error{Out
     return names.answer(out_a);
 }
 
-/// Whether the plugin installed in `folder` is from wraith.io.
+/// The plugin installed in `folder` came from wraith.io.
 pub fn isFromSite(d: *Daemon, a: std.mem.Allocator, folder: []const u8) error{OutOfMemory}!bool {
     const record = try installs.recordIn(a, d.io(), folder) orelse return false;
     return record.isFrom(Repository.site);
 }
 
-/// The address of the repository the copy installed in `folder` is from, or null for one from a file.
+/// Null if it came from a file.
 pub fn repositoryOf(d: *Daemon, a: std.mem.Allocator, folder: []const u8) error{OutOfMemory}!?[]const u8 {
     const record = try installs.recordIn(a, d.io(), folder) orelse return null;
     return record.repository;
 }
 
-/// Why the repository the copy installed in `folder` is from disabled it, if it did.
+/// Why its repository disabled the plugin.
 pub fn disabledWhy(d: *Daemon, a: std.mem.Allocator, saved: *const catalog.Catalog, folder: []const u8) error{OutOfMemory}!?[]const u8 {
     const record = try installs.recordIn(a, d.io(), folder) orelse return null;
     const in = saved.stockOf(record.repository orelse return null) orelse return null;
     return if (plugins.Index.disabled(in, record.sha256)) |t| t.why.slice() else null;
 }
 
-/// Where plugins go, and Wraith's own, which are left alone.
+/// The plugins folder, and ids of built-ins and dev builds to skip.
 fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!installs.Place {
     var found: std.ArrayList(plugins.Found) = .empty;
     try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
@@ -242,7 +242,7 @@ fn placeOf(d: *Daemon, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }!in
     };
 }
 
-/// How plugins tell `install` is theirs: its ids, every one its game goes by, its engine and exe.
+/// What plugins match against `install`: ids, engine and exe.
 pub fn hereOf(a: std.mem.Allocator, c: *const catalog.Catalog, install: W.Install, exe: ?[]const u8) error{OutOfMemory}!Here {
     var ids: std.ArrayList([]const u8) = .empty;
     try ids.appendSlice(a, try c.idsOf(a, install.id.slice()));
@@ -279,7 +279,7 @@ pub fn availableLater(d: *Daemon, game: ?[]const u8, resolver: rt.Resolver) void
     }));
 }
 
-/// The catalog's plugins, other installed ones and built-ins, in the order they're listed. For a game, only libraries it loads.
+/// Every plugin, in listing order. For a game, only libraries it loads.
 fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?[]const u8) (Error || error{OutOfMemory})!skry.Slice(W.PluginListing) {
     const got = try get(d, a, try d.settings.repositories(a));
     const c = &got;
@@ -302,7 +302,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
         if (contains(place.builtins, id) or contains(seen.items, id)) continue;
         const installed = installs.find(have, id);
         const record = if (installed) |i| i.record else null;
-        // An installed one's is where it's from
+        // Use the repository it came from
         const from = if (record) |r| r.repository orelse continue else first.address;
         const stock = c.stockOf(from) orelse continue;
         const p = plugins.Index.find(stock, id) orelse continue;
@@ -333,6 +333,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .neededBy = try neededBy(a, out_a, have, id),
             .disabled = .from(if (record) |x| if (plugins.Index.disabled(stock, x.sha256)) |t| try out_a.dupe(u8, t.why.slice()) else null else null),
             .supersededBy = .from(null),
+            .hasLicenses = if (installed) |i| try plugins.licenses.has(a, d.io(), i.folder) else false,
             .otherLevel = .from(try otherLevel(d, a, installed)),
         });
     }
@@ -341,7 +342,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .ok => |x| x,
             .bad => continue,
         };
-        // Listed above, or not for this game
+        // Listed already, or not for this game
         if (!builtin and contains(seen.items, def.id)) continue;
         const record = if (builtin) null else try installs.recordIn(a, d.io(), f.folder);
         const installed = if (builtin) null else installs.find(have, def.id);
@@ -364,10 +365,11 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .neededBy = try neededBy(a, out_a, have, def.id),
             .disabled = .from(null),
             .supersededBy = .from(null),
+            .hasLicenses = try plugins.licenses.has(a, d.io(), f.folder),
             .otherLevel = .from(try otherLevel(d, a, installed)),
         });
     }
-    // Which games it's for isn't known
+    // No game, so find which games it's for
     if (here == null) for (have) |*i| {
         if (!i.unread) continue;
         const level = try otherLevel(d, a, i) orelse continue;
@@ -389,6 +391,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .neededBy = .empty,
             .disabled = .from(null),
             .supersededBy = .from(null),
+            .hasLicenses = try plugins.licenses.has(a, d.io(), i.folder),
             .otherLevel = .from(level),
         });
     }
@@ -399,18 +402,18 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
     return .from(out.items);
 }
 
-/// The API level `installed` was built for, if it isn't this Wraith's.
+/// The API level it was built for, if different from ours.
 fn otherLevel(d: *Daemon, a: std.mem.Allocator, installed: ?*const installs.Installed) error{OutOfMemory}!?u32 {
     const level = try plugins.levels.levelIn(a, d.io(), (installed orelse return null).folder) orelse return null;
     return if (level == W.api_level) null else level;
 }
 
-/// Whether the one at `def`, `installed` if it is, loads in the game at `h`.
+/// The plugin at `def` loads in `h`'s game.
 fn loadsIn(a: std.mem.Allocator, have: []const installs.Installed, installed: ?*const installs.Installed, def: *const plugins.Definition, h: Here, off: []const []const u8) error{OutOfMemory}!bool {
     return if (installed) |i| installs.loadsIn(a, have, i, h, off) else plugins.games.fits(def.games, h);
 }
 
-/// The addresses of every repository with `id` for this Wraith, `first`'s first, in `out_a`.
+/// Every repository with `id` for this Wraith, `first` first. In `out_a`.
 fn havingIt(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catalog.Catalog, first: []const u8, id: []const u8) error{OutOfMemory}!skry.Slice(skry.String) {
     var out: std.ArrayList(skry.String) = .empty;
     for (try c.stocks(a, first)) |s| {
@@ -420,7 +423,7 @@ fn havingIt(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catalog.Ca
     return .from(out.items);
 }
 
-/// `m` without its files, in `out_a`.
+/// In `out_a`, without the files.
 fn manifestCopy(d: *Daemon, out_a: std.mem.Allocator, m: *const W.PluginManifest) error{OutOfMemory}!W.PluginManifest {
     var bare = m.*;
     bare.files = .empty;
@@ -428,7 +431,7 @@ fn manifestCopy(d: *Daemon, out_a: std.mem.Allocator, m: *const W.PluginManifest
     return @as(*const W.PluginManifest, @ptrCast(@alignCast(copy.value.ptr))).*;
 }
 
-/// The ids of those in `have` that depend on `id`, directly or through others, in `out_a`.
+/// Plugins that depend on `id`, directly or not. In `out_a`.
 fn neededBy(a: std.mem.Allocator, out_a: std.mem.Allocator, have: []const installs.Installed, id: []const u8) error{OutOfMemory}!skry.Slice(skry.String) {
     const by = try installs.needing(a, have, id);
     const out = try out_a.alloc(skry.String, by.len);
@@ -441,7 +444,7 @@ pub fn contains(list: []const []const u8, id: []const u8) bool {
     return false;
 }
 
-/// Each of the player's games, as plugins tell them.
+/// What plugins match, for each of the player's games.
 fn heresOf(d: *Daemon, a: std.mem.Allocator, c: *const catalog.Catalog) error{OutOfMemory}![]Here {
     const games = try d.knownGames(a);
     const out = try a.alloc(Here, games.len);
@@ -466,13 +469,12 @@ pub fn updateLater(d: *Daemon, id: ?[]const u8, resolver: rt.Resolver) void {
 const Change = union(enum) {
     install: struct { id: []const u8, version: ?[]const u8 = null, repository: ?[]const u8 = null },
 
-    /// The path of a `.wrp`.
+    /// Path of a `.wrp`.
     package: []const u8,
 
-    /// What the project depends on.
     needed: []const W.Dependency,
 
-    /// One, or all the catalog installed.
+    /// A plugin's id. Null for all.
     update: ?[]const u8,
 };
 
@@ -517,6 +519,22 @@ fn change(d: *Daemon, a: std.mem.Allocator, what: Change) (Error || error{OutOfM
     return done;
 }
 
+pub const Licenses = skry.Result(C.BootError, skry.Slice(W.PluginLicense));
+
+pub fn licensesLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void {
+    rt.resolve(resolver, Licenses.from(licenses(d, rt.holding(&resolver), id) catch |err| switch (err) {
+        error.OutOfMemory => return resolver.fail(.internal),
+        else => |e| e,
+    }));
+}
+
+fn licenses(d: *Daemon, a: std.mem.Allocator, id: []const u8) (Error || error{OutOfMemory})!skry.Slice(W.PluginLicense) {
+    const have = try installs.installed(a, &d.unit, d.io(), try d.options.roots.plugins(a));
+    const one = installs.find(have, id) orelse return d.refuse(error.NotFound, "{s} isn't installed", .{id});
+    const found = plugins.licenses.read(a, d.io(), one.folder, one.title) catch |err| return d.refuse(error.Failed, "{s}'s licences can't be read: {t}", .{ one.title, err });
+    return .from(try a.dupe(W.PluginLicense, found));
+}
+
 pub const Read = skry.Result(C.BootError, C.PackageFile);
 
 pub fn readPackageLater(d: *Daemon, path: []const u8, resolver: rt.Resolver) void {
@@ -555,7 +573,7 @@ fn package(a: std.mem.Allocator, io: std.Io, c: *const catalog.Catalog, place: i
     return installs.addPackage(a, io, c, place, &p, why);
 }
 
-/// `one`, or every plugin a repository installed, to its newest there. Stops at the first that can't be.
+/// Updates `one` or every plugin. Stops at the first failure.
 fn update(a: std.mem.Allocator, io: std.Io, c: *const catalog.Catalog, place: installs.Place, one: ?[]const u8, why: *Why) Why.Error![]const installs.Change {
     var done: std.ArrayList(installs.Change) = .empty;
     var problem: ?[]const u8 = null;
@@ -601,7 +619,6 @@ fn uninstall(d: *Daemon, a: std.mem.Allocator, id: []const u8) (Error || error{O
     return done;
 }
 
-/// What a game's runtime gets, as `Wraith.CatalogError`.
 fn asCatalog(err: Error) W.CatalogError.Error {
     return if (err == error.NotFound) error.NotFound else error.Failed;
 }
@@ -629,7 +646,7 @@ pub fn gamesLater(d: *Daemon, game: []const u8, resolver: rt.Resolver) void {
     rt.resolve(resolver, Games.from(asPluginGames(a, rt.holding(&resolver), &c, found, game) catch return resolver.fail(.internal)));
 }
 
-/// `list`, which the resolver holds, with every id the site has.
+/// Adds the site's ids to `list`, which the resolver holds.
 pub fn updateIdsLater(d: *Daemon, list: []W.PluginGame, resolver: rt.Resolver) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
@@ -649,14 +666,13 @@ fn updateIds(a: std.mem.Allocator, out_a: std.mem.Allocator, text: []const u8, g
     g.ids = .from(out);
 }
 
-/// `all` as a plugin's targets would say them, in `out_a`.
 fn asPluginGames(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catalog.Catalog, all: []const W.Install, first: []const u8) error{OutOfMemory}!skry.Slice(W.PluginGame) {
     var out: std.ArrayList(W.PluginGame) = .empty;
     for ([_]bool{ true, false }) |is_first| for (all) |install| {
         if (std.mem.eql(u8, install.id.slice(), first) != is_first) continue;
         const here = try hereOf(a, c, install, install.launch.gameExe.optional());
         var listed: std.ArrayList([]const u8) = .empty;
-        // A game added by hand has one only on this PC
+        // Added games have an id only this PC knows
         for (here.ids) |id| if (!std.mem.startsWith(u8, id, "local.")) try listed.append(a, id);
         const all_ids = try stores.catalog.allIds(a, c.games, listed.items);
         const ids = try out_a.alloc(skry.String, all_ids.len);
@@ -715,7 +731,7 @@ pub fn uninstallForLater(d: *Daemon, id: []const u8, resolver: rt.Resolver) void
     rt.resolve(resolver, GameChanged.from(changesOf(rt.holding(&resolver), done) catch return resolver.fail(.internal)));
 }
 
-/// The repositories installed plugins are from, so one that's slow and unused never holds a game up.
+/// Only repositories in use, so a slow unused one never delays a game.
 fn usedOf(d: *Daemon, a: std.mem.Allocator, place: installs.Place) error{OutOfMemory}![]const Repository.Added {
     const have = try installs.installed(a, &d.unit, d.io(), place.plugins);
     var out: std.ArrayList(Repository.Added) = .empty;
@@ -728,7 +744,7 @@ fn usedOf(d: *Daemon, a: std.mem.Allocator, place: installs.Place) error{OutOfMe
     return out.items;
 }
 
-/// Updates `install`'s plugins before it's played. Failures are logged, never stopping the game.
+/// Runs before a game starts. Failures are only logged.
 pub fn updateFor(d: *Daemon, install: W.Install, exe: ?[]const u8) void {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();

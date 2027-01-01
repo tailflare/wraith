@@ -1,4 +1,4 @@
-//! The Hide HUD tweak, listed while a plugin can hide this game's.
+//! The Hide HUD tweak, listed while a plugin can hide it.
 
 const wraith = @import("wraith");
 const Saved = @import("wraith_shell").Wraith.Shell;
@@ -16,7 +16,7 @@ pub fn attach(h: *HudTweak) !void {
     if (h.attached.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn detach(h: *HudTweak) void {
     h.attached.drop();
     h.attached = .none;
@@ -24,7 +24,7 @@ pub fn detach(h: *HudTweak) void {
 }
 
 pub fn start(h: *HudTweak, _: Saved.HideHud) W.TweakError.Error!void {
-    // Driven, so it's no step to undo
+    // Driven, so it isn't an undo step
     h.hiding = h.api.scene().components(W.HideHud).drive(W.game_entity, "Hide HUD");
     if (h.hiding.table == null) return error.Failed;
     h.hiding.set(W.HideHud{});

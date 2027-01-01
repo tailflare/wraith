@@ -1,4 +1,4 @@
-//! How plugins are listed, in the overlay and the launcher.
+//! How plugins are listed in the overlay and the launcher.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -18,7 +18,7 @@ pub fn titleOf(all: []const W.PluginListing, id: []const u8) []const u8 {
     return if (find(all, id)) |l| l.manifest.plugin.title.slice() else id;
 }
 
-/// The one of `all`, a game's, that runs in place of `l`.
+/// Supersedes `l` in `all`, a game's list.
 pub fn standIn(all: []const W.PluginListing, l: *const W.PluginListing) ?*const W.PluginListing {
     const id = l.id.slice();
     for (all) |*by| {
@@ -28,7 +28,7 @@ pub fn standIn(all: []const W.PluginListing, l: *const W.PluginListing) ?*const 
     return null;
 }
 
-/// Why no game loads its installed version, if it's for another Wraith.
+/// Why no game loads it, if it's for another Wraith.
 pub fn otherWraith(l: *const W.PluginListing) ?[]const u8 {
     const level = l.otherLevel.get() orelse return null;
     if (level > W.api_level) return "It needs a newer Wraith, so games don't load it.";
@@ -41,7 +41,6 @@ fn supersedes(l: *const W.PluginListing, id: []const u8) bool {
     } else false;
 }
 
-/// Whether the catalog has a newer version than the one installed.
 pub fn hasUpdate(l: *const W.PluginListing) bool {
     if (l.builtin or l.byHand) return false;
     const have = l.installed.optional() orelse return false;
@@ -50,7 +49,7 @@ pub fn hasUpdate(l: *const W.PluginListing) bool {
     return next.order(now) == .gt;
 }
 
-/// Where a plugin's listed, the first lowest.
+/// In the order they're listed.
 pub const Rank = enum {
     essential,
 
@@ -73,13 +72,13 @@ pub fn rankOf(l: *const W.PluginListing) Rank {
     return if (is_any) .any else .some;
 }
 
-/// Whether `x` goes before `y`. Built-ins go last.
+/// Built-ins go last.
 pub fn isBefore(_: void, x: W.PluginListing, y: W.PluginListing) bool {
     if (x.builtin != y.builtin) return y.builtin;
     return @backingInt(rankOf(&x)) < @backingInt(rankOf(&y));
 }
 
-/// `rankOf` the one called `id`. One that isn't listed, like a dev build, is for some games.
+/// An unlisted plugin, like a dev build, counts as for some games.
 pub fn rankIn(all: []const W.PluginListing, id: []const u8) u8 {
     return @backingInt(if (find(all, id)) |l| rankOf(l) else Rank.some);
 }

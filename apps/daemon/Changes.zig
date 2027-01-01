@@ -1,4 +1,4 @@
-//! Which parts of what the daemon has changed, for `changes`: when each part last changed, and who's waiting.
+//! When each part of the daemon last changed, and who's waiting.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,22 +19,22 @@ lock: os.sync.Mutex = .{},
 /// Raised each time any part changes.
 change: u64 = 1,
 
-/// The `change` each part last changed at.
+/// The `change` of each part's last change.
 at: std.EnumArray(Part, u64) = .initFill(1),
 
-/// Who's waiting for a change, by their connection.
+/// Pending waits, by connection.
 waiting: std.ArrayList(Waiting) = .empty,
 
 pub const Part = enum { sessions, running, games, plugins, plugin_work, starting, updates, account, machine };
 
-/// What a game's told of, for `Wraith.Plugins.changes`. Its own list changing is a session's, so any game's counts.
+/// What games hear about. A changed plugin list marks `sessions`, so every game is told.
 const for_games: std.EnumSet(Part) = .initMany(&.{ .sessions, .plugins, .plugin_work });
 
 const Waiting = struct {
     conn: u64,
     from: u64,
 
-    /// A `Wraith.Commands.Changes`, else a `Wraith.PluginsChanged`.
+    /// Answer with `Wraith.Commands.Changes`, else `Wraith.PluginsChanged`.
     commands: bool,
 
     resolver: rt.Resolver,
@@ -45,14 +45,14 @@ pub fn deinit(c: *Changes) void {
     c.waiting.deinit(c.gpa);
 }
 
-/// Answers once anything's changed since `from`, or at once if it has. For connection `conn`.
+/// Resolves once something changed since `from`. `conn` is the caller's.
 pub fn wait(c: *Changes, runtime: rt.Runtime, conn: u64, from: u64) Skry.Promise(C.Changes) {
     const pair = rt.make(runtime, Skry.Promise(C.Changes)) catch return .none;
     c.add(.{ .conn = conn, .from = from, .commands = true, .resolver = pair.resolver });
     return pair.promise;
 }
 
-/// As `wait`, for a game, of what it's told of.
+/// Like `wait`, for the parts games hear about.
 pub fn waitForGame(c: *Changes, runtime: rt.Runtime, conn: u64, from: u64) Skry.Promise(W.PluginsChanged) {
     const pair = rt.make(runtime, Skry.Promise(W.PluginsChanged)) catch return .none;
     c.add(.{ .conn = conn, .from = from, .commands = false, .resolver = pair.resolver });
@@ -66,13 +66,13 @@ fn add(c: *Changes, x: Waiting) void {
     c.waiting.append(c.gpa, x) catch x.resolver.fail(.internal);
 }
 
-/// Under the lock: whether what `x` is told of has changed since its `from`.
+/// Call with the lock held.
 fn anySince(c: *const Changes, x: Waiting) bool {
     for (std.enums.values(Part)) |part| if (c.since(part, x.from) and (x.commands or for_games.contains(part))) return true;
     return false;
 }
 
-/// Gives up on connection `conn`'s wait, as it's closed.
+/// Drops a closed connection's wait.
 pub fn forget(c: *Changes, conn: u64) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -88,7 +88,7 @@ pub fn forget(c: *Changes, conn: u64) void {
     }
 }
 
-/// `part` has changed, so each waiting is answered.
+/// Marks `part` changed and answers all waits.
 pub fn mark(c: *Changes, part: Part) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -106,14 +106,14 @@ pub fn mark(c: *Changes, part: Part) void {
     }
 }
 
-/// Whether anyone's waiting, so what nothing else tells of has to be looked at.
+/// Someone is waiting, so poll for changes without events.
 pub fn watched(c: *Changes) bool {
     c.lock.lock();
     defer c.lock.unlock();
     return c.waiting.items.len > 0;
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn answer(c: *Changes, x: Waiting) void {
     const from = x.from;
     if (!x.commands) return rt.resolve(x.resolver, W.PluginsChanged{ .change = c.change, .list = c.since(.sessions, from), .available = c.since(.plugins, from), .work = c.since(.plugin_work, from) });

@@ -1,4 +1,4 @@
-//! Every game installed, found as the player types, and the ones running now.
+//! Every installed game, with search and filters.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -48,7 +48,7 @@ fn filters(p: Page, ui: Ui.View, found: []const *const W.Install) !void {
         const options = try p.a.alloc(Str, labels.len);
         var picked: u32 = 0;
         for (labels, options, 0..) |one, *option, i| {
-            // How many it would show with the other filters on
+            // With the other filter on
             var count: usize = 0;
             for (found) |g| count += @intFromBool(std.mem.eql(u8, f.of(g).id, one.id) and other.has(g));
             option.* = if (i == 0) .from(one.label) else .from(try p.print("{s} · {d}", .{ one.label, count }));

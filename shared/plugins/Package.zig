@@ -1,4 +1,4 @@
-//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`, and in `extra/` what isn't installed, like its symbols, which the site takes out.
+//! A whole plugin in one file, a `.wrp`: a zip of its folder and its `Manifest`. `extra/` has files that aren't installed, like symbols.
 
 const std = @import("std");
 const lib_files = @import("lib_files");
@@ -16,15 +16,15 @@ definition: plugins.Definition,
 /// Without its manifest or `extra/`.
 files: []const File,
 
-/// The file's. Zeros if it wasn't read from one.
+/// The package file's, or zeros if not read from one.
 sha256: [64]u8 = @splat('0'),
 
-/// The folder of what isn't installed, which its manifest doesn't list.
+/// For files that aren't installed. The manifest doesn't list them.
 pub const extra = "extra/";
 
 pub const Error = error{ OutOfMemory, NotFound, NotAPlugin, Failed };
 
-/// Packs a plugin's folder into a `.wrp`, with `extras` in `extra/`. `a` should be an arena. `why` has the problem, if any.
+/// Puts `extras` in `extra/`. `a` should be an arena.
 pub fn pack(a: Allocator, api: *const Api, files: []const File, extras: []const File, why: *[]const u8) Error![]const u8 {
     for (files) |f| if (isExtra(f.path)) {
         why.* = try std.fmt.allocPrint(a, "{s} can't be packed, as " ++ extra ++ " is for what isn't installed", .{f.path});
@@ -40,7 +40,7 @@ fn isExtra(path: []const u8) bool {
     return std.ascii.startsWithIgnoreCase(path, extra);
 }
 
-/// The `Manifest` `pack` puts in a package of `files`, as `version` if it's given. `a` should be an arena.
+/// What `pack` puts in the package, as `version` if given. `a` should be an arena.
 pub fn describe(a: Allocator, api: *const Api, files: []const File, version: ?[]const u8, why: *[]const u8) Error![]const u8 {
     var p = try of(a, api, try others(a, files), why);
     if (version) |v| p.definition.version = v;
@@ -51,14 +51,13 @@ pub fn describe(a: Allocator, api: *const Api, files: []const File, version: ?[]
     };
 }
 
-/// `all` without a manifest or `extra/`.
 fn others(a: Allocator, all: []const File) error{OutOfMemory}![]const File {
     var out: std.ArrayList(File) = .empty;
     for (all) |f| if (!std.ascii.eqlIgnoreCase(f.path, Manifest.file_name) and !isExtra(f.path)) try out.append(a, f);
     return out.items;
 }
 
-/// Reads the package at `path`. It and any problem, `why`, are in `a`, an arena.
+/// The package and any problem, `why`, are in `a`, an arena.
 pub fn read(a: Allocator, api: *const Api, io: std.Io, path: []const u8, why: *[]const u8) Error!Package {
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -88,7 +87,7 @@ pub fn read(a: Allocator, api: *const Api, io: std.Io, path: []const u8, why: *[
     return error.NotAPlugin;
 }
 
-/// How it isn't as `m` says, if it isn't.
+/// How the package differs from its manifest `m`.
 fn unlike(p: *const Package, a: Allocator, m: *const W.PluginManifest) error{OutOfMemory}!?[]const u8 {
     const said = " isn't as its " ++ Manifest.file_name ++ " says";
     const d = &p.definition;
@@ -103,7 +102,7 @@ fn unlike(p: *const Package, a: Allocator, m: *const W.PluginManifest) error{Out
     return null;
 }
 
-/// The plugin `all` is.
+/// Reads the package with the files `all`.
 fn of(a: Allocator, api: *const Api, all: []const File, why: *[]const u8) Error!Package {
     for (all) |f| if (!lib_files.isValid(f.path)) {
         why.* = try std.fmt.allocPrint(a, "it has a file with an invalid path, {s}", .{f.path});
@@ -127,7 +126,7 @@ fn dataOf(all: []const File, path: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Puts it in `folder`, where they're installed, in place of any with its id.
+/// Replaces any plugin with its id.
 pub fn install(p: *const Package, a: Allocator, io: std.Io, folder: []const u8, why: *[]const u8) Error!void {
     p.put(a, io, folder) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -144,7 +143,7 @@ fn put(p: *const Package, a: Allocator, io: std.Io, folder: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     const id = p.definition.id;
     const to = try std.fs.path.join(a, &.{ folder, id });
-    // `scan` leaves out what starts with a dot
+    // `scan` skips names that start with a dot
     const new = try std.fmt.allocPrint(a, "{s}\\.{s}.new", .{ folder, id });
     const old = try std.fmt.allocPrint(a, "{s}\\.{s}.old", .{ folder, id });
     errdefer cwd.deleteTree(io, new) catch {};
@@ -163,7 +162,7 @@ fn put(p: *const Package, a: Allocator, io: std.Io, folder: []const u8) !void {
     if (was) cwd.deleteTree(io, old) catch {};
 }
 
-/// The version of plugin `id` in `folder`, in `a`, or null without one.
+/// In `a`.
 pub fn installed(a: Allocator, api: *const Api, io: std.Io, folder: []const u8, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const path = try std.fs.path.join(a, &.{ folder, id });
     return switch (try plugins.read(a, a, api, io, path) orelse return null) {

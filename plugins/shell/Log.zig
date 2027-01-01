@@ -1,4 +1,4 @@
-//! The Log window: what Wraith and its plugins write. Its lines are asked for on the render thread.
+//! The Log window. Lines are read on the render thread.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -13,10 +13,8 @@ pub const options: W.PanelOptions = .{ .key = .from("log"), .title = .from("Log"
 
 log: W.Log,
 
-/// Holds the last page's text while it's shown.
 arena: std.heap.ArenaAllocator,
 
-/// Where what the player hasn't seen starts.
 unseen: atomic.Value(usize) = .init(0),
 
 pub fn deinit(x: *Log) void {
@@ -33,7 +31,7 @@ fn since(x: *Log, from: u64) Ui.LinesPage {
     return page;
 }
 
-/// Marks its tile once there's a warning or error the player hasn't seen. Only while it's closed.
+/// Marks the Log's tile for unseen warnings or errors, while closed.
 pub fn look(x: *Log, panel: W.OverlayPanel) void {
     const page = x.log.since(x.unseen.load(.monotonic));
     x.unseen.store(@intCast(page.next), .monotonic);

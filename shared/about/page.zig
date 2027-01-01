@@ -1,11 +1,11 @@
-//! What About shows, in the overlay and the launcher: the logo and version, where to read more, and whose Wraith is.
+//! What About shows: the logo and version, links, and who made Wraith.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("lib_math").Vec2f;
 const mix = @import("lib_view").parts.mix;
 
-/// Short links on the site, so they can move without a release.
+/// Short links on the site, so they can change without a release.
 pub const site = "https://wraith.io";
 
 pub const Link = struct {
@@ -13,7 +13,6 @@ pub const Link = struct {
     icon: []const u8,
     url: []const u8,
 
-    /// A card's, with the mouse on it or not.
     pub fn draw(l: *const Link, d: Ui.Draw, size: Vec2f) void {
         const color = mix(d.colors().text, d.colors().accent, d.ease(1, if (d.hovered()) 1 else 0, 0.15));
         d.icon(l.icon, .{ .x = size.x / 2, .y = 14 }, 24, color);
@@ -25,13 +24,13 @@ pub const links = [_]Link{
     .{ .label = "Website", .icon = "globe", .url = site },
     .{ .label = "Docs", .icon = "book-open", .url = site ++ "/docs" },
     .{ .label = "GitHub", .icon = "github", .url = site ++ "/github" },
+    .{ .label = "Discord", .icon = "discord", .url = site ++ "/discord" },
 };
 
-/// How tall `logo` is, and how far it may draw past its edges.
+/// The logo's height, and how far it may draw past its edges.
 pub const logo_height = 262;
 pub const logo_spill = 24;
 
-/// The ghost floating, Wraith's name, and `version`.
 pub fn logo(d: Ui.Draw, size: Vec2f, version: []const u8, look: Ui.Ghost) void {
     d.mascot(.{ .x = size.x / 2, .y = 88 }, 160, look, true);
     middle(d, size, 190, "WRAITH", .{ .font = .title, .size = 36, .spacing = 4, .color = d.colors().accent, .glow = 18, .glowColor = d.colors().second });
@@ -47,7 +46,6 @@ pub fn what(d: Ui.Draw, size: Vec2f) void {
 
 pub const whose_height = 44;
 
-/// Its licence, and who made it, with a heart.
 pub fn whose(d: Ui.Draw, size: Vec2f) void {
     const style: Ui.TextStyle = .{ .color = d.colors().dim };
     middle(d, size, 2, "Open source under the AGPL.", style);

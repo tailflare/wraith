@@ -1,4 +1,4 @@
-//! `wraith code`: makes sigs and checks them, in a game's exe on disk. It asks nothing of the daemon.
+//! `wraith code`: makes and checks signatures in a game's exe on disk. Doesn't use the daemon.
 
 const std = @import("std");
 const mem = @import("host_mem");
@@ -16,7 +16,6 @@ io: std.Io,
 out: *std.Io.Writer,
 wrong: *std.Io.Writer,
 
-/// Whether all went well, or `error.Usage`.
 pub fn run(c: Code, args: []const []const u8) !bool {
     if (args.len < 3) return error.Usage;
     const rest = args[1..];
@@ -49,12 +48,12 @@ fn place(c: Code, e: *const Exe, text: []const u8) !?usize {
     return if (found.why == null) found.at else null;
 }
 
-/// The DLLs in an exe's folder and those in it, read as locations name them.
+/// DLLs in an exe's folder and subfolders, as locations name them.
 const Dlls = struct {
     c: Code,
     folder: []const u8,
 
-    /// Each one's path from there. Null till one's asked for.
+    /// Relative to `folder`.
     paths: ?[]const []const u8 = null,
 
     read: std.ArrayList(Exe) = .empty,
@@ -63,7 +62,7 @@ const Dlls = struct {
         return .{ .c = c, .folder = std.fs.path.dirname(exe) orelse "." };
     }
 
-    /// The one called `name` with the exe's bitness.
+    /// The DLL called `name` with the exe's bitness.
     fn named(d: *Dlls, name: []const u8, mode: mem.insn.Mode) !?Exe {
         for (d.read.items) |e| if (std.ascii.eqlIgnoreCase(e.name, name) and e.mode == mode) return e;
         if (d.paths == null) d.paths = try d.list();
@@ -101,10 +100,9 @@ const Dlls = struct {
 const Located = struct {
     at: usize = 0,
 
-    /// Why it isn't anywhere.
     why: ?[]const u8 = null,
 
-    /// It's past a pointer the game sets as it runs, so `at` isn't where it'll be.
+    /// The game sets a pointer on the way, so `at` isn't final.
     pointer: bool = false,
 
     /// Data that only the running game has.
@@ -148,7 +146,7 @@ fn sig(c: Code, given: []const []const u8) !bool {
             good = false;
             continue;
         };
-        // A class's table is found by its name
+        // A class's vtable is found by name
         const classes = try e.image(c.a);
         if (try mem.classes.nameOf(c.a, classes, target)) |class| {
             try c.out.print("{x}  Class(\"{s}\")\n", .{ target, class });
@@ -206,7 +204,7 @@ fn find(c: Code, args: []const []const u8) !bool {
 
 const Verdict = enum { ok, wrong, unknown };
 
-/// Says where `text` is, as `name`'s. In one of `dlls` if it names that.
+/// Prints where `text` is, in one of `dlls` if it names one.
 fn say(c: Code, e: *const Exe, dlls: ?*Dlls, name: []const u8, text: []const u8, shorter: bool) !Verdict {
     const found = try c.locate(e, text);
     if (found.unknown) |what| {
@@ -221,7 +219,6 @@ fn say(c: Code, e: *const Exe, dlls: ?*Dlls, name: []const u8, text: []const u8,
         return .wrong;
     }
     if (found.pointer) {
-        // What the pointer's read from
         try c.out.print("ok       {s}  past a pointer", .{name});
         for (found.scans) |s| if (s.result.scanned.at.orNull()) |at| try c.out.print("  {x}", .{at});
         try c.out.writeAll("\n");
@@ -269,19 +266,18 @@ fn check(c: Code, given: []const []const u8) !bool {
     return good;
 }
 
-/// The game an exe is, for keys and `Only`.
+/// An exe's game, for keys and `Only`.
 const Game = struct {
     sets: []const plugins.games.Set,
     exe: []const u8,
     mode: mem.insn.Mode,
 
-    /// Which of the set's tags is for it, if one is.
     fn tagOf(g: Game, set: plugins.games.Set) ?usize {
         for (set.tags, 0..) |t, i| if (t.is(.{ .exe = g.exe })) return i;
         return null;
     }
 
-    /// Whether any of them is it. Null if that can't be told, like for a set none of whose tags has the exe.
+    /// Any of `picks` is this game. Null if unknown, like when none of the set's tags has the exe.
     fn isAny(g: Game, picks: []const Ast.Pick) ?bool {
         var known = true;
         for (picks) |p| {
@@ -294,7 +290,7 @@ const Game = struct {
         return if (known) false else null;
     }
 
-    /// How many bases down from tag `at` the first in the range is. Null if there's none.
+    /// How many bases down from tag `at` the first tag in the range is.
     fn stepsTo(set: plugins.games.Set, tag: usize, i: usize, range: @FieldType(Ast.Pick, "range")) ?u32 {
         var at = tag;
         var steps: u32 = 0;
@@ -306,7 +302,7 @@ const Game = struct {
         return steps;
     }
 
-    /// The fewest steps from the game to a tag they name.
+    /// The fewest steps from the game to one of `picks`.
     fn nearness(g: Game, picks: []const Ast.Pick) ?u32 {
         var least: ?u32 = null;
         for (picks) |p| if (!p.negated) for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
@@ -328,30 +324,29 @@ const Game = struct {
     }
 };
 
-/// What files say is somewhere in the game.
+/// Locations found in files.
 const Locations = struct {
     c: Code,
     list: std.ArrayList(Location) = .empty,
 
-    /// Every file's targets.
+    /// From every file.
     sets: std.ArrayList(plugins.games.Set) = .empty,
 
-    /// A file didn't parse.
     is_wrong: bool = false,
 
     const Location = struct {
-        /// The name of the module or function there, and its line.
+        /// The module or function's name, and its line.
         name: []const u8,
 
         text: []const u8,
 
-        /// What the game has to be: its key, and each `Only` on it and around it.
+        /// The key and every `Only` the game must match.
         only: []const []const Ast.Pick,
 
-        /// The other keys, for one without a key.
+        /// The other keys, if it has none.
         others: []const []const Ast.Pick = &.{},
 
-        /// Its key and all of them, for one with a key. The one naming the nearest tag holds.
+        /// Its key and all the keys, if it has one. The key naming the nearest tag wins.
         key: ?[]const Ast.Pick = null,
         keys: []const []const Ast.Pick = &.{},
 
@@ -378,7 +373,7 @@ const Locations = struct {
             switch (x.kind) {
                 .file => if (plugins.isSkry(x.name)) try l.read(inner),
                 .directory => {
-                    // What's built or fetched
+                    // Generated or fetched
                     const is_ours = for ([_][]const u8{ "dist", "node_modules", "zig-out", "zig-pkg" }) |other| {
                         if (std.mem.eql(u8, x.name, other)) break false;
                     } else x.name[0] != '.';
@@ -464,7 +459,6 @@ const Locations = struct {
         }
     }
 
-    /// What an `Only`'s argument names.
     fn picksOf(a: Allocator, arg: Ast.Arg) !?[]const Ast.Pick {
         return switch (arg.value.kind) {
             .picks => |picks| picks,
@@ -473,7 +467,7 @@ const Locations = struct {
         };
     }
 
-    /// Written as location text, with quoted text as is.
+    /// Writes location text, with quoted text as is.
     fn write(w: *std.Io.Writer, e: *const Ast.Expr, is_whole: bool) std.Io.Writer.Error!void {
         switch (e.kind) {
             .number => |n| try w.writeAll(n),

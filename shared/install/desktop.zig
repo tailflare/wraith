@@ -8,18 +8,17 @@ const W = os.sys.Win32.UI.WindowsAndMessaging;
 pub const run_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 pub const run_value = "Wraith";
 
-/// Where `.wrp` files are said to be a kind, and what opens it. Tests point them elsewhere.
+/// Registry keys for `.wrp` files: their type, and what opens it. Tests use others.
 pub const Files = struct {
     extension_key: []const u8 = "Software\\Classes\\.wrp",
     kind: []const u8 = "Wraith.Plugin",
     kind_key: []const u8 = "Software\\Classes\\Wraith.Plugin",
 
-    /// The kind `.wrp` files have.
     fn now(f: Files, a: std.mem.Allocator) ?[]const u8 {
         return os.registry.stringAlloc(a, .user, .native, f.extension_key, "") catch null;
     }
 
-    /// Has them open in `exe`. `a` is an arena, here and below.
+    /// Makes `.wrp` files open in `exe`. `a` is an arena, here and below.
     pub fn register(f: Files, a: std.mem.Allocator, exe: []const u8) error{ OutOfMemory, Unwritable }!void {
         const all = [_][2][]const u8{
             .{ f.kind_key, "Wraith plugin" },
@@ -44,7 +43,6 @@ pub const Files = struct {
     }
 };
 
-/// Whether the user's PATH has `dir`.
 pub fn onPath(a: std.mem.Allocator, dir: []const u8) bool {
     const now = (os.registry.rawStringAlloc(a, .user, "Environment", "Path") catch return false) orelse return false;
     var it = std.mem.tokenizeScalar(u8, now, ';');
@@ -52,7 +50,7 @@ pub fn onPath(a: std.mem.Allocator, dir: []const u8) bool {
     return false;
 }
 
-/// `dir` put on the user's PATH, or taken off, and running programs told.
+/// Puts `dir` on the user's PATH or takes it off, and tells running programs.
 pub fn setPath(a: std.mem.Allocator, dir: []const u8, on: bool) error{ OutOfMemory, Unreadable, Unwritable }!void {
     const now = os.registry.rawStringAlloc(a, .user, "Environment", "Path") catch return error.Unreadable;
     const next = try pathWith(a, now orelse "", dir, on);
@@ -62,7 +60,7 @@ pub fn setPath(a: std.mem.Allocator, dir: []const u8, on: bool) error{ OutOfMemo
     _ = W.SendMessageTimeoutW(W.HWND_BROADCAST, W.WM_SETTINGCHANGE, @fromBackingInt(0), @fromBackingInt(what), .{ .SMTO_ABORTIFHUNG = true }, 2000, null);
 }
 
-/// `path` without `dir`, then with it at the end if `on`.
+/// Adds it at the end if `on`.
 pub fn pathWith(a: std.mem.Allocator, path: []const u8, dir: []const u8, on: bool) error{OutOfMemory}![]u8 {
     var out: std.ArrayList(u8) = .empty;
     var it = std.mem.tokenizeScalar(u8, path, ';');
@@ -82,18 +80,16 @@ fn same(x: []const u8, y: []const u8) bool {
     return std.ascii.eqlIgnoreCase(std.mem.trimEnd(u8, std.mem.trim(u8, x, " "), "\\/"), std.mem.trimEnd(u8, y, "\\/"));
 }
 
-/// What the Run key holds for the launcher at `exe`: it starts in the tray.
+/// Starts the launcher in the tray.
 pub fn startupCommand(a: std.mem.Allocator, exe: []const u8) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(a, "\"{s}\" --tray", .{exe});
 }
 
-/// Whether the Run key holds `command`.
 pub fn startsWith(a: std.mem.Allocator, command: []const u8) bool {
     const has = (os.registry.stringAlloc(a, .user, .native, run_key, run_value) catch return false) orelse return false;
     return std.ascii.eqlIgnoreCase(has, command);
 }
 
-/// `command` put in the Run key, or taken out.
 pub fn setStartup(a: std.mem.Allocator, command: []const u8, on: bool) os.registry.Error!void {
     if (on) return os.registry.setString(a, .user, run_key, run_value, command, .plain);
     return os.registry.deleteValue(a, .user, run_key, run_value);

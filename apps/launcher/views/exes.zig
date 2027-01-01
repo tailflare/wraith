@@ -18,7 +18,7 @@ pub fn show(p: Page, ui: Ui.View, e: *const Play.Exes) !void {
     p.note(d, "Wraith attaches to the one you pick.");
 
     const rows = d.with(.{ .spacing = 4 }).scroll(320);
-    // First, as they can be many
+    // The player's own first, as the list can be long
     if (e.other) |path| try row(p, rows, e, path, words.within(g.dir.slice(), path), "", "", .plain);
     for (e.list.items) |*x| {
         const path = x.path.slice();

@@ -60,7 +60,6 @@ pub fn show(p: Page, page: Ui.View) !void {
     for (rest) |one| try card(p, fold, one);
 }
 
-/// What a link from the site offers to install.
 fn offer(p: Page, ui: Ui.View) !void {
     const l = &p.m.plugins;
     if (l.offer.items.len == 0) return;
@@ -89,7 +88,6 @@ fn offer(p: Page, ui: Ui.View) !void {
     acts.button("NOT NOW", .init(l, Plugins.dismiss));
 }
 
-/// What the `.wrp` to install is.
 fn file(p: Page, ui: Ui.View) !void {
     const l = &p.m.plugins;
     if (l.file_path.items.len == 0) return;
@@ -121,7 +119,7 @@ fn file(p: Page, ui: Ui.View) !void {
     acts.button("NOT NOW", .init(l, Plugins.dismissFile));
 }
 
-/// Like "Also installs Granite.", for what `m` needs in any game that isn't installed, directly or through others.
+/// Like "Also installs Granite.", including indirect ones.
 fn alsoInstalls(p: Page, m: *const W.PluginManifest) !?Str {
     var seen: std.ArrayList([]const u8) = .empty;
     var next: std.ArrayList([]const W.Dependency) = .empty;
@@ -172,7 +170,7 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (other) |r| c.with(.{ .size = .small, .tone = .quiet }).text(try p.print("From {s}", .{r}));
 
     const foot = c.with(.{ .spacing = 10 }).row();
-    // An older one's may not be known
+    // Older API levels may not list their games
     const for_what = if (one.otherLevel.get() != null and one.manifest.games.len == 0) "" else (try forWhat(p, &one.manifest, one.yours)).slice();
     foot.with(.{ .grow = 1, .size = .small, .tone = .quiet }).text(for_what);
     const busy = l.isBusy(id);
@@ -187,12 +185,18 @@ fn card(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
             menu.command(try p.print("Install from {s}", .{from}), &.{}, try p.press(Plugins.installFrom, .{ l, id, @as(?[]const u8, from) }));
         }
     }
+    try licensesButton(p, foot, one);
     try uninstallButton(p, foot, one);
     if (one.page.optional()) |page| foot.button("ON THE SITE", try p.press(follow, .{ p.m, try p.a.dupe(u8, page) }));
     try uninstallWarning(p, c, one);
 }
 
-/// UNINSTALL, if it can be, asking first when others need it or it's essential.
+/// Only if it has any.
+pub fn licensesButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
+    if (one.hasLicenses) ui.button("LICENCES", try p.press(Plugins.showLicenses, .{ &p.m.plugins, try p.a.dupe(u8, one.id.slice()) }));
+}
+
+/// Only if it can be. Asks first if it's essential or others need it.
 pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.installed.optional() == null or one.builtin or one.byHand) return;
     const l = &p.m.plugins;
@@ -201,7 +205,7 @@ pub fn uninstallButton(p: Page, ui: Ui.View, one: *const W.PluginListing) !void 
     ui.with(.{ .tone = .danger, .on = std.mem.eql(u8, l.warning.items, id) }).button(if (ask) "UNINSTALL..." else "UNINSTALL", if (ask) try p.press(Plugins.warn, .{ l, id }) else try p.press(Plugins.uninstall, .{ l, id }));
 }
 
-/// What uninstalling it means, if `uninstallButton` asked.
+/// Opened by `uninstallButton`.
 pub fn uninstallWarning(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     const l = &p.m.plugins;
     if (!std.mem.eql(u8, l.warning.items, one.id.slice())) return;
@@ -224,12 +228,12 @@ fn chips(p: Page, ui: Ui.View, one: *const W.PluginListing) !void {
     if (one.installed.optional() != null and !one.builtin) ui.with(.{ .size = .small }).tag(if (one.byHand) "BY HAND" else if (one.repository.optional() == null) "FROM A FILE" else "INSTALLED");
 }
 
-/// Whether it's for every game using its engine.
+/// For every game on an engine.
 fn forEngine(g: W.PluginGame) bool {
     return g.engine.optional() != null and g.ids.len == 0 and g.exes.len == 0;
 }
 
-/// The games it's for, or its engines and how many of the player's games those are.
+/// Its games, or engines and how many of the player's games use them.
 fn forWhat(p: Page, m: *const W.PluginManifest, yours: u32) !Str {
     const games = m.games.slice();
     if (m.plugin.library and games.len == 0) return .from("Used by other plugins");

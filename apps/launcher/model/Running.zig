@@ -1,4 +1,4 @@
-//! Games running Wraith, and getting into others: one running now, one about to start, or an exe.
+//! Games with Wraith, and attaching to others.
 
 const std = @import("std");
 const Calls = @import("Calls.zig");
@@ -10,10 +10,10 @@ const Running = @This();
 
 m: *Model,
 
-/// How many games are being got into or out of.
+/// Attaches and detaches in progress.
 busy: u32 = 0,
 
-/// A game's name or path, or a folder, as typed.
+/// A name, path or folder, as typed.
 watch_for: std.ArrayList(u8) = .empty,
 
 watching: ?Watching = null,
@@ -29,7 +29,7 @@ pub fn deinit(r: *Running) void {
     if (r.watching) |w| r.m.a.free(w.what);
 }
 
-/// Detaches and attaches the newest build.
+/// From the newest build.
 pub fn reload(r: *Running, pid: u32) void {
     const d = r.m.daemon orelse return;
     r.busy += 1;
@@ -47,7 +47,7 @@ pub fn inject(r: *Running, pid: u32) void {
     r.enter(pid, r.m.prefs.saved.runningConsole);
 }
 
-/// As `inject`, with its console opened if it's asked for.
+/// Like `inject`, with a console if `console`.
 pub fn enter(r: *Running, pid: u32, console: bool) void {
     const d = r.m.daemon orelse return;
     var buf: [16]u8 = undefined;

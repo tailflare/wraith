@@ -3,16 +3,16 @@
 const std = @import("std");
 const Unit = @import("shared_units");
 
-/// The last list of `T`s, declared as `name`, with all they point at.
+/// Copies of the last list of `T`s. `name` is their Skry name.
 pub fn Cached(comptime T: type, comptime name: []const u8) type {
     return struct {
         arena: ?std.heap.ArenaAllocator = null,
         items: []const T = &.{},
 
-        /// Whether there's been an answer.
+        /// An answer has arrived.
         heard: bool = false,
 
-        /// Replaces it with copies of `list`. Keeps the old one if out of memory.
+        /// Copies `list`. Keeps the old one if out of memory.
         pub fn set(k: *@This(), a: std.mem.Allocator, unit: *const Unit, list: []const T) void {
             var arena: std.heap.ArenaAllocator = .init(a);
             const items = unit.copiesOf(name, T, list, arena.allocator()) catch return arena.deinit();

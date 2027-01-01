@@ -1,4 +1,4 @@
-//! The account page: who's signed in on this PC, managing it on the site, and what's free.
+//! The account page: who's signed in, and what's free.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,7 +11,7 @@ const Vec2f = @import("lib_math").Vec2f;
 
 const Ui = kit.Ui;
 
-/// What's free, with no account.
+/// Without an account.
 const free = [_][]const u8{
     "Wraith, the launcher and every plugin",
     "Installing from wraith.io and any other source",
@@ -55,7 +55,7 @@ fn manage(m: *Model) void {
     os.process.open(m.a, page) catch m.say("The account page can't be opened.");
 }
 
-/// Their picture, or a person in its place.
+/// Or a person icon.
 fn drawPicture(acc: *Account, d: Ui.Draw, size: Vec2f) void {
     const image = acc.look();
     defer if (image) |i| i.release();

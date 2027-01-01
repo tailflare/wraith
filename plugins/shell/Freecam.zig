@@ -1,4 +1,4 @@
-//! Freecam, a mode its tweak turns on: the player flies the game's camera, or parks it to play. Off, everything's as it was.
+//! Freecam, turned on by its tweak. The player flies the camera, or parks it to play. Turning it off puts everything back.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -25,20 +25,20 @@ attached: Skry.Owned = .none,
 layer: Skry.Owned = .none,
 follows: [3]Skry.Owned = @splat(.none),
 
-/// While it's on.
+/// Active while it's on.
 keys: W.InputContext = .none,
 
-/// While it flies.
+/// Active while flying.
 flying_keys: W.InputContext = .none,
 
-/// For what follows.
+/// Guards the fields below.
 lock: std.Io.Mutex = .init,
 
 control: W.CameraControl = .none,
 
 pausing: W.Drive(W.Speed) = .none,
 
-/// The strip and the keys, till it's off.
+/// Hides the strip and keys until it's turned off.
 is_hidden: bool = false,
 
 shows_keys: bool = true,
@@ -67,7 +67,7 @@ pub fn attach(f: *Freecam) !void {
     if (f.layer.table == null or f.attached.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn detach(f: *Freecam) void {
     f.attached.drop();
     f.attached = .none;
@@ -79,7 +79,7 @@ pub fn detach(f: *Freecam) void {
     f.strip.close();
 }
 
-// The tweak's
+// Called by the tweak
 
 pub fn start(f: *Freecam, _: Saved.Freecam) W.TweakError.Error!void {
     const cameras = f.api.cameras();
@@ -110,7 +110,6 @@ pub fn stop(f: *Freecam) void {
     f.showStrip();
 }
 
-/// Turns the tweak off, from the strip.
 pub fn turnOff(f: *Freecam) void {
     f.api.tweaks().setOn(tweak_id, false) catch |err| std.log.warn("can't turn Freecam off: {t}", .{err});
 }
@@ -163,7 +162,7 @@ fn showStrip(f: *Freecam) void {
     if (f.strip.panel.table != null) f.strip.panel.setOpen(shows);
 }
 
-/// Where the camera's going, or is while it's parked.
+/// Where the camera is going, or is parked.
 pub fn viewNow(f: *Freecam) ?W.CameraView {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);
@@ -191,7 +190,7 @@ pub fn isPausing(f: *Freecam) bool {
     return f.pausing.table != null;
 }
 
-/// Pauses the game, or drops its own pause.
+/// Only ends its own pause.
 pub fn togglePause(f: *Freecam) void {
     const made: W.Drive(W.Speed) = if (f.isPausing()) .none else f.api.scene().components(W.Speed).drive(W.game_entity, title);
     if (made.table != null) made.set(W.Speed{ .paused = true });
@@ -231,7 +230,6 @@ fn whenPressed(comptime function: fn (*Freecam) void) fn (*Freecam, W.InputEvent
     }.heard;
 }
 
-/// Its keys, while it flies.
 fn draw(f: *Freecam, d: Ui.Draw) void {
     f.lock.lockUncancelable(io);
     defer f.lock.unlock(io);

@@ -14,7 +14,6 @@ pub const options: W.PanelOptions = .{ .key = .from("about"), .title = .from("Ab
 
 api: W.Api,
 
-/// The Log and Licences windows, while this is.
 log: W.OverlayPanel,
 licenses: W.OverlayPanel,
 

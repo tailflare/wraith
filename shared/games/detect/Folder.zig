@@ -1,4 +1,4 @@
-//! One folder's entries, listed once, for every check to read. Unreadable is empty.
+//! A folder's entries, listed once for every check. Empty if unreadable.
 
 const std = @import("std");
 
@@ -12,7 +12,7 @@ pub const max_entries = 4096;
 path: []const u8,
 entries: []const Entry,
 
-/// In `arena`, like everything it gives.
+/// Everything it returns is in `arena`.
 pub fn list(arena: std.mem.Allocator, io: std.Io, path: []const u8) error{OutOfMemory}!Folder {
     var out: std.ArrayList(Entry) = .empty;
     var opened = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return .{ .path = path, .entries = &.{} };
@@ -49,7 +49,7 @@ pub fn affix(f: Folder, prefix: []const u8, suffix: []const u8) ?[]const u8 {
     return null;
 }
 
-/// `sub_path` is there below it. Its first folder must be listed, so most checks don't touch the disk.
+/// The first part must be listed, so most checks skip the disk.
 pub fn has(f: Folder, arena: std.mem.Allocator, io: std.Io, sub_path: []const u8) error{OutOfMemory}!bool {
     const first = sub_path[0 .. std.mem.indexOfAny(u8, sub_path, "\\/") orelse sub_path.len];
     if (f.dir(first) == null) return false;
@@ -58,12 +58,11 @@ pub fn has(f: Folder, arena: std.mem.Allocator, io: std.Io, sub_path: []const u8
     return true;
 }
 
-/// A sub folder's listing.
 pub fn sub(f: Folder, arena: std.mem.Allocator, io: std.Io, name: []const u8) error{OutOfMemory}!Folder {
     return list(arena, io, try std.fs.path.join(arena, &.{ f.path, name }));
 }
 
-/// Windows' own programs have thousands of files, and are never games.
+/// They have thousands of files, and never a game.
 pub fn isWindows(path: []const u8) bool {
     return path.len > 2 and std.ascii.startsWithIgnoreCase(path[1..], ":\\windows\\");
 }

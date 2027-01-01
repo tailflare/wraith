@@ -27,7 +27,7 @@ lock: os.sync.Mutex = .{},
 /// Opened by the first request.
 session: ?http.Session = null,
 
-/// Once its tasks are done.
+/// Call once its tasks are done.
 pub fn deinit(h: *Http) void {
     if (h.session) |*s| s.close();
 }
@@ -65,7 +65,7 @@ fn opened(h: *Http) error{Failed}!*const http.Session {
     return &h.session.?;
 }
 
-/// What the answer points at is in `held`.
+/// The answer is allocated with `held`.
 fn ask(h: *Http, request: W.HttpRequest, into: ?Into, held: Allocator) Error!W.HttpAnswer {
     const r = h.tasks.runtime;
     const session = h.opened() catch return rt.explain(r, error.Failed, "WinHTTP can't be started", .{});
@@ -87,7 +87,7 @@ fn asked(a: Allocator, r: W.HttpRequest) error{OutOfMemory}!http.Request {
         to.* = .{ .name = h.name.slice(), .value = h.value.slice() };
         has_agent = has_agent or std.ascii.eqlIgnoreCase(to.name, "User-Agent");
     }
-    // Some sites turn away what doesn't say
+    // Some sites refuse requests without one
     headers[given.len] = .{ .name = "User-Agent", .value = "Wraith" };
     return .{
         .url = r.url.slice(),
@@ -98,7 +98,7 @@ fn asked(a: Allocator, r: W.HttpRequest) error{OutOfMemory}!http.Request {
     };
 }
 
-/// With all of the body, in `body`, unless it's gone elsewhere.
+/// The body is allocated with `body`, null if it went elsewhere.
 fn answer(call: *http.Call, body: ?Allocator, held: Allocator) http.Error!W.HttpAnswer {
     const headers = try held.alloc(W.HttpHeader, call.headers.len);
     for (call.headers, headers) |h, *to| to.* = .{ .name = .from(try held.dupe(u8, h.name)), .value = .from(try held.dupe(u8, h.value)) };
@@ -112,7 +112,7 @@ fn answer(call: *http.Call, body: ?Allocator, held: Allocator) http.Error!W.Http
 
 fn all(call: *http.Call, held: Allocator) http.Error![]const u8 {
     if (call.size != null) return call.readAll(held);
-    // It grows, and what's outgrown would stay
+    // `held` wouldn't free outgrown buffers
     const whole = try call.readAll(gpa);
     defer gpa.free(whole);
     return held.dupe(u8, whole);
@@ -134,10 +134,10 @@ fn save(h: *Http, call: *http.Call, into: Into) Error!void {
     file.finish() catch |err| return h.unwritten(err);
 }
 
-/// As what `Files` said of `err`.
+/// Explains `err`, from `Files`.
 fn unwritten(h: *Http, err: anyerror) Error {
     const r = h.tasks.runtime;
-    // It's gone once another's said
+    // The next explanation replaces it
     const why = gpa.dupe(u8, rt.explanation(r, err)) catch return error.CantWrite;
     defer gpa.free(why);
     return if (why.len > 0) rt.explain(r, error.CantWrite, "{s}", .{why}) else rt.explain(r, error.CantWrite, "{t}", .{err});
@@ -157,7 +157,6 @@ const tests = struct {
     const testing = std.testing;
     const Harness = @import("../Harness.zig");
 
-    /// A plugin's, with a site on this PC and a folder.
     const Trial = struct {
         h: Harness,
         site: http.tests.TestSite,

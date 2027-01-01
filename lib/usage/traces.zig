@@ -1,4 +1,4 @@
-//! Where the chosen heaps allocate from. Walking stacks is slow, so only those are traced.
+//! Where chosen heaps allocate from. Only those, as walking stacks is slow.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -8,7 +8,7 @@ const pages = @import("pages.zig");
 const Record = heap.Record;
 const Allocator = std.mem.Allocator;
 
-/// A call stack that allocates from a heap, since tracing started.
+/// A call stack that allocated since tracing started.
 pub const Trace = struct {
     pub const depth = 24;
 
@@ -30,24 +30,24 @@ const Live = struct { trace: usize, size: usize };
 /// Straight from pages, as it grows inside heaps' calls.
 const a = pages.allocator;
 
-/// Held briefly, for all that follows.
+/// Guards everything below. Held briefly.
 var lock: atomic.SpinLock = .{};
 var all: std.ArrayList(Trace) = .empty;
 
-/// Where each is in `all`, by a hash of its heap and stack.
+/// Indexes in `all`, by a hash of heap and stack.
 var places: std.hash_map.Auto(u64, usize) = .empty;
 
-/// The traced allocations that are still live, by address.
+/// Traced allocations still live, by address.
 var live: std.hash_map.Auto(usize, Live) = .empty;
 
-/// Traces only the heaps `picked` returns true for, starting over.
+/// Starts over, tracing the heaps `picked` returns true for.
 pub fn follow(ctx: anytype, comptime picked: fn (@TypeOf(ctx), *const Record) bool) void {
     stop();
     var at = heap.first();
     while (at) |r| : (at = r.next) r.followed.store(picked(ctx, r), .monotonic);
 }
 
-/// Stops tracing, and forgets the results.
+/// Forgets the results.
 pub fn stop() void {
     var at = heap.first();
     while (at) |r| : (at = r.next) r.followed.store(false, .monotonic);
@@ -58,7 +58,7 @@ pub fn stop() void {
     live.clearAndFree(a);
 }
 
-/// `walked` from just below `caller`, a frame higher once the allocator's call is inlined. If the walk didn't reach it, it's last.
+/// `walked` from a frame below `caller`, which is added if the walk missed it.
 fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize {
     const from = if (caller == 0) walked else if (std.mem.findScalar(usize, walked, caller)) |i| walked[i -| 1..] else {
         const n = @min(walked.len, Trace.depth - 1);
@@ -71,9 +71,9 @@ fn startAt(walked: []const usize, caller: usize, out: *[Trace.depth]usize) usize
     return n;
 }
 
-/// Copies the current ones to `out`, with `to`, most allocations first.
+/// Allocated with `to`, most allocations first.
 pub fn copy(to: Allocator, out: *std.ArrayList(Trace)) error{OutOfMemory}!void {
-    // Made outside the lock, as `to` may be followed
+    // Allocate outside the lock, as `to` may be traced
     out.clearRetainingCapacity();
     while (true) {
         lock.lock();
@@ -91,7 +91,7 @@ pub fn copy(to: Allocator, out: *std.ArrayList(Trace)) error{OutOfMemory}!void {
     }.more);
 }
 
-/// `size` bytes at `address` were allocated from `r` for `caller`, a return address or 0. Out of memory, it's missed.
+/// `caller` is a return address or 0. Missed if out of memory.
 pub noinline fn allocated(r: *const Record, address: usize, size: usize, caller: usize) void {
     var t: Trace = .{ .heap = r, .frames = undefined, .len = undefined };
     var walked: [Trace.depth * 2]usize = undefined;
@@ -100,7 +100,7 @@ pub noinline fn allocated(r: *const Record, address: usize, size: usize, caller:
     h.update(std.mem.sliceAsBytes(t.callers()));
     lock.lock();
     defer lock.unlock();
-    // Stopped since
+    // Stopped meanwhile
     if (!r.followed.load(.monotonic)) return;
     all.ensureUnusedCapacity(a, 1) catch return;
     live.ensureUnusedCapacity(a, 1) catch return;
@@ -114,7 +114,7 @@ pub noinline fn allocated(r: *const Record, address: usize, size: usize, caller:
     put(address, .{ .trace = place.value_ptr.*, .size = size });
 }
 
-/// Under the lock, with room for it.
+/// Call while holding the lock, with room reserved.
 fn put(address: usize, of: Live) void {
     const t = &all.items[of.trace];
     t.live_allocs += 1;
@@ -122,7 +122,7 @@ fn put(address: usize, of: Live) void {
     live.putAssumeCapacity(address, of);
 }
 
-/// `address` is about to be freed, or may move. Returns its entry, for `moved`.
+/// Call before `address` is freed or may move. Pass the result to `moved`.
 pub fn lift(address: usize) ?Live {
     lock.lock();
     defer lock.unlock();
@@ -133,11 +133,11 @@ pub fn lift(address: usize) ?Live {
     return was;
 }
 
-/// What was lifted is at `address`, `size` bytes of it.
+/// Puts a lifted entry back.
 pub fn moved(r: *const Record, was: Live, address: usize, size: usize) void {
     lock.lock();
     defer lock.unlock();
-    // It may have all started over since
+    // Tracing may have started over
     if (!r.followed.load(.monotonic) or was.trace >= all.items.len or all.items[was.trace].heap != r) return;
     live.ensureUnusedCapacity(a, 1) catch return;
     put(address, .{ .trace = was.trace, .size = size });

@@ -1,4 +1,4 @@
-//! Handlers for `View`, each a function with bound arguments that come before the player's.
+//! Handlers for `View`, with bound arguments before the player's.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -59,7 +59,6 @@ pub fn typed(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Typed
     return textual(Typed, a, func, args);
 }
 
-/// For when typing in a field is done.
 pub fn finished(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Finished {
     return .init(try bound(a, args), struct {
         fn call(b: *const @TypeOf(args), escaped: bool) void {
@@ -101,7 +100,6 @@ pub fn found(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Found
     }.call);
 }
 
-/// One of a finder's rows.
 pub fn taken(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Taken {
     return .init(try bound(a, args), struct {
         fn call(b: *const @TypeOf(args), one: Ui.FinderPick) void {
@@ -110,7 +108,6 @@ pub fn taken(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Taken
     }.call);
 }
 
-/// `func` returns the options.
 pub fn offered(a: std.mem.Allocator, comptime func: anytype, args: anytype) !Offered {
     return .init(try bound(a, args), struct {
         fn call(b: *const @TypeOf(args)) ConstSlice(Ui.Choice) {

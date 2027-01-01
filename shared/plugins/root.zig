@@ -12,28 +12,28 @@ pub const games = @import("games.zig");
 pub const Manifest = @import("Manifest.zig");
 pub const Index = @import("Index.zig");
 pub const Package = @import("Package.zig");
+pub const licenses = @import("licenses.zig");
 
 /// In each plugin's folder, which is a Skry library named by its namespace.
 pub const file_name = "plugin.skry";
 
-/// What a plugin's `plugin.skry` says of it.
 pub const Definition = struct {
-    /// Its owner and its own name, like `example.tools`.
+    /// Like `example.tools`.
     id: []const u8,
 
-    /// Its library's: the namespace of its `Wraith.Plugin`.
+    /// The namespace of its `Wraith.Plugin`.
     name: []const u8,
     version: []const u8,
     plugin: *const W.Plugin,
 
-    /// The games in `plugin.skry`, or none for every game.
+    /// Empty for every game.
     games: []const games.Set = &.{},
 
-    /// What it depends on in any game: the plugin's, and each tag's.
+    /// In any game, from the plugin and each tag.
     depends: []const W.Dependency = &.{},
 };
 
-/// What the plugin `m` is of depends on in any game.
+/// In any game.
 pub fn dependsOf(a: std.mem.Allocator, m: *const W.PluginManifest) error{OutOfMemory}![]const W.Dependency {
     var out: std.ArrayList(W.Dependency) = .empty;
     try addDepends(a, &out, m.plugin.depends.slice());
@@ -41,7 +41,7 @@ pub fn dependsOf(a: std.mem.Allocator, m: *const W.PluginManifest) error{OutOfMe
     return out.items;
 }
 
-/// Adds `more` to `out`, each plugin once with the newest version anything needs.
+/// Lists each plugin once, with the newest version needed.
 pub fn addDepends(a: std.mem.Allocator, out: *std.ArrayList(W.Dependency), more: []const W.Dependency) error{OutOfMemory}!void {
     for (more) |x| {
         for (out.items) |*o| {
@@ -54,7 +54,7 @@ pub fn addDepends(a: std.mem.Allocator, out: *std.ArrayList(W.Dependency), more:
     }
 }
 
-/// A `skry.json` for plugin `d`, built, so Skry's tools read its folder as a library. It uses the API and `uses`.
+/// A `skry.json` for the built plugin `d`, so Skry's tools can read it as a library.
 pub fn libraryFile(a: std.mem.Allocator, d: Definition, uses: []const []const u8) error{OutOfMemory}![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     var w: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
@@ -77,14 +77,13 @@ pub fn libraryFile(a: std.mem.Allocator, d: Definition, uses: []const []const u8
     return out.written();
 }
 
-/// Wraith itself at `version`, as `api/plugin.skry` declares it.
+/// As `api/plugin.skry` declares Wraith itself.
 pub fn wraith(version: []const u8) Definition {
     return .{ .id = "wraith", .name = "Wraith", .version = version, .plugin = &W.plugin };
 }
 
-/// Why a plugin can't be used.
 pub const Problem = union(enum) {
-    /// Why its files can't be read, or where they're wrong.
+    /// Why it can't be read, or its errors.
     text: []const u8,
 
     /// How many `Wraith.Plugin`s it has, if not one.
@@ -93,27 +92,27 @@ pub const Problem = union(enum) {
     /// The namespace of its `Wraith.Plugin`.
     bad_name: []const u8,
 
-    /// The invalid id, the plugin's or a dependency's.
+    /// The plugin's or a dependency's.
     bad_id: []const u8,
 
     no_title,
     no_version,
 
-    /// The invalid version, the plugin's or a dependency's.
+    /// The plugin's or a dependency's.
     bad_version: []const u8,
 
     no_code,
 
-    /// It has both native code and .NET's.
+    /// Both native and .NET.
     two_codes,
 
     /// A listed feature that isn't a plugin's id and a feature's.
     not_feature: []const u8,
 
-    /// One of the plugin's features it lists but doesn't declare, in full.
+    /// The full name of a feature it lists as its own but doesn't declare.
     not_declared: []const u8,
 
-    /// A declared feature's id that's invalid, used twice, or a sub-feature of one it doesn't declare.
+    /// Invalid, used twice, or under a feature it doesn't declare.
     bad_feature: []const u8,
 
     twice: []const u8,
@@ -122,10 +121,10 @@ pub const Problem = union(enum) {
     /// A script whose name doesn't end with a language.
     no_language: []const u8,
 
-    /// Its code's file, not in the language of the field it's in.
+    /// In another language than its field's.
     wrong_language: Script,
 
-    /// One it supersedes that it depends on, or is itself.
+    /// Superseded, but it's the plugin itself or a dependency.
     supersedes_needed: []const u8,
 
     pub fn format(p: Problem, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -156,7 +155,7 @@ pub const Read = union(enum) {
     bad: Problem,
 };
 
-/// The plugin in `folder`, or null if it has none. In `a`, an arena. `temp` is as in `parse`.
+/// `a` is an arena. `temp` is as in `parse`.
 pub fn read(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, io: std.Io, folder: []const u8) std.mem.Allocator.Error!?Read {
     const cwd = std.Io.Dir.cwd();
     const path = try std.fs.path.join(a, &.{ folder, file_name });
@@ -168,7 +167,7 @@ pub fn read(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, io: 
     return try parse(a, temp, api, text);
 }
 
-/// The plugin `text` says it is, checked with `api`. In `a`, an arena. Checking takes megabytes of `temp`.
+/// Checks `text` with `api`. `a` is an arena. Takes megabytes of `temp`.
 pub fn parse(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, text: []const u8) std.mem.Allocator.Error!Read {
     var arena: std.heap.ArenaAllocator = .init(temp);
     defer arena.deinit();
@@ -228,7 +227,7 @@ fn checkFeatures(d: Definition) ?Problem {
     return null;
 }
 
-/// Only the plugin's features are checked, not those a dependency could declare.
+/// Only checks the plugin's own, as a dependency's may not be known.
 fn wrongFeature(d: Definition, name: []const u8) ?Problem {
     if (!naming.isPath(name) or std.mem.findScalar(u8, name, '.') == null) return .{ .not_feature = name };
     const feature = featureIn(d.id, name) orelse return null;
@@ -237,13 +236,12 @@ fn wrongFeature(d: Definition, name: []const u8) ?Problem {
     return .{ .not_declared = name };
 }
 
-/// The feature's id in `name`, if it's the plugin `id`'s.
+/// The feature's id in `name`, if it's plugin `id`'s.
 pub fn featureIn(id: []const u8, name: []const u8) ?[]const u8 {
     if (name.len <= id.len + 1 or name[id.len] != '.' or !std.mem.startsWith(u8, name, id)) return null;
     return name[id.len + 1 ..];
 }
 
-/// A variant of `unit`'s on this platform.
 fn hereIn(unit: *const lang.Unit) ?usize {
     for (unit.variants, 0..) |v, i| if (v.platform == dyn.platform.?) return i;
     return null;
@@ -287,38 +285,35 @@ fn check(d: Definition) ?Problem {
     return if (codes > 1) .two_codes else null;
 }
 
-/// Whether `d` depends on `id` in any game.
 fn dependsOn(d: Definition, id: []const u8) bool {
     for (d.depends) |x| if (std.mem.eql(u8, x.id.slice(), id)) return true;
     return false;
 }
 
-/// Whether `p` lists `id` in its `supersedes`.
 pub fn supersedes(p: *const W.Plugin, id: []const u8) bool {
     for (p.supersedes.slice()) |x| if (std.mem.eql(u8, x.slice(), id)) return true;
     return false;
 }
 
-/// What a plugin that `runs` .NET plugins says it runs.
+/// Runs .NET plugins.
 pub const dotnet = "dotnet";
 
-/// What one that runs Lua plugins says.
+/// Runs Lua plugins.
 pub const lua = "lua";
 
-/// What one that runs JavaScript plugins says.
+/// Runs JavaScript plugins.
 pub const js = "js";
 
-/// A file, and what it's written in.
 pub const Script = struct { path: []const u8, language: []const u8 };
 
-/// The file with `m`'s code, if it's in a script language.
+/// `m`'s code, if it's in a script language.
 pub fn scriptOf(m: *const W.Plugin) ?Script {
     if (m.lua.optional()) |path| return .{ .path = path, .language = lua };
     if (m.js.optional()) |path| return .{ .path = path, .language = js };
     return null;
 }
 
-/// The languages of `m`'s code and preludes.
+/// For `m`'s code and preludes.
 pub fn languagesIn(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     if (scriptOf(m)) |s| try out.append(a, s.language);
@@ -331,7 +326,7 @@ pub fn languagesIn(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}!
     return out.items;
 }
 
-/// What its name says the script at `path` is in, or empty if it doesn't.
+/// By the file's name. Empty if unknown.
 pub fn languageOf(path: []const u8) []const u8 {
     const ending = std.fs.path.extension(path);
     return if (ending.len > 0) ending[1..] else "";
@@ -347,7 +342,7 @@ pub fn isPrivate(path: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(path, ".wrs");
 }
 
-/// Whether `source` names the library `name`, by the last part of its namespace. In a comment counts, in quotes doesn't.
+/// By the last part of its namespace. Comments count, quotes don't.
 pub fn names(source: []const u8, name: []const u8) bool {
     const last = name[if (std.mem.findScalarLast(u8, name, '.')) |dot| dot + 1 else 0..];
     var from: usize = 0;
@@ -364,7 +359,7 @@ fn isWord(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
-/// The languages `m` needs, as in plugins' `runs`. Doesn't look inside `.wrs` files.
+/// As in `runs`. Doesn't look inside `.wrs` files.
 pub fn runBy(a: std.mem.Allocator, m: *const W.Plugin) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     if (m.dotnet.get() != null) try out.append(a, dotnet);
@@ -384,7 +379,7 @@ pub const Found = struct {
     read: Read,
 };
 
-/// The plugins in `dir`: itself, or each folder in it. If `built`, it's a dev folder: built projects count as their `dist`, at any depth, but not in folders a `.wraithignore` lists. Allocated in `a`.
+/// The plugins in `dir`: itself, or each folder in it. With `built`, searches a dev folder at any depth, using each project's `dist` and skipping folders in a `.wraithignore`. In `a`.
 pub fn scan(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool, out: *std.ArrayList(Found)) std.mem.Allocator.Error!void {
     if (try readIn(a, api, io, dir, built)) |f| return out.append(a, f);
     var ignored: std.ArrayList([]const u8) = .empty;
@@ -410,7 +405,7 @@ fn scanIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, bu
 
 pub const ignore_name = ".wraithignore";
 
-/// Adds the folders `dir`'s `.wraithignore` lists, a line each, like `examples` or `games/old`. `#` starts a comment.
+/// One folder per line, like `examples` or `games/old`. `#` starts a comment.
 fn readIgnored(a: std.mem.Allocator, io: std.Io, dir: []const u8, ignored: *std.ArrayList([]const u8)) std.mem.Allocator.Error!void {
     const path = try std.fs.path.join(a, &.{ dir, ignore_name });
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
@@ -442,7 +437,7 @@ fn isBuildFolder(name: []const u8) bool {
     return false;
 }
 
-/// The plugin in `dir`, or in its `dist` if `built` and it has one. None for a project that's still to be built.
+/// With `built`, prefers its `dist`. Null for a project that isn't built yet.
 fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, built: bool) std.mem.Allocator.Error!?Found {
     if (built) {
         const dist = try std.fs.path.join(a, &.{ dir, "dist" });
@@ -453,7 +448,7 @@ fn readIn(a: std.mem.Allocator, api: *const Api, io: std.Io, dir: []const u8, bu
     return .{ .folder = dir, .read = r };
 }
 
-/// Whether any of the code it names that's compiled is there. Its paths are from `dir`, or whole.
+/// True if any compiled code exists, or none is named. Paths are relative to `dir`, or full.
 fn isMade(a: std.mem.Allocator, io: std.Io, dir: []const u8, plugin: *const W.Plugin) std.mem.Allocator.Error!bool {
     var names_any = false;
     inline for (.{ plugin.native.get(), plugin.dotnet.get() }) |code| if (code) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }) |named| {
@@ -487,7 +482,7 @@ const tests = struct {
         defer api.deinit();
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
-        // The second is for no game here, so it's checked twice
+        // The second has no game here, so it's checked twice
         for ([_][]const u8{ "", "targets Game { [Exes(\"a.exe\")] First: linux-x64 }" }) |games_text| {
             const text = try std.mem.concat(arena.allocator(), u8, &.{ "namespace Example.Tools; use Wraith; const plugin: Plugin = { title: \"Tools\", version: \"1.0\" }; ", games_text });
             const r = try parse(arena.allocator(), testing.allocator, &api, text);
@@ -621,7 +616,7 @@ const tests = struct {
             try testing.expectEqualStrings(if (built) "dist" else "one", std.fs.path.basename(found.items[0].folder));
         }
 
-        // A dev folder's are found at any depth, but in what tools make
+        // A dev folder is searched at any depth, except in what tools make
         for ([_][]const u8{ "games/three", "zig-out/four" }) |dir| {
             try tmp.dir.copyFile(try std.fs.path.join(a, &.{ "one", file_name }), tmp.dir, try std.fs.path.join(a, &.{ dir, file_name }), io, .{ .make_path = true });
         }
@@ -631,7 +626,7 @@ const tests = struct {
             try testing.expectEqual(@as(usize, if (built) 3 else 2), found.items.len);
         }
 
-        // Nor in what it says to ignore, unless that's the dev folder itself
+        // Ignored folders are skipped, unless it's the dev folder itself
         try tmp.dir.writeFile(io, .{ .sub_path = ignore_name, .data = "# Only to read\r\n\r\nTwo/\r\n./games/three\r\nnowhere\r\n" });
         for ([_]bool{ false, true }) |built| {
             found.clearRetainingCapacity();
@@ -643,7 +638,7 @@ const tests = struct {
         try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "games" }), true, &found);
         try testing.expectEqual(1, found.items.len);
 
-        // Nor a project that's still to be built
+        // Unbuilt projects are skipped
         try tmp.dir.createDirPath(io, "five");
         try tmp.dir.writeFile(io, .{ .sub_path = "five/" ++ file_name, .data = "namespace Example.Five;\nconst plugin: Wraith.Plugin = { title: \"Five\", version: \"1.0.0\", native: { x64: \"five.dll\" } };" });
         for ([_]usize{ 0, 1 }) |count| {
@@ -653,7 +648,7 @@ const tests = struct {
             try tmp.dir.writeFile(io, .{ .sub_path = "five/five.dll", .data = "" });
         }
 
-        // Its code can be anywhere
+        // Code can be at any full path
         const whole = try std.fmt.allocPrint(a, "namespace Example.Five;\nconst plugin: Wraith.Plugin = {{ title: \"Five\", version: \"1.0.0\", native: {{ x64: {f} }} }};", .{std.json.fmt(try std.fs.path.join(a, &.{ top, "five", "five.dll" }), .{})});
         try tmp.dir.createDirPath(io, "six");
         try tmp.dir.writeFile(io, .{ .sub_path = "six/" ++ file_name, .data = whole });
@@ -661,7 +656,7 @@ const tests = struct {
         try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "six" }), true, &found);
         try testing.expectEqual(1, found.items.len);
 
-        // Nothing in a folder that doesn't exist
+        // A missing folder has no plugins
         found.clearRetainingCapacity();
         try scan(a, &api, io, try std.fs.path.join(a, &.{ top, "gone" }), true, &found);
         try testing.expectEqual(0, found.items.len);

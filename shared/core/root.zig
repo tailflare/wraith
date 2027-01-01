@@ -1,8 +1,8 @@
-//! Shared by every Wraith program and the runtime: folders, the daemon's pipe and skry_rpc.
+//! Shared by every Wraith program: folders, the daemon's pipe and skry_rpc.
 
 const std = @import("std");
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = @import("skry_dyn");
 }

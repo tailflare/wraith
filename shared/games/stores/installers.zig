@@ -40,7 +40,7 @@ fn installed(arena: std.mem.Allocator, places: stores.Places) stores.Error![]con
 fn fromRegistry(arena: std.mem.Allocator, g: *const known.Game, installer: known.Installer) stores.Error!?Install {
     const key = try std.fmt.allocPrint(arena, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{s}", .{installer.uninstall});
     const icon = try value(arena, key, "DisplayIcon") orelse return null;
-    // Sometimes quoted, sometimes ending `,<icon index>`
+    // May be quoted, or end in `,<icon index>`
     var dir: []const u8 = std.mem.trim(u8, icon, "\" ");
     if (std.mem.lastIndexOfScalar(u8, dir, ',')) |comma| {
         if (std.fmt.parseInt(i32, std.mem.trim(u8, dir[comma + 1 ..], " "), 10)) |_| {

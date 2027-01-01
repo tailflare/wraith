@@ -6,7 +6,7 @@ const W = @import("wraith").Wraith;
 const rules = @import("rules.zig");
 const Folder = @import("Folder.zig");
 
-/// From the exe's folder. For Unreal, the exe can sit in its project's `Binaries` too.
+/// Looks in the exe's folder. Unreal's exe can also be in its project's `Binaries`.
 pub fn ofGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8) error{OutOfMemory}!?W.EngineInfo {
     if (Folder.isWindows(exe)) return null;
     const dir = std.fs.path.dirname(exe) orelse return null;
@@ -14,7 +14,7 @@ pub fn ofGame(arena: std.mem.Allocator, io: std.Io, exe: []const u8) error{OutOf
     return ofUnrealBinaries(arena, io, dir, std.fs.path.basename(exe));
 }
 
-/// Checks the install folder, then its subfolders, as some games' exes are a level down.
+/// Checks the install folder, then its subfolders, as some exes are a level down.
 pub fn ofInstall(arena: std.mem.Allocator, io: std.Io, dir: []const u8) error{OutOfMemory}!?W.EngineInfo {
     const top: Folder = try .list(arena, io, dir);
     if (try ofFolder(arena, io, top)) |f| return f;
@@ -25,7 +25,6 @@ pub fn ofInstall(arena: std.mem.Allocator, io: std.Io, dir: []const u8) error{Ou
     return null;
 }
 
-/// The first of `rules.engine_checks` that matches.
 pub fn ofFolder(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.EngineInfo {
     for (rules.engine_checks) |check| {
         const file: []const u8 = switch (check.how) {
@@ -103,7 +102,7 @@ fn ofUnrealBinaries(arena: std.mem.Allocator, io: std.Io, dir: []const u8, exe_n
     return null;
 }
 
-/// An Unreal game's `-Shipping.exe`, preferring the project named as `starter`.
+/// Prefers the `-Shipping.exe` of the project named as `starter`.
 pub fn unrealExe(arena: std.mem.Allocator, io: std.Io, dir: []const u8, starter: ?[]const u8) error{OutOfMemory}!?[]const u8 {
     const stem = if (starter) |s| std.fs.path.stem(s) else "";
     var first: ?[]const u8 = null;
@@ -142,7 +141,7 @@ const tests = struct {
         try testing.expectEqualStrings("unity", a.id.slice());
         try testing.expectEqualStrings("IL2CPP", a.variant.optional().?);
 
-        // Old Unity, with the engine in the exe
+        // Old Unity has the engine in the exe
         var mono: Tree = try .init(&.{ "Old.exe", "Old_Data\\Managed\\Assembly-CSharp.dll" });
         defer mono.deinit();
         const b = (try ofTree(&mono, "Old.exe")).?;

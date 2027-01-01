@@ -76,7 +76,7 @@ test "added games" {
     try testing.expectEqualStrings(exe, listed.launch.gameExe.optional().?);
     try testing.expectEqual(null, listed.game.optional());
 
-    // Which of the site's it is, then none again
+    // Link it to a game on the site, then to none
     for ([_]?[]const u8{ "odd-game", null }) |game| {
         try testing.expect(try stores.setGame(a, testing.io, g.id.slice(), game, places));
         for (try stores.discover(a, testing.io, places)) |d| {
@@ -116,7 +116,7 @@ test "XIVLauncher" {
     try testing.expectEqualStrings(launcher, stores.exeOf(found.launch.start).?);
     try testing.expectEqualStrings(ffxiv, found.launch.gameExe.optional().?);
 
-    // Without its config it's not set up, so Steam starts it
+    // Without its config it isn't set up, so Steam starts it
     var without = places;
     without.roaming = tree.path("none");
     try testing.expect((try stores.identify(a, testing.io, ffxiv, without)).launch.start.tag == .store);
@@ -129,7 +129,7 @@ test "XIVLauncher" {
     const mine = try stores.identify(a, testing.io, tree.path("Mine\\FFXIV\\game\\ffxiv_dx11.exe"), places);
     try testing.expectEqualStrings("ffxiv", mine.id.slice());
     try testing.expectEqualStrings(launcher, stores.exeOf(mine.launch.start).?);
-    // And the Steam copy isn't the one it starts any more
+    // The launcher now starts that copy, not Steam's
     try testing.expect((try stores.identify(a, testing.io, ffxiv, places)).launch.start.tag == .store);
 }
 
@@ -179,7 +179,7 @@ test "known installer game" {
     // Starts from its launcher, and attaches to the game
     try testing.expectEqualStrings(tree.path("SquareEnix\\FINAL FANTASY XIV - A Realm Reborn\\boot\\ffxivboot.exe"), stores.exeOf(found.launch.start).?);
     try testing.expectEqualStrings(tree.path("SquareEnix\\FINAL FANTASY XIV - A Realm Reborn\\game\\ffxiv_dx11.exe"), found.launch.gameExe.optional().?);
-    // Next to the folder, not in it
+    // Beside the folder, not in it
     try testing.expectEqual(null, (try stores.identify(a, testing.io, tree.path("SquareEnix\\other.exe"), places)).game.optional());
 
     const listed = try stores.discover(a, testing.io, places);
@@ -224,7 +224,7 @@ test "Steam game ID" {
     try testing.expectEqualStrings("ELDEN RING", found.name.optional().?);
     try testing.expectEqualStrings(tree.path("lib\\steamapps\\common\\elden ring"), found.dir.slice());
 
-    // No manifest for it, so it's local
+    // It has no manifest, so it's local
     try testing.expectEqualStrings("local", (try tree.identifyAt("lib\\steamapps\\common\\Copied\\game.exe")).store.slice());
 }
 
@@ -283,7 +283,7 @@ test "Epic game ID" {
     try testing.expectEqualStrings("Cake Game", installed.name.optional().?);
     try testing.expectEqualStrings(tree.path("Epic\\Sugar"), installed.dir.slice());
 
-    // Moved from where the launcher put it, but .egstore still says what it is
+    // Moved from where the launcher put it, but `.egstore` still identifies it
     const copied = try stores.identify(a, testing.io, tree.path("Copied\\cake.exe"), places);
     try testing.expectEqualStrings("epic.cake", copied.id.slice());
     try testing.expectEqualStrings("Cake Game", copied.name.optional().?);
@@ -366,14 +366,14 @@ test "Steam discover" {
     try testing.expectEqualStrings("1245620", found.items[1].key);
     try testing.expectEqual(1794630414, found.items[0].last_played);
     try testing.expectEqual(null, found.items[1].last_played);
-    // VAC comes with Steam, so games that use it are tagged
+    // VAC is part of Steam, so games that use it are tagged
     try testing.expectEqual(.vac, found.items[0].anticheat);
     try testing.expectEqual(null, found.items[1].anticheat);
     const identified = try tree.identifyAt("Library2\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe");
     try testing.expectEqualStrings("steam.1245620", identified.id.slice());
     try testing.expectEqualStrings(identified.dir.slice(), found.items[1].dir);
 
-    // Through the top, the store's tag is the install's anti-cheat
+    // The store's tag becomes the install's anti-cheat
     const all = try stores.discover(a, testing.io, places);
     try testing.expectEqual(2, all.len);
     try testing.expectEqualStrings("vac", all[0].anticheat.slice()[0].id.slice());

@@ -1,4 +1,4 @@
-//! A proxy DLL beside the game's exe, named like a Windows one. Loads the runtime and forwards every call to the real DLL.
+//! A proxy DLL beside the game's exe. Loads the runtime and forwards calls to the real DLL.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -15,7 +15,7 @@ const Contexts = sys.Win32.System.ApplicationInstallationAndServicing;
 const dll = @field(L.ProxyDll, @import("proxy_options").dll);
 const Windows = forward.Forwarder(dll);
 
-/// How long the game's held at its entry point for Wraith.
+/// At the entry point.
 const gate_ms = 15_000;
 
 const marker = std.fmt.comptimePrint("{s}", .{L.proxyMarker}).*;
@@ -26,7 +26,7 @@ comptime {
 
 const runtime_file = std.mem.span(if (builtin.cpu.arch == .x86) L.runtimeX86 else L.runtimeX64);
 
-/// x86's stdcall names end in their argument bytes, and MSVC's start with `_`.
+/// x86 stdcall names end with the argument size, and MSVC's start with `_`.
 const init_names = if (builtin.cpu.arch == .x86) .{ std.mem.span(L.initExport) ++ "@4", "_" ++ std.mem.span(L.initExport) ++ "@4" } else .{std.mem.span(L.initExport) ++ ""};
 
 pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
@@ -34,9 +34,9 @@ pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
     if (reason != process_attach) return .TRUE;
     said = readSaid();
     log(.CREATE_ALWAYS, forward.fileName(dll) ++ " loaded", .{});
-    // Our thread runs in us, even if the game lets us go
+    // Our thread runs here, even if the game frees us
     os.Library.pin(@ptrCast(&DllMain));
-    // The game can't use us without the real DLL behind us
+    // No call works without the real DLL
     Windows.load() catch |err| {
         log(.OPEN_ALWAYS, "can't load Windows' " ++ forward.fileName(dll) ++ ": {t}", .{err});
         return .FALSE;
@@ -55,7 +55,7 @@ pub fn DllMain(_: *anyopaque, reason: u32, _: ?*anyopaque) std.os.windows.BOOL {
     return .TRUE;
 }
 
-/// The game hasn't set up what its thread callbacks use as this ends.
+/// Ends without DLL callbacks, as the game hasn't set them up.
 fn loadQuietly(_: void) void {
     load({});
     os.thread.endQuietly(0);
@@ -64,7 +64,7 @@ fn loadQuietly(_: void) void {
 /// Runs once the loader lock's free.
 fn load(_: void) void {
     defer EntryGate.open();
-    // Not the one the loader had as it started this
+    // Not the one active when the loader started this
     var cookie: usize = 0;
     const switched = sys.ok(Contexts.ActivateActCtx(sys.none(F.HANDLE), &cookie));
     defer if (switched) {
@@ -96,13 +96,13 @@ fn run() !void {
     } else return error.NoInit;
     switch (start(&init)) {
         0 => {},
-        // Someone else got it in first, and keeps it loaded
+        // Loaded by something else first
         L.alreadyIn => runtime.close(),
         else => return error.InitFailed,
     }
 }
 
-/// The contents of the file beside us. See `Link.proxyPath`.
+/// The file beside the proxy. See `Link.proxyPath`.
 const Where = struct {
     folder: []const u8,
     pipe: []const u8,
@@ -120,11 +120,11 @@ const Where = struct {
     }
 };
 
-/// The file's contents, read before anything's logged as it says where to.
+/// Read before logging, as it has the log's path.
 var said: ?[]const u8 = null;
 var said_buf: [256 << 10]u8 = undefined;
 
-/// Only by calls that work under the loader lock.
+/// Safe under the loader lock.
 fn readSaid() ?[]const u8 {
     var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
     const wide = beside(fixed.allocator(), L.proxyPath) orelse return null;
@@ -136,7 +136,7 @@ fn readSaid() ?[]const u8 {
     return said_buf[0..len];
 }
 
-/// Whether this start's to be without Wraith, only once.
+/// Start without Wraith. Deletes the file, so only once.
 fn skipped() bool {
     var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
     const wide = beside(fixed.allocator(), L.proxySkip) orelse return false;
@@ -149,7 +149,7 @@ fn beside(a: std.mem.Allocator, name: [*:0]const u8) ?[:0]const u16 {
     return std.unicode.utf8ToUtf16LeAllocZ(a, path) catch null;
 }
 
-/// Where we're told, or beside us, as nothing else can hear this early.
+/// There's no daemon connection this early.
 fn log(how: FileSystem.FILE_CREATION_DISPOSITION, comptime fmt: []const u8, args: anytype) void {
     var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
     const a = fixed.allocator();
@@ -163,7 +163,7 @@ fn log(how: FileSystem.FILE_CREATION_DISPOSITION, comptime fmt: []const u8, args
     _ = FileSystem.WriteFile(file, &line[0], @intCast(line.len), null, null);
 }
 
-/// `log`'s, which one thread at a time calls: the loader's, then ours.
+/// One thread at a time: the loader's, then ours.
 var path_buf: [256 << 10]u8 = undefined;
 
 const tests = struct {

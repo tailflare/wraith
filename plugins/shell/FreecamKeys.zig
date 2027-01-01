@@ -1,4 +1,4 @@
-//! What does what while Freecam flies, listed over the game as the player has the keys.
+//! Freecam's controls over the game, with the player's keys.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -12,7 +12,7 @@ const FreecamKeys = @This();
 const Row = struct {
     label: []const u8,
 
-    /// The keys' settings, by name. None for the mouse's.
+    /// Their settings' names. Empty for the mouse.
     keys: []const []const u8 = &.{},
 
     mouse: enum { none, look, wheel } = .none,
@@ -34,7 +34,7 @@ const rows = [_]Row{
 
 const most = 4;
 
-/// The first of each row's.
+/// The first keys set per row.
 chords: [rows.len][most]?Ui.Chord = @splat(@splat(null)),
 
 const at: Vec2f = .{ .x = 16, .y = 64 };
@@ -67,7 +67,7 @@ pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) voi
     const key: Ui.TextStyle = .{ .size = 13, .color = colors.text, .marked = true };
     var i: usize = 0;
     for (&rows, &x.chords) |*row, *chords| {
-        // One with no key has nothing to say
+        // Skip rows without a key
         if (row.mouse == .none and chords[0] == null) continue;
         defer i += 1;
         const y = at.y + pad + @as(f32, @floatFromInt(i)) * row_h;

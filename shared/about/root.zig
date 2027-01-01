@@ -1,4 +1,4 @@
-//! What the launcher and setup show about Wraith in separate windows: its licences.
+//! Wraith's licences, in a window for the launcher and setup.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,34 +9,54 @@ const String = @import("wraith_ui").skry.String;
 const licenses = @import("shared_licenses");
 const Licenses = @import("lib_view").Licenses(licenses.License);
 
-/// The licences in a window, opened as it's asked for.
+pub const License = licenses.License;
+
 pub const LicensesWindow = struct {
     a: std.mem.Allocator,
 
-    /// The window's thread's, for each build.
+    /// Used by the window's thread for each build.
     arena: std.heap.ArenaAllocator,
+
+    plugin: std.heap.ArenaAllocator,
 
     list: Licenses = .{ .all = &licenses.all },
     window: ?*kit.PanelWindow = null,
 
     pub fn init(a: std.mem.Allocator) LicensesWindow {
-        return .{ .a = a, .arena = .init(a) };
+        return .{ .a = a, .arena = .init(a), .plugin = .init(a) };
     }
 
     pub fn deinit(l: *LicensesWindow) void {
         if (l.window) |w| w.close();
         l.arena.deinit();
+        l.plugin.deinit();
     }
 
-    /// Opens it, or raises it if it's open. `surface` outlives it.
+    /// Opens it, or raises it if open. `surface` must outlive it.
     pub fn show(l: *LicensesWindow, surface: kit.Surface.Options) !void {
         if (l.window) |w| {
             if (!w.closed()) return w.raise();
             w.close();
             l.window = null;
         }
+        try l.openAs("Wraith licences", surface);
+    }
+
+    /// Copies `all`, replacing any shown.
+    pub fn showPlugin(l: *LicensesWindow, title: []const u8, all: []const licenses.License, surface: kit.Surface.Options) !void {
+        if (l.window) |w| w.close();
+        l.window = null;
+        _ = l.plugin.reset(.free_all);
+        const a = l.plugin.allocator();
+        const copies = try a.alloc(licenses.License, all.len);
+        for (all, copies) |one, *to| to.* = .{ .name = try a.dupe(u8, one.name), .text = try a.dupe(u8, one.text) };
+        l.list = .{ .all = copies };
+        try l.openAs(try std.fmt.allocPrint(a, "{s} licences", .{title}), surface);
+    }
+
+    fn openAs(l: *LicensesWindow, title: []const u8, surface: kit.Surface.Options) !void {
         l.window = try .open(l.a, .{
-            .title = "Wraith licences",
+            .title = title,
             .width = 900,
             .height = 600,
             .icon = .load(std.unicode.utf8ToUtf16LeStringLiteral("WRAITH_ICON")),

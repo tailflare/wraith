@@ -5,11 +5,11 @@ enum When {
     [Label("Always")]
     always,
 
-    /// Off while another program's in use.
+    /// Off while another program has the focus.
     [Label("When the game or Wraith is focused")]
     gameOrWraith,
 
-    /// Off in Wraith's windows outside the game too, like the workbench.
+    /// Also off in Wraith's windows outside the game, like the workbench.
     [Label("When the game is focused")]
     game,
 

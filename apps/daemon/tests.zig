@@ -1,4 +1,4 @@
-//! The daemon over its pipe: a client as the CLI is, and one as a game's runtime is.
+//! Tests the daemon over its pipe, as the CLI and as a game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -28,7 +28,6 @@ fn testName(buf: []u8, comptime what: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "daemon-test-{d}-" ++ what, .{std.os.windows.GetCurrentProcessId()}) catch unreachable;
 }
 
-/// A daemon with its own pipe, home and bin, on its own thread.
 const Running = struct {
     tmp: testing.TmpDir,
     home: [:0]u8,
@@ -37,11 +36,11 @@ const Running = struct {
     buf: [64]u8 = undefined,
     log_level: std.log.Level,
 
-    /// A catalog that isn't there, unless a test gives one.
+    /// Doesn't exist, unless a test gives one.
     no_catalog: []u8 = &.{},
 
     fn start(r: *Running, comptime what: []const u8, options: struct { lease_ms: u32 = 30_000, tick_ms: u32 = 1000, run: bool = true, bin: ?[]const u8 = null, install: ?installing.Install = null, source: installing.releases.Source = .{}, catalog: ?@import("shared_catalog").Source = null }) !void {
-        // It warns of what the tests have go wrong
+        // The tests cause warnings
         r.log_level = testing.log_level;
         testing.log_level = .err;
         errdefer testing.log_level = r.log_level;
@@ -77,7 +76,6 @@ const Running = struct {
         try r.tmp.dir.writeFile(testing.io, .{ .sub_path = file, .data = text });
     }
 
-    /// A folder in its home holding a plugin `id`.
     fn plugin(r: *Running, folder: []const u8, id: []const u8) ![]u8 {
         try r.tmp.dir.createDirPath(testing.io, folder);
         try r.write(folder, "plugin.skry", "namespace {s};\nconst plugin: Wraith.Plugin = {{ title: \"T\", version: \"1.0.0\" }};", .{id});
@@ -85,7 +83,6 @@ const Running = struct {
     }
 };
 
-/// A connection to a daemon, with its own runtime.
 const Client = struct {
     threaded: std.Io.Threaded,
     runtime: rt.Runtime,
@@ -100,7 +97,7 @@ const Client = struct {
         c.line = try core.Line.create(testing.allocator, c.threaded.io(), c.runtime, conn, &c.unit);
     }
 
-    /// Why a test failed, which a fast build doesn't say by itself.
+    /// Release builds don't print why.
     fn say(c: *Client, err: anyerror) void {
         std.debug.print("error.{t}: {s}\n", .{ err, rt.explanation(c.runtime, err) });
     }
@@ -127,7 +124,7 @@ const Client = struct {
     }
 };
 
-/// A game's plugins, as its runtime serves them.
+/// As a game's runtime serves.
 const FakePlugins = struct {
     runtime: rt.Runtime,
     set_id: [32]u8 = undefined,
@@ -138,6 +135,10 @@ const FakePlugins = struct {
             var all = [_]W.PluginInfo{.{ .id = .from("example.one"), .title = .from("One"), .version = .from("1.0.0"), .folder = .from("C:\\example\\one"), .source = .dev, .state = .running }};
         };
         return .ready(f.runtime, &infos.all);
+    }
+
+    pub fn licenses(f: *FakePlugins, _: []const u8) Skry.Promise(skry.Result(W.PluginError, skry.Slice(W.PluginLicense))) {
+        return .ready(f.runtime, error.NotFound);
     }
 
     pub fn set(f: *FakePlugins, id: []const u8, on: bool) Skry.Promise(W.PluginError) {
@@ -153,7 +154,6 @@ const FakePlugins = struct {
     }
 };
 
-/// Waits until `x` is `want`.
 fn waitFor(x: *const os.atomic.Value(u32), want: u32) !void {
     for (0..6000) |_| {
         if (x.load(.acquire) == want) return;
@@ -254,7 +254,7 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     defer launcher.close();
     const daemon = try launcher.client(C.Daemon, "Wraith.Commands.Daemon");
     try launcher.line.start();
-    // Nothing newer, told of as it's looked
+    // Nothing newer, but checking counts as a change
     const seen = (try rt.await(launcher.io(), daemon.changes(0))).change;
     try rt.await(launcher.io(), daemon.checkUpdates());
     try testing.expect((try rt.await(launcher.io(), daemon.changes(seen))).updates);
@@ -264,7 +264,6 @@ test "an update's installed, told to who watches, and the daemon ends for the ne
     try testing.expectError(error.Failed, rt.await(launcher.io(), daemon.updateWraith()));
     try testing.expectEqualStrings("Wraith 1.0.0 is the newest", rt.explanation(launcher.runtime, error.Failed));
 
-    // A staged one's only for early access
     try site.publish("1.1.0");
     try rt.await(launcher.io(), daemon.checkUpdates());
     try testing.expectEqual(null, (try rt.await(launcher.io(), daemon.updates())).newest.optional());
@@ -351,6 +350,8 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const api = try core.Unit.init(a);
     const files = [_]@import("lib_files").File{
         .{ .path = "plugin.skry", .data = "namespace Example.Tools;\nconst plugin: Wraith.Plugin = { title: \"Tools\", version: \"1.0\" };" },
+        .{ .path = "LICENSE", .data = "mine" },
+        .{ .path = "licenses/1-Lib.md", .data = "theirs" },
     };
     const bytes = try plugins.Package.pack(a, &api, &files, &.{}, &why);
     try tmp.dir.writeFile(io, .{ .sub_path = "tools-1.0.wrp", .data = bytes });
@@ -362,12 +363,11 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
         try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.sig", .{f[0]}), .data = &try installing.keys.sign(f[1], &pair.secret) });
     }
 
-    // One that comes with Wraith
     try tmp.dir.createDirPath(io, "bin/plugins/shell");
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/plugins/shell/plugin.skry", .data = "namespace Wraith.Shell;\nconst plugin: Wraith.Plugin = { title: \"Shell\", version: \"1.0.0\" };" });
 
     var r: Running = undefined;
-    // Not its home, where plugins are installed
+    // The home is where plugins are installed
     try r.start("catalog", .{ .catalog = .{ .url = top, .key = &pair.public }, .bin = try std.fs.path.join(a, &.{ top, "bin" }) });
     defer r.finish();
     var c: Client = undefined;
@@ -376,11 +376,10 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     const daemon = try c.client(C.Daemon, "Wraith.Commands.Daemon");
     try c.line.start();
 
-    // One put there by hand
     const mine = try r.plugin("plugins\\mine", "example.mine");
     defer testing.allocator.free(mine);
 
-    // Before the catalog's saved there are none
+    // No names until the catalog is saved
     try testing.expectEqual(0, (try rt.await(c.io(), daemon.names())).engines.len);
     const listed = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(3, listed.len);
@@ -399,13 +398,20 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     try testing.expectEqual(1, added.len);
     try testing.expectEqualStrings("1.0", added[0].version.optional().?);
     try testing.expectEqualStrings("1.0", (try rt.await(c.io(), daemon.available(null)))[0].installed.optional().?);
+    const licensed = try rt.await(c.io(), daemon.available(null));
+    try testing.expect(licensed[0].hasLicenses and !licensed[1].hasLicenses);
+    const all = try rt.await(c.io(), daemon.pluginLicenses("example.tools"));
+    try testing.expectEqual(2, all.len);
+    try testing.expectEqualStrings("Tools", all[0].name.slice());
+    try testing.expectEqualStrings("Lib", all[1].name.slice());
+    try testing.expectEqualStrings("theirs", all[1].text.slice());
+    try testing.expectError(error.NotFound, rt.await(c.io(), daemon.pluginLicenses("missing")));
     try testing.expectEqual(0, (try rt.await(c.io(), daemon.updatePlugins(null))).len);
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.installPlugin("missing", null, null)));
     try testing.expectEqualStrings("missing isn't in the catalog", rt.explanation(c.runtime, error.Failed));
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.uninstallPlugin("example.tools"))).len);
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.uninstallPlugin("example.tools")));
 
-    // A file of one, with what it needs
     const needing = [_]@import("lib_files").File{
         .{ .path = "plugin.skry", .data = "namespace Example.Shared;\nconst plugin: Wraith.Plugin = { title: \"Shared\", version: \"1.0\", depends: { { id: \"example.tools\" } } };" },
     };
@@ -426,7 +432,7 @@ test "plugins installed from the catalog, listed, updated and uninstalled" {
     for (try rt.await(c.io(), daemon.available(null))) |l| if (std.mem.eql(u8, l.id.slice(), "example.shared")) try testing.expect(!l.byHand and l.repository.optional() == null);
     try testing.expectEqual(2, (try rt.await(c.io(), daemon.uninstallPlugin("example.tools"))).len);
 
-    // The catalog's own file is as if it was installed from it
+    // The catalog's own file counts as from the catalog
     const same = try std.fs.path.join(a, &.{ top, "tools-1.0.wrp" });
     try testing.expectEqualStrings("wraith.io", (try rt.await(c.io(), daemon.readPackage(same))).repository.optional().?);
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPackage(same))).len);
@@ -473,7 +479,6 @@ test "a game added by hand is one of the site's once it's linked" {
     try testing.expectError(error.NotFound, rt.await(c.io(), daemon.linkGame(id, "nothing")));
     try testing.expectError(error.NotFound, rt.await(c.io(), daemon.linkGame("local.other-1", "kai")));
 
-    // By any of its ids
     try rt.await(c.io(), daemon.linkGame(id, "steam.1"));
     {
         const g = (try rt.await(c.io(), daemon.games()))[0];
@@ -521,7 +526,7 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     try tmp.dir.writeFile(io, .{ .sub_path = "mine/" ++ plugins.Index.file_name, .data = index });
     const at = try std.fs.path.join(a, &.{ top, "mine" });
 
-    // The site can't be had, which stops nothing
+    // The site is offline, which breaks nothing
     var r: Running = undefined;
     try r.start("repositories", .{ .bin = try std.fs.path.join(a, &.{ top, "bin" }), .catalog = .{ .url = try std.fs.path.join(a, &.{ top, "nowhere" }), .key = "" } });
     defer r.finish();
@@ -543,11 +548,11 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     const listed = try rt.await(c.io(), daemon.available(null));
     try testing.expectEqual(1, listed.len);
     try testing.expectEqualStrings(at, listed[0].repository.optional().?);
-    // Only the site's count
+    // Only the site's are used
     try testing.expect(!listed[0].essential and listed[0].tags.len == 0 and listed[0].page.optional() == null);
     try testing.expectEqual(1, (try rt.await(c.io(), daemon.installPlugin("example.tools", null, at))).len);
 
-    // A game started without third-party plugins has the site's, and one without plugins neither
+    // Without third-party plugins the site's stay, with only built-ins they don't
     var game: Client = undefined;
     try game.connect(r.name(), try link.unit(testing.allocator));
     defer game.close();
@@ -559,7 +564,7 @@ test "a repository is added, installed from, and removed, and the site's stays" 
             session.pluginsFrom = from;
             try testing.expectEqual(count, (try rt.await(game.io(), joined.join(session))).plugins.len);
         }
-        // As if it was the site's
+        // As if from the site
         if (i == 0) try r.write("plugins\\example.tools", ".catalog.json", "{{\"version\":\"1.0\",\"sha256\":\"{s}\",\"repository\":\"{s}\"}}", .{ &std.fmt.bytesToHex(sha, .lower), "wraith.io" });
     }
     const record = std.json.fmt(at, .{});
@@ -574,20 +579,17 @@ test "a repository is added, installed from, and removed, and the site's stays" 
     try testing.expectError(error.Failed, rt.await(c.io(), daemon.updatePlugins("example.tools")));
 }
 
-/// A game's runtime, as it hears how it should look.
 const FakeRuntime = struct {
     runtime: rt.Runtime,
     theme: os.atomic.Value(W.Theme) = .init(.neon),
     reduces_motion: os.atomic.Value(bool) = .init(false),
     entries: [1]W.LogEntry = .{.{ .level = .warn, .at = 5, .scope = .from("example.one"), .message = .from("hello") }},
 
-    /// How many plugins it was given last, once it's given new ones.
     plugins: os.atomic.Value(u32) = .init(0),
 
-    /// How many of the last were dev builds in place of other copies.
+    /// Dev builds that replaced other copies.
     replaced: os.atomic.Value(u32) = .init(0),
 
-    /// How many it's been told to start again, in every list.
     restarted: os.atomic.Value(u32) = .init(0),
 
     pub fn setLook(f: *FakeRuntime, look: L.Look) Skry.Done {
@@ -616,7 +618,6 @@ const FakeRuntime = struct {
     }
 };
 
-/// What a game uses, as its runtime would say.
 const FakeUsage = struct {
     runtime: rt.Runtime,
     reset: os.atomic.Value(bool) = .init(false),
@@ -659,7 +660,6 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try r.daemon.settings.addDev(mine);
     try r.daemon.settings.setOff("example-game", "example.mine", true);
 
-    // The game's runtime
     var game: Client = undefined;
     try game.connect(r.name(), try link.unit(testing.allocator));
     defer game.close();
@@ -682,7 +682,7 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expectEqual(.builtin, found.slice()[1].source);
     try testing.expect(!found.slice()[1].off);
 
-    // What it looks like while its proxy starts it with the console
+    // As if its proxy starts it with the console
     try r.daemon.proxied.append(testing.allocator, .{ .exe = "c:\\Example\\game.exe", .with = .{ .console = true, .plugins = .builtin } });
     const proxied = try rt.await(game.io(), joined.join(session));
     try testing.expect(proxied.console and proxied.plugins.len == 1);
@@ -690,13 +690,11 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     _ = r.daemon.proxied.pop();
     try testing.expectEqual(2, (try rt.await(game.io(), joined.join(session))).plugins.len);
 
-    // Turned on in the game and saved
     try rt.await(game.io(), joined.setPlugin("example.mine", true));
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     try testing.expectEqual(0, (try r.daemon.settings.offIn(arena.allocator(), "example-game")).len);
 
-    // The CLI
     var cli: Client = undefined;
     try cli.connect(r.name(), try commands.unit(testing.allocator));
     defer cli.close();
@@ -730,13 +728,13 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
         } else return error.NotHeard;
     }
 
-    // Given its plugins again, as they changed, with one more
+    // Changed, so it gets its plugins again
     const other = try r.plugin("plugins\\tools", "wraith.tools");
     defer testing.allocator.free(other);
     r.daemon.reload();
     try waitFor(&fake_runtime.plugins, 3);
 
-    // A dev build of a built-in loads in its place, unless the player picks the built-in
+    // A dev build replaces a built-in, unless the player picks that
     const shell = try r.plugin("dev2\\shell", "wraith.shell");
     defer testing.allocator.free(shell);
     try r.daemon.settings.addDev(shell);
@@ -749,12 +747,12 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     _ = try rt.await(cli.io(), daemon.useInstalled("wraith.shell", false));
     try waitFor(&fake_runtime.replaced, 1);
 
-    // Nor does anything in a dev folder that's off
+    // A disabled dev folder loads nothing
     _ = try rt.await(cli.io(), daemon.setDevFolder(shell, false));
     try waitFor(&fake_runtime.replaced, 0);
     try testing.expectEqual(3, fake_runtime.plugins.load(.acquire));
 
-    // Two dev builds of one id are an error, so neither loads
+    // Dev builds with the same id don't load
     const twin = try r.plugin("dev3\\mine", "example.mine");
     defer testing.allocator.free(twin);
     try r.daemon.settings.addDev(twin);
@@ -764,7 +762,6 @@ test "a game's runtime joins, and its plugins are controlled through the daemon"
     try testing.expect(twins.slice()[0].plugins.slice()[0].problem.optional() != null);
     try r.daemon.settings.removeDev(twin);
 
-    // Reloaded by hand, from the game or the CLI
     const before = fake_runtime.restarted.load(.acquire);
     try rt.await(game.io(), joined.reloadPlugins("wraith.tools"));
     try waitFor(&fake_runtime.restarted, before + 1);
@@ -827,7 +824,7 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
     try game.line.start();
     _ = try rt.await(game.io(), joined.join(.{ .pid = 1234, .exe = .from("C:\\example\\game.exe"), .arch = .x64, .version = .from("0.0.0"), .install = .{ .id = .from("example-game") } }));
 
-    // Built again, perhaps before the watch had seen it first, so again till it's heard
+    // Repeat, as the watch may have missed the first build
     for (0..10) |i| {
         try r.write("dev\\mine", "plugin.skry", "namespace example.mine;\nconst plugin: Wraith.Plugin = {{ title: \"T{d}\", version: \"1.0.0\" }};", .{i});
         for (0..100) |_| {
@@ -844,8 +841,8 @@ test "a dev plugin reloads as it's rebuilt, unless it's set not to" {
     try testing.expectEqual(before, fake_runtime.restarted.load(.acquire));
 }
 
-/// The fake game at `arch`, if it's built.
-/// Copies of `games` in `folder`, as a daemon follows a game that starts over, and would join another test's.
+/// Copies the fake games from `games` to `folder`.
+/// Separate per test, as the daemon attaches to restarted games.
 fn gamesOf(r: *Running, a: std.mem.Allocator, folder: []const u8, games: [2]?[]const u8) ![2]?[]const u8 {
     var copies: [2]?[]const u8 = .{ null, null };
     for (games, &copies) |at, *copy| if (at) |from| {
@@ -859,12 +856,11 @@ fn gameAt(comptime arch: []const u8) ?[]const u8 {
     return if (@hasDecl(test_boot, "game_" ++ arch)) @field(test_boot, "game_" ++ arch) else null;
 }
 
-/// The fake plugin at `arch`, if it's built.
+/// Null if it isn't built.
 fn fakeAt(comptime arch: []const u8) ?[]const u8 {
     return if (@hasDecl(test_boot, "fake_" ++ arch)) @field(test_boot, "fake_" ++ arch) else null;
 }
 
-/// Waits until `n` games have Wraith attached.
 fn waitSessions(c: *Client, daemon: C.Daemon, n: usize) !void {
     for (0..3000) |_| {
         if ((try rt.await(c.io(), daemon.sessions())).len == n) return;
@@ -886,7 +882,6 @@ test "into a game and out again, at each bitness built" {
     try cli.line.start();
 
     for (games, [_][]const u8{ "x64", "x86" }) |at, arch| {
-        // Not built at this bitness
         const exe = at orelse continue;
         const game = try os.process.spawn(testing.allocator, exe, &.{}, .{});
         defer game.close();
@@ -902,7 +897,7 @@ test "into a game and out again, at each bitness built" {
         try testing.expectEqual(0, (try rt.await(cli.io(), daemon.plugins(game.pid))).len);
         const figures = try rt.await(cli.io(), daemon.usage(game.pid));
         try testing.expect(figures.heaps.len > 5 and figures.process.privateBytes > 0);
-        // Being in a game that draws with nothing loads nothing that draws
+        // A game that doesn't render must not get graphics DLLs
         var modules: os.process.Modules = try .init(game.pid);
         defer modules.deinit();
         while (modules.next()) |name| for ([_][]const u8{ "d3d", "dxgi", "opengl32", "vulkan" }) |drawing| if (std.ascii.startsWithIgnoreCase(name, drawing)) {
@@ -967,7 +962,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
         const game = try os.process.spawn(testing.allocator, at orelse continue, &.{"--draws"}, .{});
         defer game.close();
         defer game.kill();
-        // It's already drawing, so this also tests finding frames late
+        // Already rendering, so this tests late frame hooks
         os.thread.sleepMs(500);
         _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false, null));
         try waitSession(&cli, daemon, game.pid);
@@ -985,7 +980,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
     }
 }
 
-/// Whether `pid` is among the games running Wraith, polling a while.
+/// Polls for a while.
 fn waitSession(c: *Client, daemon: C.Daemon, pid: u32) !void {
     for (0..3000) |_| {
         for ((try rt.await(c.io(), daemon.sessions()))) |s| if (s.pid == pid) return;
@@ -1020,7 +1015,7 @@ test "a game that can't reach its daemon says so in a console and its log" {
         defer game.kill();
         _ = try loader.load(game.pid, .running, .{});
 
-        // A process has only one console, so ours goes for now
+        // A process has one console, so drop ours for now
         _ = Console.FreeConsole();
         defer {
             _ = Console.FreeConsole();
@@ -1073,10 +1068,10 @@ test "a game that crashes is reported, and ended once the player closes the help
         defer game.kill();
         _ = try rt.await(cli.io(), daemon.inject(try std.fmt.allocPrint(a, "{d}", .{game.pid}), false, null));
         try waitSession(&cli, daemon, game.pid);
-        // For it to hear where its reports go
+        // Let it receive its report folder
         os.thread.sleepMs(500);
 
-        // A thread running outside any module
+        // A thread outside any module
         const thread = sys.opt(Threading.CreateRemoteThread(game.handle, null, 0, @ptrFromInt(0x10), null, 0, null)) orelse return error.NoThread;
         defer _ = sys.Win32.Foundation.CloseHandle(thread);
         const window = for (0..3000) |_| {
@@ -1091,7 +1086,7 @@ test "a game that crashes is reported, and ended once the player closes the help
         try testing.expect(std.mem.find(u8, text, "What: access violation executing 0x10 in 0x10\r\n") != null);
         try testing.expect(std.mem.find(u8, text, "with 0 plugins") != null and std.mem.find(u8, text, "Minidump: ") != null);
 
-        // Waiting for a game that's already running
+        // Watch for a running game
         const dump = try std.fs.path.join(a, &.{ try r.tmp.dir.realPathFileAlloc(testing.io, ".", a), try std.fmt.allocPrint(a, "{s}.dmp", .{stem}) });
         try rt.await(cli.io(), daemon.dump(game.pid, dump));
         try testing.expectEqualStrings("MDMP", (try r.tmp.dir.readFileAlloc(testing.io, std.fs.path.basename(dump), a, .unlimited))[0..4]);
@@ -1127,18 +1122,17 @@ test "a reload goes on from where it was: a game told it's fullscreen still is" 
         try expectTitled("fullscreen", in.pid);
         for (0..2) |_| {
             try rt.await(cli.io(), daemon.reloadWraith(in.pid));
-            // A few frames on, so it isn't from before
+            // Skip frames from before the reload
             os.thread.sleepMs(200);
             try expectTitled("fullscreen", in.pid);
         }
-        // Nothing says otherwise, so it's the real one
+        // The game sees the real value again
         try rt.await(cli.io(), daemon.unload(in.pid));
         try expectTitled("windowed", in.pid);
         try testing.expectError(error.NotOurs, rt.await(cli.io(), daemon.reloadWraith(in.pid)));
     }
 }
 
-/// Waits a while for the fake game `pid` to title its window so.
 fn expectTitled(says: []const u8, pid: u32) !void {
     const began = os.time.unix();
     while (os.time.unix() - began < 20_000) {
@@ -1190,7 +1184,7 @@ test "games started with Wraith in, or waited for" {
     }
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.launch("game.exe", &.{}, false, .anywhere)));
 
-    // Of names no other test's have, as one's watched for by name
+    // The watch goes by name, so use unique ones
     const folder = try std.fs.path.join(a, &.{ r.home, "waited" });
     var copies: [2]?[]const u8 = .{ null, null };
     for (games, &copies) |at, *copy| if (at) |from| {
@@ -1198,7 +1192,6 @@ test "games started with Wraith in, or waited for" {
         try std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), copy.*.?, testing.io, .{ .make_path = true });
     }
     const exe = (copies[0] orelse copies[1]).?;
-    // By name, `.exe` left off
     const name = std.fs.path.stem(exe);
     const waiting = daemon.watch(name, false, .anywhere);
     os.thread.sleepMs(200);
@@ -1209,7 +1202,7 @@ test "games started with Wraith in, or waited for" {
     try testing.expectEqual(game.pid, in.pid);
     try waitSession(&cli, daemon, game.pid);
 
-    // Before its own code, as one we start. Paused until it's surely been seen
+    // Attach before its code runs. Paused until surely seen
     for (copies) |at| {
         const full = at orelse continue;
         const seen = daemon.watch(full, false, .anywhere);
@@ -1224,7 +1217,7 @@ test "games started with Wraith in, or waited for" {
         try testing.expect(!os.process.exitsWithin(early.pid, 500));
     }
 
-    // From a folder, followed as it starts over
+    // Follow the game as it restarts
     const followed = daemon.watch(folder, false, .anywhere);
     os.thread.sleepMs(200);
     const first = try os.process.spawn(testing.allocator, exe, &.{}, .{});
@@ -1237,7 +1230,7 @@ test "games started with Wraith in, or waited for" {
     defer again.kill();
     try waitSession(&cli, daemon, again.pid);
 
-    // Given up on, which cancels it
+    // Giving up cancels it
     try testing.expectError(error.Timeout, rt.awaitFor(cli.io(), daemon.watch("no-such-game.example", false, .anywhere), seconds(0.2)));
 }
 
@@ -1296,7 +1289,7 @@ fn stateOf(c: *Client, daemon: C.Daemon, pid: u32, id: []const u8) !W.PluginStat
     return error.NotListed;
 }
 
-/// What a game started with `--opens` waits for.
+/// What a `--opens` game waits for.
 fn opening(pid: u32) !os.sys.Win32.Foundation.HANDLE {
     var buf: [64]u8 = undefined;
     var name: [64:0]u16 = @splat(0);
@@ -1329,22 +1322,21 @@ test "a proxy beside a game loads Wraith however it's started" {
         try testing.expectEqual(.version, put.dll);
         try testing.expectEqualStrings(arch, @tagName(put.arch));
 
-        // Started by anyone: it ends at once if its own code ran before Wraith was in
+        // Started elsewhere. Exits if its code ran first
         const game = try os.process.spawn(testing.allocator, exe, &.{"--wraith-first"}, .{});
-        // One left running holds the test's output open, and the build waits on it
+        // A leftover game would hold the build's output open
         errdefer _ = os.process.kill(game.pid);
         try testing.expect(!os.process.exitsWithin(game.pid, 500));
         try waitSession(&cli, daemon, game.pid);
-        // Its DLL's in use
         try testing.expectError(error.Denied, rt.await(cli.io(), daemon.removeProxy(exe)));
-        // Out, though the proxy loaded it
+        // Unloads even if the proxy loaded it
         try rt.await(cli.io(), daemon.unload(game.pid));
         try testing.expectError(error.NotOurs, boot.unload(testing.allocator, game.pid));
         game.kill();
         _ = os.process.exitsWithin(game.pid, 5000);
         game.close();
 
-        // Started by us, the proxy still does it, with the game's arguments
+        // The proxy still loads Wraith, and arguments arrive
         var first = [_]skry.String{.from("--wraith-first")};
         const in = try rt.awaitFor(cli.io(), daemon.launch(exe, &first, false, .anywhere), seconds(60));
         errdefer _ = os.process.kill(in.pid);
@@ -1356,14 +1348,14 @@ test "a proxy beside a game loads Wraith however it's started" {
         const added = try rt.await(cli.io(), daemon.addGame(exe));
         const id = try testing.allocator.dupe(u8, added.id.slice());
         defer testing.allocator.free(id);
-        // It waits for a game that ends to start again, so one that crashes is given up on here
+        // A crash would wait for a restart, so give up here
         const played = try rt.awaitFor(cli.io(), daemon.play(id, null, false, false, false, .anywhere), seconds(60));
         errdefer _ = os.process.kill(played.pid);
         try waitSession(&cli, daemon, played.pid);
         _ = os.process.kill(played.pid);
         _ = os.process.exitsWithin(played.pid, 5000);
 
-        // Without Wraith once, though the proxy's there
+        // Runs once without Wraith, despite the proxy
         try rt.await(cli.io(), daemon.playWithout(id, null, false, &.{}));
         const alone = for (0..3000) |_| {
             if (try boot.pidOfExe(testing.allocator, exe)) |pid| break pid;
@@ -1375,7 +1367,7 @@ test "a proxy beside a game loads Wraith however it's started" {
         _ = os.process.kill(alone);
         _ = os.process.exitsWithin(alone, 5000);
 
-        // Watching for it too, so whichever is first, it only attaches once
+        // Two watches still attach only once
         const waiting = daemon.watch(exe, false, .anywhere);
         os.thread.sleepMs(200);
         const watched = try os.process.spawn(testing.allocator, exe, &.{}, .{});
@@ -1392,9 +1384,9 @@ test "a proxy beside a game loads Wraith however it's started" {
         try rt.await(cli.io(), daemon.removeProxy(exe));
         try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.removeProxy(exe)));
 
-        // One that's only there while it's waited for or runs, however it's started
+        // Temporary proxies last only while the game starts or runs
         try testing.expect(!try rt.await(cli.io(), daemon.startsWithProxy(id)));
-        // As a plugin that's on says, unless the player picks
+        // An enabled plugin asks for it, unless the player chooses
         const starts = try r.plugin("starts", "example.starts");
         defer testing.allocator.free(starts);
         try r.daemon.settings.addDev(starts);
@@ -1427,7 +1419,7 @@ test "a proxy beside a game loads Wraith however it's started" {
         try waitThere(said, false);
     }
 
-    // As in Program Files, till the helper lets us. It asks for no administrator, as the folder's ours
+    // Locked like Program Files. It's ours, so no admin prompt
     try r.tmp.dir.createDirPath(testing.io, "locked");
     const locked = try std.fs.path.join(testing.allocator, &.{ r.home, "locked", "game.exe" });
     defer testing.allocator.free(locked);
@@ -1447,7 +1439,7 @@ test "a proxy beside a game loads Wraith however it's started" {
     _ = try rt.await(cli.io(), daemon.addProxy(locked, null, false));
     try rt.await(cli.io(), daemon.removeProxy(locked));
 
-    // Not into one with anti-cheat, unless asked
+    // Refused with anti-cheat, unless ignored
     try r.tmp.dir.createDirPath(testing.io, "guarded/EasyAntiCheat");
     const guarded = try std.fs.path.join(testing.allocator, &.{ r.home, "guarded", "game.exe" });
     defer testing.allocator.free(guarded);
@@ -1456,7 +1448,6 @@ test "a proxy beside a game loads Wraith however it's started" {
     try testing.expectEqual(.winmm, (try rt.await(cli.io(), daemon.addProxy(guarded, .winmm, true))).dll);
 }
 
-/// What `exe` ends with.
 fn ranWith(exe: []const u8, args: []const []const u8) !u32 {
     const process = try os.process.spawn(testing.allocator, exe, args, .{ .detached = true });
     defer process.close();
@@ -1464,7 +1455,6 @@ fn ranWith(exe: []const u8, args: []const []const u8) !u32 {
     return process.exitCode().?;
 }
 
-/// Till the file at `path` is there, or isn't.
 fn waitThere(path: []const u8, there: bool) !void {
     for (0..1500) |_| {
         const is = if (std.Io.Dir.cwd().access(testing.io, path, .{})) |_| true else |_| false;
@@ -1497,7 +1487,7 @@ test "installed games played, unless they've anti-cheat" {
     };
 }
 
-/// A library's in a game's list only with what needs it, and in the whole list either way.
+/// A game's list shows libraries plugins need. The full list shows all.
 fn listsLibrary(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !void {
     defer r.tmp.dir.deleteTree(testing.io, "plugins") catch {};
     try r.tmp.dir.createDirPath(testing.io, "plugins/tiles");
@@ -1512,7 +1502,7 @@ fn listsLibrary(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !
     try testing.expectEqualStrings("example.tiles", listed[1].id.slice());
 }
 
-/// In a game's list, the plugin another runs in place of names it. In the whole list none does.
+/// Only a game's list names what replaces a plugin.
 fn listsSuperseded(r: *Running, cli: *Client, daemon: C.Daemon, game: []const u8) !void {
     defer r.tmp.dir.deleteTree(testing.io, "plugins") catch {};
     try r.tmp.dir.createDirPath(testing.io, "plugins/base");
@@ -1547,7 +1537,6 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     var id_buf: [64]u8 = undefined;
     const id = id_buf[0..one.id.len];
     @memcpy(id, one.id.slice());
-    // Listed already
     try testing.expectEqualStrings(id, (try rt.await(cli.io(), daemon.addGame(plain))).id.slice());
     try listsLibrary(r, cli, daemon, id);
     try listsSuperseded(r, cli, daemon, id);
@@ -1556,7 +1545,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     const other_id = other_buf[0..other.id.len];
     @memcpy(other_id, other.id.slice());
 
-    // What their files say is there without playing them
+    // Listed without playing them
     const listed = try rt.await(cli.io(), daemon.games());
     try testing.expectEqual(2, listed.len);
     for (listed) |g| {
@@ -1589,7 +1578,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
         try testing.expectEqual(in.arch, p.arch.get().?);
         break;
     } else return error.TestNotListed;
-    // The box has none, so this only checks it answers
+    // No anti-cheat here, so this only checks it answers
     try testing.expectEqual(0, (try rt.await(cli.io(), daemon.anticheat())).len);
     for ((try rt.await(cli.io(), daemon.games()))) |g| {
         try testing.expectEqual(std.mem.eql(u8, g.id.slice(), id), g.lastPlayed.get() != null);
@@ -1626,7 +1615,7 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     try waitSession(cli, daemon, bare.pid);
     for ((try rt.await(cli.io(), daemon.sessions()))) |x| if (x.pid == bare.pid) try testing.expectEqual(.builtin, x.pluginsFrom);
 
-    // By an exe the store wouldn't start
+    // An exe the store wouldn't start
     const missing = try std.fs.path.join(testing.allocator, &.{ r.home, "plain", "none.exe" });
     defer testing.allocator.free(missing);
     try testing.expectError(error.NotFound, rt.await(cli.io(), daemon.play(id, missing, true, false, false, .builtin)));
@@ -1637,16 +1626,15 @@ fn playInstalled(r: *Running, cli: *Client, daemon: C.Daemon, built: []const u8,
     try testing.expectEqual(1, (try rt.await(cli.io(), daemon.games())).len);
 }
 
-/// A game's runtime asking for shaders in a daemon's home.
+/// A game asking a daemon for shaders.
 const Asking = struct {
     r: Running,
     c: Client,
     daemon: L.Daemon,
 
-    /// What the game has, by path in the home.
+    /// By path in the home.
     files: [5]struct { []const u8, []const u8 },
 
-    /// Why the last failed, if it did.
     why: []const u8,
 
     buf: [2000]u8,
@@ -1716,7 +1704,6 @@ const Asking = struct {
         };
     }
 
-    /// How many are saved.
     fn saved(x: *Asking) !usize {
         var dir = x.r.tmp.dir.openDir(testing.io, "cache/wraith/shaders", .{ .iterate = true }) catch return 0;
         defer dir.close(testing.io);
@@ -1764,7 +1751,6 @@ test "shaders compile for each graphics API, say what's wrong, and are saved til
         const code = try testing.allocator.dupe(u8, made.bytecode.optional().?);
         defer testing.allocator.free(code);
         try testing.expect(std.mem.find(u8, try x.textOf(code), says) != null);
-        // Cut short in its header
         try testing.expectError(error.Failed, x.textOf(code[0..12]));
     }
     try testing.expectError(error.Unsupported, x.textOf("not one"));
@@ -1777,7 +1763,6 @@ test "shaders compile for each graphics API, say what's wrong, and are saved til
     try testing.expectError(error.Failed, x.compile("fx\\main.slang", "psMain", .glsl, null));
     x.r.daemon.helpers.utils = utils;
 
-    // What it includes has changed
     const before = try testing.allocator.dupe(u8, (try x.compile("fx\\main.slang", "psMain", .glsl, null)).bytecode.optional().?);
     defer testing.allocator.free(before);
     x.files[0][1] = "float4 tint(float2 p) { return float4(p, RED, 0.5); }";
@@ -1797,7 +1782,7 @@ test "shaders compile for each graphics API, say what's wrong, and are saved til
         try testing.expect(std.mem.indexOf(u8, m.text.slice(), "'nope'") != null);
     }
 
-    // Imported, and saved by that too
+    // Imported files count too
     for ([_][]const u8{ "float4(p, p)", "float4(p, 0, 0)" }, 0..) |gives, n| {
         var buf: [100]u8 = undefined;
         x.files[4][1] = try std.fmt.bufPrint(&buf, "public float4 both(float2 p) {{ return {s}; }}", .{gives});
@@ -1807,7 +1792,7 @@ test "shaders compile for each graphics API, say what's wrong, and are saved til
         try testing.expectEqual(5, try x.saved());
     }
 
-    // Using a library's types, and a file of its that includes another
+    // A library's types, and its file with an include
     x.files = .{
         .{ "Acme/Noise.slang", "import Acme.Base;\nnamespace Acme.Noise { struct Noise { Acme.Base.Vec at; float size; float more; }; }" },
         .{ "Acme/Base.slang", "namespace Acme.Base { typealias Vec = float2; }" },
@@ -1874,7 +1859,6 @@ test "a shader for D3D9 draws, with its constants where it says they are" {
     @memcpy(vertex_code, vertex.bytecode.optional().?);
     try testing.expect(ok(d.CreateVertexShader(@ptrCast(vertex_code), &vs)));
     defer os.com.release(vs);
-    // The left half
     for ([_][]const u8{ "Place.by", "Place.size" }, [_][4]f32{ .{ -1, 0, 0, 0 }, .{ 1, 0, 0, 0 } }) |name, value|
         _ = d.SetVertexShaderConstantF(try registerOf(vertex, name), @constCast(&value[0]), 1);
 
@@ -1904,7 +1888,6 @@ test "a shader for D3D9 draws, with its constants where it says they are" {
     try testing.expectApproxEqAbs(@as(f32, 64), @as(f32, @floatFromInt(seen[middle + 8 * 4 + 1])), 1);
     try testing.expectEqual(0, seen[middle + 56 * 4]);
 
-    // The compiler's own message, with the right file
     const wrong = try x.compile("fx\\quad.slang", "psBits", .d3d9, null);
     try testing.expectEqual(null, wrong.bytecode.optional());
     const m = wrong.messages.slice()[0];

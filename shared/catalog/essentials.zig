@@ -1,4 +1,4 @@
-//! Essentials: plugins admins mark on the site, installed and updated in every game they're for, unless another essential for that game supersedes one.
+//! Essentials: plugins admins mark on the site, installed in every game they're for unless another essential supersedes them.
 
 const std = @import("std");
 const plugins = @import("shared_plugins");
@@ -7,10 +7,9 @@ const W = @import("wraith").Wraith;
 const Index = plugins.Index;
 const Here = plugins.games.Here;
 
-/// How a plugin is for a game.
 pub const Fit = enum { game, engine, any };
 
-/// How `m` is for the game at `here`, or null if it isn't. `a` is an arena.
+/// Null if it isn't for the game. `a` is an arena.
 pub fn fit(a: std.mem.Allocator, m: *const W.PluginManifest, here: Here) error{OutOfMemory}!?Fit {
     if (m.games.len == 0) return .any;
     var by_engine = false;
@@ -22,7 +21,7 @@ pub fn fit(a: std.mem.Allocator, m: *const W.PluginManifest, here: Here) error{O
     return if (by_engine) .engine else null;
 }
 
-/// A manifest's game as a tag, without its platforms.
+/// The game as a tag, without its platforms.
 pub fn tagOf(a: std.mem.Allocator, g: *const W.PluginGame) error{OutOfMemory}!plugins.games.Tag {
     return .{ .name = g.name.slice(), .platforms = .full, .exes = try texts(a, g.exes.slice()), .ids = try texts(a, g.ids.slice()), .engine = g.engine.optional() };
 }
@@ -33,7 +32,7 @@ fn texts(a: std.mem.Allocator, from: anytype) error{OutOfMemory}![]const []const
     return out;
 }
 
-/// The newest release this Wraith loads of each essential for the game at `here`. `a` is an arena.
+/// The newest loadable release of each essential for the game. `a` is an arena.
 pub fn forGame(a: std.mem.Allocator, index: *const W.PluginIndex, here: Here) error{OutOfMemory}![]const *const W.IndexedRelease {
     var made: std.ArrayList(*const W.IndexedRelease) = .empty;
     for (index.plugins.slice()) |*p| {
@@ -47,7 +46,7 @@ pub fn forGame(a: std.mem.Allocator, index: *const W.PluginIndex, here: Here) er
     return out.items;
 }
 
-/// Whether another of `all` supersedes `r`: not one it names back.
+/// Another of `all` supersedes `r`, and not the other way too.
 fn stoodIn(all: []const *const W.IndexedRelease, r: *const W.IndexedRelease) bool {
     const id = r.manifest.id.slice();
     for (all) |q| {
@@ -93,7 +92,7 @@ const tests = struct {
             .{ "fix", "true", game_tag, "\"unity\"" },
             .{ "everywhere", "true", "", "" },
             .{ "optional", "false", game_tag, "" },
-            // Naming each other, both are got
+            // Both supersede each other, so both are installed
             .{ "left", "true", game_tag, "\"right\"" },
             .{ "right", "true", game_tag, "\"left\"" },
         }))).?;

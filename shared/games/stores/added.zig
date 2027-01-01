@@ -1,4 +1,4 @@
-//! Games added by hand, by exe, with which of the site's games each is, saved as ZON.
+//! Games added by hand, saved as ZON: each exe, and which of the site's games it is.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -7,20 +7,18 @@ const files = @import("files.zig");
 pub const Game = struct {
     exe: []const u8,
 
-    /// The site's id for it, as the player picked.
+    /// The site's id for it, if the player picked one.
     game: ?[]const u8 = null,
 };
 
 const Saved = struct {
     exes: []const []const u8 = &.{},
 
-    /// Those of `exes` the player said the game of.
     links: []const Link = &.{},
 
     const Link = struct { exe: []const u8, game: []const u8 };
 };
 
-/// Empty if the file is missing or broken.
 pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8) error{OutOfMemory}![]const Game {
     const text = try files.read(arena, io, path) orelse return &.{};
     const source = try arena.dupeSentinel(u8, text, 0);
@@ -33,7 +31,6 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8) error{OutOfM
     return out;
 }
 
-/// Nothing if it's there already.
 pub fn add(arena: std.mem.Allocator, io: std.Io, path: []const u8, exe: []const u8) error{ OutOfMemory, Unexpected }!void {
     const games = try read(arena, io, path);
     for (games) |g| {

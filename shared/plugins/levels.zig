@@ -1,14 +1,14 @@
-//! The API level a plugin's built for, from the `.skb`s beside it.
+//! From the `.skb`s beside the plugin.
 
 const std = @import("std");
 const lang = @import("skry_lang");
 const Api = @import("shared_units");
 const W = @import("wraith").Wraith;
 
-/// The folder in a plugin's with the `.skb` of each library it was built with, as `skry skb` writes it.
+/// A plugin's folder of `.skb`s for the libraries it was built with.
 pub const deps = "deps";
 
-/// The API level the plugin in `folder` was built for, or null if it doesn't say.
+/// Null if the plugin doesn't say.
 pub fn levelIn(temp: std.mem.Allocator, io: std.Io, folder: []const u8) error{OutOfMemory}!?u32 {
     var arena: std.heap.ArenaAllocator = .init(temp);
     defer arena.deinit();
@@ -23,7 +23,7 @@ pub fn levelIn(temp: std.mem.Allocator, io: std.Io, folder: []const u8) error{Ou
     return std.math.cast(u32, levelOf(&unit));
 }
 
-/// The `api_level` the API in `u` has, 0 if it has none.
+/// 0 if it has none.
 pub fn levelOf(u: *const lang.Unit) i128 {
     const id = u.find("Wraith.api_level") orelse return 0;
     return switch (u.decl(id).kind) {
@@ -35,7 +35,7 @@ pub fn levelOf(u: *const lang.Unit) i128 {
     };
 }
 
-/// Makes the plugin in `folder` one built for `level`, for a test. `a` is an arena.
+/// For tests. `a` is an arena.
 pub fn buildFor(a: std.mem.Allocator, io: std.Io, folder: []const u8, level: u32) !void {
     const used = try Api.librariesOf(a, try Api.read(a, a));
     const start = "const api_level: u32 = ";

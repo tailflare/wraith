@@ -1,4 +1,4 @@
-//! itch.io games, by butler's `.itch\receipt.json.gz`. Listing all of them needs the itch app's database, which isn't read yet.
+//! itch.io games, from butler's `.itch\receipt.json.gz`. Listing them all needs the itch app's database, which isn't read yet.
 
 const std = @import("std");
 const stores = @import("root.zig");

@@ -1,4 +1,4 @@
-//! Waits for a new process by exe name, exe path or folder. Skips ones that were already running or are in `ignore`.
+//! Waits for a new process by exe name, path or folder.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -8,10 +8,9 @@ const Watch = @This();
 gpa: std.mem.Allocator,
 target: Target,
 
-/// Running at `init`, ignored, or checked and not it.
+/// Pids to skip: older, ignored or ruled out.
 known: std.ArrayList(u32) = .empty,
 
-/// Nothing started in `give_up_ms`.
 gave_up: bool = false,
 
 pub const give_up_ms = 5 * std.time.ms_per_min;
@@ -20,13 +19,12 @@ pub const Target = union(enum) {
     /// Any case.
     name: []const u8,
 
-    /// That exe, not another of the same name.
     path: []const u8,
 
-    /// Any exe in this folder or below, as a store may start the game from anywhere in it.
+    /// Includes subfolders, as stores can start any exe in them.
     folder: []const u8,
 
-    /// A full path to a folder, a full path to an exe, or an exe's name.
+    /// A full path, or an exe's name.
     pub fn of(io: std.Io, text: []const u8) Target {
         if (!std.fs.path.isAbsolute(text)) return .{ .name = text };
         var dir = std.Io.Dir.openDirAbsolute(io, text, .{}) catch return .{ .path = text };
@@ -34,7 +32,6 @@ pub const Target = union(enum) {
         return .{ .folder = text };
     }
 
-    /// Whether the exe at `path` is one.
     pub fn is(t: Target, path: []const u8) bool {
         return switch (t) {
             .name => |name| isNamed(name, std.fs.path.basename(path)),
@@ -57,16 +54,16 @@ pub fn deinit(w: *Watch) void {
     w.known.deinit(w.gpa);
 }
 
-/// Never counts `pid`, like one that turned out not to be the game.
+/// Skips `pid` from now on.
 pub fn ignore(w: *Watch, pid: u32) error{OutOfMemory}!void {
     if (!w.isKnown(pid)) try w.known.append(w.gpa, pid);
 }
 
-/// A process started since, if one has. Doesn't wait.
+/// A match that started since the last poll. Doesn't wait.
 pub fn poll(w: *Watch) error{ OutOfMemory, Unexpected }!?u32 {
     var ps: os.process.Processes = try .init();
     defer ps.deinit();
-    // Forget closed processes, as their pids can be reused. Skip ones already checked
+    // Forget closed processes, as pids get reused
     var still: std.ArrayList(u32) = .empty;
     errdefer still.deinit(w.gpa);
     var found: ?u32 = null;
@@ -99,7 +96,7 @@ fn matches(w: *Watch, p: os.process.Processes.Entry) bool {
     }
 }
 
-/// `name` can be without its `.exe`.
+/// `name` may leave out `.exe`.
 fn isNamed(name: []const u8, exe: []const u8) bool {
     return std.ascii.eqlIgnoreCase(exe, name) or
         (!std.ascii.endsWithIgnoreCase(name, ".exe") and exe.len == name.len + 4 and
@@ -110,7 +107,7 @@ fn isKnown(w: *const Watch, pid: u32) bool {
     return std.mem.indexOfScalar(u32, w.known.items, pid) != null;
 }
 
-/// Any case, either slash.
+/// Ignores case. Accepts either slash.
 fn isWithin(dir: []const u8, path: []const u8) bool {
     const d = std.mem.trimEnd(u8, dir, "\\/");
     if (path.len <= d.len) return false;

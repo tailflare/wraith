@@ -1,5 +1,5 @@
-//! Who's signed in on this PC, by a token from the site, saved in Credential Manager and checked hourly.
-//! The browser comes back with a `wraith://connect` link, whose code only works with this daemon's secret.
+//! The signed in account. The site's token is in Credential Manager, and checked hourly.
+//! The code in a `wraith://connect` link only works with this daemon's secret.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,31 +14,29 @@ const Why = installing.Why;
 
 const Account = @This();
 
-/// How long the browser has to come back.
+/// How long a sign in can take.
 const pending_ns = 10 * std.time.ns_per_min;
 
-/// How often the site's asked whose the token is.
 const check_every_ns = std.time.ns_per_hour;
 
 daemon: *Daemon,
 
-/// Work under way, which closing cuts short.
+/// Cancelled on close.
 group: std.Io.Group = .init,
 
-/// When the site was last asked, on the daemon's thread.
+/// Last token check. Daemon thread only.
 checked: u64 = 0,
 
-/// Guards what's below.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// Ours.
+/// We free it.
 name: ?[]u8 = null,
 problem: ?[]u8 = null,
 
-/// The sign in the browser's open for.
 pending: ?Pending = null,
 
-/// Their picture, also in `Roots.account`.
+/// Also in `Roots.account`.
 picture: ?Picture = null,
 
 const Picture = struct {
@@ -48,7 +46,7 @@ const Picture = struct {
 };
 
 const Pending = struct {
-    /// Random, in hex. The site has its SHA-256.
+    /// Random hex. The site has its SHA-256.
     secret: [64]u8,
 
     at: u64,
@@ -66,7 +64,6 @@ pub fn init(d: *Daemon) error{OutOfMemory}!Account {
     return acc;
 }
 
-/// The one in `Roots.account`, if there is one.
 fn savedPicture(d: *Daemon) error{OutOfMemory}!?Picture {
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
     defer arena.deinit();
@@ -78,7 +75,6 @@ fn savedPicture(d: *Daemon) error{OutOfMemory}!?Picture {
     return .{ .name = name, .data = try d.gpa.dupe(u8, there[0].data) };
 }
 
-/// Ends what's under way.
 pub fn close(acc: *Account) void {
     acc.group.cancel(acc.daemon.io());
 }
@@ -89,7 +85,7 @@ pub fn deinit(acc: *Account) void {
     acc.setPicture(null);
 }
 
-/// On the daemon's thread, about once a second. Checks the token, and ends a sign in the browser didn't finish.
+/// Daemon thread, about once a second. Checks the token and ends late sign ins.
 pub fn tick(acc: *Account) void {
     if (acc.checked == 0 or os.time.nanos() -| acc.checked >= check_every_ns) {
         acc.checked = os.time.nanos();
@@ -104,12 +100,10 @@ pub fn tick(acc: *Account) void {
     if (late) acc.set(failPending, .{"The sign in took too long. Sign in again."});
 }
 
-/// Where the token's saved, by the site it's for.
 fn targetOf(a: std.mem.Allocator, d: *const Daemon) error{OutOfMemory}![]u8 {
     return installing.signInName(a, d.options.catalog.site);
 }
 
-/// Settles `resolver` with how it is now.
 pub fn answer(acc: *Account, resolver: rt.Resolver) void {
     const a = rt.holding(&resolver);
     const now: C.Account = now: {
@@ -129,7 +123,7 @@ pub fn answer(acc: *Account, resolver: rt.Resolver) void {
     rt.resolve(resolver, now);
 }
 
-/// Changes what's under the lock with `edit`, then tells who's watching.
+/// Calls `edit` under the lock, then marks a change.
 fn set(acc: *Account, comptime edit: anytype, args: anytype) void {
     {
         acc.lock.lock();
@@ -222,7 +216,7 @@ fn connect(acc: *Account, code: []const u8) C.BootError.Error!void {
     acc.takePicture(a, got.avatar);
 }
 
-/// Makes the picture `url`'s, or none, here and in `Roots.account`.
+/// Updates the picture here and in `Roots.account`. Null clears it.
 fn takePicture(acc: *Account, a: std.mem.Allocator, url: ?[]const u8) void {
     const d = acc.daemon;
     const folder = d.options.roots.account(a) catch return;
@@ -246,7 +240,7 @@ fn takePicture(acc: *Account, a: std.mem.Allocator, url: ?[]const u8) void {
     acc.set(setPicture, .{Picture{ .name = @constCast(name), .data = @constCast(data) }});
 }
 
-/// Takes a copy of `picture`.
+/// Copies `picture`.
 fn setPicture(acc: *Account, picture: ?Picture) void {
     const gpa = acc.daemon.gpa;
     if (acc.picture) |p| {
@@ -278,7 +272,7 @@ fn signOut(acc: *Account) C.BootError.Error!void {
     const target = targetOf(a, d) catch return error.Failed;
     const saved = os.credentials.read(a, target) catch return error.Failed;
     if (saved) |s| {
-        // Forgotten here whatever the site says, as it may be offline
+        // Sign out here even if the site is offline
         var why: Why = .{ .a = a };
         const url = std.fmt.allocPrint(a, "{s}/api/connect/revoke", .{d.options.catalog.site}) catch return error.Failed;
         if (installing.fetch.post(a, d.io(), url, "{}", s.secret, &why)) |said| {
@@ -290,7 +284,7 @@ fn signOut(acc: *Account) C.BootError.Error!void {
     acc.set(signedOut, .{});
 }
 
-/// Asks the site whose the saved token is. One it doesn't know is deleted, but nothing changes if it can't be asked.
+/// Deletes the token if the site doesn't know it. Changes nothing when offline.
 fn check(acc: *Account) void {
     const d = acc.daemon;
     var arena: std.heap.ArenaAllocator = .init(d.gpa);
@@ -315,7 +309,7 @@ fn check(acc: *Account) void {
             acc.takePicture(a, got.avatar);
         },
         401 => {
-            // Unless a sign in since saved another
+            // A newer sign in may have saved another
             const now = (os.credentials.read(a, target) catch return) orelse return;
             if (!std.mem.eql(u8, now.secret, saved.secret)) return;
             os.credentials.delete(a, target) catch return;

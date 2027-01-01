@@ -1,4 +1,4 @@
-//! Reports the game's crashes after every other handler has passed on them, with `wraith-helper`. One per process.
+//! Reports crashes with `wraith-helper`, once every other handler passed on them. One per process.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -19,15 +19,15 @@ const log = std.log.scoped(.crash);
 const State = enum(u8) { off, idle, busy };
 var state: os.atomic.Value(State) = .init(.off);
 
-/// The thread being reported, so if that crashes too it's passed straight on.
+/// The reporting thread. Its own crash is passed straight on.
 var reporting: os.atomic.Value(u32) = .init(0);
 
-/// The next filter after ours: the one that was there, or the last one the game set. 0 is none.
+/// Filter to call after ours: the one before, or the game's latest. 0 for none.
 var next: os.atomic.Value(usize) = .init(0);
 
 const Filter = Debug.LPTOP_LEVEL_EXCEPTION_FILTER;
 
-/// Keeps us first: what the game sets is who's next.
+/// Keeps our filter first. The game's becomes `next`.
 const keeping = struct {
     var on: ?*hook.Hook = null;
     var original: usize = 0;
@@ -48,7 +48,7 @@ const keeping = struct {
     }
 };
 
-/// Reports the game ending itself with a code only a crash has, as `abort` does. `ExitProcess` first ends the other threads, with no process, so it's reported then.
+/// For games ending with a crash's exit code, like `abort`. Reports at the first `NtTerminateProcess`, when `ExitProcess` ends the other threads.
 const exits = struct {
     var on: ?*hook.Hook = null;
     var original: usize = 0;
@@ -73,19 +73,19 @@ const exits = struct {
         return @as(*const fn (HANDLE, i32) callconv(.winapi) i32, @ptrFromInt(original))(process, code);
     }
 
-    /// `abort`'s, or an exception's. Any other is the game's own to pick, and some end with 1 every time. The last ones are small negative numbers.
+    /// True for `abort` and exception codes. Games pick other codes, and some always end with 1. The top range is small negative numbers.
     fn isCrash(code: u32) bool {
         return code == 3 or (code >= 0x8000_0000 and code < 0xFFFF_0000);
     }
 
-    /// Reported where it's called from, unless it's Wraith ending the game after a crash.
+    /// Not if it's Wraith ending the game after a crash.
     fn ending(code: u32) void {
         const me = os.thread.currentId();
         if (reporting.load(.acquire) == me or reporter.isOn(me) or reported.swap(true, .acq_rel)) return;
         if (!isCrash(code)) return log.info("the game ended itself with code {d}", .{@as(i32, @bitCast(code))});
         if (!take()) return;
         defer state.store(.idle, .release);
-        // What the game caught before, as it's in the report's log
+        // The report has the log
         seen.flush();
         reporting.store(me, .release);
         defer reporting.store(0, .release);
@@ -101,7 +101,7 @@ const exits = struct {
     }
 };
 
-/// All of them, `unit` for `shared_link`, must last until `uninstall`. Nothing is reported until `reportIn`.
+/// All must last until `uninstall`. `unit` is for `shared_link`. Reports nothing until `reportIn`.
 pub fn install(recent: *const shared.Recent, details: *const shared.Details, unit: *const core.Unit) void {
     reporter.start(recent, details, unit) catch |err| log.warn("crashes won't be reported: {t}", .{err});
     next.store(@intFromPtr(Debug.SetUnhandledExceptionFilter(filtered)), .release);
@@ -111,7 +111,7 @@ pub fn install(recent: *const shared.Recent, details: *const shared.Details, uni
     seen.start() catch |err| log.warn("can't log faults the game handles itself: {t}", .{err});
 }
 
-/// Where this game's go, by its exe's name, as they can come before it's known which game it is. `bin` has the helper.
+/// By the exe's name, as the game may not be known yet. `bin` has the helper.
 pub fn reportIn(a: std.mem.Allocator, roots: core.Roots, exe: []const u8, bin: []const u8) !void {
     const dir = try roots.crashes(a, std.fs.path.stem(exe));
     defer a.free(dir);
@@ -125,18 +125,18 @@ pub fn reportIn(a: std.mem.Allocator, roots: core.Roots, exe: []const u8, bin: [
     try reporter.reportIn(helper, base);
 }
 
-/// What the helper's window is in.
+/// For the helper's window.
 pub fn setTheme(theme: wraith.Wraith.Theme) void {
     if (!take()) return;
     defer state.store(.idle, .release);
     reporter.crash.theme = theme;
 }
 
-/// One being reported is finished first.
+/// Waits for a running report.
 pub fn uninstall() void {
     seen.stop();
     exits.stop();
-    // In this order, as removing ours uses functions that are hooked
+    // In this order, as removing our filter calls hooked functions
     keeping.stop();
     _ = Debug.SetUnhandledExceptionFilter(@ptrFromInt(next.load(.acquire)));
     if (!take()) return;
@@ -144,7 +144,7 @@ pub fn uninstall() void {
     state.store(.off, .release);
 }
 
-/// Waits its turn. False if it's off.
+/// Waits its turn. False if reporting is off.
 fn take() bool {
     while (true) {
         const was = state.cmpxchgStrong(.idle, .busy, .acq_rel, .acquire) orelse return true;
@@ -153,11 +153,11 @@ fn take() bool {
     }
 }
 
-/// On the thread that crashed, maybe with very little stack.
+/// On the crashed thread, maybe with little stack.
 fn filtered(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     const me = os.thread.currentId();
     const is_first = reporting.load(.acquire) != me and !reporter.isOn(me);
-    // The debugger's, while someone's using it
+    // A debugger in use takes it
     if (is_first and debug.debugger.crashed(info)) return Debug.EXCEPTION_CONTINUE_EXECUTION;
     if (is_first and take()) {
         defer state.store(.idle, .release);

@@ -1,4 +1,4 @@
-//! The runtime's or daemon's log, in memory, where old entries are dropped past a limit, and once opened in a file.
+//! The runtime's or daemon's log, in memory up to a limit, and in a file once opened.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,26 +13,23 @@ a: std.mem.Allocator,
 lock: os.atomic.SpinLock = .{},
 entries: std.Deque(Entry) = .empty,
 
-/// How many entries were dropped, so `since` still counts right.
+/// Entries dropped, for `since` to count from.
 gone: u64 = 0,
 
-/// Bytes of them all, and the most they can be.
+/// In bytes, with the limit.
 size: u64 = 0,
 limit: u64 = 1 << 20,
 
-/// Lower levels aren't written.
 lowest: W.Level = .trace,
 
-/// Whether an error's been written.
 failed: os.atomic.Value(bool) = .init(false),
 
 /// For a crash's report.
 recent: crash.Recent = .{},
 
-/// Set as each entry's written.
+/// Set after each new entry.
 listener: ?*os.sync.Signal = null,
 
-/// Where each entry's written too, once opened.
 file: ?*File = null,
 
 pub const Entry = struct {
@@ -90,7 +87,7 @@ pub fn print(l: *Log, level: W.Level, scope: []const u8, comptime fmt: []const u
     l.write(level, scope, message);
 }
 
-/// Under its lock. The newest stays, however long it is.
+/// Needs the lock. Never drops the newest.
 fn trim(l: *Log) void {
     while (l.size > l.limit and l.entries.len > 1) {
         const e = l.entries.popFront().?;
@@ -101,7 +98,7 @@ fn trim(l: *Log) void {
     }
 }
 
-/// Writes to `name` in `dir` from here on, after `heading` and the entries so far.
+/// Writes `heading` and the entries so far, then every new one.
 pub fn openFile(l: *Log, dir: []const u8, name: []const u8, heading: []const u8) File.Error!void {
     const f = try File.open(l.a, dir, name);
     const t = os.time.local();
@@ -111,7 +108,7 @@ pub fn openFile(l: *Log, dir: []const u8, name: []const u8, heading: []const u8)
     const old = old: {
         l.lock.lock();
         defer l.lock.unlock();
-        // Under the lock, so none come between those and what's new
+        // With the lock held, so no new entry gets in between
         for (0..l.entries.len) |i| {
             const e = l.entries.at(i);
             f.write(e.level, e.at, e.scope, e.message);
@@ -122,7 +119,7 @@ pub fn openFile(l: *Log, dir: []const u8, name: []const u8, heading: []const u8)
     if (old) |o| o.close();
 }
 
-/// Writes what's queued and stops writing to it.
+/// Writes the queue first.
 pub fn closeFile(l: *Log) void {
     const f = f: {
         l.lock.lock();
@@ -140,7 +137,6 @@ pub fn setLimit(l: *Log, bytes: u64) void {
     l.trim();
 }
 
-/// Where Wraith's own `std.log` goes, or null.
 pub var for_std: os.atomic.Value(?*Log) = .init(null);
 
 /// `std_options.logFn`, each scope under `wraith`.
@@ -154,14 +150,14 @@ pub fn fromStd(comptime level: std.log.Level, comptime scope: @EnumLiteral(), co
     }, "wraith." ++ @tagName(scope), fmt, args);
 }
 
-/// Entry `i`, valid until it's dropped for space. Null if it isn't written yet.
+/// Null if it isn't written yet. Valid until dropped for space.
 pub fn at(l: *Log, i: usize) ?Entry {
     l.lock.lock();
     defer l.lock.unlock();
     return if (i < l.entries.len) l.entries.at(i) else null;
 }
 
-/// A page from `from`, in `a`. See `Wraith.Log.since`.
+/// In `a`. See `Wraith.Log.since`.
 pub fn since(l: *Log, a: std.mem.Allocator, from: u64) error{OutOfMemory}!W.LogPage {
     l.lock.lock();
     defer l.lock.unlock();
@@ -181,12 +177,12 @@ pub fn since(l: *Log, a: std.mem.Allocator, from: u64) error{OutOfMemory}!W.LogP
     return .{ .entries = .from(out), .next = l.gone + end };
 }
 
-/// A copy of `text`, with `�` for what isn't UTF-8, which JSON can't have.
+/// Replaces invalid UTF-8 with `�`, as JSON can't have it.
 fn utf8(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     return if (std.unicode.utf8ValidateSlice(text)) a.dupe(u8, text) else std.fmt.allocPrint(a, "{f}", .{std.unicode.fmtUtf8(text)});
 }
 
-/// Sets `wake` on every new entry. With null, stops, and waits for any that's being set.
+/// Sets `wake` on every new entry. Null stops, after any call in progress.
 pub fn listen(l: *Log, wake: ?*os.sync.Signal) void {
     l.lock.lock();
     defer l.lock.unlock();
@@ -194,7 +190,7 @@ pub fn listen(l: *Log, wake: ?*os.sync.Signal) void {
     if (wake) |w| w.set();
 }
 
-/// How many `since` gives at once, fewer once they have this much text.
+/// The most entries `since` returns, or fewer with this much text.
 pub const page = 512;
 const page_text = 64 << 10;
 

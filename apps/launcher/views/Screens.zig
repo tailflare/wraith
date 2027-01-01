@@ -1,4 +1,4 @@
-//! The launcher's window: sidebar, page, log and errors. `run` and `changed` are for the model's thread, `draw` for the window's.
+//! The launcher's window. `run` and `changed` are for the model thread, `draw` for the window thread.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -35,7 +35,7 @@ update: Update,
 log_box: LogBox,
 error_box: ErrorBox,
 
-/// The page's memory, until the next build.
+/// Reset on each build.
 last: std.heap.ArenaAllocator,
 
 /// In place, as its panel points at it.
@@ -68,7 +68,7 @@ pub fn changed(s: *Screens) void {
     s.panel.changed();
 }
 
-/// What the player did is done, and the page built again as it needs to be.
+/// Handles input, and rebuilds the page if needed.
 pub fn run(s: *Screens) void {
     s.log_box.run();
     s.panel.run();
@@ -79,7 +79,7 @@ fn build(s: *Screens, ui: kit.Ui.View) void {
     pages.show(.{ .m = s.m, .a = s.last.allocator() }, ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
 }
 
-/// A `kit.Window`'s.
+/// For a `kit.Window`.
 pub fn draw(ctx: *anyopaque, surface: *kit.Surface) void {
     const s: *Screens = @ptrCast(@alignCast(ctx));
     const ui = &surface.ui;

@@ -1,4 +1,4 @@
-//! A crash's report, as text and as JSON, from what `crash` read out of the game.
+//! A crash report as text and JSON, from what `crash` read.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -11,7 +11,7 @@ const Report = @This();
 pub const Frame = struct {
     address: usize,
 
-    /// Like `game.exe!update+0x12 main.zig:34`, or as much of that as is known.
+    /// Like `game.exe!update+0x12 main.zig:34`, or what's known of it.
     where: []const u8,
 };
 
@@ -40,12 +40,12 @@ pub const Plugin = struct {
 
 pub const Fact = struct { group: []const u8, name: []const u8, value: []const u8 };
 
-/// The game's addresses by what has them, in bytes.
+/// In bytes.
 pub const Memory = struct {
     /// In RAM now.
     working_set: u64 = 0,
 
-    /// What Windows holds for it, in RAM or not.
+    /// In RAM or not.
     committed: u64 = 0,
 
     images: u64 = 0,
@@ -54,7 +54,7 @@ pub const Memory = struct {
     reserved: u64 = 0,
     free: u64 = 0,
 
-    /// The most it could still allocate at once.
+    /// The largest possible allocation.
     largest_free: u64 = 0,
 
     pub const Row = struct { name: []const u8, bytes: u64 };
@@ -82,7 +82,6 @@ pub const Heap = struct {
     live: u64,
     peak: u64,
 
-    /// How many allocations it has.
     count: u64,
 
     pub fn format(h: Heap, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -108,7 +107,6 @@ pub const Files = struct {
     report: []const u8,
     json: []const u8,
 
-    /// Null if it couldn't be written.
     dump: ?[]const u8,
 };
 
@@ -117,7 +115,7 @@ exe: []const u8,
 pid: u32,
 thread: u32,
 
-/// The panic message, if it was one of ours.
+/// If our code panicked.
 panic: ?[]const u8 = null,
 
 what: shared.What,
@@ -127,26 +125,26 @@ registers: []const Register,
 /// Likely return addresses, newest first.
 stack: []const Frame,
 
-/// The last of Wraith's, oldest first.
+/// Oldest first.
 log: []const Line,
 
-/// How long Wraith had been in the game.
+/// How long Wraith was attached.
 up_ms: u64 = 0,
 
 plugins: []const Plugin = &.{},
 
-/// What the Environment page says, but what's here besides.
+/// Environment facts that aren't elsewhere here.
 environment: []const Fact = &.{},
 
 memory: Memory = .{},
 
-/// The biggest first.
+/// Biggest first.
 heaps: []const Heap = &.{},
 
 /// By address.
 modules: []const Module = &.{},
 
-/// The player's, by name, for the window it's shown in. It isn't written.
+/// For the crash window. Not written.
 theme: []const u8 = "",
 
 files: Files,
@@ -250,7 +248,7 @@ pub fn writeJson(r: *const Report, a: std.mem.Allocator, w: *std.Io.Writer) !voi
     try s.endObject();
 }
 
-/// As a string, as JSON's numbers can't hold every 64-bit one.
+/// As a string, as JSON numbers can't hold every 64-bit value.
 const Hex = struct {
     value: u64,
 

@@ -1,4 +1,4 @@
-//! The Plugins window: those in this game, turned on and off, and more to install from the catalog.
+//! The Plugins window: this game's plugins, and more to install from the catalog.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -13,27 +13,29 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 
+const Page = @import("Page.zig").Page;
+const PluginLicensesPage = @import("PluginLicensesPage.zig");
+
 const PluginsPage = @This();
 
 pub const options: W.PanelOptions = .{ .key = .from("plugins"), .title = .from("Plugins"), .icon = .from("puzzle"), .size = .{ .width = 760, .height = 540 }, .least = .{ .width = 480, .height = 260 }, .order = 15 };
 
-/// How long till it watches again after the daemon couldn't be reached, in seconds.
+/// Seconds between tries without the daemon.
 const every = 2;
 
 a: std.mem.Allocator,
 api: W.Api,
+licenses_page: *Page(PluginLicensesPage),
 tab: u32 = 0,
 
-/// The plugin shown beside the list, or empty.
 picked: std.ArrayList(u8) = .empty,
 
-/// The plugin asking whether to turn it off, or empty.
+/// The plugin to warn about turning off, or empty.
 warning: std.ArrayList(u8) = .empty,
 
-/// The plugin asking whether to uninstall it and those that need it, or empty.
+/// The plugin to warn about uninstalling, or empty. Plugins that need it go too.
 uninstall_warning: std.ArrayList(u8) = .empty,
 
-/// The last answers, each with what it points at.
 running: Copy(W.PluginInfo) = .{},
 listed: Copy(W.PluginListing) = .{},
 
@@ -44,16 +46,17 @@ changing: Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginChange))) 
 setting: Skry.Promise(W.PluginError) = .none,
 reloading: Skry.Promise(W.PluginError) = .none,
 asking_work: Skry.Promise(W.PluginWork) = .none,
+asking_licenses: Skry.Promise(skry.Result(W.PluginError, skry.Slice(W.PluginLicense))) = .none,
 watching: Skry.Promise(W.PluginsChanged) = .none,
 
 /// The last `changes` answer, and when to watch again if it failed.
 seen: u64 = 0,
 retry_at: f64 = 0,
 
-/// What's changed since it was last asked for, asked for once nothing for it is.
+/// What changed since last asked for.
 wanted: struct { running: bool = true, listed: bool = true, work: bool = true } = .{},
 
-/// What the daemon's doing to plugins, whoever asked. Its text is `work_text`'s.
+/// What the daemon is doing, whoever asked. Its text is in `work_text`.
 work: W.PluginWork = .{ .doing = .nothing, .id = .empty, .title = .empty, .done = 0, .total = 0 },
 work_text: std.ArrayList(u8) = .empty,
 
@@ -81,12 +84,12 @@ fn Copy(comptime T: type) type {
     };
 }
 
-pub fn init(a: std.mem.Allocator, api: W.Api) PluginsPage {
-    return .{ .a = a, .api = api };
+pub fn init(a: std.mem.Allocator, api: W.Api, licenses_page: *Page(PluginLicensesPage)) PluginsPage {
+    return .{ .a = a, .api = api, .licenses_page = licenses_page };
 }
 
 pub fn deinit(p: *PluginsPage) void {
-    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading, &p.asking_work, &p.watching }) |x| x.drop();
+    inline for (.{ &p.asking_running, &p.asking_listed, &p.changing, &p.setting, &p.reloading, &p.asking_work, &p.asking_licenses, &p.watching }) |x| x.drop();
     p.work_text.deinit(p.a);
     p.running.clear();
     p.listed.clear();
@@ -96,14 +99,14 @@ pub fn deinit(p: *PluginsPage) void {
     p.busy.deinit(p.a);
 }
 
-/// Each frame. Whether it should be built again, for an answer or to ask again.
+/// Checked each frame. True to rebuild, for an answer or to ask again.
 pub fn isStale(p: *const PluginsPage) bool {
-    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.setting, p.reloading, p.asking_work, p.watching }) |x| if (x.table != null and x.settled()) return true;
+    inline for (.{ p.asking_running, p.asking_listed, p.changing, p.setting, p.reloading, p.asking_work, p.asking_licenses, p.watching }) |x| if (x.table != null and x.settled()) return true;
     if ((p.wanted.running and p.asking_running.table == null) or (p.wanted.listed and p.asking_listed.table == null) or (p.wanted.work and p.asking_work.table == null)) return true;
     return p.watching.table == null and p.api.time().real() >= p.retry_at;
 }
 
-/// Asks for what's wanted that isn't being asked for.
+/// Skips calls already pending.
 fn ask(p: *PluginsPage) void {
     const plugins = p.api.plugins();
     if (p.wanted.running and p.asking_running.table == null) {
@@ -135,20 +138,20 @@ fn hear(p: *PluginsPage) void {
         p.wanted.running = true;
     }
     if (answered(&p.asking_work)) |got| if (got) |work| p.heardWork(work) else |_| {}
+    if (answered(&p.asking_licenses)) |got| if (got) |all| p.showLicenses(all) else |err| p.failed(err);
     if (answered(&p.watching)) |got| if (got) |now| {
         p.seen = now.change;
         p.wanted.running = p.wanted.running or now.list;
         p.wanted.listed = p.wanted.listed or now.available;
         p.wanted.work = p.wanted.work or now.work;
     } else |_| {
-        // Without the daemon, its own list's still asked for now and then
+        // Without the daemon, still ask for running plugins now and then
         p.retry_at = p.api.time().real() + every;
         p.wanted.running = true;
     }
     p.ask();
 }
 
-/// Copies `w`'s text.
 fn heardWork(p: *PluginsPage, w: W.PluginWork) void {
     p.work_text.clearRetainingCapacity();
     p.work_text.appendSlice(p.a, w.id.slice()) catch return;
@@ -158,7 +161,7 @@ fn heardWork(p: *PluginsPage, w: W.PluginWork) void {
     p.work.title = .from(p.work_text.items[w.id.len..]);
 }
 
-/// What the daemon's doing, over the window, if it's installing, updating or uninstalling.
+/// Shows the daemon's installs, updates and uninstalls, over the window.
 fn showWork(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     const w = &p.work;
     const verb = switch (w.doing) {
@@ -220,7 +223,7 @@ fn infoOf(p: *const PluginsPage, id: []const u8) ?*const W.PluginInfo {
     return null;
 }
 
-/// The titles of `ids`, or the ids of any not running.
+/// Uses the id for plugins that aren't running.
 fn namesOf(p: *const PluginsPage, a: std.mem.Allocator, ids: []const skry.String) ![]const []const u8 {
     const names = try a.alloc([]const u8, ids.len);
     for (ids, names) |id, *name| name.* = if (p.infoOf(id.slice())) |one| one.title.slice() else id.slice();
@@ -259,7 +262,7 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     if (updates > 0) top.with(.{ .tone = .main, .enabled = !p.isWorking() }).button(try std.fmt.allocPrint(a, "UPDATE ALL · {d}", .{updates}), try handlers.press(a, update, .{ p, "" }));
     const sides = ui.sides(0.5);
     const list = sides.scroll(0).with(.{ .spacing = 8 }).column();
-    // Built-ins that are off show with the rest, so they're found again. Ordered as the catalog's list is
+    // Built-ins show even when off, to turn on again. In the catalog's order
     var shown: std.ArrayList(*const W.PluginInfo) = .empty;
     for (p.running.items) |*one| if (one.fits and (one.source != .builtin or one.off)) try shown.append(a, one);
     std.mem.sort(*const W.PluginInfo, shown.items, p, struct {
@@ -285,7 +288,7 @@ fn here(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View) !void {
     try p.detail(a, right, one);
 }
 
-/// Built-ins and essentials, which are only turned off after a warning.
+/// Built-in or essential, which warn before turning off.
 fn isSet(p: *const PluginsPage, one: *const W.PluginInfo) bool {
     if (one.source == .builtin) return true;
     return if (p.listingOf(one.id.slice())) |l| l.essential else false;
@@ -332,6 +335,7 @@ fn detail(p: *PluginsPage, a: std.mem.Allocator, ui: Ui.View, one: *const W.Plug
     if (one.source == .dev) ui.named("Folder").text(one.folder.slice());
     const acts = ui.with(.{ .spacing = 10 }).flow();
     if (!one.off) acts.with(.{ .enabled = p.reloading.table == null }).button("RELOAD", try handlers.press(a, reload, .{ p, id }));
+    if (one.hasLicenses) acts.with(.{ .enabled = p.asking_licenses.table == null }).button("LICENCES", try handlers.press(a, askLicenses, .{ p, id, try a.dupe(u8, one.title.slice()) }));
     const x = l orelse return;
     const working = p.isWorking();
     if (listing.hasUpdate(x)) acts.with(.{ .tone = .main, .enabled = !working }).button(try std.fmt.allocPrint(a, "UPDATE {s}", .{x.manifest.plugin.version.slice()}), try handlers.press(a, update, .{ p, id }));
@@ -406,7 +410,7 @@ fn install(p: *PluginsPage, id: []const u8) void {
     if (p.start(id)) p.changing = p.api.plugins().install(id);
 }
 
-/// Plugin `id`, or every one with "".
+/// All if `id` is "".
 fn update(p: *PluginsPage, id: []const u8) void {
     if (p.start(id)) p.changing = p.api.plugins().update(if (id.len == 0) null else id);
 }
@@ -425,10 +429,24 @@ fn unwarnUninstall(p: *PluginsPage) void {
     p.uninstall_warning.clearRetainingCapacity();
 }
 
-/// Plugin `id`, or every one with "", from its newest files.
+/// From its newest files. All if `id` is "".
 fn reload(p: *PluginsPage, id: []const u8) void {
     if (p.reloading.table != null) return;
     p.reloading = p.api.plugins().reload(if (id.len == 0) null else id);
+}
+
+fn askLicenses(p: *PluginsPage, id: []const u8, title: []const u8) void {
+    if (p.asking_licenses.table != null) return;
+    const said = std.fmt.allocPrint(p.a, "{s} licences", .{title}) catch return;
+    defer p.a.free(said);
+    p.licenses_page.panel.setTitle(said);
+    p.asking_licenses = p.api.plugins().licenses(id);
+}
+
+fn showLicenses(p: *PluginsPage, all: []const W.PluginLicense) void {
+    p.licenses_page.of.give(all) catch return p.failed(error.OutOfMemory);
+    p.licenses_page.panel.changed();
+    p.licenses_page.panel.setOpen(true);
 }
 
 fn follow(p: *PluginsPage, url: []const u8) void {
