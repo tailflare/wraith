@@ -1,4 +1,4 @@
-//! What plugins give the game in place of its assets.
+//! What plugins give the game instead of its assets.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -26,10 +26,10 @@ const Answer = @typeInfo(@TypeOf(W.Assets.intercept)).@"fn".param_types[2].?;
 
 lock: os.sync.Mutex = .{},
 
-/// The newest last.
+/// Newest last.
 all: std.ArrayList(*Offer) = .empty,
 
-/// So there's nothing to lock without any.
+/// Skips the lock when there are none.
 count: os.atomic.Value(u32) = .init(0),
 
 pub fn deinit(o: *Offers) void {
@@ -40,10 +40,10 @@ pub const Offer = struct {
     thing: Things.Thing,
     of: *Offers,
 
-    /// Has `what` and `plugin`.
+    /// For `what` and `plugin`.
     arena: std.heap.ArenaAllocator,
 
-    /// Its plugin's id, as that can be gone while the game's asking.
+    /// A copy, as the plugin can unload while the game asks.
     plugin: []const u8 = "",
 
     what: union(enum) { id: W.AssetId, filter: W.AssetFilter },
@@ -55,10 +55,10 @@ pub const Offer = struct {
         ask: Things.Callback(Answer),
     },
 
-    /// Over `made`.
+    /// For `made`.
     lock: std.Io.Mutex = .init,
 
-    /// What `with` came to, if it's always the same.
+    /// Result of `with`, if it's always the same.
     made: ?Skry.Blob = null,
 
     fn create(o: *Offers, things: *Things, what: @FieldType(Offer, "what")) error{OutOfMemory}!*Offer {
@@ -75,7 +75,7 @@ pub const Offer = struct {
         return x;
     }
 
-    /// Lists it, once it has `with`. Frees it if it can't.
+    /// Call once `with` is set. Frees the offer on failure.
     fn put(x: *Offer) error{ OutOfMemory, Closing }!Skry.Owned {
         const o = x.of;
         errdefer {
@@ -115,7 +115,7 @@ pub const Offer = struct {
         gpa.destroy(x);
     }
 
-    /// What it came to before, if that's always the same. Never waits.
+    /// `made`, if there. Never waits.
     fn ready(x: *Offer, things: *Things) ?Skry.Blob {
         if (!x.lock.tryLock()) return null;
         defer x.lock.unlock(Bytes.ioOf(things));
@@ -155,7 +155,7 @@ fn remove(o: *Offers, x: *Offer) void {
     _ = o.count.fetchSub(1, .release);
 }
 
-/// Takes what's in `with`, even if it fails.
+/// Owns `with`, even if it fails.
 pub fn replace(o: *Offers, things: *Things, id: W.AssetId, with: W.AssetAnswer) Skry.Owned {
     const value = with.get() orelse .nothing;
     if (value == .nothing) return .none;
@@ -176,7 +176,7 @@ pub fn replace(o: *Offers, things: *Things, id: W.AssetId, with: W.AssetAnswer) 
     };
 }
 
-/// Takes `answer`, even if it fails.
+/// Owns `answer`, even if it fails.
 pub fn intercept(o: *Offers, things: *Things, filter: W.AssetFilter, answer: Answer) Skry.Owned {
     const x = Offer.create(o, things, .{ .filter = filter }) catch {
         answer.drop();
@@ -197,14 +197,14 @@ fn dropAnswer(answer: W.AssetAnswer) void {
     }
 }
 
-/// What the game's given, and by which plugin. The blob's the caller's.
+/// The caller frees the blob.
 pub const Given = struct {
     data: ?Skry.Blob,
 
     by: []const u8,
 };
 
-/// Asks for one of a source's, on the game's thread, with `things` of the source's plugin. `by` lasts as long as `assets`.
+/// On the game's thread. `things` are the source plugin's. `by` lasts as long as `assets`.
 pub fn ask(o: *Offers, assets: *Assets, things: *Things, reader: ?*Assets.Reader, source: []const u8, ids: []const W.AssetId) ?Given {
     if (o.count.load(.acquire) == 0) return null;
     var fitting: std.ArrayList(*Offer) = .empty;
@@ -235,13 +235,12 @@ pub fn ask(o: *Offers, assets: *Assets, things: *Things, reader: ?*Assets.Reader
     return if (things.tasks.serveNow(&q, Asking.run)) q.given else null;
 }
 
-/// What one's called, for the log.
 fn textOf(ids: []const W.AssetId) []const u8 {
     for (ids) |*id| if (id.text.slice().len > 0) return id.text.slice();
     return "one with no name";
 }
 
-/// The game's thread waits for this, in a task of the source's plugin.
+/// Run in a task of the source's plugin, as the game's thread waits.
 const Asking = struct {
     assets: *Assets,
     things: *Things,
@@ -317,13 +316,12 @@ const Asking = struct {
         return .{ .data = q.things.tasks.runtime.share(x.made.?) };
     }
 
-    /// Another asset's.
     fn read(q: *Asking, number: u32) W.AssetError.Error!Skry.Blob {
         var p: PluginAssets = .{ .things = q.things, .assets = q.assets };
         return p.readNow(number);
     }
 
-    /// `image` as the kind of file that's asked for. `things` are its plugin's.
+    /// `image` as the file type the game wants. `things` are the image's plugin's.
     fn fileOf(q: *Asking, things: *Things, image: W.Image) anyerror!Skry.Blob {
         const ending = for (q.ids) |*id| {
             if (id.kind == .path) break paths.endingOf(id.text.slice());
@@ -345,7 +343,6 @@ const Asking = struct {
         return Bytes.blobOf(things, try images.encode(a, io, made, kind));
     }
 
-    /// The game's own picture, if there's one that's readable.
     fn original(q: *Asking, a: Allocator) ?images.Image {
         const reader = q.openOriginal(q.things) orelse return null;
         defer reader.drop();
@@ -354,7 +351,6 @@ const Asking = struct {
         return images.decode(a, blob.bytes.slice()) catch null;
     }
 
-    /// A reader of `things`' for the game's own file.
     fn openOriginal(q: *Asking, things: *Things) ?W.ByteReader {
         const reader = q.reader orelse return null;
         reader.thing.ref();

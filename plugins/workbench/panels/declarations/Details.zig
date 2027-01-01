@@ -1,4 +1,4 @@
-//! The selected declaration: what it is and its members, with live values if its address is set. Values can be edited. Tool thread only.
+//! The selected declaration and its members, with editable live values if its address is set. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -36,68 +36,57 @@ calls: Calls,
 /// For text and handlers, until the next build.
 arena: std.heap.ArenaAllocator,
 
-/// The selected rows' keys, and the one to select and scroll to.
+/// The selected rows' keys, and one to select and scroll to.
 picks: std.ArrayList(u64) = .empty,
 shows_row: ?u64 = null,
 
-/// The name of what's shown, and its source.
 source: Text = .{},
 name: Text = .{},
 
-/// Only rows with names like this are shown.
 filter: Text = .{},
 
-/// An instance's address for each type, as typed, by the type's key.
+/// An instance's address per type, as typed, by the type's key.
 places: std.hash_map.Auto(u64, *Place) = .empty,
 
-/// The row something's being typed in, and what that is.
 typing: ?u64 = null,
 cell: Cell = .value,
 typed: Text = .{},
 
-/// The initial text isn't applied, unless Enter is pressed.
+/// The initial text only applies with Enter.
 changed: bool = false,
 
-/// How many times a box has been asked for, so each is its own and has the keyboard.
+/// Times a box was opened, so each gets the keyboard.
 asked: u64 = 0,
 
-/// Changes to the project's types.
 building: Building,
 
-/// Asks for another field or member, or a field's type.
+/// The box for a new field or member, or a field's type.
 new: NewField,
 
-/// Types a field can have: ones from the same source, and public ones too for a project file.
+/// Types a field can have: the source's, and public ones for a project file.
 known: [2][]const W.Declared = @splat(&.{}),
 
-/// Why the typed text wasn't applied, or empty.
 problem: []const u8 = "",
 
-/// A call that gets the class's instance, whose result goes in `place`.
+/// The call that gets an instance. Its result goes in `place`.
 asking: ?struct { call: *Call, place: *Place } = null,
 
-/// The error from that call.
 refused: Text = .{},
 
-/// Another type to show instead, at the end of the frame.
+/// Another type to show, at the end of the frame.
 go: ?Go = null,
 
 pub const Cell = enum {
     value,
 
-    /// A field's or member's new name.
     name,
 
-    /// A new struct's name.
     structure,
 
-    /// A member's value.
     member,
 
-    /// The struct's.
     size,
 
-    /// The column it's typed in.
     fn column(x: Cell) ?usize {
         return switch (x) {
             .name => 0,
@@ -111,7 +100,6 @@ pub const Cell = enum {
 /// The key for typing the size, which isn't in a row.
 pub const size_key = 0;
 
-/// Actions on the selection.
 pub const Does = enum { define, add, rename, member, retype, as_text, structure, remove, undo, redo, value, instance, go, find, call, cancel, copy_gave, copy_value, copy_name, copy_type, copy_address, copy_offset, list };
 
 pub const Offer = Offers(Details, Does, do).Offer;
@@ -123,11 +111,10 @@ const Place = struct {
     at: ?usize = null,
     problem: Text = .{},
 
-    /// When it was last looked up, as anything read on the way can change.
+    /// Looked up again, as pointers on the way can change.
     looked: ?u64 = null,
 };
 
-/// Nanoseconds between.
 const look_every = 500 * std.time.ns_per_ms;
 
 const columns = [_]Ui.Column{
@@ -150,7 +137,7 @@ pub fn init(shared: *Shared, group: W.TaskGroup) Details {
     };
 }
 
-/// Its task group has ended.
+/// Call after its task group ends.
 pub fn deinit(x: *Details) void {
     const a = x.shared.a;
     if (x.asking) |one| one.call.destroy();
@@ -170,7 +157,7 @@ pub fn deinit(x: *Details) void {
     x.places.deinit(a);
 }
 
-/// Shows `name` from `source`, at `at` if there's one, or where it last was.
+/// If `at` is null, uses the last address.
 pub fn show(x: *Details, source: []const u8, name: []const u8, at: ?usize) !void {
     const a = x.shared.a;
     try x.source.set(a, source);
@@ -240,20 +227,18 @@ pub fn build(x: *Details, in: Ui.View, listed: *const Listing) !void {
     try x.new.build(x, a, ui);
 }
 
-/// Its details, once they've been read.
 pub fn outlined(x: *Details) ?W.TypeOutline {
     const answer = x.rows.outlines.get(x.rows.group, x.source.get(), x.name.get()) orelse return null;
     return answer.is;
 }
 
-/// The function that's shown, or selected in a type, if it can be called.
+/// The shown or selected function, if it can be called.
 fn functionOf(x: *const Details, outline: ?W.TypeOutline) ?Rows.Row {
     const rows = x.rows.all.items;
     const row = if (outline != null and outline.?.kind == .function) (if (rows.len > 0) rows[0] else return null) else x.picked() orelse return null;
     return if (row.what == .function and row.full.len > 0) row else null;
 }
 
-/// The first that is.
 pub fn picked(x: *const Details) ?Rows.Row {
     for (x.rows.keys.items, x.rows.all.items) |key, row| if (x.has(key)) return row;
     return null;
@@ -263,7 +248,6 @@ pub fn has(x: *const Details, key: u64) bool {
     return std.mem.findScalar(u64, x.picks.items, key) != null;
 }
 
-/// Selects only this, and scrolls to it.
 pub fn pick(x: *Details, key: u64) void {
     x.picks.clearRetainingCapacity();
     x.picks.append(x.shared.a, key) catch {};
@@ -276,7 +260,7 @@ fn setPicks(x: *Details, keys: []const u64) void {
     x.picks.appendSlice(x.shared.a, keys) catch {};
 }
 
-/// What it is. Returns the space next to its name.
+/// Returns the space next to the name.
 fn title(f: *const Facts, from: *const W.TypeSourceInfo, name: []const u8, outline: ?W.TypeOutline) Ui.View {
     const short = Tree.shortOf(name);
     var said: std.Io.Writer.Allocating = .init(f.a);
@@ -303,7 +287,7 @@ fn wantStatics(x: *Details) void {
     for (o.rows.slice()) |*one| if (one.kind == .variable) x.rows.want(one.fullName.slice());
 }
 
-/// How big it is, and where one is.
+/// Its size, and an instance's address.
 fn about(x: *Details, f: *const Facts, place: ?*Place, outline: ?W.TypeOutline) !void {
     if (outline) |o| if (x.builds() and o.kind == .structure) if (o.size.get()) |now| {
         const is_typed = x.typing == size_key;
@@ -344,7 +328,7 @@ fn toInstance(x: *Details) void {
     x.goTo(instance.of(&x.rows, x.source.get(), x.name.get()) orelse return);
 }
 
-/// Looks at what `one` has, or gives once it's been called on the game's thread.
+/// Shows `one`'s object, after calling for it on the game's thread if needed.
 fn goTo(x: *Details, one: instance.Instance) void {
     const a = x.shared.a;
     x.problem = "";
@@ -362,7 +346,7 @@ fn goTo(x: *Details, one: instance.Instance) void {
     x.asking = .{ .call = call, .place = p };
 }
 
-/// Takes what `goTo` called for, once it's there.
+/// Takes the result of `goTo`'s call, once done.
 fn answered(x: *Details) void {
     const one = x.asking orelse return;
     if (one.call.state() != .idle) return;
@@ -377,7 +361,7 @@ fn answered(x: *Details) void {
         x.problem = x.refused.get();
         return;
     }
-    // Where it is, then its class
+    // The result is an address, then a class
     one.place.text.set(a, said[0 .. std.mem.findScalar(u8, said, ' ') orelse said.len]) catch return;
     one.place.looked = null;
 }
@@ -429,7 +413,7 @@ fn put(x: *Details, a: std.mem.Allocator, ui: Ui.View, row: Rows.Row) !void {
     ui.with(.{ .tone = .quiet }).text(if (row.at) |at| units.say(a, "{X}", .{at}) else "");
 }
 
-/// Its value, or a choice if it's one of a few.
+/// Its value, or a choice if there are few.
 fn value(x: *Details, a: std.mem.Allocator, ui: Ui.View, row: Rows.Row) !void {
     const said = x.rows.valueOf(row, a) catch return ui.with(.{ .tone = .quiet }).text("can't be read");
     if (Rows.isNamed(row)) if (x.rows.numberOf(row)) |now| {
@@ -454,7 +438,7 @@ fn setFolded(x: *Details, key: u64, _: bool) void {
     x.rows.turn(key);
 }
 
-/// Double clicked, or Enter pressed on.
+/// On double click or Enter.
 fn opened(x: *Details, key: u64) void {
     const i = std.mem.findScalar(u64, x.rows.keys.items, key) orelse return;
     const row = x.rows.all.items[i];
@@ -469,7 +453,6 @@ fn opened(x: *Details, key: u64) void {
     x.write(row, if (std.mem.eql(u8, now, "true")) "false" else "true");
 }
 
-/// Has `row`'s value typed where it is.
 fn edit(x: *Details, row: Rows.Row) void {
     const now = x.rows.valueOf(row, x.arena.allocator()) catch "";
     // Without the number after a name
@@ -477,7 +460,7 @@ fn edit(x: *Details, row: Rows.Row) void {
     x.begin(row.key, .value, if (row.slot.isText() and now.len > 1) now[1 .. now.len - 1] else now[0..end]);
 }
 
-/// Has `cell` of the row of `key` typed, from `now`.
+/// Opens a box in the row `key`, starting with `now`.
 pub fn begin(x: *Details, key: u64, cell: Cell, now: []const u8) void {
     x.typed.set(x.shared.a, now) catch return;
     x.typing = key;
@@ -486,7 +469,6 @@ pub fn begin(x: *Details, key: u64, cell: Cell, now: []const u8) void {
     x.asked += 1;
 }
 
-/// The box for what's being typed.
 fn box(x: *Details, ui: Ui.View) void {
     ui.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .grow = 1, .on = true }).field("", x.typed.get(), .init(x, type_), .init(x, entered), .init(x, done));
 }
@@ -496,7 +478,7 @@ fn type_(x: *Details, to: []const u8) void {
     x.changed = true;
 }
 
-/// Enter keeps the initial text too.
+/// Enter applies the initial text too.
 fn entered(x: *Details, _: []const u8) void {
     if (x.cell != .value) x.changed = true;
 }
@@ -512,7 +494,7 @@ fn done(x: *Details, escaped: bool) void {
     if (x.cell == .value) x.write(row, x.typed.get()) else shaping.accept(x, row);
 }
 
-/// It's from the project, so it can also be edited here.
+/// Only project types can be edited here.
 pub fn builds(x: *const Details) bool {
     return Listing.isProject(x.source.get());
 }
@@ -540,7 +522,7 @@ fn tryWrite(x: *Details, row: Rows.Row, to: []const u8) !void {
     try x.shared.patches.set(said, row.at.?, bytes);
 }
 
-/// Actions on the first selected row. Copying uses all of them.
+/// Commands for the first selected row. Copy uses all of them.
 fn offers(x: *Details, ui: Ui.View) !void {
     const a = x.arena.allocator();
     var all: std.ArrayList(Offer) = .empty;

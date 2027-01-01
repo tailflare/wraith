@@ -4,7 +4,6 @@ const std = @import("std");
 
 const Grid = @This();
 
-/// How wide a character is.
 char: f32,
 
 /// Bytes in a row: 8, 16 or 32.
@@ -13,7 +12,7 @@ per: usize,
 pub const pad = 10;
 const digits = if (@sizeOf(usize) == 8) 12 else 8;
 
-/// With as many in a row as `wide` has room for.
+/// As many in a row as fit in `wide`.
 pub fn of(char: f32, wide: f32) Grid {
     var g: Grid = .{ .char = char, .per = 32 };
     while (g.per > 8 and g.width() > wide) g.per /= 2;
@@ -36,7 +35,7 @@ pub fn onText(g: Grid, x: f32) bool {
     return x >= g.textX(0) - g.char / 2;
 }
 
-/// The one nearest to `x` from a row's left.
+/// The byte nearest to `x`, from the row's left.
 pub fn byteAt(g: Grid, x: f32) usize {
     if (g.onText(x)) return @min(@as(usize, @trunc(@max(x - g.textX(0), 0) / g.char)), g.per - 1);
     var i = g.per - 1;
@@ -44,7 +43,7 @@ pub fn byteAt(g: Grid, x: f32) usize {
     return i;
 }
 
-/// An address as rows start with it.
+/// As shown at the start of a row.
 pub fn address(a: std.mem.Allocator, at: usize) []const u8 {
     return std.fmt.allocPrint(a, "{X:0>[1]}", .{ at, digits }) catch "";
 }

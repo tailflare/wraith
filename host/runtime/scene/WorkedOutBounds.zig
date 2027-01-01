@@ -16,10 +16,9 @@ bounds: W.Components(W.Bounds) = .none,
 poses: W.Components(W.Pose) = .none,
 posed: W.Components(W.BoundsFromPose) = .none,
 
-/// Its map and watches.
 owned: [3]Skry.Owned = @splat(.none),
 
-/// On the host's plugin's task.
+/// Runs on the host's plugin's task.
 pub fn start(b: *WorkedOutBounds, scene: W.Scene) void {
     b.scene = scene;
     b.bounds = scene.components(W.Bounds);
@@ -32,7 +31,7 @@ pub fn start(b: *WorkedOutBounds, scene: W.Scene) void {
     };
 }
 
-/// On the host's plugin's task.
+/// Runs on the host's plugin's task.
 pub fn stop(b: *WorkedOutBounds) void {
     var i = b.owned.len;
     while (i > 0) {
@@ -50,7 +49,7 @@ fn removed(b: *WorkedOutBounds, entity: W.EntityId) void {
     b.bounds.remove(entity) catch {};
 }
 
-/// From the last frame's, as they're read in the same one.
+/// Uses the last frame's values, as this frame's are still being read.
 fn read(b: *WorkedOutBounds, entity: W.EntityId, into: *W.Bounds) bool {
     const v = b.scene.view();
     if (v.table == null) return false;
@@ -65,7 +64,7 @@ fn read(b: *WorkedOutBounds, entity: W.EntityId, into: *W.Bounds) bool {
     return true;
 }
 
-/// Without bones at the very middle of the world, which aren't placed.
+/// Skips bones at the exact middle of the world, which aren't placed.
 fn around(bones: []const Mat4d, skin: f64) ?W.Bounds {
     var box: ?W.Bounds = null;
     for (bones) |bone| {
@@ -78,7 +77,7 @@ fn around(bones: []const Mat4d, skin: f64) ?W.Bounds {
     return .{ .min = x.min.sub(far), .max = x.max.add(far) };
 }
 
-/// Every one under `entity`, as a child's own needn't hold its children.
+/// Everything under `entity`, as a child's bounds may not cover its own children.
 fn gather(b: *WorkedOutBounds, v: W.SceneView, entity: W.EntityId, box: *?W.Bounds) void {
     for (v.children(entity)) |child| {
         if (child == entity) continue;

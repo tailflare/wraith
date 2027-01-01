@@ -21,28 +21,26 @@ const Reading = @TypeOf(@as(W.Shaders, undefined).disassembleAsync(""));
 
 shared: *Shared,
 
-/// What it's in.
 page: *Page,
 
 what: ?W.SeenShader = null,
 
-/// Its bytecode or source, once it's saved.
+/// Bytecode or source, if Wraith has it.
 code: ?Skry.Blob = null,
 
 reading: ?Reading = null,
 text: ?Ui.Editor = null,
 
-/// Why there's no text, or how saving it went.
+/// Why there's no text, or how saving went.
 problem: Text = .{},
 
-/// What asks where to save it.
 group: W.TaskGroup,
 lock: std.Io.Mutex = .init,
 saving: ?Saving = null,
 
 const As = enum { code, text };
 
-/// Its own copies, as another shader can be shown meanwhile.
+/// Copies, as the shown shader can change.
 const Saving = struct { name: []const u8, extension: []const u8, data: []const u8 };
 
 pub fn init(shared: *Shared, page: *Page) ShaderCode {
@@ -50,7 +48,6 @@ pub fn init(shared: *Shared, page: *Page) ShaderCode {
 }
 
 pub fn deinit(p: *ShaderCode) void {
-    // Waits for one being saved
     p.group.drop();
     p.clear();
     p.problem.deinit();
@@ -106,7 +103,7 @@ fn showText(p: *ShaderCode, text: []const u8, language: []const u8) void {
 /// Each frame it's visible.
 pub fn seen(p: *ShaderCode) void {
     if (p.what == null) return;
-    // It's made again, like after loading a level
+    // Made again, like after loading a level
     if (p.code == null) {
         p.load();
         if (p.code != null) p.changed();
@@ -134,13 +131,11 @@ pub fn build(p: *ShaderCode, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.text) |x| _ = ui.editor(x, 0);
 }
 
-/// It was made before Wraith came.
+/// It was made before Wraith loaded.
 fn missing(ui: Ui.View) void {
     const in = ui.with(.{ .key = .from("missing"), .padding = 12, .spacing = 10 }).column();
     in.with(.{ .tone = .soft }).text("The game loaded this one before Wraith was attached. Start the game with Wraith to see it.");
 }
-
-// Saving
 
 fn saveAs(p: *ShaderCode, as: As) void {
     p.lock.lockUncancelable(io);
@@ -182,7 +177,6 @@ fn save(p: *ShaderCode) void {
     wrote catch |err| p.problem.set(p.shared.a, p.shared.why(err)) catch {};
 }
 
-/// Asks where, and writes it there.
 fn write(p: *ShaderCode, a: std.mem.Allocator, x: Saving) !void {
     const files = p.shared.api.files();
     const path = try files.pickPath(.{
@@ -192,7 +186,6 @@ fn write(p: *ShaderCode, a: std.mem.Allocator, x: Saving) !void {
         .start = .from(x.name),
         .tag = .from("shader"),
     });
-    // Cancelled
     if (path.len == 0) return;
     try disk.write(files, try a.dupe(u8, path), x.data);
 }

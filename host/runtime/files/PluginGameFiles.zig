@@ -13,7 +13,7 @@ const skry = wraith.skry;
 
 const PluginGameFiles = @This();
 
-/// Its plugin's, for its paths and whose it is.
+/// Gives paths and ids.
 files: *Files,
 
 /// Null in tests.
@@ -47,7 +47,7 @@ pub fn interceptUnsafe(p: *PluginGameFiles, filter: W.FileFilter, answer: FileOf
     return p.interceptOn(filter, answer, true);
 }
 
-/// Gives the game what replaces `source`'s assets as it opens their files.
+/// When the game opens `source`'s assets as files.
 pub fn replaceAssets(p: *PluginGameFiles, source: *PluginAssets.Source, files: W.AssetFiles) Skry.Owned {
     const s, const by = p.hooked() catch |err| return p.failed("assets", err);
     return s.offers.replaceAssets(p.files, by, source, files) catch |err| p.failed("assets", err);

@@ -7,7 +7,7 @@ pub const Field = struct {
     size: u8,
 };
 
-/// Each row of the boxes in Details, but the pointer's. The long ones have a row to themselves.
+/// Rows of boxes in Details, except the pointer's. Long ones get their own row.
 pub const rows = [_]struct { label: []const u8, fields: []const Field }{
     .{ .label = "u8 i8 hex", .fields = &integers(1) },
     .{ .label = "u16 i16 hex", .fields = &integers(2) },
@@ -24,7 +24,7 @@ fn integers(size: u8) [3]Field {
     return .{ .{ .as = .unsigned, .size = size }, .{ .as = .signed, .size = size }, .{ .as = .hex, .size = size } };
 }
 
-/// Empty if there aren't enough of them.
+/// Empty if there aren't enough bytes.
 pub fn say(f: Field, bytes: []const u8, a: std.mem.Allocator) []const u8 {
     if (bytes.len < f.size) return "";
     const raw = std.mem.readVarInt(u64, bytes[0..f.size], .little);
@@ -36,7 +36,7 @@ pub fn say(f: Field, bytes: []const u8, a: std.mem.Allocator) []const u8 {
     } catch "";
 }
 
-/// Without its zeros where it's huge or tiny.
+/// Without all the zeros of a huge or tiny one.
 fn float(a: std.mem.Allocator, T: type, x: T) error{OutOfMemory}![]const u8 {
     const far = x != 0 and std.math.isFinite(x) and (@abs(x) >= 1e15 or @abs(x) < 1e-6);
     return if (far) std.fmt.allocPrint(a, "{e}", .{x}) else std.fmt.allocPrint(a, "{d}", .{x});

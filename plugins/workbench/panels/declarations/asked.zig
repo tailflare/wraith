@@ -1,4 +1,4 @@
-//! Looks up the game's types, each once in its own task, as that can take a while.
+//! Looks up the game's types, each once in its own task, as it can take a while.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -12,7 +12,7 @@ const skry = wraith.skry;
 pub const Outlines = Asked(W.TypeOutline, W.Types.outline);
 pub const Addresses = Asked(usize, W.Types.address);
 
-/// The tool's thread's.
+/// Tool thread only.
 fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.TypeError.Error!T) type {
     return struct {
         const Self = @This();
@@ -24,7 +24,6 @@ fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.
             name: []const u8 = "",
             done: atomic.Value(bool) = .init(false),
 
-            /// Null if there's a `problem`.
             is: ?T = null,
 
             problem: []const u8 = "",
@@ -51,10 +50,10 @@ fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.
         api: W.Api,
         all: std.hash_map.Auto(u64, *Answer) = .empty,
 
-        /// Forgotten, but still being answered.
+        /// Dropped, but still being answered.
         leaving: std.ArrayList(*Answer) = .empty,
 
-        /// Their tasks have ended.
+        /// Call after the lookups end.
         pub fn deinit(s: *Self) void {
             var it = s.all.valueIterator();
             while (it.next()) |x| x.*.free(s.a);
@@ -90,7 +89,7 @@ fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.
             slot.value_ptr.* = x;
         }
 
-        /// Every answer from a source `stays` is false for, so it's asked again.
+        /// Drops answers from sources `stays` is false for.
         pub fn forget(s: *Self, ctx: anytype, comptime stays: fn (@TypeOf(ctx), source: []const u8) bool) void {
             var i: usize = 0;
             while (i < s.leaving.items.len) {
@@ -101,7 +100,7 @@ fn Asked(comptime T: type, comptime ask: fn (W.Types, []const u8, []const u8) W.
             while (it.next()) |e| {
                 const x = e.value_ptr.*;
                 if (stays(ctx, x.source)) continue;
-                // If out of memory it can't be dropped, so nothing changes
+                // Out of memory, so leave it
                 s.leaving.append(s.a, x) catch continue;
                 s.all.removeByPtr(e.key_ptr);
             }

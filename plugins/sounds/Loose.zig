@@ -1,4 +1,4 @@
-//! Lists the sound files in the game's folder, and knows where each of Wwise's sounds is in them.
+//! Lists loose sound files, and finds Wwise's sounds in them.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -15,31 +15,30 @@ api: W.Api,
 source: W.AssetSource = .none,
 is_over: bool = false,
 
-/// The game's folder, with `/` on its end. What's below is all set by the listing, in `arena`.
+/// Ends in `/`. The listing sets this and the fields below, in `arena`.
 folder: []const u8 = "",
 
 arena: std.heap.ArenaAllocator.State = .{},
 
-/// By sound.
+/// Sorted by sound.
 places: []const Place = &.{},
 
 names: Names = .{},
 
-/// Held till all's listed.
+/// Held until the listing is done.
 lock: std.Io.Mutex = .init,
 
 const types = [_][]const u8{ "bnk", "pck", "wem", "acb", "awb", "bank", "fsb" };
 
-/// Where a sound is, whole.
 pub const Place = struct {
     sound: u64,
 
-    /// From `folder`.
+    /// In `folder`.
     file: []const u8,
 
     at: u64 = 0,
 
-    /// Null for all of its file.
+    /// Null for the whole file.
     size: ?u64 = null,
 
     fn isBefore(_: void, x: Place, y: Place) bool {
@@ -57,7 +56,7 @@ pub fn cancel(l: *Loose) void {
     @atomicStore(bool, &l.is_over, true, .monotonic);
 }
 
-/// Once nothing reads.
+/// Call once nothing reads.
 pub fn stop(l: *Loose) void {
     l.source.drop();
     l.names.deinit(l.a);
@@ -79,19 +78,18 @@ fn openAt(l: *Loose, path: []const u8) !W.ByteReader {
     return l.api.files().open(.game, whole);
 }
 
-/// Waits for the listing, if one's running.
 fn ready(l: *Loose) void {
     l.lock.lockUncancelable(builtin.io);
     l.lock.unlock(builtin.io);
 }
 
-/// What a sound's called, or null. It lasts until `stop`.
+/// Valid until `stop`.
 pub fn nameOf(l: *Loose, sound: u64) ?[]const u8 {
     l.ready();
     return l.names.of(sound);
 }
 
-/// All of a sound, or null if it isn't in a loose file. Drop its owner. `near` is the path of what uses it, as each language has its own.
+/// Null if no loose file has it. Drop its owner. `near` is the user's path, to pick the right language.
 pub fn read(l: *Loose, sound: u64, near: []const u8) !?wraith.Skry.Blob {
     l.ready();
     const place = nearest(l.places, sound, near) orelse return null;
@@ -169,7 +167,7 @@ fn isOver(l: *Loose) bool {
     return @atomicLoad(bool, &l.is_over, .monotonic);
 }
 
-/// Where the game's installed, as its exe can be deep in it, or its exe's folder if that isn't known.
+/// The install folder, as the exe can be deep inside, or else the exe's folder.
 fn folderOf(a: std.mem.Allocator, api: W.Api) error{OutOfMemory}![]const u8 {
     const about = api.about();
     const install = about.install.get();
@@ -193,7 +191,7 @@ fn readNames(l: *Loose, path: []const u8) error{OutOfMemory}!void {
     try l.names.add(l.a, blob.bytes.slice());
 }
 
-/// One that can't be read has none. Opening it says why.
+/// Skips unreadable files. Opening them says why.
 fn addPlaces(l: *Loose, a: std.mem.Allocator, places: *std.ArrayList(Place), f: File) error{OutOfMemory}!void {
     const ending = std.fs.path.extension(f.path);
     if (std.ascii.eqlIgnoreCase(ending, ".wem")) {
@@ -211,7 +209,7 @@ fn addPlaces(l: *Loose, a: std.mem.Allocator, places: *std.ArrayList(Place), f: 
     for (package.sounds) |s| try places.append(a, .{ .sound = s.id, .file = f.path, .at = s.at, .size = s.size });
 }
 
-/// Lists all but what the game's own plugin has.
+/// Skips files the game's own plugin lists.
 fn say(l: *Loose, files: []const File) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(l.a);
     defer arena.deinit();
@@ -239,7 +237,7 @@ fn say(l: *Loose, files: []const File) error{OutOfMemory}!void {
     l.source.asFiles(.{ .folder = .from(l.folder), .types = .from(&endings) });
 }
 
-/// Whether another plugin lists it, perhaps from a folder further in.
+/// Another plugin lists it, maybe from a deeper folder.
 fn isListed(l: *Loose, f: File) bool {
     var path = f.path;
     while (true) {

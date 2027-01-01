@@ -3,10 +3,10 @@ namespace Wraith;
 /// How fast it runs.
 [Component(state), AppliedByOne, Needs(SpeedRange), Icon("gauge")]
 struct Speed {
-    /// As a part of normal.
+    /// 1 is normal speed.
     [Range(0, 10), Step(0.05), Combine(multiply)] simulation: f64 = 1,
 
-    /// Stopped, carrying on at `simulation` after.
+    /// Stops it. It continues at `simulation` after.
     [Combine(any)] paused: bool = false,
 }
 

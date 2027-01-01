@@ -1,4 +1,4 @@
-//! A path the player's asked for, in a dialog of the docked tool they're using, else one over the game.
+//! Asks the player for a path, in the docked tool in use, or else over the game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,26 +20,25 @@ const Picking = @This();
 
 const gpa = usage.heap.named("files");
 
-/// The dialog's, with its edges.
+/// Including edges.
 const wide = 860;
 
 thing: Things.Thing,
 title: []const u8,
 picker: *Picker,
 
-/// Guards the three below.
+/// For the next three.
 lock: os.sync.Mutex = .{},
 
-/// Null once it's called.
 done: ?Done,
 
 panel: W.Panel = .none,
 over: bool = false,
 
-/// The reader has something new.
+/// The folder reader has news.
 stale: os.atomic.Value(bool) = .init(true),
 
-/// Its tool's thread's, while it's in one.
+/// On the tool's thread, while in a tool.
 view: ?*kit.Panel = null,
 
 pub const How = union(enum) {
@@ -49,18 +48,18 @@ pub const How = union(enum) {
     gone,
 };
 
-/// Called once, on whichever thread shows it.
+/// Called once, on the dialog's thread.
 pub const Done = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque, how: How) void,
 };
 
-/// Asks for `things`' plugin. On an error `done` isn't called.
+/// For `things`' plugin. Errors don't call `done`.
 pub fn start(things: *Things, options: W.PathOptions, done: Done) !void {
     return (try create(things, options, done)).open();
 }
 
-/// Shows it. `p` is gone after, on an error too.
+/// Don't use `p` after, even if it fails.
 pub fn open(p: *Picking) !void {
     const things = p.thing.things;
     p.thing.ref();
@@ -85,7 +84,7 @@ pub fn open(p: *Picking) !void {
         break :over p.over;
     };
     if (over) return panel.drop();
-    // It may have been woken before the panel was here
+    // `wake` may have come before the panel
     panel.changed();
 }
 
@@ -109,7 +108,7 @@ pub fn create(things: *Things, options: W.PathOptions, done: Done) !*Picking {
     if (things.about) |b| {
         const now = b.get();
         if (std.fs.path.dirname(now.exe.slice())) |folder| try places.append(a, .{ .name = "The game", .icon = "gamepad-2", .path = folder });
-        // Not until it's joined
+        // Empty until we join the daemon
         if (now.local.len > 0) {
             const roots: core.Roots = .{ .roaming = now.roaming.slice(), .local = now.local.slice() };
             memory = try roots.pickedFolders(a);
@@ -125,7 +124,7 @@ pub fn create(things: *Things, options: W.PathOptions, done: Done) !*Picking {
     return p;
 }
 
-/// Itself, with a reference.
+/// With another reference.
 pub fn held(p: *Picking) *Picking {
     p.thing.ref();
     return p;
@@ -155,13 +154,13 @@ fn wake(ctx: *anyopaque) void {
     if (p.panel.table != null) p.panel.changed();
 }
 
-/// What to call, for the first to ask, who then calls `finish`.
+/// For the first caller only, who then calls `finish`.
 fn take(p: *Picking) ?Done {
     p.lock.lock();
     defer p.lock.unlock();
     const done = p.done orelse return null;
     p.done = null;
-    // Its plugin's unloading waits for the call
+    // Unloading waits for the callback
     p.thing.things.begin();
     return done;
 }
@@ -198,7 +197,7 @@ fn isOver(p: *Picking) bool {
     return p.over;
 }
 
-/// All of it, and its answer once it has one.
+/// The whole dialog. Settles once answered.
 fn describe(p: *Picking, ui: Ui.View) void {
     p.picker.build(ui.with(.{ .spacing = 14 }).column());
     if (p.picker.answer) |x| p.settle(x.path);
@@ -206,7 +205,6 @@ fn describe(p: *Picking, ui: Ui.View) void {
 
 // In a tool, on its thread
 
-/// False if none is in use.
 fn showInTool(p: *Picking) bool {
     const tool = p.thing.things.display.windows.front.take() orelse return false;
     defer tool.thing.unref();
@@ -221,12 +219,12 @@ fn describeDialog(p: *Picking, ui: Ui.View) void {
 
 fn woken(_: *anyopaque) void {}
 
-/// Over all of the tool. False once it's over, for `leave`.
+/// Over the whole tool. False once over, then call `leave`.
 pub fn draw(p: *Picking, w: *kit.Widgets, all: kit.paint.Rect) bool {
     if (p.isOver()) return false;
     if (p.view == null) p.view = kit.Panel.create(.{ .a = gpa, .build = .init(p, describeDialog), .wake = .{ .ctx = p, .func = woken } }) catch return false;
     const v = p.view.?;
-    // It's looked at each frame anyway
+    // Nothing to wake, as this runs each frame
     if (p.stale.swap(false, .acq_rel)) v.changed();
     v.run();
     if (p.isOver()) return false;
@@ -234,7 +232,7 @@ pub fn draw(p: *Picking, w: *kit.Widgets, all: kit.paint.Rect) bool {
     return true;
 }
 
-/// Its tool's done with it.
+/// The tool is done with it.
 pub fn leave(p: *Picking) void {
     if (p.view) |v| v.destroy();
     p.view = null;
@@ -242,7 +240,7 @@ pub fn leave(p: *Picking) void {
     p.unref();
 }
 
-/// A promise of one, for `Files.pickPath`.
+/// For `Files.pickPath`.
 pub const Asked = struct {
     resolver: rt.Resolver,
 
@@ -272,7 +270,7 @@ pub const Asked = struct {
 
     fn ask(x: *Asked, things: *Things, options: W.PathOptions) !void {
         const p = try create(things, options, .{ .ctx = x, .func = heard });
-        // Before it can be answered, which ends the resolver
+        // First, as an answer frees the resolver
         x.resolver.on_cancel(.owned(p.held(), cancel, unref));
         return p.open();
     }
@@ -298,7 +296,6 @@ const tests = struct {
     const testing = std.testing;
     const Harness = @import("../Harness.zig");
 
-    /// What whoever asked hears.
     const Heard = struct {
         times: os.atomic.Value(u32) = .init(0),
         gone: bool = false,
@@ -378,7 +375,7 @@ const tests = struct {
         const f: W.Files = .from(&files);
 
         const given = f.pickPathAsync(.{});
-        // Its waiter gives up, so there's nothing left to answer
+        // Cancelled by its caller, so only the next is left
         _ = given.cancel();
         const first = f.pickPathAsync(.{});
         defer first.drop();

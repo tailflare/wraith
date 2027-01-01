@@ -8,10 +8,10 @@ const Finding = @This();
 
 const Asking = @TypeOf(@as(W.Assets, undefined).find(undefined));
 
-/// Seconds between, at least.
+/// Least seconds between searches.
 const every = 0.5;
 
-/// How long an old query's are left, in seconds.
+/// Seconds an old query's results stay.
 const late = 0.3;
 
 a: std.mem.Allocator,
@@ -20,21 +20,18 @@ time: W.Time,
 numbers: std.ArrayList(u32) = .empty,
 asking: ?Asking = null,
 
-/// The results are for an old query.
 stale: bool = true,
 
-/// `numbers` are for a query that's changed since, at this time.
+/// When the query changed, while `numbers` are for the old one.
 changed: ?f64 = null,
 
-/// The value of `Assets.changes` when that was asked.
 changes: u32 = 0,
 
-/// Its last value, and when it became that.
+/// The last `Assets.changes`, and when it changed.
 newest: u32 = 0,
 moved: f64 = 0,
 began: f64 = 0,
 
-/// When it can be asked again.
 next: f64 = 0,
 
 pub fn init(a: std.mem.Allocator, api: W.Api) Finding {
@@ -46,7 +43,7 @@ pub fn deinit(f: *Finding) void {
     f.numbers.deinit(f.a);
 }
 
-/// The query changed, so what's being found is out of date.
+/// For a changed query. Cancels the running search.
 pub fn again(f: *Finding) void {
     if (f.asking) |p| _ = p.cancel();
     f.asking = null;
@@ -54,7 +51,7 @@ pub fn again(f: *Finding) void {
     f.changed = f.time.real();
 }
 
-/// Whether what's there is for an older query, and the new one's taking long enough to notice.
+/// The results are for an old query, and the new one is noticeably slow.
 pub fn isLate(f: *const Finding, now: f64) bool {
     return now - (f.changed orelse return false) > late;
 }
@@ -63,7 +60,7 @@ pub fn isFinding(f: *const Finding) bool {
     return f.asking != null or f.stale;
 }
 
-/// Each frame it's seen. True as `numbers` are new.
+/// Call each frame while visible. True when `numbers` are new.
 pub fn follow(f: *Finding, now: f64, query: W.AssetQuery) bool {
     var is_new = false;
     const changes = f.api.changes();

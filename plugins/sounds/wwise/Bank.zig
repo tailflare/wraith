@@ -1,4 +1,4 @@
-//! Wwise's `.bnk`: events, and the sounds they play. Some only have the start here, with all of it in a `.wem` or `.pck`.
+//! Wwise's `.bnk`: events and sounds. Some sounds only start here, with the rest in a `.wem` or `.pck`.
 
 const std = @import("std");
 const reading = @import("../reading.zig");
@@ -8,10 +8,10 @@ const Bank = @This();
 
 sounds: []const Sound,
 
-/// `at` is from its file's start.
+/// `at` is from the file's start.
 pub const Sound = struct { id: u32, at: u64, size: u32 };
 
-/// The bank `size` long at `start` of `file`, a `W.ByteReader` or bytes. `deinit` it.
+/// `file` is a `W.ByteReader` or bytes. `deinit` it.
 pub fn read(a: std.mem.Allocator, file: anytype, start: u64, size: u64) reading.Error!Bank {
     var index: []const u8 = "";
     defer a.free(index);
@@ -44,7 +44,7 @@ pub fn deinit(b: *Bank, a: std.mem.Allocator) void {
     a.free(b.sounds);
 }
 
-/// Whether a `.wem` that starts with `bytes` goes on past them.
+/// Only the start of a `.wem`.
 pub fn isCut(bytes: []const u8) bool {
     return bytes.len >= 8 and std.mem.eql(u8, bytes[0..4], "RIFF") and int(u32, bytes, 4) > bytes.len - 8;
 }

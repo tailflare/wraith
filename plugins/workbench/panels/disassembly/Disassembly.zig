@@ -1,4 +1,4 @@
-//! Disassembly of the code around an address, live or original, with names for targets and who changed it. Code can be edited.
+//! Disassembly around an address, live or original, with names and who changed it. Code can be edited.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -40,33 +40,30 @@ lines: Lines,
 about: Details,
 writing: Asm,
 
-/// It shows where a thread stops.
+/// Goes to where a thread stops.
 follows: bool = true,
 
-/// The first row's address, or null until it's first drawn.
 top: ?usize = null,
 picked: Picked = .{},
 
-/// Rows to add above the top once they're decoded, as it just went there.
+/// Rows to add above the top once decoded.
 lift: usize = 0,
 
-/// As of the last frame.
+/// Visible rows in the last frame.
 rows: usize = 1,
 wheel: Span.Rows = .{},
 edge: Span.Rows = .{},
 
-/// For a frame's text.
 said: std.heap.ArenaAllocator,
 
 const row_h = 18;
 
-/// Where breakpoints and stopped threads are marked, at a row's left. A click there puts a breakpoint.
+/// Space for breakpoint and stopped thread marks. A click adds a breakpoint.
 const margin = 34;
 
-/// How many rows to show above the target.
 const above = 4;
 
-/// Longer instructions' end in two dots.
+/// Longer instructions end in two dots.
 const most_bytes = 8;
 
 /// In characters, from the margin.
@@ -74,7 +71,7 @@ const bytes_at = 14;
 const code_at = bytes_at + 3 * most_bytes + 2;
 const operands_at = code_at + 8;
 
-/// Where the game starts, at first.
+/// If `to` is null, starts at the game's entry point.
 pub fn open(p: *Disassembly, in: *Opened, to: ?To) !void {
     const shared = in.shared;
     p.* = .{
@@ -107,7 +104,7 @@ pub fn show(p: *Disassembly, to: To) void {
     p.goTo(to.address);
 }
 
-/// Shows the live instruction at `address`, without scrolling if it's visible.
+/// Shows the live code, without scrolling if it's visible.
 pub fn reveal(p: *Disassembly, address: usize) void {
     const there = if (p.bar.source == .live) p.lines.find(address) else null;
     const in_sight = if (there) |i| i >= p.lines.first and i + 1 < p.lines.first + p.rows else false;
@@ -147,7 +144,6 @@ pub fn build(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View, bar: Ui.View) !
     try p.commands(a, ui);
 }
 
-/// The instruction at the cursor, or the asm being written over it.
 pub fn details(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.writing.over != null) return p.writing.build(a, ui.with(.{ .key = .from("asm") }).column());
     try p.about.build(a, ui.with(.{ .key = .from("instruction"), .spacing = 4 }).column(), p.picked.first(), p.bar.source, .{ .ctx = p, .func = went });
@@ -164,7 +160,7 @@ fn went(ctx: *anyopaque, go: Facts.Go) void {
     }
 }
 
-/// As the exe's header says, or where it's loaded if that can't be read.
+/// From the exe's header, or its base if that can't be read.
 pub fn entryOf(memory: W.Memory) usize {
     const base = memory.main().base;
     const header = memory.readU32(base + 0x3C) catch return base;
@@ -197,7 +193,6 @@ fn canBreak(p: *const Disassembly) bool {
     return p.bar.source == .live and p.lines.all.items[i].is == .code;
 }
 
-/// A breakpoint there, or none if there is one.
 fn toggle(p: *Disassembly, address: usize, kind: W.BreakpointKind) void {
     const d = &p.shared.debugging;
     d.toggle(address, kind);
@@ -205,7 +200,6 @@ fn toggle(p: *Disassembly, address: usize, kind: W.BreakpointKind) void {
     if (problem.len > 0) p.bar.problem.set(p.shared.a, problem) catch {};
 }
 
-/// What marks the one at `address`: a breakpoint, and a stopped thread.
 fn signsOf(p: *const Disassembly, address: usize) [2]signs.Sign {
     if (p.bar.source != .live) return .{ .none, .none };
     const d = &p.shared.debugging;
@@ -255,7 +249,6 @@ fn draw(p: *Disassembly, d: Ui.Draw, all: Vec2f) void {
     }
 }
 
-/// The rows from the top there is now.
 fn make(p: *Disassembly) void {
     p.lines.make(p.top.?, p.rows, p.bar.source, p.shared.api.time().real());
 }
@@ -280,7 +273,7 @@ fn row(p: *Disassembly, code: Code, y: f32, one: *const Lines.Line) void {
         else => colors.secondLight,
     };
     _ = code.say(margin + code_at * code.char, y, row_h, ink, parts.word);
-    // After a longer one, like with a prefix
+    // Leave space after a longer word, like one with a prefix
     var at = margin + @as(f32, @floatFromInt(@max(operands_at, code_at + parts.word.len + 1))) * code.char;
     const plain = colors.text;
     if (one.is == .data) at = code.say(at, y, row_h, mute, bytes_.say(a, one.bytes) catch "");
@@ -292,7 +285,6 @@ fn row(p: *Disassembly, code: Code, y: f32, one: *const Lines.Line) void {
     _ = code.say(if (bare) at else at + 2 * code.char, y, row_h, quiet, one.whose);
 }
 
-/// The direction of a jump.
 fn arrow(one: *const Lines.Line) []const u8 {
     if (one.flow != .jump and one.flow != .conditional) return "";
     return if ((one.target orelse return "") > one.address) " ↓" else " ↑";
@@ -304,7 +296,7 @@ fn bytesOf(one: *const Lines.Line, a: std.mem.Allocator) []const u8 {
     return if (one.bytes.len > most_bytes) units.say(a, "{s}..", .{said}) else said;
 }
 
-/// The address of the row the mouse is on, or nearest to.
+/// The address of the row nearest the mouse.
 fn under(p: *const Disassembly, area: Ui.Area) ?usize {
     const there = p.lines.all.items[p.lines.first..];
     if (there.len == 0) return null;
@@ -339,10 +331,9 @@ fn keys(p: *Disassembly, d: Ui.Draw) void {
     }
 }
 
-/// Moves the cursor by rows, and keeps it visible.
 fn move(p: *Disassembly, by: isize, more: bool) void {
     const from = p.lines.find(p.picked.at) orelse back: {
-        // It was scrolled away from
+        // The cursor was scrolled out of view
         p.top = p.picked.at;
         p.make();
         break :back p.lines.first;
@@ -363,12 +354,12 @@ fn target(p: *const Disassembly) ?usize {
     return p.lines.all.items[p.lines.find(p.picked.at) orelse return null].target;
 }
 
-/// Where the one at the cursor jumps, calls or points.
+/// Goes to the target at the cursor.
 fn follow(p: *Disassembly) void {
     p.goTo(p.target() orelse return);
 }
 
-/// The selected ones, or none if some have no row.
+/// Empty if some have no row.
 fn chosen(p: *const Disassembly) []const Lines.Line {
     const from = p.lines.find(p.picked.first() orelse return &.{}) orelse return &.{};
     const to = p.lines.find(p.picked.last().?) orelse return &.{};
@@ -382,7 +373,6 @@ fn canWrite(p: *const Disassembly) bool {
     return all.len > 0;
 }
 
-/// Starts writing asm over the selected instructions.
 fn write(p: *Disassembly) void {
     p.tryWrite(p.chosen()) catch |err| return p.bar.complain("Can't change it: ", err);
     p.shared.opens_details = true;
@@ -397,7 +387,7 @@ fn tryWrite(p: *Disassembly, all: []const Lines.Line) !void {
             try text.writer.print("db 0x{X:0>2}", .{one.bytes[0]});
             continue;
         }
-        // Only use the name if it's the exact address, and asm accepts it
+        // Only if the name is the exact address, and asm accepts it
         const plain = std.mem.findNone(u8, one.name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.") == null;
         const parts: Lines.Parts = .of(one.text, one.target, if (plain) one.name else "");
         try parts.write(&text.writer);
@@ -425,7 +415,6 @@ fn commands(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
         .{ .does = .accesses, .label = "Find what it accesses", .enabled = p.accesses() != null, .tip = "Find every address it reads or writes" },
         .line,
     });
-    // What the debugger does here
     const d = &p.shared.debugging;
     const point = if (first) |x| d.pointAt(x) else null;
     const can = p.canBreak();
@@ -434,7 +423,7 @@ fn commands(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
         .{ .does = .hardware, .label = "Hardware breakpoint", .keys = p.shared.keys.debug.now.hardwareBreakpoint, .enabled = point == null and can, .tip = "Uses one of four CPU debug registers, shared with watches. Doesn't change the code" },
     });
     if (point) |b| try O.inView(p, a, ui, &.{.{ .does = .turn, .label = if (b.options.on) "Turn breakpoint off" else "Turn breakpoint on", .keys = p.shared.keys.debug.now.turnBreakpoint }});
-    // The rest are over this, in the Debug menu and on their keys
+    // The other commands are above, in the Debug menu and on their keys
     if (d.any()) try O.inView(p, a, ui, &.{
         .{ .does = .run_to, .label = "Run to here", .enabled = can and d.can(.to), .tip = try lib_view.keys.tipped(a, "", p.shared.keys.debug.now.toCursor.slice()) },
         .{ .does = .next, .label = "Continue from here", .keys = p.shared.keys.debug.now.goOnFromHere, .enabled = can and d.can(.run), .tip = "Jumps the thread here without running what's between. The stack stays the same" },
@@ -448,7 +437,6 @@ fn commands(p: *Disassembly, a: std.mem.Allocator, ui: Ui.View) !void {
     p.bar.commands(ui);
 }
 
-/// The selected instructions' size in bytes.
 fn chosenSize(p: *const Disassembly) usize {
     const all = p.chosen();
     return if (all.len > 0) all[all.len - 1].end() - all[0].address else 1;
@@ -482,7 +470,7 @@ fn do(p: *Disassembly, what: Does) void {
     }
 }
 
-/// As shown, with all their bytes.
+/// With all their bytes.
 fn copy(p: *Disassembly, all: []const Lines.Line) !void {
     var out: std.Io.Writer.Allocating = .init(p.shared.a);
     defer out.deinit();

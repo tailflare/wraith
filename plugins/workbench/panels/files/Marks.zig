@@ -1,4 +1,4 @@
-//! Errors marked in an open file, from its last check or run, until it's edited.
+//! Errors in an open file, from its last check or run, until it's edited.
 
 const std = @import("std");
 const Checks = @import("../../Checks.zig");
@@ -9,14 +9,13 @@ const W = @import("wraith").Wraith;
 
 const Marks = @This();
 
-/// Holds their text.
 arena: std.heap.ArenaAllocator,
 all: std.ArrayList(Ui.Mark) = .empty,
 
-/// It's been typed in since it ran, so that says nothing of it now.
+/// Edited since it ran, so that run's errors may not apply.
 edited: bool = false,
 
-/// Of what running last found.
+/// Hash of the last run's errors.
 ran: u64 = 0,
 
 pub fn init(a: std.mem.Allocator) Marks {
@@ -27,7 +26,7 @@ pub fn deinit(m: *Marks) void {
     m.arena.deinit();
 }
 
-/// Reads the current problems in `path`. If out of memory, some are skipped.
+/// Skips some if out of memory.
 pub fn read(m: *Marks, s: *const Source, path: []const u8, checks: *const Checks, running: *const Running) void {
     var h: std.hash.Wyhash = .init(0);
     for (running.files) |f| for (f.problems.slice()) |p| if (std.mem.eql(u8, p.file.slice(), path)) {

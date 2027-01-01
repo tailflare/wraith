@@ -1,11 +1,11 @@
-//! CRI's `@UTF` tables: rows of numbers, text and data, big-endian. It keeps nothing but the bytes it's of.
+//! CRI's `@UTF` tables, big-endian. Only points into the bytes.
 
 const std = @import("std");
 const reading = @import("../reading.zig");
 
 const Table = @This();
 
-/// All but its magic and size, which everything in it counts from.
+/// After the magic and size. Offsets count from here.
 bytes: []const u8,
 
 rows: usize,
@@ -17,11 +17,10 @@ columns: usize,
 
 const head_size = 24;
 
-/// Where a column's values are.
 pub const Column = struct {
     type: Type,
 
-    /// Null for the same in each, which is at `at`, or nothing if that's null too.
+    /// Null if all rows share the value at `at`. If that's null too, there's none.
     in_row: ?usize,
 
     at: ?usize,
@@ -76,7 +75,6 @@ pub fn parse(all: []const u8) error{Unreadable}!Table {
     return t;
 }
 
-/// Null if it has none by that name.
 pub fn column(t: *const Table, name: []const u8) ?Column {
     var at: usize = head_size;
     var in_row: usize = 0;
@@ -100,7 +98,7 @@ fn place(t: *const Table, row: usize, c: Column) ?usize {
     return if (c.in_row) |in| t.rows_at + row * t.row_size + in else c.at;
 }
 
-/// Null if there's none, or it isn't a whole number.
+/// Null if it isn't a whole number.
 pub fn int(t: *const Table, row: usize, of: ?Column) ?u32 {
     const c = of orelse return null;
     const at = t.place(row, c) orelse return null;
@@ -112,7 +110,6 @@ pub fn int(t: *const Table, row: usize, of: ?Column) ?u32 {
     };
 }
 
-/// Empty if there's none.
 pub fn text(t: *const Table, row: usize, of: ?Column) []const u8 {
     const c = of orelse return "";
     const at = t.place(row, c) orelse return "";
@@ -120,7 +117,6 @@ pub fn text(t: *const Table, row: usize, of: ?Column) []const u8 {
     return t.textAt(big(u32, t.bytes, at) orelse return "") orelse "";
 }
 
-/// Empty if there's none.
 pub fn data(t: *const Table, row: usize, of: ?Column) []const u8 {
     const c = of orelse return "";
     const at = t.place(row, c) orelse return "";
@@ -141,7 +137,6 @@ fn textAt(t: *const Table, at: usize) ?[]const u8 {
     return std.mem.sliceTo(t.bytes[t.texts_at + at ..], 0);
 }
 
-/// Null past the end.
 pub fn big(T: type, bytes: []const u8, at: usize) ?T {
     if (at > bytes.len or bytes.len - at < @sizeOf(T)) return null;
     return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .big);

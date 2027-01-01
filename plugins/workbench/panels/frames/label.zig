@@ -1,12 +1,9 @@
-//! Labels on a graph, and the tooltip under the mouse.
-
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 
-/// How tall a line of them is.
 pub const high = 16;
 
-/// Draws at `at`, `room` wide, or as wide as the text if 0. Returns its width.
+/// `room` is the width, or 0 to fit the text. Returns the width.
 pub fn put(d: Ui.Draw, at: Vec2f, room: f32, side: Ui.TextAlign, color: u32, text: []const u8) f32 {
     const style: Ui.TextStyle = .{ .font = .code, .size = 11, .color = color, .room = room, .@"align" = side };
     const size = d.measure(text, style);
@@ -14,7 +11,7 @@ pub fn put(d: Ui.Draw, at: Vec2f, room: f32, side: Ui.TextAlign, color: u32, tex
     return size.x;
 }
 
-/// Next to `x`, on the side with space. The second line is dimmer.
+/// Beside `x`, on the side with space. The second line is dimmer.
 pub fn note(d: Ui.Draw, size: Vec2f, x: f32, y: f32, first: []const u8, second: []const u8) void {
     const style: Ui.TextStyle = .{ .font = .code, .size = 11 };
     const wide = @ceil(@max(d.measure(first, style).x, d.measure(second, style).x)) + 18;

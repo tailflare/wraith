@@ -1,4 +1,4 @@
-//! Applies state to the game in a plugin's task, one change at a time. Quick changes are merged, and everything can be undone.
+//! Applies state to the game in a plugin's task. Quick changes are merged, and everything can be undone.
 
 const std = @import("std");
 const rt = @import("skry_rt_zig");
@@ -17,13 +17,13 @@ scene: *Scene,
 kind: *Scene.Kind,
 by_one: bool,
 
-/// The host's, which any plugin's takes the place of.
+/// Any plugin's replaces it.
 by_host: bool,
 
-/// Null for one that says the game doesn't need it, which only takes the place of those before.
+/// Null if the game doesn't need this applied, which only replaces earlier appliers.
 heard: ?Things.Callback(Heard),
 
-/// Held while it's told, by its task or its end, so they take turns.
+/// Held while `heard` runs, by its task or `end`.
 turn: W.Lock = .{},
 
 // Under the scene's lock
@@ -33,10 +33,10 @@ known: std.array_hash_map.Auto(W.EntityId, *Stored) = .empty,
 
 telling: bool = false,
 
-/// It's to hear that all of it's gone.
+/// It's ending, and undoes everything.
 leaving: bool = false,
 
-/// Its holder dropped it, so it ends once its function has been told.
+/// Dropped by its holder. Ends once `heard` has run.
 over: bool = false,
 
 const Heard = struct {
@@ -64,20 +64,20 @@ const Heard = struct {
     }
 };
 
-/// Owns `function` once made.
+/// Takes ownership of `function` on success.
 pub fn create(handle: *const PluginScene.Handle, function: PluginScene.Apply) error{ OutOfMemory, Closing }!Skry.Owned {
     const things = handle.of.things;
     const s = handle.of.scene;
     const h = try s.a.create(Applier);
     errdefer s.a.destroy(h);
-    // Its holder's reference, and that of the kind's list
+    // For the holder, and the kind's list
     h.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = s, .kind = handle.kind, .by_one = handle.component.by_one, .by_host = isHost(things), .heard = .init(things, .{ .function = function, .handle = handle }) };
     errdefer h.heard.?.forget();
     try h.join();
     return .from(h);
 }
 
-/// Says the game doesn't need it, as the newest.
+/// Says the game doesn't need it applied, replacing earlier appliers.
 pub fn unneeded(handle: *const PluginScene.Handle) error{ OutOfMemory, Closing }!Skry.Owned {
     const s = handle.of.scene;
     const h = try s.a.create(Applier);
@@ -107,7 +107,7 @@ pub fn drop(h: *Applier) void {
     h.thing.drop();
 }
 
-/// Under the scene's lock.
+/// Call with the scene's lock held.
 fn forgetAll(h: *Applier) void {
     for (h.known.values()) |x| x.unref();
     h.known.deinit(h.scene.a);
@@ -115,20 +115,20 @@ fn forgetAll(h: *Applier) void {
 
 const News = struct { entity: W.EntityId, now: ?*Stored };
 
-/// The next change to report. Call with the lock held.
+/// Call with the lock held.
 fn news(h: *const Applier) ?News {
     if (h.heard == null) return null;
     const is_its = !h.leaving and (!h.by_one or h.kind.applier() == h);
     for (h.known.keys()) |entity| if ((!is_its or !h.kind.values.contains(entity)) and !h.scene.detached.has(entity)) return .{ .entity = entity, .now = null };
     if (!is_its) return null;
-    // The previous one has to finish first
+    // The previous applier has to finish first
     if (h.by_one) for (h.kind.appliers.items) |x| if (x != h and x.known.count() > 0) return null;
     var all = h.kind.values.each();
     while (all.next()) |one| if (!Stored.same(h.known.get(one[0]), one[1]) and !h.scene.detached.has(one[0])) return .{ .entity = one[0], .now = one[1] };
     return null;
 }
 
-/// Has it hear what there is, under the lock.
+/// Starts its task if there's news. Call with the lock held.
 pub fn tell(h: *Applier) void {
     if (h.telling or h.news() == null) return;
     h.thing.ref();
@@ -142,7 +142,7 @@ fn run(h: *Applier) void {
     if (h.isDone()) h.finish();
 }
 
-/// Tells it each change till there's none, after any telling that's under way.
+/// Reports changes until there are none, after any report still running.
 fn tellAll(h: *Applier) void {
     const tasks = h.thing.things.tasks;
     _ = tasks.lock(&h.turn, false);
@@ -154,7 +154,7 @@ fn tellAll(h: *Applier) void {
     }
 }
 
-/// The next change, its value with a reference.
+/// With a reference to its value.
 fn next(h: *Applier) ?News {
     const s = h.scene;
     s.lock.lock();
@@ -172,7 +172,7 @@ fn next(h: *Applier) ?News {
     return null;
 }
 
-/// `now` is the state's, which it has from here too.
+/// Records what's applied to `entity`, with a new reference.
 fn know(h: *Applier, entity: W.EntityId, now: *Stored) error{OutOfMemory}!void {
     const at = try h.known.getOrPut(h.scene.a, entity);
     now.ref();
@@ -180,23 +180,22 @@ fn know(h: *Applier, entity: W.EntityId, now: *Stored) error{OutOfMemory}!void {
     at.value_ptr.* = now;
 }
 
-/// It's heard that `entity`'s is gone.
 fn forget(h: *Applier, entity: W.EntityId) void {
     const s = h.scene;
     s.lock.lock();
     defer s.lock.unlock();
     (h.known.fetchOrderedRemove(entity) orelse return).value.unref();
-    // Whoever's next may have waited for that
+    // The next applier may have waited for this
     if (h.by_one and h.known.count() == 0) for (h.kind.appliers.items) |x| if (x != h) x.tell();
 }
 
-/// `entity` is another object now, which has none of it on. Under the lock.
+/// Call with the lock held when `entity` has a new object, with nothing applied.
 pub fn renew(h: *Applier, entity: W.EntityId) void {
     if (h.known.fetchOrderedRemove(entity)) |x| x.value.unref();
     h.tell();
 }
 
-/// Takes it out of the list if it's over and isn't hearing anything. True once.
+/// Removes it from the list if it's over and idle. True once.
 fn isDone(h: *Applier) bool {
     h.scene.lock.lock();
     defer h.scene.lock.unlock();
@@ -206,13 +205,13 @@ fn isDone(h: *Applier) bool {
     return true;
 }
 
-/// Nothing of the plugin's is touched after.
+/// Uses nothing of the plugin's after this.
 fn finish(h: *Applier) void {
     if (h.heard) |*x| x.end();
     h.thing.unref();
 }
 
-/// Undoes what it applied, here, then ends its function. From inside that, its run does as it returns.
+/// Undoes what it applied, then ends `heard`. From inside `heard`, `run` does it later.
 fn end(t: *Things.Thing) void {
     const h = t.as(Applier);
     const s = h.scene;

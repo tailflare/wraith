@@ -1,4 +1,4 @@
-//! The frame that's shown and what's picked of it, which Rendering's panels all read. On the tool's thread.
+//! The frame shown and what's picked in it, read by all of Rendering's panels. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -19,55 +19,51 @@ const Asking = @TypeOf(@as(W.DrawnFrame, undefined).drewAt(.zero));
 api: W.Api,
 a: std.mem.Allocator,
 
-/// Reads what its steps leave. Set before there's a frame.
+/// Draws what steps leave. Set before there's a frame.
 small: *Small = undefined,
 
 taking: ?Taking = null,
 
-/// Where on the picture that one's at, from 0 to 1, and where the next is.
+/// Spots from 0 to 1, for `taking` and the frame after it.
 taking_at: ?Vec2f = null,
 then_at: ?Vec2f = null,
 
-/// Which of the frame's draws wrote `spot`.
 asking: ?Asking = null,
 
-/// It goes at the next frame, as this one can still use it.
+/// Dropped next frame, as this one can still use it.
 is_left: bool = false,
 
-/// There's another spot to look at since this was last cleared.
+/// The spot changed since this was last cleared.
 is_fresh: bool = false,
 
-/// Why the last couldn't be.
 problem: Text = .{},
 
 frame: ?W.DrawnFrame = null,
 
-/// Goes up with each.
 number: u32 = 0,
 
-/// For what follows, which goes with the frame.
+/// Freed with the frame.
 arena: std.heap.ArenaAllocator,
 
-/// Of each pass.
 steps: []const stepping.Step = &.{},
 runs: []const stepping.Run = &.{},
 places: []const Place = &.{},
 draws: u32 = 0,
 nanos: u64 = 0,
 
-/// All it uses, in the order it first does.
+/// In order of first use.
 textures: []const W.SeenTexture = &.{},
 shaders: []const W.SeenShader = &.{},
 
-/// Those by handle, as an index in `textures`.
+/// Indexes into `textures`, by handle.
 by_handle: std.hash_map.Auto(u64, u32) = .empty,
 
 uses: []const PassUses = &.{},
 
-/// The spot that's looked at, from 0 to 1, and what drew it, the last first.
+/// The spot looked at, from 0 to 1, and what drew it, last draw first.
 spot: ?Vec2f = null,
 
-/// For `hits`, which goes with the spot.
+/// Freed with the spot.
 spot_arena: std.heap.ArenaAllocator,
 
 hits: []const stepping.Hit = &.{},
@@ -75,7 +71,7 @@ hits: []const stepping.Hit = &.{},
 /// Draws that couldn't be checked.
 unknown: usize = 0,
 
-/// What's picked: a pass, or null for the finished frame, and one of `hits` by its command.
+/// A pass, or null for the finished frame, and one of `hits` by its command.
 pass: ?u32 = null,
 draw: ?u32 = null,
 
@@ -83,7 +79,7 @@ draw: ?u32 = null,
 turn: u32 = 0,
 
 pub const Use = struct {
-    /// In `textures` or `shaders`.
+    /// An index in `textures` or `shaders`.
     of: u32,
 
     draws: u32 = 0,
@@ -106,17 +102,17 @@ pub fn deinit(t: *Taken) void {
     t.spot_arena.deinit();
 }
 
-/// Whether the game's drawing.
+/// False until the game draws.
 pub fn canTake(t: *const Taken) bool {
     return t.api.graphics().api() != null;
 }
 
-/// Whether the frame can tell of any spot.
+/// The frame can say what drew any spot.
 pub fn canLook(t: *const Taken) bool {
     return t.taking == null and (t.frame orelse return false).hasSpots();
 }
 
-/// What drew `at` in the frame there is, or in the next where it can't tell.
+/// Finds what drew `at` in this frame, or the next if this can't tell.
 pub fn look(t: *Taken, at: Vec2f) void {
     if (!t.canLook()) return t.take(at);
     if (t.asking) |x| x.drop();
@@ -125,7 +121,6 @@ pub fn look(t: *Taken, at: Vec2f) void {
     t.turn +%= 1;
 }
 
-/// The next frame, and what draws `at` in it.
 pub fn take(t: *Taken, at: ?Vec2f) void {
     if (t.taking != null) {
         t.then_at = at;
@@ -166,7 +161,6 @@ pub fn follow(t: *Taken) void {
     };
 }
 
-/// Takes what drew the spot as it comes.
 fn hear(t: *Taken) void {
     const got = lib_view.answered(&t.asking) orelse return;
     t.turn +%= 1;
@@ -220,7 +214,6 @@ fn clear(t: *Taken) void {
     t.draw = null;
 }
 
-/// `frame` is its from here.
 /// As `Common.Stopped.func`.
 pub fn numbered(ctx: *anyopaque, number: u32) ?W.DrawnFrame {
     const t: *const Taken = @ptrCast(@alignCast(ctx));
@@ -252,14 +245,14 @@ fn show(t: *Taken, frame: W.DrawnFrame) !void {
         @memset(drew, .unknown);
         try t.drewIt(drew);
     }
-    // The same one again, unless it's of something else
+    // Pick the same pass again, unless it draws into something else
     if (was) |had| for (t.places, 0..) |p, i| if (std.meta.eql(p, had)) {
         t.pass = @intCast(i);
     }
     t.pickUsual();
 }
 
-/// Which pass it is of those that draw into `handle` first.
+/// The `nth` pass whose first target is `handle`.
 pub const Place = struct { handle: u64, nth: u32 };
 
 fn firstOf(p: *const W.DrawnPass) u64 {
@@ -283,7 +276,6 @@ fn stageKey(s: *const W.SeenShader) u64 {
     return s.handle *% 31 +% if (s.stage.get()) |x| @as(u64, @intCast(@backingInt(x))) + 1 else 0;
 }
 
-/// What each pass uses, and all of them together.
 fn collect(t: *Taken, a: std.mem.Allocator) !void {
     const frame = t.frame.?;
     var seen: std.hash_map.Auto(u64, W.SeenTexture) = .empty;
@@ -296,7 +288,7 @@ fn collect(t: *Taken, a: std.mem.Allocator) !void {
     for (frame.passes(), uses) |*pass, *out| {
         var used: std.array_hash_map.Auto(u32, Use) = .empty;
         var ran: std.array_hash_map.Auto(u32, Use) = .empty;
-        // Targets are in it too, so they're found by their handle
+        // Targets are listed too, so find them by handle
         for (pass.targets.slice()) |x| _ = try t.indexOf(a, &seen, &textures, x.handle);
         for (commands[pass.first..][0..pass.count], pass.first..) |*c, i| {
             const at: u32 = @intCast(i);
@@ -336,7 +328,7 @@ fn indexOf(t: *Taken, a: std.mem.Allocator, seen: *const std.hash_map.Auto(u64, 
     return i;
 }
 
-/// Null for the window's own, a renderbuffer, or one that wasn't there any more.
+/// Null for the window, a renderbuffer or a texture that's gone.
 pub fn texture(t: *const Taken, handle: u64) ?*const W.SeenTexture {
     return &t.textures[t.by_handle.get(handle) orelse return null];
 }
@@ -345,8 +337,6 @@ pub fn shaderIndex(t: *const Taken, s: *const W.SeenShader) ?u32 {
     for (t.shaders, 0..) |*x, i| if (stageKey(x) == stageKey(s)) return @intCast(i);
     return null;
 }
-
-// What's picked
 
 pub fn passOf(t: *const Taken) ?*const W.DrawnPass {
     const i = t.pass orelse return null;
@@ -357,7 +347,7 @@ pub fn stepOf(t: *const Taken) ?*const stepping.Step {
     return &t.steps[t.pass orelse return null];
 }
 
-/// What `handle` had as `pass` ended, or the frame for null. Null if the frame doesn't use it.
+/// What `handle` held after `pass`, or after the frame for null. Null if unused.
 pub fn after(t: *const Taken, handle: u64, pass: ?u32) ?Small.After {
     const frame = t.frame orelse return null;
     if (t.steps.len == 0) return null;
@@ -375,7 +365,7 @@ pub fn pickPass(t: *Taken, i: ?u32) void {
     t.pickUsual();
 }
 
-/// Along the slider, whose last place is the finished frame's.
+/// The place on the slider. The last is the finished frame.
 pub fn place(t: *const Taken) usize {
     return t.pass orelse t.steps.len;
 }
@@ -389,19 +379,17 @@ pub fn stepPass(t: *Taken, by: i32) void {
     if (at >= 0 and at <= t.steps.len) t.pickPlace(@intCast(at));
 }
 
-/// To the next that drew the spot.
 pub fn stepHit(t: *Taken, forward: bool) void {
     if (stepping.nextHit(t.hits, t.place(), forward)) |pass| t.pickPass(pass);
 }
 
-/// With its step.
+/// Picks its step too.
 pub fn pickDraw(t: *Taken, command: u32) void {
     t.turn +%= 1;
     t.draw = command;
     if (t.hitOf(command)) |h| t.pass = h.pass;
 }
 
-/// All of the step the picked draw's in.
 pub fn pickWhole(t: *Taken) void {
     const h = t.hitOf(t.draw orelse return) orelse return;
     t.turn +%= 1;
@@ -414,7 +402,7 @@ pub fn hitOf(t: *const Taken, command: u32) ?*const stepping.Hit {
     return null;
 }
 
-/// The last with a texture to replace. One that covers everything is likely an effect.
+/// The last draw with a replaceable texture. One that covers everything is likely an effect.
 fn pickUsual(t: *Taken) void {
     const its = if (t.pass) |i| stepping.hitsIn(t.hits, i) else t.hits;
     t.draw = null;
@@ -429,7 +417,7 @@ fn pickUsual(t: *Taken) void {
     if (t.draw == null and its.len > 0) t.draw = its[0].command;
 }
 
-/// The first of its textures the game didn't draw itself and a file can replace.
+/// The draw's first texture that a file can replace and the game didn't render.
 pub fn mainTexture(t: *const Taken, command: u32) ?*const W.SeenTexture {
     var found: ?*const W.SeenTexture = null;
     for ((t.frame orelse return null).textures(command)) |*x| {
@@ -442,12 +430,11 @@ pub fn mainTexture(t: *const Taken, command: u32) ?*const W.SeenTexture {
     return found;
 }
 
-/// Back to the game as it is now.
 pub fn leave(t: *Taken) void {
     t.is_left = true;
 }
 
-/// The shader that shows most of what `command` draws.
+/// The shader that decides most of how `command` looks.
 pub fn mainShader(t: *const Taken, command: u32) ?W.SeenShader {
     const shaders = (t.frame orelse return null).shaders(command);
     for (shaders) |s| if (std.meta.eql(s.stage.get(), .pixel)) return s;

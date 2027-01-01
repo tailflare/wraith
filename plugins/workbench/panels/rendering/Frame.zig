@@ -1,4 +1,4 @@
-//! Frame: the game's picture, live till a click stops on a frame, then that frame at each of its steps.
+//! Frame: the game's picture, live until a click stops on a frame, then that frame at each step.
 
 const std = @import("std");
 const described = @import("../../Described.zig");
@@ -22,24 +22,22 @@ const Frame = @This();
 view: described.Described(Frame),
 shared: *Shared,
 
-/// The game's, once it's first built.
+/// The game's picture, once first built.
 live: W.LivePicture = .none,
 
-/// It's stopped on a frame, or about to be.
 is_still: bool = false,
 still: Texture,
 
-/// The number of the frame `still` was last asked for.
+/// The frame `still` was last asked for.
 still_of: ?u32 = null,
 
-/// What the picked step leaves in the one of its targets that's shown.
+/// The shown target as the picked step leaves it.
 after: Texture,
 target: u32 = 0,
 
-/// What `after` was last asked for.
 asked: ?Asked = null,
 
-/// A texture of the step's that's shown in place of what it leaves.
+/// A used texture, shown instead of the target.
 inside: Texture,
 inside_of: ?Inside = null,
 
@@ -47,7 +45,7 @@ pass: ?u32 = null,
 
 turn: u32 = 0,
 
-/// For a frame's text.
+/// Reset before each use.
 said: std.heap.ArenaAllocator,
 
 const Asked = struct { number: u32, pass: u32, target: u32 };
@@ -90,7 +88,6 @@ pub fn seen(p: *Frame) void {
         if (!std.meta.eql(p.pass, t.pass)) p.target = p.usual();
         p.pass = t.pass;
     }
-    // It couldn't be taken
     if (p.is_still and t.frame == null and t.taking == null) {
         p.is_still = false;
         p.forgetStill();
@@ -101,7 +98,7 @@ pub fn seen(p: *Frame) void {
         p.lookAt(x);
     }
     p.follow();
-    // Its pictures don't say when they're there
+    // The pictures don't say when they're ready
     p.view.changed();
 }
 
@@ -110,7 +107,7 @@ fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     try details.build(p.shared, a, ui);
 }
 
-/// The one its small picture is of.
+/// The target a step's small picture shows.
 fn usual(p: *Frame) u32 {
     const t = &p.shared.rendering.taken;
     const pass = t.passOf() orelse return 0;
@@ -134,7 +131,6 @@ fn forgetStill(p: *Frame) void {
     p.still.forget();
 }
 
-/// Shows the finished frame, and what the picked step leaves.
 fn follow(p: *Frame) void {
     const t = &p.shared.rendering.taken;
     if (t.frame) |frame| if (p.is_still and p.still_of != t.number) {
@@ -156,14 +152,13 @@ fn follow(p: *Frame) void {
     p.after.showView(t.frame.?.viewAfter(want.pass, into.handle), .{ .after = .{ .number = t.number, .pass = want.pass, .handle = into.handle } }, false, false, name);
 }
 
-/// Until another step or draw's picked.
+/// Null once another step is picked.
 fn insideOf(p: *const Frame) ?*const Inside {
     const x = if (p.inside_of) |*x| x else return null;
     const t = &p.shared.rendering.taken;
     return if (t.frame != null and t.taking == null and x.number == t.number and std.meta.eql(x.pass, t.pass) and std.meta.eql(x.draw, t.draw)) x else null;
 }
 
-/// As the picked step has it.
 fn lookAt(p: *Frame, x: W.SeenTexture) void {
     const t = &p.shared.rendering.taken;
     const frame = t.frame orelse return;
@@ -183,9 +178,7 @@ fn setTarget(p: *Frame, i: u32) void {
     p.target = i;
 }
 
-// The picture
-
-/// Shows what drew `at`, from 0 to 1, of the frame it's stopped on, or of the next.
+/// Shows what drew `at`, from 0 to 1, in the stopped frame or the next.
 fn click(p: *Frame, at: Vec2f) void {
     const t = &p.shared.rendering.taken;
     if (!p.is_still or !t.canLook()) p.freeze();
@@ -238,7 +231,7 @@ pub fn build(p: *Frame, a: std.mem.Allocator, in: Ui.View) !void {
     top.with(.{ .key = .from("says"), .tone = .soft, .grow = 1, .cut = true }).text(says);
     const now = p.shared.api.settings().of(Rendering).get().scale;
     var scale: u32 = 0;
-    // One from the settings can be between two
+    // A saved scale can be between two choices
     while (scale + 1 < scales.len and scales[scale + 1] >= now) scale += 1;
     top.with(.{ .key = .from("scale"), .width = 84, .tip = .from("Size of the next frame's step pictures, by the game's. Smaller takes less memory") }).choice("", &[_]skry.String{ .from("Full"), .from("1/2"), .from("1/4"), .from("1/8") }, scale, .init(p, setScale));
     top.with(.{ .key = .from("new"), .size = .small, .enabled = can }).button("New frame", .init(p, again));
@@ -286,7 +279,7 @@ fn picture(p: *Frame, d: Ui.Draw, all: Vec2f) void {
         };
         if (!std.meta.eql(p.asked, want)) return Ghost.draw(d, all, units.say(a, "Opening step {d}", .{want.pass + 1}));
         const shown = p.after.draw(a, d, all) orelse return;
-        // Only one of the picture's own shapes has the same spots
+        // Spots only match on targets shaped like the picture
         if (stepping.isShaped(s.size, t.frame.?.sizes())) p.spotted(d, shown);
         return;
     }
@@ -301,7 +294,7 @@ fn picture(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     if (shown.mouse.pressed) if (Texture.partOf(shown.mouse.at, shown.at, shown.size)) |spot| p.click(spot);
 }
 
-/// The step the mouse is on in Steps, over the bottom of the picture.
+/// Shows the step hovered in Steps, over the picture's bottom.
 fn hovered(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     const r = &p.shared.rendering;
     const t = &r.taken;
@@ -327,7 +320,7 @@ fn hovered(p: *Frame, d: Ui.Draw, all: Vec2f) void {
     card.rect(.zero, size, colors.lineStrong, 0, 1);
 }
 
-/// The clicked spot, which another click moves.
+/// Draws the clicked spot.
 fn spotted(p: *Frame, d: Ui.Draw, shown: Texture.Drawn) void {
     if (shown.clicked) |at| return p.click(at);
     const spot = p.shared.rendering.taken.spot orelse return;

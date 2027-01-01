@@ -22,20 +22,18 @@ a: Allocator,
 api: W.Api,
 provided: Skry.Owned = .none,
 
-/// Guards `kinds`.
 lock: std.Io.Mutex = .init,
 
-/// The newest last.
+/// Newest last.
 kinds: std.ArrayList(*Kind) = .empty,
 
-/// One plugin's kind of file.
 const Kind = struct {
     of: *Importers,
     title: []const u8,
     extension: []const u8,
     read: Read,
 
-    /// Held while it's reading, which dropping it waits for.
+    /// Held while reading, so dropping it waits.
     reading: std.Io.Mutex = .init,
 
     fn create(x: *Importers, options: Api.ImporterOptions, read: Read) error{OutOfMemory}!*Kind {
@@ -68,12 +66,12 @@ const Kind = struct {
     }
 };
 
-/// Provides it. Its address can't change after.
+/// `x` must not move after this.
 pub fn open(x: *Importers) void {
     x.provided = x.api.plugins().provide(Api.Importers, .from(x));
 }
 
-/// Plugins that added any have stopped by now.
+/// Plugins that added importers have stopped by now.
 pub fn close(x: *Importers) void {
     x.provided.drop();
     x.kinds.deinit(x.a);
@@ -86,7 +84,7 @@ pub fn add(x: *Importers, options: Api.ImporterOptions, read: Read) Skry.Owned {
     });
 }
 
-/// Like `, or a Cheat Engine table (.ct)` for each, in `a`.
+/// Like `, or a Cheat Engine table (.ct)`, in `a`.
 pub fn listed(x: *Importers, a: Allocator) error{OutOfMemory}![]const u8 {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -95,7 +93,7 @@ pub fn listed(x: *Importers, a: Allocator) error{OutOfMemory}![]const u8 {
     return out.items;
 }
 
-/// All of them together, then `first` and each alone, in `a`.
+/// All the kinds together, `first`, then each alone. In `a`.
 pub fn kindsWith(x: *Importers, a: Allocator, first: W.FileKind) error{OutOfMemory}![]const W.FileKind {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -110,7 +108,7 @@ pub fn kindsWith(x: *Importers, a: Allocator, first: W.FileKind) error{OutOfMemo
     return out;
 }
 
-/// What the file at `path` has for the project, in `a`, an arena. Needs a thread that can block.
+/// `a` is an arena. Call on a thread that can block.
 pub fn importFile(x: *Importers, a: Allocator, path: []const u8) !Edits.Import {
     const runtime = x.api.runtime();
     if (!std.fs.path.isAbsolute(path)) return rt.explain(runtime, error.NotFound, "it needs a full path", .{});

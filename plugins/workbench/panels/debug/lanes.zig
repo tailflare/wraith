@@ -3,14 +3,12 @@
 const std = @import("std");
 const W = @import("wraith").Wraith;
 
-/// How one is shown, and parsed.
 pub const Form = enum {
-    /// Only its first lane. The rest are leftovers.
+    /// Only the first lane. The rest are leftovers.
     f32,
 
     f64,
 
-    /// All its lanes.
     f32s,
 
     f64s,
@@ -31,7 +29,7 @@ pub fn formOf(x: *const W.Xmm) Form {
     return .hex;
 }
 
-/// 0, or one a game would have.
+/// 0, or a number a game would use.
 fn seems(x: anytype) bool {
     return x == 0 or (std.math.isFinite(x) and @abs(x) >= 1e-6 and @abs(x) < 1e9);
 }
@@ -95,7 +93,6 @@ const tests = struct {
             try read(said, form, &back);
             try testing.expectEqual(x.u64x2, back.u64x2);
         }
-        // The other lanes don't change
         var x: W.Xmm = .{ .u32x4 = .{ 0x3F800000, 0xFFFFFFFF, 7, 0 } };
         try testing.expectEqual(.f32, formOf(&x));
         try read("2", .f32, &x);

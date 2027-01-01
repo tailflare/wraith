@@ -4,7 +4,7 @@ namespace Wraith.Workbench;
 [Saved, Hidden] struct Exporter {
     author: string = "",
 
-    /// What its id starts with, if it isn't only for this PC.
+    /// The start of the plugin's id, unless it's only for this PC.
     owner: string = "",
 }
 

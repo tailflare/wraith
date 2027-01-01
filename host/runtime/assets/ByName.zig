@@ -1,4 +1,4 @@
-//! Every asset's number, sorted by name. Kept between searches, as sorting a million takes seconds, and updated with only those whose names changed.
+//! Every asset's number, by name. Saved, as sorting a million takes seconds. Only renamed assets are sorted again.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,33 +9,33 @@ const Order = std.math.Order;
 
 const ByName = @This();
 
-/// Taken before the assets' lock.
+/// Lock before the assets' lock.
 lock: os.sync.Mutex = .{},
 
-/// Those without a name are last. Under `lock`.
+/// Unnamed last. Under `lock`.
 sorted: std.ArrayList(u32) = .empty,
 
-/// What `sorted` is made into when some change, then they swap. Under `lock`.
+/// Built here, then swapped with `sorted`. Under `lock`.
 next: std.ArrayList(u32) = .empty,
 
-/// The changed ones, while they're put in. Under `lock`.
+/// Changed assets to insert. Under `lock`.
 puts: std.ArrayList(Put) = .empty,
 is_put: std.DynamicBitSetUnmanaged = .{},
 
-/// Added or renamed since, some maybe twice. This and `all_changed` are under the assets' lock.
+/// Added or renamed since, maybe twice. Under the assets' lock, like `all_changed`.
 changed: std.ArrayList(u32) = .empty,
 
-/// `sorted` has to be made again.
+/// `sorted` must be rebuilt.
 all_changed: bool = true,
 
-/// The most that are put in where they go. With more it's sorted again.
+/// Most changes to insert singly. Above this, sort everything.
 const few = 4096;
 
-/// What one's sorted by: text, then a number.
+/// Sorted by text, then number.
 pub const Row = struct {
     number: u32,
 
-    /// `keyOf` its text, as reading that is slow.
+    /// `keyOf` the text, which is slow to read.
     key: u128 = 0,
 
     text: []const u8 = "",
@@ -49,7 +49,7 @@ pub const Row = struct {
 const Put = struct {
     row: Row,
 
-    /// Where it goes in `sorted`.
+    /// Its place in `sorted`.
     at: usize,
 
     fn before(_: void, a: Put, b: Put) bool {
@@ -65,7 +65,7 @@ pub fn deinit(b: *ByName, a: Allocator) void {
     b.changed.deinit(a);
 }
 
-/// Under the assets' lock, held alone.
+/// Needs the assets' lock for writing.
 pub fn note(b: *ByName, a: Allocator, number: u32) void {
     if (b.all_changed) return;
     b.changed.append(a, number) catch {
@@ -73,7 +73,7 @@ pub fn note(b: *ByName, a: Allocator, number: u32) void {
     };
 }
 
-/// Sorts what's changed. False if `asker` no longer waits. Under `lock`.
+/// Sorts what changed. False if `asker` stopped waiting. Under `lock`.
 pub fn update(b: *ByName, x: *Assets, asker: ?*const rt.Resolver) error{OutOfMemory}!bool {
     try b.next.ensureTotalCapacity(x.a, b.sorted.items.len + few);
     if (!x.enterAloneFor(asker)) return false;
@@ -112,11 +112,11 @@ pub fn update(b: *ByName, x: *Assets, asker: ?*const rt.Resolver) error{OutOfMem
     return true;
 }
 
-/// Finds where those that changed go. Under the assets' lock, held alone, so it's quick: the game waits for that as it opens files.
+/// Must be quick: it holds the assets' lock for writing, and the game waits for that to open files.
 fn place(b: *ByName, x: *Assets) error{OutOfMemory}!void {
     b.puts.clearRetainingCapacity();
     if (b.changed.items.len == 0) return;
-    // Until they all have a place
+    // In case this fails partway
     b.all_changed = true;
     const all = x.all.values();
     if (b.is_put.bit_length < all.len) try b.is_put.resize(x.a, x.all.capacity(), false);
@@ -131,7 +131,6 @@ fn place(b: *ByName, x: *Assets) error{OutOfMemory}!void {
     b.all_changed = false;
 }
 
-/// Takes out those that changed, and puts each where it goes.
 fn put(b: *ByName) void {
     if (b.puts.items.len == 0) return;
     std.sort.pdq(Put, b.puts.items, {}, Put.before);
@@ -147,12 +146,11 @@ fn put(b: *ByName) void {
     for (b.puts.items) |one| b.is_put.unset(one.row.number);
 }
 
-/// Those that haven't changed stay as they are.
 fn leave(b: *ByName, from: usize, to: usize) void {
     for (b.sorted.items[from..to]) |n| if (!b.is_put.isSet(n)) b.next.appendAssumeCapacity(n);
 }
 
-/// How many of `sorted` are before `row`. Those that changed aren't in order any more, so they're passed over.
+/// How many of `sorted` are before `row`, skipping changed assets, as they're out of order.
 fn placeOf(b: *const ByName, x: *const Assets, row: Row) usize {
     const sorted = b.sorted.items;
     var low: usize = 0;
@@ -170,7 +168,7 @@ fn placeOf(b: *const ByName, x: *const Assets, row: Row) usize {
     return low;
 }
 
-/// Ones without text go last in both directions.
+/// Rows without text go last in both directions.
 pub fn before(is_down: bool, a: Row, b: Row) bool {
     if ((a.text.len == 0) != (b.text.len == 0)) return b.text.len == 0;
     if (a.key != b.key) return (a.key < b.key) != is_down;
@@ -179,7 +177,7 @@ pub fn before(is_down: bool, a: Row, b: Row) bool {
     return if (by == .eq) a.number < b.number else by == if (is_down) Order.gt else .lt;
 }
 
-/// The start of `text` as a number. Where two differ, they're in the order `natural` has them.
+/// The start of `text` as a number. Different keys sort the same as `natural`.
 fn keyOf(text: []const u8) u128 {
     var out: [16]u8 = @splat(0);
     var n: usize = 0;
@@ -192,7 +190,7 @@ fn keyOf(text: []const u8) u128 {
             continue;
         }
         const digits = digitsAt(text, &i);
-        // How many there are comes first, still as a digit so it's in order with what isn't one
+        // Digit count first, as a digit, so it still sorts against other characters
         out[n] = '0' + @as(u8, @intCast(@min(digits.len, 9)));
         n += 1;
         if (digits.len >= 9) break;
@@ -203,7 +201,7 @@ fn keyOf(text: []const u8) u128 {
     return std.mem.readInt(u128, &out, .big);
 }
 
-/// Case ignored, and numbers by how big they are, so 2 is before 10.
+/// Ignores case, and 2 is before 10.
 pub fn natural(a: []const u8, b: []const u8) Order {
     var i: usize = 0;
     var j: usize = 0;
@@ -254,7 +252,6 @@ const tests = struct {
                 for (t) |*c| c.* = letters[r.uintLessThan(usize, letters.len)];
                 s.* = t[0..r.uintAtMost(usize, t.len)];
             }
-            // Alike for a while
             const same = r.uintAtMost(usize, @min(said[0].len, said[1].len));
             @memcpy(texts[1][0..same], texts[0][0..same]);
             const x = keyOf(said[0]);

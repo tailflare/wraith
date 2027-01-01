@@ -6,18 +6,18 @@ const Calls = @This();
 
 api: W.Api,
 
-/// Ticked by the player: when nothing that shows them is seen too.
+/// Times calls even when no panel shows them.
 keep: bool = false,
 
 wanted: bool = false,
 on: bool = false,
 
-/// Set by its panel when it's drawn.
+/// For panels that show calls, when drawn.
 pub fn want(x: *Calls) void {
     x.wanted = true;
 }
 
-/// Once a frame's panels are drawn, and as the window's closed.
+/// Call after a frame's panels are drawn, and when the window closes.
 pub fn settle(x: *Calls) void {
     x.set(x.wanted or x.keep);
     x.wanted = false;

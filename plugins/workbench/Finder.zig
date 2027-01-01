@@ -20,27 +20,25 @@ const Finder = @This();
 b: *Workbench,
 text: Text = .{},
 
-/// The files, places and tweaks there were as it opened.
+/// For files, places and tweaks, from when it opened.
 arena: std.heap.ArenaAllocator,
 files: []const []const u8 = &.{},
 places: []const Place = &.{},
 tweaks: []const Tweak = &.{},
 
-/// The matches, best first.
+/// Best first.
 rows: std.ArrayList(Row) = .empty,
 at: usize = 0,
 
-/// They've to be found again.
 stale: bool = true,
 
-/// Of the declarations, when `rows` were found.
+/// The declarations' version for `rows`.
 copies: u32 = 0,
 
-/// It's open, and has the keyboard each time it's opened.
+/// It's open. `opened` counts openings, so it takes the keyboard each time.
 asking: bool = false,
 opened: u32 = 0,
 
-/// For building a row.
 said: std.heap.ArenaAllocator,
 
 const Tweak = struct { title: []const u8, id: []const u8, says: []const u8, once: bool };
@@ -49,7 +47,7 @@ const Place = struct { name: []const u8, whose: []const u8, address: ?usize, cod
 const Row = struct {
     name: []const u8,
 
-    /// The lowest first.
+    /// Lowest first.
     rank: u64,
 
     what: union(enum) {
@@ -61,7 +59,7 @@ const Row = struct {
         hex: usize,
         code: usize,
 
-        /// The last view of its kind.
+        /// The last used view of its kind.
         view: Shared.Go.In,
     },
 
@@ -88,7 +86,7 @@ pub fn deinit(f: *Finder) void {
     f.arena.deinit();
 }
 
-/// Over everything in the window, while it's open. Each frame.
+/// Covers the window while open. Call each frame.
 pub fn build(f: *Finder, ui: Ui.View) void {
     if (!f.asking) return;
     f.find() catch {};
@@ -162,7 +160,7 @@ fn take(f: *Finder) !void {
     };
     f.places = places;
     const infos = f.b.shared.tweaks.all;
-    // A plugin's tweaks aren't in a file that's open here
+    // A plugin's tweaks aren't in files that open here
     var tweaks: std.ArrayList(Tweak) = try .initCapacity(a, infos.len);
     for (infos) |*one| if (one.plugin.len == 0) tweaks.appendAssumeCapacity(.{
         .title = try a.dupe(u8, one.title.slice()),
@@ -173,7 +171,7 @@ fn take(f: *Finder) !void {
     f.tweaks = tweaks.items;
 }
 
-/// Searches again if the text or the list changed.
+/// Only if the text or the list changed.
 fn find(f: *Finder) !void {
     const declarations = &f.b.panels.declarations;
     declarations.refresh();
@@ -207,12 +205,12 @@ fn find(f: *Finder) !void {
 
 fn add(f: *Finder, text: []const u8, name: []const u8, order: Order, what: @FieldType(Row, "what")) !void {
     const fits = lib_view.ranking.of(name, text) orelse return;
-    // After an address, which has the first two
+    // After an address, which has the two lowest ranks
     const rank = ((@as(u64, fits) * 8 + @backingInt(order) + 1) << 32) | @as(u32, @intCast(@min(name.len, std.math.maxInt(u32))));
     try f.rows.append(f.b.shared.a, .{ .name = name, .rank = rank, .what = what });
 }
 
-/// The address `text` refers to, if it's written as one. Skips ones that would need a scan.
+/// If `text` is written as an address. Skips any that need a scan.
 fn addressed(f: *const Finder, text: []const u8) ?usize {
     const api = f.b.shared.api;
     const at = AddressBar.bare(text) orelse at: {

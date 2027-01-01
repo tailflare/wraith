@@ -24,14 +24,13 @@ const skry = wraith.skry;
 const Unit = lang.Unit;
 const Allocator = std.mem.Allocator;
 
-/// Whose value it is, and what changes it.
 pub const Source = struct {
     ctx: *anyopaque,
 
-    /// The current value, in `a` or its `view`. Null if there's none right now.
+    /// In `a` or its `view`. Null if there's none now.
     now: *const fn (ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Now,
 
-    /// Changes it with `edit`, whose label is for the history.
+    /// `edit`'s label is for the history.
     alter: *const fn (ctx: *anyopaque, edit: *const Edit) void,
 
     drop: *const fn (ctx: *anyopaque) void,
@@ -40,33 +39,33 @@ pub const Source = struct {
 pub const Now = struct {
     value: dyn.Value,
 
-    /// What it can be put back to right now.
+    /// What a reset restores now.
     start: ?dyn.Value = null,
 
-    /// What that is, for its button. Null if it can never be put back.
+    /// For the reset button. Null if it can't be reset.
     start_is: ?[]const u8 = null,
 
     can_set: bool = true,
 
-    /// Lists can have items added and removed, as nothing else has their memory.
+    /// Items can be added and removed, as nothing else has the lists' memory.
     can_resize: bool = false,
 
-    /// The same of others that are changed with it, marked where they differ.
+    /// From other objects edited with it. Differences are marked.
     others: []const dyn.Value = &.{},
 
-    /// How many of the game's units are in one, for lengths in its world.
+    /// Game units per metre.
     metre: f64 = 1,
 
-    /// Returns the unit with its type, and a reference for the caller. Null for the API's.
+    /// Has the value's type, with a reference for the caller. Null for the API's types.
     checked: ?*const Checked = null,
 
-    /// What isn't in `a` is only valid until this is closed.
+    /// What isn't in `a` lasts until this is closed.
     view: ?struct { scene: *Scene, epoch: u64 } = null,
 
-    /// Fields the game doesn't have, which aren't shown, by their names in it.
+    /// Fields the game lacks, which aren't shown.
     lacks: []const []const u8 = &.{},
 
-    /// Only the types of its values can be used after this.
+    /// Only the values' types can be used after.
     fn close(n: *Now) void {
         if (n.view) |v| v.scene.close(v.epoch);
         n.view = null;
@@ -79,14 +78,13 @@ pub const Now = struct {
     }
 };
 
-/// One change, somewhere in a value.
 pub const Edit = struct {
     label: []const u8,
     of: Stored.Type,
     path: []const u32,
     to: To,
 
-    /// It's being dragged, so others with it move by as much rather than to the same.
+    /// Dragging moves the others by the same amount.
     dragged: bool = false,
 
     pub const To = union(enum) {
@@ -95,30 +93,29 @@ pub const Edit = struct {
         /// A value with the same layout as the original.
         value: dyn.Value,
 
-        /// Reset to its default.
         back: dyn.Value,
 
         none,
         some,
 
-        /// One more item at a list's end.
+        /// Adds an item at the end.
         add,
 
-        /// The item at the path isn't in its list.
+        /// Removes the item at the path.
         remove,
 
-        /// For the one it shows and then its `others`, from what each was shown as.
+        /// For the value, then its `others`. `from` is what was shown.
         each: struct { from: []const dyn.Value, to: []const dyn.Value },
     };
 
-    /// A copy of `x` with the edit applied, in `a`. Unchanged parts may still point into `x`.
+    /// An edited copy of `x`, in `a`. Unchanged parts may still point into `x`.
     pub fn apply(e: *const Edit, a: Allocator, x: dyn.Value) error{ OutOfMemory, Invalid }!dyn.Value {
         return e.applyTo(a, x, 0);
     }
 
-    /// `x` is the `i`th of `each`.
+    /// `x` is item `i` of `each`.
     pub fn applyTo(e: *const Edit, a: Allocator, x: dyn.Value, i: usize) error{ OutOfMemory, Invalid }!dyn.Value {
-        // It's another version of its type now
+        // Its type was reloaded since
         if (x.unit != e.of.unit or x.type != e.of.type or x.variant != e.of.variant) return error.Invalid;
         const out = (dyn.copy.copy(a, x, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid).value;
         const at = walk(out, e.path) orelse return error.Invalid;
@@ -133,7 +130,7 @@ pub const Edit = struct {
                 try s.as.edit(a, at, s.value);
             },
             .value, .back => |v| {
-                // It could point into what's gone by then
+                // Copied, as its memory may be freed later
                 const from = bytesOf((dyn.copy.copy(a, v, .{}) catch |err| return failed(err)).value);
                 const to = bytesOf(at);
                 if (from.len != to.len) return error.Invalid;
@@ -163,7 +160,7 @@ fn bytesOf(x: dyn.Value) []u8 {
     return x.ptr[0..@intCast(x.size())];
 }
 
-/// Adds an item to the end of `x`, a slice.
+/// `x` is a slice.
 fn add(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
     const child = switch (x.unit.resolved(x.type)) {
         .slice => |s| s.child,
@@ -187,10 +184,10 @@ fn remove(x: dyn.Value, i: u64) dyn.Value.Error!void {
     try x.setSlice(if (n == 1) 0 else x.word(0), n - 1);
 }
 
-/// A struct's base, as a step.
+/// A path's step to a struct's base.
 const base_step = std.math.maxInt(u32);
 
-/// The value at `path` in `x`, one index per step.
+/// `path` has one index per step.
 pub fn walk(x: dyn.Value, path: []const u32) ?dyn.Value {
     var at = x;
     for (path) |i| at = if (list.elementOf(at, i)) |item| item else switch (at.kind()) {
@@ -203,7 +200,7 @@ pub fn walk(x: dyn.Value, path: []const u32) ?dyn.Value {
     return at;
 }
 
-/// Zeroed `x` as its type starts.
+/// Sets `x`, zeroed, to its defaults.
 pub fn begin(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
     switch (x.kind()) {
         .@"struct" => {
@@ -220,28 +217,31 @@ pub fn begin(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
 
 /// A value shown in one place in a panel. Lasts while the panel can use it.
 pub const Root = struct {
-    a: Allocator,
+    /// For `name`.
+    arena: std.heap.ArenaAllocator,
+
     drawers: *Drawers,
 
-    /// The panel's plugin, whose unloading waits for this.
+    /// The panel's plugin, which can't unload before this.
     things: *Things,
 
     source: Source,
 
-    /// In full, like `Wraith.Speed`, or empty.
+    /// The full name, like `Wraith.Speed`, or empty.
     name: []const u8,
 
-    /// How often it's looked at again, 0 for never.
+    /// Refresh interval, or 0 for never.
     ms: u32,
 
     refs: os.atomic.RefCount(u32) = .init(1),
 
-    /// Describes it in `ui`. `source` is dropped with the last of it, or now if it can't be.
+    /// `source` is dropped once the panel is done with it, or now on failure.
     pub fn show(d: *Drawers, things: *Things, ui: Ui.View, source: Source, name: []const u8, ms: u32) error{OutOfMemory}!void {
         errdefer source.drop(source.ctx);
-        const r = try d.a.create(Root);
-        errdefer d.a.destroy(r);
-        r.* = .{ .a = d.a, .drawers = d, .things = things, .source = source, .name = try d.a.dupe(u8, name), .ms = ms };
+        const r = try d.roots.take();
+        errdefer d.roots.give(r);
+        const named = try r.arena.allocator().dupe(u8, name);
+        r.* = .{ .arena = r.arena, .drawers = d, .things = things, .source = source, .name = named, .ms = ms };
         things.begin();
         _ = d.shown.fetchAdd(1, .monotonic);
         ui.live(ms, .owned(r, describe, release));
@@ -252,8 +252,7 @@ pub const Root = struct {
         const things = r.things;
         const drawers = r.drawers;
         r.source.drop(r.source.ctx);
-        r.a.free(r.name);
-        r.a.destroy(r);
+        drawers.roots.give(r);
         drawers.hidden();
         things.finish();
     }
@@ -264,7 +263,7 @@ pub const Root = struct {
         b.all(ui) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
     }
 
-    /// To `end`.
+    /// `end` after.
     fn begin(r: *Root) error{OutOfMemory}!*Build {
         const b = try r.drawers.builds.take();
         r.refs.retain();
@@ -272,7 +271,7 @@ pub const Root = struct {
         return b;
     }
 
-    /// What's at `p` right now, for the caller to release the first of.
+    /// The value at `p` now. The caller closes the `Now`.
     fn read(r: *Root, a: Allocator, of: *const Now, p: *const Build.Place) error{OutOfMemory}!?struct { Now, dyn.Value } {
         var now = try r.source.now(r.source.ctx, a) orelse return null;
         const x = p.in(&now, of) orelse {
@@ -283,18 +282,17 @@ pub const Root = struct {
     }
 };
 
-/// One build of it, or of a row in one of its lists. Lasts until the panel releases its handlers, which only have where values are, or copies of them.
+/// One build of the value, or a row of its lists. Lasts until the panel releases its handlers, which only hold paths or copies.
 pub const Build = struct {
     root: *Root,
     refs: os.atomic.RefCount(u32) = .init(1),
 
-    /// The thread that builds it has this.
+    /// Building thread only.
     arena: std.heap.ArenaAllocator,
 
     now: Now = undefined,
     is_there: bool = false,
 
-    /// It's built, so the values it read can go.
     fn end(b: *Build) void {
         if (b.is_there) b.now.close();
         b.release();
@@ -325,7 +323,7 @@ pub const Build = struct {
             if (b.root.drawers.find(.of(x))) |d| {
                 defer d.leave();
                 _ = b.draw(ui, d, &p);
-                // All there is of one given to be shown alone
+                // On its own, show all the fields too
                 if (b.root.name.len > 0 and hasFields(x)) break :blk b.fields(ui.with(.{ .size = .small, .folded = true }).section("Fields"), &p);
                 break :blk;
             }
@@ -333,28 +331,27 @@ pub const Build = struct {
         }) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
     }
 
-    /// A part of the value, and how to show it.
     const Place = struct {
         path: []const u32,
         attributes: []const Unit.Attribute,
         as: Field,
 
-        /// In full, like `Wraith.ActiveCamera.camera`.
+        /// The full name, like `Wraith.ActiveCamera.camera`.
         name: []const u8,
 
         value: dyn.Value,
         start: ?dyn.Value,
 
-        /// It's an optional, so it can be emptied.
+        /// In an optional, so it can be cleared.
         in_optional: bool = false,
 
-        /// It's in a list, which it can be removed from.
+        /// In a list, so it can be removed.
         in_list: bool = false,
 
         /// The selected things have different values here.
         differs: bool = false,
 
-        /// It in `now`, as what it's shown as. Null if it's gone, or another version of its type than in `was`.
+        /// Null if it's gone, or its type was reloaded since `was`.
         fn in(p: *const Place, now: *const Now, was: *const Now) ?dyn.Value {
             const x = now.value;
             if (x.unit != was.value.unit or x.type != was.value.type or x.variant != was.value.variant) return null;
@@ -366,7 +363,6 @@ pub const Build = struct {
         }
     };
 
-    /// `name` is in full.
     fn isLacking(b: *const Build, name: []const u8) bool {
         const whole = b.root.name.len + 1;
         if (name.len <= whole) return false;
@@ -378,7 +374,6 @@ pub const Build = struct {
         return std.mem.concat(b.arena.allocator(), u32, &.{ p.path, &.{i} });
     }
 
-    /// The fields of `p`, one per row.
     fn fields(b: *Build, ui: Ui.View, p: *const Place) Error!void {
         const a = b.arena.allocator();
         const x = p.value;
@@ -413,7 +408,7 @@ pub const Build = struct {
             },
             .array, .slice => {
                 const n = try x.len();
-                // Ones to change have their fields too
+                // Editable items show their fields too
                 if (n > many and (!b.now.can_set or b.isLine(try x.element(0)))) return b.listed(ui, p, n);
                 for (0..@intCast(n)) |i| try b.item(ui, try b.element(p, i));
             },
@@ -421,7 +416,7 @@ pub const Build = struct {
         }
     }
 
-    /// Which of `all` come first.
+    /// Indexes in display order.
     fn inOrder(a: Allocator, u: *const Unit, of: []const Unit.Field) error{OutOfMemory}![]const u32 {
         const out = try a.alloc(u32, of.len);
         for (out, 0..) |*to, i| to.* = @intCast(i);
@@ -434,10 +429,10 @@ pub const Build = struct {
         return out;
     }
 
-    /// Longer lists are only built as they scroll into view.
+    /// Longer lists are built as they scroll.
     const many = 32;
 
-    /// A row for each item, built as it scrolls into view.
+    /// Rows are built as they scroll into view.
     fn listed(b: *Build, ui: Ui.View, p: *const Place, n: u64) Error!void {
         const l = try b.arena.allocator().create(List);
         l.* = .{ .b = b, .p = p.* };
@@ -498,7 +493,6 @@ pub const Build = struct {
         return b.now.can_set and b.now.can_resize and x.kind() == .slice and list.lenOf(x) == null;
     }
 
-    /// One row, or a section of them.
     fn item(b: *Build, ui: Ui.View, given: Place) Error!void {
         const a = b.arena.allocator();
         var p = given;
@@ -565,14 +559,14 @@ pub const Build = struct {
         return false;
     }
 
-    /// Whether an optional has a value. `to` is the other way.
+    /// Whether an optional has a value. A click sets `to`.
     fn box(b: *Build, row: Ui.View, p: *const Place, on: bool, to: Edit.To) Error!void {
         const x = try b.acting(p);
         x.to = to;
         row.with(.{ .key = .from("box"), .size = .small, .enabled = b.now.can_set }).toggle("", on, .owned(x, Act.ticked, Act.drop));
     }
 
-    /// The buttons at the end of a row: reset, add and remove. With `is_steady` reset is always there, so nothing moves in a drag.
+    /// A row's reset, add and remove buttons. With `is_steady` reset is always there, so drags don't move things.
     fn ends(b: *Build, row: Ui.View, p: *const Place, is_steady: bool) Error!void {
         if (p.differs) row.with(.{ .key = .from("differs"), .tone = .quiet, .icon = .from("equal-not"), .tip = .from("The selected items have different values") }).text("");
         if (!b.now.can_set) return;
@@ -584,7 +578,7 @@ pub const Build = struct {
         if (p.in_list) row.with(.{ .key = .from("remove"), .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try b.act(p, .remove));
     }
 
-    /// Copies of this value and the others edited with it. Only this one if any of the others is missing.
+    /// Copies of this and the values edited with it, or only this if any is missing.
     fn everyones(b: *Build, p: *const Place) error{OutOfMemory}![]const dyn.Value {
         const a = b.arena.allocator();
         const out = try a.alloc(dyn.Value, 1 + b.now.others.len);
@@ -593,7 +587,7 @@ pub const Build = struct {
         return out;
     }
 
-    /// What changes one of no parts. Whether it says itself that they differ.
+    /// For values without parts. True if it shows differences itself.
     fn control(b: *Build, ui: Ui.View, p: *const Place) Error!bool {
         const value = p.as.shown(p.value);
         const alias = try b.aliasOf(p.attributes, p.value);
@@ -630,7 +624,7 @@ pub const Build = struct {
                 ui.choice("", options, i, .owned(using, Act.picked, Act.drop));
             },
             .text => |t| {
-                // A name without an alias too, so what's being typed in stays the same as it gets one
+                // Even without an alias, as typing can give it one
                 const is_name = p.value.unit.attribute(p.attributes, "Wraith.Aliased") != null;
                 const in = if (p.as.path == null and !is_name) ui else ui.with(.{ .spacing = 4 }).row();
                 if (alias) |x| in.with(.{ .key = .from("alias") }).text(x);
@@ -649,7 +643,6 @@ pub const Build = struct {
         ui.text(text);
     }
 
-    /// Whether a list's item fits on one row.
     fn isLine(b: *Build, x: dyn.Value) bool {
         if (b.root.drawers.find(.of(x))) |d| {
             defer d.leave();
@@ -658,7 +651,7 @@ pub const Build = struct {
         return !hasFields(x) and x.kind() != .optional;
     }
 
-    /// The alias of `x`, a field with these, if it's a name that has one.
+    /// For names with one. `attributes` are its field's.
     fn aliasOf(b: *Build, attributes: []const Unit.Attribute, x: dyn.Value) Error!?[]const u8 {
         const said = x.unit.attribute(attributes, "Wraith.Aliased") orelse return null;
         const set = switch (Field.argument(said, 0) orelse return null) {
@@ -670,7 +663,6 @@ pub const Build = struct {
         return b.root.things.display.aliases.find(b.arena.allocator(), set, try text.text() orelse return null);
     }
 
-    /// It in a few words.
     fn brief(b: *Build, x: dyn.Value) Error![]const u8 {
         var out: std.Io.Writer.Allocating = .init(b.arena.allocator());
         b.words(&out.writer, x) catch |err| return if (err == error.WriteFailed) error.OutOfMemory else @errorCast(err);
@@ -740,7 +732,7 @@ pub const Build = struct {
         return c.out;
     }
 
-    /// Whether the drawer gets every selected value, so it shows differences itself.
+    /// True if the drawer takes every value, so it shows differences.
     fn draw(b: *Build, ui: Ui.View, d: *Drawers.Added, p: *const Place) bool {
         const s = b.arena.allocator().create(Shown) catch return false;
         s.* = .{ .b = b, .p = p.*, .every = b.everyones(p) catch return false };
@@ -774,7 +766,6 @@ pub const Build = struct {
         return x;
     }
 
-    /// A button's, that makes it `to`.
     fn act(b: *Build, p: *const Place, to: Edit.To) error{OutOfMemory}!Clicked {
         const x = try b.acting(p);
         x.to = to;
@@ -784,13 +775,12 @@ pub const Build = struct {
 
 const Clicked = @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?;
 
-/// What a control in a row does.
 const Act = struct {
     b: *Build,
     p: Build.Place,
     to: Edit.To,
 
-    /// For a number of several.
+    /// For a number several selected things have.
     all: []const dyn.Value = &.{},
 
     fn drop(x: *Act) void {
@@ -854,7 +844,7 @@ const Act = struct {
         x.set(.of(.{ .text = .from(text) }));
     }
 
-    /// Asks for a path.
+    /// With a file picker.
     fn pick(x: *Act) void {
         x.b.refs.retain();
         x.startPick() catch |err| {
@@ -888,15 +878,15 @@ const Act = struct {
     }
 };
 
-/// A `Wraith.Shown` of a type that only its drawer's plugin may have.
+/// A `Wraith.Shown`. Only the drawer's plugin may know the type.
 pub const Shown = struct {
     b: *Build,
     p: Build.Place,
 
-    /// It, then the others edited with it.
+    /// This, then others edited with it.
     every: []const dyn.Value,
 
-    /// Its drawer has asked for them.
+    /// The drawer asked for every value.
     shows_all: bool = false,
 
     const table: W.Shown(Skry.AnyValue).Table = .{ .get = get, .canSet = canSet, .set = set, .all = all, .setAll = setAll, .range = range, .name = name, .has = has, .isHdr = isHdr };
@@ -919,7 +909,7 @@ pub const Shown = struct {
         return given(self).side() catch .empty;
     }
 
-    /// One after another.
+    /// Copied side by side.
     fn side(s: *Shown) error{OutOfMemory}!skry.ConstSlice(Skry.AnyValue) {
         s.shows_all = true;
         const size: usize = @intCast(s.p.value.size());
@@ -963,7 +953,7 @@ pub const Shown = struct {
         const s = given(self);
         const to = @as([*]u8, @ptrCast(out))[0..@intCast(s.p.value.size())];
         @memcpy(to, bytesOf(s.p.value));
-        // Nested pointers aren't updated, as they're only valid for that build
+        // Nested pointers only last for that build
         if (!dyn.copy.plain(s.p.value.unit, s.p.value.type)) return;
         const scratch = &s.b.root.drawers.scratch;
         const room = scratch.take() catch return;
@@ -973,7 +963,7 @@ pub const Shown = struct {
         @memcpy(to, bytesOf(at));
     }
 
-    /// Asked for when it's drawn, on the thread that builds it.
+    /// While drawing, on the building thread.
     fn needed(s: *Shown) error{OutOfMemory}!skry.ConstSlice(skry.String) {
         const a = s.b.arena.allocator();
         const names = try Field.namesOf(a, s.p.value.unit, s.p.attributes, "Wraith.Has");
@@ -983,7 +973,7 @@ pub const Shown = struct {
     }
 };
 
-/// How far a length moves for each pixel it's dragged, in metres.
+/// Metres per pixel dragged.
 const length_speed = 0.002;
 
 fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.Range {
@@ -1001,12 +991,12 @@ fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.R
     return out;
 }
 
-/// What its field says it has when it's empty.
+/// Shown in an empty field.
 fn nothingOf(p: *const Build.Place) ?[]const u8 {
     return Field.string(p.value.unit.attribute(p.attributes, "Wraith.Nothing") orelse return null, 0);
 }
 
-/// What its field or type says it looks as.
+/// The type to show it as, if it says.
 fn sameAs(p: *const Build.Place) ?Stored.Type {
     const u = p.value.unit;
     const said = u.attribute(p.attributes, "Wraith.SameAs") orelse u.attribute(u.decl(p.value.decl() orelse return null).attributes, "Wraith.SameAs") orelse return null;

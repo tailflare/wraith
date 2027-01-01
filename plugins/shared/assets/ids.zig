@@ -29,7 +29,7 @@ pub fn kindName(kind: W.AssetIdKind) [:0]const u8 {
     };
 }
 
-/// The one that reads best: a path, then a name, then whichever's first.
+/// A path, then a name, then the first.
 fn best(all: []const W.AssetId) W.AssetId {
     for ([_]W.AssetIdKind{ .path, .name }) |kind| for (all) |id| if (id.kind == kind) return id;
     return all[0];
@@ -40,7 +40,7 @@ pub fn nameOf(a: Allocator, all: []const W.AssetId) []const u8 {
     return if (id.kind == .path) paths.nameOf(id.text.slice()) else textOf(a, id);
 }
 
-/// `nameOf`, and after a file's, what it's called if that's something else, like `123.wem (Theme)`.
+/// `nameOf`, with a file's name if that's different, like `123.wem (Theme)`.
 pub fn fullNameOf(a: Allocator, all: []const W.AssetId) []const u8 {
     const file = nameOf(a, all);
     if (best(all).kind != .path) return file;
@@ -69,7 +69,7 @@ pub fn typeOf(said: []const u8, all: []const W.AssetId) []const u8 {
     return if (extension.len > 1) extension[1..] else "";
 }
 
-/// The ids that aren't its name, each with its container.
+/// The IDs other than its name, with their containers.
 pub fn others(a: Allocator, all: []const W.AssetId) []const u8 {
     const name = best(all);
     var out: []const u8 = "";
@@ -84,7 +84,7 @@ pub fn scoped(a: Allocator, id: W.AssetId) []const u8 {
     return if (id.scope.len > 0) units.say(a, "{s}:{s}", .{ id.scope.slice(), textOf(a, id) }) else textOf(a, id);
 }
 
-/// Commands to copy each, with their text in `a`.
+/// Commands to copy each ID, with text in `a`.
 pub fn copies(a: Allocator, ui: Ui.View, common: *const Common, all: []const W.AssetId) !void {
     for (all) |id| ui.command(copyName(id.kind), &.{}, try lib_view.handlers.press(a, Common.copy, .{ common, textOf(a, id) }));
 }

@@ -1,5 +1,3 @@
-//! Applies a `SkeletonOverride` to the game's bones.
-
 const std = @import("std");
 const math = @import("lib_math");
 const W = @import("wraith").Wraith;
@@ -8,7 +6,6 @@ const Mat4d = math.Mat4d;
 
 pub const Which = enum { all, once, lasting };
 
-/// Applies `edits` to the bones in `worlds`, parents first.
 pub fn apply(a: Allocator, bones: []const W.Bone, edits: []const W.BoneOverride, worlds: []Mat4d, which: Which) error{OutOfMemory}!bool {
     if (bones.len != worlds.len) return false;
     const edit_of = try a.alloc(?*const W.BoneOverride, bones.len);
@@ -58,7 +55,7 @@ pub fn apply(a: Allocator, bones: []const W.Bone, edits: []const W.BoneOverride,
 
 fn turnOf(e: *const W.BoneOverride) ?math.Quatd {
     const q = e.rotation.get() orelse return null;
-    // All zeros turns nothing
+    // A zero rotation turns nothing
     return if (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w < 1e-12) null else q.normalize();
 }
 
@@ -71,7 +68,7 @@ pub fn isFinite(m: Mat4d) bool {
     return true;
 }
 
-/// From `start` on, then round.
+/// Searches from `start`, then wraps round.
 fn find(bones: []const W.Bone, id: W.PartId, start: usize) ?usize {
     for (bones[start..], start..) |b, i| if (b.id == id) return i;
     for (bones[0..start], 0..) |b, i| if (b.id == id) return i;
@@ -134,7 +131,7 @@ const tests = struct {
             try testing.expect(try apply(testing.allocator, &arm, &.{edit(2, .once, .init(2, 0, 0), null)}, &worlds, .all));
             try expectAt(.init(12, 0, 0), worlds[1]);
             worlds = game;
-            // Where it is stays the game's
+            // Pinned without a position, it stays where the game has it
             try testing.expect(try apply(testing.allocator, &arm, &.{ edit(1, .onTop, null, quarter), edit(2, .pinned, null, quarter) }, &worlds, .all));
             try expectAt(.init(10, length, 0), worlds[1]);
             try expectAt(.init(9, length, 0), worlds[2]);

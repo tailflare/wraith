@@ -1,4 +1,4 @@
-//! A component shown in a panel, kept up to date and editable, each change a step to undo. Can cover several entities.
+//! A component shown in a panel, updated and editable. Each change is an undo step. Can cover several entities.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,29 +18,27 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 
 of: *PluginScene,
 
-/// The last is the one it shows.
+arena: std.heap.ArenaAllocator,
+
+/// Shows the last one's value.
 entities: []const W.EntityId,
 
 component: []const u8,
 kind: *Scene.Kind,
 changed: Changed,
 
-/// It's looked at again each frame it's seen.
 const every_ms = 1;
 
 pub fn show(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, component: []const u8, changed: Changed) error{OutOfMemory}!void {
-    const a = p.scene.a;
     const x = blk: {
         errdefer changed.drop();
-        const x = try a.create(Drawn);
-        errdefer a.destroy(x);
-        const all = try a.dupe(W.EntityId, entities);
-        errdefer a.free(all);
-        const name = try a.dupe(u8, component);
-        errdefer a.free(name);
+        const x = try p.drawn.take();
+        errdefer p.drawn.give(x);
+        const all = try x.arena.allocator().dupe(W.EntityId, entities);
+        const name = try x.arena.allocator().dupe(u8, component);
         const kind = try p.scene.kindNamed(component);
         try p.scene.show(kind, all);
-        x.* = .{ .of = p, .entities = all, .component = name, .kind = kind, .changed = changed };
+        x.* = .{ .of = p, .arena = x.arena, .entities = all, .component = name, .kind = kind, .changed = changed };
         break :blk x;
     };
     return Values.Root.show(&p.things.display.drawers, p.things, ui, .{ .ctx = x, .now = now, .alter = alter, .drop = drop }, component, every_ms);
@@ -52,13 +50,10 @@ fn from(ctx: *anyopaque) *Drawn {
 
 fn drop(ctx: *anyopaque) void {
     const x = from(ctx);
-    const a = x.of.scene.a;
     x.of.history.settle();
     x.of.scene.hide(x.kind, x.entities);
     x.changed.drop();
-    a.free(x.component);
-    a.free(x.entities);
-    a.destroy(x);
+    x.of.drawn.give(x);
 }
 
 fn last(x: *const Drawn) W.EntityId {

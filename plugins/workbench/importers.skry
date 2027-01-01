@@ -3,7 +3,7 @@ use Wraith;
 
 /// Files the workbench can import into the project, besides `.wrp`.
 struct ImporterOptions {
-    /// What one is called, like `Cheat Engine table`.
+    /// Like `Cheat Engine table`.
     title: string,
 
     /// Without its dot, like `ct`. Any case.
@@ -12,24 +12,24 @@ struct ImporterOptions {
 
 /// The explanation is shown to the player.
 error ImportError {
-    /// It isn't one of these files, or it's damaged.
+    /// Another kind of file, or damaged.
     Unreadable,
 
     Failed,
 }
 
-/// Takes what an importer makes of a file. All given is copied. Valid during the call.
+/// Takes an importer's results, copying all it's given. Valid during the call.
 trait Importing {
-    /// A file for the project. `runs` has it run with the game, after those before it.
+    /// `runs` makes it run with the game, after files added before it.
     fn addFile(path: string, data: []const u8, runs: bool) void;
 
-    /// Addresses, after those before them. Their depths say which groups they're in, and their ids don't matter.
+    /// Goes after addresses added before. Depths say which groups they're in. Ids don't matter.
     fn addAddresses(rows: []const ListRow) void;
 
     /// A plugin the files need.
     fn addDependency(dependency: Dependency) void;
 
-    /// Tells the player something once it's imported. Put anything long in a file.
+    /// Tells the player something after importing. Put anything long in a file.
     fn say(text: string) void;
 }
 

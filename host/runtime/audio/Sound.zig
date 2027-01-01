@@ -20,29 +20,28 @@ pub const Error = W.AudioError.Error;
 const Read = skry.Result(W.AudioError, Skry.Blob);
 pub const Opened = skry.Result(W.AudioError, W.Sound);
 
-/// Holds what the decoders use.
 const gpa = usage.heap.named("sounds");
 
 thing: Things.Thing,
 
-/// The file, which the decoder reads.
+/// What the decoder reads.
 blob: Skry.Blob,
 
 format: W.SoundFormat,
 options: W.SoundOptions,
 
-/// For the decoder and `is_over`.
+/// For `decoder` and `is_over`.
 lock: std.Io.Mutex = .init,
 
 /// Null until `open`.
 decoder: ?audio.Decoder = null,
 
-/// A copy, as the decoder's goes first.
+/// A copy that outlives the decoder.
 codec: []const u8 = "",
 
 is_over: bool = false,
 
-/// Shares `data`, or copies it if nothing owns it. `open` it next.
+/// Shares `data`, or copies it without an owner. Call `open` next.
 pub fn create(things: *Things, data: Skry.Blob, format: W.SoundFormat, options: W.SoundOptions) error{ OutOfMemory, Closing }!*Sound {
     const s = try gpa.create(Sound);
     errdefer gpa.destroy(s);
@@ -53,7 +52,7 @@ pub fn create(things: *Things, data: Skry.Blob, format: W.SoundFormat, options: 
     return s;
 }
 
-/// Drops it if it can't be.
+/// On failure it's dropped.
 pub fn open(s: *Sound) Error!W.Sound {
     s.openDecoder() catch |err| {
         const why = explained(s.thing.things, err);
@@ -72,7 +71,7 @@ fn openDecoder(s: *Sound) error{ OutOfMemory, Unreadable, Unsupported, Closing }
     s.codec = try gpa.dupe(u8, s.decoder.?.codec());
 }
 
-/// Null for one from a later API.
+/// Null for a later API's format.
 fn decoderOf(format: W.SoundFormat) ?audio.Decoder.Kind {
     return switch (format) {
         .wav => .wav,
@@ -89,7 +88,7 @@ fn decoderOf(format: W.SoundFormat) ?audio.Decoder.Kind {
     };
 }
 
-/// Waits for a read that's running.
+/// Waits for a running read.
 fn end(t: *Things.Thing) void {
     const s = t.as(Sound);
     const io = Bytes.ioOf(t.things);
@@ -106,7 +105,7 @@ fn destroy(t: *Things.Thing) void {
     gpa.destroy(s);
 }
 
-/// `loop` if it fits in a sound of `length`.
+/// Null if it doesn't fit in `length`.
 pub fn usableLoop(loop: ?W.SoundLoop, length: u64) ?W.SoundLoop {
     const l = loop orelse return null;
     const last = @min(l.end, length);
@@ -121,7 +120,6 @@ pub fn errorOf(err: anyerror) Error {
     };
 }
 
-/// Why a call here failed.
 pub fn explained(things: *Things, err: anyerror) Error {
     const r = things.tasks.runtime;
     return switch (err) {
@@ -140,7 +138,7 @@ pub fn drop(s: *Sound) void {
 }
 
 pub fn info(s: *Sound) W.SoundInfo {
-    // It's only handed out once it's open, and stays there till it's freed
+    // A sound is handed out once open, and has its decoder until freed
     const it = s.decoder.?.info();
     return .{ .codec = .from(s.codec), .rate = it.rate, .channels = it.channels, .length = it.length, .speakers = it.speakers, .loop = .from(usableLoop(s.options.loop.get() orelse if (it.loop) |l| .{ .start = l.start, .end = l.end } else null, it.length)), .layers = it.layers };
 }
@@ -160,7 +158,7 @@ pub fn read(s: *Sound, at: u64, count: u64) Error!Skry.Blob {
     var blob = Bytes.emptyBlob(things, n * size) catch return explained(things, error.OutOfMemory);
     errdefer blob.owner.drop();
     const bytes = @constCast(blob.bytes.slice());
-    // It's as aligned as any allocation
+    // Aligned enough for floats
     const samples: []f32 = @alignCast(std.mem.bytesAsSlice(f32, bytes));
     const got = d.read(at, samples);
     if (got == 0 and n > 0) return explained(things, error.Unreadable);
@@ -176,12 +174,12 @@ pub fn readAsync(s: *Sound, at: u64, count: u64) Skry.Promise(Read) {
     }.run);
 }
 
-/// `given` by `maker`'s plugin, as `to`'s own. Runs as `maker`, which can't unload meanwhile.
+/// Makes `given` a sound of `to`. Runs as `maker`, which can't unload meanwhile.
 pub fn handOver(given: W.Sound, maker: *Things, to: *Things) !W.Sound {
     if (given.table != &W.Sound.Impl(Sound).table) return Lent.create(given, maker, to);
     defer given.drop();
     const from: *Sound = @ptrCast(@alignCast(given.self));
-    // It decodes on its own, so neither waits for the other
+    // With its own decoder, so neither waits for the other
     const s = try create(to, from.blob, from.format, from.options);
     s.openDecoder() catch |err| {
         s.drop();
@@ -190,17 +188,17 @@ pub fn handOver(given: W.Sound, maker: *Things, to: *Things) !W.Sound {
     return .from(s);
 }
 
-/// A plugin's own sound, lent to another till either's gone.
+/// A plugin's own sound, lent until either plugin is gone.
 const Lent = struct {
     thing: Things.Thing,
 
     /// With a reference to its `thing`.
     by: *Lender,
 
-    /// Its codec is a copy.
+    /// `codec` is a copy.
     said: W.SoundInfo,
 
-    /// The end of its plugin's, which ends with that plugin.
+    /// The lending plugin's side, which ends with it.
     const Lender = struct {
         thing: Things.Thing,
         sound: Things.Callback(W.Sound),
@@ -225,7 +223,7 @@ const Lent = struct {
             try maker.add(&by.thing);
             break :by by;
         };
-        // Ending it drops the sound
+        // This drops the sound too
         errdefer by.thing.drop();
         const l = try gpa.create(Lent);
         errdefer gpa.destroy(l);
@@ -240,7 +238,7 @@ const Lent = struct {
 
     fn end(t: *Things.Thing) void {
         const l = t.as(Lent);
-        // If its plugin's gone, so is the sound
+        // If its plugin is gone, so is the sound
         within(t.things, &l.by.sound, void, errorOf, l.by, struct {
             fn work(by: *Lender) anyerror!void {
                 by.thing.drop();
@@ -274,7 +272,7 @@ const Lent = struct {
             fn work(r: Reading) anyerror!Skry.Blob {
                 const blob = try r.sound.read(r.at, r.count);
                 defer Bytes.dropBlob(blob);
-                // Its plugin's own kind is copied, as it may unload first
+                // Copied, as the plugin may unload first
                 const ours = r.runtime.share(blob);
                 return if (ours.owner.table == null) error.OutOfMemory else ours;
             }
@@ -290,17 +288,15 @@ const Lent = struct {
     }
 };
 
-/// The most channels one can have.
 pub const most_channels = 32;
 
-/// Null if it can't be played.
 pub fn infoOf(said: W.SoundInfo) ?audio.Info {
     if (said.channels == 0 or said.channels > most_channels or said.rate == 0 or said.rate > 1_000_000) return null;
     if (said.layers == 0 or said.channels % said.layers != 0) return null;
     return .{ .rate = said.rate, .channels = @intCast(said.channels), .length = said.length, .speakers = said.speakers, .layers = @intCast(said.layers) };
 }
 
-/// Each layer's, 1 for those `given` doesn't have.
+/// 1 for layers missing from `given`.
 pub fn volumesOf(given: []const f32) [most_channels]f32 {
     var out: [most_channels]f32 = @splat(1);
     for (given[0..@min(given.len, out.len)], out[0..@min(given.len, out.len)]) |from, *to| to.* = usable(from);
@@ -335,7 +331,7 @@ pub fn encoded(things: *Things, sound: W.Sound, layers: []const f32) Error!Skry.
         audio.Wav.encode(std.mem.sliceAsBytes(mixed), samples[@intCast(done * frame)..]);
         done += n;
     }
-    // It can turn out shorter than it said
+    // Sounds can be shorter than stated
     it.length = done;
     audio.Wav.writeHead(it, file);
     blob.bytes = .from(file[0..@intCast(audio.Wav.sizeOf(it) catch unreachable)]);

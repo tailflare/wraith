@@ -24,26 +24,25 @@ scene: *Scene,
 handle: *PluginScene.Handle,
 how: How,
 
-/// What puts its edits in the game, by the scene's lock. Set before anything's added.
+/// Under the scene's lock. Set before anything is added.
 by: *Applying,
 
-/// Its plugin's own ways to put them there and take them out. Null leaves it to its `Maps`.
+/// The plugin's own functions for edits. Null uses its `Maps`.
 put: ?Things.Callback(Put) = null,
 
 back: ?Things.Callback(Put) = null,
 
-/// `put` takes them out too.
+/// `put` also takes them out.
 puts_back: bool = false,
 
-/// Its plugin made it, by `map`.
+/// Made by the plugin's `map`.
 is_told: bool,
 
-/// It's ending, so it puts nothing on.
+/// Ending, so it puts no edits on.
 is_leaving: bool = false,
 
 // Under the scene's lock
 
-/// Entities with the component.
 attached: std.array_hash_map.Auto(W.EntityId, Place) = .empty,
 
 /// Entities whose cached values need reading.
@@ -52,60 +51,59 @@ wanted: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 /// Entities whose cached values are empty until something asks for them.
 unread: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 
-/// Entities whose cached values came from this.
 gave: std.array_hash_map.Auto(W.EntityId, void) = .empty,
 
-/// The tick it was last asked in, so it's asked once in each.
+/// The last tick it was asked in, as it's asked once per tick.
 asked: u64 = 0,
 
-/// The entities it's asked about, the slots of live ones, and whether each had a value. Game thread only.
+/// Entities to ask about, live ones' slots, and whether each had a value. Game thread only.
 of: std.ArrayList(W.EntityId) = .empty,
 
 slots: std.ArrayList(u32) = .empty,
 
-/// Those that aren't read this frame, and whose turn it is. Game thread only.
+/// Values not read this frame, and whose turn it is. Game thread only.
 carried: std.ArrayList(Live.Carried) = .empty,
 
 turn: usize = 0,
 
 had: std.ArrayList(bool) = .empty,
 
-/// Which of its plugin's `Maps` gave something for each of `of`.
+/// Which `Maps` gave something, for each of `of`.
 given: std.ArrayList(u32) = .empty,
 
-/// The cached values it read, and what each is held as. Game thread only.
+/// The cached values it read, and what each became. Game thread only.
 into: std.array_list.Aligned(u8, .@"16") = .empty,
 
 held: std.ArrayList(Held) = .empty,
 
-/// What one read cached value becomes: as it was, none, or a value to hold, then held.
+/// What a cached value becomes: unchanged, none, or read and then stored.
 const Held = union(enum) { same, none, read, value: *Stored };
 
 pub const Way = enum { apply, rollback };
 
 pub const How = union(enum) {
     mapped: struct {
-        /// Null if only its plugin's objects say. Those go on top.
+        /// Null if only its plugin's objects give it. Those go on top.
         read: ?Things.Callback(Read),
     },
 
-    /// The address of the component itself, from its `At`.
+    /// The component's address, from its `At`.
     there: usize,
 
-    /// Each entity's is the value it was given.
+    /// Holds the values it's given.
     given,
 };
 
 const Place = struct {
-    /// For live values, in a frame.
+    /// Its slot in a frame, if live.
     slot: u32,
 
     read_only: bool,
 
-    /// Which `Maps` gave something as it was last read. Empty till then.
+    /// Which `Maps` gave something in the last read.
     given: []u32 = &.{},
 
-    /// What it was given. Holds a reference.
+    /// The value it was given, with a reference.
     value: ?*Stored = null,
 
     fn free(p: *const Place, a: std.mem.Allocator) void {
@@ -121,13 +119,13 @@ pub const Asked = struct {
     into: [*]u8,
     stride: usize = 0,
 
-    /// Each one's address, or the first one's if it's null.
+    /// Where each goes in `into`. Null for the start.
     slots: ?[]const u32 = null,
 
-    /// Has each entity's object stay while it's read.
+    /// Keeps each object while it's read.
     use: ?*Detached.Use = null,
 
-    /// False if its object's gone, and it has no value.
+    /// False if its object is gone.
     pub fn enter(x: *const Asked, i: usize) bool {
         return if (x.use) |u| u.enter(x.of[i]) else true;
     }
@@ -169,7 +167,7 @@ const Put = struct {
     }
 };
 
-/// Owns `read`, which may be null, once made.
+/// Takes ownership of `read`, which may be null, on success.
 pub fn map(handle: *PluginScene.Handle, read: PluginScene.Read) error{ OutOfMemory, Closing }!*Reader {
     var how: How = .{ .mapped = .{ .read = if (read.table != null) .init(handle.of.things, .{ .function = read }) else null } };
     return create(handle, how, true) catch |err| {
@@ -178,7 +176,7 @@ pub fn map(handle: *PluginScene.Handle, read: PluginScene.Read) error{ OutOfMemo
     };
 }
 
-/// Has `work` put its edits in and take them out, where the scene does. Owns it. Before anything's added.
+/// Sets what puts its edits in and takes them out. Takes ownership of `work`. Call before anything is added.
 pub fn writeBy(x: *Reader, work: PluginScene.Write) void {
     x.scene.lock.lock();
     defer x.scene.lock.unlock();
@@ -188,12 +186,12 @@ pub fn writeBy(x: *Reader, work: PluginScene.Write) void {
     x.scene.moved();
 }
 
-/// Reads it from its plugin's objects, by their `Maps`, until its plugin unloads.
+/// Reads its plugin's objects by their `Maps`, until it unloads.
 pub fn fromObjects(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!void {
     _ = try create(handle, .{ .mapped = .{ .read = null } }, false);
 }
 
-/// Where edits go in the game, or come out of it. Owns `work`, which may be null, if it works.
+/// Says where edits go in or come out. Takes ownership of `work`, which may be null, on success.
 pub fn tell(x: *Reader, how: Way, at: Applying.Point, work: PluginScene.Write) error{ OutOfMemory, Late, Said, Unapplied }!void {
     const s = x.scene;
     const things = x.thing.things;
@@ -218,12 +216,12 @@ pub fn tell(x: *Reader, how: Way, at: Applying.Point, work: PluginScene.Write) e
     s.moved();
 }
 
-/// Reads it directly at its `At`, until its plugin unloads.
+/// Reads it at its `At`, until its plugin unloads.
 pub fn there(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!void {
     _ = try create(handle, .{ .there = 0 }, false);
 }
 
-/// Has the values its plugin gives, until its plugin unloads.
+/// Holds the values its plugin gives, until it unloads.
 pub fn giving(handle: *PluginScene.Handle) error{ OutOfMemory, Closing }!*Reader {
     return create(handle, .given, false);
 }
@@ -233,7 +231,7 @@ fn create(handle: *PluginScene.Handle, how: How, is_told: bool) error{ OutOfMemo
     const s = handle.of.scene;
     const x = try s.a.create(Reader);
     errdefer s.a.destroy(x);
-    // Its holder's reference, and the scene's
+    // For the holder, and the scene
     x.* = .{
         .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) },
         .scene = s,
@@ -252,13 +250,13 @@ fn create(handle: *PluginScene.Handle, how: How, is_told: bool) error{ OutOfMemo
     return x;
 }
 
-/// Whether `entity`'s can be set. Under the scene's lock.
+/// Call with the scene's lock held.
 pub fn writes(x: *const Reader, entity: W.EntityId) bool {
     const at = x.attached.get(entity) orelse return false;
     return !at.read_only and !x.is_leaving and x.isWriter();
 }
 
-/// Whether it's a plugin's other than the host's, and writes.
+/// Whether it writes, and isn't the host's.
 fn isPlugins(x: *const Reader) bool {
     return x.isWriter() and x.thing.things.id.len > 0;
 }
@@ -270,7 +268,7 @@ fn isWriter(x: *const Reader) bool {
     return false;
 }
 
-/// Adds the fields nothing gave for `entity` as it was last read to `out`, in `a`. Under the scene's lock.
+/// Adds fields nothing gave in the last read to `out`, in `a`. Call with the scene's lock held.
 pub fn lacks(x: *const Reader, a: std.mem.Allocator, entity: W.EntityId, out: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     // Functions can give anything
     if (x.how != .mapped or x.how.mapped.read != null) return;
@@ -287,7 +285,7 @@ pub fn lacks(x: *const Reader, a: std.mem.Allocator, entity: W.EntityId, out: *s
     }
 }
 
-/// What `of`'s `i` was given as it was read, if its fields can be lacking. Under the scene's lock.
+/// Saves what gave something for `of`'s item `i`. Call with the scene's lock held.
 fn saw(x: *Reader, i: usize) error{OutOfMemory}!void {
     const n = Objects.wordsOf(x.handle.sources);
     if (n == 0) return;
@@ -299,7 +297,6 @@ fn saw(x: *Reader, i: usize) error{OutOfMemory}!void {
     x.scene.moved();
 }
 
-/// Room for what each of `of` is given.
 fn makeRoom(x: *Reader) error{OutOfMemory}!void {
     try x.given.resize(x.scene.a, x.of.items.len * Objects.wordsOf(x.handle.sources));
     @memset(x.given.items, 0);
@@ -317,7 +314,7 @@ pub fn drop(x: *Reader) void {
     x.thing.drop();
 }
 
-/// `entity`, which is there, has one. Under the scene's lock.
+/// `entity` must exist. Call with the scene's lock held.
 pub fn attach(x: *Reader, entity: W.EntityId, options: W.AddOptions) error{OutOfMemory}!void {
     const s = x.scene;
     const was = try x.attached.getOrPut(s.a, entity);
@@ -334,7 +331,7 @@ pub fn attach(x: *Reader, entity: W.EntityId, options: W.AddOptions) error{OutOf
     x.want(entity);
 }
 
-/// Has it empty until something asks. Under the scene's lock.
+/// Empty until something asks. Call with the scene's lock held.
 fn leaveUnread(x: *Reader, entity: W.EntityId) error{OutOfMemory}!void {
     const s = x.scene;
     const kind = x.handle.kind;
@@ -354,19 +351,19 @@ fn leaveUnread(x: *Reader, entity: W.EntityId) error{OutOfMemory}!void {
     try s.give(kind, entity, empty);
 }
 
-/// Something asked for it, or it's gone. Under the scene's lock.
+/// Call once it's asked for or gone, with the scene's lock held.
 fn isRead(x: *Reader, entity: W.EntityId) void {
     if (x.unread.swapRemove(entity)) _ = x.handle.kind.unread.fetchSub(1, .acq_rel);
 }
 
-/// Something asks for `entity`'s value. Under the scene's lock.
+/// Call when something asks for the value, with the scene's lock held.
 pub fn asks(x: *Reader, entity: W.EntityId) void {
     if (!x.unread.contains(entity)) return;
     x.isRead(entity);
     x.want(entity);
 }
 
-/// As `attach`, with `value`. Under the scene's lock.
+/// Like `attach`, with `value`. Call with the scene's lock held.
 pub fn attachAs(x: *Reader, entity: W.EntityId, value: *Stored) error{OutOfMemory}!void {
     try x.attach(entity, .{ .readOnly = true });
     const at = x.attached.getPtr(entity).?;
@@ -380,7 +377,7 @@ fn lost(x: *Reader) void {
     x.scene.log.print(.err, x.thing.things.id, "out of memory to read {s}", .{x.handle.component.name});
 }
 
-/// It's not attached now. Under the scene's lock.
+/// Call with the scene's lock held.
 pub fn forget(x: *Reader, entity: W.EntityId) void {
     const s = x.scene;
     const had = x.attached.fetchSwapRemove(entity) orelse return;
@@ -392,10 +389,13 @@ pub fn forget(x: *Reader, entity: W.EntityId) void {
         x.live().release(entity);
         if (!s.livesIn(x.handle.kind, entity, x)) s.heard(x.handle.kind.name, entity, false);
         s.moved();
-    } else if (x.gave.swapRemove(entity)) s.take(x.handle.kind, entity);
+    } else {
+        if (x.gave.swapRemove(entity)) s.take(x.handle.kind, entity);
+        if (x.handle.component.names_parts) s.listParts(x.thing.things, entity, x.handle.kind, &.{});
+    }
 }
 
-/// Reads cached values that are needed. On the game thread, holding a reference.
+/// Reads the cached values that are needed. Game thread only. Hold a reference.
 pub fn ask(x: *Reader) error{OutOfMemory}!void {
     const s = x.scene;
     const c = &x.handle.component;
@@ -421,7 +421,7 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
     const room = try s.scratch.take();
     defer s.scratch.give(room);
     x.call(.{ .of = x.of.items, .had = x.had.items, .into = x.into.items.ptr, .stride = stride, .slots = x.slots.items }, x.given.items, room.arena.allocator());
-    // Unchanged ones aren't copied, as they're read each update something asks
+    // Don't copy unchanged values, as they can be read on every update
     {
         s.lock.lock();
         defer s.lock.unlock();
@@ -441,28 +441,34 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
     }
     s.lock.lock();
     defer s.lock.unlock();
-    // Over since
+    // Ended meanwhile
     if (std.mem.findScalar(*Reader, s.readers.items, x) == null) return;
     for (x.of.items, x.held.items, 0..) |one, h, i| {
         if (h != .none) try x.saw(i);
-        // It keeps what it had, till it's attached
+        // Detached, so it keeps its value until attached again
         if (h == .none and s.detached.has(one)) continue;
-        if (h == .same or !x.attached.contains(one)) continue;
+        if (!x.attached.contains(one)) continue;
+        if (h == .same) {
+            if (x.handle.kind.values.get(one)) |is| s.stillLists(x.thing.things, one, x.handle.kind, is.parts);
+            continue;
+        }
         const made: ?*Stored = if (h == .value) h.value else null;
+        // None can be temporary, like while a model loads
+        if (made) |is| if (c.names_parts) s.listParts(x.thing.things, one, x.handle.kind, is.parts);
         if (made != null) try x.gave.put(s.a, one, {}) else if (!x.gave.swapRemove(one)) continue;
         try s.give(x.handle.kind, one, made);
     }
 }
 
-/// Which live values a frame reads: the recently used ones, all of them, or those and some of the rest, with the others as they were.
+/// Which live values a frame reads: recently used, those and some of the rest in turns, or all.
 pub const Taking = enum { used, turns, all };
 
-/// Of those read in turns, how many frames it takes at most, and the most in one while it takes fewer.
+/// The most frames a full turn takes, and the values per frame while it takes fewer.
 const turn_frames = 10;
 
 const turn_size = 64;
 
-/// Picks which live values to read. Under the scene's lock.
+/// Call with the scene's lock held.
 pub fn take(x: *Reader, taking: Taking) error{OutOfMemory}!void {
     const s = x.scene;
     x.of.clearRetainingCapacity();
@@ -471,11 +477,11 @@ pub fn take(x: *Reader, taking: Taking) error{OutOfMemory}!void {
     try x.slots.ensureTotalCapacity(s.a, x.attached.count());
     x.carried.clearRetainingCapacity();
     const count = x.attached.count();
-    // One with lists has them in its frame, so it's always read
+    // Lists live in their frame, so these are always read
     const turns = taking == .turns and x.handle.component.lists.len == 0;
     const frames = std.math.clamp(std.math.divCeil(usize, count, turn_size) catch unreachable, 1, turn_frames);
     if (turns) try x.carried.ensureTotalCapacity(s.a, count);
-    // Every so many, as those that take long are often side by side
+    // Every nth, as slow ones are often side by side
     if (turns) x.turn = (x.turn + 1) % frames;
     for (x.attached.keys(), x.attached.values(), 0..) |e, at, i| {
         if (taking == .used or turns) if (!x.live().isRead(at.slot)) {
@@ -490,14 +496,13 @@ pub fn take(x: *Reader, taking: Taking) error{OutOfMemory}!void {
     }
 }
 
-/// Has the plugin read `of` directly into `f`.
 pub fn readInto(x: *Reader, f: *Live.Frame) error{OutOfMemory}!void {
     const c = &x.handle.component;
     std.debug.assert(c.unit.mem(c.type, c.variant).alignment <= 16);
     errdefer x.had.clearRetainingCapacity();
     try x.had.resize(x.scene.a, x.of.items.len);
     @memset(x.had.items, false);
-    // Another version of it, from a newer plugin, doesn't fit in this one
+    // The frame is for a newer plugin's version of it
     if (!f.rooms.isFor(c.lists)) return;
     const n = x.size();
     const all = f.bytes.items.ptr;
@@ -511,7 +516,7 @@ pub fn readInto(x: *Reader, f: *Live.Frame) error{OutOfMemory}!void {
     for (x.slots.items) |slot| f.rooms.shut(slot, c.lists, all + slot * f.stride);
 }
 
-/// Has those whose edits are off now be as they were with them on.
+/// Gives values whose edits are off as they were with them on.
 fn putSeen(x: *Reader, all: [*]u8, stride: usize) void {
     const s = x.scene;
     s.lock.lock();
@@ -525,7 +530,7 @@ fn putSeen(x: *Reader, all: [*]u8, stride: usize) void {
     }
 }
 
-/// `given` gets which `Maps` gave something for each. `memory` is for text and slices, null for live ones.
+/// `given` gets which `Maps` gave something. `memory` is for text and slices, null for live values.
 fn call(x: *Reader, asked: Asked, given: ?[]u32, memory: ?std.mem.Allocator) void {
     if (x.how == .mapped) {
         var use: Detached.Use = undefined;
@@ -551,31 +556,31 @@ fn callGiven(x: *Reader, asked: Asked) void {
     }
 }
 
-/// Its current address, or 0 if it has none.
+/// 0 if it has none.
 fn address(x: *Reader) usize {
     const where = x.handle.component.at.?;
     return x.handle.of.game.find(where.name, where.text, &x.how.there);
 }
 
-/// The biggest a value it reads can be.
+/// The size of its values, in bytes.
 pub fn size(x: *const Reader) usize {
     const c = &x.handle.component;
     return @intCast(c.unit.mem(c.type, c.variant).size);
 }
 
-/// What it read into `f` is there. Under the scene's lock.
+/// Records what it read into `f`. Call with the scene's lock held.
 pub fn place(x: *Reader, f: *Live.Frame) void {
     const c = &x.handle.component;
     if (x.had.items.len != x.of.items.len) return;
     for (x.of.items, x.slots.items, x.had.items, 0..) |one, slot, had, i| {
         const to = &f.entries.items[slot];
         if (!had) {
-            // Another reader can have given it
+            // Another reader may have given it
             if (to.of == null) to.entity = one;
             continue;
         }
         x.saw(i) catch {};
-        to.* = .{ .entity = one, .of = c };
+        x.handle.kind.live.put(f, slot, one, c);
     }
 }
 
@@ -629,7 +634,7 @@ pub fn write(x: *Reader, a: std.mem.Allocator, entity: W.EntityId, value: dyn.Va
     defer use.end();
     if (!use.enter(entity)) return rt.explain(by, error.NotFound, "it's gone right now", .{});
     defer use.leave();
-    // Before it's written whole, which may change what its objects have
+    // Before `put` writes all of it, which may change its objects
     const was = if (x.handle.sources.len == 0) null else try x.now(a, entity) orelse return rt.explain(by, error.Failed, "it's gone right now", .{});
     if (work.*) |*put| {
         var result: W.SceneError = .Failed;
@@ -660,12 +665,12 @@ fn change(was: dyn.Value, to: dyn.Value, at: [*]u8) dyn.Value.Error!void {
     if (!std.mem.eql(u8, was.ptr[0..n], to.ptr[0..n])) @memcpy(at[0..n], to.ptr[0..n]);
 }
 
-/// Of one part of `whole`, which is at `at` in the game.
+/// Writes one part of `whole`, which is at `at` in the game.
 fn changeIn(whole: dyn.Value, was: dyn.Value, to: dyn.Value, at: [*]u8) dyn.Value.Error!void {
     return change(was, to, at + (@intFromPtr(was.ptr) - @intFromPtr(whole.ptr)));
 }
 
-/// Its values are removed with it.
+/// Removes its values too.
 fn end(t: *Things.Thing) void {
     const x = t.as(Reader);
     const s = x.scene;
@@ -687,7 +692,7 @@ fn end(t: *Things.Thing) void {
             x.live().clear(s.epoch.load(.acquire));
         } else {
             for (x.gave.keys()) |e| s.take(x.handle.kind, e);
-            // Another that reads it may have what this had
+            // Another reader may have them
             for (s.readers.items) |other| if (other.handle.kind == x.handle.kind) for (x.gave.keys()) |e| other.want(e);
         }
         x.gave.clearRetainingCapacity();

@@ -1,4 +1,4 @@
-//! An open declaration: a type over memory, a static or a function, with editable values. Details shows the selected one's bytes.
+//! An open declaration, with editable values: a type over memory, a static or a function.
 
 const std = @import("std");
 const Declarations = @import("Declarations.zig");
@@ -21,15 +21,13 @@ pub const To = Shared.Over;
 in: *Opened,
 shared: *Shared,
 
-/// The lookups for what it shows.
 group: W.TaskGroup,
 made: Declared,
 bytes: Bytes,
 
-/// Of `Shared.declarations`, when its answers were last looked at.
 copies: u32,
 
-/// Without `to`, it's found by its document's name, as `nameOf` has it.
+/// If `to` is null, uses the document's name, from `nameOf`.
 pub fn open(p: *Typed, in: *Opened, to: ?To) !void {
     const over = to orelse parsed(in.name) orelse return error.NotFound;
     const shared = in.shared;
@@ -57,7 +55,6 @@ pub fn show(p: *Typed, over: To) !void {
     try p.made.show(over.source, over.name, over.at);
 }
 
-/// Its document's name, in `a`.
 pub fn nameOf(a: std.mem.Allocator, over: To) error{OutOfMemory}![]const u8 {
     return std.mem.concat(a, u8, &.{ over.source, ":", over.name });
 }
@@ -78,14 +75,14 @@ pub fn seen(p: *Typed) void {
     p.copies = from.copies;
     const go = p.made.go orelse return;
     p.made.go = null;
-    // It has its own document, opened before this is built again
+    // It gets its own document, opened before this is rebuilt
     const a = p.in.arena.allocator();
     const source = a.dupe(u8, from.listed.whoHas(p.made.source.get(), go.name)) catch return;
     p.shared.over = .{ .source = source, .name = a.dupe(u8, go.name) catch return, .at = go.at };
 }
 
 pub fn build(p: *Typed, _: std.mem.Allocator, ui: Ui.View, _: Ui.View) !void {
-    // Each value is read when it's shown
+    // Values are read when drawn
     ui.with(.{ .padding = 8 }).column().live(1, .init(p, describe));
 }
 

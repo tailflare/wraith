@@ -14,12 +14,12 @@ error AudioError {
 struct SoundLoop {
     start: u64,
 
-    /// The frame after its last.
+    /// The frame after the loop's last.
     end: u64,
 }
 
 struct SoundInfo {
-    /// What its samples are in, like `Ogg Vorbis`. Empty if it isn't known. It lasts as long as the sound.
+    /// Like `Ogg Vorbis`. Empty if unknown. Lasts as long as the sound.
     codec: string,
 
     /// Frames a second. A frame is one sample for each channel.
@@ -30,13 +30,13 @@ struct SoundInfo {
     /// In frames.
     length: u64,
 
-    /// Which speaker each channel is for, as Windows' `dwChannelMask`. 0 for the usual ones.
+    /// Which speaker each channel is for, as Windows' `dwChannelMask`. 0 for the usual.
     speakers: u32 = 0,
 
     /// Null to repeat all of it.
     loop: ?SoundLoop = null,
 
-    /// How many recordings are side by side in its channels, for a game to fade between. Each has as many channels, and `speakers` is for one.
+    /// Recordings side by side in the channels, for a game to fade between. `speakers` is for each.
     layers: u32 = 1,
 }
 
@@ -44,57 +44,57 @@ struct SoundInfo {
 trait Sound: Skry.Owned {
     fn info() SoundInfo;
 
-    /// `count` frames from frame `at`, or as many as there are: `f32`s from -1 to 1, each frame's channels together.
+    /// Up to `count` frames from frame `at`, as interleaved `f32`s from -1 to 1.
     [Parks] fn read(at: u64, count: u64) AudioError!Skry.Blob;
 }
 
-/// What a file of one sound is in. Take it out of a bank of several first.
+/// The format of a file with one sound. Extract sounds from banks first.
 enum SoundFormat {
-    /// With PCM, floats or MS ADPCM, or what Windows can decode.
+    /// PCM, floats, MS ADPCM, or anything Windows can decode.
     wav,
 
     /// Ogg Vorbis.
     ogg,
 
-    /// In an Ogg, or as Unreal has it.
+    /// In an Ogg, or Unreal's format.
     opus,
 
     mp3,
 
-    /// Alone or in an MP4.
+    /// Raw or in an MP4.
     aac,
 
     flac,
     wma,
 
-    /// CRI's, in its `.acb` and `.awb`, and in others' files. Not encrypted, or with a key vgmstream has.
+    /// CRI's, from `.acb`, `.awb` and others. Unencrypted, or with a key vgmstream has.
     hca,
 
-    /// CRI's older one.
+    /// CRI's older format.
     adx,
 
-    /// The first in CRI's `.awb`, for one encrypted with a key that's partly in there.
+    /// The first sound in CRI's `.awb`, if the `.awb` has part of its key.
     awb,
 
-    /// FMOD's, as Unity's sounds are. The first one in it.
+    /// FMOD's, which Unity uses. Opens the first sound.
     fsb,
 
     /// Wwise's.
     wem,
 
-    /// Bink Audio, alone or as Unreal has it.
+    /// Bink Audio, alone or in Unreal's format.
     bink,
 }
 
 /// What a sound's file doesn't say.
 struct SoundOptions {
-    /// Null for the file's own.
+    /// Null for the file's loop.
     loop: ?SoundLoop = null,
 
     /// As `SoundInfo.layers`.
     layers: u32 = 1,
 
-    /// As `SoundInfo.speakers`, for a file whose channels aren't in its format's order. 0 for one whose are.
+    /// As `SoundInfo.speakers`, if the file's channels are in an unusual order, else 0.
     speakers: u32 = 0,
 }
 
@@ -102,7 +102,7 @@ struct PlayOptions {
     /// 1 for unchanged.
     volume: f32 = 1,
 
-    /// Repeats `SoundInfo.loop` until it's stopped.
+    /// Repeats `SoundInfo.loop` until stopped.
     loops: bool = false,
 
     /// The frame to start from.
@@ -114,15 +114,15 @@ struct PlayOptions {
     layers: []const f32 = {},
 }
 
-/// A sound being played. Plays on if dropped. A plugin's stop when it unloads. Any thread.
+/// A playing sound. Dropping it doesn't stop it, unloading the plugin does. Any thread.
 trait Playing: Skry.Owned {
-    /// False while it's paused, once it has ended or was stopped, or if it couldn't be played.
+    /// False if paused, ended, stopped or unplayable.
     fn isPlaying() bool;
 
-    /// The frame that's heard now.
+    /// The frame being heard.
     fn position() u64;
 
-    /// Goes to `frame`, paused or not. One that has ended plays again from there.
+    /// Goes to `frame`, paused or not. An ended sound plays again.
     fn seek(frame: u64) void;
 
     fn isPaused() bool;
@@ -131,48 +131,47 @@ trait Playing: Skry.Owned {
 
     fn setVolume(volume: f32) void;
 
-    /// How loud each layer is, 1 for unchanged. Any past the end are at 1.
+    /// Each layer's volume, 1 for unchanged. Missing ones are 1.
     fn setLayers(volumes: []const f32) void;
 
-    /// As `PlayOptions.loops`. Turned off, it plays on to its end.
+    /// As `PlayOptions.loops`. Turned off, it plays to its end.
     fn setLoops(loops: bool) void;
 
     /// Ends it for good.
     fn stop() void;
 }
 
-/// How our tools play assets' sounds.
+/// How Wraith's tools play asset sounds.
 [Saved, Hidden] struct SoundPlayer {
     /// 1 for unchanged.
     volume: f32 = 1,
 
-    /// The game's muted while one plays.
+    /// Mutes the game while a sound plays.
     mutesGame: bool = false,
 }
 
-/// Windows' own, as the player set them up.
+/// Windows' sounds, as the player set them up.
 enum SystemSound { default, info, warning, error, question, notification }
 
-/// Opens and plays sounds, and mutes the game. What's played here is heard while it's muted. Any thread.
+/// Opens and plays sounds, and mutes the game but not these sounds. Any thread.
 trait Audio {
-    /// Opens a file of `format`. It's decoded as it's read, but MP3, AAC, FLAC and WMA once more as they open, for their length. `data` is shared if it has an owner and copied if not.
+    /// Decodes as it's read, but MP3, AAC, FLAC and WMA once more here, for their length. `data` is shared if it has an owner, else copied.
     [Parks] fn open(data: Skry.Blob, format: SoundFormat, options: SoundOptions) AudioError!Sound;
 
-    /// Plays `sound` alongside anything else. Takes it.
+    /// Plays `sound` alongside others. Takes ownership.
     fn play(sound: Sound, options: PlayOptions) AudioError!Playing;
 
-    /// All of `sound` as a 16-bit WAV, with its layers mixed as `Playing.setLayers` would. It stays yours.
+    /// All of `sound` as a 16-bit WAV, mixed as `Playing.setLayers` would. Doesn't take ownership.
     [Parks] fn encode(sound: Sound, layers: []const f32) AudioError!Skry.Blob;
 
-    /// Does nothing if the player turned it off.
+    /// Does nothing if the player turned these off.
     fn playSystem(sound: SystemSound) void;
 
     /// Mutes the game until the result is dropped or `unmute` is called. Null when the plugin is unloading.
     fn mute() ?Skry.Owned;
 
-    /// Ends every mute, whoever's it is, as for the player's button.
+    /// Ends every plugin's mute, as the player's button does.
     fn unmute() void;
 
-    /// Whether anything has muted the game.
     fn isMuted() bool;
 }

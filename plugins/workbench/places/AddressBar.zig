@@ -1,5 +1,3 @@
-//! The bar above a memory view: Back, Forward, the address, and live or original code.
-
 const std = @import("std");
 const lib_view = @import("lib_view");
 const Shared = @import("../Shared.zig");
@@ -15,7 +13,7 @@ const AddressBar = @This();
 shared: *Shared,
 text: Text = .{},
 
-/// Why the last typed isn't anywhere, else empty.
+/// Why the typed address isn't valid, else empty.
 problem: Text = .{},
 
 /// The history, and the position in it.
@@ -23,17 +21,16 @@ been: std.ArrayList(usize) = .empty,
 at: usize = 0,
 source: W.CodeSource = .live,
 
-/// Focuses its box, and how many times it has.
+/// Asks for focus. `asked` keys the field anew.
 asking: bool = false,
 asked: u32 = 0,
 
-/// Where it's been told to go since it was last drawn.
+/// Where to go next, until it's drawn.
 to: ?usize = null,
 
-/// At its end.
 more: ?More = null,
 
-/// Extra controls for the toolbar, with memory that lasts until the next build.
+/// With memory that lasts until the next build.
 pub const More = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) error{OutOfMemory}!void,
@@ -51,7 +48,7 @@ pub fn deinit(b: *AddressBar) void {
 pub fn visit(b: *AddressBar, address: usize) void {
     if (b.been.items.len == 0 or b.been.items[b.at] != address) {
         if (b.been.items.len > 0) b.been.shrinkRetainingCapacity(b.at + 1);
-        // Out of memory, it can't be gone back to
+        // Without memory, Back skips it
         if (b.been.append(b.shared.a, address)) b.at = b.been.items.len - 1 else |_| {}
     }
     b.say(address);
@@ -69,13 +66,13 @@ fn goBack(b: *AddressBar, to: usize) usize {
     return b.been.items[to];
 }
 
-/// Where it's been told to go since this was last asked.
+/// Where to go, since last called.
 pub fn went(b: *AddressBar) ?usize {
     defer b.to = null;
     return b.to;
 }
 
-/// In the toolbar `t`, with what's wrong at the top of `ui`, a column without gaps.
+/// In the toolbar `t`. Problems go at the top of `ui`, a column without gaps.
 pub fn build(b: *AddressBar, a: std.mem.Allocator, ui: Ui.View, t: Ui.View) !void {
     t.with(.{ .key = .from("back"), .tone = .quiet, .icon = .from("chevron-left"), .enabled = b.canBack(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Back", b.shared.keys.panel.now.back.slice()) catch "") }).button("", .init(b, back));
     t.with(.{ .key = .from("forward"), .tone = .quiet, .icon = .from("chevron-right"), .enabled = b.canForward(), .marked = true, .tip = .from(lib_view.keys.tipped(a, "Forward", b.shared.keys.panel.now.forward.slice()) catch "") }).button("", .init(b, forward));
@@ -124,7 +121,6 @@ fn ask(b: *AddressBar) void {
     b.asked +%= 1;
 }
 
-/// Looks up the typed text, or shows the problem and returns null.
 fn find(b: *AddressBar) ?usize {
     const text = std.mem.trim(u8, b.text.get(), " \t");
     if (text.len == 0) return null;
@@ -135,7 +131,7 @@ fn find(b: *AddressBar) ?usize {
     };
 }
 
-/// Parses an address like in the rows, in hex without `0x`.
+/// Parses an address as rows show it, in hex without `0x`.
 pub fn bare(text: []const u8) ?usize {
     if (!std.ascii.isDigit(text[0])) return null;
     return std.fmt.parseInt(usize, text, 16) catch null;

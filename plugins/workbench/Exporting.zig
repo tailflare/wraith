@@ -1,4 +1,4 @@
-//! The export dialog: what the project's packed as, which games it's for, and what's wrong with it. Tool thread only.
+//! The export dialog: how it's packed, its games and any problems. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -26,41 +26,39 @@ const readme = "README.md";
 
 shared: *Shared,
 
-/// The plugin and its games as changed here, in `arena`. Only the project's once it's exported.
+/// For the plugin and games as changed here. The project gets them on export.
 arena: std.heap.ArenaAllocator,
 plugin: W.Plugin = .{ .title = .empty, .version = .empty },
 games: []const W.PluginGame = &.{},
 
-/// Its library's, as typed. Empty for one from its author and title.
+/// Typed. If empty, made from the author and title.
 name: Text = .{},
 
-/// Its id, as typed. Empty for one from its owner and title.
+/// Typed. If empty, made from the owner and title.
 id: Text = .{},
 
-/// Whose the last one exported was. Empty for its author.
+/// The last export's. Empty for the author.
 owner: Text = .{},
 
-/// The player's games, this one first, in `known_arena`.
+/// The player's games, this one first. `known` is in `known_arena`.
 asking: Games = .none,
 known_arena: std.heap.ArenaAllocator,
 known: []const W.PluginGame = &.{},
 
-/// Its games with every id the site has, once asked for.
+/// Its games with all the site's ids.
 updating: Games = .none,
 
-/// What it was last exported as.
+/// As last exported.
 last_name: Text = .{},
 last_version: Text = .{},
 
-/// What was added to its needs.
 added: Text = .{},
 
-/// Of the project's.
 files: usize = 0,
 tweaks: usize = 0,
 has_readme: bool = false,
 
-/// What it's to depend on, null without the memory for it.
+/// Draws its dependencies. Null if out of memory.
 dependencies: ?*Dependencies = null,
 
 pub fn init(shared: *Shared) Exporting {
@@ -76,7 +74,7 @@ pub fn deinit(x: *Exporting) void {
     for ([_]*Text{ &x.name, &x.id, &x.owner, &x.last_name, &x.last_version, &x.added }) |t| t.deinit();
 }
 
-/// Starts from what the project says. `game` is what this one's called. `path`, the last file used, becomes where it went last, or a new one beside it.
+/// Starts from the project. `path` is the last file used, and becomes the last export's or a new one beside it.
 pub fn open(x: *Exporting, game: []const u8, path: *Text) !void {
     const api = x.shared.api;
     if (x.dependencies == null) x.dependencies = Dependencies.open(x.shared.a, api) catch null;
@@ -97,7 +95,7 @@ pub fn open(x: *Exporting, game: []const u8, path: *Text) !void {
     try x.owner.set(x.shared.a, exporter.owner.slice());
     try x.id.set(x.shared.a, plugin.id.slice());
 
-    // Till it's exported, its name was made for it
+    // Until exported, its name was only generated
     try x.name.set(x.shared.a, if (is_new) "" else try p.name());
     try x.use(a, &plugin);
 
@@ -122,7 +120,7 @@ pub fn open(x: *Exporting, game: []const u8, path: *Text) !void {
     x.count();
 }
 
-/// Adds what its files use to its needs.
+/// Adds what the files use as dependencies.
 fn use(x: *Exporting, a: Allocator, plugin: *W.Plugin) !void {
     const uses = try copied(a, x.shared.api.project().uses());
     x.added.clear();
@@ -144,7 +142,7 @@ fn count(x: *Exporting) void {
     for (api.tweaks().list()) |*t| x.tweaks += @intFromBool(t.plugin.len == 0 and t.kind == .tweak);
 }
 
-/// Copies these, which can be in what was here before.
+/// Copies both first, as they can be in the old `arena`.
 fn keep(x: *Exporting, plugin: W.Plugin, games: []const W.PluginGame) !void {
     var next: std.heap.ArenaAllocator = .init(x.shared.a);
     errdefer next.deinit();
@@ -166,20 +164,19 @@ pub fn follow(x: *Exporting) void {
     x.known = copied(x.known_arena.allocator(), @as([]const W.PluginGame, found)) catch &.{};
 }
 
-/// What to export it as, in `a`.
 pub fn identity(x: *const Exporting, a: Allocator) !Edits.Identity {
     var plugin = x.plugin;
     plugin.id = .from(try x.idNow(a));
     return .{ .name = try x.nameNow(a), .plugin = plugin, .games = x.games };
 }
 
-/// Its library's name, in `a` or its text.
+/// In `a` or the typed text.
 pub fn nameNow(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const u8 {
     const typed = std.mem.trim(u8, x.name.get(), " ");
     return if (typed.len > 0) typed else names.nameFor(a, x.plugin.author.slice(), x.plugin.title.slice());
 }
 
-/// It was exported to `path`, so the next starts from this.
+/// Call after exporting, so the next export starts from this.
 pub fn done(x: *Exporting, path: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(x.shared.a);
     defer arena.deinit();
@@ -191,13 +188,11 @@ pub fn done(x: *Exporting, path: []const u8) void {
     settings.of(Saved.LastExport).set(.{ .path = .from(path), .name = .from(name), .version = x.plugin.version });
 }
 
-// Its games
-
-/// The one it's running in, as far as Wraith knows here.
+/// As far as Wraith knows it.
 fn thisGame(x: *const Exporting, a: Allocator, called: []const u8) !W.PluginGame {
     const about = x.shared.api.about();
     const id = if (about.install.get()) |in| in.id.slice() else "";
-    // A game added by hand has one only on this PC
+    // A game added by hand has an id only for this PC
     const has_id = id.len > 0 and !std.mem.startsWith(u8, id, "local.");
     const exes = [_]skry.String{.from(try a.dupe(u8, std.fs.path.basename(about.exe.slice())))};
     const ids = [_]skry.String{.from(try a.dupe(u8, id))};
@@ -214,7 +209,7 @@ fn thisGame(x: *const Exporting, a: Allocator, called: []const u8) !W.PluginGame
     };
 }
 
-/// They're the same game: they share an id or an exe.
+/// Whether they share an id or an exe.
 fn isKnownBy(g: *const W.PluginGame, known: *const W.PluginGame) bool {
     for (g.ids.slice()) |id| if (has(known.ids.slice(), id.slice())) return true;
     for (g.exes.slice()) |exe| if (has(known.exes.slice(), exe.slice())) return true;
@@ -226,11 +221,11 @@ fn has(all: []const skry.String, one: []const u8) bool {
     return false;
 }
 
-/// In the list to add one from, besides the index of a known one.
+/// Choices of games to add, besides a known game's index.
 const every_on_engine = -1;
 const another = -2;
 
-/// The player's games that aren't in it, then others. In `a`.
+/// The player's games that aren't added, then the other choices. In `a`.
 fn offered(x: *const Exporting, a: Allocator) ![]const Ui.Choice {
     var out: std.ArrayList(Ui.Choice) = .empty;
     for (x.known, 0..) |*k, i| {
@@ -263,7 +258,7 @@ fn putGame(x: *Exporting, which: i64) !void {
         g.engine = e.id;
     } else if (which >= 0 and which < x.known.len) {
         g = x.known[@intCast(which)];
-        // Wraith finds it by itself
+        // Wraith detects the engine
         g.engine = .empty;
     }
     try x.keep(x.plugin, try std.mem.concat(a, W.PluginGame, &.{ x.games, &.{g} }));
@@ -289,7 +284,7 @@ fn followIds(x: *Exporting) void {
     x.putIds(found) catch |err| std.log.err("can't update the game ids: {t}", .{err});
 }
 
-/// Gives its games the ids `found` has. Any put elsewhere or renamed since it was asked is left.
+/// Gives its games the ids in `found`. Skips those moved or renamed since.
 fn putIds(x: *Exporting, found: []const W.PluginGame) !void {
     const games = try x.shared.a.dupe(W.PluginGame, x.games);
     defer x.shared.a.free(games);
@@ -303,7 +298,7 @@ fn setPlugin(x: *Exporting, to: W.Plugin) void {
     x.keep(to, x.games) catch |err| std.log.warn("can't change the plugin: {t}", .{err});
 }
 
-/// One of its games in the dialog, for its handler.
+/// One of its games, for handlers.
 const At = struct {
     x: *Exporting,
     i: usize,
@@ -341,16 +336,13 @@ fn archOf(g: *const W.PluginGame) u32 {
     return if (x64 == x86) 0 else if (x64) 1 else 2;
 }
 
-// The dialog
-
 const Problem = struct {
     text: []const u8,
 
-    /// It can't be exported till it's fixed.
+    /// It must be fixed before exporting.
     stops: bool,
 };
 
-/// What's wrong with it, in `a`.
 fn problems(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const Problem {
     var out: std.ArrayList(Problem) = .empty;
     const p = &x.plugin;
@@ -371,7 +363,7 @@ fn problems(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const Proble
     return out.items;
 }
 
-/// In `a` or its text. Empty without a title.
+/// In `a` or the typed text. Empty without a title.
 fn idNow(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const u8 {
     const typed = std.mem.trim(u8, x.id.get(), " ");
     return if (typed.len > 0) typed else x.idMade(a);
@@ -381,13 +373,13 @@ fn idMade(x: *const Exporting, a: Allocator) error{OutOfMemory}![]const u8 {
     return names.idFor(a, if (x.owner.get().len > 0) x.owner.get() else x.plugin.author.slice(), x.plugin.title.slice());
 }
 
-/// Nothing stops it. In `a`.
+/// Nothing stops the export. Allocates in `a`.
 pub fn isReady(x: *const Exporting, a: Allocator) bool {
     for (x.problems(a) catch return false) |p| if (p.stops) return false;
     return true;
 }
 
-/// All but its path. `a` lasts until the next build.
+/// All but the path. `a` lasts until the next build.
 pub fn build(x: *Exporting, a: Allocator, ui: Ui.View) !void {
     const api = x.shared.api;
     const in = ui.with(.{ .key = .from("what") }).scroll(440);
@@ -425,7 +417,7 @@ pub fn build(x: *Exporting, a: Allocator, ui: Ui.View) !void {
 fn describeGame(x: *Exporting, a: Allocator, ui: Ui.View, g: *const W.PluginGame, i: usize) !void {
     const in = ui.with(.{ .key = .from(units.say(a, "game {d}", .{i})), .size = .small }).section(g.name.slice());
     const corner = in.corner();
-    // Pushes it to the right
+    // Pushes the next button right
     corner.with(.{ .key = .from("space"), .grow = 1 }).text("");
     corner.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try handlers.press(a, removeGame, .{ x, i }));
     const at = try a.create(At);

@@ -1,4 +1,4 @@
-//! Files used in the game's process, recorded and replaced by hooking ntdll's file calls. `PluginGameFiles` is `Wraith.GameFiles`.
+//! Records and replaces the files the game uses, by hooking ntdll. `PluginGameFiles` is `Wraith.GameFiles`.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -51,26 +51,25 @@ pub const State = struct {
     hooks: std.enums.EnumArray(Function, os.atomic.Value(?*Hook)) = .initFill(.init(null)),
     all_hooked: bool = true,
 
-    /// Running file reads and writes. Only these are waited for, as a pipe's may never end.
+    /// Running reads and writes. Only files' are waited for, as a pipe's may never end.
     moving: os.atomic.Value(u32) = .init(0),
 
     closing: os.atomic.Value(bool) = .init(false),
 };
 
-/// The one hooked, for the detours. One at a time.
+/// For the detours.
 var active: os.atomic.Value(?*State) = .init(null);
 
 /// Close comes first, so an old handle is never mistaken for a new one.
 const Function = enum { NtClose, NtDuplicateObject, NtCreateFile, NtOpenFile, NtReadFile, NtWriteFile, NtCreateSection, NtQueryAttributesFile, NtQueryFullAttributesFile };
 
-/// The original functions.
 var originals: std.enums.EnumArray(Function, usize) = .initFill(0);
 
 fn original(comptime f: Function) @field(N, @tagName(f) ++ "_fn") {
     return @ptrFromInt(originals.get(f));
 }
 
-/// Hooks them all. Ones that fail are logged and not recorded.
+/// Failed hooks are logged, and those calls go unrecorded.
 pub fn start(g: *GameFiles, a: std.mem.Allocator) void {
     g.state = create(a) catch return log.err("can't see the game's files, out of memory", .{});
     const s = g.state.?;
@@ -100,7 +99,7 @@ fn add(ntdll: ?usize, comptime f: Function) !*Hook {
     };
 }
 
-/// Puts them back. False if a thread never left one, and then this stays.
+/// False if a thread never left a hook, so this can't be freed.
 pub fn deinit(g: *GameFiles) bool {
     const s = g.state orelse return true;
     s.closing.store(true, .seq_cst);
@@ -140,12 +139,12 @@ fn number(h: F.HANDLE) usize {
     return @bitCast(@backingInt(h));
 }
 
-/// The caller's pointers were bad, so they can't be read here either.
+/// The caller's pointers were bad.
 fn isUnreadable(status: F.NTSTATUS) bool {
     return status == F.STATUS_ACCESS_VIOLATION or status == F.STATUS_DATATYPE_MISALIGNMENT;
 }
 
-/// For reads and writes. Only sends real files to `detour`, as other handles may block forever.
+/// Only sends real files to `detour`, as others may block forever.
 fn Moving(comptime f: Function) type {
     return struct {
         fn begin(_: *anyopaque, cpu: *W.Cpu) void {
@@ -161,17 +160,17 @@ fn Moving(comptime f: Function) type {
             if (is_x86) cpu.eip = @intFromPtr(&detour) else cpu.rip = @intFromPtr(&detour);
         }
 
-        /// From `begin`, which counted it.
+        /// From `begin`, already counted in `moving`.
         fn detour(handle: F.HANDLE, event: F.HANDLE, apc: ?*anyopaque, context: ?*anyopaque, io: *IO_STATUS_BLOCK, buffer: *anyopaque, len: u32, offset: ?*i64, key: ?*u32) callconv(.winapi) F.NTSTATUS {
             const s = active.load(.acquire).?;
             defer _ = s.moving.fetchSub(1, .seq_cst);
             const file = s.record.handles.get(number(handle));
-            // Whatever was hooked before this, or the real one
+            // Another hook, or the original
             const next: @field(N, @tagName(f) ++ "_fn") = @ptrFromInt(s.hooks.getPtr(f).load(.acquire).?.next().load(.acquire));
             const status = next(handle, event, apc, context, io, buffer, len, offset, key);
             const x = file orelse return status;
             if (!ok(status) or isEnding()) return status;
-            // One that isn't done may be at any time, and its block gone
+            // A pending call can end any time, and `io` with it
             const bytes = if (status == F.STATUS_PENDING) len else @min(io.Information, len);
             s.record.moved(x, if (f == .NtReadFile) .read else .write, bytes, if (offset) |o| @max(o.*, -1) else -1);
             return status;
@@ -179,17 +178,17 @@ fn Moving(comptime f: Function) type {
     };
 }
 
-/// What a plugin gives the game in place of a file. Stays where it is until `done`.
+/// A plugin's file for the game. Don't move it until `done`.
 const Instead = struct {
     given: ?FileOffers.Given = null,
 
-    /// Windows' name for it.
+    /// NT path.
     name: []u16 = &.{},
 
     text: F.UNICODE_STRING = undefined,
     to: N.OBJECT_ATTRIBUTES = undefined,
 
-    /// What to open, which is `named` if it's the game's own. Null if it's missing.
+    /// What to open, or `named` for the game's own. Null if it should be missing.
     fn find(x: *Instead, named: *N.OBJECT_ATTRIBUTES, options: u32, how: FileOffers.How) ?*N.OBJECT_ATTRIBUTES {
         const s = active.load(.acquire) orelse return named;
         // FILE_DIRECTORY_FILE and FILE_OPEN_BY_FILE_ID
@@ -232,7 +231,7 @@ const Instead = struct {
         return name;
     }
 
-    /// Before Windows has looked, a bad caller's pointers can go nowhere.
+    /// Windows hasn't checked the caller's pointers yet.
     fn isReadable(named: *const N.OBJECT_ATTRIBUTES) bool {
         const it = mem.probe.load(N.OBJECT_ATTRIBUTES, @intFromPtr(named)) orelse return false;
         const name = mem.probe.load(F.UNICODE_STRING, @intFromPtr(it.ObjectName orelse return false)) orelse return false;
@@ -242,9 +241,8 @@ const Instead = struct {
     }
 };
 
-/// Whether a call with these can change the file.
 fn canWrite(access: u32, disposition: u32) bool {
-    // FILE_WRITE_DATA, FILE_APPEND_DATA, DELETE, GENERIC_ALL, GENERIC_WRITE. Then anything but FILE_OPEN and FILE_OPEN_IF empties or makes it
+    // FILE_WRITE_DATA, FILE_APPEND_DATA, DELETE, GENERIC_ALL, GENERIC_WRITE. All but FILE_OPEN and FILE_OPEN_IF empty or create the file
     return access & 0x5001_0006 != 0 or (disposition != 1 and disposition != 3);
 }
 
@@ -296,7 +294,7 @@ const detours = struct {
         r.checked(named, @bitCast(@backingInt(status)), by);
     }
 
-    /// Out of the table first, as another thread can be given the same handle as soon as it's closed.
+    /// Forgets the handle first, as another thread can get the same one once it's closed.
     fn NtClose(handle: F.HANDLE) callconv(.winapi) F.NTSTATUS {
         const r = holding(handle) orelse return original(.NtClose)(handle);
         const file = r.handles.take(number(handle));
@@ -308,7 +306,7 @@ const detours = struct {
     fn NtDuplicateObject(from_process: F.HANDLE, from: F.HANDLE, to_process: F.HANDLE, to: ?*F.HANDLE, access: u32, attributes: u32, options: u32) callconv(.winapi) F.NTSTATUS {
         const this: usize = std.math.maxInt(usize);
         const r = (if (number(from_process) == this) holding(from) else null) orelse return original(.NtDuplicateObject)(from_process, from, to_process, to, access, attributes, options);
-        // DUPLICATE_CLOSE_SOURCE, which closes it even if it can't be duplicated
+        // DUPLICATE_CLOSE_SOURCE closes it even on failure
         const closes = options & 1 != 0;
         const file = if (closes) r.handles.take(number(from)) else r.handles.get(number(from));
         const status = original(.NtDuplicateObject)(from_process, from, to_process, to, access, attributes, options);
@@ -318,7 +316,6 @@ const detours = struct {
         return status;
     }
 
-    /// Null if it isn't a file's, whoever's closing it.
     fn holding(handle: F.HANDLE) ?*Record {
         const s = active.load(.acquire) orelse return null;
         return if (s.record.handles.get(number(handle)) == null or isEnding()) null else &s.record;
@@ -340,7 +337,7 @@ const tests = struct {
     const Test = struct {
         const none = sys.none(F.HANDLE);
 
-        /// What a file that can't be opened gives.
+        /// From a failed open.
         const invalid: F.HANDLE = @fromBackingInt(-1);
 
         fn open(path: [:0]const u16, writes: bool) F.HANDLE {
@@ -353,7 +350,7 @@ const tests = struct {
             return null;
         }
 
-        /// In a read that only finishes after a write.
+        /// Reads a pipe until it's written.
         const Waiter = struct {
             pipe: F.HANDLE = none,
             got: u32 = 0,
@@ -364,7 +361,6 @@ const tests = struct {
             }
         };
 
-        /// As Wraith would.
         const Ours = struct {
             path: [:0]const u16,
 
@@ -418,7 +414,7 @@ const tests = struct {
         try testing.expect(sys.ok(F.CloseHandle(mapping)));
         try testing.expect(sys.ok(F.CloseHandle(second)));
 
-        // From a folder's handle, by another case
+        // By a folder's handle, in other case
         const inside = try tmp.dir.openFile(testing.io, "SAVED.DAT", .{});
         inside.close(testing.io);
 
@@ -482,7 +478,7 @@ const tests = struct {
         return .{ .kind = .path, .scope = .empty, .text = .from(path), .value = 0 };
     }
 
-    /// One plugin's answers, asked about what's in `folder`.
+    /// Answers for files in `folder`.
     const Answering = struct {
         folder: []const u8,
         bytes: W.Bytes,
@@ -495,7 +491,7 @@ const tests = struct {
             if (request.writes) _ = x.wrote.fetchAdd(1, .monotonic);
             x.thread.store(os.thread.currentId(), .monotonic);
             const path = request.path.slice();
-            // The game's own, as it's this plugin's
+            // The game's own file, as the plugin opens it
             const at = std.unicode.wtf8ToWtf16LeAllocZ(testing.allocator, path) catch unreachable;
             defer testing.allocator.free(at);
             const own = Test.open(at, false);
@@ -529,7 +525,7 @@ const tests = struct {
         defer testing.expect(g.deinit()) catch unreachable;
         defer for (&h.plugins) |*p| p.unload();
         for ([_][]const u8{ "one", "two", "own", "gone" }) |name| try tmp.dir.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.txt", .{name}), .data = name });
-        // What an ended game left, and another's
+        // From an ended game, and something else
         try tmp.dir.createDirPath(testing.io, "cache/replaced/4294967292/1");
         try tmp.dir.createDirPath(testing.io, "cache/replaced/other");
         g.start(testing.allocator);
@@ -560,7 +556,7 @@ const tests = struct {
                 return std.unicode.wtf8ToWtf16LeAllocZ(x.a, try x.at(name));
             }
 
-            /// What it reads and checks is `want`, or null if it isn't there.
+            /// The game should read `want`, or nothing if null.
             fn expect(x: @This(), name: []const u8, want: ?[]const u8) !void {
                 const there = Files.GetFileAttributesW(try x.wide(name)) != Files.INVALID_FILE_ATTRIBUTES;
                 try testing.expectEqual(want != null, there);
@@ -577,7 +573,7 @@ const tests = struct {
         const game: Game = .{ .a = a, .folder = folder };
         try game.expect("one.txt", "one");
 
-        // Another file, one that never was, and a missing one
+        // With another file, a new one, and nothing
         const other = first.replace(try game.at("ONE.txt"), .of(.{ .path = .from(try game.at("two.txt")) }));
         try game.expect("one.txt", "two");
         const made = second.replace(try game.at("new.txt"), .of(.{ .data = try bytes.reader(.{ .bytes = .from("made"), .owner = .none }) }));
@@ -587,7 +583,7 @@ const tests = struct {
         gone.drop();
         try game.expect("one.txt", "two");
 
-        // What it writes goes there too, but not to data
+        // The game's writes go there too, except to data
         const saved = Test.open(try game.wide("one.txt"), true);
         var hello = "hello".*;
         var n: u32 = 0;
@@ -595,7 +591,6 @@ const tests = struct {
         _ = F.CloseHandle(saved);
         try testing.expectEqualStrings("hello", try tmp.dir.readFileAlloc(testing.io, "two.txt", a, .unlimited));
 
-        // Whose it was
         const listed = Test.find(g.list().slice(), "\\one.txt").?;
         try testing.expectEqualStrings("example.first", listed.replacedBy.slice());
         const last = for (0..g.activity().len) |i| {
@@ -605,7 +600,7 @@ const tests = struct {
         } else return error.NotSeen;
         try testing.expectEqualStrings("example.second", last.replacedBy.slice());
 
-        // Asked, on another thread, and only for what fits
+        // On another thread, only for files that fit
         var answering: Answering = .{ .folder = folder, .bytes = bytes };
         const types = [_]skry.String{.from("TXT")};
         const asked = second.intercept(.{ .folder = .from(folder), .types = .from(&types) }, .init(&answering, Answering.answer));
@@ -626,7 +621,7 @@ const tests = struct {
         try testing.expectEqual(os.thread.currentId(), answering.thread.load(.monotonic));
         here.drop();
 
-        // What replaces a source's assets, by their paths in its folder
+        // A source's assets, by path in its folder
         try tmp.dir.createDirPath(testing.io, "data/in");
         for ([_][]const u8{ "a", "b" }) |name| try tmp.dir.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "data/in/{s}.pkg", .{name}), .data = name });
         var its: [2]PluginAssets = undefined;
@@ -652,7 +647,7 @@ const tests = struct {
         const hidden = its[1].replace(ids[0], .of(.missing));
         try game.expect("data/in/a.pkg", null);
         hidden.drop();
-        // It says when they're used
+        // The plugin reports uses
         source.asFiles(.{ .folder = .from(try game.at("data")), .types = .from(&kinds), .saysUsed = false });
         const again = its[1].replace(ids[0], .of(.{ .data = try bytes.reader(.{ .bytes = .from("changed"), .owner = .none }) }));
         const count = assets.done.count;
@@ -665,7 +660,7 @@ const tests = struct {
         source.drop();
         try game.expect("data/in/a.pkg", "a");
 
-        // A DLL, and what's asked as one loads
+        // A DLL, and files opened as it loads
         const system = try std.unicode.wtf8ToWtf16LeAllocZ(a, try game.at("example.dll"));
         const real = first.replace(try game.at("example.dll"), .of(.{ .path = .from("C:\\Windows\\System32\\msimg32.dll") }));
         const as_loads = second.intercept(.{ .folder = .from(folder) }, .init(&answering, Answering.answer));
@@ -680,7 +675,7 @@ const tests = struct {
         real.drop();
         other.drop();
 
-        // Its copies go with it, as others' of games that ended did
+        // The cache goes too, and ended games' files
         try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "cache/replaced/4294967292", .{}));
         try tmp.dir.access(testing.io, "cache/replaced/other", .{});
         made.drop();

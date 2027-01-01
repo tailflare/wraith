@@ -25,76 +25,70 @@ const Changed = wraith.skry.Result(W.CatalogError, wraith.skry.Slice(W.PluginCha
 shared: *Shared,
 asking: Asking = .nothing,
 
-/// What to do once it's saved or discarded.
+/// What to do after saving or discarding.
 then: Then = .empty,
 
-/// The package's path, as typed. Remembered for the next time.
+/// Typed, and remembered for next time.
 path: Text = .{},
 
 exporting: Exporting,
 
-/// How many times the first of them has been focused.
+/// Times a dialog's first field was focused.
 asked: u32 = 0,
 
 reading: Reading = .none,
 installing: Installing = .none,
 
-/// The package's path, being picked.
+/// Picks the package's path.
 picking: Picked = .none,
 
-/// It's what the project depends on that's being installed, not `package`.
+/// Installs what the project depends on, not `package`.
 is_needed: bool = false,
 
-/// The package to confirm, if it's one, in `arena`.
+/// Holds the package to confirm.
 arena: std.heap.ArenaAllocator,
 package: ?W.PluginPackage = null,
 
-/// What to confirm has, and which of its paths are also in the project, in `arena` or the project's.
+/// The import to confirm, and its paths already in the project. In `arena` or the project's memory.
 import: Edits.Import = .{},
 both: []const []const u8 = &.{},
 
-/// There's nothing in the project to add it to.
+/// The project is empty, so there's nothing to add to.
 is_first: bool = false,
 
-/// The project's files become its.
+/// Replaces files already in the project.
 takes: bool = false,
 
-/// Why the last couldn't be, else empty, or how it went.
+/// Why the last action failed, and how it went.
 problem: Text = .{},
 told: Text = .{},
 
-/// The game's title, once it's known.
 game: Text = .{},
 
 const Then = enum {
     empty,
     revert,
 
-    /// It becomes `import`.
     import,
 };
 
 const Asking = enum {
     nothing,
 
-    /// Whether what isn't saved can go.
+    /// Asks if unsaved changes can go.
     unsaved,
 
-    /// Which file.
     open,
 
-    /// Whether to install a package or edit it.
     package,
 
-    /// Whether it's added to the project or replaces it.
     editing,
 
     exporting,
 
-    /// It's done, with something to say of it.
+    /// Done, with how it went.
     told,
 
-    /// It failed, which is shown until it's closed.
     failed,
 };
 
@@ -111,7 +105,7 @@ pub fn deinit(f: *File) void {
     for ([_]*Text{ &f.path, &f.problem, &f.told, &f.game }) |t| t.deinit();
 }
 
-/// The package is done with.
+/// Call once done with the package.
 fn drop(f: *File) void {
     f.package = null;
     f.import = .{};
@@ -140,12 +134,12 @@ fn newFile(f: *File) void {
     f.shared.new_file = true;
 }
 
-/// If there's anything to save.
+/// Does nothing if nothing changed.
 pub fn save(f: *File) void {
     if (f.isIdle() and f.shared.project.unsaved()) f.start(.save);
 }
 
-/// What replaces all there is, so it asks first if that isn't saved.
+/// For actions that replace the project. Asks first if there are unsaved changes.
 fn want(f: *File, what: Then) void {
     f.then = what;
     if (!f.shared.project.unsaved()) return f.go();
@@ -153,7 +147,6 @@ fn want(f: *File, what: Then) void {
     f.asking = .unsaved;
 }
 
-/// On to `then`.
 fn go(f: *File) void {
     f.asking = .nothing;
     switch (f.then) {
@@ -188,7 +181,7 @@ pub fn fail(f: *File, err: anyerror) void {
     }
 }
 
-/// Cleans up the typed path, and adds `.wrp` if there's no extension, or no other can be written. Explorer copies paths in quotes.
+/// Removes Explorer's quotes. Adds `.wrp` without an extension, or when exporting to another.
 fn settlePath(f: *File) !void {
     const a = f.shared.a;
     const typed = std.mem.trim(u8, f.path.get(), " \"");
@@ -221,7 +214,6 @@ fn identify(f: *File) !void {
     try f.shared.project.identify(try f.exporting.identity(arena.allocator()));
 }
 
-/// Asks for the path of what's imported or exported.
 fn browse(f: *File) void {
     if (!f.isIdle() or f.picking.table != null) return;
     f.startBrowse() catch |err| f.fail(err);
@@ -255,7 +247,6 @@ fn installIt(f: *File) void {
     f.installing = f.shared.api.plugins().installPackage(f.path.get());
 }
 
-/// Its files are to be the project's.
 fn edit(f: *File) void {
     if (f.is_first) return f.startFresh();
     f.problem.clear();
@@ -266,7 +257,7 @@ fn merge(f: *File) void {
     f.finish(f.shared.project.merge(f.import, f.takes));
 }
 
-/// Imported, with how many address names were taken.
+/// `how` is the number of address names already taken.
 fn finish(f: *File, how: anyerror!usize) void {
     const taken = how catch |err| return f.fail(err);
     f.asking = .nothing;
@@ -293,7 +284,7 @@ fn tell(f: *File, comptime fmt: []const u8, args: anytype) void {
     f.asking = .told;
 }
 
-/// Checks running operations, each frame.
+/// Call each frame.
 pub fn follow(f: *File) void {
     f.exporting.follow();
     if (f.shared.project.ended()) |how| f.did(how);
@@ -305,7 +296,7 @@ pub fn follow(f: *File) void {
     f.drop();
 }
 
-/// Says what the project needed that wasn't here, after anything still said of the import.
+/// Says what was installed, after any message from the import.
 fn gotNeeded(f: *File, changes: anyerror![]W.PluginChange) !void {
     var arena: std.heap.ArenaAllocator = .init(f.shared.a);
     defer arena.deinit();
@@ -318,7 +309,7 @@ fn gotNeeded(f: *File, changes: anyerror![]W.PluginChange) !void {
     f.tell("{s}Installed what it needs: {s}.", .{ before, try std.mem.join(a, ", ", ids) });
 }
 
-/// Says it is, and what it needed that wasn't.
+/// Says what else was installed.
 fn installed(f: *File, changes: []const W.PluginChange) !void {
     var arena: std.heap.ArenaAllocator = .init(f.shared.a);
     defer arena.deinit();
@@ -345,7 +336,6 @@ fn did(f: *File, how: anyerror!void) void {
     f.asking = .nothing;
 }
 
-/// Asks what to do with `import`.
 fn confirm(f: *File) !void {
     f.takes = false;
     f.is_first = f.shared.project.isEmpty();
@@ -355,13 +345,12 @@ fn confirm(f: *File) !void {
 
 fn took(f: *File, got: anyerror!W.PluginPackage) !void {
     const package = try got;
-    // It only exists until this thread gets something else
+    // Only valid until this thread's next call
     f.package = try copied(f.arena.allocator(), package);
     f.import = try Edits.fromPackage(f.arena.allocator(), &f.package.?);
     try f.confirm();
 }
 
-/// Empty without the memory for it.
 pub fn gameName(f: *File) []const u8 {
     if (f.game.get().len == 0) f.nameGame() catch {};
     return f.game.get();
@@ -373,13 +362,11 @@ fn nameGame(f: *File) !void {
     try f.game.set(f.shared.a, if (install.len > 0) install else std.fs.path.stem(about.exe.slice()));
 }
 
-// Dialogs
-
 const wide = 480;
 const wider = 600;
 const label_w = 60;
 
-/// Covers everything while it's open. `a` lasts until the next build.
+/// Covers everything. `a` lasts until the next build.
 pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     if (f.asking == .nothing) return;
     const d = ui.with(.{ .key = .from(@tagName(f.asking)), .width = if (f.asking == .exporting) wider else wide }).dialog(f.heading(), .init(f, cancel));
@@ -391,7 +378,6 @@ pub fn build(f: *File, a: std.mem.Allocator, ui: Ui.View) !void {
     if (f.asking == .editing and f.both.len > 0) d.toggle("Replace existing", f.takes, .init(f, setTakes));
     body.say(.danger, f.problem.get());
     const row = d.with(.{ .key = .from("answers"), .spacing = 6 }).row();
-    // Shown while it's busy
     row.with(.{ .key = .from("busy"), .grow = 1, .tone = .quiet }).text(if (f.isIdle()) "" else "Working...");
     f.answers(row);
 }
@@ -405,7 +391,7 @@ const Body = struct {
         if (text.len > 0) b.ui.with(.{ .tone = tone }).text(text);
     }
 
-    /// The first has the keyboard each time it's asked for.
+    /// The first field gets the keyboard when the dialog opens.
     fn line(b: *const Body, label: []const u8, hint: []const u8, text: *Text, first: bool) !void {
         const row = b.ui.with(.{ .key = .from(label) }).row();
         row.with(.{ .width = label_w, .tone = .soft }).text(label);
@@ -427,7 +413,7 @@ fn entered(f: *File, _: []const u8) void {
     if (f.asking == .open) f.read() else f.exportIt();
 }
 
-/// Everything needed is filled in.
+/// All needed fields are filled in.
 fn isReady(f: *const File) bool {
     if (!f.isIdle() or f.path.get().len == 0) return false;
     if (f.asking != .exporting) return true;
@@ -436,7 +422,7 @@ fn isReady(f: *const File) bool {
     return f.exporting.isReady(arena.allocator());
 }
 
-/// Not while it's under way.
+/// Does nothing during an operation.
 fn cancel(f: *File) void {
     if (!f.isIdle()) return;
     f.asking = .nothing;
@@ -492,7 +478,7 @@ fn saysBoth(f: *const File, a: std.mem.Allocator) []const u8 {
     return units.say(a, "The project already has a different {s}.{s}", .{ listed, if (f.takes) " Your changes to it will be lost." else "" });
 }
 
-/// A built package has nothing to edit.
+/// A built package can't be edited.
 fn canEdit(f: *const File) bool {
     const p = if (f.package) |*x| x else return true;
     return p.plugin.native.get() == null and p.plugin.dotnet.get() == null;

@@ -6,10 +6,10 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Picked = @This();
 
-/// Where it was started, or null for nothing.
+/// Where it was started, or null for none.
 from: ?usize = null,
 
-/// Where it's got to, which the keyboard moves.
+/// Where it ends, which the keyboard moves.
 at: usize = 0,
 
 pub fn first(p: Picked) ?usize {
@@ -24,13 +24,13 @@ pub fn has(p: Picked, address: usize) bool {
     return address >= (p.first() orelse return false) and address <= p.last().?;
 }
 
-/// To `address`: just that, or all from where it was started with `more`.
+/// Selects only `address`, or extends to it with `more`.
 pub fn to(p: *Picked, address: usize, more: bool) void {
     if (p.from == null or !more) p.from = address;
     p.at = address;
 }
 
-/// Moves the selection with the arrow keys and others, or extends it with Shift, up to `most`. The view has `rows` of `per`. Returns whether it moved.
+/// Moves it with the arrow keys and others, or extends it with Shift, up to `most`. The view has `rows` of `per` bytes. True if it moved.
 pub fn step(p: *Picked, d: Ui.Draw, per: usize, rows: usize, most: usize) bool {
     const row: isize = @intCast(per);
     const in_row: isize = @intCast(p.at % per);
@@ -47,7 +47,7 @@ pub fn step(p: *Picked, d: Ui.Draw, per: usize, rows: usize, most: usize) bool {
     return any;
 }
 
-/// The first address shown, so that where it's got to is in sight.
+/// The first address to show so its end is visible.
 pub fn reveal(p: Picked, top: usize, per: usize, rows: usize) usize {
     const row = std.mem.alignBackward(usize, p.at, per);
     if (row < top) return row;

@@ -7,7 +7,7 @@ pub fn write(w: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
     for (bytes, 0..) |one, i| try w.print("{s}{X:0>2}", .{ if (i == 0) "" else " ", one });
 }
 
-/// As `write`, in `a`'s memory.
+/// Like `write`, in `a`.
 pub fn say(a: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}![]const u8 {
     var w: std.Io.Writer.Allocating = .init(a);
     errdefer w.deinit();
@@ -15,7 +15,7 @@ pub fn say(a: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}![]const u
     return w.toOwnedSlice();
 }
 
-/// `48 8B 05` or `488B05`, with spaces, commas and `0x` between bytes too.
+/// Like `48 8B 05` or `488B05`, also with commas and `0x`.
 pub fn parse(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, NotHex, HalfAByte }![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);

@@ -10,7 +10,6 @@ const Running = @This();
 
 scripts: W.Scripts,
 
-/// Has `files` and `runnable`.
 arena: std.heap.ArenaAllocator,
 files: []const W.ScriptFile = &.{},
 runnable: []const skry.String = &.{},
@@ -24,7 +23,7 @@ pub fn deinit(x: *Running) void {
     x.arena.deinit();
 }
 
-/// Call each frame. `changes` goes up when there's something new, and the old ones are gone.
+/// Call each frame. New results raise `changes` and free the old.
 pub fn follow(x: *Running) void {
     const now = x.scripts.changes();
     if (x.changes == now) return;

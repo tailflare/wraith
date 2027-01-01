@@ -1,4 +1,4 @@
-//! The project's unsaved edits: saving, reverting and restoring them after a crash. Also exports it as a plugin and imports others. Any thread, unless noted.
+//! The project's unsaved edits, restored after a crash. Also exports it as a plugin and imports others. Any thread, unless noted.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -18,7 +18,7 @@ const io = @import("shared_builtin").io;
 
 const log = std.log.scoped(.project);
 
-/// In its folder, where what starts with a dot isn't a file of its.
+/// In the project's folder. Files starting with a dot aren't in the project.
 const copy_name = ".unsaved.wrp";
 
 const plugin_file = "plugin.skry";
@@ -27,20 +27,20 @@ const addresses_file = "addresses.wraith";
 a: Allocator,
 api: W.Api,
 
-/// Where it's saved, or null if the game isn't known.
+/// Null if the game isn't known.
 folder: ?[]const u8 = null,
 
-/// The value of `changes` when last saved, or 0 if it has changed since opening.
+/// `changes` when last saved, or 0 if changed since opening.
 saved: atomic.Value(u32) = .init(0),
 
-/// Held while its folder is read or written, and for `copied_at`, the value of `changes` at the last copy.
+/// Held while using the project's folder. Also guards `copied_at`, `changes` at the last copy.
 writing: std.Io.Mutex = .init,
 copied_at: u32 = 0,
 
 /// Copies unsaved changes, and runs what's in `doing`.
 group: W.TaskGroup = .none,
 
-/// How far `doing` is, with the path it's for and why it couldn't be, if it couldn't.
+/// The state of `doing`.
 state: atomic.Value(enum(u32) { idle, working, done }) = .init(.idle),
 doing: Doing = .save,
 path: std.ArrayList(u8) = .empty,
@@ -49,13 +49,13 @@ why: std.ArrayList(u8) = .empty,
 
 importers: Importers,
 
-/// What the last `.import` read, in `reading`, till the next.
+/// The last `.import`'s result, in `reading`.
 imported: Import = .{},
 reading: std.heap.ArenaAllocator,
 
 const every = std.time.ns_per_s;
 
-/// What wasn't saved is back once it has. In a task, before the project's scripts run.
+/// Restores unsaved changes. Call in a task, before the project's scripts run.
 pub fn open(e: *Edits, a: Allocator, api: W.Api) !void {
     e.* = .{ .a = a, .api = api, .importers = .{ .a = a, .api = api }, .reading = .init(a) };
     if (api.project().folder()) |f| e.folder = try a.dupe(u8, f);
@@ -66,7 +66,7 @@ pub fn open(e: *Edits, a: Allocator, api: W.Api) !void {
     e.importers.open();
 }
 
-/// What isn't saved is copied. In a task.
+/// Copies unsaved changes. Call in a task.
 pub fn close(e: *Edits) void {
     e.group.drop();
     e.group = .none;
@@ -93,7 +93,6 @@ fn said(e: *const Edits, err: anyerror) []const u8 {
     return if (why.len > 0) why else @errorName(err);
 }
 
-/// Changed since the last save.
 pub fn unsaved(e: *const Edits) bool {
     return e.saved.load(.acquire) != e.project().changes();
 }
@@ -134,7 +133,7 @@ pub fn dataOf(files: []const File, path: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Its current files, allocated with `a`, an arena.
+/// `a` is an arena.
 pub fn all(e: *const Edits, a: Allocator) ![]File {
     const p = e.project();
     const listed = p.list("", "");
@@ -142,7 +141,7 @@ pub fn all(e: *const Edits, a: Allocator) ![]File {
     for (listed, paths) |from, *to| to.* = try a.dupe(u8, from.slice());
     var out: std.ArrayList(File) = try .initCapacity(a, paths.len);
     for (paths) |path| {
-        // Gone since
+        // Removed in the meantime
         const data = p.read(path) catch continue;
         out.appendAssumeCapacity(.{ .path = path, .data = try a.dupe(u8, data) });
     }
@@ -178,7 +177,7 @@ fn save(e: *Edits, a: Allocator) !void {
     const folder = e.folder orelse return error.NoGame;
     e.writing.lockUncancelable(io);
     defer e.writing.unlock(io);
-    // One since isn't saved
+    // Read first, so changes made while saving count as unsaved
     const now = e.project().changes();
     try disk.writeFolder(a, e.api.files(), folder, try e.all(a));
     try e.isSaved(a, now);
@@ -192,21 +191,18 @@ fn revert(e: *Edits, a: Allocator) !void {
     try e.isSaved(a, e.project().changes());
 }
 
-/// As `changes` was `now`. Under `writing`.
+/// Call with `writing` held.
 fn isSaved(e: *Edits, a: Allocator, now: u32) !void {
     e.saved.store(now, .release);
     e.copied_at = 0;
     try disk.remove(e.api.files(), try e.copyPath(a));
 }
 
-/// No files.
 pub fn clear(e: *Edits) !void {
     try e.project().replace(&.{});
 }
 
-// As a package
-
-/// What it says it is, or what it would for this game, allocated with `a`, an arena.
+/// From the project, or a default for this game. `a` is an arena.
 pub fn plugin(e: *const Edits, a: Allocator) !W.Plugin {
     if (try e.project().plugin()) |x| return copied(a, x);
     const about = e.api.about();
@@ -214,10 +210,9 @@ pub fn plugin(e: *const Edits, a: Allocator) !W.Plugin {
     return .{ .title = .from(try a.dupe(u8, if (game.len > 0) game else std.fs.path.stem(about.exe.slice()))), .version = .from(unset_version) };
 }
 
-/// Until it's exported.
+/// The version until exported.
 pub const unset_version = "0.0.0";
 
-/// What a package says it is.
 pub const Identity = struct {
     /// Like `ExampleTools`.
     name: []const u8,
@@ -226,14 +221,14 @@ pub const Identity = struct {
     games: []const W.PluginGame,
 };
 
-/// Has its `plugin.skry` say this. Doesn't change it if any of it's invalid.
+/// Writes the project's `plugin.skry`. Changes nothing if any of this is invalid.
 pub fn identify(e: *Edits, as: Identity) !void {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
     const p = e.project();
     const was = try e.textOf(arena.allocator(), plugin_file);
     e.describe(as) catch |err| {
-        // Restoring it would lose why
+        // Restoring the file would lose the reason
         const why = arena.allocator().dupe(u8, rt.explanation(e.api.runtime(), err)) catch "";
         if (was) |x| p.write(plugin_file, x) catch {} else p.remove(plugin_file);
         return if (why.len > 0) rt.explain(e.api.runtime(), err, "{s}", .{why}) else err;
@@ -257,37 +252,33 @@ fn exportTo(e: *Edits, a: Allocator, path: []const u8) !void {
     try disk.writePackage(a, e.api.plugins(), path, try e.all(a));
 }
 
-/// What says what a package is, or is merged some other way.
+/// Whether it describes the package, or is merged another way.
 fn isApart(path: []const u8) bool {
     for ([_][]const u8{ plugin_file, addresses_file }) |x| if (std.mem.eql(u8, path, x)) return true;
     return false;
 }
 
-// Importing
-
-/// What a file has for the project, a package or not.
+/// From a package or any other file.
 pub const Import = struct {
     title: []const u8 = "",
 
-    /// A package's `plugin.skry` and addresses too.
+    /// Includes a package's `plugin.skry` and addresses.
     files: []const File = &.{},
 
-    /// Which of them run with the game.
     wrs: []const []const u8 = &.{},
 
     depends: []const W.Dependency = &.{},
 
-    /// What's to be installed for it. More than `depends` if a package needs others in some games.
+    /// To install. Can be more than `depends`, as some games need others.
     needs: []const W.Dependency = &.{},
 
-    /// Addresses besides a package's.
+    /// Addresses from outside a package.
     rows: []const W.ListRow = &.{},
 
-    /// What to tell the player after.
     said: []const u8 = "",
 };
 
-/// `package` as one, as long as it is and `a`, an arena.
+/// Valid as long as `package` and `a`, an arena.
 pub fn fromPackage(a: Allocator, package: *const W.PluginPackage) error{OutOfMemory}!Import {
     const files = try a.alloc(File, package.files.len);
     for (package.files.slice(), files) |f, *to| to.* = .{ .path = f.path.slice(), .data = f.data.slice() };
@@ -296,12 +287,11 @@ pub fn fromPackage(a: Allocator, package: *const W.PluginPackage) error{OutOfMem
     return .{ .title = package.plugin.title.slice(), .files = files, .wrs = wrs, .depends = package.plugin.depends.slice(), .needs = package.needs.slice() };
 }
 
-/// It has no files.
 pub fn isEmpty(e: *const Edits) bool {
     return e.project().list("", "").len == 0;
 }
 
-/// The paths of files that are in both but differ, allocated with `a`.
+/// Files in both that differ. In `a`.
 pub fn clashes(e: *const Edits, a: Allocator, in: Import) ![]const []const u8 {
     const here = try e.all(a);
     var out: std.ArrayList([]const u8) = .empty;
@@ -312,7 +302,6 @@ pub fn clashes(e: *const Edits, a: Allocator, in: Import) ![]const []const u8 {
     return out.items;
 }
 
-/// Has the project be `in` and nothing else.
 pub fn become(e: *Edits, in: Import) !void {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
@@ -324,7 +313,7 @@ pub fn become(e: *Edits, in: Import) !void {
     if (in.rows.len > 0) try e.api.addressList().replace(in.rows);
 }
 
-/// Adds what `in` has, its addresses in their own group. `takes` replaces files there already. Returns how many address names were taken.
+/// Addresses get their own group. `takes` replaces existing files. Returns how many address names were taken.
 pub fn merge(e: *Edits, in: Import, takes: bool) !usize {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
@@ -369,7 +358,6 @@ fn add(a: Allocator, paths: *std.ArrayList([]const u8), path: []const u8) !void 
     try paths.append(a, path);
 }
 
-/// Which of its files run with the game.
 pub fn setWrs(e: *Edits, paths: []const []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(e.a);
     defer arena.deinit();
@@ -389,7 +377,7 @@ fn strings(a: Allocator, all_of: []const []const u8) ![]skry.String {
 
 pub const Doing = enum { save, revert, exportTo, import };
 
-/// `what`, with `path` if it needs one. The tool's, as is `done`.
+/// `path` is for operations that need one. Tool's thread only, like `ended`.
 pub fn start(e: *Edits, what: Doing, path: []const u8) !void {
     std.debug.assert(!e.isBusy());
     e.doing = what;
@@ -411,7 +399,7 @@ pub fn ended(e: *Edits) ?anyerror!void {
     if (e.state.load(.acquire) != .done) return null;
     defer e.state.store(.idle, .release);
     const err = e.failed orelse return;
-    // Said again, as that was another task
+    // Explained again, as the error is another task's
     return if (e.why.items.len > 0) rt.explain(e.api.runtime(), err, "{s}", .{e.why.items}) else err;
 }
 

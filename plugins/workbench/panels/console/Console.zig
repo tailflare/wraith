@@ -21,7 +21,6 @@ shared: *Shared,
 scripts: Scripts,
 transcript: Transcript,
 
-/// Null without the memory for it.
 prompt: ?Prompt = null,
 runs: std.ArrayList(Run) = .empty,
 
@@ -61,7 +60,6 @@ pub fn follow(p: *Console) void {
     // Read before the log, so a script's output comes before its result
     var settled: usize = 0;
     for (0..p.runs.items.len) |i| if (p.runs.items[i].promise.settled()) {
-        // In the order they were run
         const one = p.runs.orderedRemove(i);
         p.runs.insertAssumeCapacity(settled, one);
         settled += 1;
@@ -86,7 +84,7 @@ fn hearLog(p: *Console) void {
     }
 }
 
-/// What it came to.
+/// Shows a run's result or error.
 fn take(p: *Console, one: Run) void {
     defer one.promise.drop();
     one.in.running -= 1;
@@ -106,7 +104,6 @@ fn note(p: *Console, one: *Script, comptime what: []const u8) void {
     p.transcript.say(one, .note, said);
 }
 
-/// Runs the typed code.
 pub fn enter(p: *Console, typed: []const u8) void {
     p.run(typed) catch |err| p.failed(err);
 }
@@ -124,18 +121,18 @@ fn run(p: *Console, typed: []const u8) !void {
     one.running += 1;
 }
 
-/// Shows the error, if there's somewhere to.
+/// In the console, or the log if no script is open.
 fn failed(p: *Console, err: anyerror) void {
     if (p.scripts.picked) |one| return p.transcript.say(one, .raised, p.shared.why(err));
     std.log.scoped(.console).warn("no console: {s}", .{p.shared.why(err)});
 }
 
-/// Another script was selected to run the typed code in, or none.
+/// Call when another script, or none, is selected.
 fn changed(p: *Console) void {
     if (p.prompt) |*x| x.follow();
 }
 
-/// The selection and its scripts can change without a notification.
+/// Scripts can change without notice.
 pub fn seen(p: *Console) void {
     p.view.changed();
 }
@@ -205,7 +202,7 @@ fn do(p: *Console, what: Does) void {
     }
 }
 
-/// What the Sessions panel asked for.
+/// Opens what Sessions asked for.
 pub fn goOn(p: *Console, to: Shared.Console) void {
     if (switch (to) {
         .script => |id| p.scripts.goOn(id),
@@ -214,7 +211,7 @@ pub fn goOn(p: *Console, to: Shared.Console) void {
 }
 
 fn stop(p: *Console, one: *Script) void {
-    // Whoever opened it
+    // End it, whoever opened it
     _ = p.shared.api.scripts().end(one.id);
     p.scripts.leave(one);
     p.note(one, "stopped");
@@ -228,7 +225,7 @@ fn reset(p: *Console, one: *Script) void {
 
 fn clear(p: *Console) void {
     p.transcript.clear();
-    // Their results aren't expanded any more
+    // Nothing shows their results now
     for (p.scripts.all.items) |one| if (!one.isOver()) one.session.forget();
     p.scripts.sweep();
 }

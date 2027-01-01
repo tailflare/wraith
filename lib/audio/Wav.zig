@@ -8,7 +8,7 @@ const Wav = @This();
 info: root.Info,
 sample: Sample,
 
-/// The file's.
+/// In the file.
 data: []const u8,
 
 const Sample = union(enum) {
@@ -25,13 +25,13 @@ const Sample = union(enum) {
 const Adpcm = struct {
     block: u16,
 
-    /// Frames in each.
+    /// In each block.
     frames: u32,
 
-    /// Pairs of `i16`, the file's.
+    /// Pairs of `i16`, in the file.
     coefficients: []const u8,
 
-    /// Per channel at the start of a block.
+    /// Bytes per channel at the start of a block.
     const head = 7;
 
     const steps = [16]i32{ 230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230 };
@@ -56,12 +56,12 @@ const Adpcm = struct {
         }
     };
 
-    /// Frames in a block of `len` bytes.
+    /// `len` is in bytes.
     fn framesIn(len: usize, channels: usize) usize {
         return if (len < head * channels) 0 else 2 + (len - head * channels) * 2 / channels;
     }
 
-    /// The frames of `block` from `skip`, as many as fit in `out`.
+    /// From `skip` on, as many as fit in `out`.
     fn decode(x: *const Adpcm, block: []const u8, channels: usize, skip: usize, out: []f32) usize {
         const there = @min(framesIn(block.len, channels), x.frames);
         if (skip >= there) return 0;
@@ -103,7 +103,7 @@ const adpcm = 2;
 const float = 3;
 const extensible = 0xFFFE;
 
-/// As many as there are speakers to say.
+/// A speaker mask has only 32 bits.
 const most_channels = 32;
 
 pub fn parse(file: []const u8) error{ Unreadable, Unsupported }!Wav {
@@ -112,7 +112,7 @@ pub fn parse(file: []const u8) error{ Unreadable, Unsupported }!Wav {
     var rest = file[12..];
     while (rest.len >= 8) {
         const said = std.mem.readInt(u32, rest[4..8], .little);
-        // One that was streamed says more than there is
+        // A streamed file can claim more than there is
         const body = rest[8..][0..@min(said, rest.len - 8)];
         if (std.mem.eql(u8, rest[0..4], "fmt ")) format = try formatOf(body);
         if (std.mem.eql(u8, rest[0..4], "data")) {
@@ -124,7 +124,7 @@ pub fn parse(file: []const u8) error{ Unreadable, Unsupported }!Wav {
             };
             return w;
         }
-        // Each starts on an even byte
+        // Chunks start on even bytes
         rest = rest[@min(8 + body.len + body.len % 2, rest.len)..];
     }
     return error.Unreadable;
@@ -169,7 +169,7 @@ fn adpcmOf(f: []const u8, block: u16, channels: u16) error{Unreadable}!Adpcm {
     const pairs = std.mem.readInt(u16, f[20..22], .little);
     const coefficients = f[22..];
     if (pairs == 0 or coefficients.len < @as(usize, pairs) * 4) return error.Unreadable;
-    // It can say there are fewer than fit
+    // The file can say fewer
     const fit = Adpcm.framesIn(block, channels);
     if (fit == 0 or frames == 0) return error.Unreadable;
     return .{ .block = block, .frames = @intCast(@min(fit, frames)), .coefficients = coefficients[0 .. @as(usize, pairs) * 4] };
@@ -202,7 +202,6 @@ fn frameSize(w: *const Wav) usize {
     return w.sampleSize() * w.info.channels;
 }
 
-/// As `Decoder.read`.
 pub fn read(w: *const Wav, at: u64, out: []f32) usize {
     if (at >= w.info.length) return 0;
     const channels = w.info.channels;
@@ -237,25 +236,24 @@ fn valueAt(w: *const Wav, b: []const u8) f32 {
     };
 }
 
-// Writing one, of 16 bits
+// Writing, in 16 bits
 
-/// How long what's before its samples is.
 pub fn headSize(info: root.Info) usize {
     return if (isPlain(info)) 44 else 68;
 }
 
-/// Whether Windows' usual speakers for its channels are right.
+/// Windows' usual speakers are right for its channels.
 fn isPlain(info: root.Info) bool {
     return info.channels <= 2 and info.speakers == 0;
 }
 
-/// How long all of it is.
+/// Of the whole file.
 pub fn sizeOf(info: root.Info) error{TooBig}!u32 {
     const samples = std.math.mul(u64, info.length, @as(u64, info.channels) * 2) catch return error.TooBig;
     return std.math.cast(u32, samples +| headSize(info)) orelse error.TooBig;
 }
 
-/// What goes before its samples. One whose size is too big isn't written.
+/// Writes nothing if the file would be too big.
 pub fn writeHead(info: root.Info, out: []u8) void {
     const size = sizeOf(info) catch return;
     const head = headSize(info);
@@ -288,7 +286,7 @@ fn writeHeadTo(w: *std.Io.Writer, info: root.Info, size: u32, head: u32, frame: 
     try w.writeInt(u32, size - head, .little);
 }
 
-/// `floats`, as many as its bytes have, to 16 bits.
+/// `floats` are given as bytes, and become 16 bit samples.
 pub fn encode(floats: []const u8, out: []u8) void {
     for (0..floats.len / 4) |i| {
         const sample: f32 = @bitCast(std.mem.readInt(u32, floats[i * 4 ..][0..4], .little));
@@ -297,7 +295,7 @@ pub fn encode(floats: []const u8, out: []u8) void {
     }
 }
 
-/// A mono one's bytes, for tests.
+/// A mono file, for tests.
 pub fn made(comptime tag: u16, comptime bits: u16, comptime rate: u32, comptime data: []const u8) []const u8 {
     return comptime "RIFF" ++ int(u32, 36 + data.len) ++ "WAVE" ++ "fmt " ++ int(u32, 16) ++ int(u16, tag) ++ int(u16, 1) ++ int(u32, rate) ++ int(u32, rate * bits / 8) ++ int(u16, bits / 8) ++ int(u16, bits) ++ "data" ++ int(u32, data.len) ++ data;
 }
@@ -336,10 +334,10 @@ const tests = struct {
     }
 
     test "ADPCM, across its blocks and from inside one" {
-        // Its first pair predicts the last sample again, so each step adds to it
+        // The first pair repeats the last sample, so each step adds to it
         const block = "\x00" ++ "\x10\x00" ++ "\x64\x00" ++ "\x32\x00" ++ "\x1F";
         const format = comptime int(u16, adpcm) ++ int(u16, 1) ++ int(u32, 8000) ++ int(u32, 0) ++ int(u16, 8) ++ int(u16, 4) ++ int(u16, 8) ++ int(u16, 4) ++ int(u16, 1) ++ int(i16, 256) ++ int(i16, 0);
-        // The last block's cut short, before its steps
+        // The last block is cut off before its steps
         const data = comptime block ++ block ++ block[0..7];
         const file = comptime "RIFF" ++ int(u32, 0) ++ "WAVE" ++ "fmt " ++ int(u32, format.len) ++ format ++ "data" ++ int(u32, data.len) ++ data;
         const w = try parse(file);

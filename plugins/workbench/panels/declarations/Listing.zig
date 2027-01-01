@@ -1,4 +1,4 @@
-//! A copy of everything in `Types`, made in a task as there can be tens of thousands. Updated when a source changes. Tool thread only, except `run`.
+//! A copy of everything in `Types`, made in a task as there can be tens of thousands. Tool thread only, except `run`.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -15,10 +15,8 @@ pub const Source = struct {
     changes: u32,
     all: []const W.Declared = &.{},
 
-    /// Why there are none, else empty.
     problem: []const u8 = "",
 
-    /// It's new or different as of the last copy.
     fresh: bool = true,
 
     fn free(s: *Source, a: std.mem.Allocator) void {
@@ -31,15 +29,14 @@ a: std.mem.Allocator,
 api: W.Api,
 sources: std.ArrayList(*Source) = .empty,
 
-/// The value of `Types.changes` at the last copy.
 seen: ?u32 = null,
 
-// While they're copied, the task's
+// Used by the task while it copies
 next: std.ArrayList(*Source) = .empty,
 copying: bool = false,
 done: atomic.Value(bool) = .init(false),
 
-/// Its task has ended.
+/// Call after its task ends.
 pub fn deinit(l: *Listing) void {
     if (l.copying) _ = l.take();
     for (l.sources.items) |s| s.free(l.a);
@@ -47,7 +44,7 @@ pub fn deinit(l: *Listing) void {
     l.next.deinit(l.a);
 }
 
-/// True if there are new ones, and the old ones are gone. `group` runs its task.
+/// True if there's a new copy, which frees the old one. `group` runs its task.
 pub fn refresh(l: *Listing, group: W.TaskGroup) bool {
     if (l.copying) {
         if (!l.done.load(.acquire)) return false;
@@ -96,7 +93,7 @@ fn copy(l: *Listing) !void {
     }
 }
 
-/// The existing one, if it hasn't changed.
+/// The last copy's source, if unchanged.
 fn same(l: *const Listing, of: W.TypeSourceState) ?*Source {
     for (l.sources.items) |s| if (s.changes == of.changes and std.mem.eql(u8, s.info.id.slice(), of.info.id.slice())) return s;
     return null;
@@ -113,12 +110,12 @@ fn made(l: *Listing, of: W.TypeSourceState) !*Source {
 /// The source of the project's public declarations. A file's private ones use this, `/` and its path.
 pub const project = "project";
 
-/// Its contents are in the project's files, public or not.
+/// From the project's files, public or not.
 pub fn isProject(id: []const u8) bool {
     return std.mem.startsWith(u8, id, project) and (id.len == project.len or id[project.len] == '/');
 }
 
-/// Where `source`'s `name` is listed: there, or with the public ones for a project file.
+/// `source`, or the public one if a project file's `name` is there.
 pub fn whoHas(l: *const Listing, source: []const u8, name: []const u8) []const u8 {
     if (!isProject(source) or l.has(source, name) or !l.has(project, name)) return source;
     return project;

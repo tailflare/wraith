@@ -1,4 +1,4 @@
-//! A graph of frame times, the newest at the right, with hitches marked.
+//! A graph of frame times, newest at the right, with hitches marked.
 
 const std = @import("std");
 const label = @import("label.zig");
@@ -10,20 +10,18 @@ pub const Graph = struct {
     /// In milliseconds, oldest first.
     times: []const f64,
 
-    /// Seconds from its left to its right.
+    /// Seconds across.
     window: f64,
 
-    /// Longer than this is a hitch.
     hitch: f64,
 
-    /// The longest there is.
     most: f64,
 };
 
-/// For its line, used again each frame.
+/// The graph's line, reused each frame.
 pub const Points = std.ArrayList(Vec2f);
 
-/// `a` is what `points` are in.
+/// `a` allocates `points`.
 pub fn draw(d: Ui.Draw, a: std.mem.Allocator, size: Vec2f, g: Graph, points: *Points) void {
     const plot: Vec2f = .{ .x = size.x - 48, .y = size.y - 20 };
     if (plot.x < 40 or plot.y < 30) return;
@@ -48,7 +46,6 @@ pub fn draw(d: Ui.Draw, a: std.mem.Allocator, size: Vec2f, g: Graph, points: *Po
         i -= 1;
         const now = at.of(ago, g.times[i]);
         if (now.x < 0) break;
-        // If several share a pixel, show the longest
         const last = points.items.len;
         if (last > 0 and points.items[last - 1].x - now.x < 0.75) {
             points.items[last - 1].y = @min(points.items[last - 1].y, now.y);

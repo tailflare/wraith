@@ -13,7 +13,7 @@ const Lens = extern struct { fov: f32 = 60, near: f32 = 0.1, open: bool = false,
 const Spot = extern struct { x: f32 = 0, y: f32 = 0 };
 const Body = extern struct { at: Spot = .{} };
 
-/// The game's, which wants radians and doubles.
+/// The game's, in radians and doubles.
 const View = extern struct { angle: f64 = 1, near: f32 = 3, near_counts: bool = false, flags: u8 = 0b101, at: [2]f64 = .{ 1.5, 2.5 } };
 const Actor = extern struct { x: f32, y: f32, moves: i32 = 0 };
 
@@ -92,14 +92,14 @@ test "a component is read from the game's objects by their Maps, and only what d
     const entity = t.all(0).addEntity(.of(.{ .number = 1 }));
     const views = skry.cast(W.Objects(View), p.objects(t.idOf(0, "Example.View")));
     const actors = skry.cast(W.Objects(Actor), p.objects(t.idOf(0, "Example.Actor")));
-    // Nothing finds them yet
+    // Nothing finds the objects yet
     try testing.expectError(error.Failed, lenses.add(entity, .{}));
     const held = views.find(.init(&f, Found.viewOf));
     _ = actors.find(.init(&f, Found.actorOf));
     try lenses.add(entity, .{});
     try bodies.add(entity, .{});
 
-    // What nothing gives is its default
+    // Fields nothing gives have their defaults
     var lens = lenses.raw(entity).?;
     try testing.expectApproxEqAbs(57.29578, lens.fov, 0.001);
     try testing.expectEqual(0.1, lens.near);
@@ -110,7 +110,7 @@ test "a component is read from the game's objects by their Maps, and only what d
     try testing.expectEqual(3, lenses.raw(entity).?.near);
     f.view.near_counts = false;
 
-    // And lacking, once it's been read
+    // They count as lacking once read
     _ = t.now(Lens, lenses, entity);
     t.tick();
     try testing.expectEqual(2.5, t.now(Lens, lenses, entity).?.at.y);
@@ -120,7 +120,7 @@ test "a component is read from the game's objects by their Maps, and only what d
         try testing.expect(x.canSet and x.values.len == 4);
     }
 
-    // The rest stays as the game has it, exactly
+    // The rest stays exactly as the game has it
     f.view.at[1] = 0.1;
     lens = lenses.raw(entity).?;
     lens.at.x = 4;
@@ -136,12 +136,12 @@ test "a component is read from the game's objects by their Maps, and only what d
     try put(&t, lenses, entity, lens);
     try testing.expectApproxEqAbs(std.math.pi / 2.0, f.view.angle, 0.0001);
 
-    // Whole ones through their functions
+    // Whole values go through their functions
     try testing.expectEqual(Body{ .at = .{ .x = 8, .y = 9 } }, bodies.raw(entity).?);
     try put(&t, bodies, entity, Body{ .at = .{ .x = 1, .y = 9 } });
     try testing.expectEqual(Actor{ .x = 1, .y = 9, .moves = 1 }, f.actor);
     {
-        // Said as it's written
+        // Writing logs it
         const saved = testing.log_level;
         testing.log_level = .err;
         defer testing.log_level = saved;
@@ -150,7 +150,7 @@ test "a component is read from the game's objects by their Maps, and only what d
     }
     try testing.expectEqual(1, f.actor.moves);
 
-    // Gone with its object, and with what finds it
+    // Removed with its object, and with its finder
     f.there = false;
     try testing.expectEqual(null, lenses.raw(entity));
     f.there = true;
@@ -159,7 +159,6 @@ test "a component is read from the game's objects by their Maps, and only what d
     try testing.expectEqual(null, lenses.raw(entity));
 }
 
-/// Sets it, and has the game's written.
 fn put(t: *Test, of: anytype, entity: W.EntityId, value: anytype) !void {
     try of.set(entity, value);
     t.tick();
@@ -204,7 +203,7 @@ test "what's mapped by its fields goes in and out where its plugin says" {
     try testing.expectEqual(3, near);
     try testing.expectEqual(5, lenses.raw(entity).?.near);
 
-    // Once, it stays
+    // With `once`, it stays
     try lenses.hold(entity, .once);
     lens.near = 6;
     try lenses.set(entity, lens);
@@ -219,7 +218,7 @@ fn nearOf(near: *f32, entity: W.EntityId) ?*f32 {
 
 const Rain = extern struct { amount: f64 = 0, wetness: skry.Opt(f64) = .none, tilt: f64 = 0 };
 
-/// The game's, whose wetness goes along with its amount.
+/// The game's. Writing the amount also changes the wetness.
 const Air = extern struct {
     wetness: f32,
     amount: f32,
@@ -297,19 +296,18 @@ test "an edit stays on till the game takes its own again, and a field can go alo
             try testing.expectEqual(x[0], rains.raw(entity).?);
         }
     }
-    // Off again before what it's written through goes
+    // Taken off before its writer goes
     t.begin(W.DrawUi);
     try testing.expectEqual(game, air);
 }
 
 const Cone = extern struct { angle: f64 = 0, edge: f64 = 0 };
 
-/// The game's, which has to be told as it's changed.
+/// The game's. It has to be told of changes.
 const Lamp = extern struct {
     angle: f32 = 30,
     soft: f32 = 5,
 
-    /// As it was last told.
     told: [2]f32 = .{ 0, 0 },
     times: u32 = 0,
 
@@ -354,7 +352,6 @@ test "a type's after is called once all that's changed is written" {
     t.tick();
     t.begin(W.DrawUi);
     t.end(W.DrawUi);
-    // Nothing's changed
     try testing.expectEqual(0, lamp.times);
 
     try put(&t, cones, entity, Cone{ .angle = 60, .edge = 10 });
@@ -362,7 +359,7 @@ test "a type's after is called once all that's changed is written" {
     try testing.expectEqual([2]f32{ 60, 10 }, lamp.told);
     try testing.expectEqual(1, lamp.times);
     t.end(W.DrawUi);
-    // As it's put back too
+    // It's also told when the value is put back
     try testing.expectEqual([2]f32{ 30, 5 }, lamp.told);
     try testing.expectEqual(2, lamp.times);
 }
@@ -436,7 +433,7 @@ test "a Maps that can't work says why" {
         \\[Maps(Lens)] struct Other { open: Plain }
         \\fn turned(on: bool) f32;
     ;
-    // Loading it logs them too
+    // Loading logs them too
     const saved = testing.log_level;
     testing.log_level = .err;
     defer testing.log_level = saved;

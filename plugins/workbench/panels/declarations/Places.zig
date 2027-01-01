@@ -1,4 +1,4 @@
-//! Every named address, with where it is now or why it wasn't found. Includes the address list's.
+//! Every named address, and where it is or why it wasn't found. Includes the address list.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
@@ -13,7 +13,6 @@ const Places = @This();
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// Only the ones that weren't found.
 missing: bool = false,
 
 const columns = [_]Ui.Column{
@@ -29,21 +28,20 @@ const Row = struct {
     key: u64,
     name: []const u8,
 
-    /// Empty while it's nowhere.
     kind: []const u8,
     location: []const u8,
     whose: []const u8,
     address: ?usize,
     problem: []const u8,
 
-    /// Another's had by that name instead.
+    /// Another with the same name is used.
     hidden: bool,
 
     fn code(r: Row) bool {
         return std.mem.eql(u8, r.kind, "function");
     }
 
-    /// Its last column.
+    /// The last column's text.
     fn is(r: Row) []const u8 {
         return if (r.problem.len > 0) r.problem else if (r.hidden) "overridden" else "found";
     }
@@ -90,14 +88,12 @@ pub fn deinit(p: *Places) void {
     p.rows.deinit();
 }
 
-/// Shows the ones matching the filter, or only missing ones if `missing` is set.
 pub fn table(p: *Places, ui: Ui.View) !void {
     p.rows.restart();
     try p.take();
     try p.rows.table(ui, if (p.missing) "All names found." else "No named addresses yet.", .none);
 }
 
-/// The selected one.
 pub fn describe(p: *Places, a: std.mem.Allocator, ui: Ui.View) void {
     const f: Facts = .init(ui, a, &p.shared.common, null);
     const one = p.rows.picked() orelse return f.note(.quiet, "Select one to see where it is.");
@@ -158,7 +154,7 @@ fn spot(p: *Places) ?Shared.Spot {
     return .{ .address = (p.rows.picked() orelse return null).address orelse return null };
 }
 
-/// Copies `column` of each selected one, one per line.
+/// Copies `column` of each selected row, one per line.
 fn copy(p: *Places, column: usize) void {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(p.shared.a);

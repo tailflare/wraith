@@ -3,6 +3,7 @@
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
 const copied = @import("lib_memory").copied;
+const pose = @import("plugins_shared").pose;
 const lib_view = @import("lib_view");
 const Shared = @import("../Shared.zig");
 const Facts = @import("plugins_shared").Facts;
@@ -21,16 +22,14 @@ shared: *Shared,
 rows: listing.Rows(Row),
 of: Of = .all,
 
-/// The state it was last built for.
 changes: ?u64 = null,
 
 entity: W.EntityId = W.game_entity,
 file: lib_view.Text = .{},
 
-/// The last listed step, as newer ones start folded.
+/// The last listed step. Newer ones start folded.
 newest: u64 = 0,
 
-/// Whose steps are shown.
 const Of = enum(u32) { all, entity, file };
 
 const choices = [_]skry.String{ .from("Everything"), .from("Selected entity"), .from("Current file") };
@@ -42,7 +41,6 @@ const columns = [_]Ui.Column{
     .{ .title = .from("Plugin"), .part = 20, .digits = 10, .sorts = false },
 };
 
-/// Where the change can be seen.
 const Link = union(enum) {
     none,
     entity: W.EntityId,
@@ -50,7 +48,7 @@ const Link = union(enum) {
     memory: struct { address: usize, in_hex: bool },
 };
 
-/// A step, the start of the history with `step` 0, or one change of a step with several.
+/// A step, or one of its changes. `step` 0 is the start of the history.
 const Row = struct {
     key: u64,
     under: u64 = 0,
@@ -63,10 +61,10 @@ const Row = struct {
     link: Link = .none,
     is_undone: bool = false,
 
-    /// The last one that's applied.
+    /// The last applied step.
     is_now: bool = false,
 
-    /// Notes when something happened, and changed nothing.
+    /// Notes when something happened. Changes nothing.
     is_mark: bool = false,
 
     pub fn text(r: Row, column: usize, _: std.mem.Allocator) []const u8 {
@@ -87,7 +85,6 @@ const Row = struct {
         return if (r.is_now and column == 0) "arrow-right" else "";
     }
 
-    /// A mark's line across.
     pub fn put(r: Row, column: usize, ui: Ui.View) bool {
         if (!r.is_mark or column == 0 or column == 2) return false;
         ui.with(.{ .grow = 1 }).line();
@@ -154,8 +151,6 @@ fn commands(p: *History, ui: Ui.View) !void {
     ui.with(.{ .enabled = one != null and one.?.link != .none, .tip = .from("") }).command("Show change", &.{}, .init(p, showPicked));
 }
 
-// Contents
-
 fn take(p: *History, a: std.mem.Allocator) !void {
     const s = p.shared;
     const history = s.api.history();
@@ -164,9 +159,10 @@ fn take(p: *History, a: std.mem.Allocator) !void {
     try p.file.set(s.a, s.editing.get());
     const steps = (try copied(a, history.steps()));
     if (steps.len == 0) return;
-    const names = try p.namesOf(a);
+    const view = s.api.scene().view();
+    defer view.drop();
 
-    // The next to undo is the first with changes, if there is one
+    // The first step with changes is the next to undo
     const now = for (steps) |*x| {
         if (!x.isUndone and x.changes.len > 0) break x.id;
     } else 0;
@@ -193,7 +189,7 @@ fn take(p: *History, a: std.mem.Allocator) !void {
         };
         if (changes.len == 1) {
             row.link = try p.linkOf(&changes[0]);
-            row.what = try p.whatOf(&names, &changes[0], row.link);
+            row.what = try p.whatOf(view, &changes[0], row.link);
         } else {
             row.what = units.say(p.rows.arena.allocator(), "{d} changes", .{changes.len});
             if (x.id > p.newest) try p.rows.folded.put(p.rows.a, key, {});
@@ -205,7 +201,7 @@ fn take(p: *History, a: std.mem.Allocator) !void {
                     .step = x.id,
                     .order_in = i + 1,
                     .title = try p.rows.text(kindName(c)),
-                    .what = try p.whatOf(&names, c, link),
+                    .what = try p.whatOf(view, c, link),
                     .link = link,
                     .is_undone = x.isUndone,
                 });
@@ -217,27 +213,18 @@ fn take(p: *History, a: std.mem.Allocator) !void {
     if (p.rows.shows != keyOf(now)) p.rows.pick(keyOf(now));
 }
 
-/// Its plugin, and the tool it was in if that's another's.
+/// The plugin, and the tool if it's another's.
 fn madeBy(a: std.mem.Allocator, x: *const W.HistoryStep) ![]const u8 {
     if (x.tool.get()) |t| if (!std.mem.eql(u8, t.plugin.slice(), x.plugin.slice())) return units.say(a, "{s} in {s}", .{ x.plugin.slice(), t.title.slice() });
     return a.dupe(u8, x.plugin.slice());
 }
 
-/// 0 means none.
+/// Plus 1, as key 0 means none.
 fn keyOf(step: u64) u64 {
     return step + 1;
 }
 
-fn namesOf(p: *History, a: std.mem.Allocator) !std.hash_map.Auto(W.EntityId, []const u8) {
-    var out: std.hash_map.Auto(W.EntityId, []const u8) = .empty;
-    const view = p.shared.api.scene().view();
-    if (view.table == null) return out;
-    defer view.drop();
-    for ((try copied(a, view.entities()))) |x| try out.put(a, x.entity, x.name.slice());
-    return out;
-}
-
-/// Whether any of them match the filter.
+/// Whether any of `changes` match the filter.
 fn lets(p: *History, a: std.mem.Allocator, changes: []const W.HistoryChange) bool {
     return switch (p.of) {
         .all => true,
@@ -251,7 +238,6 @@ fn lets(p: *History, a: std.mem.Allocator, changes: []const W.HistoryChange) boo
     };
 }
 
-/// What the workbench's own kinds of change say they're of.
 const Place = struct { path: ?[]const u8 = null, address: ?usize = null, inHex: bool = false };
 
 fn parse(a: std.mem.Allocator, of: []const u8) Place {
@@ -269,10 +255,10 @@ fn linkOf(p: *History, c: *const W.HistoryChange) !Link {
     return .none;
 }
 
-fn whatOf(p: *History, names: *const std.hash_map.Auto(W.EntityId, []const u8), c: *const W.HistoryChange, link: Link) ![]const u8 {
+fn whatOf(p: *History, view: W.SceneView, c: *const W.HistoryChange, link: Link) ![]const u8 {
     const a = p.rows.arena.allocator();
     return switch (link) {
-        .entity => |entity| if (names.get(entity)) |name| try a.dupe(u8, name) else units.say(a, "entity {d}", .{@backingInt(entity)}),
+        .entity => |entity| if (view.table != null) try pose.nameOf(a, p.shared.api.scene(), view, entity) else units.say(a, "Entity {d}", .{@backingInt(entity)}),
         .file => |path| path,
         .memory => |x| units.say(a, "0x{X}", .{x.address}),
         // The workbench's other targets are just numbers, and their titles say more
@@ -292,8 +278,6 @@ fn clock(a: std.mem.Allocator, seconds: f64) []const u8 {
     return units.say(a, "{d:0>2}:{d:0>2}:{d:0>2}", .{ s / 3600, (s / 60) % 60, s % 60 });
 }
 
-// Actions
-
 fn setOf(p: *History, to: u32) void {
     p.of = @fromBackingInt(@intCast(to));
 }
@@ -301,7 +285,7 @@ fn setOf(p: *History, to: u32) void {
 fn goTo(p: *History, key: u64) void {
     const row = p.rows.find(key) orelse return;
     p.shared.api.history().goTo(row.step);
-    // Undoing shows what changed, which can be in front of this
+    // Undo shows what changed, which can cover this panel
     p.shared.raise = &p.view.page;
 }
 
@@ -322,8 +306,6 @@ fn show(p: *History, link: Link) void {
         .memory => |x| s.go = .{ .in = if (x.in_hex) .hex else .disassembly, .address = x.address },
     }
 }
-
-// In Details
 
 fn from(ctx: *anyopaque) *History {
     return @ptrCast(@alignCast(ctx));
@@ -356,12 +338,13 @@ fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const top = f.heading(units.say(a, "{s}{s}, {s}", .{ at, if (step.isUndone) ", undone" else "", try madeBy(a, &step) }), step.title.slice());
     if (!row.is_now) top.with(.{ .key = .from("go"), .size = .small, .tip = .from("Undo or redo everything up to here") }).button("Go to", .init(p, goToPicked));
 
-    const names = try p.namesOf(a);
+    const view = p.shared.api.scene().view();
+    defer view.drop();
     for (step.changes.slice(), 0..) |*c, i| {
-        // Only that one, if it's selected
+        // Only the selected change, if any
         if (row.under != 0 and row.order_in != i + 1) continue;
         const link = try p.linkOf(c);
-        const what = try p.whatOf(&names, c, link);
+        const what = try p.whatOf(view, c, link);
         const part = f.head(units.say(a, "{d}", .{i}), if (c.entity.get() != null) units.say(a, "{s} of {s}", .{ kindName(c), what }) else if (what.len > 0) what else kindName(c));
         if (link != .none) part.ui.corner().with(.{ .icon = .from("arrow-up-right"), .tone = .quiet, .tip = .from("Show") }).button("", try lib_view.handlers.press(a, show, .{ p, link }));
         if (c.had != c.has) part.note(if (c.has) .success else .danger, if (c.has) "Added" else "Removed");
@@ -386,18 +369,17 @@ fn difference(a: std.mem.Allocator, f: *const Facts, d: *const W.HistoryDifferen
     if (lines.after.len > 0) in.with(.{ .key = .from("after"), .tone = .success }).text(try marked(a, "+ ", lines.after));
 }
 
-/// Too much to be beside another.
+/// Too long to show beside another.
 fn isLong(text: ?[]const u8) bool {
     const t = text orelse return false;
     return t.len > 32 or std.mem.findScalar(u8, t, '\n') != null;
 }
 
-/// The lines that differ, without the equal ones before and after them.
+/// The differing lines, without equal ones before and after.
 const Lines = struct {
     before: []const u8,
     after: []const u8,
 
-    /// The number of the first.
     first: usize,
 
     fn of(x: []const u8, y: []const u8) Lines {
@@ -406,7 +388,7 @@ const Lines = struct {
         while (start > 0 and x[start - 1] != '\n') start -= 1;
         var same: usize = 0;
         while (same < least - start and x[x.len - 1 - same] == y[y.len - 1 - same]) same += 1;
-        // Up to where a line starts in both
+        // Back to where a line starts in both
         while (same > 0 and !(startsLine(x, x.len - same) and startsLine(y, y.len - same))) same -= 1;
         return .{ .before = x[start .. x.len - same], .after = y[start .. y.len - same], .first = std.mem.countScalar(u8, x[0..start], '\n') + 1 };
     }
@@ -416,7 +398,6 @@ const Lines = struct {
     }
 };
 
-/// Each line of `text` after `mark`.
 fn marked(a: std.mem.Allocator, mark: []const u8, text: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var lines = std.mem.splitScalar(u8, if (std.mem.endsWith(u8, text, "\n")) text[0 .. text.len - 1] else text, '\n');

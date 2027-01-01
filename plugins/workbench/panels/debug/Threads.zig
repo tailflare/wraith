@@ -1,4 +1,4 @@
-//! The list of stopped threads. The selected one's call stack and registers are shown.
+//! The stopped threads. Selecting one shows its call stack and registers.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -13,7 +13,6 @@ const Threads = @This();
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// The selected thread when it was last built.
 was: u32 = 0,
 
 const columns = [_]Ui.Column{
@@ -27,7 +26,6 @@ const columns = [_]Ui.Column{
 };
 
 const Row = struct {
-    /// Its id.
     key: u64,
 
     name: []const u8,
@@ -102,7 +100,6 @@ pub fn build(x: *Threads, ui: Ui.View) void {
     x.rows.table(ui, "No stopped threads. Threads stop at breakpoints and crashes.", .init(x, goTo)) catch {};
 }
 
-/// Commands for the selected one, in `a`.
 pub fn commands(x: *Threads, a: std.mem.Allocator, ui: Ui.View) !void {
     const d = &x.shared.debugging;
     try d.describe(a, ui, false);

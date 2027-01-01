@@ -13,7 +13,7 @@ const W = @import("wraith").Wraith;
 /// How often the contents are refreshed, in milliseconds.
 pub const often = 500;
 
-/// A panel or a view in a document. `follow` is called each frame, before any's built, and `changed` has it built again.
+/// A panel, or a view in a document. `follow` runs each frame, before building. `changed` rebuilds it.
 pub const Following = struct { ctx: *anyopaque, follow: *const fn (ctx: *anyopaque) void, changed: *const fn (ctx: *anyopaque) void };
 
 pub fn Described(comptime T: type) type {
@@ -25,7 +25,7 @@ pub fn Described(comptime T: type) type {
         arena: std.heap.ArenaAllocator,
         page: Page,
 
-        /// Don't move it after this, or `of`. What's in `options` must last as long.
+        /// `x` and `of` must not move after this. `options` must last as long.
         pub fn open(x: *Self, shared: *Shared, of: *T, options: W.DockPanelOptions) void {
             x.* = .{ .of = of, .shared = shared, .arena = .init(shared.a), .page = .{ .key = options.key.slice(), .title = options.title.slice(), .icon = options.icon.slice(), .document = options.document } };
             shared.following.append(shared.a, .{ .ctx = x, .follow = follow, .changed = again }) catch return;
@@ -44,7 +44,6 @@ pub fn Described(comptime T: type) type {
             if (x.page.panel.table != null) x.page.panel.changed();
         }
 
-        /// The count next to its title.
         pub fn count(x: *Self, n: ?usize) void {
             if (std.meta.eql(x.page.count, n) or x.page.panel.table == null) return;
             x.page.count = n;

@@ -1,4 +1,4 @@
-//! The view the workbench adds for one kind of thing, and those open in it, the last used getting what's opened next. `View` has:
+//! The view for one kind of thing, and its open instances. The last used one gets what's opened next. `View` has:
 //!
 //!     const subject, its `W.NamedSubject.kind`
 //!     const label, on its tab, and icon
@@ -7,7 +7,7 @@
 //!     fn close(v) void
 //!     fn build(v, a, ui, tools) !void
 //!
-//! Optional: `follow` each frame, `seen` each it's visible, `used` each it's in use, and `details(v, a, ui)` with `hasDetails`.
+//! Optional: `follow` each frame, `seen` while visible, `used` while in use, and `details(v, a, ui)` with `hasDetails`.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -25,10 +25,10 @@ pub fn Views(comptime View: type) type {
         shared: *Shared,
         adding: wraith.Skry.Owned,
 
-        /// The last used at the end.
+        /// Last used at the end.
         all: std.ArrayList(*One) = .empty,
 
-        /// What's to be opened by the end of the frame, whose text lasts as long.
+        /// Opened by the end of the frame. Its text lasts as long.
         asked: ?struct { name: []const u8, to: View.To } = null,
 
         const One = struct {
@@ -36,7 +36,6 @@ pub fn Views(comptime View: type) type {
             in: Opened,
             view: View,
 
-            /// For its details.
             told: std.heap.ArenaAllocator,
 
             pub fn build(one: *One, ui: Ui.View, tools: Ui.View) void {
@@ -94,7 +93,7 @@ pub fn Views(comptime View: type) type {
             s.adding = shared.api.tools().addSubjectView(View.subject, .{ .title = .from(View.label), .tools = .from(&[_]skry.String{.from("workbench")}) }, .init(s, opens));
         }
 
-        /// Its tool's thread has ended.
+        /// Call after the tool's thread ends.
         pub fn close(s: *Self) void {
             s.adding.drop();
             s.all.deinit(s.shared.a);
@@ -107,7 +106,7 @@ pub fn Views(comptime View: type) type {
             });
         }
 
-        /// It has `page` unless this fails.
+        /// Takes `page`, unless this fails.
         fn make(s: *Self, page: W.ToolPage, name: []const u8) !*One {
             const a = s.shared.a;
             try s.all.ensureUnusedCapacity(a, 1);
@@ -124,7 +123,7 @@ pub fn Views(comptime View: type) type {
             return one;
         }
 
-        /// Each frame.
+        /// Call each frame.
         pub fn follow(s: *Self) void {
             s.asked = null;
             if (@hasDecl(View, "follow")) for (s.all.items) |one| one.view.follow();
@@ -140,12 +139,11 @@ pub fn Views(comptime View: type) type {
             return null;
         }
 
-        /// The last used one.
         pub fn last(s: *const Self) ?*View {
             return if (s.all.items.len > 0) &s.all.items[s.all.items.len - 1].view else null;
         }
 
-        /// The last used one that follows stopped threads, or null.
+        /// The last used view that follows stopped threads.
         pub fn following(s: *const Self) ?*View {
             var i = s.all.items.len;
             while (i > 0) {
@@ -156,13 +154,12 @@ pub fn Views(comptime View: type) type {
             return null;
         }
 
-        /// The one `of` is already shown in, or null.
         pub fn find(s: *const Self, of: anytype) ?*View {
             for (s.all.items) |one| if (one.view.shows(of)) return &one.view;
             return null;
         }
 
-        /// `name`, or with the first number after it that isn't open. In `a`.
+        /// Adds the first free number if `name` is taken. In `a`.
         pub fn free(s: *const Self, a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
             if (s.named(name) == null) return name;
             var n: usize = 2;
@@ -172,7 +169,7 @@ pub fn Views(comptime View: type) type {
             }
         }
 
-        /// In the last used one, or a new one if there's none or it's to be `new`. For one that's named after its kind.
+        /// In the last used view, or a new one if none or `new`. For views named after their kind.
         pub fn goTo(s: *Self, a: std.mem.Allocator, to: View.To, new: bool) !void {
             if (!new) if (s.last()) |v| {
                 v.show(to);
@@ -181,7 +178,7 @@ pub fn Views(comptime View: type) type {
             s.ask(try s.free(a, View.label), "", to);
         }
 
-        /// Opens one that isn't yet, by the end of the frame. What's in it has to last as long.
+        /// A new view by the end of the frame. The arguments must last as long.
         pub fn ask(s: *Self, name: []const u8, title: []const u8, to: View.To) void {
             s.asked = .{ .name = name, .to = to };
             s.shared.tool.openDocument(.of(.{ .named = .{ .kind = .from(View.subject), .name = .from(name), .title = .from(title), .icon = .from(View.icon) } }));

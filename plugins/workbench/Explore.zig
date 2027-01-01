@@ -19,12 +19,12 @@ a: Allocator,
 api: W.Api,
 provided: Skry.Owned = .none,
 
-/// Guards the next few, and is held as they're built.
+/// Guards the fields below. Also held while they're built.
 lock: std.Io.Mutex = .init,
 
 controls: std.ArrayList(*Controls) = .empty,
 
-/// Goes up as any of them change.
+/// Goes up with any change.
 changes: atomic.Value(u32) = .init(0),
 
 const Controls = struct {
@@ -54,22 +54,22 @@ const Controls = struct {
     }
 };
 
-/// Provides it. Its address can't change after.
+/// `x` must not move after this.
 pub fn open(x: *Explore) void {
     x.provided = x.api.plugins().provide(Api.Explore, .from(x));
 }
 
-/// Plugins that added any have stopped by now.
+/// Plugins that added controls have stopped by now.
 pub fn close(x: *Explore) void {
     x.provided.drop();
 }
 
-/// After the tool's gone.
+/// Call after the tool is gone.
 pub fn deinit(x: *Explore) void {
     x.controls.deinit(x.a);
 }
 
-/// One each, so dropping it frees only its plugin's handlers.
+/// One per control, so dropping it only frees its plugin's handlers.
 fn newGuest(x: *Explore) error{OutOfMemory}!W.Guest {
     const g = x.api.guest();
     return if (g.table == null) error.OutOfMemory else g;
@@ -97,7 +97,6 @@ pub fn addAssetControls(x: *Explore, build: Build) Api.AssetControls {
     return .from(c);
 }
 
-/// A row in `ui` for each.
 pub fn put(x: *Explore, ui: Ui.View) void {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);

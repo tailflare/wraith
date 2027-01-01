@@ -9,26 +9,25 @@ const Text = @import("lib_view").Text;
 
 const Building = @This();
 
-/// Something in a type, or the type itself.
+/// A type, or something in it.
 pub const Of = struct {
-    /// Its file in the project, and its name in full.
+    /// The project file, and the full name.
     file: []const u8,
     type: []const u8,
     name: []const u8 = "",
 
-    /// Null for after the last.
+    /// Null to go last.
     offset: ?u32 = null,
 
-    /// Where the field after it is, which stays there.
+    /// Offset of the next field, which doesn't move.
     next_at: ?u32 = null,
 };
 
 shared: *Shared,
 
-/// Why the last change failed, if it did.
 wrong: Text = .{},
 
-/// How much a new struct has, for its fields to be found in.
+/// Size of a new struct, so its fields can be found.
 pub const new_size = 0x40;
 
 pub fn deinit(x: *Building) void {
@@ -54,18 +53,18 @@ pub fn rename(x: *Building, of: Of, to: []const u8) !void {
     x.step("Rename", of.name);
 }
 
-/// A step once all that go are gone, with `step`.
+/// Call `step` after removing everything, for one undo step.
 pub fn remove(x: *Building, of: Of) !void {
     try x.change(of, .remove, .{ of.name, of.next_at });
 }
 
-/// Empty, `value` is one past the last's.
+/// An empty `value` is one past the last.
 pub fn addMember(x: *Building, of: Of, value: []const u8) !void {
     try x.change(of, .addMember, .{ of.name, value });
     x.step("Add", of.name);
 }
 
-/// Empty for one past the last.
+/// An empty `value` is one past the last.
 pub fn setMember(x: *Building, of: Of, value: []const u8) !void {
     try x.change(of, .setMember, .{ of.name, value });
     x.step("Change", of.name);
@@ -76,12 +75,10 @@ pub fn setSize(x: *Building, of: Of, typed: []const u8) !void {
     x.step("Resize", of.type);
 }
 
-/// Like `0x40`.
 pub fn bytesIn(typed: []const u8) error{NotASize}!u32 {
     return std.fmt.parseInt(u32, std.mem.trim(u8, typed, " "), 0) catch error.NotASize;
 }
 
-/// Why a change failed.
 pub fn why(x: *const Building, err: anyerror) []const u8 {
     return if (err == error.Wrong) x.wrong.get() else x.shared.why(err);
 }
@@ -101,7 +98,7 @@ pub fn newStruct(x: *Building, of: Of, name: []const u8, adds: bool) !void {
     x.step("Add", name);
 }
 
-/// Everything changed since the last call is one undo step, like `Delete health`.
+/// Makes all changes since the last call one undo step, like `Delete health`.
 pub fn step(x: *Building, what: []const u8, name: []const u8) void {
     const a = x.shared.a;
     const title = std.mem.concat(a, u8, &.{ what, if (name.len > 0) " " else "", name }) catch return;
@@ -136,7 +133,7 @@ fn check(x: *Building, file: []const u8, before: []const u8, after: []const u8) 
     if ((try project.check(file, before)).len == 0) return error.Wrong;
 }
 
-/// Writes the file, if what's changed doesn't break it.
+/// Writes the file, unless the change breaks it.
 pub fn write(x: *Building, file: []const u8, before: []const u8, after: []const u8) !void {
     if (std.mem.eql(u8, before, after)) return;
     try x.check(file, before, after);

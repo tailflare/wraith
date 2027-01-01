@@ -3,7 +3,7 @@
 const std = @import("std");
 const W = @import("wraith").Wraith;
 
-/// Sets each overridden shape's weight in `weights`, a toggle's to 0 or 1. False if nothing changed.
+/// Sets overridden weights, 0 or 1 for a toggle. False if nothing changed.
 pub fn apply(shapes: []const W.BlendShape, edits: []const W.BlendShapeOverride, weights: []f64) bool {
     if (shapes.len != weights.len) return false;
     var any = false;
@@ -21,7 +21,7 @@ pub fn apply(shapes: []const W.BlendShape, edits: []const W.BlendShapeOverride, 
     return any;
 }
 
-/// From `start` on, then round.
+/// Searches from `start`, then wraps round.
 fn find(shapes: []const W.BlendShape, id: W.PartId, start: usize) ?usize {
     for (shapes[start..], start..) |x, i| if (x.id == id) return i;
     for (shapes[0..start], 0..) |x, i| if (x.id == id) return i;

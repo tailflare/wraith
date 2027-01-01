@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// Where a path starts, unless it's a full one.
+/// What a path is relative to, unless it's full.
 enum FilesFrom {
     /// The plugin's data folder, for every game.
     data,
@@ -11,7 +11,7 @@ enum FilesFrom {
     /// The plugin's cache, which can be deleted at any time.
     cache,
 
-    /// The plugin's own files, in the folder it's installed in. The project's are as they are in the workbench.
+    /// The plugin's install folder. The project's files are as in the workbench.
     plugin,
 
     /// The game's folder.
@@ -30,7 +30,7 @@ error FilesError {
     /// Read only, not allowed, or open in another program.
     Denied,
 
-    /// It's a folder and should be a file, or the other way round.
+    /// A folder instead of a file, or the reverse.
     WrongKind,
 
     /// The folder isn't empty.
@@ -47,11 +47,10 @@ struct FileInfo {
     isFolder: bool,
     size: u64,
 
-    /// Milliseconds since 1970, or 0 for the project's.
+    /// Milliseconds since 1970, or 0 for the project's files.
     modified: i64,
 }
 
-/// A file and its data.
 struct FileData {
     /// The path inside its folder or zip, with `/`.
     path: string,
@@ -71,7 +70,7 @@ struct FileVersion {
 
 /// Files, whole or a part at a time. Any thread.
 trait Files {
-    /// The whole path, like for showing the player.
+    /// For showing the player.
     fn fullPath(from: FilesFrom, path: string) FilesError!string;
 
     [Parks] fn read(from: FilesFrom, path: string) FilesError!Skry.Blob;
@@ -82,10 +81,10 @@ trait Files {
     /// Adds to the end. Creates the file and its folders.
     [Parks] fn append(from: FilesFrom, path: string, data: []const u8) FilesError!void;
 
-    /// Reads it a part at a time.
+    /// For reading in parts.
     [Parks] fn open(from: FilesFrom, path: string) FilesError!ByteReader;
 
-    /// Writes it a part at a time. Replaces the file once it's finished. Creates its folders.
+    /// For writing in parts. Replaces the file once finished. Creates its folders.
     [Parks] fn create(from: FilesFrom, path: string) FilesError!ByteWriter;
 
     /// A folder's contents, by name.
@@ -99,7 +98,7 @@ trait Files {
     /// Moves a file or folder on the same drive. Creates the target's folders.
     [Parks] fn move(from: FilesFrom, path: string, to: FilesFrom, toPath: string) FilesError!void;
 
-    /// Creates it and its parents. Fine if it exists.
+    /// Creates its parents too. Fine if it exists.
     [Parks] fn makeFolder(from: FilesFrom, path: string) FilesError!void;
 
     [Parks] fn version(from: FilesFrom, path: string) FilesError!FileVersion;
@@ -107,7 +106,7 @@ trait Files {
     /// Every file in a zip.
     [Parks] fn readZip(from: FilesFrom, path: string) FilesError![]const FileData;
 
-    /// As `write`, a zip of `files`.
+    /// As `write`, for a zip of `files`.
     [Parks] fn writeZip(from: FilesFrom, path: string, files: []const FileData) FilesError!void;
 
     /// Shows it in Explorer.

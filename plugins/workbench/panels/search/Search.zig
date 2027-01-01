@@ -18,7 +18,6 @@ shared: *Shared,
 finding: Finding,
 rows: listing.Rows(Row),
 
-/// It was looking when it was last built.
 looking: bool = false,
 
 /// The most results listed. Searching again narrows them down.
@@ -35,7 +34,7 @@ const Row = struct {
     key: u64,
     address: usize,
 
-    /// What the last pass read, its first 8 bytes.
+    /// Read by the last pass, its first 8 bytes.
     before: u64,
     of: *const Search,
 
@@ -101,7 +100,7 @@ fn size(p: *const Search) u32 {
     return p.finding.state.size;
 }
 
-/// `bytes` as a value it looks for.
+/// `bytes` as the type searched for.
 fn shown(p: *const Search, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "gone";
     return p.shared.api.searches().show(p.finding.options.kind, bytes, p.finding.options.bigEndian);
@@ -120,7 +119,6 @@ pub fn seen(p: *Search) void {
     const others = f.follow();
     if (others) p.list();
     p.view.count(if (f.begun()) @intCast(f.state.count) else null);
-    // Shows the progress as it runs
     if (others or f.running() or p.looking) p.view.changed();
     p.looking = f.running();
 }
@@ -134,7 +132,6 @@ pub fn build(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     if (f.running()) top.bar(f.state.progress);
     if (f.problem.get().len > 0) top.with(.{ .tone = .danger }).text(f.problem.get());
     if (f.state.count > most) top.with(.{ .size = .small, .tone = .quiet }).text("Showing the first 10,000");
-    // Each value is read when it's drawn
     ui.live(1, .init(p, values));
 
     if (f.running()) {
@@ -157,7 +154,6 @@ fn values(p: *Search, ui: Ui.View) void {
     p.rows.table(ui, if (f.running()) "" else if (f.begun()) "No matches." else "Search for a value. When it changes in the game, search again to narrow it down.", .init(p, goTo)) catch {};
 }
 
-/// The value to search for.
 fn what(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     const f = &p.finding;
     const labels = try a.alloc(skry.String, kinds.all.len);
@@ -181,7 +177,6 @@ fn what(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
     ui.with(.{ .key = .from("to"), .grow = 1, .width = 120 }).field("", f.to.get(), .init(p, setTo), .init(p, enteredTo), .none);
 }
 
-/// Which memory, and how.
 fn which(p: *Search, ui: Ui.View) void {
     const f = &p.finding;
     const o = &f.options;
@@ -194,7 +189,7 @@ fn which(p: *Search, ui: Ui.View) void {
         .{ "mapped", "Mapped files", "Include mapped files and shared memory", true },
         .{ "pause", "Pause game", "Pause the game while searching", true },
     }) |x| if (x[3]) {
-        // While everything's read it always does
+        // Searches for unknown values always pause
         const always = comptime std.mem.eql(u8, x[0], "pause");
         ui.with(.{ .key = .from(x[0]), .size = .small, .tip = .from(x[2]), .enabled = !f.begun() and !f.running() and !(always and unknown) }).toggle(x[1], @field(o, x[0]) or (always and unknown), .init(p, struct {
             fn set(to: *Search, on: bool) void {
@@ -204,7 +199,6 @@ fn which(p: *Search, ui: Ui.View) void {
     }
 }
 
-/// What can be done, and how it went.
 fn does(p: *Search, a: std.mem.Allocator, ui: Ui.View) void {
     const f = &p.finding;
     if (f.running()) {
@@ -221,8 +215,6 @@ fn does(p: *Search, a: std.mem.Allocator, ui: Ui.View) void {
         quiet.text(if (f.state.took == 0) nth else units.say(a, "{s}  {d:.2} s", .{ nth, seconds }));
     }
 }
-
-// What it does, by a button or a command
 
 fn look(p: *Search) void {
     p.finding.look();
@@ -247,7 +239,6 @@ fn setKind(p: *Search, i: u32) void {
     p.finding.problem.clear();
 }
 
-/// Chooses the `i`th available one.
 fn setWay(p: *Search, i: u32) void {
     const f = &p.finding;
     var n: u32 = 0;

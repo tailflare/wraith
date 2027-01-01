@@ -1,4 +1,4 @@
-//! A hex view of memory around an address, live or original, coloured by owner. Bytes can be selected, copied and edited as hex or text.
+//! A hex view of memory, live or original, coloured by owner. Edits as hex or text.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -36,39 +36,36 @@ span: Span = .{},
 about: Details,
 marks: Marks,
 
-/// The first address shown, or null until it's first drawn.
 top: ?usize = null,
 picked: Picked = .{},
 source: W.CodeSource = .live,
 
-/// The byte the mouse is on, as of the last frame.
+/// The byte under the mouse in the last frame.
 over: ?usize = null,
 
-/// As of it too.
+/// Visible rows, and bytes per row, in the last frame.
 rows: usize = 1,
 per: usize = 16,
 wheel: Span.Rows = .{},
 edge: Span.Rows = .{},
 
-/// Typing enters text, as the text side was last clicked.
+/// Typing enters text, as the text side was clicked last.
 as_text: bool = false,
 
-/// The first digit typed of a byte, until the second.
+/// A byte's first digit, until the second.
 half: ?u8 = null,
 
-/// For a frame's text.
 said: std.heap.ArenaAllocator,
 
 const row_h = cells.row_h;
 const head_h = cells.head_h;
 
-/// How many rows to show above the target.
 const above = 4;
 
-/// More than this isn't copied, as text three times its size.
+/// Copied text is three times the size.
 const most_copied = 64 << 20;
 
-/// The game's exe at first.
+/// If `to` is null, starts at the game's exe.
 pub fn open(p: *Hex, in: *Opened, to: ?To) !void {
     const shared = in.shared;
     p.* = .{
@@ -93,7 +90,6 @@ fn of(ctx: *anyopaque) *Hex {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// Picks the bytes there.
 pub fn show(p: *Hex, to: To) void {
     p.source = to.source;
     p.bar.source = to.source;
@@ -143,7 +139,7 @@ fn went(ctx: *anyopaque, go: Facts.Go) void {
     }
 }
 
-/// The copies have only the exe's code, so from outside that it's where its code starts.
+/// Snapshots only have the exe's code, so go there from outside it.
 fn pickSource(p: *Hex, source: W.CodeSource) void {
     p.source = source;
     p.half = null;
@@ -160,13 +156,12 @@ fn codeOf(memory: W.Memory, a: std.mem.Allocator) ?usize {
     return null;
 }
 
-/// By whole rows, as far as there are addresses.
+/// By whole rows, up to the last address.
 fn scroll(p: *Hex, by: isize) void {
     const last = std.mem.alignBackward(usize, std.math.maxInt(usize), p.per) - (p.rows - 1) * p.per;
     p.top = Picked.moved(p.top.?, by * @as(isize, @intCast(p.per)), last);
 }
 
-/// With the cursor in sight.
 fn reveal(p: *Hex) void {
     p.top = p.picked.reveal(p.top.?, p.per, p.rows);
 }
@@ -205,7 +200,7 @@ fn body(p: *Hex, code: Code, in: Vec2f, g: Grid) void {
     }
 }
 
-/// The byte the mouse is nearest to.
+/// The byte nearest the mouse.
 fn under(p: *const Hex, area: Ui.Area, g: Grid) usize {
     const i = std.math.clamp(@floor(area.at.y / row_h), 0, @as(f32, @floatFromInt(p.rows - 1)));
     return p.top.? +| @as(usize, @trunc(i)) * g.per +| g.byteAt(area.at.x);
@@ -236,7 +231,7 @@ fn keys(p: *Hex, d: Ui.Draw) void {
     }
 }
 
-/// Types over the selection from its start.
+/// Types over the selection, from its start.
 fn typeOne(p: *Hex, letter: u8) void {
     const first = p.picked.first() orelse return;
     const digit = if (p.as_text) null else std.fmt.charToDigit(letter, 16) catch return;
@@ -252,7 +247,7 @@ fn typeOne(p: *Hex, letter: u8) void {
     p.store(&.{(high << 4) | one});
 }
 
-/// Writes `bytes` at the cursor, and moves past them.
+/// Writes at the cursor, and moves past it.
 fn store(p: *Hex, bytes: []const u8) void {
     p.shared.patches.write(p.picked.at, bytes) catch |err| return p.bar.complain("Can't write it: ", err);
     p.bar.problem.clear();
@@ -306,7 +301,6 @@ fn commands(p: *Hex, a: std.mem.Allocator, ui: Ui.View) !void {
     p.bar.commands(ui);
 }
 
-/// The number of selected bytes, if there are any.
 fn count(p: *const Hex) usize {
     return p.picked.last().? - p.picked.first().? +| 1;
 }
@@ -332,13 +326,13 @@ fn do(p: *Hex, what: Does) void {
     }
 }
 
-/// As hex, with `??` for what can't be read, or as text.
+/// As text, or hex with `??` for unreadable bytes.
 fn copy(p: *Hex, from: usize, n: usize) !void {
     var out: std.Io.Writer.Allocating = .init(p.shared.a);
     defer out.deinit();
     var done: usize = 0;
     while (done < n) {
-        // Within a page, so one that can't be read hides no other
+        // One page at a time, so an unreadable page hides no other
         const want = @min(n - done, 4096 - (from + done) % 4096);
         const got = p.shared.api.memory().readAvailable(from + done, @intCast(want), p.source);
         if (p.as_text) {

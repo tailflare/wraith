@@ -1,4 +1,4 @@
-//! An open file's text, with the editor it's typed in. The tool's thread's.
+//! An open file's text and editor. Tool thread only.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -9,14 +9,14 @@ const Source = @This();
 a: std.mem.Allocator,
 editor: Ui.Editor,
 
-/// The text of `editor` from the last read, and where its lines start.
+/// The editor's text at the last read, and its line starts.
 text: std.ArrayList(u8) = .empty,
 lines: std.ArrayList(u32) = .empty,
 
-/// Goes up when it's read.
+/// Goes up with each read.
 changes: u32 = 0,
 
-/// Coloured as what `path` is.
+/// Coloured by `path`'s extension.
 pub fn init(a: std.mem.Allocator, api: W.Api, path: []const u8, text: []const u8) !Source {
     const extension = std.fs.path.extension(path);
     const editor = api.editors().make(.{ .text = .from(text), .language = .from(if (extension.len > 0) extension[1..] else ""), .numbers = true, .undoes = false });
@@ -44,7 +44,7 @@ fn set(s: *Source, text: []const u8) error{OutOfMemory}!void {
     s.changes +%= 1;
 }
 
-/// It's been typed in.
+/// Call after typing.
 pub fn read(s: *Source) error{OutOfMemory}!void {
     try s.set(s.editor.text());
 }
@@ -53,13 +53,13 @@ pub fn caret(s: *const Source) u32 {
     return s.editor.caret();
 }
 
-/// As if it was typed.
+/// As if typed.
 pub fn replace(s: *Source, start: u32, end: u32, with: []const u8) error{OutOfMemory}!void {
     s.editor.replace(.{ .start = start, .end = end }, with);
     try s.read();
 }
 
-/// Changes it to `to`, replacing only what differs, so the rest keeps its place.
+/// Replaces only what differs, so the rest stays in place.
 pub fn take(s: *Source, to: []const u8) error{OutOfMemory}!void {
     const was = s.text.items;
     if (std.mem.eql(u8, was, to)) return;
@@ -67,7 +67,7 @@ pub fn take(s: *Source, to: []const u8) error{OutOfMemory}!void {
     try s.replace(@intCast(start), @intCast(was.len - end), to[start .. to.len - end]);
 }
 
-/// How much the two start and end the same, in whole letters.
+/// Bytes that match at the start and end, in whole letters.
 fn differs(was: []const u8, to: []const u8) [2]usize {
     const least = @min(was.len, to.len);
     var start = std.mem.findDiff(u8, was, to) orelse least;
@@ -78,12 +78,12 @@ fn differs(was: []const u8, to: []const u8) [2]usize {
     return .{ start, end };
 }
 
-/// It's past the first byte of a letter.
+/// Not a letter's first byte.
 fn isInside(byte: u8) bool {
     return byte & 0xC0 == 0x80;
 }
 
-/// Where the problem starts, and where it ends if it's the whole line, in bytes.
+/// Where it starts, or the whole line if it has no column.
 pub fn place(s: *const Source, p: W.FileProblem) Ui.TextRange {
     const line = @min(p.line -| 1, s.lines.items.len - 1);
     const start = s.lines.items[line];

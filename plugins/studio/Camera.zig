@@ -1,5 +1,3 @@
-//! The selected cameras' numbers, in Studio's Details.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const Details = @import("Details.zig");
@@ -19,8 +17,6 @@ api: W.Api,
 flights: *Flights,
 steps: *Steps,
 marks: *Marks,
-
-const degrees = 180.0 / std.math.pi;
 
 /// Details for the selected cameras: actions for the active one, then their numbers and flight settings.
 pub fn build(p: *Camera, ui: Ui.View, picks: []const W.Pick) void {
@@ -42,7 +38,6 @@ pub fn build(p: *Camera, ui: Ui.View, picks: []const W.Pick) void {
     flight.with(.{ .key = .from("level"), .enabled = can, .tip = .from("Remove roll") }).button("Level", .init(c, Flight.level));
 }
 
-/// What it orbits, and the distance.
 fn orbit(p: *Camera, in: Ui.View) void {
     const c = p.flights.now();
     const pivot = c.pivot() orelse return;
@@ -59,7 +54,7 @@ fn orbit(p: *Camera, in: Ui.View) void {
     far.with(.{ .grow = 1, .tip = .from("") }).number("", pivot.distance.get() orelse 0, .{ .min = 0.2, .max = 100, .speed = 0.02, .unit = .from(" m") }, .init(p, setDistance));
 }
 
-/// The next click is what it orbits.
+/// Picks what to orbit with the next click.
 fn chooseOrbit(p: *Camera) void {
     if (p.marks.isFor(p.flights)) p.marks.setPicking(false) else p.marks.pickFor(.{ .ctx = p.flights, .answer = answered });
 }
@@ -93,7 +88,7 @@ fn changes(comptime field: []const u8) fn (*Camera, f64) void {
     }.changed;
 }
 
-/// Their position, rotation and field of view, where they all match.
+/// Position, rotation and field of view, where all cameras match.
 const Sees = struct {
     of: *Camera,
     entities: []const W.EntityId,
@@ -147,7 +142,7 @@ const Sees = struct {
             place.* = if (there) |t| t.at else at.position;
             const turned = if (there) |t| t.angles else Flight.anglesOf(v, entity, at.rotation);
             angles.* = .init(rounded(-turned.x), rounded(turned.y), rounded(turned.z));
-            fov.* = ((if (entity == flown) c.fov() else null) orelse (x.of.flights.cameras.undriven(entity) orelse return).fov) * degrees;
+            fov.* = std.math.radiansToDegrees((if (entity == flown) c.fov() else null) orelse (x.of.flights.cameras.undriven(entity) orelse return).fov);
             fov.* = @round(fov.* * 10) / 10;
         }
         const can = c.isPossible();
@@ -174,7 +169,7 @@ const Sees = struct {
         return if (c.place() != null) c.camera() else null;
     }
 
-    /// Also while it's orbiting, as only flying can turn it then.
+    /// Includes an orbiting camera, as only flying can turn it.
     fn steeredNow(x: *const Sees) ?W.EntityId {
         return if (x.of.flights.now().orbits()) x.of.flights.now().camera() else x.flownNow();
     }
@@ -201,8 +196,8 @@ const Sees = struct {
 
     fn setRotation(x: *Sees, i: usize, flown: bool, now: *Now) void {
         const shown = x.angles[i];
-        // Straight up and down, right is anywhere
-        const angles = Vec3d.init(std.math.clamp(-shown.x, -89.5, 89.5), shown.y, shown.z).scale(1.0 / degrees);
+        // Straight up or down, left and right are ambiguous
+        const angles = Vec3d.init(std.math.clamp(-shown.x, -89.5, 89.5), shown.y, shown.z).scale(std.math.rad_per_deg);
         if (flown) return x.of.flights.now().setAngles(angles);
         const v = x.of.api.scene().view();
         if (v.table == null) return;
@@ -214,9 +209,9 @@ const Sees = struct {
         x.letGo("Rotation", W.Transform);
     }
 
-    /// In degrees, rounded to what's known.
+    /// In degrees, to the known precision.
     fn rounded(x: f64) f64 {
-        return @round(x * degrees * 100) / 100 + 0;
+        return @round(std.math.radiansToDegrees(x) * 100) / 100 + 0;
     }
 
     fn setFov(x: *Sees, to: f64) void {
@@ -228,7 +223,7 @@ const Sees = struct {
         @memcpy(x.fovs, to);
         x.change("Field of view", struct {
             fn set(s: *Sees, i: usize, flown: bool, now: *Now) void {
-                const fov = s.fovs[i] / degrees;
+                const fov = std.math.degreesToRadians(s.fovs[i]);
                 if (flown) return s.of.flights.now().setFov(fov);
                 if (now.lens) |*l| l.fov = fov;
             }
@@ -239,7 +234,7 @@ const Sees = struct {
         x.letGo("Field of view", W.Camera);
     }
 
-    /// The game has its `T` again, but a flying camera's.
+    /// Except for a flying camera.
     fn letGo(x: *Sees, title: []const u8, comptime T: type) void {
         const flown = x.flownNow();
         const of = x.of.api.scene().components(T);
@@ -250,10 +245,10 @@ const Sees = struct {
         x.of.steps.did(title);
     }
 
-    /// One camera's values, as changed.
+    /// One camera's values, with the change.
     const Now = struct { place: W.Transform, lens: ?W.Camera };
 
-    /// A flying camera is changed by its flight, without an undo step.
+    /// A flying camera changes through its flight, without an undo step.
     fn change(x: *Sees, title: []const u8, comptime set: fn (*Sees, usize, bool, *Now) void) void {
         const v = x.of.api.scene().view();
         if (v.table == null) return;

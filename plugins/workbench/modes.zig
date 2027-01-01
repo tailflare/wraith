@@ -1,24 +1,23 @@
-//! The workbench's modes, and where their panels are until the player moves them.
+//! The workbench's modes, and where panels start.
 
 const std = @import("std");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const String = wraith.skry.String;
 
-/// Builds what's shown where documents go while there are none.
+/// Builds what's shown when no document is open.
 pub const Empty = @typeInfo(@TypeOf(W.Layout.documents)).@"fn".param_types[2].?;
 
-/// Where panels are, by their keys.
 const Plan = union(enum) {
     tabs: []const []const u8,
 
-    /// Where documents go, after these.
+    /// Goes after these panels.
     documents: []const []const u8,
 
     across: Pair,
     down: Pair,
 
-    /// The first has `part` of it.
+    /// `first` gets `part` of the space.
     const Pair = struct { part: f32, first: *const Plan, second: *const Plan };
 
     fn has(plan: *const Plan, key: []const u8) bool {
@@ -35,12 +34,11 @@ pub const Mode = struct {
     label: [:0]const u8,
     plan: Plan,
 
-    /// It's where the panel called `key` is.
     pub fn has(m: *const Mode, key: []const u8) bool {
         return m.plan.has(key);
     }
 
-    /// With `empty` where documents go while there are none.
+    /// `empty` shows when no document is open.
     pub fn arrange(m: *const Mode, at: W.Layout, empty: Empty) void {
         put(&m.plan, at, empty);
     }
@@ -62,7 +60,7 @@ fn put(plan: *const Plan, at: W.Layout, empty: Empty) void {
     }
 }
 
-/// How many are together at most.
+/// The most panels in one group of tabs.
 const most = most: {
     var n: usize = 0;
     for (all) |m| n = @max(n, mostIn(&m.plan));
@@ -76,13 +74,13 @@ fn mostIn(plan: *const Plan) usize {
     };
 }
 
-/// For things that are written and saved.
+/// For things the player writes and saves.
 pub const workspace = 0;
 
-/// What the game has, which nothing saves.
+/// For what's in the game. Not saved.
 pub const explore = 1;
 
-/// The game's drawing.
+/// For how the game draws.
 pub const rendering = 2;
 
 pub const all = [_]Mode{
@@ -110,7 +108,7 @@ const looking: Plan = .{ .across = .{
     .second = &.{ .across = .{ .part = 0.6, .first = &.{ .documents = &.{} }, .second = &.{ .tabs = &.{ "details", "history" } } } },
 } };
 
-/// The frame, textures and shaders are tabs, with Details and the live game at their right and the steps along the bottom.
+/// Frame, textures and shaders, with Details and the live game on the right and steps along the bottom.
 const drawing: Plan = .{ .down = .{
     .part = 0.64,
     .first = &.{ .across = .{ .part = 0.75, .first = &.{ .documents = &.{ "frame", "textures", "shaders" } }, .second = &.{ .down = .{ .part = 0.66, .first = &.{ .tabs = &.{"details"} }, .second = &.{ .tabs = &.{"game"} } } } } },

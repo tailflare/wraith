@@ -1,20 +1,20 @@
-//! Fits surround to two speakers. Windows would too, but turns all of it down by 10 dB or more so it can't go over.
+//! Mixes surround down to two speakers. Windows can too, but 10 dB or more quieter, to avoid clipping.
 
 const std = @import("std");
 
 const Stereo = @This();
 
-/// How much of each channel goes to the left and the right.
+/// For the left and right.
 gains: [most][2]f32,
 
 channels: usize,
 
 const most = 32;
 
-/// 3 dB down, as it's heard from two speakers or from behind.
+/// 3 dB down, for a sound from two speakers or from behind.
 const less = std.math.sqrt1_2;
 
-/// Each of Windows' speakers, by its bit in `dwChannelMask`. The bass one is left out, as is usual.
+/// By bit in `dwChannelMask`. The bass is left out, as usual.
 const speakers = [_][2]f32{
     .{ 1, 0 },
     .{ 0, 1 },
@@ -22,16 +22,16 @@ const speakers = [_][2]f32{
     .{ 0, 0 },
     .{ less, 0 },
     .{ 0, less },
-    // Between the middle and each front one
+    // Between the center and each front speaker
     .{ 0.924, 0.383 },
     .{ 0.383, 0.924 },
-    // Behind
+    // Back center
     .{ 0.5, 0.5 },
     .{ less, 0 },
     .{ 0, less },
 };
 
-/// For channels that are for `mask`'s speakers, as `dwChannelMask`. Null if there's no need, or it has speakers this doesn't know.
+/// `mask` is a `dwChannelMask`. Null if there's no need, or a speaker isn't known here.
 pub fn of(channels: usize, mask: u32) ?Stereo {
     if (channels <= 2 or channels > most or @popCount(mask) != channels or mask >> speakers.len != 0) return null;
     var s: Stereo = .{ .gains = undefined, .channels = channels };
@@ -43,7 +43,7 @@ pub fn of(channels: usize, mask: u32) ?Stereo {
     return s;
 }
 
-/// `out` has two samples for each frame in `samples`.
+/// `out` gets two samples for each frame.
 pub fn fold(s: *const Stereo, samples: []const f32, out: []align(1) f32) void {
     for (0..out.len / 2) |i| {
         var both: [2]f32 = .{ 0, 0 };
@@ -65,7 +65,7 @@ const tests = struct {
         for (0..6) |i| in[i * 6 + i] = 1;
         s.fold(&in, &out);
         try testing.expectEqualSlices(f32, &.{ 1, 0, 0, 1, less, less, 0, 0, less, 0, 0, less }, &out);
-        // With its surrounds at the sides
+        // With side surrounds
         const sides = Stereo.of(6, 0x60F).?;
         sides.fold(&in, &out);
         try testing.expectEqualSlices(f32, &.{ less, 0, 0, less }, out[8..]);
@@ -75,7 +75,7 @@ const tests = struct {
         try testing.expectEqual(null, Stereo.of(2, 0x3));
         try testing.expectEqual(null, Stereo.of(1, 0x4));
         try testing.expectEqual(null, Stereo.of(6, 0));
-        // Speakers above
+        // With speakers above
         try testing.expectEqual(null, Stereo.of(4, 0x5003));
     }
 };

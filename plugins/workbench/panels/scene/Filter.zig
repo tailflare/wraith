@@ -1,4 +1,4 @@
-//! The component filter in Scene: shows entities with any ticked type. Buttons for common ones, and a list of all.
+//! Scene's component filter: shows entities with any ticked type.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -17,10 +17,9 @@ entities: *Entities,
 /// The ticked names, whether they exist or not.
 ticked: std.array_hash_map.String(void) = .empty,
 
-/// With any of them, as `find` found them.
+/// Entities with any of them.
 those: std.hash_map.Auto(W.EntityId, void) = .empty,
 
-/// In the names of the types that are listed.
 search: lib_view.Text = .{},
 
 pub fn deinit(f: *Filter) void {
@@ -40,7 +39,6 @@ pub fn clear(f: *Filter) void {
     f.ticked.clearRetainingCapacity();
 }
 
-/// Updates the list.
 pub fn find(f: *Filter) !void {
     f.those.clearRetainingCapacity();
     if (f.entities.now.table == null) return;
@@ -59,9 +57,9 @@ pub fn turn(f: *Filter, name: []const u8) !void {
     try f.ticked.put(a, copy, {});
 }
 
-/// Adds it to `bar`. `a` lasts until the next build, and `scene` handles the clicks.
+/// `a` lasts until the next build, and `scene` handles the clicks.
 pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) !void {
-    // Ticked with no button to say so
+    // Ticked types without a button
     var unseen = false;
     for (f.entities.types) |*x| {
         const name = x.name.slice();

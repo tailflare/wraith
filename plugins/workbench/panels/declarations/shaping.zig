@@ -1,4 +1,4 @@
-//! Commands for adding, changing and removing fields and members of the project's types. Tool thread only.
+//! Commands that change the project's types. Tool thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -13,7 +13,7 @@ const Row = Rows.Row;
 
 const plain = [_][]const u8{ "i32", "u32", "f32", "usize", "u8", "bool", "u16", "i16", "u64", "i64", "f64", "[16]utf8" };
 
-/// Types for a field: the basic ones, and the ones in `known` with pointers to them.
+/// The basic types, and `known` with pointers to them.
 pub fn types(a: std.mem.Allocator, known: []const []const W.Declared) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.appendSlice(a, &plain);
@@ -36,19 +36,17 @@ fn ofRow(row: Row) Building.Of {
     };
 }
 
-/// What a field's called until it has a name.
+/// A new field's default name.
 fn unnamed(a: std.mem.Allocator, row: Row) error{OutOfMemory}![]const u8 {
     return std.fmt.allocPrint(a, "unk_{X}", .{row.offset orelse row.slot.size});
 }
 
-/// Resizes it to the typed size.
 pub fn resize(x: *Details) void {
     const o = x.outlined() orelse return;
     x.problem = "";
     x.building.setSize(.{ .file = o.file.slice(), .type = o.name.slice() }, x.typed.get()) catch |err| failed(x, err);
 }
 
-/// True if `row` adds something or is a member, which start by typing.
 pub fn opened(x: *Details, row: Row) bool {
     if (!x.builds() or row.file.len == 0) return false;
     switch (row.what) {
@@ -60,18 +58,17 @@ pub fn opened(x: *Details, row: Row) bool {
     return true;
 }
 
-/// Asks for another field or member.
 pub fn another(x: *Details) void {
     for (x.rows.all.items) |one| if (one.what == .adding) return add(x, one);
 }
 
-/// Asks for another, after the last.
+/// Asks for one after the last.
 fn add(x: *Details, row: Row) void {
     const what: NewField.What = if (row.adds_member) .member else .field;
     x.new.ask(what, row, ofRow(row), if (row.adds_member) "" else unnamed(x.arena.allocator(), row) catch return, if (row.adds_member) "" else "i32") catch {};
 }
 
-/// Asks for a field in a gap, from what its bytes look like.
+/// Asks for a field in a gap, guessing the type from its bytes.
 fn define(x: *Details, row: Row) void {
     const Names = struct {
         in: W.Addresses,
@@ -92,7 +89,7 @@ fn member(x: *Details, row: Row) void {
     x.begin(row.key, .member, if (row.value) |value| std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable else "");
 }
 
-/// A name for a new struct, from the field's.
+/// Starts with the field's name.
 fn structure(x: *Details, row: Row) void {
     const a = x.arena.allocator();
     const name = a.dupe(u8, if (row.what == .gap) unnamed(a, row) catch return else row.name) catch return;
@@ -100,7 +97,6 @@ fn structure(x: *Details, row: Row) void {
     x.begin(row.key, .structure, name);
 }
 
-/// Actions for `row`.
 pub fn offers(x: *Details, a: std.mem.Allocator, all: *std.ArrayList(Details.Offer), row: Row) !void {
     const is_there = row.file.len > 0;
     const gap = is_there and row.what == .gap;
@@ -152,7 +148,6 @@ fn retype(x: *Details, row: Row, item: []const u8) void {
     x.building.retype(ofRow(row), to) catch |err| failed(x, err);
 }
 
-/// Deletes everything selected.
 fn remove(x: *Details) void {
     x.problem = "";
     var gone: usize = 0;
@@ -167,7 +162,6 @@ fn remove(x: *Details) void {
     }
 }
 
-/// Applies the text typed for `row`.
 pub fn accept(x: *Details, row: Row) void {
     x.problem = "";
     take(x, row, std.mem.trim(u8, x.typed.get(), " ")) catch |err| failed(x, err);
@@ -177,7 +171,7 @@ fn take(x: *Details, row: Row, typed: []const u8) !void {
     const b = &x.building;
     const a = x.arena.allocator();
     var of = ofRow(row);
-    // A member with nothing for its value is one past the last
+    // An empty value is one past the last
     if (typed.len == 0 and x.cell != .member) return;
     switch (x.cell) {
         .value, .size => unreachable,

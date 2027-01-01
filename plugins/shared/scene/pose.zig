@@ -8,21 +8,20 @@ const Mat4d = math.Mat4d;
 const Quatd = math.Quatd;
 const Vec3d = math.Vec3d;
 
-/// A selected thing that can be moved.
 pub const Held = struct {
     entity: W.EntityId,
 
-    /// Its one bone, or the bones everything else it holds is attached to. Empty if it isn't attached.
+    /// The selected bone, or an attached entity's root bones. Empty if it isn't attached.
     bones: []const u32,
 
-    /// The whole entity is selected, not one bone.
+    /// The whole entity, not one bone.
     is_whole: bool,
 
-    /// It's moved by something else that's selected.
+    /// Another selected thing moves it.
     is_carried: bool,
 };
 
-/// Each of `picks` once, in `a`, without ones that don't exist or can't be moved.
+/// Without repeats, or any that are gone or can't be moved. In `a`.
 pub fn heldOf(a: std.mem.Allocator, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) error{OutOfMemory}![]const Held {
     var out: std.ArrayList(Held) = .empty;
     for (picks, 0..) |pick, n| {
@@ -42,13 +41,12 @@ pub fn heldOf(a: std.mem.Allocator, scene: W.Scene, view: W.SceneView, picks: []
     return out.items;
 }
 
-/// The game puts attached ones back on their bone, so move them by their own bones.
+/// The game puts attached entities back on their bone, so move their own bones.
 pub fn isAttached(scene: W.Scene, view: W.SceneView, entity: W.EntityId) bool {
     const parent = scene.components(W.Parent).read(view, entity) orelse return false;
     return parent.bone.get() != null;
 }
 
-/// Its root bones.
 fn topsOf(a: std.mem.Allocator, bones: []const W.Bone) error{OutOfMemory}![]const u32 {
     var out: std.ArrayList(u32) = .empty;
     for (bones, 0..) |*bone, i| {
@@ -64,12 +62,11 @@ fn isIn(picks: []const W.Pick, entity: W.EntityId, part: ?W.PartId) bool {
     return false;
 }
 
-/// Whether the parent of `entity`'s bone `at`, or of the whole entity, is selected too.
 fn isCarried(scene: W.Scene, view: W.SceneView, picks: []const W.Pick, entity: W.EntityId, at: ?u32) bool {
     if (picks.len < 2) return false;
     var one = entity;
     var bone = at;
-    // Never deeper than the number of entities, as a game can attach two to each other
+    // A limit, as a game can attach two to each other
     for (0..4096) |_| {
         if (bone) |i| {
             const bones = bonesOf(scene, view, one);
@@ -99,15 +96,22 @@ pub fn isSame(one: W.Pick, other: W.Pick) bool {
     return one.entity == other.entity and std.meta.eql(one.part.get(), other.part.get());
 }
 
-/// Whether it's a camera, also with no value read yet.
-pub fn isCamera(view: W.SceneView, entity: W.EntityId) bool {
-    return std.mem.findScalar(W.EntityId, view.having(W.Camera), entity) != null;
+/// In `a`. A gone entity only has its number.
+pub fn nameOf(a: std.mem.Allocator, scene: W.Scene, view: W.SceneView, entity: W.EntityId) error{OutOfMemory}![]const u8 {
+    if (entity == W.game_entity) return "Game";
+    if (scene.components(W.Name).read(view, entity)) |x| if (x.text.len > 0) return a.dupe(u8, x.text.slice());
+    return std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(entity)});
 }
 
-/// The topmost one it's attached to, as long as they all have bones.
+/// Works before its value is read.
+pub fn isCamera(view: W.SceneView, entity: W.EntityId) bool {
+    return view.has(W.Camera, entity);
+}
+
+/// The topmost entity it's attached to, while each has bones.
 pub fn topOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) W.EntityId {
     var at = entity;
-    // A game can have two under each other
+    // A game can parent two entities to each other
     for (0..16) |_| {
         const parent = scene.components(W.Parent).read(view, at) orelse break;
         if (parent.entity == at or scene.components(W.Skeleton).read(view, parent.entity) == null) break;
@@ -122,7 +126,7 @@ pub const Owners = struct {
     view: W.SceneView,
     at: ?W.EntityId,
 
-    // A game can have two under each other
+    // A game can parent two entities to each other
     left: u32 = 64,
 
     pub fn next(o: *Owners) ?W.EntityId {
@@ -135,10 +139,10 @@ pub const Owners = struct {
     }
 };
 
-/// What a tool leaves out of what's `NotForPlayers`.
+/// `NotForPlayers` entities to leave out.
 pub const LeftOut = enum(u8) { nothing, not_allowed, all };
 
-/// Whether `which` has it, or something it's under.
+/// Includes what it's under.
 pub fn isLeftOut(scene: W.Scene, view: W.SceneView, entity: W.EntityId, which: LeftOut) bool {
     if (which == .nothing) return false;
     var all: Owners = .{ .scene = scene, .view = view, .at = entity };
@@ -176,19 +180,18 @@ pub fn isPosed(scene: W.Scene, view: W.SceneView, entity: W.EntityId) bool {
     return editsOf(scene, view, entity).len > 0 or chainsOf(scene, view, entity).len > 0;
 }
 
-/// The one that ends at `tip`.
 pub fn chainAt(chains: []const W.IkChain, tip: W.PartId) ?usize {
     for (chains, 0..) |*c, i| if (c.tip == tip) return i;
     return null;
 }
 
-/// As `chainAt`, if it does anything, so it's that which says where its tip is.
+/// Only if the chain is on. It then places the tip.
 pub fn liveChain(chains: []const W.IkChain, tip: W.PartId) ?W.IkChain {
     const c = chains[chainAt(chains, tip) orelse return null];
     return if (c.enabled and c.weight > 0) c else null;
 }
 
-/// The most bones a chain ending at `at` can have: it and its parents, except the root and bones that only follow another.
+/// The most bones a chain ending at `at` can have, without the root and bones that follow another.
 pub fn depthOf(bones: []const W.Bone, at: u32) u32 {
     var n: u32 = 0;
     var i = at;
@@ -201,7 +204,7 @@ pub fn depthOf(bones: []const W.Bone, at: u32) u32 {
     return n;
 }
 
-/// The transform from `space` to the game's world, for an entity with bones at `worlds`.
+/// From `space` to the game's world, for an entity with bones at `worlds`.
 pub fn baseOf(worlds: []const Mat4d, space: W.IkSpace) Mat4d {
     return if (space == .world or worlds.len == 0) .identity else worlds[0];
 }
@@ -220,7 +223,6 @@ pub fn unposed(id: W.PartId) W.BoneOverride {
     return .{ .bone = id, .position = .none, .rotation = .none, .scale = .none };
 }
 
-/// One that changes nothing isn't posed.
 pub fn isNothing(e: *const W.BoneOverride) bool {
     if (e.mode != .onTop) return e.position.get() == null and e.rotation.get() == null and e.scale.get() == null;
     const position: Vec3d = e.position.get() orelse .zero;
@@ -229,7 +231,6 @@ pub fn isNothing(e: *const W.BoneOverride) bool {
     return position.approxEql(.zero, 1e-6) and Vec3d.init(rotation.x, rotation.y, rotation.z).approxEql(.zero, 1e-5) and scale.approxEql(.one, 1e-6);
 }
 
-/// A new pose for one of `entity`'s bones, or an IK chain.
 pub const Edit = struct { entity: W.EntityId, to: union(enum) { bone: W.BoneOverride, chain: W.IkChain } };
 
 /// Writes all of `edits`, keeping the rest of each entity's pose.
@@ -260,7 +261,7 @@ pub fn write(a: std.mem.Allocator, scene: W.Scene, edits: []const Edit) !void {
     }
 }
 
-/// In `all` in place of what its bone had, or out of it if it's nothing.
+/// Removes it if `edit` changes nothing.
 fn put(a: std.mem.Allocator, all: *std.ArrayList(W.BoneOverride), edit: W.BoneOverride) error{OutOfMemory}!void {
     const i = find(all.items, edit.bone);
     if (isNothing(&edit)) {
@@ -268,14 +269,14 @@ fn put(a: std.mem.Allocator, all: *std.ArrayList(W.BoneOverride), edit: W.BoneOv
     } else if (i) |at| all.items[at] = edit else try all.append(a, edit);
 }
 
-/// Without any it's removed.
+/// Removes the component if both are empty.
 pub fn set(scene: W.Scene, entity: W.EntityId, all: []const W.BoneOverride, chains: []const W.IkChain) !void {
     const overrides = scene.components(W.SkeletonOverride);
     if (all.len > 0 or chains.len > 0) return overrides.set(entity, .{ .bones = .from(all), .chains = .from(chains) });
     overrides.remove(entity) catch |err| if (err != error.NotFound) return err;
 }
 
-/// What an `onTop` one does to its bone, in its own axes.
+/// For an `onTop` edit, in the bone's axes.
 pub fn matrixOf(e: *const W.BoneOverride) Mat4d {
     return .transform(e.position.get() orelse .zero, e.rotation.get() orelse .identity, e.scale.get() orelse .one);
 }
@@ -285,11 +286,7 @@ pub fn placed(at: W.Transform) Mat4d {
 }
 
 pub fn transformOf(m: Mat4d) W.Transform {
-    return .{
-        .position = m.getTranslation(),
-        .rotation = m.rotation(),
-        .scale = .init(m.row(0).xyz().length(), m.row(1).xyz().length(), m.row(2).xyz().length()),
-    };
+    return .{ .position = m.getTranslation(), .rotation = m.rotation(), .scale = m.scale() };
 }
 
 const tests = struct {
@@ -355,7 +352,7 @@ const tests = struct {
                 return @fromBackingInt(n);
             }
         }.id;
-        // A head that can only be copied, a jaw and an eye on it, a lid on the eye, and one without a parent
+        // A head that can only be copied, a jaw and an eye on it, the eye's lid, and a parentless bone
         const bones = [_]W.Bone{
             .{ .id = id(1), .name = .empty, .parent = .none, .copies = .from(id(90)) },
             .{ .id = id(2), .name = .empty, .parent = .from(0) },

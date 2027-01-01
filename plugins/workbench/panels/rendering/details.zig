@@ -1,4 +1,4 @@
-//! Details' page of a texture or a shader, the same wherever it was selected.
+//! The Details page of a texture or shader, wherever it was selected.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,7 +14,6 @@ const W = @import("wraith").Wraith;
 
 const press = lib_view.handlers.press;
 
-/// What's selected in the frame or its steps.
 pub fn build(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     const f: Facts = .init(ui, a, &shared.common, null);
     const one = shared.rendering.picked orelse return ui.with(.{ .tone = .quiet }).text("Select a texture or shader to see more.");
@@ -24,7 +23,7 @@ pub fn build(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     }
 }
 
-/// As the taken frame has it, or null for as it is now.
+/// `after` is its copy from the taken frame, or null for now.
 pub fn texture(f: Facts, x: *const W.SeenTexture, after: ?Pictures.After) !void {
     try picture(f, f.ui, x, after, 240);
     const top = f.heading("A texture of the game's", names.titleOf(f.a, x));
@@ -44,10 +43,9 @@ fn open(shared: *Shared, what: Rendering.Thing) void {
     shared.rendering.opens = what;
 }
 
-/// A texture's picture.
 const Small = struct {
     shared: *Shared,
-    /// Null for what's only drawn into, like the window's own.
+    /// Null for a target that isn't a texture, like the window.
     what: ?W.SeenTexture,
 
     after: ?Pictures.After,
@@ -61,14 +59,14 @@ const Small = struct {
     }
 };
 
-/// `high`, and as wide as there's room for.
+/// `high` tall, and as wide as there's room for.
 fn picture(f: Facts, ui: Ui.View, what: *const W.SeenTexture, after: ?Pictures.After, high: f32) !void {
     const x = try f.a.create(Small);
     x.* = .{ .shared = Shared.of(f.common), .what = what.*, .after = after, .is_large = true };
     ui.with(.{ .key = .from("picture") }).canvas(high, .init(x, Small.draw));
 }
 
-/// In a row, `side` across. As pass `pass` of the taken frame had it.
+/// In a row, `side` wide, as `pass` of the taken frame had it.
 pub fn thumbnail(shared: *Shared, a: std.mem.Allocator, row: Ui.View, handle: u64, what: ?W.SeenTexture, pass: ?u32, side: f32) !void {
     const x = try a.create(Small);
     x.* = .{ .shared = shared, .what = what, .after = shared.rendering.taken.after(handle, pass) };
@@ -76,12 +74,11 @@ pub fn thumbnail(shared: *Shared, a: std.mem.Allocator, row: Ui.View, handle: u6
 }
 
 const Used = union(enum) {
-    /// An index in `Taken`.
+    /// In `Taken.textures`.
     texture: u32,
     shader: u32,
 };
 
-/// The steps it's used in, which show as they're clicked.
 fn usedIn(f: Facts, what: Used) !void {
     const t = &Shared.of(f.common).rendering.taken;
     const row = f.head("used", "Used in").ui.with(.{ .key = .from("steps"), .spacing = 4 }).flow();

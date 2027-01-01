@@ -6,11 +6,11 @@ const W = @import("wraith").Wraith;
 const Mat4d = math.Mat4d;
 const Vec3d = math.Vec3d;
 
-/// The rows are Wraith's axes in `world`, so a Wraith direction times this is the world's.
+/// Wraith's axes in `world` as rows. Multiplying a Wraith direction by it gives the world's.
 fn axesOf(world: W.World) Mat4d {
     const up = axis(world.up);
     var ahead = axis(world.forward);
-    // Ahead can't be along up, so it's the next axis round
+    // Ahead can't be along up, so use the next axis
     if (@abs(up.dot(ahead)) > 0.5) ahead = .init(up.z, up.x, up.y);
     const right = if (world.leftHanded) up.cross(ahead) else ahead.cross(up);
     return .fromRows(right.withW(0), up.withW(0), ahead.withW(0), .{ .w = 1 });
@@ -57,7 +57,7 @@ pub fn aimOf(world: W.World, place: W.Transform, distance: f64) W.Aim {
     const turn = place.rotation.normalize();
     const over = turn.rotate(b.row(1).xyz());
     var ahead = turn.rotate(b.row(2).xyz());
-    // Straight up or down there's no level to roll from
+    // Straight up or down has no level to roll from
     if (@abs(ahead.dot(b.row(1).xyz())) > 1 - 1e-6) ahead = ahead.add(over.scale(1e-3)).normalize();
     const level = levelOf(world, b.row(1).xyz(), ahead);
     return .{
@@ -81,13 +81,13 @@ pub fn placeOf(world: W.World, eye: Vec3d, target: Vec3d, top: ?Vec3d, roll: f64
     return .{ .position = eye, .rotation = b.transpose().mul(turned).rotation() };
 }
 
-/// Right and up of looking along `ahead` with no roll.
+/// Right and up when looking along `ahead` with no roll.
 fn levelOf(world: W.World, up: Vec3d, ahead: Vec3d) struct { right: Vec3d, up: Vec3d } {
     const right = (if (world.leftHanded) up.cross(ahead) else ahead.cross(up)).normalize();
     return .{ .right = right, .up = if (world.leftHanded) ahead.cross(right) else right.cross(ahead) };
 }
 
-/// Sizes follow their axes, whichever way those point.
+/// Always positive, as sizes have no direction.
 fn sizes(m: Mat4d, s: Vec3d) Vec3d {
     const turned = m.transformDir(s);
     return .init(@abs(turned.x), @abs(turned.y), @abs(turned.z));
@@ -102,7 +102,7 @@ const tests = struct {
         const ours = toWraith(world, ahead);
         try testing.expect(ours.position.approxEql(.init(0, 2, 3), 1e-5));
         try testing.expect(ours.scale.approxEql(.init(1, 2, 3), 1e-5));
-        // Unturned in the game faces its ahead, which is Wraith's +Z
+        // No rotation in the game faces its ahead, which is Wraith's +Z
         try testing.expect(ours.rotation.rotate(.init(0, 0, 1)).approxEql(.init(0, 0, 1), 1e-5));
 
         const turned: W.Transform = .{ .position = .init(5, 6, 7), .rotation = math.Quatd.fromAxisAngle(.init(1, 2, 3), 0.7), .scale = .init(1, 2, 3) };
@@ -119,7 +119,7 @@ const tests = struct {
         const b = axesOf(world);
         try testing.expect(b.transformDir(.init(0, 1, 0)).approxEql(.init(0, 0, 1), 1e-6));
         try testing.expect(b.transformDir(.init(0, 0, 1)).approxEql(.init(0, 1, 0), 1e-6));
-        // Right of looking down +Y with Z up is +X
+        // Looking down +Y with Z up, right is +X
         try testing.expect(b.transformDir(.init(1, 0, 0)).approxEql(.init(1, 0, 0), 1e-6));
     }
 
@@ -142,13 +142,13 @@ const tests = struct {
             for (turns) |turn| {
                 const aim = aimOf(world, .{ .position = .init(1, 2, 3), .rotation = turn }, 4);
                 try testing.expect(aim.target.approxEql(turn.rotate(ahead).scale(4).add(.init(1, 2, 3)), 0.01));
-                // By either
+                // By roll or by up
                 for ([_]W.Transform{ placeOf(world, aim.eye, aim.target, null, aim.roll), placeOf(world, aim.eye, aim.target, aim.up, 0) }) |same| {
                     try testing.expect(same.position.approxEql(.init(1, 2, 3), 1e-9));
                     try testing.expect(@abs(same.rotation.dot(turn)) > 1 - 1e-5);
                 }
             }
-            // Level has none, and tipping its top to the right is above 0
+            // Level has no roll, and tipping its top to the right is above 0
             const up = axesOf(world).row(1).xyz();
             const right = axesOf(world).row(0).xyz();
             try testing.expectApproxEqAbs(0, aimOf(world, .{ .rotation = .fromAxisAngle(up, 0.4) }, 1).roll, 1e-9);

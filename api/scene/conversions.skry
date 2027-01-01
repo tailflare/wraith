@@ -8,11 +8,17 @@ namespace Wraith;
 /// From radians.
 [InHost] fn toDegrees(angle: f64) f64;
 
-/// A `Color` is linear, and most games' aren't.
+/// `Color` is linear, and most games' colors aren't.
 [InHost] fn fromSrgb(color: Math.Vec3f) Math.Color;
 
 [InHost] fn toSrgb(color: Math.Color) Math.Vec3f;
 
-/// Wraith has the function itself. Only for its own.
+/// For a matrix that scales, turns, then moves. Shear is lost.
+[InHost] fn toTransform(matrix: Math.Mat4d) Transform;
+
+/// The rotation needn't be normalized.
+[InHost] fn fromTransform(place: Transform) Math.Mat4d;
+
+/// Implemented by Wraith itself. Not for plugins.
 [Locates, On(fn)]
 attribute InHost {}

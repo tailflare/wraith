@@ -10,7 +10,7 @@ const skry = wraith.skry;
 
 const Words = @This();
 
-/// The last asked for, if it hasn't come.
+/// The last request, while unanswered.
 asked: ?struct { from: Suggested, to: rt.Resolver } = null,
 
 const Suggested = wraith.Skry.Promise(skry.Result(W.ScriptError, skry.Slice(skry.String)));
@@ -36,7 +36,7 @@ pub fn ask(x: *Words, runtime: rt.Runtime, session: W.ScriptSession, word: []con
     return pair.promise;
 }
 
-/// Each frame, as the script answers.
+/// Call each frame.
 pub fn follow(x: *Words) void {
     const asked = if (x.asked) |*one| one else return;
     const got = lib_view.answered(&asked.from) orelse return;

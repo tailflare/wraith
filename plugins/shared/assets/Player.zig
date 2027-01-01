@@ -1,4 +1,4 @@
-//! Plays an asset's sound, one at a time. The tool's thread's.
+//! Plays an asset's sound, one at a time. Tool's thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -15,18 +15,18 @@ const Asking = @TypeOf(@as(W.Assets, undefined).soundAsync(0, 0));
 
 api: W.Api,
 
-/// The one that's playing, paused or being opened.
+/// Playing, paused or opening.
 of: ?*Sound = null,
 
 asking: ?Asking = null,
 
-/// `none` until it's open.
+/// `none` until it has opened.
 playing: W.Playing = .none,
 
-/// Has the game muted.
+/// Keeps the game muted.
 muted: Skry.Owned = .none,
 
-/// Each frame, seen or not.
+/// Call each frame, visible or not.
 pub fn follow(p: *Player) void {
     const s = p.of orelse return;
     if (lib_view.answered(&p.asking)) |got| p.take(s, got) catch |err| {
@@ -53,7 +53,7 @@ fn mute(p: *Player) void {
     p.muted = if (mutes) p.api.audio().mute() else .none;
 }
 
-/// Plays `s` from where it is, in place of any other.
+/// From its playhead. Stops any other.
 pub fn play(p: *Player, s: *Sound) void {
     const file = s.file() orelse return;
     if (p.has(s)) {
@@ -67,7 +67,6 @@ pub fn play(p: *Player, s: *Sound) void {
     p.of = s;
 }
 
-/// Pauses whichever it is.
 pub fn pause(p: *Player) void {
     if (p.asking != null) return p.stop();
     if (p.of == null) return;
@@ -75,7 +74,7 @@ pub fn pause(p: *Player) void {
     p.mute();
 }
 
-/// If it's `s`, there or not.
+/// Stops `s` if it's the current sound.
 pub fn drop(p: *Player, s: *const Sound) void {
     if (p.has(s)) p.stop();
 }
@@ -104,7 +103,7 @@ pub fn isPlaying(p: *const Player, s: *const Sound) bool {
     return p.has(s) and (p.asking != null or p.playing.isPlaying());
 }
 
-/// Null if it's not `s`, or isn't open yet.
+/// Null if it isn't `s`, or isn't open yet.
 pub fn position(p: *const Player, s: *const Sound) ?u64 {
     return if (p.has(s) and p.playing.table != null) p.playing.position() else null;
 }

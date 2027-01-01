@@ -1,4 +1,4 @@
-//! Frames: frame times for the game or a tool, live and since the last reset, with a histogram, a count and how the game reads the time.
+//! Frames: the game's or a tool's frame times, live and since the last reset.
 
 const std = @import("std");
 const graph = @import("graph.zig");
@@ -18,17 +18,16 @@ shared: *Shared,
 rows: listing.Rows(Row),
 points: graph.Points = .empty,
 
-/// How the game reads the time, as `Time.clocks` has them, worked out with the rows.
+/// From `Time.clocks`, updated with the rows.
 clocks: std.ArrayList(Reads) = .empty,
 
-/// How many of the game's frames there had been then.
+/// The game's frame count then.
 frames: u64 = 0,
 
-/// What it was built with.
+/// What the last build showed.
 was: Looks = .{},
 
 const Looks = struct {
-    /// Whose.
     timing: ?u32 = null,
 
     any: bool = false,
@@ -43,7 +42,7 @@ const Reads = struct {
     each_frame: f64 = 0,
 };
 
-/// Of its titles and two rows.
+/// Fits the titles and two rows.
 const table_height = 62;
 
 const columns = columns: {
@@ -78,7 +77,7 @@ const Row = struct {
     name: []const u8,
     hitched: bool = false,
 
-    /// As in `Figure.all`. Null if there's none.
+    /// In `Figure.all`'s order.
     figures: [Figure.all.len]?f64,
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
@@ -100,7 +99,6 @@ const Row = struct {
         };
     }
 
-    /// Keeps their original order.
     pub fn order(a: Row, b: Row, _: usize) std.math.Order {
         return std.math.order(a.key, b.key);
     }
@@ -169,7 +167,7 @@ fn drawSpread(p: *Frames, d: Ui.Draw, size: Vec2f) void {
     spread.draw(d, size, frames.times(), stats);
 }
 
-/// The numbers, only as tall as needed, so the graphs get the rest.
+/// Only as tall as needed, so the graphs get the rest.
 fn figures(p: *Frames, ui: Ui.View) void {
     const loop = p.shared.loops.now() orelse return;
     p.rows.restart();
@@ -192,7 +190,6 @@ fn figures(p: *Frames, ui: Ui.View) void {
     });
 }
 
-/// Numbers in a row, each followed by its label.
 const Line = struct {
     ui: Ui.View,
 

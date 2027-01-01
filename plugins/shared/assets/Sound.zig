@@ -1,4 +1,4 @@
-//! Shows an asset's sound: its waveform with a playhead to drag, and controls to play and export it. One with layers has a wave and a volume for each.
+//! Shows an asset's sound: its waveform with a playhead, and controls to play and export it. Each layer has a wave and a volume.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -24,44 +24,43 @@ const Sound = @This();
 const io = @import("shared_builtin").io;
 const status_h = 22;
 
-/// How many frames are read at a time.
+/// Audio frames read at a time.
 const part = 32 << 10;
 
-/// How far the arrow keys go, in seconds.
+/// How far the arrow keys move, in seconds.
 const step = 5;
 
 common: *Common,
 group: W.TaskGroup,
 
-/// The file name to export, without its ending.
+/// For exports, without an extension.
 name: Text = .{},
 
-/// The frame it's at, or starts from.
+/// The audio frame it's at, or starts from.
 at: u64 = 0,
 
-/// Where the playhead's being dragged.
 dragged: ?u64 = null,
 
-/// As the player chose for it.
+/// The player's choice, once made.
 loops: ?bool = null,
 
-/// Over what the tasks and the panel both have.
+/// Guards what the tasks and the panel share.
 lock: std.Io.Mutex = .init,
 
-/// What's to be shown, and what was last tried.
+/// The sound to show, and the last one tried.
 asked: ?File = null,
 tried: ?File = null,
 working: bool = false,
 
-/// Null until it's open.
+/// Null until it has loaded.
 info: ?W.SoundInfo = null,
 
-/// That one's, which its own goes before.
+/// A copy of the one in `info`, which can be freed first.
 codec: Text = .{},
 
 layers: []Layer = &.{},
 
-/// How loud each of `layers` is, 0 if it's off.
+/// Each layer's volume, 0 if it's off.
 heard: []f32 = &.{},
 
 /// Why it can't be read or played, or empty.
@@ -69,17 +68,17 @@ problem: Text = .{},
 
 exporting: ?Export = null,
 
-/// How the last export went, and where that is if it did.
+/// How the last export went, and its path if it worked.
 told: Text = .{},
 saved: Text = .{},
 
 pub const File = struct {
     number: u32,
 
-    /// For one of several in it, from `Assets.items`.
+    /// From `Assets.items`.
     item: u64,
 
-    /// How many times it's been shown.
+    /// Goes up each time it's shown.
     turn: u32,
 };
 
@@ -100,7 +99,7 @@ const Layer = struct {
     wave: Wave = .{},
 };
 
-/// The loudest and quietest of each part of a sound.
+/// The lowest and highest sample of each part of a sound.
 const Wave = struct {
     parts: []Peak = &.{},
 
@@ -108,7 +107,7 @@ const Wave = struct {
 
     const most_parts = 4096;
 
-    /// Silent until it's added to.
+    /// Clears it to silence.
     fn start(w: *Wave, a: std.mem.Allocator, length: u64) !void {
         const n: usize = @intCast(@min(length, most_parts));
         if (w.parts.len != n) {
@@ -123,7 +122,7 @@ const Wave = struct {
         a.free(w.parts);
     }
 
-    /// From frame `at` of `length`, the `wide` channels from `first` of each.
+    /// From frame `at` of `length`. Uses `wide` channels, starting at `first`.
     fn add(w: *Wave, at: u64, length: u64, samples: []align(1) const f32, channels: usize, first: usize, wide: usize) void {
         for (0..samples.len / channels) |i| {
             const to = &w.parts[@intCast(@min((at + i) * w.parts.len / length, w.parts.len - 1))];
@@ -134,7 +133,7 @@ const Wave = struct {
         }
     }
 
-    /// Of column `x` of `wide`.
+    /// Column `x` of `wide`.
     fn column(w: *const Wave, x: usize, wide: usize) Peak {
         const from = x * w.parts.len / wide;
         const to = @max((x + 1) * w.parts.len / wide, from + 1);
@@ -150,7 +149,7 @@ pub fn init(common: *Common) Sound {
 
 pub fn deinit(s: *Sound) void {
     s.clear();
-    // Waits for what's running
+    // Waits for running tasks
     s.group.drop();
     s.freeLayers();
     inline for (.{ &s.name, &s.codec, &s.problem, &s.told, &s.saved }) |text| text.deinit();
@@ -165,7 +164,7 @@ fn freeLayers(s: *Sound) void {
     s.heard = &.{};
 }
 
-/// Silent waves for each. Under `lock`.
+/// Silent waves. Call with `lock` held.
 fn makeLayers(s: *Sound, count: u32, length: u64) !void {
     s.freeLayers();
     errdefer s.freeLayers();
@@ -179,12 +178,12 @@ fn makeLayers(s: *Sound, count: u32, length: u64) !void {
     for (s.layers) |*l| try l.wave.start(a, length);
 }
 
-/// How loud each layer's to be. Valid until another's shown.
+/// Valid until another sound is shown.
 pub fn volumes(s: *const Sound) []const f32 {
     return s.heard;
 }
 
-/// Shows nothing, and stops it.
+/// Also stops it.
 pub fn clear(s: *Sound) void {
     s.common.player.drop(s);
     s.at = 0;
@@ -206,20 +205,19 @@ pub fn show(s: *Sound, number: u32, item: u64, name: []const u8) void {
     if (!s.working and s.group.table != null) s.working = s.group.start(.init(s, work));
 }
 
-/// What `item` of an asset is exported as, in `a`. Empty for a sound alone.
+/// For exports, in `a`. `item` is empty for an asset with one sound.
 pub fn nameOf(a: std.mem.Allocator, all: []const W.AssetId, item: []const u8) []const u8 {
     const stem = std.fs.path.stem(ids.nameOf(a, all));
     return if (item.len > 0) units.say(a, "{s}_{s}", .{ stem, item }) else stem;
 }
 
-/// Null while there's none.
 pub fn file(s: *Sound) ?File {
     s.lock.lockUncancelable(io);
     defer s.lock.unlock(io);
     return s.asked;
 }
 
-/// By the player's choice, or if the game repeats part of it.
+/// The player's choice, or else if the game repeats part of it.
 pub fn isLooping(s: *Sound) bool {
     if (s.loops) |on| return on;
     const info = s.infoNow() orelse return false;
@@ -239,7 +237,7 @@ pub fn failed(s: *Sound, why: []const u8) void {
     s.problem.set(s.common.a, why) catch {};
 }
 
-// In its task
+// On its task
 
 fn work(s: *Sound) void {
     while (true) {
@@ -262,7 +260,7 @@ fn work(s: *Sound) void {
     }
 }
 
-/// All of it, unless another's asked for.
+/// Stops if another sound is asked for.
 fn read(s: *Sound, want: File) !void {
     const sound = try s.common.api.assets().sound(want.number, want.item);
     defer sound.drop();
@@ -293,9 +291,7 @@ fn read(s: *Sound, want: File) !void {
     }
 }
 
-// Building
-
-/// Its controls go after the ones in `tools`.
+/// Its controls go after those in `tools`.
 pub fn build(s: *Sound, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     const player = &s.common.player;
     if (player.position(s)) |at| s.at = at;
@@ -336,7 +332,7 @@ pub fn build(s: *Sound, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void
     }
 }
 
-/// Allocates in `a`, until it's drawn.
+/// Uses `a` until it's drawn.
 pub fn draw(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, all: Vec2f) void {
     const colors = d.colors();
     const room: Vec2f = .{ .x = all.x, .y = all.y - status_h };
@@ -344,7 +340,7 @@ pub fn draw(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, all: Vec2f) void {
     const info = s.infoNow() orelse {
         s.lock.lockUncancelable(io);
         defer s.lock.unlock(io);
-        // Its problem's above it
+        // The problem is shown above it
         if (s.problem.get().len == 0) Ghost.draw(d, all, units.say(a, "Opening {s}", .{s.name.get()}));
         return;
     };
@@ -382,7 +378,7 @@ pub fn draw(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, all: Vec2f) void {
     _ = d.text(.{ .x = 8, .y = room.y + 4 }, now, .{ .font = .code, .size = 12, .color = colors.dim, .room = @max(all.x - 16, 1), .fit = .cut });
 }
 
-/// A lane for each layer, with a line for each pixel across. Those before `playhead` are lit.
+/// A lane per layer, with a line per pixel column, lit before `playhead`.
 fn drawWaves(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, room: Vec2f, playhead: f32) void {
     const wide: usize = @trunc(room.x);
     const colors = d.colors();
@@ -408,7 +404,6 @@ fn drawWaves(s: *Sound, a: std.mem.Allocator, d: Ui.Draw, room: Vec2f, playhead:
     }
 }
 
-/// What it is, for Details.
 pub fn describe(s: *Sound, a: std.mem.Allocator, f: Facts) void {
     const info = s.infoNow() orelse return;
     const is = f.head("sound", "Sound");
@@ -424,7 +419,6 @@ pub fn describe(s: *Sound, a: std.mem.Allocator, f: Facts) void {
     if (info.loop.get()) |loop| is.say("Loop", .plain, units.say(a, "{s} to {s}", .{ clock(a, loop.start, info.rate), clock(a, loop.end, info.rate) }));
 }
 
-/// Of each layer.
 fn channelsOf(a: std.mem.Allocator, info: W.SoundInfo) []const u8 {
     const n = info.channels / @max(info.layers, 1);
     const each = switch (n) {
@@ -454,8 +448,6 @@ fn frameAt(x: f32, wide: f32, length: u64) u64 {
 fn placeOf(frame: u64, length: u64, wide: f32) f32 {
     return @floatCast(@as(f64, @floatFromInt(@min(frame, length))) / @as(f64, @floatFromInt(length)) * wide);
 }
-
-// Actions
 
 fn toggle(s: *Sound) void {
     const player = &s.common.player;
@@ -499,14 +491,14 @@ fn setLayerVolume(s: *Sound, i: usize, to: f64) void {
     s.hear(i);
 }
 
-/// Layer `i` has changed. Under `lock`.
+/// Call when layer `i` changes, with `lock` held.
 fn hear(s: *Sound, i: usize) void {
     const l = &s.layers[i];
     s.heard[i] = if (l.on) l.volume else 0;
     s.common.player.setLayers(s, s.heard);
 }
 
-/// How far up the volume goes, for quiet sounds.
+/// The highest volume, for quiet sounds.
 const loudest = 3;
 
 fn setVolume(player: *@FieldType(Common, "player"), to: f64) void {
@@ -526,7 +518,7 @@ fn exportAs(s: *Sound, as: @FieldType(Export, "as")) void {
     s.exporting = null;
 }
 
-/// In a task of its own.
+/// Runs as its own task.
 fn save(s: *Sound) void {
     var arena: std.heap.ArenaAllocator = .init(s.common.a);
     defer arena.deinit();
@@ -543,13 +535,13 @@ fn save(s: *Sound) void {
     defer s.lock.unlock(io);
     s.exporting = null;
     if (why.len > 0) return s.told.set(s.common.a, why) catch {};
-    // Null if it's cancelled
+    // Null if cancelled
     const to = (path catch null) orelse return;
     s.saved.set(s.common.a, to) catch {};
     s.told.set(s.common.a, units.say(a, "Saved as {s}", .{to})) catch {};
 }
 
-/// Asks where, and writes it there.
+/// Asks where to save it.
 fn write(s: *Sound, a: std.mem.Allocator, x: Export) !?[]const u8 {
     const api = s.common.api;
     const blob = switch (x.as) {
@@ -584,17 +576,17 @@ fn encoded(s: *Sound, of: File, levels: []const f32) !Skry.Blob {
     return api.audio().encode(sound, levels);
 }
 
-/// The sound's own file if its plugin gives that, or else the asset.
+/// The original file if its plugin has it, or else the asset.
 fn original(s: *Sound, of: File) !Skry.Blob {
     const assets = s.common.api.assets();
     return assets.readItem(of.number, of.item) catch |err| if (err == error.Unsupported) assets.read(of.number) else err;
 }
 
-/// By what a sound's file starts with.
+/// From a sound file's first bytes.
 fn endingOf(bytes: []const u8) ?[]const u8 {
     for ([_][]const u8{ "RIFF", "OggS", "HCA\x00", "\xC8\xC3\xC1\x00", "fLaC", "ID3", "\x30\x26\xB2\x75" }, [_][]const u8{ "wav", "ogg", "hca", "hca", "flac", "mp3", "wma" }) |starts, ending| if (std.mem.startsWith(u8, bytes, starts)) return ending;
     if (bytes.len >= 8 and std.mem.eql(u8, bytes[4..8], "ftyp")) return "m4a";
-    // An MPEG frame, whose layer is 0 only for AAC
+    // An MPEG frame. Its layer is 0 only for AAC
     if (bytes.len >= 2 and bytes[0] == 0xFF and bytes[1] & 0xE0 == 0xE0) return if (bytes[1] & 0x06 == 0) "aac" else "mp3";
     return null;
 }
@@ -625,7 +617,7 @@ const tests = struct {
         const samples = try a.alloc(f32, length * 2);
         defer a.free(samples);
         @memset(samples, 0);
-        // Frames 2 and 3 are the second part
+        // Frames 2 and 3 are in the second part
         samples[2 * 2] = -0.5;
         samples[3 * 2 + 1] = 2;
         samples[(length - 1) * 2] = 0.25;
@@ -643,11 +635,11 @@ const tests = struct {
         try second.start(a, length);
         second.add(0, length, samples, 2, 1, 1);
         try testing.expectEqual(Wave.Peak{ .most = 2 }, second.parts[1]);
-        // As loud as it goes, and nothing's missed between columns
+        // Peaks stop at full volume, and columns miss no samples
         try testing.expectEqual(Wave.Peak{ .least = -0.5, .most = 1 }, w.column(0, 100));
         try testing.expectEqual(0.25, w.column(99, 100).most);
         try testing.expectEqual(0.25, w.column(9999, 10000).most);
-        // Another one's starts silent
+        // Another sound starts silent
         try w.start(a, 3);
         try testing.expectEqualSlices(Wave.Peak, &.{ .{}, .{}, .{} }, w.parts);
         try testing.expectEqual(Wave.Peak{}, w.column(7, 8));

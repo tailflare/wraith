@@ -1,4 +1,4 @@
-//! Windows' audio: the default speakers, a stream on them, and where its methods are.
+//! Windows' audio: the default speakers, a stream to them, and its methods' addresses.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,10 +15,10 @@ pub const Error = error{NoAudio};
 
 const all: Com.CLSCTX = .{ .CLSCTX_INPROC_SERVER = true, .CLSCTX_INPROC_HANDLER = true, .CLSCTX_LOCAL_SERVER = true, .CLSCTX_REMOTE_SERVER = true };
 
-/// In the 100 nanoseconds it counts in.
+/// In units of 100 nanoseconds.
 const second = 10_000_000;
 
-/// Sets up COM on our own thread.
+/// For COM, on our own thread.
 pub fn begin() bool {
     return com.ok(Com.CoInitializeEx(null, 0));
 }
@@ -54,7 +54,7 @@ fn renderOf(client: *A.IAudioClient) Error!*A.IAudioRenderClient {
     return @ptrCast(@alignCast(out));
 }
 
-/// Floats, which Windows converts to what the speakers take.
+/// Floats. Windows converts to the speakers' format.
 fn formatOf(channels: u16, rate: u32, mask: u32) A.WAVEFORMATEXTENSIBLE {
     const frame = channels * @sizeOf(f32);
     return .{
@@ -66,7 +66,7 @@ fn formatOf(channels: u16, rate: u32, mask: u32) A.WAVEFORMATEXTENSIBLE {
     };
 }
 
-/// `mask`, or the usual speakers for as many channels if it's 0.
+/// If 0, the usual speakers for `channels`.
 fn maskOf(channels: u16, mask: u32) u32 {
     return if (mask != 0) mask else switch (channels) {
         1 => 0x4,
@@ -80,18 +80,18 @@ fn maskOf(channels: u16, mask: u32) u32 {
 
 const converting = A.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | A.AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
-/// A sound on its way to the speakers. Windows mixes it with the rest.
+/// Mixed by Windows with other sound.
 pub const Stream = struct {
     client: *A.IAudioClient,
     render: *A.IAudioRenderClient,
 
-    /// What's written has as many.
+    /// Channels in what's written.
     channels: u16,
 
-    /// Set if the sound has to be fitted to two speakers first.
+    /// Set if sound is made stereo first.
     stereo: ?audio.Stereo,
 
-    /// How many frames it holds, a fifth of a second.
+    /// Frames it holds: a fifth of a second.
     room: u32,
 
     is_started: bool = false,
@@ -110,7 +110,7 @@ pub const Stream = struct {
         return .{ .client = client, .render = try renderOf(client), .channels = channels, .stereo = stereo, .room = room };
     }
 
-    /// The speakers'.
+    /// The speakers' channels.
     fn channelsOf(client: *A.IAudioClient) Error!u16 {
         var format: *A.WAVEFORMATEX = undefined;
         try check(client.GetMixFormat(&format));
@@ -130,27 +130,27 @@ pub const Stream = struct {
         s.is_started = true;
     }
 
-    /// What's written stays for `start`.
+    /// What's written waits for `start`.
     pub fn pause(s: *Stream) Error!void {
         if (!s.is_started) return;
         try check(s.client.Stop());
         s.is_started = false;
     }
 
-    /// Pauses it, with nothing written.
+    /// Pauses and drops what's written.
     pub fn empty(s: *Stream) Error!void {
         try s.pause();
         try check(s.client.Reset());
     }
 
-    /// How many written frames haven't been heard.
+    /// Frames written but not heard.
     pub fn waiting(s: *Stream) Error!u32 {
         var n: u32 = 0;
         try check(s.client.GetCurrentPadding(&n));
         return n;
     }
 
-    /// Where the next `n` frames go, no more than there's room for. `wrote` next.
+    /// For `n` frames, which must fit. Call `wrote` after.
     pub fn space(s: *Stream, n: u32) Error![]align(1) f32 {
         var to: *u8 = undefined;
         try check(s.render.GetBuffer(n, &to));
@@ -163,9 +163,9 @@ pub const Stream = struct {
     }
 };
 
-/// The WASAPI functions that all audio in the process goes through. 0 if missing.
+/// WASAPI functions all audio in the process uses. 0 if missing.
 pub const Methods = struct {
-    /// `IAudioRenderClient.ReleaseBuffer`, of a stream Windows converts and of one it doesn't.
+    /// `IAudioRenderClient.ReleaseBuffer`, with and without Windows converting.
     release: [2]usize = @splat(0),
 
     /// `ISpatialAudioObject.GetBuffer`.
@@ -174,7 +174,7 @@ pub const Methods = struct {
     /// `ISpatialAudioObjectRenderStream.EndUpdatingAudioObjects`.
     end_updating: usize = 0,
 
-    /// Found by opening streams on the default speakers and closing them.
+    /// Briefly opens streams on the default speakers.
     pub fn find() Error!Methods {
         const device = try speakers();
         defer com.release(device);
@@ -202,7 +202,7 @@ pub const Methods = struct {
         return @intFromPtr(render.vtbl.ReleaseBuffer);
     }
 
-    /// From a stream with a front pair, and one object of it.
+    /// From a stream with a front left and right, and one object.
     fn findSpatial(m: *Methods, device: *A.IMMDevice) Error!void {
         const client = try activate(A.ISpatialAudioClient, device);
         defer com.release(client);
@@ -219,7 +219,7 @@ pub const Methods = struct {
         try check(client.ActivateSpatialAudioStream(&given, @constCast(&A.ISpatialAudioObjectRenderStream.IID), &out));
         const stream: *A.ISpatialAudioObjectRenderStream = @ptrCast(@alignCast(out));
         defer com.release(stream);
-        // Objects are only made inside an update, when it's the stream's turn
+        // Objects can only be made in an update, once the stream wants one
         try check(stream.Start());
         defer _ = stream.Stop();
         _ = Threading.WaitForSingleObject(event, 200);

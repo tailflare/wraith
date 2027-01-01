@@ -1,4 +1,4 @@
-//! Draws a plugin another needs in any panel: a list to choose it from, and the oldest version that works.
+//! Draws a plugin dependency: a list to choose from, and the oldest version that works.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -19,16 +19,16 @@ const Listing = Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginList
 
 a: std.mem.Allocator,
 
-/// Referenced by the workbench, the drawer and each used one of `ones`, as the last two can outlast the workbench.
+/// Held by the workbench, the drawer and each used `ones`. The last two can outlast the workbench.
 refs: atomic.RefCount(u32) = .init(1),
 added: Skry.Owned = .none,
 ones: Pool(One),
 api: W.Api,
 
-/// The tool's thread's.
+/// Tool's thread only.
 asking: Listing = .none,
 
-/// For `plugins`, all in `arena`, as any panel's thread reads them.
+/// Guards `plugins` and `arena`, as any panel's thread reads them.
 lock: std.Io.Mutex = .init,
 arena: std.heap.ArenaAllocator,
 plugins: []const Plugin = &.{},
@@ -37,7 +37,7 @@ const Plugin = struct {
     id: []const u8,
     title: []const u8,
 
-    /// The one here, or else the newest. Null for a built-in, which comes with Wraith.
+    /// Installed, or else the newest. Null for a built-in.
     version: ?[]const u8,
 };
 
@@ -64,7 +64,7 @@ pub fn release(x: *Dependencies) void {
     x.a.destroy(x);
 }
 
-/// Asks which plugins there are for this game.
+/// Asks for this game's plugins.
 pub fn ask(x: *Dependencies) void {
     if (x.asking.table == null) x.asking = x.api.plugins().available();
 }
@@ -122,8 +122,6 @@ pub fn summary(_: *Dependencies, _: W.Dependency) skry.String {
 pub fn drop(x: *Dependencies) void {
     x.release();
 }
-
-// Its handlers
 
 const One = Field(Dependencies, W.Dependency);
 

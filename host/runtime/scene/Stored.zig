@@ -20,64 +20,81 @@ const Stored = @This();
 a: Allocator,
 refs: os.atomic.Value(u32) = .init(1),
 
-/// What `value` points at is in it.
+/// Holds what `value` points at.
 arena: std.heap.ArenaAllocator,
 
 value: dyn.Value,
 
-/// The unit with its type, kept loaded after its plugin. Null for the API's, which always is.
+/// Owns its type's unit, which outlasts the plugin. Null for the API's.
 checked: ?*const Checked,
 
-/// Entities in it, once per use, with a reference for each.
+/// Entities it names, once per use, each with a reference.
 entities: []const W.EntityId = &.{},
 
-/// The pool it returns to.
+/// The parts a cached value lists or names.
+parts: []const W.PartId = &.{},
+
 pool: ?*Pool = null,
 
-/// A copy of `x`, one of `c`.
+/// `x` is a value of `c`.
 pub fn create(a: Allocator, c: *const Component, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
-    return createOf(a, c.checked, c.names_entities, x);
+    return createFor(a, c.checked, .of(c), x);
 }
 
-/// A copy of `x`, with its type from `checked`.
-pub fn createOf(a: Allocator, checked: ?*const Checked, names_entities: bool, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
+/// The type is from `checked`.
+pub fn createOf(a: Allocator, checked: ?*const Checked, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
+    return createFor(a, checked, .{}, x);
+}
+
+const Names = struct {
+    entities: bool = false,
+    parts: bool = false,
+
+    fn of(c: *const Component) Names {
+        return .{ .entities = c.names_entities, .parts = c.names_parts and c.kind == .cached };
+    }
+};
+
+fn createFor(a: Allocator, checked: ?*const Checked, names: Names, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
     const s = try a.create(Stored);
     errdefer a.destroy(s);
     s.* = .{ .a = a, .arena = .init(a), .value = undefined, .checked = null };
     errdefer s.arena.deinit();
     var scratch: dyn.copy.Scratch = .{};
     defer scratch.deinit(a);
-    try s.fill(checked, names_entities, x, &scratch);
+    try s.fill(checked, names, x, &scratch);
     return s;
 }
 
-/// Copies `x` into its empty arena.
-fn fill(s: *Stored, checked: ?*const Checked, names_entities: bool, x: dyn.Value, scratch: *dyn.copy.Scratch) error{ OutOfMemory, Invalid }!void {
+fn fill(s: *Stored, checked: ?*const Checked, names: Names, x: dyn.Value, scratch: *dyn.copy.Scratch) error{ OutOfMemory, Invalid }!void {
     const a = s.arena.allocator();
     s.value = dyn.copy.copyIn(s.a, a, x, .{}, scratch) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
-    s.entities = &.{};
-    if (names_entities) {
-        var all: std.ArrayList(W.EntityId) = .empty;
-        gather(a, s.value, &all) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
-        s.entities = all.items;
-    }
+    s.entities = if (names.entities) try listed(W.EntityId, a, s.value) else &.{};
+    s.parts = if (names.parts) try listed(W.PartId, a, s.value) else &.{};
     s.checked = checked;
     if (checked) |k| k.ref();
 }
 
-/// Adds the entities in `x` to `all`.
-pub fn gather(a: Allocator, x: dyn.Value, all: *std.ArrayList(W.EntityId)) (Allocator.Error || dyn.Value.Error)!void {
-    if (Field.isEntity(x.unit, x.type)) return all.append(a, @as(*const W.EntityId, @ptrCast(@alignCast(x.ptr))).*);
+fn listed(comptime Id: type, a: Allocator, x: dyn.Value) error{ OutOfMemory, Invalid }![]const Id {
+    var all: std.ArrayList(Id) = .empty;
+    gather(Id, a, x, &all) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+    return all.items;
+}
+
+/// Adds every `Id` in `x` to `all`, for entities or parts.
+pub fn gather(comptime Id: type, a: Allocator, x: dyn.Value, all: *std.ArrayList(Id)) (Allocator.Error || dyn.Value.Error)!void {
+    const is = if (Id == W.EntityId) Field.isEntity else if (Id == W.PartId) Field.isPart else @compileError("not an id");
+    if (is(x.unit, x.type)) return all.append(a, @as(*const Id, @ptrCast(@alignCast(x.ptr))).*);
     switch (x.kind()) {
-        .optional => if (try x.some()) |y| try gather(a, y, all),
-        .slice, .array => for (0..@intCast(try x.len())) |i| try gather(a, try x.element(i), all),
+        .optional => if (try x.some()) |y| try gather(Id, a, y, all),
+        .slice, .array => for (0..@intCast(try x.len())) |i| try gather(Id, a, try x.element(i), all),
         .@"struct" => {
-            if (try x.base()) |b| try gather(a, b, all);
-            for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try gather(a, try x.field(@intCast(i)), all);
+            if (try x.base()) |b| try gather(Id, a, b, all);
+            for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try gather(Id, a, try x.field(@intCast(i)), all);
         },
         .@"union" => {
             const i = try x.fieldIndex(try (try x.base() orelse return).member() orelse return) orelse return;
-            if ((try x.fields())[i].type != null) try gather(a, try x.field(i), all);
+            if ((try x.fields())[i].type != null) try gather(Id, a, try x.field(i), all);
         },
         else => {},
     }
@@ -104,7 +121,7 @@ pub fn isOf(s: *const Stored, c: *const Component) bool {
     return s.value.unit == c.unit and s.value.type == c.type and s.value.variant == c.variant;
 }
 
-/// Unused values, for reuse, as ones that are set can change every frame. Any thread.
+/// Unused values to reuse, as values can be set every frame. Any thread.
 pub const Pool = struct {
     a: Allocator,
     spare: memory.Pool(Stored),
@@ -118,7 +135,7 @@ pub const Pool = struct {
         return .{ .a = a, .spare = .init(a) };
     }
 
-    /// Like `create`, preferring one of `c` before, as it's probably the same size.
+    /// Like `create`, but prefers reusing a value of `c`, as it's probably the same size.
     pub fn make(p: *Pool, c: *const Component, x: dyn.Value) error{ OutOfMemory, Invalid }!*Stored {
         const s = try p.spare.takeLike(c, struct {
             fn like(of: *const Component, one: *const Stored) bool {
@@ -132,7 +149,7 @@ pub const Pool = struct {
         errdefer p.spare.give(s);
         p.lock.lock();
         defer p.lock.unlock();
-        try s.fill(c.checked, c.names_entities, x, &p.scratch);
+        try s.fill(c.checked, .of(c), x, &p.scratch);
         return s;
     }
 
@@ -147,25 +164,23 @@ pub const Pool = struct {
     }
 };
 
-/// Whether two hold the same, or both are none. Two versions of a type never do.
+/// Values of two versions of a type are never the same.
 pub fn same(x: ?*const Stored, y: ?*const Stored) bool {
     const a = (x orelse return y == null).value;
     const b = (y orelse return false).value;
     return a.ptr == b.ptr or (alike(.of(a), .of(b)) and (dyn.equal(a, b) catch false));
 }
 
-/// Whether it holds what `x` is.
 pub fn holds(s: *const Stored, x: dyn.Value) bool {
     const a = s.value;
     return alike(.of(a), .of(x)) and (dyn.equal(a, x) catch false);
 }
 
-/// The value as `c`'s type, as `converted` gives it.
 pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory}!?dyn.Value {
     return converted(a, s.value, c);
 }
 
-/// A plugin's `x` as `c`'s type, bridged in `a`, or `x` if it's the same. Null if neither version works as the other, which `Bridges` logs.
+/// `x` as `c`'s type, converted in `a`, or `x` if it's the same. Null if it can't be converted, which `Bridges` logs.
 pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMemory}!?dyn.Value {
     if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x;
     var why: []const u8 = "";
@@ -176,7 +191,7 @@ pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMem
     return out;
 }
 
-/// Puts `x` at `to` as `T`, its text and lists still `x`'s, or in this task's answers if converted. False if it can't be, which `Bridges` logs.
+/// Copies `x` to `to` as `T`. Text and lists stay `x`'s, or go in this task's answers if converted. False if it can't be, which `Bridges` logs.
 pub fn copyAs(bridges: *Bridges, x: dyn.Value, T: Type, to: [*]u8) error{OutOfMemory}!bool {
     const n: usize = @intCast(T.unit.mem(T.type, T.variant).size);
     if (x.unit == T.unit and x.type == T.type and x.variant == T.variant) {
@@ -196,7 +211,6 @@ pub fn copyAs(bridges: *Bridges, x: dyn.Value, T: Type, to: [*]u8) error{OutOfMe
     return true;
 }
 
-/// A type in one unit.
 pub const Type = struct {
     unit: *const Unit,
     variant: usize,
@@ -214,12 +228,12 @@ pub const Type = struct {
 /// The structs being compared, as one can have a list of itself.
 const In = struct { decl: Unit.DeclId, next: ?*const In };
 
-/// Whether two units' types match here. Hashes cover every variant, so they can differ for the same type.
+/// Whether two units' types match on this variant. Hashes cover every variant, so they can differ.
 pub fn alike(x: Type, y: Type) bool {
     return alikeIn(x, y, null);
 }
 
-/// Whether two types have the same plain fields in the same places, whatever they're called.
+/// Whether two types have the same plain fields in the same places, ignoring names.
 pub fn sameLayout(x: Type, y: Type) bool {
     var a: Spread = .{};
     var b: Spread = .{};
@@ -281,7 +295,7 @@ fn alikeIn(x: Type, y: Type, in: ?*const In) bool {
     };
 }
 
-/// What a pointer's to needn't be laid out alike.
+/// Compares only names, as what a pointer leads to can be laid out differently.
 fn sameName(x: Type, y: Type) bool {
     const t = x.unit.resolved(x.type);
     const s = y.unit.resolved(y.type);

@@ -1,4 +1,4 @@
-//! The console's output: code that was run, what it printed and returned, and errors. Values show as trees, and blocks can be selected and copied. Tool thread only.
+//! The console's output: code, results and errors, with values as trees. Tool thread only.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -18,42 +18,39 @@ pub const draw = @import("shown.zig").draw;
 shared: *Shared,
 blocks: std.ArrayList(*Block) = .empty,
 
-/// The key of the first of `blocks`, with the rest's after it.
+/// The first block's key. The rest count up from it.
 first: u64 = 0,
 
-/// Only shows this script's blocks, if it's set.
 only: ?*const Script = null,
 
-/// What scripts write in the log is too.
+/// Includes what scripts write in the log.
 logs: bool = true,
 
-/// The visible rows' keys and rows, computed for `laid` of `blocks` at `across` letters wide.
+/// The visible rows, laid out for `laid` of `blocks` at `across` letters wide.
 keys: std.ArrayList(u64) = .empty,
 rows: std.ArrayList(Row) = .empty,
 laid: usize = 0,
 across: usize = 0,
 
-/// They aren't all one script's.
+/// The blocks are from several scripts.
 mixed: bool = false,
 
-/// They're to be laid out again.
 stale: bool = false,
 
 picks: lib_view.Picks,
 
-/// It's at its newest row, and stays there as more come.
+/// Stays at the newest row as more arrive.
 following: bool = true,
 
-/// How far down it's scrolled.
 top: f32 = 0,
 
-/// Rows that went from the start since it was last drawn.
+/// Rows removed from the start since the last draw.
 gone: usize = 0,
 
-/// The value last right clicked, while its block's there.
+/// The last right clicked value, while its block exists.
 on: ?*const Value = null,
 
-/// How much memory they take, past some of which the oldest go.
+/// Memory used. Past a limit, the oldest blocks go.
 bytes: usize = 0,
 
 pub const Kind = enum { code, log, values, raised, note };
@@ -63,7 +60,7 @@ pub const Block = struct {
     kind: Kind,
     from: *Script,
 
-    /// Of the log's.
+    /// Only for log lines.
     level: W.Level,
 
     text: []const u8,
@@ -80,7 +77,6 @@ pub const Block = struct {
 pub const Row = struct {
     block: u32,
     what: union(enum) {
-        /// This much of its text.
         text: struct { start: u32, len: u32 },
 
         value: struct { of: *Value, depth: u16 },
@@ -121,7 +117,7 @@ pub fn give(t: *Transcript, from: *Script, values: []const W.ScriptValue) void {
     if (values.len > 0) t.add(from, .values, .info, "", values);
 }
 
-/// Out of memory, it's lost.
+/// Lost if out of memory.
 fn add(t: *Transcript, from: *Script, kind: Kind, level: W.Level, text: []const u8, values: []const W.ScriptValue) void {
     t.tryAdd(from, kind, level, text, values) catch {};
 }
@@ -138,7 +134,7 @@ fn tryAdd(t: *Transcript, from: *Script, kind: Kind, level: W.Level, text: []con
     t.bytes += b.size();
 }
 
-/// Past `limit` bytes, drops the oldest until an eighth of it is free.
+/// Past `limit` bytes, drops the oldest until an eighth is free.
 pub fn fit(t: *Transcript, limit: usize) void {
     if (t.bytes <= limit) return;
     var n: usize = 0;
@@ -163,14 +159,14 @@ pub fn clear(t: *Transcript) void {
     t.changed();
 }
 
-/// Blocks or values went, so nothing of them is looked at again.
+/// Call after removing blocks or values, so nothing uses them.
 fn changed(t: *Transcript) void {
     t.on = null;
     t.rows.clearRetainingCapacity();
     t.stale = true;
 }
 
-/// What there is now, in `across` letters.
+/// Lays out rows `across` letters wide.
 pub fn lay(t: *Transcript, across: usize) !void {
     const a = t.shared.a;
     if (t.across != across or t.stale) {

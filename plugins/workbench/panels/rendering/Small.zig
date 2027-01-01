@@ -1,4 +1,4 @@
-//! Pictures of the game's textures, now or as a step ends, for as long as they're drawn here.
+//! Small pictures of the game's textures, now or as a step ends, while they're drawn here.
 
 const std = @import("std");
 const io = @import("shared_builtin").io;
@@ -12,40 +12,37 @@ const W = @import("wraith").Wraith;
 
 const Small = @This();
 
-/// The longest side of one, in pixels. A step's are shown larger.
+/// The longest side of a picture, in pixels. A step's are larger.
 const side = 128;
 const step_side = 256;
 
-/// With more textures than this, their pictures start again.
+/// Past this many textures, all pictures start again.
 const most = 4096;
 
-/// A large one that hasn't been drawn for this long goes.
+/// A large picture not drawn for this long is dropped.
 const unused_ns = 10 * std.time.ns_per_s;
 
 shared: *Shared,
 
-/// Of textures as the game has them.
 textures: Pictures = .{},
 
-/// Of what steps left, made again for each frame.
+/// As steps left them, made again each frame.
 steps: Pictures = .{},
 
-/// What `steps` are of.
 frame: ?W.DrawnFrame = null,
 
-/// By what they're of.
+/// By `What.key`.
 large: std.hash_map.Auto(u64, Large) = .empty,
 
-/// A texture as a pass left it, and which copy has that.
+/// A texture as a pass left it, and which copy has it.
 pub const After = struct { pass: u32, handle: u64, copy: ?u32 };
 
 pub const What = union(enum) {
-    /// A texture as the game has it.
     now: *const W.SeenTexture,
 
     after: After,
 
-    /// The same for steps that left a texture as it was.
+    /// Steps that left a texture as it was share a key.
     fn key(x: What) u64 {
         return switch (x) {
             .now => |t| names.keyOf(t),
@@ -54,14 +51,13 @@ pub const What = union(enum) {
     }
 };
 
-/// Pictures, and what they're of by the same keys.
 const Pictures = struct {
     small: *Small = undefined,
     cache: W.PictureCache = .none,
 
     lock: std.Io.Mutex = .init,
 
-    /// The pass isn't used for a texture as it is now.
+    /// `pass` is null for a texture as it is now.
     all: std.hash_map.Auto(u64, struct { handle: u64, pass: ?u32 }) = .empty,
 
     fn draw(p: *Pictures, d: Ui.Draw, all: Vec2f, what: What) void {
@@ -92,7 +88,6 @@ const Pictures = struct {
         return if (p.small.frame) |f| f.previewAfter(pass, of.handle, step_side) else .none;
     }
 
-    /// Waits for one that's loading.
     fn clear(p: *Pictures) void {
         p.cache.drop();
         p.cache = .none;
@@ -100,7 +95,7 @@ const Pictures = struct {
     }
 };
 
-/// At its full size, and live.
+/// Live, at full size.
 const Large = struct {
     view: W.TextureView,
     drawn_at: u64,
@@ -143,11 +138,11 @@ pub fn drawLarge(s: *Small, d: Ui.Draw, all: Vec2f, what: What) void {
     const info = view.info();
     const size: Vec2f = if (info) |i| .{ .x = @floatFromInt(i.size.width), .y = @floatFromInt(i.size.height) } else .{ .x = 1, .y = 1 };
     const drawn = size.scale(@min(all.x / size.x, all.y / size.y));
-    // Drawing it is what asks for it
+    // Drawing it requests the picture
     view.draw(d, all.sub(drawn).scale(0.5), drawn, .{ .alpha = false, .isStretched = if (info) |i| i.data else false }, false);
 }
 
-/// What steps are of from here. Before the one it was is dropped.
+/// Call before dropping the old frame.
 pub fn follow(s: *Small, frame: ?W.DrawnFrame) void {
     s.steps.clear();
     var it = s.large.valueIterator();
@@ -156,7 +151,6 @@ pub fn follow(s: *Small, frame: ?W.DrawnFrame) void {
     s.frame = frame;
 }
 
-/// Drops large ones that aren't drawn any more.
 fn tidy(s: *Small, now: u64) void {
     while (true) {
         var it = s.large.iterator();

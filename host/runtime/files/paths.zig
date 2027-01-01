@@ -1,4 +1,4 @@
-//! How plugins' filters fit a path, in any case and with either slash.
+//! Matches paths to plugins' filters, ignoring case and slash direction.
 
 const std = @import("std");
 const skry = @import("wraith").skry;
@@ -9,13 +9,13 @@ pub fn isSame(a: []const u8, b: []const u8) bool {
     return true;
 }
 
-/// Without its dot.
+/// Without the dot.
 pub fn endingOf(path: []const u8) []const u8 {
     const ending = std.fs.path.extension(path);
     return if (ending.len > 0) ending[1..] else "";
 }
 
-/// Whether it's somewhere in `folder` and ends in one of `types`. An empty one fits any.
+/// Anywhere in `folder`, with an extension in `types`. Empty filters match all.
 pub fn fits(path: []const u8, folder: []const u8, types: []const skry.String) bool {
     const in = std.mem.trimEnd(u8, folder, "/\\");
     if (in.len > 0 and !(path.len > in.len and isSame(path[0..in.len], in) and std.fs.path.isSep(path[in.len]))) return false;

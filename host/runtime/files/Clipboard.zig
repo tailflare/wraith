@@ -1,4 +1,4 @@
-//! `Wraith.Clipboard`, over `lib_os`'s, for a plugin's `Things`.
+//! A plugin's `Wraith.Clipboard`, over `lib_os`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -58,7 +58,7 @@ pub const Api = opaque {
     }
 };
 
-/// Its first level.
+/// First level only.
 fn put(t: *Things, what: W.ImageInfo, pixels: []const u8) !void {
     const given = try images.convert(gpa, t.tasks.fibers.io(), (try Images.known(what, pixels)).side(0), .b8g8r8a8_unorm);
     defer gpa.free(given.pixels);

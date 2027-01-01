@@ -1,4 +1,4 @@
-//! Where a plugin says the scene is read, until dropped. The newest counts.
+//! Where a plugin has the scene read, until dropped. The newest counts.
 
 const std = @import("std");
 const wraith = @import("wraith");

@@ -22,10 +22,10 @@ shared: *Shared,
 now: listing.Rows(Now),
 inputs: listing.Rows(Heard),
 
-/// Hearing every input while the workbench is open.
+/// Gets every input while the workbench is open.
 observer: Skry.Owned = .none,
 
-/// For what follows, heard on the render thread.
+/// Guards the fields below, filled on the render thread.
 lock: std.Io.Mutex = .init,
 
 /// The last `recorded` inputs. Movement has its own list, as it would push the rest out.
@@ -34,17 +34,16 @@ moved: Ring(Numbered),
 heard: usize = 0,
 ids: StringPool,
 
-/// Which are shown, of `shows`.
 show: u32 = 0,
 
 const shows = [_]skry.String{ .from("No movement"), .from("Movement"), .from("Everything") };
 
 const recorded = 512;
 
-/// An input and its number. `plugin`, an id in `ids`, is who got it.
+/// `plugin` is who got it, from `ids`.
 const Numbered = struct { number: usize, event: W.InputEvent, plugin: []const u8 = "" };
 
-/// The cursor's, the mouse's and controllers' axes.
+/// From the cursor, or a mouse or controller axis.
 fn isMovement(e: W.InputEvent) bool {
     return switch (e.what.get() orelse return false) {
         .axis, .cursor => true,
@@ -60,13 +59,13 @@ const now_columns = [_]Ui.Column{
 const Now = struct {
     key: u64,
 
-    /// A heading for the rows after it, without a `value`.
+    /// Heads the rows after it. Has no `value`.
     heading: bool = false,
 
     name: []const u8,
     value: []const u8 = "",
 
-    /// It counts now, or it's the game's.
+    /// In effect, or the game's.
     active: bool = true,
 
     pub fn text(r: Now, column: usize, _: std.mem.Allocator) []const u8 {
@@ -77,7 +76,7 @@ const Now = struct {
         return if (r.heading) .second else if (column == 0) .quiet else if (r.active) .soft else .quiet;
     }
 
-    /// Keeps their original order.
+    /// Keeps the original order.
     pub fn order(_: Now, _: Now, _: usize) std.math.Order {
         return .eq;
     }
@@ -103,7 +102,6 @@ const Heard = struct {
     window: []const u8,
     notes: []const u8,
 
-    /// The game got it.
     game: bool,
 
     pub fn text(r: Heard, column: usize, _: std.mem.Allocator) []const u8 {
@@ -129,7 +127,7 @@ const Heard = struct {
         };
     }
 
-    /// The newest first, as they're added.
+    /// Newest first, as added.
     pub fn order(_: Heard, _: Heard, _: usize) std.math.Order {
         return .eq;
     }
@@ -158,7 +156,7 @@ pub fn close(p: *Input) void {
     p.inputs.deinit();
 }
 
-/// Inputs are heard while the workbench is open.
+/// Records while the workbench is open.
 pub fn setShown(p: *Input, on: bool) void {
     if (on == (p.observer.table != null)) return;
     if (on) p.observer = p.shared.api.input().observe(.init(p, hear)) else {
@@ -211,7 +209,7 @@ fn clear(p: *Input) void {
 fn takeNow(p: *Input) !void {
     const input = p.shared.api.input();
     const a = p.now.arena.allocator();
-    // Copy them, as their text is only valid until the next call
+    // Only valid until the next call
     const holds = try a.dupe(W.InputHold, input.holds());
     for (holds) |*h| {
         h.plugin = .from(try p.now.text(units.whose(h.plugin.slice())));
@@ -262,7 +260,6 @@ fn takeNow(p: *Input) !void {
         .gameMouse => if (h.gameMouse.get() == .point) "Game uses a pointer" else "Game uses mouse look",
         .padsWithheld => "Leaves controllers to the game",
         .rumbleStopped => "Stops vibration",
-        // They're in the stack
         .mode, _ => "",
     }, switch (h.kind) {
         .context => units.say(a, "{s}{s}{s}: {s}", .{ h.plugin.slice(), if (h.ui) ", UI" else "", if (h.active) ", on" else ", off", h.chords.slice() }),
@@ -286,7 +283,7 @@ fn said(a: std.mem.Allocator, mode: W.InputMode) ![]const u8 {
     return if (out.written().len > 0) out.written() else "nothing";
 }
 
-/// The one of `kind` that counts.
+/// The one in effect.
 fn newest(holds: []const W.InputHold, kind: W.InputHoldKind) ?W.InputHold {
     for (holds) |h| if (h.kind == kind and h.active) return h;
     return null;

@@ -1,4 +1,4 @@
-//! Opus, by libopus, in an Ogg, or as Unreal or FMOD has it.
+//! Opus by libopus, in an Ogg, or in Unreal's or FMOD's formats.
 
 const std = @import("std");
 const c = @import("audio_c");
@@ -7,23 +7,23 @@ const Vorbis = @import("Vorbis.zig");
 
 const Opus = @This();
 
-/// Holds the packets, and `pcm`.
+/// Has the packets and `pcm`.
 arena: std.heap.ArenaAllocator,
 
 decoder: *c.OpusMSDecoder,
 info: root.Info,
 packets: []const Packet,
 
-/// Frames before the first that's heard.
+/// Frames before the first one heard.
 skip: u64,
 
-/// What samples are multiplied by.
+/// Multiplies every sample.
 gain: f32,
 
-/// Puts its channels in Windows' order, from Vorbis', as an Ogg's are.
+/// From Vorbis' channel order, which Ogg uses, to Windows'.
 reorders: bool,
 
-/// The packet that's in `pcm`, `held` frames of it.
+/// Packet `at`, decoded, with `held` frames.
 pcm: []f32,
 
 at: ?usize = null,
@@ -32,30 +32,29 @@ held: usize = 0,
 const Packet = struct {
     data: []const u8,
 
-    /// Its first frame, with those skipped.
+    /// Its first frame, counting skipped ones.
     first: u64,
 };
 
-/// The longest a packet can be, in milliseconds.
+/// Of a packet, in milliseconds.
 const longest = 120;
 
-/// How far before a seek it decodes from, in milliseconds. What's off halves each 20, and at the usual 80 it can still be heard.
+/// How far before a seek to start decoding, in milliseconds. The error halves every 20 ms, and can still be heard at the usual 80.
 const settles = 240;
 
 const most_channels = 8;
 
-/// What a container says of what's in it.
 const Head = struct {
     channels: u8,
     rate: u32,
     skip: u64 = 0,
 
-    /// What there is to hear, or null for all of the packets'.
+    /// Frames to play, or null for all in the packets.
     length: ?u64 = null,
 
     gain: f32 = 1,
 
-    /// Streams, how many of them are stereo, and where each channel is in them. Null for Opus' usual.
+    /// Streams, how many are stereo, and where each channel is. Null for Opus' usual.
     layout: ?Layout = null,
 
     is_ogg: bool = false,
@@ -63,7 +62,7 @@ const Head = struct {
 
 const Layout = struct { streams: u8, coupled: u8, map: [most_channels]u8 };
 
-/// Opus' own for each number of channels, from RFC 7845.
+/// For each number of channels, from RFC 7845.
 const layouts = [most_channels]Layout{
     .{ .streams = 1, .coupled = 0, .map = .{ 0, 0, 0, 0, 0, 0, 0, 0 } },
     .{ .streams = 1, .coupled = 1, .map = .{ 0, 1, 0, 0, 0, 0, 0, 0 } },
@@ -75,7 +74,7 @@ const layouts = [most_channels]Layout{
     .{ .streams = 5, .coupled = 3, .map = .{ 0, 6, 1, 2, 3, 4, 5, 7 } },
 };
 
-/// `file` has to last until `close`. libopus' own memory is the C library's.
+/// `file` must last until `close`. libopus allocates with the C library.
 pub fn open(gpa: std.mem.Allocator, file: []const u8) root.Error!Opus {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
@@ -101,7 +100,7 @@ pub fn open(gpa: std.mem.Allocator, file: []const u8) root.Error!Opus {
     for (packets, datas.items) |*p, data| {
         p.* = .{ .data = data, .first = total };
         const n = c.opus_packet_get_nb_samples(data.ptr, @intCast(data.len), @intCast(head.rate));
-        // A damaged one is skipped as it's decoded
+        // A damaged packet is skipped when decoding
         if (n > 0) total += @intCast(n);
     }
     if (total <= head.skip) return error.Unreadable;
@@ -127,7 +126,6 @@ pub fn close(o: *Opus) void {
     o.arena.deinit();
 }
 
-/// As `Decoder.read`.
 pub fn read(o: *Opus, at: u64, out: []f32) usize {
     if (at >= o.info.length) return 0;
     const channels = o.info.channels;
@@ -146,7 +144,7 @@ pub fn read(o: *Opus, at: u64, out: []f32) usize {
     return done;
 }
 
-/// The one with frame `at`, which there is.
+/// The packet with frame `at`, which must exist.
 fn packetOf(o: *const Opus, at: u64) usize {
     var low: usize = 0;
     var high = o.packets.len;
@@ -162,7 +160,7 @@ fn lengthOf(o: *const Opus, i: usize) usize {
     return @intCast(end - o.packets[i].first);
 }
 
-/// Decodes on to it, or from a little before it, as each depends on those before.
+/// After a seek it starts a little earlier, as packets depend on the ones before.
 fn decodeTo(o: *Opus, to: usize) void {
     const next = if (o.at) |at| at + 1 else null;
     var i = to;
@@ -175,7 +173,7 @@ fn decodeTo(o: *Opus, to: usize) void {
     o.at = to;
 }
 
-/// Silence for what's damaged.
+/// A damaged packet becomes silence.
 fn decode(o: *Opus, i: usize) void {
     const data = o.packets[i].data;
     const room = o.pcm.len / o.info.channels;
@@ -185,13 +183,13 @@ fn decode(o: *Opus, i: usize) void {
     o.held = @max(n, @as(usize, @intCast(@max(c.opus_packet_get_nb_samples(data.ptr, @intCast(data.len), @intCast(o.info.rate)), 0))));
 }
 
-/// RFC 7845's: a packet that says what it is, one of comments, then the sound's.
+/// RFC 7845: a header packet, a comment packet, then the sound.
 fn readOgg(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]const u8)) root.Error!Head {
     var head: ?Head = null;
     var stream: u32 = 0;
     var last: u64 = 0;
 
-    // What's so far of a packet that goes on in another page
+    // The start of a packet that continues on the next page
     var part: std.ArrayList(u8) = .empty;
     var count: usize = 0;
     var at: usize = 0;
@@ -242,7 +240,7 @@ fn readHead(data: []const u8) root.Error!Head {
     var layout: Layout = .{ .streams = data[19], .coupled = data[20], .map = @splat(0) };
     @memcpy(layout.map[0..h.channels], data[21..][0..h.channels]);
     h.layout = layout;
-    // Another kind's channels are in no known order
+    // Other mappings have no known channel order
     h.is_ogg = data[18] == 1;
     return h;
 }
@@ -252,14 +250,14 @@ fn readUnreal4(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]con
     const start = 17;
     if (file.len < start + 4) return error.Unreadable;
     const rate = std.mem.readInt(u16, file[8..10], .little);
-    // Later ones have how many frames each packet is after its size
+    // Newer files have each packet's frame count after its size
     const said = std.mem.readInt(u16, file[start + 2 ..][0..2], .little);
     const is_later = said > 0 and c.opus_packet_get_nb_samples(file.ptr + start + 4, @intCast(file.len - start - 4), 48000) == said;
     try readSized(a, file[start..], if (is_later) 2 else 0, out);
     return .{ .channels = file[14], .rate = rate, .length = std.mem.readInt(u32, file[10..14], .little) };
 }
 
-/// Unreal 5's, of 42 bytes, with tables to seek by between some of the packets.
+/// Unreal 5's: a header of 42 bytes, then the packets, with seek tables between some.
 fn readUnreal5(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]const u8)) root.Error!Head {
     const start = 42;
     if (file.len < start) return error.Unreadable;
@@ -272,12 +270,11 @@ fn readUnreal5(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]con
     };
 }
 
-/// Whether it's an FSB5 of Opus.
 pub fn isFmod(file: []const u8) bool {
     return file.len >= 0x3C and std.mem.startsWith(u8, file, "FSB5") and std.mem.readInt(u32, file[0x18..][0..4], .little) == 0x11;
 }
 
-/// The first in FMOD's `.fsb`.
+/// The first sound in FMOD's `.fsb`.
 fn readFmod(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]const u8)) root.Error!Head {
     const At = struct {
         fn int(T: type, bytes: []const u8, at: usize) error{Unreadable}!T {
@@ -307,11 +304,11 @@ fn readFmod(a: std.mem.Allocator, file: []const u8, out: *std.ArrayList([]const 
     const end = @min(file.len, if (try At.int(u32, file, 8) > 1) all + At.data(try At.int(u64, file, at)) else file.len);
     if (start > end) return error.Unreadable;
     try readSized(a, file[start..end], 0, out);
-    // The encoder's delay isn't said, and is always this
+    // The file doesn't say the encoder's delay, which is always 312
     return .{ .channels = channels, .rate = 48000, .length = bits >> 34, .skip = 312, .is_ogg = true };
 }
 
-/// Each packet, after its size and `between` more bytes.
+/// Each packet comes after its size and `between` more bytes.
 fn readSized(a: std.mem.Allocator, bytes: []const u8, between: usize, out: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     var at: usize = 0;
     while (bytes.len - at >= 2) {
@@ -378,7 +375,7 @@ const tests = struct {
         return out.items;
     }
 
-    /// With each packet split over two pages, the first's part a whole 255 bytes.
+    /// Splits each packet over two pages, with exactly 255 bytes in the first.
     fn ogg(a: std.mem.Allocator, count: usize) ![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try page(a, &out, "OpusHead\x01\x01\x38\x01\x80\xBB\x00\x00\x00\x00\x00", 0, true);
@@ -403,7 +400,7 @@ const tests = struct {
         try out.appendSlice(a, data);
     }
 
-    /// How loud it is there, for a tone that's about 0.35.
+    /// About 0.35 for the tone.
     fn loudness(samples: []const f32) f32 {
         var sum: f32 = 0;
         for (samples) |x| sum += x * x;
@@ -423,13 +420,11 @@ const tests = struct {
         try testing.expectApproxEqAbs(0.35, loudness(whole[whole.len / 2 ..]), 0.03);
         try testing.expectEqual(0, o.read(length, whole));
 
-        // From the middle it's as it was
         const part = try a.alloc(f32, 2000 * channels);
         defer a.free(part);
         const from = length / 2;
         try testing.expectEqual(2000, o.read(from, part));
         for (part, whole[@intCast(from * channels)..][0..part.len]) |x, y| try testing.expectApproxEqAbs(y, x, 0.002);
-        // Read on from there, up to its end
         try testing.expectEqual(500, o.read(length - 500, part));
     }
 
@@ -440,7 +435,7 @@ const tests = struct {
         try expectSound(try unreal5(a, 2, 30), 2, 30 * 960 - 412);
         try expectSound(try ogg(a, 30), 1, 30 * 960 - 312);
 
-        // Unreal 4's, both with and without how long each packet is
+        // Unreal 4's, with and without each packet's frame count
         for ([_]bool{ false, true }) |is_later| {
             var out: std.ArrayList(u8) = .empty;
             try out.appendSlice(a, "UE4OPUS\x00");
@@ -471,10 +466,10 @@ const tests = struct {
         const length = 30 * 960 - 400;
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(a, "FSB5");
-        // Two, and their heads' size, no names, the data's size and Opus
+        // Two sounds, their headers' size, no names, the data's size and Opus
         for ([_]u32{ 1, 2, 21, 0, @intCast(data.items.len + 5), 0x11 }) |x| try put(a, &out, u32, x);
         try out.appendNTimes(a, 0, 32);
-        // One that says its channels on their own
+        // This one has its channels in a separate chunk
         try put(a, &out, u64, (length << 34) | (1 << 5) | 1);
         try put(a, &out, u32, (1 << 25) | (1 << 1));
         try put(a, &out, u8, 1);

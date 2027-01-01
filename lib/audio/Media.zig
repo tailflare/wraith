@@ -1,5 +1,5 @@
-//! What Windows' Media Foundation decodes, like MP3, AAC, FLAC and WMA. Also the sound of a video.
-//! Its times and lengths are only estimates for some, like MP3, so frames are counted by decoding them.
+//! Decodes what Windows' Media Foundation can, like MP3, AAC, FLAC and WMA, and the sound of videos.
+//! Lengths are only estimates for some formats, like MP3, so frames are counted by decoding them.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,20 +16,20 @@ const HRESULT = Win32.Foundation.HRESULT;
 a: std.mem.Allocator,
 session: Session,
 
-/// The file, for a new reader.
+/// The file, for making a new reader.
 memory: *Com.IStream,
 
 reader: *F.IMFSourceReader,
 info: root.Info,
 sample: Sample,
 
-/// Its own.
+/// Allocated with `a`.
 codec: []const u8,
 
-/// The next frame it gives.
+/// The next frame to read.
 at: u64 = 0,
 
-/// What's decoded and not given yet, from `used` on.
+/// Decoded but not read yet, from `used` on.
 ready: std.ArrayList(f32) = .empty,
 used: usize = 0,
 has_ended: bool = false,
@@ -40,7 +40,7 @@ const Sample = enum { f32, i16, i24, i32 };
 const audio_stream: u32 = @bitCast(@backingInt(F.MF_SOURCE_READER_CONSTANTS.MF_SOURCE_READER_FIRST_AUDIO_STREAM));
 const all_streams: u32 = @bitCast(@backingInt(F.MF_SOURCE_READER_CONSTANTS.MF_SOURCE_READER_ALL_STREAMS));
 
-/// Media Foundation, and COM on whatever thread it's used from, for as long as it's needed.
+/// Starts Media Foundation, and COM on the current thread.
 const Session = struct {
     cookie: Com.CO_MTA_USAGE_COOKIE,
 
@@ -70,13 +70,13 @@ pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
     errdefer com.release(memory);
     const reader = try readerOf(memory);
     var m: Media = .{ .a = a, .session = session, .memory = memory, .reader = reader, .info = undefined, .sample = undefined, .codec = "" };
-    // It's another by now if it went back
+    // Going back to the start replaces it
     errdefer com.release(m.reader);
     m.sample = try sampleOf(reader);
     m.codec = try codecOf(a, reader);
     errdefer a.free(m.codec);
     errdefer m.ready.deinit(a);
-    // Some only know what they give once they've decoded some
+    // Some only know their format after decoding a little
     m.info = try m.infoNow();
     try m.fillOrFail();
     m.info = try m.infoNow();
@@ -85,7 +85,7 @@ pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Media {
         m.at = m.info.length;
         try m.fillOrFail();
     }
-    // Windows opens some of what isn't a sound, as one with nothing in it
+    // Windows opens some files that aren't sounds, as empty ones
     if (m.info.length == 0) return error.Unsupported;
     return m;
 }
@@ -98,7 +98,6 @@ pub fn close(m: *Media) void {
     m.session.end();
 }
 
-/// As `Decoder.read`.
 pub fn read(m: *Media, at: u64, out: []f32) usize {
     if (at >= m.info.length) return 0;
     m.seek(at) catch return 0;
@@ -118,10 +117,10 @@ pub fn read(m: *Media, at: u64, out: []f32) usize {
     return done / channels;
 }
 
-/// Goes back to the start if `at` is behind, and decodes up to it.
+/// Starts again if `at` is behind.
 fn seek(m: *Media, at: u64) error{ Failed, OutOfMemory }!void {
     if (at < m.at) {
-        // Windows' own way back, `SetCurrentPosition`, can leave the next read waiting forever
+        // `SetCurrentPosition` can leave the next read waiting forever
         const reader = readerOf(m.memory) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Failed;
         const sample = sampleOf(reader) catch {
             com.release(reader);
@@ -144,7 +143,7 @@ fn seek(m: *Media, at: u64) error{ Failed, OutOfMemory }!void {
     }
 }
 
-/// How many frames are ready.
+/// Frames decoded and not read yet.
 fn left(m: *const Media) usize {
     return (m.ready.items.len - m.used) / m.info.channels;
 }
@@ -158,9 +157,9 @@ fn check(hr: HRESULT) error{Failed}!void {
     if (!com.ok(hr)) return error.Failed;
 }
 
-/// At the start of `memory`, with only its sound.
+/// At the start of `memory`, for only its sound.
 fn readerOf(memory: *Com.IStream) root.Error!*F.IMFSourceReader {
-    // Windows' own threads may still read by another reader's place
+    // Windows' threads may still use another reader's position
     var bytes: *Com.IStream = undefined;
     if (!com.ok(memory.Clone(@ptrCast(&bytes)))) return error.OutOfMemory;
     defer com.release(bytes);
@@ -168,15 +167,14 @@ fn readerOf(memory: *Com.IStream) root.Error!*F.IMFSourceReader {
     if (!com.ok(F.MFCreateMFByteStreamOnStream(bytes, &stream))) return error.OutOfMemory;
     defer com.release(stream);
     var reader: *F.IMFSourceReader = undefined;
-    // Why it can't differs from one time to the next
+    // The error differs from one time to the next
     if (!com.ok(F.MFCreateSourceReaderFromByteStream(stream, null, &reader))) return error.Unsupported;
     errdefer com.release(reader);
-    // A file that has no sound has no such stream
     if (!com.ok(reader.SetStreamSelection(all_streams, os.sys.of(false))) or !com.ok(reader.SetStreamSelection(audio_stream, os.sys.of(true)))) return error.Unsupported;
     return reader;
 }
 
-/// Has it give floats, or whole numbers if it can't.
+/// Asks for floats, or else integers.
 fn sampleOf(reader: *F.IMFSourceReader) root.Error!Sample {
     if (com.ok(setSample(reader, &F.MFAudioFormat_Float))) return .f32;
     if (!com.ok(setSample(reader, &F.MFAudioFormat_PCM))) return error.Unsupported;
@@ -203,13 +201,12 @@ fn setSample(reader: *F.IMFSourceReader, sample: *const Guid) HRESULT {
 
 const Guid = @TypeOf(F.MFAudioFormat_Float);
 
-/// 0 if it doesn't say.
+/// 0 if it isn't set.
 fn numberOf(kind: *F.IMFMediaType, key: *const Guid) u32 {
     var n: u32 = 0;
     return if (com.ok(kind.GetUINT32(@constCast(key), &n))) n else 0;
 }
 
-/// What it's in, before it's decoded.
 fn codecOf(a: std.mem.Allocator, reader: *F.IMFSourceReader) root.Error![]const u8 {
     var kind: *F.IMFMediaType = undefined;
     if (!com.ok(reader.GetNativeMediaType(audio_stream, 0, &kind))) return error.Unsupported;
@@ -217,7 +214,7 @@ fn codecOf(a: std.mem.Allocator, reader: *F.IMFSourceReader) root.Error![]const 
     var is: Guid = undefined;
     if (!com.ok(kind.GetGUID(@constCast(&F.MF_MT_SUBTYPE), &is))) return a.dupe(u8, "");
     for (codecs) |one| if (std.meta.eql(one[0].*, is)) return a.dupe(u8, one[1]);
-    // The rest are a WAV's number for it, in one GUID
+    // Other GUIDs start with a WAV format number
     return std.fmt.allocPrint(a, "codec 0x{X}", .{is.data1});
 }
 
@@ -238,7 +235,7 @@ const codecs = [_]struct { *const Guid, []const u8 }{
     .{ &F.MFAudioFormat_Float, "PCM, floats" },
 };
 
-/// All but its length.
+/// Everything except the length.
 fn infoNow(m: *Media) root.Error!root.Info {
     var kind: *F.IMFMediaType = undefined;
     if (!com.ok(m.reader.GetCurrentMediaType(audio_stream, &kind))) return error.Unreadable;
@@ -246,11 +243,11 @@ fn infoNow(m: *Media) root.Error!root.Info {
     const channels = std.math.cast(u16, numberOf(kind, &F.MF_MT_AUDIO_NUM_CHANNELS)) orelse return error.Unsupported;
     const rate = numberOf(kind, &F.MF_MT_AUDIO_SAMPLES_PER_SECOND);
     if (channels == 0 or rate == 0) return error.Unreadable;
-    // One or two are always the usual ones
+    // Mono and stereo always use the usual speakers
     return .{ .rate = rate, .channels = channels, .length = 0, .speakers = if (channels > 2) numberOf(kind, &F.MF_MT_AUDIO_CHANNEL_MASK) else 0 };
 }
 
-/// Once all that's ready is given, decodes some more, or sets `has_ended`.
+/// Call once everything ready was read. Can set `has_ended`.
 fn fill(m: *Media) error{ Failed, OutOfMemory }!void {
     m.ready.clearRetainingCapacity();
     m.used = 0;
@@ -262,7 +259,7 @@ fn fill(m: *Media) error{ Failed, OutOfMemory }!void {
         const said: F.MF_SOURCE_READER_FLAG = @bitCast(flags);
         if (said.MF_SOURCE_READERF_ERROR) return error.Failed;
         if (said.MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
-            // The channels can't change once they're given
+            // These can't change after `open`
             const now = m.infoNow() catch return error.Failed;
             if (m.info.length != 0 and (now.channels != m.info.channels or now.rate != m.info.rate)) return error.Failed;
         }
@@ -305,14 +302,14 @@ const tests = struct {
     const testing = std.testing;
     const rate = 44100;
 
-    /// Two channels that are never the same twice, so a place in it is known by how it sounds.
+    /// Never repeats, so any place is known by its samples.
     fn wave(frame: usize, channel: usize) f32 {
         const t = @as(f64, @floatFromInt(frame)) / rate;
         const base: f64 = if (channel == 0) 300 else 500;
         return @floatCast(0.4 * @sin(2 * std.math.pi * (base * t + 200 * t * t)));
     }
 
-    /// `frames` of `wave`, by Windows' own encoder.
+    /// `wave`, encoded by Windows.
     fn encoded(a: std.mem.Allocator, container: *const Guid, codec: *const Guid, frames: usize, quality: Quality) ![]u8 {
         const session: Session = try .begin();
         defer session.end();
@@ -377,7 +374,7 @@ const tests = struct {
 
     const Quality = enum { least, most };
 
-    /// What the encoder has for two channels at `rate`.
+    /// For two channels.
     fn outputOf(codec: *const Guid, quality: Quality) !*F.IMFMediaType {
         var all: *F.IMFCollection = undefined;
         try check(F.MFTranscodeGetAudioOutputAvailableTypes(@constCast(codec), @bitCast(@as(i32, @bitCast(F.MFT_ENUM_FLAG.MFT_ENUM_FLAG_ALL))), null, &all));
@@ -391,7 +388,7 @@ const tests = struct {
             defer com.release(object);
             const kind = com.query(F.IMFMediaType, object) orelse continue;
             const speed = numberOf(kind, &F.MF_MT_AUDIO_AVG_BYTES_PER_SECOND);
-            // Compressed ones may not say how many bits
+            // Compressed types may not say
             const bits = numberOf(kind, &F.MF_MT_AUDIO_BITS_PER_SAMPLE);
             const fits = numberOf(kind, &F.MF_MT_AUDIO_NUM_CHANNELS) == 2 and numberOf(kind, &F.MF_MT_AUDIO_SAMPLES_PER_SECOND) == rate and (bits == 0 or bits == 16);
             const is_better = if (best) |b| switch (quality) {
@@ -408,14 +405,13 @@ const tests = struct {
         return best orelse error.NoEncoder;
     }
 
-    /// The most that `samples`, from frame `at`, are off `wave` moved by `delay`.
+    /// The most `samples`, from frame `at`, differ from `wave` delayed by `delay`.
     fn offWave(samples: []const f32, at: usize, delay: usize) f32 {
         var most: f32 = 0;
         for (samples, 0..) |s, i| most = @max(most, @abs(s - wave(at + i / 2 - delay, i % 2)));
         return most;
     }
 
-    /// Reads all of `file`, then that every place in it is as it was then.
     fn expectSeeks(a: std.mem.Allocator, file: []const u8) ![]f32 {
         var m = try open(a, file);
         defer m.close();
@@ -454,7 +450,7 @@ const tests = struct {
             try testing.expectEqualStrings(x[3], m.codec);
             const all = try expectSeeks(a, file);
             defer a.free(all);
-            // Encoders fill up their last block
+            // Encoders pad the last block
             try testing.expect(all.len / 2 >= length_made and all.len / 2 < length_made + 4096);
             try testing.expect(offWave(all[rate * 2 ..][0 .. rate * 2], rate, x[2]) < 0.02);
         }

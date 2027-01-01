@@ -1,4 +1,4 @@
-//! What an archive or a set holds: a list, and the picked one's views beside it.
+//! The contents of an archive or a set: a list, with the picked item's views beside it.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,10 +18,9 @@ number: u32,
 items: Items,
 views: W.ToolViews,
 
-/// The one `views` are of.
+/// The item `views` are of.
 viewed: ?u64 = null,
 
-/// For a frame's text.
 said: std.heap.ArenaAllocator,
 
 pub fn has(of: Of) bool {

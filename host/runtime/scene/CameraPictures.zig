@@ -1,4 +1,4 @@
-//! Which cameras live pictures show in place of the game's frame, and what the plugin that draws them made. Any thread.
+//! Which cameras live pictures show, and what the plugin that draws them made. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,7 +13,7 @@ const skry = wraith.skry;
 
 const CameraPictures = @This();
 
-/// How long one's drawn after it was last shown, in nanoseconds.
+/// How long a picture is drawn after it was last shown, in nanoseconds.
 const wanted_for = 250 * std.time.ns_per_ms;
 
 /// How long a new size has to last, so a dragged edge doesn't make a texture each frame.
@@ -21,13 +21,12 @@ const settled_for = 150 * std.time.ns_per_ms;
 
 a: std.mem.Allocator,
 
-/// For all that follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// The live pictures that show a camera.
 all: std.ArrayList(*One) = .empty,
 
-/// The newest draws them.
+/// Only the newest draws.
 drawers: std.ArrayList(*Drawer) = .empty,
 
 last_id: u32 = 0,
@@ -39,19 +38,18 @@ pub const One = struct {
     id: u32,
     camera: W.EntityId,
 
-    /// What it's drawn at.
     size: math.Size,
 
-    /// What it was last asked at, and since when.
+    /// The size last asked for, and since when.
     asked_size: math.Size,
     asked_since: u64,
 
-    /// When it was last shown.
+    /// In nanoseconds.
     shown: u64,
 
     drawn: ?Drawn = null,
 
-    /// In the texture before, shown till the new one's there.
+    /// The previous texture, shown until the new one is drawn.
     before: ?Drawn = null,
 };
 
@@ -63,7 +61,7 @@ pub fn deinit(p: *CameraPictures) void {
     p.drawers.deinit(p.a);
 }
 
-/// Its caller's until `remove`.
+/// Freed by `remove`.
 pub fn add(p: *CameraPictures, camera: W.EntityId, size: math.Size) error{OutOfMemory}!*One {
     const x = try p.a.create(One);
     errdefer p.a.destroy(x);
@@ -85,7 +83,7 @@ pub fn remove(p: *CameraPictures, x: *One) void {
     p.a.destroy(x);
 }
 
-/// True if it's of another camera now.
+/// True if the camera changed.
 pub fn change(p: *CameraPictures, x: *One, camera: W.EntityId, size: math.Size) bool {
     const now = os.time.nanos();
     p.lock.lock();
@@ -103,7 +101,7 @@ pub fn change(p: *CameraPictures, x: *One, camera: W.EntityId, size: math.Size) 
     return is_new;
 }
 
-/// What it's in, and has it drawn for now.
+/// Its texture, if any. Keeps it drawn for a while.
 pub fn show(p: *CameraPictures, x: *One) ?u64 {
     p.lock.lock();
     defer p.lock.unlock();
@@ -111,7 +109,7 @@ pub fn show(p: *CameraPictures, x: *One) ?u64 {
     return if (x.drawn) |d| d.handle else null;
 }
 
-/// What was last drawn into one of their textures.
+/// Finds it by its texture's handle.
 pub fn drawnIn(p: *CameraPictures, handle: u64) ?Drawn {
     p.lock.lock();
     defer p.lock.unlock();
@@ -125,7 +123,6 @@ pub fn canShow(p: *CameraPictures) bool {
     return p.drawers.items.len != 0;
 }
 
-/// A `Wraith.CameraPictures`.
 const Drawer = struct {
     thing: Things.Thing,
     of: *CameraPictures,
@@ -143,7 +140,7 @@ const Drawer = struct {
             out[n] = .{ .id = x.id, .camera = x.camera, .size = x.size };
             n += 1;
         } else {
-            // Its texture may be freed from here
+            // The drawer may free its texture after this
             x.before = x.drawn orelse x.before;
             x.drawn = null;
         }
@@ -174,7 +171,7 @@ const Drawer = struct {
             p.lock.lock();
             defer p.lock.unlock();
             const at = std.mem.findScalar(*Drawer, p.drawers.items, d).?;
-            // Its textures go with it, but what's shown stays till then
+            // Its textures go with it, but what's on screen stays until then
             if (at + 1 == p.drawers.items.len) for (p.all.items) |x| {
                 x.before = x.drawn orelse x.before;
                 x.drawn = null;
@@ -193,7 +190,7 @@ const Drawer = struct {
 pub fn addDrawer(p: *CameraPictures, things: *Things) error{ OutOfMemory, Closing }!W.CameraPictures {
     const d = try p.a.create(Drawer);
     errdefer p.a.destroy(d);
-    // Its holder's reference, and the list's
+    // For the holder, and the list
     d.* = .{ .thing = .{ .things = things, .end = Drawer.end, .destroy = Drawer.destroy, .refs = .init(2) }, .of = p };
     p.lock.lock();
     defer p.lock.unlock();

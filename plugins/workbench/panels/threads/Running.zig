@@ -1,5 +1,3 @@
-//! Every thread of the game's process, in the Threads panel.
-
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
@@ -13,7 +11,7 @@ const Running = @This();
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// How long each has run, by its id.
+/// By thread id.
 rates: Rates,
 
 const columns = [_]Ui.Column{
@@ -31,18 +29,18 @@ const columns = [_]Ui.Column{
 const State = enum { stopped, held, running, idle };
 
 pub const Row = struct {
-    /// Its id.
+    /// The thread's id.
     key: u64,
 
     name: []const u8,
 
-    /// It's called that, rather than by the code it started in.
+    /// False if it's named after the code it started in.
     named: bool,
 
     whose: []const u8,
     state: State,
 
-    /// Of one CPU, lately.
+    /// Recent share of one CPU.
     share: f32,
 
     starts: []const u8,

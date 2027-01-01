@@ -8,26 +8,25 @@ const units = @import("plugins_shared").units;
 pub const Slot = struct {
     holds: W.TypeHolds = .other,
 
-    /// Bytes.
+    /// In bytes.
     size: u32 = 0,
 
-    /// The name of its type, if it can be expanded.
+    /// Its type's name, if it can be expanded.
     opens: []const u8 = "",
     pointer: bool = false,
     items: ?W.TypeItems = null,
 
-    /// Which of its bits, if it isn't all of them.
+    /// A bitfield's first bit.
     bit: u32 = 0,
     bits: u32 = 0,
 
-    /// Its bytes, or each item's, are the other way round.
+    /// Big endian, as are its items.
     big: bool = false,
 
     pub fn of(r: *const W.TypeRow) Slot {
         return .{ .holds = r.holds, .size = r.size, .opens = r.opens.slice(), .pointer = r.pointer, .items = r.items.get(), .bit = r.bit, .bits = r.bits, .big = r.bigEndian };
     }
 
-    /// One of its items.
     pub fn item(s: Slot) Slot {
         var one = s;
         one.size = s.items.?.stride;
@@ -67,7 +66,6 @@ pub const Slot = struct {
         return s.items != null and s.holds == .character;
     }
 
-    /// It's one number, or a name for one.
     pub fn isNumber(s: Slot) bool {
         if (s.items != null or s.pointer) return false;
         return switch (s.holds) {
@@ -76,7 +74,7 @@ pub const Slot = struct {
         };
     }
 
-    /// It's one value, which can be typed, or text in the field itself.
+    /// Can be typed: one value, or text in the field itself.
     pub fn types(s: Slot) bool {
         if (s.isText()) return s.items.?.count.tag == .fixed and s.items.?.stride <= 2;
         if (s.items != null or s.pointer or s.size == 0 or s.size > 8) return false;
@@ -90,10 +88,9 @@ pub const Slot = struct {
 
 pub const Error = error{Unreadable};
 
-/// Items, and where the first is.
 pub const Run = struct { count: u64, first: usize };
 
-/// Null if it points to nothing. Text ending in a zero isn't counted.
+/// Null for a null pointer. The count is 0 for text ending in a zero.
 pub fn runOf(memory: W.Memory, s: Slot, at: usize) Error!?Run {
     const items = s.items.?;
     const start = if (items.pointed) try word(memory, at) else at;
@@ -115,24 +112,22 @@ fn small(memory: W.Memory, at: usize) Error!u32 {
     return memory.readU32(at) catch error.Unreadable;
 }
 
-/// The value at `at`, without a number's enum name.
+/// Leaves out an enum's name.
 pub fn say(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]const u8 {
     if (s.items != null) return if (s.isText()) text(memory, s, at, a) else many(memory, s, at, a);
     if (s.pointer) {
         const to = try word(memory, at);
         return if (to == 0) "null" else units.say(a, "0x{X}", .{to});
     }
-    // Its contents are in the rows under it
+    // Its rows show its contents
     if (s.holds == .structure or s.size == 0 or s.size > 8) return "";
     return sayRaw(s, try raw(memory, s, at), a);
 }
 
-/// Its bits alone.
 pub fn raw(memory: W.Memory, s: Slot, at: usize) Error!u64 {
     return bitsOf(try whole(memory, s, at), s);
 }
 
-/// All `s.size` bytes, 8 at most, as a number.
 fn whole(memory: W.Memory, s: Slot, at: usize) Error!u64 {
     var bytes: [8]u8 = @splat(0);
     const its = bytes[0..@min(s.size, 8)];
@@ -150,7 +145,7 @@ fn bitsOf(all: u64, s: Slot) u64 {
     return (all >> @intCast(@min(s.bit, 63))) & maskOf(s);
 }
 
-/// `x`, as many bits as `s` has, with its sign.
+/// Sign extends the bits `s` has.
 pub fn signed(s: Slot, x: u64) i64 {
     const n = if (s.bits > 0) s.bits else s.size * 8;
     if (n == 0 or n >= 64) return @bitCast(x);
@@ -173,7 +168,7 @@ fn sayRaw(s: Slot, x: u64, a: std.mem.Allocator) []const u8 {
     };
 }
 
-/// With an exponent where there'd be a long run of zeros.
+/// Uses an exponent for long runs of zeros.
 fn real(x: anytype, a: std.mem.Allocator) []const u8 {
     const size = @abs(x);
     const plain = size == 0 or (size >= 1e-4 and size < 1e15) or !std.math.isFinite(x);
@@ -206,7 +201,7 @@ fn text(memory: W.Memory, s: Slot, at: usize, a: std.mem.Allocator) Error![]cons
     const size = std.math.cast(u32, run.count *| @min(items.stride, 2)) orelse std.math.maxInt(u32);
     const bytes = memory.readAvailable(run.first, size, .live);
     if (bytes.len == 0) return error.Unreadable;
-    // One with room for more than it has
+    // A fixed array can be longer than its text
     const fixed = items.count.tag == .fixed;
     if (!wide) return quoted(try decoded(memory, items, if (fixed) std.mem.sliceTo(bytes, 0) else bytes), a);
     const units16 = a.alloc(u16, bytes.len / 2) catch return "";
@@ -218,7 +213,6 @@ fn decoded(memory: W.Memory, items: W.TypeItems, bytes: []const u8) Error![]cons
     return if (items.encoding == .utf8) bytes else memory.decode(bytes, items.encoding) catch error.Unreadable;
 }
 
-/// On one line.
 fn quoted(of: []const u8, a: std.mem.Allocator) []const u8 {
     const out = a.alloc(u8, of.len + 2) catch return "";
     out[0] = '"';
@@ -227,7 +221,7 @@ fn quoted(of: []const u8, a: std.mem.Allocator) []const u8 {
     return out;
 }
 
-/// The current value with `typed` written over it, in `a`. `names` turns a member's name into its value.
+/// The new bytes, in `a`. `names` turns a member's name into its value.
 pub fn typedOver(a: std.mem.Allocator, memory: W.Memory, s: Slot, at: usize, typed: []const u8, names: anytype) ![]u8 {
     if (s.isText()) return textOf(a, memory, s, typed);
     const x = try parse(s, std.mem.trim(u8, typed, " "), names);
@@ -240,7 +234,7 @@ pub fn typedOver(a: std.mem.Allocator, memory: W.Memory, s: Slot, at: usize, typ
     return a.dupe(u8, bytes[0..s.size]);
 }
 
-/// All the room there is, with zeros after it.
+/// Fills the space after the text with zeros.
 fn textOf(a: std.mem.Allocator, memory: W.Memory, s: Slot, typed: []const u8) ![]u8 {
     const room = try a.alloc(u8, s.size);
     errdefer a.free(room);
@@ -274,7 +268,7 @@ fn parse(s: Slot, typed: []const u8, names: anytype) error{ NotOne, TooBig }!u64
             if (names.valueOf(typed)) |x| return @bitCast(x);
             const x = std.fmt.parseInt(i128, typed, 0) catch |err| return if (err == error.Overflow) error.TooBig else error.NotOne;
             const most = @as(i128, maskOf(s));
-            // Either way it's written, as a flag's top bit is in a signed enum
+            // Allow both, as a signed enum can have a flag in its top bit
             if (x > most or x < -@divFloor(most, 2) - 1 or (x < 0 and s.holds == .unsigned)) return error.TooBig;
             return @truncate(@as(u128, @bitCast(x)));
         },

@@ -18,18 +18,17 @@ const Applying = @This();
 
 scene: *Scene,
 
-/// Null for the scene's own, which go on as it's read and come off before the game's next update.
+/// Null for the scene's own, on from when it's read until the game's next update.
 span: ?Span = null,
 
-/// What its phases call.
 going_on: Phases.Edits = undefined,
 
 going_off: Phases.Edits = undefined,
 
-/// Held as they're put on or taken off, but by rounds of a pipeline with fields.
+/// Held as edits go on or off, except in rounds of a pipeline with fields.
 lock: os.sync.Mutex = .{},
 
-/// They're on, by `thread`.
+/// Edits are on, put there by `thread`.
 is_on: os.atomic.Value(bool) = .init(false),
 
 thread: os.atomic.Value(u32) = .init(0),
@@ -38,32 +37,31 @@ thread: os.atomic.Value(u32) = .init(0),
 
 entries: std.array_hash_map.Auto(Key, Entry) = .empty,
 
-/// What entities were with edits on, which is what's read of them while they're off.
+/// Values read with edits on, used while they're off.
 seen: std.array_hash_map.Auto(Key, Seen) = .empty,
 
-/// Held edits whose value isn't in the game right now, so each is said once.
+/// Held edits whose value is missing right now, so each is logged once.
 waiting: std.array_hash_map.Auto(Key, void) = .empty,
 
 round: u64 = 0,
 
-/// For `began` and `ended` without a round of their own, under `lock`.
+/// For `began` and `ended` without a round. Under `lock`.
 going: Going,
 
-/// Those of rounds that can run at once, while they're unused. Under the scene's lock.
+/// Unused ones for rounds that run at once. Under the scene's lock.
 spare: std.ArrayList(*Going) = .empty,
 
-/// How many of those there are, used or not.
+/// How many were made, used or not.
 made: usize = 0,
 
-/// One time they're put on or taken off.
+/// One pass of putting edits on or taking them off.
 pub const Going = struct {
-    /// Only these entities', or null for all.
+    /// Null for all.
     only: ?[]const W.EntityId = null,
 
     round: u64 = 0,
     puts: std.ArrayList(Put) = .empty,
 
-    /// Its memory.
     arena: std.heap.ArenaAllocator,
 
     pub fn has(g: *const Going, entity: W.EntityId) bool {
@@ -91,7 +89,7 @@ pub const Point = struct {
     }
 };
 
-/// Where they're put on, and where they come off, if they do.
+/// Where edits go on, and come off if they do.
 pub const Span = struct {
     from: Point,
     to: ?Point = null,
@@ -104,13 +102,13 @@ pub const Span = struct {
 pub const Key = struct { kind: *Scene.Kind, entity: W.EntityId };
 
 const Entry = struct {
-    /// The game's, as it was put back.
+    /// The game's own value.
     was: *Stored,
 
-    /// As it's read back with the edit on.
+    /// Read back with the edit on.
     with: *Stored,
 
-    /// As it's read back once it's off, which rounding can change.
+    /// Read back with the edit off, as rounding can change it.
     left: ?*Stored = null,
 
     on: bool = true,
@@ -125,21 +123,20 @@ const Entry = struct {
 
 const Seen = struct { value: *Stored, round: u64 };
 
-/// What's to be done to one of the game's values.
 pub const Put = struct {
     kind: *Scene.Kind,
     entity: W.EntityId,
     what: union(enum) {
-        /// It lasts.
+        /// The edit is held.
         holding: Scene.Holding,
 
-        /// It's done once.
+        /// The value is set once.
         set: Scene.Set,
 
-        /// It was taken off, and is to stay on.
+        /// It was taken off, but should stay on.
         stays: Scene.Edited,
 
-        /// Its edit's gone, but still on.
+        /// The edit is gone, but still on.
         gone,
     },
 
@@ -174,7 +171,7 @@ pub fn deinit(d: *Applying) void {
     d.spare.deinit(a);
 }
 
-/// Has its phases put them on and take them off, from now on.
+/// Has `phases` put edits on and take them off.
 pub fn follow(d: *Applying, phases: *Phases) void {
     const span = d.span.?;
     d.going_on = .{ .context = d, .call = began };
@@ -193,7 +190,7 @@ fn ended(context: *anyopaque, round: ?*const Phases.Round) void {
     d.within(round orelse return d.takeOff(), takeAll);
 }
 
-/// Does `what` for the entities `round` is for, as others do for theirs.
+/// Runs `what` for only `round`'s entities.
 fn within(d: *Applying, round: *const Phases.Round, comptime what: fn (*Applying, *Going) void) void {
     if (round.entities.items.len == 0) return;
     const span = usage.timing.begin(d.scene.timed.edits);
@@ -224,7 +221,7 @@ fn giveGoing(d: *Applying, g: *Going) void {
     d.spare.appendAssumeCapacity(g);
 }
 
-/// Whether it goes on in rounds that can run at once.
+/// Whether its rounds can run at once.
 fn isPooled(d: *const Applying) bool {
     return if (d.span) |x| x.from.phase.pipeline.is_pooled else false;
 }
@@ -233,7 +230,7 @@ pub fn comesOff(d: *const Applying) bool {
     return if (d.span) |x| x.to != null else true;
 }
 
-/// Has `x`, which is ending, put nothing on again, once what it has on is off. If its phase has stopped running, some stay on.
+/// Stops `x` putting edits on, and waits until its own are off. Some stay on if its phase stopped running.
 pub fn leave(d: *Applying, x: *Reader) void {
     const s = d.scene;
     {
@@ -243,9 +240,9 @@ pub fn leave(d: *Applying, x: *Reader) void {
         s.moved();
         if (!d.comesOff() or !d.isIn(x)) return;
     }
-    // One round's work is over once it is
+    // Each round takes its own off before it ends
     if (d.span) |y| if (y.to.?.phase.pipeline.is_pooled) return (s.phases orelse return).waitOut(y.to.?.phase.pipeline);
-    // From inside its own work, that's done after
+    // Called from its own pass, which does this after
     if (d.thread.load(.acquire) == os.thread.currentId()) {
         if (!d.lock.tryLock()) return;
         defer d.lock.unlock();
@@ -258,7 +255,7 @@ pub fn leave(d: *Applying, x: *Reader) void {
     }.wait)) catch |err| s.log.print(.info, x.thing.things.id, "edits to {s} stay in the game, as {t}", .{ x.handle.component.name, err });
 }
 
-/// Whether anything of `x`'s is on. Under the scene's lock.
+/// Whether any of `x`'s edits is on. Call with the scene's lock held.
 fn isIn(d: *const Applying, x: *const Reader) bool {
     return for (d.entries.keys(), d.entries.values()) |key, e| {
         if (e.on and key.kind == x.handle.kind and x.attached.contains(key.entity)) break true;
@@ -269,13 +266,13 @@ fn lost(d: *Applying) void {
     d.scene.log.print(.err, "wraith.scene", "out of memory to hold edits", .{});
 }
 
-/// Puts what's edited in the game, on this thread.
+/// Puts edits in the game, on this thread.
 pub fn putOn(d: *Applying) void {
     const span = usage.timing.begin(d.scene.timed.edits);
     defer _ = span.end();
     d.lock.lock();
     defer d.lock.unlock();
-    // The last round never got to where they come off
+    // The last round never reached where they come off
     if (d.comesOff()) d.takeAll(&d.going);
     d.thread.store(os.thread.currentId(), .release);
     d.is_on.store(true, .release);
@@ -300,7 +297,7 @@ fn put(d: *Applying, g: *Going) void {
 fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
     const s = d.scene;
     const a = g.arena.allocator();
-    // All read before any's changed, as one can move another
+    // Read all before changing any, as one can move another
     for (g.puts.items) |*p| {
         p.by = s.writerOf(p.kind, p.entity) orelse continue;
         p.to = try d.wanted(a, p);
@@ -321,21 +318,20 @@ fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
     if (d.comesOff()) for (g.puts.items) |p| if (p.to != null and p.what == .holding) try d.see(g, p.entity);
 }
 
-/// Its edit stays held, as it can be there again in the next round.
+/// The edit stays held, as the value may be back next round.
 fn wait(d: *Applying, w: *const Reader, p: *const Put, round: u64) error{OutOfMemory}!void {
     const s = d.scene;
     const key: Key = .{ .kind = p.kind, .entity = p.entity };
     {
         s.lock.lock();
         defer s.lock.unlock();
-        // What's the game's is still told by it
+        // Keep it, as it knows the game's own value
         if (d.entries.getPtr(key)) |e| e.round = round;
         if ((try d.waiting.getOrPut(s.a, key)).found_existing) return;
     }
     s.log.print(.info, w.thing.things.id, "{s} of entity {d} isn't in the game right now, so its edit waits", .{ p.kind.name, @backingInt(p.entity) });
 }
 
-/// What to write for `p`, or null if there's nothing to.
 fn wanted(d: *Applying, a: Allocator, p: *Put) error{OutOfMemory}!?dyn.Value {
     const s = d.scene;
     const w = p.by.?;
@@ -367,7 +363,7 @@ fn wanted(d: *Applying, a: Allocator, p: *Put) error{OutOfMemory}!?dyn.Value {
     }
 }
 
-/// The game's own of `now`, which can have the edit on.
+/// The game's own value under `now`, which may have the edit on.
 fn gamesOf(d: *Applying, a: Allocator, p: *const Put, w: *Reader, now: dyn.Value) error{OutOfMemory}!dyn.Value {
     const s = d.scene;
     const c = &w.handle.component;
@@ -404,7 +400,7 @@ fn hold(key: Key, c: *const @import("Component.zig"), x: dyn.Value) error{OutOfM
     };
 }
 
-/// Remembers all of `entity` that goes on with it, as moving one can change another.
+/// Saves all of `entity`'s values that go on together, as one can change another.
 fn see(d: *Applying, g: *Going, entity: W.EntityId) error{OutOfMemory}!void {
     const s = d.scene;
     const a = g.arena.allocator();
@@ -429,7 +425,6 @@ fn see(d: *Applying, g: *Going, entity: W.EntityId) error{OutOfMemory}!void {
     }
 }
 
-/// Forgets what has no edit now.
 fn prune(d: *Applying, g: *const Going) void {
     const s = d.scene;
     s.lock.lock();
@@ -450,7 +445,7 @@ fn prune(d: *Applying, g: *const Going) void {
     }
 }
 
-/// Puts the game's values back, but for what the game has changed since.
+/// Puts the game's values back, except what it changed since.
 pub fn takeOff(d: *Applying) void {
     if (!d.is_on.load(.acquire) and !d.isPooled()) return;
     const span = usage.timing.begin(d.scene.timed.edits);
@@ -461,11 +456,11 @@ pub fn takeOff(d: *Applying) void {
     d.is_on.store(false, .release);
 }
 
-/// Under its lock, unless it's a round's.
+/// Call with `lock` held, unless `g` is a round's.
 fn takeAll(d: *Applying, g: *Going) void {
     defer _ = g.arena.reset(.retain_capacity);
     Overriding.takeAll(d.scene, d, g) catch d.lost();
-    // Few, and an entity can go meanwhile
+    // Searched each time, as there are few and entities can go meanwhile
     while (d.next(g)) |x| {
         defer x.unref();
         d.takeOne(g, x) catch d.lost();
@@ -483,7 +478,7 @@ const Taken = struct {
     }
 };
 
-/// One that was on, marked as off.
+/// The next one that's on, marked as off.
 fn next(d: *Applying, g: *const Going) ?Taken {
     const s = d.scene;
     s.lock.lock();
@@ -496,7 +491,6 @@ fn next(d: *Applying, g: *const Going) ?Taken {
             i += 1;
             continue;
         }
-        // It's to stay where it is
         if (s.staysOn(key.kind, key.entity)) {
             e.unref();
             d.entries.swapRemoveAt(i);
@@ -533,13 +527,13 @@ fn takeOne(d: *Applying, g: *Going, x: Taken) error{OutOfMemory}!void {
     e.left = made;
 }
 
-/// What `entity`'s was with its edit on, if it's off now. Under the scene's lock.
+/// The value with its edit on, if it's off now. Call with the scene's lock held.
 pub fn seenOf(d: *const Applying, kind: *Scene.Kind, entity: W.EntityId) ?*Stored {
     if (d.is_on.load(.acquire)) return null;
     return (d.seen.get(.{ .kind = kind, .entity = entity }) orelse return null).value;
 }
 
-/// `entity`'s gone. Under the scene's lock.
+/// Call when `entity` is gone, with the scene's lock held.
 pub fn forget(d: *Applying, kind: *Scene.Kind, entity: W.EntityId) void {
     const key: Key = .{ .kind = kind, .entity = entity };
     d.scene.overriding.forget(d.scene.a, key);

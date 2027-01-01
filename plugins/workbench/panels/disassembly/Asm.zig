@@ -1,4 +1,4 @@
-//! The assembler box over the selected instructions. Checks the code as it's typed, whether it fits, and completes names.
+//! The assembler box over the selected instructions. Checks code as it's typed and completes names.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -16,16 +16,15 @@ const Asm = @This();
 
 shared: *Shared,
 
-/// The instructions being replaced, or null if it isn't open.
 over: ?struct { address: usize, bytes: []const u8, editor: Ui.Editor } = null,
 
-/// What it makes, and why it makes nothing, else empty.
+/// The assembled bytes, or why there are none.
 made: std.ArrayList(u8) = .empty,
 problem: Text = .{},
 
 const Completions = wraith.Skry.Promise(skry.Slice(Ui.Completion));
 
-/// A shorter word's in too many.
+/// Too many names contain a shorter word.
 const least_word = 2;
 
 pub fn init(shared: *Shared) Asm {
@@ -38,7 +37,7 @@ pub fn deinit(x: *Asm) void {
     x.problem.deinit();
 }
 
-/// Over the `size` bytes at `address`, starting as `text`. It stays where it is from here.
+/// `x` must not move after this.
 pub fn start(x: *Asm, address: usize, size: usize, text: []const u8) !void {
     x.stop();
     const a = x.shared.a;
@@ -80,7 +79,7 @@ fn assemble(x: *Asm) void {
     } else |err| x.problem.set(a, x.shared.why(err)) catch {};
 }
 
-/// Replaces the old bytes, if they're still there.
+/// Only if the old bytes are still there.
 fn apply(x: *Asm) void {
     const o = x.over orelse return;
     const code = x.source();
@@ -88,7 +87,7 @@ fn apply(x: *Asm) void {
     if (x.shared.patches.writeAsm(o.address, o.bytes.len, code, o.bytes)) x.stop() else |err| x.problem.set(x.shared.a, x.shared.why(err)) catch {};
 }
 
-/// Goes in Details, while asm is being written.
+/// Shown in Details.
 pub fn build(x: *Asm, a: std.mem.Allocator, ui: Ui.View) void {
     const o = x.over orelse return;
     const head = ui.row();
@@ -104,7 +103,6 @@ pub fn build(x: *Asm, a: std.mem.Allocator, ui: Ui.View) void {
     ui.command("Cancel", fixed("Escape").slice(), .init(x, stop));
 }
 
-/// What it makes, or why it doesn't.
 fn about(x: *const Asm, ui: Ui.View, a: std.mem.Allocator, room: usize) void {
     if (x.problem.get().len > 0) return ui.with(.{ .tone = .danger }).text(x.problem.get());
     const n = x.made.items.len;
@@ -114,7 +112,7 @@ fn about(x: *const Asm, ui: Ui.View, a: std.mem.Allocator, room: usize) void {
     ui.with(.{ .tone = .soft }).text(if (n == room) "Fits exactly." else units.say(a, "Fits in {d} of {d} bytes. The rest is filled with nops.", .{ n, room }));
 }
 
-/// The game's names with the word in them, and where each is.
+/// The game's names containing the word, with addresses.
 fn completes(x: *Asm, text: []const u8, caret: u32) Completions {
     const from, const to = lib_view.names.around(text, caret);
     if (to - from < least_word) return .none;

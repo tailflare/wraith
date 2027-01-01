@@ -27,19 +27,19 @@ const gpa = usage.heap.named("files");
 
 tasks: *Tasks,
 
-/// Null in tests, with nobody to ask.
+/// Null in tests, without dialogs.
 things: ?*Things = null,
 
-/// Whose `data` and the rest are.
+/// Plugin whose folders these are.
 id: []const u8,
 
-/// Where it's installed, if it is.
+/// The plugin's, if installed.
 folder: ?[]const u8,
 
-/// If it's the project's code, which `plugin` is in, as it is in memory.
+/// For project code, whose `plugin` files are in memory.
 project: ?*Project = null,
 
-/// Null in tests, with nowhere but whole paths and its own folder.
+/// Null in tests, where only full paths and the plugin's folder work.
 about: ?*About,
 
 fn io(f: *const Files) std.Io {
@@ -168,7 +168,7 @@ pub fn showAsync(f: *Files, from: W.FilesFrom, path: []const u8) Skry.Promise(W.
 
 pub fn pickPath(f: *Files, options: W.PathOptions) Error!?[]const u8 {
     const path = try jobs.wait(f.tasks, Error, f.pickPathAsync(options));
-    // Awaited, a null one is empty
+    // The promise's null is empty
     return if (path.len > 0) path else null;
 }
 
@@ -179,10 +179,10 @@ pub fn pickPathAsync(f: *Files, options: W.PathOptions) Picking.Asked.Promise {
 const Call = struct {
     files: *Files,
 
-    /// For while it runs.
+    /// Until the call ends.
     a: Allocator,
 
-    /// For what its result points at.
+    /// For the result.
     held: Allocator,
 };
 
@@ -201,7 +201,6 @@ fn start(f: *Files, comptime R: type, args: anytype, comptime work: anytype) Skr
 
 // Where they are
 
-/// The folder `from` is.
 fn base(f: *const Files, a: Allocator, from: W.FilesFrom) ![]const u8 {
     return (if (from == .plugin) f.folder orelse (if (f.project) |p| p.folder else null) else if (from == .pictures) try os.shell.folderAlloc(a, .pictures) else if (f.about) |about| try f.baseIn(a, from, about.get()) else null) orelse
         rt.explain(f.tasks.runtime, error.InvalidPath, "no {s} folder here", .{std.enums.tagName(W.FilesFrom, from) orelse "such"});
@@ -209,7 +208,7 @@ fn base(f: *const Files, a: Allocator, from: W.FilesFrom) ![]const u8 {
 
 fn baseIn(f: *const Files, a: Allocator, from: W.FilesFrom, about: W.About) !?[]const u8 {
     if (from == .game) return std.fs.path.dirname(about.exe.slice());
-    // Not until it's joined
+    // Empty until we join the daemon
     if (about.roaming.slice().len == 0) return null;
     const roots: core.Roots = .{ .roaming = about.roaming.slice(), .local = about.local.slice() };
     return switch (from) {
@@ -220,7 +219,7 @@ fn baseIn(f: *const Files, a: Allocator, from: W.FilesFrom, about: W.About) !?[]
     };
 }
 
-/// A whole one, however it's given.
+/// Full path in `a`.
 pub fn resolved(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) ![]const u8 {
     if (path.len == 0) return rt.explain(f.tasks.runtime, error.InvalidPath, "the path is empty", .{});
     if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(a, &.{path});
@@ -231,7 +230,7 @@ pub fn resolved(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const 
     return full;
 }
 
-/// A path in the project, as it has them. Null if `path` isn't in it. Empty for all of it.
+/// As the project spells it. Null if it isn't in the project, empty for its root.
 fn inProject(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8) !?struct { *Project, []const u8 } {
     const p = f.project orelse return null;
     if (from != .plugin or path.len == 0 or std.fs.path.isAbsolute(path)) return null;
@@ -241,18 +240,17 @@ fn inProject(f: *const Files, a: Allocator, from: W.FilesFrom, path: []const u8)
     const said = try a.dupe(u8, std.mem.trimStart(u8, full[root.len..], "\\"));
     std.mem.replaceScalar(u8, said, '\\', '/');
     if (try p.spelled(a, said)) |file| return .{ p, file };
-    // Perhaps a folder, whatever its case
+    // It may be a folder, in any case
     for (try p.list(a, "", "")) |one| if (one.len > said.len and one[said.len] == '/' and std.ascii.startsWithIgnoreCase(one, said)) return .{ p, one[0..said.len] };
     return .{ p, said };
 }
 
-/// Why it has no file at `path`.
+/// `path` may be a folder.
 fn notThere(p: *Project, a: Allocator, path: []const u8) error{ OutOfMemory, IsDir, FileNotFound } {
     const under = p.list(a, path, "") catch |err| return err;
     return if (path.len == 0 or under.len > 0) error.IsDir else error.FileNotFound;
 }
 
-/// All of a file.
 fn bytesOf(c: Call, from: W.FilesFrom, path: []const u8) ![]const u8 {
     if (try c.files.inProject(c.a, from, path)) |x| return x[0].read(c.a, x[1]) catch |err| return if (err == error.NotFound) notThere(x[0], c.a, x[1]) else err;
     return cwd().readFileAlloc(c.files.io(), try c.files.resolved(c.a, from, path), c.a, .unlimited);
@@ -271,7 +269,7 @@ fn explained(f: *const Files, err: anyerror) Error {
         error.BadPathName, error.NameTooLong => rt.explain(r, error.InvalidPath, "not a valid file name", .{}),
         error.BadZip => rt.explain(r, error.Failed, "not a valid zip", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
-        // Explained already
+        // Already explained
         error.Failed => error.Failed,
         else => rt.explain(r, error.Failed, "{t}", .{err}),
     };
@@ -298,7 +296,7 @@ fn readAt(c: Call, from: W.FilesFrom, path: []const u8) !Skry.Blob {
     var blob = c.files.tasks.runtime.blob(std.math.cast(usize, stat.size) orelse return error.OutOfMemory);
     if (blob.owner.table == null) return error.OutOfMemory;
     errdefer blob.owner.drop();
-    // It can be shorter by now
+    // The file may have shrunk
     const there = try file.readPositionalAll(on, @constCast(blob.bytes.slice()), 0);
     blob.bytes = .from(blob.bytes.slice()[0..there]);
     return blob;
@@ -309,7 +307,6 @@ fn writeAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !void
     return files.writeOne(c.files.io(), try c.files.resolved(c.a, from, path), data);
 }
 
-/// A file that's open for its reader.
 const OpenFile = struct {
     file: std.Io.File,
     len: u64,
@@ -346,14 +343,13 @@ fn openAt(c: Call, from: W.FilesFrom, path: []const u8) !W.ByteReader {
     return Bytes.Reader(OpenFile).create(things, .{ .file = file, .len = stat.size });
 }
 
-/// A file written beside the one it replaces once it's finished.
+/// Written beside the old file, then moved over it.
 const NewFile = struct {
-    /// Null once it's closed.
     file: ?std.Io.File,
 
     at: u64 = 0,
 
-    /// Both `gpa`'s.
+    /// In `gpa`.
     part: []const u8,
     full: []const u8,
 
@@ -391,11 +387,11 @@ const NewFile = struct {
     }
 };
 
-/// Gathered for a file of the project, which is in memory.
+/// For project files, which are in memory.
 const NewInProject = struct {
     project: *Project,
 
-    /// `gpa`'s.
+    /// In `gpa`.
     path: []const u8,
 
     data: std.ArrayList(u8) = .empty,
@@ -414,7 +410,7 @@ const NewInProject = struct {
     }
 };
 
-/// For each one's own name while it's written.
+/// Names unfinished files.
 var parts: os.atomic.Value(u32) = .init(0);
 
 fn createAt(c: Call, from: W.FilesFrom, path: []const u8) !W.ByteWriter {
@@ -438,7 +434,7 @@ fn appendAt(c: Call, from: W.FilesFrom, path: []const u8, data: []const u8) !voi
     const on = c.files.io();
     const full = try c.files.resolved(c.a, from, path);
     try cwd().createDirPath(on, std.fs.path.dirname(full) orelse full);
-    // Read too, which asking how big it is needs
+    // Getting the size needs read access
     const file = try cwd().createFile(on, full, .{ .truncate = false, .read = true });
     defer file.close(on);
     try file.writePositionalAll(on, data, (try file.stat(on)).size);
@@ -451,7 +447,7 @@ fn listAt(c: Call, from: W.FilesFrom, path: []const u8) !skry.ConstSlice(W.FileI
     defer dir.close(on);
     var out: std.ArrayList(W.FileInfo) = .empty;
     for (try os.folder.entriesAlloc(c.held, dir)) |e| {
-        // A link is its target, if it exists
+        // Links list as their target
         if (e.is_link) {
             if (dir.statFile(on, e.name, .{})) |stat| try out.append(c.a, infoOf(e.name, stat)) else |_| {}
         } else try out.append(c.a, .{ .name = .from(e.name), .isFolder = e.is_folder, .size = e.size, .modified = e.modified });
@@ -512,7 +508,7 @@ fn removeAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
     if (stat.kind == .directory) try cwd().deleteDir(on, full) else try cwd().deleteFile(on, full);
 }
 
-/// In, into or out of the project. A folder can't go into it from disk.
+/// Within, into or out of the project. Folders on disk can't be moved in.
 fn moveProject(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path: []const u8) !void {
     if (infoAt(c, to, to_path)) |_| return error.PathAlreadyExists else |err| if (err != error.FileNotFound) return err;
     const data = bytesOf(c, from, path) catch |err| {
@@ -539,7 +535,7 @@ fn moveAt(c: Call, from: W.FilesFrom, path: []const u8, to: W.FilesFrom, to_path
 }
 
 fn makeFolderAt(c: Call, from: W.FilesFrom, path: []const u8) !void {
-    // The project's are there once they have a file
+    // A project's folders exist once they have files
     if (try c.files.inProject(c.a, from, path) != null) return;
     try cwd().createDirPath(c.files.io(), try c.files.resolved(c.a, from, path));
 }
@@ -674,7 +670,7 @@ const tests = struct {
         var it: Files = .{ .tasks = &h.plugins[0].tasks, .id = "project", .folder = null, .project = &project, .about = null };
         const f: W.Files = .from(&it);
 
-        // Before it's saved anywhere
+        // The project isn't saved yet
         try project.write("Files/a.txt", "one");
         const blob = try f.read(.plugin, "files\\A.txt");
         defer blob.owner.drop();
@@ -715,7 +711,7 @@ const tests = struct {
         defer new.owner.drop();
         try testing.expectEqualStrings("ew", new.bytes.slice());
 
-        // Whole paths are the folder's, which only has what's saved
+        // On disk, only saved files exist
         project.folder = try a.dupe(u8, root);
         const full = try f.fullPath(.plugin, "c.txt");
         try testing.expect(std.mem.startsWith(u8, full, root));

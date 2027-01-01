@@ -15,14 +15,12 @@ const Details = @This();
 
 list: *Listing,
 
-/// Whose it shows. 0 for nothing.
 id: u64 = 0,
 
-/// The part being typed.
 typing: ?Part = null,
 typed: lib_view.Text = .{},
 
-/// The part to focus next, and how many times that's happened.
+/// The part to focus, and times one was focused.
 starting: ?Part = null,
 asked: u64 = 0,
 
@@ -32,7 +30,6 @@ pub fn deinit(x: *Details) void {
     x.typed.deinit();
 }
 
-/// Starts typing `part` of the selected one.
 pub fn start(x: *Details, part: Part) void {
     x.starting = part;
     x.asked += 1;
@@ -66,7 +63,7 @@ pub fn build(x: *Details, a: std.mem.Allocator, ui_: Ui.View) !void {
         f.room("Display as").with(.{ .key = .from("look") }).choice("", &[_]skry.String{ .from("number"), .from("hex") }, @intFromBool(e.hex), .init(x, setLook));
     } else if (!kinds.isNumber(e.kind)) try x.box(&f, "Bytes", .length, units.say(a, "{d}", .{kinds.lengthOf(e)}), "");
     if (kinds.hasOrder(e.kind)) f.room("").with(.{ .key = .from("order"), .size = .small, .tip = .from("Its bytes are stored the other way round") }).toggle("Big endian", e.bigEndian, .init(x, setOrder));
-    // Its text is valid until the next call
+    // Only valid until the next call
     const now = l.shared.api.addressList().read(e.id);
     const problem = try a.dupe(u8, now.problem.slice());
     const at = now.address.get();
@@ -76,7 +73,7 @@ pub fn build(x: *Details, a: std.mem.Allocator, ui_: Ui.View) !void {
     if (at) |to| try Uses.ofMemory(&f, to, kinds.sizeOf(e), e.kind, e.bigEndian);
 }
 
-/// Shows `shown` until it's typed over.
+/// Shows `shown` until typed in.
 fn box(x: *Details, f: *const Facts, label: []const u8, part: Part, shown: []const u8, hint: []const u8) !void {
     const starts = x.starting == part;
     const key = if (starts) units.say(f.a, "{t} {d}", .{ part, x.asked }) else @tagName(part);
@@ -93,7 +90,6 @@ fn done(x: *Details, escaped: bool) void {
     if (escaped) x.typing = null else x.finish();
 }
 
-/// Applies the typed text.
 fn finish(x: *Details) void {
     const part = x.typing orelse return;
     x.typing = null;

@@ -1,4 +1,4 @@
-//! The sessions used here, the selected one, and the ones to choose from. Tool thread only.
+//! The sessions used here, and the choices. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -19,7 +19,7 @@ picked: ?*Script = null,
 /// The language for a new console, from the last one selected.
 language: Text = .{},
 
-/// The id of the selected plugin after it stopped, as it may come back.
+/// The selected plugin when it stopped, as it may come back.
 back: Text = .{},
 
 /// The choices from the last update, with their labels. Their text is in `said`.
@@ -28,7 +28,6 @@ labels: std.ArrayList(skry.String) = .empty,
 said: std.heap.ArenaAllocator,
 
 pub const Script = struct {
-    /// None once it's over.
     session: W.ScriptSession,
 
     id: []const u8,
@@ -40,7 +39,7 @@ pub const Script = struct {
     /// It can be stopped here. A plugin's stops with its plugin.
     stops: bool,
 
-    /// How much it's running for the Console.
+    /// The Console's runs in progress.
     running: u32 = 0,
 
     pub fn isOver(s: *const Script) bool {
@@ -74,7 +73,7 @@ pub fn named(s: *const Scripts, id: []const u8) ?*Script {
     return null;
 }
 
-/// One that stopped since the last call, and has been let go.
+/// One that stopped since the last call, its session already dropped.
 pub fn ended(s: *Scripts) ?*Script {
     for (s.all.items) |one| {
         if (one.isOver() or !one.session.isOver()) continue;
@@ -85,14 +84,14 @@ pub fn ended(s: *Scripts) ?*Script {
     return null;
 }
 
-/// Drops its session, which a console opened here ends by.
+/// Drops its session, which ends a console opened here.
 pub fn leave(s: *Scripts, one: *Script) void {
     one.session.drop();
     one.session = .none;
     if (s.picked == one) s.picked = null;
 }
 
-/// Removes ended ones that nothing shows any more.
+/// Removes ended scripts nothing shows.
 pub fn sweep(s: *Scripts) void {
     var i = s.all.items.len;
     while (i > 0) {
@@ -102,7 +101,7 @@ pub fn sweep(s: *Scripts) void {
     }
 }
 
-/// The selected one, or a new console if there's none.
+/// A new console if none is selected.
 pub fn toRun(s: *Scripts) !*Script {
     if (s.picked) |one| return one;
     const all = s.shared.api.scripts().languages();
@@ -110,18 +109,17 @@ pub fn toRun(s: *Scripts) !*Script {
     return s.openNew(all[languageOf(all, s.language.get())].id.slice());
 }
 
-/// The one called `id`, else the first.
+/// The first if `id` isn't there.
 fn languageOf(all: []const W.ScriptLanguage, id: []const u8) usize {
     for (all, 0..) |l, i| if (std.mem.eql(u8, l.id.slice(), id)) return i;
     return 0;
 }
 
-/// What a command or choice for a new console in `l` says, in `a`'s memory.
+/// For a new console, in `a`.
 pub fn newLabel(a: std.mem.Allocator, l: W.ScriptLanguage) []const u8 {
     return std.fmt.allocPrint(a, "New {s} console", .{l.title.slice()}) catch "New console";
 }
 
-/// Opens a console in `language` and selects it.
 pub fn openNew(s: *Scripts, language: []const u8) !*Script {
     const a = s.shared.a;
     const in = try a.dupe(u8, language);
@@ -131,7 +129,6 @@ pub fn openNew(s: *Scripts, language: []const u8) !*Script {
     return s.add(session, session.id(), in, true, true);
 }
 
-/// Opens the one called `id` and selects it.
 pub fn goOn(s: *Scripts, id: []const u8) !void {
     for (s.shared.api.scripts().list()) |info| if (std.mem.eql(u8, info.id.slice(), id)) {
         _ = try s.attach(info);
@@ -176,7 +173,7 @@ fn add(s: *Scripts, session: W.ScriptSession, id: []const u8, language: []const 
     return one;
 }
 
-/// Picks the plugin that was before it stopped, once it's running again. True if it has.
+/// Selects the plugin that stopped, if it runs again.
 pub fn pickBack(s: *Scripts) bool {
     if (s.back.get().len == 0 or s.picked != null) return false;
     for (s.shared.api.scripts().list()) |info| if (info.state == .running and std.mem.eql(u8, info.id.slice(), s.back.get())) {
@@ -186,12 +183,12 @@ pub fn pickBack(s: *Scripts) bool {
     return false;
 }
 
-/// Updates the choices, and returns the selected one.
+/// Updates the choices. Returns the selected index.
 pub fn look(s: *Scripts) !u32 {
     return @intCast(try s.list(s.shared.api.scripts().list(), s.shared.api.scripts().languages()));
 }
 
-/// The one at `at` in the last list.
+/// `at` is from the last `look`.
 pub fn pick(s: *Scripts, at: usize) !void {
     if (at >= s.choices.items.len) return;
     switch (s.choices.items[at]) {
@@ -200,7 +197,7 @@ pub fn pick(s: *Scripts, at: usize) !void {
     }
 }
 
-/// Fills `choices` and `labels`, and returns the selected one.
+/// Fills `choices` and `labels`. Returns the selected index.
 fn list(s: *Scripts, infos: []const W.ScriptInfo, languages: []const W.ScriptLanguage) !usize {
     const a = s.shared.a;
     s.choices.clearRetainingCapacity();
@@ -209,7 +206,7 @@ fn list(s: *Scripts, infos: []const W.ScriptInfo, languages: []const W.ScriptLan
     const said = s.said.allocator();
     var at: ?usize = null;
     for ([_]bool{ true, false }) |consoles| for (infos) |info| {
-        // One that's starting can't be opened, unless it already is
+        // A starting script can't be opened, unless it already is
         if (info.console != consoles or info.state == .stopping or (info.state == .starting and s.named(info.id.slice()) == null)) continue;
         if (s.picked) |one| if (std.mem.eql(u8, one.id, info.id.slice())) {
             at = s.choices.items.len;
@@ -222,6 +219,6 @@ fn list(s: *Scripts, infos: []const W.ScriptInfo, languages: []const W.ScriptLan
         try s.choices.append(a, .{ .new = try said.dupe(u8, l.id.slice()) });
         try s.labels.append(a, .from(newLabel(said, l)));
     }
-    // If none is selected, running something makes one
+    // If none is selected, running code opens a console
     return at orelse if (languages.len > 0) first + languageOf(languages, s.language.get()) else 0;
 }

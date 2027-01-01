@@ -1,4 +1,4 @@
-//! Shows an asset's picture or one of the game's textures: channels, levels, layers, zoom, pan and the pixel under the mouse. A cube's shown in 3D too.
+//! Shows an asset's picture or a game texture: channels, levels, layers, zoom, pan and the pixel under the mouse. Cubes can be in 3D.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -23,84 +23,83 @@ const io = @import("shared_builtin").io;
 const min_zoom = 1.0 / 64.0;
 const max_zoom = 64;
 
-/// The size of the checkerboard behind transparent parts, in texels.
+/// Squares behind transparent parts, in texels.
 const checker = 8;
 const most_checks = 4000;
 const status_h = 22;
 
-/// How long the last of the game's textures stays while the next one's drawn.
+/// How long the last texture stays while the next is drawn.
 const last_ns = 150 * std.time.ns_per_ms;
 
-/// The game's textures are read as it draws, which it may not be doing.
+/// Game textures are read when the game draws, which it may not be doing.
 const read_within: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(5000), .clock = .awake } };
 
 common: *Common,
 group: W.TaskGroup,
 
-/// The file name to export.
+/// For exports.
 name: Text = .{},
 
-/// Over what the task and the panel both have.
+/// Guards what the task and the panel share.
 lock: std.Io.Mutex = .init,
 
-/// The asset's to show, and what was last tried. Null for one of the game's.
+/// The asset to show, and the last one tried. Null for a game texture.
 asked: ?File = null,
 tried: ?File = null,
 working: bool = false,
 
-/// The export whose place is being picked.
+/// The player is choosing a path for it.
 asking: ?Export = null,
 
-/// Exports waiting for their turn.
 exports: std.ArrayList(Export) = .empty,
 
-/// The asset's, and what it's of. Only its task changes them.
+/// The asset's image, and its file. Only the task changes them.
 image: W.Image = .none,
 has: ?File = null,
 
 view: W.TextureView = .none,
 
-/// What an export of one of the game's reads.
+/// What exports of a game texture read.
 source: Source = undefined,
 
-/// How it's shown, without the level.
+/// Except the level.
 look: W.ImageEdit = .{},
 level: u32 = 0,
 
-/// `view` has been there, and its range has.
+/// `view` has been shown, and its range is known.
 is_seen: bool = false,
 is_ranged: bool = false,
 
-/// How it's looked at hasn't been chosen for it yet.
+/// The display settings haven't been chosen for it yet.
 is_new: bool = false,
 
-/// What `view` is part of, if that has more, and which part.
+/// The texture `view` is part of, and which part, if it has several.
 parts: Parts = .{},
 layer: u32 = 0,
 mode: Mode = .one,
 
-/// How a whole cube was last shown.
+/// How a cube was last shown.
 whole: Mode = .inside,
 
-/// Where a cube's looked at, in radians.
+/// Where a cube is looked at, in radians.
 yaw: f32 = 0,
 pitch: f32 = 0,
 field: f32 = usual_field,
 
-/// Shown until `view` is there.
+/// Shown until `view` is ready.
 last: ?struct { view: W.TextureView, look: W.ImageEdit, since: u64 } = null,
 
-/// Why it couldn't be read, else empty.
+/// Why it couldn't be read, or empty.
 problem: Text = .{},
 
-/// How the last export went, and where that is if it did.
+/// How the last export went, and its path if it worked.
 told: Text = .{},
 saved: Text = .{},
 
 /// Screen pixels per texel, or 0 to fit it.
 zoom: f32 = 0,
 
-/// The offset of its center from the view's center.
+/// The picture's center from the view's center.
 pan: Vec2f = .zero,
 
 was: Vec2f = .zero,
@@ -110,7 +109,6 @@ down: ?Vec2f = null,
 
 filter: Filter = .auto,
 
-/// Which way is up in the game's world, for its cubes.
 up: W.Axis = .y,
 
 const Filter = enum(u32) { auto, nearest, smooth };
@@ -132,25 +130,25 @@ const Parts = struct {
     }
 };
 
-/// How a cube's shown. What isn't one only has `one`.
+/// Textures that aren't cubes only use `one`.
 const Mode = enum { inside, ball, unfolded, one };
 
 const side_names = [_][]const u8{ "+X", "-X", "+Y", "-Y", "+Z", "-Z" };
 
 const Read = @TypeOf(@as(W.Graphics, undefined).capture(false));
 
-/// What an export reads of the game's.
+/// What an export reads from the game.
 pub const Source = union(enum) {
     texture: struct { handle: u64, layer: u32 = 0 },
 
-    /// All six sides, from its layer `first`.
+    /// All six sides, from layer `first`.
     cube: struct { handle: u64, first: u32 },
 
-    /// Of the frame that's stopped on, by its number.
+    /// After a pass, in the frame `number` the tool is stopped on.
     after: struct { number: u32, pass: u32, handle: u64 },
     frame: u32,
 
-    /// Null once its frame's gone.
+    /// Null if its frame is gone.
     fn read(s: Source, common: *Common) ?Read {
         const number = switch (s) {
             .texture => |x| {
@@ -168,23 +166,22 @@ pub const Source = union(enum) {
     }
 };
 
-/// As it was when it was asked for.
+/// With the settings from when it was asked for.
 const Export = struct {
     as: W.ImageFile,
 
-    /// The asset's. Null for one of the game's.
+    /// Null for a game texture.
     of: ?File,
 
-    /// One of the game's.
+    /// Null for an asset.
     read: ?Read,
 
-    /// Only this one of a cube's sides.
     side: ?u32,
 
     look: W.ImageEdit,
     level: u32,
 
-    /// Only a file's name until its place is picked.
+    /// Only a file name until the player picks a path.
     path: []const u8,
 
     fn drop(e: Export, a: std.mem.Allocator) void {
@@ -196,19 +193,16 @@ const Export = struct {
 const File = struct {
     number: u32,
 
-    /// For one of several in it, from `Assets.open`.
+    /// From `Assets.open`.
     item: u64,
 
-    /// Which picture.
     layer: u32,
 
-    /// The only one of a cube's sides that's shown.
     side: ?u32 = null,
 
-    /// How many times it's been read again.
+    /// Goes up each time it's read again.
     turn: u32 = 0,
 
-    /// Whether they have the same image.
     fn isSame(f: File, o: File) bool {
         return f.number == o.number and f.item == o.item and f.layer == o.layer and f.turn == o.turn;
     }
@@ -236,7 +230,7 @@ fn dropViews(t: *Texture) void {
     t.last = null;
 }
 
-/// Shows an asset's picture. A cube's in 3D at first.
+/// Cubes start in 3D.
 pub fn show(t: *Texture, number: u32, item: u64, layer: u32, name: []const u8) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -249,7 +243,7 @@ pub fn show(t: *Texture, number: u32, item: u64, layer: u32, name: []const u8) v
     t.start();
 }
 
-/// Shows `view`, which is its from here. `source` is the same one.
+/// Takes `view`. `source` is the same one, for exports.
 pub fn showView(t: *Texture, view: W.TextureView, source: Source, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -257,26 +251,26 @@ pub fn showView(t: *Texture, view: W.TextureView, source: Source, alpha: bool, i
     t.begin(view, source, .one, alpha, is_flipped, name);
 }
 
-/// Shows one of the game's as it is now. A cube's in 3D at first.
+/// As it is now. Cubes start in 3D.
 pub fn showTexture(t: *Texture, what: *const W.SeenTexture, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     t.parts = .of(what);
     t.layer = 0;
-    // D3D12 doesn't say which are
+    // D3D12 doesn't say which textures are cubes
     const mode: Mode = if (what.shape == .cube) .inside else .one;
     const view, const source = t.opened(mode);
     t.begin(view, source, mode, alpha and mode == .one, is_flipped, name);
 }
 
-/// Under `lock`.
+/// Call with `lock` held.
 fn begin(t: *Texture, view: W.TextureView, source: Source, mode: Mode, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.source = source;
     t.swap(view, mode);
     t.lookAnew(alpha, is_flipped, name);
 }
 
-/// Under `lock`.
+/// Call with `lock` held.
 fn lookAnew(t: *Texture, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.name.set(t.common.a, name) catch t.name.clear();
     t.is_new = true;
@@ -285,21 +279,21 @@ fn lookAnew(t: *Texture, alpha: bool, is_flipped: bool, name: []const u8) void {
     t.look = .{ .alpha = alpha, .isFlipped = is_flipped, .isClipped = t.common.clips_textures };
 }
 
-/// Puts `view` in place of the one there is, which stays till it's there. Under `lock`.
+/// The old view stays until `view` is ready. Call with `lock` held.
 fn swap(t: *Texture, view: W.TextureView, mode: Mode) void {
     t.retire(mode);
     t.view = view;
     if (view.table == null) t.problem.set(t.common.a, "There's no picture of it.") catch {};
 }
 
-/// Has the one there is stay for a moment, while there's none to show as `mode`. Under `lock`.
+/// The current view stays for a moment, until there's one for `mode`. Call with `lock` held.
 fn retire(t: *Texture, mode: Mode) void {
     if (t.is_seen) {
         if (t.last) |x| x.view.drop();
         t.last = .{ .view = t.view, .look = t.lookOf(), .since = units.nanos(t.common.api) };
     } else t.view.drop();
     t.view = .none;
-    // They aren't drawn alike
+    // 3D and flat views are drawn differently
     if ((mode == .one) != (t.mode == .one)) if (t.last) |x| {
         x.view.drop();
         t.last = null;
@@ -310,7 +304,7 @@ fn retire(t: *Texture, mode: Mode) void {
     t.problem.clear();
 }
 
-/// The first side of the cube `layer`'s in, of several in one texture.
+/// The cube's first layer, as a texture can have several cubes.
 fn firstOf(layer: u32) u32 {
     return layer - layer % 6;
 }
@@ -323,7 +317,7 @@ fn opened(t: *const Texture, mode: Mode) struct { W.TextureView, Source } {
     return .{ graphics.view(handle, .{ .layer = t.layer }), .{ .texture = .{ .handle = handle, .layer = t.layer } } };
 }
 
-/// Shows another part of the same texture, or a cube another way.
+/// Another part of the same texture, or a cube in another mode.
 fn turnTo(t: *Texture, mode: Mode, layer: u32) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -345,7 +339,7 @@ fn turnTo(t: *Texture, mode: Mode, layer: u32) void {
     t.swap(view, mode);
 }
 
-/// Lets go of what `showView` was given.
+/// Drops the view from `showView`.
 pub fn forget(t: *Texture) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -354,25 +348,23 @@ pub fn forget(t: *Texture) void {
     t.problem.clear();
 }
 
-/// `look`, with its level.
 fn lookOf(t: *const Texture) W.ImageEdit {
     var look = t.look;
     look.level = .from(t.level);
     return look;
 }
 
-/// Under `lock`.
+/// Call with `lock` held.
 fn start(t: *Texture) void {
     if (t.isDone()) return;
     if (!t.working and t.group.table != null) t.working = t.group.start(.init(t, work));
 }
 
-/// Whether its task has nothing to do. Under `lock`.
+/// The task has nothing to do. Call with `lock` held.
 fn isDone(t: *const Texture) bool {
     return t.exports.items.len == 0 and !t.isAsked();
 }
 
-/// Whether what's asked for hasn't been tried.
 fn isAsked(t: *const Texture) bool {
     return t.asked != null and !std.meta.eql(t.asked, t.tried);
 }
@@ -384,7 +376,7 @@ fn again(t: *Texture) void {
     t.start();
 }
 
-// In its task
+// On its task
 
 fn work(t: *Texture) void {
     t.common.api.tasks().blocking(.init(t, run));
@@ -422,7 +414,7 @@ fn fail(t: *Texture, to: *Text, err: anyerror) void {
     to.set(t.common.a, why) catch {};
 }
 
-/// Only this task changes what there is, so it reads that with no lock.
+/// Only this task changes `image`, so it reads it without the lock.
 fn make(t: *Texture, want: File) !void {
     var is_fresh = false;
     if (t.has == null or !t.has.?.isSame(want)) {
@@ -441,7 +433,7 @@ fn make(t: *Texture, want: File) !void {
     const view = try (if (want.side != null) one else t.image).view();
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
-    // Another's been asked for since
+    // Another was asked for meanwhile
     if (!std.meta.eql(t.asked, want)) return view.drop();
     if (is_fresh) {
         t.parts = if (is_cube) .{ .is = .sides, .count = 6 } else .{};
@@ -469,7 +461,7 @@ fn save(t: *Texture, x: Export) !void {
     try t.saveAll(&x, image);
 }
 
-/// A cube's one DDS, and a file for each side of anything else.
+/// One DDS for a cube, or a file per side for other formats.
 fn saveAll(t: *Texture, x: *const Export, image: W.Image) !void {
     if (x.as == .dds or !image.info().isCube) return t.saveOne(x, image, x.path);
     var arena: std.heap.ArenaAllocator = .init(t.common.a);
@@ -481,7 +473,7 @@ fn saveAll(t: *Texture, x: *const Export, image: W.Image) !void {
     const start_of = if (is_first) stem[0 .. stem.len - side_ends[0].len] else stem;
     var paths: [side_ends.len][]const u8 = undefined;
     for (&paths, side_ends) |*to, end| to.* = try std.mem.concat(a, u8, &.{ start_of, end, extension });
-    // The player was only asked about the picked one
+    // The player was only asked about overwriting the picked file
     if (!is_first or !try t.isThere(x.path)) for (paths) |path| if (try t.isThere(path)) {
         t.lock.lockUncancelable(io);
         defer t.lock.unlock(io);
@@ -498,7 +490,7 @@ fn isThere(t: *Texture, path: []const u8) !bool {
     return disk.exists(t.common.api.files(), path);
 }
 
-/// A DDS gets everything unchanged. Other formats get the shown level with its channels, flip and exposure.
+/// A DDS gets everything unchanged. Others get the visible level with its channels, flip and exposure.
 fn saveOne(t: *Texture, x: *const Export, from: W.Image, path: []const u8) !void {
     const as = x.as;
     const whole = as == .dds;
@@ -521,9 +513,7 @@ fn saveOne(t: *Texture, x: *const Export, from: W.Image, path: []const u8) !void
     try t.told.set(t.common.a, try std.fmt.allocPrint(a, "Saved as {s}", .{path}));
 }
 
-// Building
-
-/// Its own tools go after the ones in `tools`.
+/// Its tools go after those in `tools`.
 pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -575,7 +565,7 @@ pub fn build(t: *Texture, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !vo
     }
 }
 
-/// What shows a cube one way or another, or picks a layer.
+/// Changes how a cube is shown, or picks a layer.
 fn buildParts(t: *Texture, a: std.mem.Allocator, tools: Ui.View) !void {
     switch (t.parts.is) {
         .none => {},
@@ -597,7 +587,6 @@ fn buildParts(t: *Texture, a: std.mem.Allocator, tools: Ui.View) !void {
     }
 }
 
-/// Whether it's a cube in 3D.
 fn isAround(t: *const Texture) bool {
     return t.view.table != null and (t.mode == .inside or t.mode == .ball);
 }
@@ -608,7 +597,7 @@ fn degrees(of: f32) f64 {
 
 const Sizes = struct { size: @FieldType(W.ViewInfo, "size"), levels: u32 };
 
-/// Of its first level. Null until there's one.
+/// Of the first level. Null until there's a picture.
 fn sizeOf(t: *const Texture) ?Sizes {
     if (t.view.table == null) return null;
     const info = t.view.info() orelse return null;
@@ -624,10 +613,10 @@ fn side(of: u32, level: usize) u32 {
     return @max(std.math.shr(u32, of, level), 1);
 }
 
-/// Where it was drawn, and where on it was clicked, from 0 to 1.
+/// `clicked` is from 0 to 1.
 pub const Drawn = struct { at: Vec2f, size: Vec2f, clicked: ?Vec2f };
 
-/// Allocates in `a`, until it's drawn. Null if there's nothing to draw yet.
+/// Uses `a` until it's drawn. Null if there's nothing to draw yet.
 pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Drawn {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -640,7 +629,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     if (room.x < 8 or room.y < 8) return null;
     const d = given.within(.zero, room);
     const on: On = t.viewed(d) orelse {
-        // Its problem's above it
+        // The problem is shown above it
         if (t.whyNot().len == 0 and (busy or t.view.table != null)) Ghost.draw(given, all, units.say(a, "Opening {s}", .{t.name.get()}));
         return null;
     };
@@ -660,7 +649,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     if (area.pressed) t.down = area.at;
     if (!area.held) if (t.down) |from| {
         t.down = null;
-        // It moved the picture if not
+        // Further is a drag
         if (@abs(area.at.x - from.x) + @abs(area.at.y - from.y) < 4) released = area.at;
     }
     const middle = room.scale(0.5);
@@ -705,7 +694,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
     return drawn_at;
 }
 
-/// A cube in 3D. Dragging turns it, the wheel zooms.
+/// Dragging turns it, the wheel zooms.
 fn drawAround(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, d: Ui.Draw, room: Vec2f, on: *const On, says: Vec2f, style: Ui.TextStyle) void {
     const area = d.area(1, .zero, room);
     const is_ball = t.mode == .ball;
@@ -713,7 +702,7 @@ fn drawAround(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, d: Ui.Draw, roo
     const ball = @min(room.x, room.y) * 0.9 * near;
     if (area.held and !area.pressed) {
         const by = area.at.sub(t.was);
-        // What's under the mouse stays there, near the middle
+        // The point under the mouse stays there, near the middle
         const each = if (is_ball) 4 / ball else -2 * @tan(t.field / 2) / room.y;
         t.yaw = std.math.wrap(t.yaw + by.x * each, std.math.pi);
         t.pitch = std.math.clamp(t.pitch - by.y * each, -std.math.pi / 2.0, std.math.pi / 2.0);
@@ -730,7 +719,7 @@ fn drawAround(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, d: Ui.Draw, roo
     t.sayPixel(a, given, on, if (area.over) area.at else null, room, how, if (is_ball) units.say(a, "{d} x {d} cube", .{ on.wide, on.high }) else units.say(a, "{d} x {d} cube, {d:.0}° field of view", .{ on.wide, on.high, degrees(t.field) }), says, style);
 }
 
-/// The pixel of a cube at `at`, or `otherwise`.
+/// Shows `otherwise` if there's no pixel at `at`.
 fn sayPixel(_: *const Texture, a: std.mem.Allocator, given: Ui.Draw, on: *const On, at: ?Vec2f, room: Vec2f, how: W.CubeLook, otherwise: []const u8, says: Vec2f, style: Ui.TextStyle) void {
     const said = said: {
         const p = on.view.cubePixel(at orelse break :said otherwise, room, on.look, how) orelse break :said otherwise;
@@ -752,7 +741,7 @@ const On = struct {
     }
 };
 
-/// The last one for a moment, so going through many doesn't flash. Null while there's neither.
+/// The last one stays for a moment, so going through many doesn't flash.
 fn viewed(t: *Texture, d: Ui.Draw) ?On {
     const is_there = t.view.table != null;
     if (if (is_there) t.view.info() else null) |info| {
@@ -770,7 +759,7 @@ fn viewed(t: *Texture, d: Ui.Draw) ?On {
         }
         return onOf(t.view, info, t.lookOf());
     }
-    // Drawing it is what asks for it
+    // Drawing it loads it
     const dot: Vec2f = .{ .x = 1, .y = 1 };
     if (is_there) if (t.mode == .one) t.view.draw(d, .zero, dot, t.lookOf(), true) else t.view.drawCube(d, .zero, dot, t.lookOf(), .{}, true);
     const x = t.last orelse return null;
@@ -787,7 +776,7 @@ fn onOf(view: W.TextureView, info: W.ViewInfo, look: W.ImageEdit) On {
     return .{ .view = view, .look = look, .wide = side(info.size.width, level), .high = side(info.size.height, level) };
 }
 
-/// Where `x` is on what's drawn at `from`, from 0 to 1. Null if it's off it.
+/// Where `x` is on a picture drawn at `from`, from 0 to 1. Null if outside.
 pub fn partOf(x: Vec2f, from: Vec2f, size: Vec2f) ?Vec2f {
     const at: Vec2f = .{ .x = (x.x - from.x) / size.x, .y = (x.y - from.y) / size.y };
     return if (at.x >= 0 and at.y >= 0 and at.x < 1 and at.y < 1) at else null;
@@ -798,7 +787,7 @@ fn zoomed(pan: Vec2f, at: Vec2f, by: f32) Vec2f {
     return at.sub(at.sub(pan).scale(by));
 }
 
-/// The visible part of a checkerboard under it, with bigger squares if there'd be too many.
+/// Draws only the visible part, with bigger squares if there'd be too many.
 fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2f, size: Vec2f, room: Vec2f, scale: f32) void {
     const left = @max(from.x, 0);
     const top = @max(from.y, 0);
@@ -829,7 +818,6 @@ fn checks(a: std.mem.Allocator, d: Ui.Draw, from: Vec2f, size: Vec2f, room: Vec2
     d.mesh(@as([]const Ui.DrawVertex, corners.items), @as([]const u32, indices.items));
 }
 
-/// What it is, for Details.
 pub fn describe(t: *Texture, a: std.mem.Allocator, f: Facts) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
@@ -868,8 +856,6 @@ fn formatName(a: std.mem.Allocator, format: Gpu.Format) []const u8 {
     return out.items;
 }
 
-// Actions
-
 fn fit(t: *Texture) void {
     t.zoom = 0;
     t.pan = .zero;
@@ -898,7 +884,7 @@ fn setField(t: *Texture, to: f64) void {
     t.field = std.math.clamp(@as(f32, @floatCast(std.math.degreesToRadians(to))), least_field, most_field);
 }
 
-/// 0 is all of them.
+/// 0 shows all sides.
 fn setSide(t: *Texture, to: u32) void {
     t.turnTo(if (to == 0) .unfolded else .one, firstOf(t.layer) + (to -| 1));
 }
@@ -984,7 +970,6 @@ fn exportAs(t: *Texture, as: W.ImageFile) void {
     if (t.group.start(.init(t, askWhere))) t.asking = x else x.drop(t.common.a);
 }
 
-/// What it's called to start with.
 fn nameFor(t: *const Texture, as: W.ImageFile, of_side: ?u32) ![]const u8 {
     const a = t.common.a;
     const stem = std.fs.path.stem(t.name.get());
@@ -994,7 +979,7 @@ fn nameFor(t: *const Texture, as: W.ImageFile, of_side: ?u32) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}_mip{d}{s}.{t}", .{ stem, t.level, end, as });
 }
 
-/// In a task of its own.
+/// Runs as its own task.
 fn askWhere(t: *Texture) void {
     var arena: std.heap.ArenaAllocator = .init(t.common.a);
     defer arena.deinit();
@@ -1008,7 +993,7 @@ fn askWhere(t: *Texture) void {
     t.lock.lockUncancelable(io);
     defer t.lock.unlock(io);
     t.asking = null;
-    // Null if it's cancelled
+    // Null if cancelled
     const path = (picked catch null) orelse return x.drop(t.common.a);
     t.common.a.free(x.path);
     var to = x;
@@ -1020,7 +1005,6 @@ fn askWhere(t: *Texture) void {
     t.start();
 }
 
-/// Asks the player.
 fn place(t: *Texture, a: std.mem.Allocator, x: *const Export) !?[]const u8 {
     const path = try t.common.api.files().pickPath(.{
         .what = .save,

@@ -1,4 +1,4 @@
-//! Files: the ones the game and Wraith have used or looked for, and the latest activity.
+//! Files the game and Wraith used or looked for, and recent activity.
 
 const std = @import("std");
 const disk = @import("plugins_shared").disk;
@@ -19,16 +19,15 @@ shared: *Shared,
 files: listing.Rows(File),
 done: listing.Rows(Done),
 
-/// Which is shown, of `shows`.
 show: u32 = 0,
 
-/// Include files that weren't found, as Windows tries every folder in PATH for a DLL.
+/// Includes files that weren't found. Windows tries every folder in PATH for a DLL.
 missing: bool = false,
 
-/// Whose are shown: everyone's, the game's, or one of `plugins`'.
+/// Everyone's, the game's, or one of `plugins`'.
 side: u32 = 0,
 
-/// Plugin ids that used a file, Wraith's empty one first.
+/// Plugins that used a file. Wraith's empty id comes first.
 plugins: std.ArrayList([]const u8) = .empty,
 
 const everyone = "Everyone";
@@ -57,10 +56,9 @@ const File = struct {
     /// Seconds since it was used.
     ago: f64,
 
-    /// Whose, by what each is called.
     by: []const u8,
 
-    /// `replaced by` whoever last did, or empty.
+    /// `replaced by` and who did it last, or empty.
     replaced: []const u8,
 
     fn path(r: File) []const u8 {
@@ -75,7 +73,7 @@ const File = struct {
         return paths.folderOf(r.path());
     }
 
-    /// Every time it looked, it wasn't there or couldn't be had.
+    /// Every try failed.
     fn isMissed(r: File) bool {
         return r.f.opens == 0 and r.f.fails > 0;
     }
@@ -130,7 +128,6 @@ const File = struct {
     pub fn order(a: File, b: File, column: usize) std.math.Order {
         return switch (column) {
             0 => listing.words(a.name(), b.name()),
-            // The last used first
             1 => std.math.order(b.ago, a.ago),
             2 => std.math.order(a.f.opens, b.f.opens),
             3 => std.math.order(a.f.reads, b.f.reads),
@@ -163,10 +160,9 @@ const Done = struct {
     d: W.FileActivity,
     ago: f64,
 
-    /// Whose, by what each is called.
     by: []const u8,
 
-    /// `replaced by` whoever did, or empty.
+    /// `replaced by` and who did it, or empty.
     replaced: []const u8,
 
     fn moves(r: Done) bool {
@@ -220,7 +216,7 @@ const Done = struct {
         };
     }
 
-    /// The newest first, as they're added.
+    /// Newest first, as added.
     pub fn order(_: Done, _: Done, _: usize) std.math.Order {
         return .eq;
     }
@@ -278,7 +274,6 @@ fn list(p: *GameFiles, ui: Ui.View) void {
     }
 }
 
-/// Its path.
 fn picked(p: *const GameFiles) ?[]const u8 {
     if (p.show == 0) return if (p.files.picked()) |one| one.path() else null;
     return if (p.done.picked()) |one| one.d.path.slice() else null;
@@ -305,7 +300,7 @@ fn showFile(p: *GameFiles) void {
     disk.show(p.shared.api.files(), path) catch |err| std.log.err("can't show {s}: {s}", .{ path, p.shared.why(err) });
 }
 
-/// Their paths stay as long as Wraith does.
+/// Paths last as long as Wraith.
 fn takeFiles(p: *GameFiles) !void {
     const now = p.shared.api.time().real();
     const a = p.files.arena.allocator();
@@ -325,7 +320,7 @@ fn takeFiles(p: *GameFiles) !void {
     }
 }
 
-/// Its index in `plugins`.
+/// Index in `plugins`. Adds it if new.
 fn pluginOf(p: *GameFiles, id: []const u8) !usize {
     for (p.plugins.items, 0..) |x, i| if (std.mem.eql(u8, x, id)) return i;
     const a = p.shared.a;
@@ -351,7 +346,7 @@ fn takeDone(p: *GameFiles) !void {
     }
 }
 
-/// Explains an NTSTATUS, for common ones from opening files.
+/// Common NTSTATUS codes from opening files.
 fn reason(a: std.mem.Allocator, status: u32) []const u8 {
     return switch (status) {
         0xC0000034 => "not found",

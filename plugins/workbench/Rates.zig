@@ -7,10 +7,10 @@ const Rates = @This();
 a: std.mem.Allocator,
 was: std.hash_map.Auto(u64, Counted) = .empty,
 
-/// When they were last counted, in nanoseconds.
+/// In nanoseconds.
 at: u64 = 0,
 
-/// Since then, in seconds. Null if it's too soon.
+/// Since the last read. Null if too soon.
 seconds: ?f32 = null,
 
 const Counted = struct { n: u64, second: f32 = 0 };
@@ -29,14 +29,14 @@ pub fn clear(r: *Rates) void {
     r.was.clearRetainingCapacity();
 }
 
-/// They're about to be counted, at `now`.
+/// Call before reading the counters.
 pub fn begin(r: *Rates, now: u64) void {
     const since = now -| r.at;
     r.seconds = if (since < least) null else @as(f32, @floatFromInt(since)) / std.time.ns_per_s;
     if (r.seconds != null) r.at = now;
 }
 
-/// How many per second, for a counter that's at `n`.
+/// Per second. `n` is the counter's value.
 pub fn of(r: *Rates, key: u64, n: u64) error{OutOfMemory}!f32 {
     const slot = try r.was.getOrPut(r.a, key);
     const x = slot.value_ptr;

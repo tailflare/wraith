@@ -15,13 +15,13 @@ const Selection = @This();
 
 lock: os.sync.Mutex = .{},
 
-/// The last is the active one.
+/// The last is active.
 picks: std.ArrayList(W.Pick) = .empty,
 
 changed_times: u64 = 0,
 watches: Things.Watches(Tasks.Work) = .{},
 
-/// Once no plugin's left.
+/// Call once no plugin is left.
 pub fn deinit(x: *Selection, a: std.mem.Allocator) void {
     x.picks.deinit(a);
     x.watches.deinit(a);
@@ -36,7 +36,7 @@ fn find(all_: []const W.Pick, pick: W.Pick) ?usize {
     return null;
 }
 
-/// Returns whether it changed.
+/// Whether it changed.
 fn put(x: *Selection, a: std.mem.Allocator, picks: []const W.Pick) error{OutOfMemory}!bool {
     var to: std.ArrayList(W.Pick) = .empty;
     defer to.deinit(a);
@@ -63,7 +63,7 @@ pub const Given = struct {
         return .from(g.there(a) catch return .empty);
     }
 
-    /// The selected ones that still exist, in `a`.
+    /// Selected picks that still exist, in `a`.
     fn there(g: *Given, a: std.mem.Allocator) error{OutOfMemory}![]const W.Pick {
         const x = &g.scene.selection;
         x.lock.lock();

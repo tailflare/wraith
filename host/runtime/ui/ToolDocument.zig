@@ -1,4 +1,4 @@
-//! A `Wraith.ToolDocument`: one thing's tab in a tool, with its views. Its thread's, but for what says otherwise.
+//! A `Wraith.ToolDocument`: one thing's tab in a tool, with its views. Only on the tool's thread unless noted.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,31 +14,28 @@ const ToolDocument = @This();
 thing: Things.Thing,
 a: std.mem.Allocator,
 
-/// Has a reference to it.
 of: *Docked,
 
-/// Its document's to free. Old names stay in it.
+/// Freed with the document. Old names stay in it until then.
 what: *Docked.Subject,
 
 views: *ToolViews,
 panel: W.DockPanel = .none,
 open: os.atomic.Value(bool) = .init(true),
 
-/// Guards the next two, and the names in `what`.
+/// Guards `name`, `view` and the names in `what`.
 lock: os.sync.Mutex = .{},
 
 name: []const u8 = "",
 
-/// The title of the view that was moved to it, or empty. In `what`.
+/// Title of the view moved here, or empty. In `what`.
 view: []const u8 = "",
 
-/// What `title` last gave.
 said: []const u8 = "",
 
-/// A view that's moved out of `from` to a document of its own.
 pub const Moved = struct { from: *ToolDocument, id: u64 };
 
-/// Takes `what`, with a reference for its tool, and one for who it's told to.
+/// Takes over `what`. Has references for the tool and the plugin told of it.
 pub fn create(x: *Docked, what: *Docked.Subject, moved: ?Moved) error{ OutOfMemory, Closing }!*ToolDocument {
     const a = x.a;
     const d = try a.create(ToolDocument);
@@ -49,7 +46,7 @@ pub fn create(x: *Docked, what: *Docked.Subject, moved: ?Moved) error{ OutOfMemo
     var said: std.heap.ArenaAllocator = .init(a);
     defer said.deinit();
     views.document = d;
-    // So moving it can't fail
+    // So `moveTo` can't fail
     try views.all.ensureTotalCapacity(a, 1);
     views.is_moved = moved != null;
     if (moved) |m| d.view = try d.what.arena.allocator().dupe(u8, m.from.views.titleOf(m.id) orelse return error.Closing);
@@ -91,7 +88,6 @@ fn destroy(t: *Things.Thing) void {
     d.a.destroy(d);
 }
 
-/// The tool's done with it.
 pub fn letGo(d: *ToolDocument) void {
     d.open.store(false, .release);
     d.views.drop();
@@ -99,7 +95,6 @@ pub fn letGo(d: *ToolDocument) void {
     d.thing.unref();
 }
 
-/// By its x.
 fn closed(d: *ToolDocument) void {
     d.of.forgetDocument(d);
 }
@@ -114,12 +109,12 @@ pub fn isOf(d: *const ToolDocument, to: W.Subject) bool {
     };
 }
 
-/// `name`, and which view it is if it's one that was moved.
+/// `name`, after the title of a view that was moved here.
 fn whole(d: *const ToolDocument, name: []const u8) error{OutOfMemory}![]const u8 {
     return if (d.view.len > 0) std.fmt.allocPrint(d.a, "{s}: {s}", .{ d.view, name }) else d.a.dupe(u8, name);
 }
 
-/// Its entity's been let go of.
+/// Its entity is gone.
 fn isPast(d: *const ToolDocument) bool {
     const value = d.what.what.get() orelse return false;
     if (value != .entity) return false;
@@ -137,15 +132,18 @@ fn nameOf(d: *const ToolDocument, a: std.mem.Allocator) []const u8 {
             return if (all.len > 0) assetName(a, all[0].ids.slice()) else "Asset";
         },
         .entity => |entity| {
-            const view = d.of.thing.things.api.scene().view();
+            if (entity == W.game_entity) return "Game";
+            const scene = d.of.thing.things.api.scene();
+            const view = scene.view();
+            if (view.table == null) return "Entity";
             defer view.drop();
-            if (view.table != null) for (view.entities()) |one| if (one.entity == entity) return a.dupe(u8, one.name.slice()) catch "";
-            return "Entity";
+            if (scene.components(W.Name).read(view, entity)) |x| if (x.text.len > 0) return a.dupe(u8, x.text.slice()) catch "";
+            return if (view.exists(entity)) std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(entity)}) catch "" else "Entity";
         },
     };
 }
 
-/// A path's file, then its name, then whichever's first.
+/// A path's file name, else a name, else the first id.
 fn assetName(a: std.mem.Allocator, all: []const W.AssetId) []const u8 {
     if (all.len == 0) return "Asset";
     const id = best: {
@@ -160,20 +158,20 @@ fn assetName(a: std.mem.Allocator, all: []const W.AssetId) []const u8 {
     };
 }
 
-/// A tab has only the ends of a long name, as some are hashes.
+/// Keeps both ends, as some names are hashes.
 fn shortened(a: std.mem.Allocator, name: []const u8) []const u8 {
     if (name.len <= 28) return name;
     return std.fmt.allocPrint(a, "{s}...{s}", .{ name[0..boundary(name, 14)], name[boundary(name, name.len - 10)..] }) catch name;
 }
 
-/// `at`, or the start of the character it's in.
+/// `at`, or the start of its character.
 fn boundary(text: []const u8, at: usize) usize {
     var i = at;
     while (i > 0 and text[i] & 0xC0 == 0x80) i -= 1;
     return i;
 }
 
-/// Each frame, before it's built.
+/// Call each frame, before building it.
 pub fn follow(d: *ToolDocument) void {
     if (d.views.isOver() or d.isPast()) return d.close();
     if (!d.panel.isSeen()) return;
@@ -215,7 +213,7 @@ pub fn close(d: *ToolDocument) void {
     if (!d.isGone()) d.of.closeDocument(d);
 }
 
-/// Something `named`, by its tool.
+/// Called by its tool.
 pub fn rename(d: *ToolDocument, name: []const u8, to: []const u8) void {
     var value = d.what.what.get() orelse return;
     if (value != .named or d.isGone()) return;

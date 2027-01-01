@@ -1,4 +1,4 @@
-//! What a thread or a task is in: where it is, then what that returns to, and so on.
+//! The call stack of a thread or task.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -11,20 +11,17 @@ const CallStack = @This();
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// What it was of when it was last built, and how many it's been of.
+/// What was last shown, and how often that changed.
 was: Of = .{ .whose = .stopped, .changes = 0 },
 times: u64 = 0,
 
-/// The one that was last gone to, by its key.
 at: ?u64 = null,
 
 pub const Whose = union(enum) {
-    /// The selected stopped thread.
     stopped,
 
     thread: u32,
 
-    /// A waiting task.
     task: u64,
 };
 
@@ -36,7 +33,7 @@ const columns = [_]Ui.Column{
 };
 
 const Row = struct {
-    /// How far up it is, from 0.
+    /// Calls up, from 0.
     key: u64,
 
     address: usize,
@@ -63,7 +60,6 @@ pub fn deinit(x: *CallStack) void {
     x.rows.deinit();
 }
 
-/// Why nothing's known of a thread.
 pub const no_thread = "The thread is gone, or belongs to the workbench.";
 
 pub fn build(x: *CallStack, ui: Ui.View, whose: Whose) void {
@@ -76,7 +72,7 @@ pub fn build(x: *CallStack, ui: Ui.View, whose: Whose) void {
     x.was = now;
     x.rows.restart();
     x.take(whose) catch {};
-    // Another one's stack is a new table, with nothing selected
+    // Another stack is a new table, with nothing selected
     x.rows.table(ui.with(.{ .key = .from(std.mem.asBytes(&x.times)) }).column(), switch (whose) {
         .stopped => "Can't read it.",
         .thread => no_thread,

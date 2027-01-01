@@ -1,5 +1,5 @@
-//! Writes to game memory, each with undo. Read-only memory, like code, gets a patch, which goes as the workbench unloads.
-//! Byte patches that touch merge into one. Asm patches stay separate.
+//! Undoable writes to game memory. Read-only memory gets a patch, removed when the workbench unloads.
+//! Byte patches that touch merge. Asm patches stay separate.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -17,33 +17,30 @@ const Patches = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Goes up when they change, so views read again.
 changes: atomic.Value(u32) = .init(0),
 
 /// Guards everything below, as undo can run on any thread.
 lock: std.Io.Mutex = .init,
 all: std.ArrayList(One) = .empty,
 
-/// Undo handlers for those, and for direct writes.
 handling: [2]wraith.Skry.Owned = @splat(.none),
 
-/// How many changes there have been, to tell them apart in the history.
+/// Counts changes, to tell them apart in the history.
 count: u64 = 0,
 
-/// Where a run of bytes typed one after another started, where it's got to and when.
+/// Bytes typed in a row: the start, the end so far, and when.
 run: struct { start: usize = 0, end: usize = 0, at: u64 = 0 } = .{},
 
-/// The place of the last undo or redo, until it's shown.
+/// The last undo or redo, until shown.
 undone: ?Where = null,
 
 pub const Where = struct { address: usize, size: usize, is_asm: bool };
 
 const io = @import("shared_builtin").io;
 
-/// A byte typed later than this after the last one starts a new step.
+/// A longer pause starts a new step.
 const pause = std.time.ns_per_s;
 
-/// As stored in the history, so it can be applied again.
 const One = struct {
     part: Part,
     patch: W.Patch,
@@ -56,7 +53,6 @@ const One = struct {
         return x.part.address <= start +| size and start <= x.part.address + x.part.size;
     }
 
-    /// It can be in its own code, so it's never merged with another.
     fn isAsm(x: *const One) bool {
         return x.part.source.len > 0;
     }
@@ -80,19 +76,19 @@ fn free(p: *Patches, x: Part) void {
     p.a.free(x.source.slice());
 }
 
-/// Writes `bytes` typed in a hex view at `address`: directly if that's writable, or else as a patch.
+/// Writes directly if it's writable, else as a patch.
 pub fn write(p: *Patches, address: usize, bytes: []const u8) Error!void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
     try p.put(address, bytes, true);
-    // Bytes typed in a row are merged
+    // Bytes typed in a row are one step
     const now = units.nanos(p.api);
     const goes_on = p.run.end == address and now -| p.run.at < pause;
     p.run = .{ .start = if (goes_on) p.run.start else address, .end = address +| bytes.len, .at = now };
     p.step("Write bytes at", p.run.start, goes_on);
 }
 
-/// Likewise, for a value typed somewhere else, as a step called `title`.
+/// As a step called `title`.
 pub fn set(p: *Patches, title: []const u8, address: usize, bytes: []const u8) Error!void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
@@ -100,7 +96,7 @@ pub fn set(p: *Patches, title: []const u8, address: usize, bytes: []const u8) Er
     p.api.history().step(title);
 }
 
-/// Under the lock, as what follows `takeUndone` is.
+/// Call with `lock` held, like all after `takeUndone`.
 fn put(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!void {
     p.handle();
     const memory = p.api.memory();
@@ -135,14 +131,14 @@ fn patch(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!voi
     defer p.a.free(now);
     try p.api.memory().read(from, now);
     @memcpy(now[address - from ..][0..bytes.len], bytes);
-    // Take out the ones it's merged with first
+    // Take out patches it merges with
     var out: std.ArrayList(Part) = .empty;
     defer out.deinit(p.a);
     for (p.all.items) |*x| if (!x.isAsm() and x.part.address >= from and x.part.address + x.part.size <= to) try out.append(p.a, x.part);
     return p.change(out.items, &.{.{ .address = from, .size = @intCast(to - from), .bytes = .from(now), .source = .empty }}, "", in_hex);
 }
 
-/// Writes asm over the `size` bytes at `address`, which must be whole instructions. Jumps to new code if it doesn't fit. `there` is the current code, unless our own patches are there, which are removed first.
+/// Replaces `size` bytes of whole instructions, jumping to new code if it doesn't fit. `there` is the current code, unless our patches are there.
 pub fn writeAsm(p: *Patches, address: usize, size: usize, source: []const u8, there: []const u8) Error!void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
@@ -155,7 +151,6 @@ pub fn writeAsm(p: *Patches, address: usize, size: usize, source: []const u8, th
     p.step("Write asm at", address, false);
 }
 
-/// Removes the ones on the `size` bytes at `address`.
 pub fn restore(p: *Patches, address: usize, size: usize) Error!void {
     p.lock.lockUncancelable(io);
     defer p.lock.unlock(io);
@@ -182,7 +177,7 @@ pub fn takeUndone(p: *Patches) ?Where {
     return p.undone;
 }
 
-// What follows is under the lock
+// Everything below needs `lock`
 
 fn partsOn(p: *Patches, address: usize, size: usize) error{OutOfMemory}![]Part {
     var out: std.ArrayList(Part) = .empty;
@@ -193,7 +188,7 @@ fn partsOn(p: *Patches, address: usize, size: usize) error{OutOfMemory}![]Part {
 
 /// Replaces `out`, which must be applied, with `in`, as part of the next step. `expect` is as in `PatchOptions`.
 fn change(p: *Patches, out: []const Part, in: []const Part, expect: []const u8, in_hex: bool) Error!void {
-    // Theirs go with them
+    // The swap frees the originals
     const copy = try p.a.alloc(Part, out.len);
     defer p.a.free(copy);
     var n: usize = 0;
@@ -213,7 +208,7 @@ fn copied(p: *Patches, x: Part) error{OutOfMemory}!Part {
     return .{ .address = x.address, .size = x.size, .bytes = .from(bytes), .source = .from(try p.a.dupe(u8, x.source.slice())) };
 }
 
-/// Takes `out` out and puts `in` in. If one fails, nothing changes.
+/// Removes `out` and applies `in`. If one fails, nothing changes.
 fn swap(p: *Patches, out: []const Part, in: []const Part, expect: []const u8) Error!void {
     for (out) |x| if (p.find(x) == null) return error.NotAsLeft;
     _ = p.changes.fetchAdd(1, .monotonic);
@@ -242,7 +237,6 @@ fn make(p: *Patches, x: Part, expect: []const u8) Error!void {
     p.all.appendAssumeCapacity(.{ .part = part, .patch = made });
 }
 
-/// How they're undone, from the first on.
 fn handle(p: *Patches) void {
     if (p.handling[0].table != null) return;
     const history = p.api.history();

@@ -1,4 +1,4 @@
-//! Phases: each of the game's pipelines' phases in the order they last ran, who provides them, and what plugins run before, on and after each.
+//! Phases: each pipeline's phases in the order they last ran, who provides them, and plugins' calls.
 
 const std = @import("std");
 const Rates = @import("../Rates.zig");
@@ -14,7 +14,6 @@ view: described.Described(Phases),
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// Each pipeline's rounds, by its key.
 rates: Rates,
 
 const columns = [_]Ui.Column{
@@ -29,7 +28,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     key: u64,
 
-    /// The key of its pipeline or phase.
+    /// Key of its pipeline or phase.
     under: u64 = 0,
 
     kind: enum { pipeline, phase, work },
@@ -43,7 +42,7 @@ const Row = struct {
     runs: []const u8,
     help: []const u8 = "",
 
-    /// Where it is of all of them, which is how they run.
+    /// Position in running order.
     at: usize = 0,
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
@@ -69,7 +68,7 @@ const Row = struct {
         };
     }
 
-    /// They're only ever in the order they run.
+    /// Always in running order.
     pub fn before(a: Row, b: Row, _: Ui.Sort) bool {
         return a.at < b.at;
     }
@@ -155,7 +154,7 @@ fn add(p: *Phases, row: Row) !void {
     try p.rows.add(it);
 }
 
-/// Its declared position.
+/// Its declared position, like `Before` a phase.
 fn placed(a: std.mem.Allocator, before: []const u8, after: []const u8, until: []const u8) ![]const u8 {
     const till = if (until.len > 0) units.say(a, ", until {s}", .{short(until)}) else "";
     if (before.len > 0) return units.say(a, "Before {s}{s}", .{ short(before), till });
@@ -166,7 +165,7 @@ fn named(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     return a.dupe(u8, short(name));
 }
 
-/// Wraith's without its name.
+/// Without `Wraith.`.
 fn short(name: []const u8) []const u8 {
     return std.mem.cutPrefix(u8, name, "Wraith.") orelse name;
 }

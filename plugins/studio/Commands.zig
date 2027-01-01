@@ -21,7 +21,6 @@ const Commands = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// None till Studio's first shown.
 tool: W.Tool = .none,
 
 selection: W.Selection,
@@ -29,57 +28,57 @@ flights: *Flights,
 views: *CameraViews,
 steps: *Steps,
 
-/// What the workbench has too.
+/// Shared with the workbench.
 actions: Actions,
 
 changes: Changes,
 
-/// The views', as the player has them.
 keys: Keys(Settings.PictureKeys),
 
-/// The last answer.
+/// The last `look`.
 now: Now = .{},
 
-/// For the commands that add things.
+/// `changes` when `now.makes` was read.
+types_at: ?u64 = null,
+
 makings: Pool(Making),
 
-/// An added camera to pick once it's made, by its key.
+/// An added camera to pick once it exists.
 waiting: ?u32 = null,
 
-/// Moves the view that's to show it. Null for one of its own.
+/// Where to show it. Null for a new view.
 waiting_in: ?*Flight = null,
 
 pub const Now = struct {
     any: bool = false,
 
-    /// Some of it isn't a camera.
+    /// Something besides cameras is selected.
     things: bool = false,
 
-    /// Just the camera of the view last used.
+    /// Only the last used view's camera is selected.
     active: bool = false,
 
-    /// Just a camera with a view that isn't the last used.
+    /// One camera is selected, and it isn't the last used view's.
     can_open: bool = false,
 
-    /// Just a camera the game can be drawn from instead.
+    /// One camera is selected, and the game can be drawn from it.
     can_draw: bool = false,
 
     /// Any camera can have a view, not only the game's.
     apart: bool = false,
 
-    /// The game can be drawn from another camera.
     can_switch: bool = false,
 
-    /// Another camera's shown in place of the game's.
+    /// Drawn from a camera other than the game's own.
     instead: bool = false,
 
-    /// Cameras can be added, and the one picked copied.
+    /// Cameras can be added, and the picked one copied.
     can_add: bool = false,
 
-    /// Which kinds can be made, by their names.
+    /// Hash of the kinds that can be made.
     makes: u64 = 0,
 
-    /// Some of it was made or added, so can be deleted.
+    /// Something made or added is selected, so can be deleted.
     made: bool = false,
 
     can_fly: bool = false,
@@ -92,15 +91,17 @@ pub fn deinit(x: *Commands) void {
     x.makings.deinit();
 }
 
-/// Reads it again. True if it's changed.
 pub fn look(x: *Commands) bool {
     const was, const could = .{ x.now, x.actions.now };
-    x.now = x.read() catch .{};
+    x.now = x.read() catch failed: {
+        x.types_at = null;
+        break :failed .{};
+    };
     x.actions.look();
     return !std.meta.eql(was, x.now) or !std.meta.eql(could, x.actions.now);
 }
 
-/// Whether it's anywhere to be orbited.
+/// Whether it can be orbited.
 fn hasPlace(scene: W.Scene, v: W.SceneView, pick: W.Pick) bool {
     return pick.part.get() != null or scene.components(W.Transform).read(v, pick.entity) != null or scene.components(W.Bounds).read(v, pick.entity) != null;
 }
@@ -108,7 +109,10 @@ fn hasPlace(scene: W.Scene, v: W.SceneView, pick: W.Pick) bool {
 fn read(x: *Commands) !Now {
     const scene = x.api.scene();
     const v = scene.view();
-    if (v.table == null) return .{};
+    if (v.table == null) {
+        x.types_at = null;
+        return .{};
+    }
     defer v.drop();
     const c = x.flights.now();
     const picks = x.selection.all();
@@ -128,16 +132,18 @@ fn read(x: *Commands) !Now {
     now.can_draw = one_camera and !is_games and now.can_switch;
     now.can_add = scene.components(W.AddedCameras).applied() == .yes;
     if (x.waiting) |key| x.pickAdded(scene, v, key);
-    for (v.types()) |*t| if (t.canMake) {
+    const types_at = v.changes();
+    if (x.types_at == types_at) now.makes = x.now.makes else for (v.types()) |*t| if (t.canMake) {
         now.makes = std.hash.Wyhash.hash(now.makes, t.name.slice());
     }
     for (try x.actions.topsOf(scene, v, picks)) |top| if (scene.components(W.Created).read(v, top) != null or scene.components(W.AddedCamera).read(v, top) != null) {
         now.made = true;
     }
+    x.types_at = types_at;
     return now;
 }
 
-/// Adds all of them, for a panel that shows the selection.
+/// Every command, for a panel showing the selection.
 pub fn put(x: *Commands, ui: Ui.View) void {
     _ = x.look();
     const now = x.now;
@@ -165,7 +171,6 @@ pub fn put(x: *Commands, ui: Ui.View) void {
     ui.with(.{ .key = .from("freeze"), .enabled = x.actions.now.can_freeze, .on = x.actions.now.frozen, .tip = .from("") }).command("Freeze", &.{}, .init(&x.actions, Actions.freeze));
 }
 
-/// Adds a command for each kind that can be added.
 pub fn adding(x: *Commands, menu: Ui.View, comptime before: []const u8) void {
     if (x.now.can_add) menu.with(.{ .key = .from("camera"), .icon = .from("video") }).command(if (before.len > 0) before ++ "camera" else "Camera", &.{}, .init(x, addCamera));
     const v = x.api.scene().view();
@@ -179,7 +184,6 @@ pub fn adding(x: *Commands, menu: Ui.View, comptime before: []const u8) void {
     }
 }
 
-/// A kind to add.
 const Making = struct {
     of: *Commands,
     name: []const u8,
@@ -211,7 +215,7 @@ const Making = struct {
     }
 };
 
-/// Where the active pick is, or else the first character, or else in front of the camera. Level.
+/// Level, at the active pick, else the first character, else in front of the camera.
 fn newPlace(x: *Commands) W.Transform {
     const scene = x.api.scene();
     const v = scene.view();
@@ -223,7 +227,7 @@ fn newPlace(x: *Commands) W.Transform {
     return x.ahead();
 }
 
-/// Null for a camera, as what's in it can't be seen.
+/// Null for a camera, as things inside it can't be seen.
 fn levelAt(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?W.Transform {
     if (pose.isCamera(v, entity)) return null;
     const at = scene.components(W.Transform).read(v, entity) orelse return null;
@@ -241,10 +245,10 @@ fn ahead(x: *Commands) W.Transform {
     return v.fromWraith(W.game_entity, .{ .position = from.position.add(from.rotation.normalize().rotate(.init(0, 0, metres_ahead))) });
 }
 
-/// Far enough to see all of a person.
+/// Fits a whole person.
 const metres_ahead = 4;
 
-/// Where they are, and picks the copies.
+/// In place. Picks the copies.
 pub fn duplicate(x: *Commands) void {
     const scene = x.api.scene();
     const v = scene.view();
@@ -275,7 +279,7 @@ pub fn duplicate(x: *Commands) void {
     x.steps.did("Duplicate");
 }
 
-/// Those that were made, and cameras that were added. The rest stay picked.
+/// Only what was made, and added cameras. The rest stays picked.
 pub fn delete(x: *Commands) void {
     const scene = x.api.scene();
     const v = scene.view();
@@ -308,7 +312,7 @@ pub fn delete(x: *Commands) void {
     x.steps.did("Delete");
 }
 
-/// Adds what `c`'s camera does.
+/// Commands for `c`'s camera.
 pub fn flying(x: *Commands, c: *Flight, ui: Ui.View) void {
     const can = c.isPossible();
     const orbits = c.orbits();
@@ -321,7 +325,6 @@ pub fn flying(x: *Commands, c: *Flight, ui: Ui.View) void {
     ui.with(.{ .key = .from("level"), .enabled = can }).command("Level", &.{}, .init(c, Flight.level));
 }
 
-/// The camera orbits where the selection is now.
 pub fn focus(x: *Commands) void {
     x.flights.now().goAround();
 }
@@ -334,7 +337,7 @@ pub fn hasChanges(x: *const Commands) bool {
     return x.changes.any or x.flights.isMoving();
 }
 
-/// The cameras go back to the game too.
+/// Also gives the cameras back to the game.
 pub fn resetAll(x: *Commands) void {
     x.steps.finish();
     x.flights.letGo();
@@ -346,12 +349,11 @@ fn openPicked(x: *Commands) void {
     if (picks.len == 1) x.openView(picks[0].entity);
 }
 
-/// The game's drawn from it instead where only that can be shown.
+/// Draws the game from `camera` if it can't have a view.
 pub fn openView(x: *Commands, camera: W.EntityId) void {
     if (!x.views.show(x.tool, camera)) x.drawFrom(camera);
 }
 
-/// Has the game drawn from `camera`.
 pub fn drawFrom(x: *Commands, camera: W.EntityId) void {
     const scene = x.api.scene();
     const v = scene.view();
@@ -365,7 +367,7 @@ pub fn drawFrom(x: *Commands, camera: W.EntityId) void {
     x.steps.did("Show in the game");
 }
 
-/// In place of the game's.
+/// Draws from the picked camera.
 pub fn showInGame(x: *Commands) void {
     const picks = x.selection.all();
     if (picks.len == 1) x.drawFrom(picks[0].entity);
@@ -376,13 +378,13 @@ pub fn showGames(x: *Commands) void {
     x.steps.did("Show the game's camera");
 }
 
-/// A copy of the picked camera, or of the one of the view last used.
+/// Copies the picked camera, or the last used view's.
 pub fn addCamera(x: *Commands) void {
     const picks = x.selection.all();
     if (picks.len == 1 and x.isCamera(picks[0].entity)) x.add(picks[0].entity) else x.add(x.flights.now().camera());
 }
 
-/// A copy of the one `flight` moves, which its view then shows.
+/// Copies `flight`'s camera, and shows it in that view.
 pub fn addIn(x: *Commands, flight: *Flight) void {
     x.add(flight.camera());
     x.waiting_in = flight;
@@ -416,7 +418,7 @@ fn add(x: *Commands, like: ?W.EntityId) void {
     x.waiting_in = null;
 }
 
-/// False if none could be.
+/// False if none could be deleted.
 fn deleteCameras(x: *Commands, scene: W.Scene, v: W.SceneView, gone: []const W.EntityId) bool {
     const added = scene.components(W.AddedCamera);
     const list = scene.components(W.AddedCameras);
@@ -435,7 +437,7 @@ fn deleteCameras(x: *Commands, scene: W.Scene, v: W.SceneView, gone: []const W.E
     return true;
 }
 
-/// Picks the camera added for `key` and opens its view, once it's there. One undo step.
+/// Once it exists. One undo step.
 fn pickAdded(x: *Commands, scene: W.Scene, v: W.SceneView, key: u32) void {
     const added = scene.components(W.AddedCamera);
     for (v.having(W.AddedCamera)) |e| {

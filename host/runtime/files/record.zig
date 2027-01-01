@@ -13,17 +13,17 @@ const F = sys.Win32.Foundation;
 const N = sys.Win32.System.Native;
 const Allocator = std.mem.Allocator;
 
-/// How many things done are remembered.
+/// Recent actions remembered.
 pub const most = 4096;
 
-/// A file, by its place in `files`.
+/// In `files`.
 pub const Index = enum(u32) { _ };
 
-/// Whose each handle is, read and changed with no lock. Handles are small multiples of 4.
+/// Each handle's file, without a lock. Handles are small multiples of 4.
 pub const Handles = struct {
     pages: [4096]os.atomic.Value(?*Page) = @splat(.init(null)),
 
-    /// One more than an `Index`, or 0.
+    /// An `Index` plus one, or 0.
     const Page = [4096]os.atomic.Value(u32);
 
     fn entryOf(h: *Handles, handle: usize) ?*os.atomic.Value(u32) {
@@ -36,12 +36,10 @@ pub const Handles = struct {
         return of((h.entryOf(handle) orelse return null).load(.acquire));
     }
 
-    /// Out of the table.
     pub fn take(h: *Handles, handle: usize) ?Index {
         return of((h.entryOf(handle) orelse return null).swap(0, .acq_rel));
     }
 
-    /// One `take` gave.
     pub fn putBack(h: *Handles, handle: usize, file: Index) void {
         h.entryOf(handle).?.store(@backingInt(file) + 1, .release);
     }
@@ -50,7 +48,7 @@ pub const Handles = struct {
         return if (entry == 0) null else @fromBackingInt(entry - 1);
     }
 
-    /// Returns the previous owner, if its close was missed. Only one caller at a time.
+    /// Returns the last file if its close was missed. One caller at a time.
     fn put(h: *Handles, a: Allocator, handle: usize, file: Index) error{ OutOfMemory, OutOfReach }!?Index {
         const i = handle >> 2;
         if (i / 4096 >= h.pages.len) return error.OutOfReach;
@@ -98,7 +96,7 @@ const Done = struct {
     what: What,
 };
 
-/// Whether an NTSTATUS means the file, folder, disk or share doesn't exist.
+/// NTSTATUS for a missing file, folder, disk or share.
 fn isMissing(status: u32) bool {
     return switch (status) {
         0xC000000F, 0xC0000034, 0xC000003A, 0xC000003B, 0xC00000BE, 0xC00000CC => true,
@@ -113,11 +111,11 @@ const What = struct {
     offset: i64 = -1,
     status: u32 = 0,
 
-    /// Who replaced it, for the kinds that can be.
+    /// Plugin that replaced it.
     replaced: skry.String = .empty,
 };
 
-/// Case ignored, as Windows does.
+/// Ignores case, as Windows does.
 const Paths = struct {
     pub fn hash(_: Paths, path: []const u8) u32 {
         var h: std.hash.Wyhash = .init(0);
@@ -130,15 +128,15 @@ const Paths = struct {
     }
 };
 
-/// Called on the game's threads, whose stacks can be small, so use little of it.
+/// On the game's threads, maybe with small stacks, so use little of it.
 pub const Record = struct {
     a: Allocator,
     handles: Handles = .{},
 
-    /// What names that start from a disk are called, like `\Device\HarddiskVolume3`, and its letter.
+    /// Each letter and device name, like `\Device\HarddiskVolume3`.
     disks: std.ArrayList(Disk) = .empty,
 
-    /// For the rest.
+    /// For the fields below.
     lock: os.sync.Mutex = .{},
 
     files: std.array_hash_map.Custom([]const u8, File, Paths, true) = .empty,
@@ -146,11 +144,10 @@ pub const Record = struct {
     /// Every plugin that used a file, and an empty one for Wraith.
     plugins: StringPool,
 
-    /// File paths, owners and drive names.
     paths: std.heap.ArenaAllocator,
     done: Ring(Done),
 
-    /// The path being worked out, Windows' name for it, and what Windows says of one.
+    /// The path being worked out, its NT name, and Windows' answer.
     path: std.ArrayList(u8) = .empty,
     name: std.ArrayList(u8) = .empty,
     said: std.ArrayList(usize) = .empty,
@@ -188,14 +185,14 @@ pub const Record = struct {
 
     // File operations. Skipped if out of memory
 
-    /// Locks for recording. Gives up if the debugger has stopped the thread holding it, so that use isn't recorded.
+    /// Gives up if the debugger has stopped the holder, and the use goes unrecorded.
     fn begin(r: *Record) bool {
         if (usage.timing.whose() != null) return r.enter();
         r.lock.lock();
         return true;
     }
 
-    /// The whole path the game gives, in `r.a`. Null if it isn't a file's.
+    /// Full path of what the game asked for, in `r.a`. Null if it isn't a file.
     pub fn whole(r: *Record, named: *const N.OBJECT_ATTRIBUTES) ?[]const u8 {
         if (!r.begin()) return null;
         defer r.lock.unlock();
@@ -203,14 +200,14 @@ pub const Record = struct {
         return r.a.dupe(u8, r.path.items) catch null;
     }
 
-    /// `id`, for as long as this lasts.
+    /// A copy that lasts as long as this.
     pub fn keep(r: *Record, id: []const u8) error{OutOfMemory}!skry.String {
         r.lock.lock();
         defer r.lock.unlock();
         return r.pluginOf(id);
     }
 
-    /// `handle` is null if it couldn't be. `replaced` is from `keep`.
+    /// `handle` is null if it failed. `replaced` is from `keep`.
     pub fn opened(r: *Record, named: *const N.OBJECT_ATTRIBUTES, options: u32, status: u32, handle: ?usize, replaced: skry.String) void {
         if (!r.begin()) return;
         defer r.lock.unlock();
@@ -269,7 +266,7 @@ pub const Record = struct {
         r.hold(i, handle);
     }
 
-    /// One already removed from `handles`.
+    /// Must be out of `handles` already.
     pub fn closed(r: *Record, i: Index) void {
         if (!r.begin()) return;
         defer r.lock.unlock();
@@ -304,14 +301,13 @@ pub const Record = struct {
         r.done.add(.{ .number = r.done.count, .at = now, .thread = thread, .plugin = plugin, .what = what });
     }
 
-    /// The one there is for `id`.
     fn pluginOf(r: *Record, id: []const u8) error{OutOfMemory}!skry.String {
         return .from(try r.plugins.intern(id));
     }
 
     fn usedBy(r: *Record, f: *File, plugin: skry.String) error{OutOfMemory}!void {
         for (f.by_plugins) |x| if (isSame(x, plugin)) return;
-        // The one before stays, as `list` gives it out
+        // `list` may have given out the old one
         f.by_plugins = try std.mem.concat(r.paths.allocator(), skry.String, &.{ f.by_plugins, &.{plugin} });
     }
 
@@ -338,7 +334,7 @@ pub const Record = struct {
         const name = textOf(named.ObjectName orelse return false);
         const root: usize = @bitCast(@backingInt(named.RootDirectory));
         if (root == 0) return r.fromWindows(name);
-        // Its path is known, or it was opened before the hooks, as the current folder can be
+        // The folder is known, or was opened before the hooks, like the current one
         if (r.handles.get(root)) |i| {
             r.path.clearRetainingCapacity();
             try r.path.appendSlice(r.a, r.files.keys()[@backingInt(i)]);
@@ -349,7 +345,6 @@ pub const Record = struct {
         return true;
     }
 
-    /// The path of an open handle, from Windows.
     fn pathOf(r: *Record, handle: usize) error{OutOfMemory}!bool {
         try r.said.ensureTotalCapacity(r.a, 128);
         while (true) {
@@ -393,7 +388,7 @@ pub const Record = struct {
         return true;
     }
 
-    /// Removes a trailing `\`, except for a drive's root.
+    /// Cuts a trailing `\`, except a drive's.
     fn trim(r: *Record) void {
         const p = r.path.items;
         if (p.len > 3 and p[p.len - 1] == '\\') r.path.items.len -= 1;
@@ -401,7 +396,7 @@ pub const Record = struct {
 
     // Any thread
 
-    /// Its paths are valid until the hooks are removed.
+    /// Paths last until the hooks are removed.
     pub fn list(r: *Record, a: Allocator) error{OutOfMemory}![]W.GameFile {
         if (!r.enter()) return &.{};
         defer r.lock.unlock();
@@ -427,7 +422,7 @@ pub const Record = struct {
         return out;
     }
 
-    /// The same.
+    /// Paths last until the hooks are removed.
     pub fn activity(r: *Record, a: Allocator) error{OutOfMemory}![]W.FileActivity {
         if (!r.enter()) return &.{};
         defer r.lock.unlock();
@@ -454,7 +449,7 @@ pub const Record = struct {
         return out;
     }
 
-    /// False if it can't be had soon, as a thread the debugger's stopped can be holding it.
+    /// False if it takes too long, as the debugger may have stopped the holder.
     fn enter(r: *Record) bool {
         for (0..100) |_| {
             if (r.lock.tryLock()) return true;
@@ -473,7 +468,7 @@ fn textOf(s: *align(1) const F.UNICODE_STRING) []align(1) const u16 {
 }
 
 fn appendText(out: *std.ArrayList(u8), a: Allocator, text: []align(1) const u16) error{OutOfMemory}!void {
-    // Three bytes is the most one takes
+    // At most three bytes per unit
     try out.ensureUnusedCapacity(a, text.len * 3);
     var i: usize = 0;
     while (i < text.len) : (i += 1) {

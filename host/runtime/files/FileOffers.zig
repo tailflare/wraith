@@ -1,4 +1,4 @@
-//! What plugins give the game in place of its files.
+//! What plugins give the game instead of its files.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -26,13 +26,13 @@ pub const Answer = @typeInfo(@TypeOf(W.GameFiles.intercept)).@"fn".param_types[2
 
 lock: os.sync.Mutex = .{},
 
-/// The newest last.
+/// Newest last.
 all: std.ArrayList(*Offer) = .empty,
 
-/// So there's nothing to lock without any.
+/// Skips the lock when there are none.
 count: os.atomic.Value(u32) = .init(0),
 
-/// Whether what ended games left in the cache is gone.
+/// Ended games' files in the cache were deleted.
 swept: os.atomic.Value(bool) = .init(false),
 
 var numbers: os.atomic.Value(u32) = .init(0);
@@ -47,13 +47,13 @@ pub const Offer = struct {
     of: *FileOffers,
     files: *Files,
 
-    /// Has `what` and `with`'s path.
+    /// For `what` and `with`'s path.
     arena: std.heap.ArenaAllocator,
 
-    /// Its plugin's id, which lasts as long as the record.
+    /// Plugin id, as long-lived as the record.
     by: skry.String,
 
-    /// Its folder in the cache is called this.
+    /// Names its cache folder.
     number: u32,
 
     what: union(enum) {
@@ -69,20 +69,20 @@ pub const Offer = struct {
         /// On the game's own thread.
         ask_here: Things.Callback(Answer),
 
-        /// What replaces its assets, by their paths from the filter's folder. Holds a reference.
+        /// The source's replacements, by path in the filter's folder. Holds a reference.
         assets: struct { source: *PluginAssets.Source, says_used: bool },
     },
 
-    /// The file `data` is in, once `state` isn't `pending`. Null if it couldn't be.
+    /// File with `data`, unless `state` is `pending`. Null if writing failed.
     made: ?[]const u8 = null,
 
     /// A futex.
     state: os.atomic.Value(u32) = .init(pending),
 
-    /// Whether it has a folder in the cache.
+    /// Has a cache folder.
     wrote: os.atomic.Value(bool) = .init(false),
 
-    /// Whether the log says why it can't be used, which could be for every file.
+    /// Why it can't be used is logged once, as it could be every file.
     said: os.atomic.Value(bool) = .init(false),
 
     const pending = 0;
@@ -109,7 +109,7 @@ pub const Offer = struct {
 
     fn destroy(t: *Things.Thing) void {
         const x = t.as(Offer);
-        // One the game has open stays, till a later game's swept
+        // An open file stays until a later game's sweep
         if (x.wrote.load(.acquire)) if (x.folder(x.arena.allocator())) |at| cwd().deleteTree(Bytes.ioOf(t.things), at) catch {} else |_| {}
         x.free();
     }
@@ -132,16 +132,16 @@ pub const Offer = struct {
         if (!x.said.swap(true, .monotonic)) x.thing.things.say(fmt, args);
     }
 
-    // On the game's thread, with its plugin's things held
+    // On the game's thread, with the plugin's things held
 
     const Made = union(enum) {
         missing,
 
-        /// `gpa`'s.
+        /// In `gpa`.
         path: []const u8,
     };
 
-    /// Null if it's left to another. `by` is set if it's not its own plugin's.
+    /// Null leaves it to another offer. `by_plugin` is set if another plugin answers.
     fn answer(x: *Offer, path: []const u8, how: How, by_plugin: *skry.String) error{OutOfMemory}!?Made {
         const writes = how == .writes;
         const tasks = x.thing.things.tasks;
@@ -220,7 +220,7 @@ pub const Offer = struct {
         return FileSystem.GetFileAttributesW(name) != FileSystem.INVALID_FILE_ATTRIBUTES;
     }
 
-    /// What it opens is the plugin's, or it'd be asked about that too. Returns what to set back.
+    /// Makes this thread the plugin's, so its own files aren't asked about. Returns what to restore.
     fn asPlugin(x: *const Offer) *usage.timing.Node {
         const timing = usage.timing;
         const was = timing.here();
@@ -230,7 +230,7 @@ pub const Offer = struct {
 
     // In its plugin's tasks
 
-    /// Writes `data` ahead of time. Holds a reference.
+    /// Writes `data` early. Holds a reference.
     fn prepare(x: *Offer) void {
         defer x.thing.unref();
         const things = x.thing.things;
@@ -257,7 +257,7 @@ pub const Offer = struct {
         return std.fmt.allocPrint(a, "{s}\\{d}\\{d}", .{ try cacheOf(a, x.files), std.os.windows.GetCurrentProcessId(), x.number });
     }
 
-    /// Puts `blob` in a file named after what's in it, given as `a`'s path. The same again is there already.
+    /// To a file named by the contents' hash, unless it exists. Its path is in `a`.
     fn write(x: *Offer, io: std.Io, a: Allocator, blob: Skry.Blob, path: []const u8) ![]const u8 {
         var digest: [16]u8 = undefined;
         std.crypto.hash.Blake3.hash(blob.bytes.slice(), &digest, .{});
@@ -270,7 +270,7 @@ pub const Offer = struct {
         if (cwd().access(io, full, .{})) return full else |_| {}
         x.wrote.store(true, .release);
         try cwd().createDirPath(io, in);
-        // Another thread can be writing the same
+        // Another thread may write it too
         const part = try std.fmt.allocPrint(its, "{s}\\{d}.part", .{ in, parts.fetchAdd(1, .monotonic) });
         errdefer cwd().deleteFile(io, part) catch {};
         try cwd().writeFile(io, .{ .sub_path = part, .data = blob.bytes.slice() });
@@ -282,14 +282,14 @@ pub const Offer = struct {
     }
 };
 
-/// A question for a plugin, which the game's thread waits for.
+/// Asks a plugin, as the game's thread waits.
 const Asking = struct {
     offer: *Offer,
     path: []const u8,
     writes: bool,
     made: ?Offer.Made = null,
 
-    /// What's left to write to a file.
+    /// Still to be written.
     blob: ?Skry.Blob = null,
 
     fn serve(q: *Asking) void {
@@ -308,14 +308,14 @@ const Asking = struct {
         };
     }
 
-    /// On the game's thread, which can't wait for another even to write a file.
+    /// On the game's thread. Can't wait for others, even to write a file.
     fn here(q: *Asking) void {
         const was = q.offer.asPlugin();
         defer usage.timing.set(was);
         q.made = q.from(null, q.offer.with.ask_here.invoke(.{q.request()})) catch |err| return q.say(err);
     }
 
-    /// After `here`, out of its task, whose stack is too small for std's file calls.
+    /// After `here`, as a task's stack is too small for std's file calls.
     fn writeHere(q: *Asking) void {
         const blob = q.blob orelse return;
         defer Bytes.dropBlob(blob);
@@ -333,7 +333,7 @@ const Asking = struct {
         things.say("can't replace {s}: {s}", .{ q.path, rt.explanation(things.tasks.runtime, err) });
     }
 
-    /// Without `io`, what's to be written is left in `blob`.
+    /// Without `io`, leaves `blob` to be written.
     fn from(q: *Asking, io: ?std.Io, given: W.FileAnswer) !?Offer.Made {
         defer dropAnswer(given);
         const x = q.offer;
@@ -356,15 +356,15 @@ const Asking = struct {
     }
 };
 
-/// Where every game's are, each in a folder by its process.
+/// Shared by all games, with a folder per process.
 fn cacheOf(a: Allocator, of: *const Files) ![]const u8 {
     const local = if (of.about) |about| about.get().local.slice() else "";
-    // Not until it's joined
+    // Empty until we join the daemon
     if (local.len == 0) return rt.explain(of.tasks.runtime, error.Failed, "Wraith has no cache folder here", .{});
     return std.fs.path.join(a, &.{ local, "cache", "replaced" });
 }
 
-/// Deletes what games that have ended left in the cache, once.
+/// Deletes files ended games left. Runs once.
 fn sweep(o: *FileOffers, io: std.Io, of: *const Files) !void {
     if (o.swept.swap(true, .acq_rel)) return;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -392,7 +392,7 @@ fn remove(o: *FileOffers, x: *Offer) void {
     _ = o.count.fetchSub(1, .release);
 }
 
-/// Takes what's in `with`, even if it fails.
+/// Owns `with`'s data, even if it fails.
 pub fn replace(o: *FileOffers, of: *Files, by: skry.String, path: []const u8, with: W.FileAnswer) !Skry.Owned {
     errdefer dropAnswer(with);
     const value = with.get() orelse .nothing;
@@ -421,7 +421,7 @@ pub fn replace(o: *FileOffers, of: *Files, by: skry.String, path: []const u8, wi
     return .from(x);
 }
 
-/// Takes `answer`, even if it fails. `here` is on the game's own thread.
+/// Owns `answer`, even if it fails. `here` asks on the game's own thread.
 pub fn intercept(o: *FileOffers, of: *Files, by: skry.String, filter: W.FileFilter, answer: Answer, here: bool) !Skry.Owned {
     errdefer answer.drop();
     const x = try o.create(of, by);
@@ -461,7 +461,7 @@ fn create(o: *FileOffers, of: *Files, by: skry.String) error{OutOfMemory}!*Offer
     return x;
 }
 
-/// Lists it. Frees it if it can't.
+/// Frees the offer on failure.
 fn put(o: *FileOffers, x: *Offer) error{ OutOfMemory, Closing }!void {
     errdefer {
         switch (x.with) {
@@ -478,15 +478,13 @@ fn put(o: *FileOffers, x: *Offer) error{ OutOfMemory, Closing }!void {
     _ = o.count.fetchAdd(1, .release);
 }
 
-/// What the game's given.
 pub const Given = struct {
-    /// Held, so its file stays till it's open.
+    /// Held until the game opened it.
     offer: *Offer,
 
-    /// The plugin's id.
     by: skry.String,
 
-    /// `gpa`'s.
+    /// In `gpa`.
     path: ?[]const u8,
 
     pub fn done(g: Given) void {
@@ -495,10 +493,9 @@ pub const Given = struct {
     }
 };
 
-/// What the game does with a file.
 pub const How = enum { checks, reads, writes };
 
-/// Asks for a file, on the game's thread. Null for its own.
+/// On the game's thread. Null for the game's own file.
 pub fn ask(o: *FileOffers, path: []const u8, how: How) ?Given {
     var fitting: std.ArrayList(*Offer) = .empty;
     defer {
@@ -526,7 +523,7 @@ pub fn ask(o: *FileOffers, path: []const u8, how: How) ?Given {
     return null;
 }
 
-/// Its plugin's things last till `release`.
+/// Holds the plugin's things until `release`.
 fn hold(x: *Offer) void {
     x.thing.things.begin();
     x.thing.ref();

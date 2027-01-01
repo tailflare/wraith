@@ -1,17 +1,16 @@
 namespace Wraith;
 
-/// One of the game's animations it can play.
+/// An animation the game can play.
 struct AnimationClip {
     [Hidden] id: PartId,
     name: string,
 
-    /// In seconds. 0 for one the game hasn't loaded, which it is once it's played.
+    /// In seconds. 0 until the game loads it, which playing it does.
     length: f64,
 
-    /// How many frames a second it was made at.
     frameRate: f64 = 30,
 
-    /// The game's own number for it, which it's also found and typed by.
+    /// The game's own number for it, which can be searched and typed.
     number: ?u64 = null,
 
     loops: bool = false,
@@ -19,25 +18,23 @@ struct AnimationClip {
     /// The only slot it plays in. Null for any.
     [Hidden] slot: ?PartId = null,
 
-    /// Like `Start`, for one of several with its name and kind.
+    /// Like `Start`, for one of several with the same name and kind.
     version: string = "",
 
-    /// What it's listed under, like `Emotes`.
+    /// Its category, like `Emotes`.
     kind: string = "",
 
-    /// What its kind can be narrowed to, like the jobs that use it.
+    /// Filters within its kind, like the jobs that use it.
     groups: []const string = {},
 
-    /// The file it's from.
     file: string = "",
 
-    /// What else finds it, like what else uses it.
+    /// More search words, like what else uses it.
     words: string = "",
 
-    /// The picture for it.
     [Hidden] icon: ?AssetId = null,
 
-    /// It's only a file, listed after those the game has names for.
+    /// Only a file, listed after clips with names.
     isUnnamed: bool = false,
 }
 
@@ -49,14 +46,14 @@ struct AnimationSlot {
     [Hidden] id: PartId,
     name: string,
 
-    /// Put on top of what plays under it, in place of replacing it.
+    /// Added to what plays under it, instead of replacing it.
     additive: bool = false,
 
-    /// Always shown. Others are once something plays in them, or the player adds them.
+    /// Always shown. Others show once used, or added by the player.
     isMain: bool = false,
 }
 
-/// One with none plays on the whole body.
+/// Without any, clips play on the whole body.
 [Component(cached), Label("Animation slots"), Needs(AnimationClips), Icon("layers")]
 struct AnimationSlots { slots: []const AnimationSlot }
 
@@ -67,10 +64,10 @@ struct AnimationPlay {
     [Hidden] clip: PartId,
     loops: bool = true,
 
-    /// How much it counts, from 0 to 1, where the game can blend.
+    /// From 0 to 1, if the game can blend.
     weight: f64 = 1,
 
-    /// Seconds to blend in over, where the game can.
+    /// In seconds, if the game can blend.
     blendIn: f64 = 0,
 
     /// Seconds into the clip at `since`.
@@ -78,7 +75,7 @@ struct AnimationPlay {
 
     rate: f64 = 1,
 
-    /// When it was at `at`, by `source`. Null while it's paused.
+    /// When it was at `at`, by `source`. Null while paused.
     since: ?f64 = null,
 
     source: TimeSource = simulation,
@@ -88,7 +85,7 @@ struct AnimationPlay {
 [Component(state), Label("Animation override"), Needs(AnimationClips), Icon("film")]
 struct AnimationOverride { plays: []const AnimationPlay }
 
-/// How every tool shows an animation's time.
+/// How every tool shows animation times.
 [Saved, Hidden] struct AnimationTimes {
     /// In frames, not seconds.
     frames: bool = false,

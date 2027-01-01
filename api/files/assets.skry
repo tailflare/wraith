@@ -1,6 +1,5 @@
 namespace Wraith;
 
-/// The kind of asset.
 enum AssetKind {
     /// A file in the game's archives or its folder.
     file,
@@ -19,7 +18,7 @@ enum AssetIdKind {
     path,
     name,
 
-    /// Text a game looks others up by, like an address or a label.
+    /// Text the game looks assets up by, like an address or label.
     key,
 
     hash,
@@ -31,10 +30,10 @@ enum AssetIdKind {
 struct AssetId {
     kind: AssetIdKind,
 
-    /// What it belongs to, like an archive or hash type, as numbers can repeat. Empty for the whole game.
+    /// What it belongs to, like an archive or hash type. Empty for the whole game.
     scope: string,
 
-    /// What it is, for all but `hash` and `number`.
+    /// For all kinds but `hash` and `number`.
     text: string,
 
     /// The number or address, for those kinds of id.
@@ -42,7 +41,7 @@ struct AssetId {
 }
 
 enum AssetOutcome {
-    /// Requested. It's still loading, or the result isn't known.
+    /// Requested. Still loading, or the result is unknown.
     asked,
 
     /// The game loaded it, or confirmed it exists if it was only checked.
@@ -51,17 +50,16 @@ enum AssetOutcome {
     missing,
 }
 
-/// The game asking for an asset.
 struct AssetUse {
     kind: AssetKind,
 
-    /// Every known way to request it. Others can share them.
+    /// Every known way to request it. Assets can share them.
     ids: []const AssetId,
 
     /// The game's name for it, like `Texture2D`. Empty if unknown.
     type: string,
 
-    /// Where it comes from, like an archive. Empty if it isn't known.
+    /// Its source, like an archive. Empty if unknown.
     from: string,
 
     outcome: AssetOutcome,
@@ -69,7 +67,7 @@ struct AssetUse {
     /// The game only checked whether it exists, or its details.
     onlyChecked: bool = false,
 
-    /// `AssetReplacement.plugin`, if the game was given that.
+    /// The `AssetReplacement.plugin` the game was given, or empty.
     replacedBy: string = "",
 
     /// The source's number for it. The same key is the same asset.
@@ -78,17 +76,16 @@ struct AssetUse {
 
 /// Assets the game opens as files, for `AssetSource.asFiles`.
 struct AssetFiles {
-    /// A full path, or one from the game's folder. An asset's path id is its file's path from here.
+    /// A full path, or one from the game's folder. Path ids are relative to it.
     folder: string,
 
-    /// Only names that end in these, like `dds`. All, if it's empty.
+    /// Name endings to include, like `dds`. Empty for all.
     types: []const string = {},
 
-    /// Wraith calls `used` when the game opens a listed one. Not for a source that does.
+    /// Wraith calls `used` when the game opens a listed file. Turn off if the source does.
     saysUsed: bool = true,
 }
 
-/// One there is, for `AssetSource.list`.
 struct AssetEntry {
     kind: AssetKind,
 
@@ -96,13 +93,13 @@ struct AssetEntry {
     type: string,
     from: string,
 
-    /// In bytes, if it's known.
+    /// In bytes, if known.
     size: ?u64,
 
     /// Like `AssetUse.key`.
     key: u64,
 
-    /// The game has it loaded already. Listing without it doesn't change that.
+    /// The game already has it loaded. Listing it without this doesn't change that.
     isLoaded: bool = false,
 }
 
@@ -117,19 +114,18 @@ error AssetError {
 }
 
 struct AssetSourceOptions {
-    /// The archives have no names, so save the ones learned while playing for next time.
+    /// The archives have no names, so save those learned while playing.
     savesNames: bool = false,
 
-    /// The types `open` can read, as `AssetType.name`. All, if it's empty.
+    /// Types `open` can read, as `AssetType.name`. Empty for all.
     reads: []const string = {},
 }
 
-/// What the game gets in place of an asset.
 struct AssetReplacement {
-    /// The id of the plugin it's from.
+    /// The id of the plugin it came from.
     plugin: string,
 
-    /// All of the file, or null to say it's missing.
+    /// The whole file, or null to say it's missing.
     data: ?Skry.Blob,
 }
 
@@ -138,17 +134,17 @@ trait AssetSource: Skry.Owned {
     /// Lists assets, in batches of any size. Listing a known key replaces it.
     fn list(entries: []const AssetEntry) void;
 
-    /// Call when the game requests one. Returns the id for `finished`, for `asked`.
+    /// Call when the game requests one. Returns the id for `finished`, if `asked`.
     fn used(use: AssetUse) u64;
 
-    /// Call with the result of one that was `asked`.
+    /// Call with the result of an `asked` request.
     fn finished(use: u64, outcome: AssetOutcome) void;
 
-    /// Call before the game loads one, with every id that's known. Null for the game's own, the usual answer, which costs little.
+    /// Call before the game loads an asset, with every known id. Null, the usual answer, is the game's own and costs little.
     /// This thread waits while plugins answer.
     fn replacement(ids: []const AssetId) ?AssetReplacement;
 
-    /// Call once if the game looks for its assets as files first, before its archives. Wraith then replaces them there, without `replacement`.
+    /// Call once if the game looks for loose files before its archives. Wraith then replaces them there, without `replacement`.
     fn asFiles(files: AssetFiles) void;
 
     /// Removes these keys. Listing or using one again brings it back.
@@ -157,13 +153,11 @@ trait AssetSource: Skry.Owned {
     /// Call when the game frees these. They stay listed.
     fn unloaded(keys: []const u64) void;
 
-    /// Calls `run` in a task, once, when something first looks at what assets there are. For listing so many that it costs much.
+    /// Calls `run` once, in a task, when something first looks at the assets. For slow listings.
     fn wanted(run: fn() void) void;
 }
 
-/// How an asset's name is known.
 enum AssetNaming {
-    /// It isn't.
     unnamed,
 
     /// Its source listed it by name.
@@ -204,37 +198,37 @@ struct Asset {
     /// When it was last requested, or last checked if it never was, in `Time.real`. 0 for never.
     lastUsed: f64,
 
-    /// It wasn't there when last asked for.
+    /// It was missing when last requested.
     isMissing: bool,
 
     /// The game has it loaded now, as far as its source knows.
     isLoaded: bool,
 
-    /// Whether its source is here, and can read it.
+    /// Whether its source is loaded and can read it.
     isReadable: bool,
 
     /// A plugin handles this type.
     isHandled: bool,
 
-    /// That plugin shows a picture for it, or for what's in it.
+    /// That plugin can show a picture of it or its contents.
     hasPicture: bool,
 
-    /// That plugin plays it, or what's in it.
+    /// That plugin can play it or its contents.
     hasSound: bool,
 
-    /// That plugin has an animation or a skeleton from it, or from what's in it.
+    /// That plugin can get an animation or skeleton from it or its contents.
     hasAnimation: bool,
 
     /// Its source's key, for a handler to find its own record.
     key: u64,
 }
 
-/// A request for an asset. Repeats right after add to it, except for `asked`.
+/// A request for an asset. Immediate repeats add to it, except `asked`.
 struct AssetActivity {
-    /// How many came before it.
+    /// How many came before.
     number: u64,
 
-    /// When it was requested, in `Time.real`.
+    /// In `Time.real`.
     time: f64,
 
     /// The `Asset.number`, and its details at the time.
@@ -260,9 +254,9 @@ struct AssetActivity {
     took: f64,
 }
 
-/// A folder in the assets' paths, or the source of unnamed ones.
+/// A folder in asset paths, or the source of unnamed assets.
 struct AssetFolder {
-    /// All of it, as `AssetQuery.folder` takes.
+    /// The full path, as `AssetQuery.folder` takes.
     path: string,
 
     name: string,
@@ -274,16 +268,15 @@ struct AssetFolder {
 }
 
 enum AssetShow {
-    /// All there are.
     there,
 
-    /// Only ones the game requested, not just checked.
+    /// Requested by the game, not just checked.
     used,
 
-    /// Only ones that were requested or checked but don't exist.
+    /// Requested or checked, but doesn't exist.
     missing,
 
-    /// Only ones the game has loaded now.
+    /// Loaded in the game now.
     loaded,
 }
 
@@ -292,10 +285,10 @@ struct AssetType {
     /// `Asset.type`, or the file extension if that's empty, like `wtb`. Case is ignored.
     name: string,
 
-    /// What the player sees it as, like `Textures`, or empty for its name.
+    /// Shown to the player, like `Textures`. Empty for its name.
     label: string = "",
 
-    /// On its button, as `With.icon` takes.
+    /// Its button's icon, as `With.icon` takes.
     icon: string = "",
 
     /// Listed by default. The player can change it.
@@ -307,14 +300,13 @@ struct AssetTypeInfo {
     /// In lower case. Empty for unknown types.
     name: string,
 
-    /// As the plugin that handles it has them, if one does.
+    /// From the plugin that handles it, if any.
     label: string,
 
     icon: string,
     isShown: bool,
     isHandled: bool,
 
-    /// How many there are.
     count: u32,
 }
 
@@ -326,7 +318,7 @@ struct AssetQuery {
     /// Only this folder and its subfolders, or all if empty. With `isUnnamed`, the source folder.
     folder: string,
 
-    /// Only ones without a path or name.
+    /// Only assets without a path or name.
     isUnnamed: bool = false,
 
     /// Only assets with this in an ID, type or source. Case is ignored, and hashes are in hex.
@@ -337,7 +329,7 @@ struct AssetQuery {
 
     sort: AssetSort = name,
 
-    /// Reverses it: last first, or biggest first.
+    /// Last first, or biggest first.
     isDown: bool = false,
 }
 
@@ -354,27 +346,23 @@ struct AssetItem {
     /// The name of each picture, like `Colour`, if there's more than one.
     layers: []const string,
 
-    /// Whether `picture` can show it.
     hasPicture: bool = true,
 
-    /// Whether `sound` can open it.
     hasSound: bool = false,
 
-    /// Whether `animation` can.
     hasAnimation: bool = false,
 
-    /// How many bytes `read` gives, if it can.
+    /// Bytes `read` gives, if it can.
     fileSize: ?u64 = null,
 }
 
 /// A handler adds an asset's contents here.
 trait AssetItems {
-    /// As many at a time as suits. They're copied.
+    /// Any number at a time. They're copied.
     fn add(items: []const AssetItem) void;
 }
 
-/// How a plugin handles its types of asset. Each runs in tasks, several at once. `data` is the asset's, opened by its first
-/// read and closed after the call.
+/// How a plugin handles its asset types. Runs in tasks, several at once. `data` opens on the first read and closes after the call.
 struct AssetHandler {
     picture: ?fn(asset: Asset, data: ByteReader, item: u64, layer: u32) AssetError!Image = null,
     sound: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Sound = null,
@@ -382,16 +370,16 @@ struct AssetHandler {
     /// From `Api.animations`.
     animation: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Animation = null,
 
-    /// Lists what's in one that holds several.
+    /// Lists the items in an asset that holds several.
     items: ?fn(asset: Asset, data: ByteReader, into: AssetItems) AssetError!void = null,
 
-    /// All of one of those, unpacked.
+    /// Reads one of those items whole, unpacked.
     read: ?fn(asset: Asset, data: ByteReader, item: u64) AssetError!Skry.Blob = null,
 }
 
 enum AssetAnswerKind { nothing, missing, data, image, asset }
 
-/// What to give the game for an asset. Wraith takes what's in it.
+/// What to give the game for an asset. Wraith takes its contents.
 union AssetAnswer: AssetAnswerKind {
     /// The game's own.
     nothing,
@@ -399,17 +387,17 @@ union AssetAnswer: AssetAnswerKind {
     /// As if it doesn't exist.
     missing,
 
-    /// The file, as the game reads it once it's out of its archive.
+    /// The file, as the game reads it unpacked.
     data: ByteReader,
 
-    /// Made into the kind of file it replaces, a DDS, PNG, BMP or TGA. A DDS gets the original's size, format and smaller levels.
+    /// Converted to the kind it replaces: DDS, PNG, BMP or TGA. A DDS gets the original's size, format and smaller levels.
     image: Image,
 
     /// Another asset, by its `Asset.number`.
     asset: u32,
 }
 
-/// Which assets to be asked about. All, if it's empty.
+/// Which assets to ask about. Empty for all.
 struct AssetFilter {
     /// Only this folder and its subfolders.
     folder: string = "",
@@ -418,35 +406,33 @@ struct AssetFilter {
     types: []const string = {},
 }
 
-/// The game's about to load an asset.
+/// The game is about to load an asset.
 struct AssetRequest {
-    /// The plugin whose source it's from, and its name.
+    /// The plugin that listed it, and its name.
     plugin: string,
 
     source: string,
 
-    /// Every known way to request it.
     ids: []const AssetId,
 
-    /// The game's own, opened by its first read. Only for this call. Null if there's none, or it can't be read.
+    /// The game's own, opened on the first read. Only for this call. Null if missing or unreadable.
     original: ?ByteReader,
 }
 
 /// The game's assets, as reported by plugins. `GameFiles` has the files themselves. Any thread.
 trait Assets {
-    /// Adds a source of assets under `title`. `open` opens one by its ids, unpacked. It runs in tasks, several at once.
+    /// Adds a source under `title`. `open` opens an asset by its ids, unpacked, in tasks, several at once.
     fn addSource(title: string, options: AssetSourceOptions, open: ?fn(ids: []const AssetId) AssetError!ByteReader) ?AssetSource;
 
-    /// Opens one to read. What it is inside its archive, unpacked. Reading fails once its source is gone.
+    /// Opens an asset, unpacked from its archive. Reading fails once its source is gone.
     [Parks] fn open(number: u32) AssetError!ByteReader;
 
-    /// All of one.
     [Parks] fn read(number: u32) AssetError!Skry.Blob;
 
     /// Handles assets of these types. The newest handler wins.
     fn handle(types: []const AssetType, with: AssetHandler) ?Skry.Owned;
 
-    /// The items in an asset that can hold several. Empty if it's just one. `Unsupported` if nothing handles it.
+    /// The items in an asset that can hold several, else empty. `Unsupported` if nothing handles it.
     [Parks] fn items(number: u32) AssetError![]const AssetItem;
 
     /// The picture in an asset. `item` and `layer` pick one if it has several. `Unsupported` if nothing shows it.
@@ -458,24 +444,24 @@ trait Assets {
     /// The animation or skeleton in an asset, or in one of its items. `Unsupported` if nothing has it.
     [Parks] fn animation(number: u32, item: u64) AssetError!Animation;
 
-    /// All of one of the items in an asset, unpacked. `Unsupported` if its handler only shows them.
+    /// All of an item, unpacked. `Unsupported` if its handler only shows them.
     [Parks] fn readItem(number: u32, item: u64) AssetError!Skry.Blob;
 
-    /// The `Asset.number` of each that fits, in order. It can be hundreds of thousands.
+    /// The `Asset.number` of each match, in order. There can be hundreds of thousands.
     async fn find(query: AssetQuery) []const u32;
 
-    /// Gives the game `with` each time it loads `id`, whether that exists or not, until it's dropped. Paths match in any case.
-    /// The newest wins. What's loaded already stays.
+    /// Gives the game `with` when it loads `id`, existing or not, until dropped. Paths ignore case.
+    /// The newest wins. Loaded assets stay.
     fn replace(id: AssetId, with: AssetAnswer) ?Skry.Owned;
 
-    /// Asks `answer` each time the game loads one that fits, until it's dropped. It runs in a task as the game waits, so be quick,
-    /// and don't wait for the game. The newest that doesn't answer `nothing` wins.
+    /// Calls `answer` in a task when the game loads a match, until dropped. The game waits, so be quick and don't wait for it.
+    /// The newest answer but `nothing` wins.
     fn intercept(filter: AssetFilter, answer: fn(request: AssetRequest) AssetAnswer) ?Skry.Owned;
 
-    /// The `Asset.number` of the one with this id, if it exists. Quick. Paths match in any case.
+    /// The asset with this id, if it exists. Quick. Paths ignore case.
     fn withId(id: AssetId) ?u32;
 
-    /// The current details of each. Missing and removed ones are left out.
+    /// Current details. Missing and removed assets are left out.
     fn get(numbers: []const u32) []const Asset;
 
     /// The folders directly in `path`, by name. Empty for the top level. Doesn't count types in `without`.
@@ -487,12 +473,12 @@ trait Assets {
     /// Forgets learned names. They come back when the game uses them again.
     fn forgetNames(numbers: []const u32) void;
 
-    /// For every plugin, including ones that aren't installed.
+    /// For every plugin, installed or not.
     fn forgetAllNames() void;
 
     /// Goes up when anything here changes.
     fn changes() u32;
 
-    /// The last 4096 times any was asked for, oldest first.
+    /// The last 4096 requests, oldest first.
     fn activity() []const AssetActivity;
 }

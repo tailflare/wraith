@@ -1,4 +1,4 @@
-//! A file of the project's in its document. Edits go to the project right away, so they survive a crash. Runs `.wrs` files and marks errors.
+//! A project file's document. Edits save right away, to survive a crash. Runs `.wrs` files and marks errors.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -15,16 +15,15 @@ const units = @import("plugins_shared").units;
 
 const Editor = @This();
 
-/// Its name is its path.
+/// Named by the file's path.
 pub const subject = "wraith.workbench.file";
 pub const label = "Text";
 pub const icon = "file-code";
 
-/// Where to go in it.
 pub const To = struct {
     problem: ?W.FileProblem = null,
 
-    /// A byte of it.
+    /// In bytes.
     place: ?u32 = null,
 };
 
@@ -34,20 +33,17 @@ source: Source,
 marks: Marks,
 cursor: Cursor,
 
-/// The project's version at the last check.
 changes: ?u32 = null,
 
-/// The same for running files, and for the project's checks.
+/// Versions of the running files and the checks, as of the last check.
 ran: ?u32 = null,
 checked: ?u32 = null,
 
-/// Why the last couldn't be written, else empty.
 problem: lib_view.Text = .{},
 
-/// The available commands when it was last built.
 can: Can = .{},
 
-/// Why `file` can't be opened, if it can't.
+/// Fails if `file` can't be opened.
 pub fn check(shared: *const Shared, file: []const u8) !void {
     _ = try textOf(shared, file);
 }
@@ -63,7 +59,7 @@ pub fn open(f: *Editor, in: *Opened, to: ?To) !void {
     const a = shared.a;
     f.* = .{ .in = in, .shared = shared, .source = try .init(a, shared.api, in.name, try textOf(shared, in.name)), .marks = .init(a), .cursor = undefined };
     f.cursor = .init(shared, .{ .ctx = f, .source = &f.source, .changed = changed }, shared.declarations);
-    // A new one's caret starts at the end
+    // The caret starts at the end
     f.source.editor.select(.{ .start = 0, .end = 0 });
     f.mark();
     f.show(to orelse .{});
@@ -76,7 +72,6 @@ pub fn close(f: *Editor) void {
     f.problem.deinit();
 }
 
-/// With the keyboard in it.
 pub fn show(f: *Editor, to: To) void {
     const editor = f.source.editor;
     if (if (to.problem) |one| f.source.place(one).start else to.place) |at| {
@@ -105,7 +100,7 @@ pub fn seen(f: *Editor) void {
     if (!std.meta.eql(f.canDo(), f.can)) f.in.changed();
 }
 
-/// Picks up outside changes to it, and whether it's running.
+/// Checks for outside changes, and whether it's running.
 pub fn follow(f: *Editor) void {
     f.cursor.step();
     const ran = f.shared.running.changes;
@@ -166,7 +161,7 @@ fn copyPath(f: *Editor) void {
     f.shared.copy(f.path());
 }
 
-/// `stop` while it's running, and `stopped` while a thread is, as F5's for that then.
+/// `stopped` is set while a thread is, as F5 continues it.
 const Can = struct { run: bool = false, stop: bool = false, tweaks: bool = false, stopped: bool = false, undoes: u64 = 0 };
 
 fn mark(f: *Editor) void {
@@ -180,7 +175,7 @@ pub fn hasDetails(f: *const Editor) bool {
 }
 
 pub fn details(f: *Editor, a: std.mem.Allocator, ui: Ui.View) !void {
-    // An edit made here or undone, while the file itself isn't focused
+    // Catches edits made here or undone while the file isn't focused
     f.cursor.follow();
     try f.cursor.build(a, ui, f.path());
 }
@@ -190,13 +185,13 @@ fn changed(ctx: *anyopaque) void {
     f.write("Edit ", false);
 }
 
-/// Its first problem: from its last run if it hasn't been edited since, or else from the check.
+/// From its last run if it hasn't been edited since, or else the check.
 fn first(f: *const Editor) ?W.FileProblem {
     if (!f.marks.edited) if (f.shared.running.of(f.path())) |one| if (one.problems.len > 0) return one.problems.slice()[0];
     return f.shared.checks.first(f.path());
 }
 
-/// The first problem in the file. Clicking it goes there.
+/// Clicking it goes there.
 fn wrong(f: *Editor, a: std.mem.Allocator, ui: Ui.View, one: W.FileProblem) !void {
     const row = ui.with(.{ .key = .from("wrong") }).row();
     const said = one.message.slice();
@@ -204,7 +199,7 @@ fn wrong(f: *Editor, a: std.mem.Allocator, ui: Ui.View, one: W.FileProblem) !voi
     const text = row.with(.{ .tone = .danger, .grow = 1, .cut = true });
     if (one.line == 0) return text.text(said);
     text.text(units.say(a, "{s}:{d}: {s}", .{ std.fs.path.basenamePosix(file), one.line, said }));
-    // It may be read again before it's clicked
+    // It may be read again before the click
     const at: W.FileProblem = .{ .file = .from(try a.dupe(u8, file)), .line = one.line, .column = one.column, .message = .empty };
     row.press(try lib_view.handlers.press(a, goTo, .{ f.shared, at }));
 }
@@ -213,10 +208,10 @@ fn goTo(shared: *Shared, at: W.FileProblem) void {
     shared.edit = .{ .path = at.file.slice(), .problem = at };
 }
 
-/// A step to undo, `what` with the file's name, or more of the last if it `goes_on`.
+/// One undo step, named `what` and the file. `goes_on` extends the last.
 fn write(f: *Editor, what: []const u8, goes_on: bool) void {
     f.problem.clear();
-    // What it ran into says nothing of it now
+    // The last run's errors may no longer apply
     f.marks.edited = true;
     f.tryWrite(what, goes_on) catch |err| f.problem.set(f.shared.a, f.shared.why(err)) catch {};
     f.in.changed();

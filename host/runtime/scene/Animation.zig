@@ -1,4 +1,4 @@
-//! `Wraith.Animations`: animations in memory, whole, so any time of one can be had at once.
+//! `Wraith.Animations`: whole animations in memory, readable at any time.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -22,13 +22,13 @@ pub const Made = skry.Result(W.AnimationError, W.Animation);
 thing: Things.Thing,
 is: *Data,
 
-/// What every plugin's of one shares.
+/// Shared by every plugin that has it.
 const Data = struct {
     refs: atomic.RefCount(u32) = .init(1),
     arena: std.heap.ArenaAllocator,
     info: W.AnimationInfo,
 
-    /// Every bone's in the first frame, then in the next.
+    /// All bones in the first frame, then in the next.
     places: []const Place,
 
     fn release(d: *Data) void {
@@ -38,7 +38,7 @@ const Data = struct {
     }
 };
 
-/// Half the size of a `W.Transform`, as there are many.
+/// Half the size of a `W.Transform`.
 const Place = struct {
     position: math.Vec3f,
     rotation: math.Quatf,
@@ -57,7 +57,7 @@ const Place = struct {
     }
 };
 
-/// `is` is its from here, even if it fails.
+/// Takes ownership of `is`, even on failure.
 fn create(things: *Things, is: *Data) error{ OutOfMemory, Closing }!W.Animation {
     errdefer is.release();
     const x = try gpa.create(Animation);
@@ -67,7 +67,7 @@ fn create(things: *Things, is: *Data) error{ OutOfMemory, Closing }!W.Animation 
     return .from(x);
 }
 
-/// Keeps it until none of its plugin's code runs, as it may be in use.
+/// Nothing, as its plugin may still use it. It's freed once the plugin stops.
 fn end(_: *Things.Thing) void {}
 
 fn destroy(t: *Things.Thing) void {
@@ -76,7 +76,7 @@ fn destroy(t: *Things.Thing) void {
     gpa.destroy(x);
 }
 
-/// Moves one from another plugin to `to`. That plugin must not be able to unload meanwhile.
+/// Moves another plugin's animation to `to`. That plugin must not unload meanwhile.
 pub fn handOver(given: W.Animation, to: *Things) error{ OutOfMemory, Closing, NotOurs }!W.Animation {
     defer given.drop();
     if (given.table != &W.Animation.Impl(Animation).table) return error.NotOurs;
@@ -100,8 +100,6 @@ fn makeData(what: W.AnimationInfo, places: []const W.Transform) error{ OutOfMemo
     return d;
 }
 
-// `Wraith.Animation`
-
 pub fn drop(x: *Animation) void {
     x.thing.drop();
 }
@@ -118,7 +116,7 @@ pub fn pose(x: *Animation, time: f64) []const Mat4d {
 fn poseIn(x: *const Animation, a: std.mem.Allocator, time: f64) error{OutOfMemory}![]Mat4d {
     const bones = x.is.info.bones.slice();
     const last: f64 = @floatFromInt(x.is.info.frames - 1);
-    // Not a number is the start
+    // NaN is the start
     const at = @min(@max(time * x.is.info.frameRate, 0), last);
     const frame: usize = @trunc(at);
     const part: f32 = @floatCast(at - @floor(at));
@@ -132,7 +130,7 @@ fn poseIn(x: *const Animation, a: std.mem.Allocator, time: f64) error{OutOfMemor
     return out;
 }
 
-/// A plugin's `Things`, as its `Wraith.Animations`.
+/// Points to the plugin's `Things`.
 pub const Api = opaque {
     pub fn make(x: *Api, what: W.AnimationInfo, places: []const W.Transform) Made {
         const things: *Things = @ptrCast(@alignCast(x));
@@ -148,7 +146,7 @@ pub const Api = opaque {
 pub const tests = struct {
     const testing = std.testing;
 
-    /// Two bones, whose first goes from 0 to 10 along x and turns a quarter about z.
+    /// The first bone goes from 0 to 10 along x, and turns a quarter about z.
     pub fn sample(animations: W.Animations) !W.Animation {
         const h = @sqrt(0.5);
         const none: math.Quatd = .init(0, 0, 0, 1);

@@ -1,4 +1,4 @@
-//! CRI's `.awb`: sounds by number. One's also in an `.acb`, for those it doesn't stream.
+//! CRI's `.awb`: sounds by number. An `.acb` embeds one for sounds it doesn't stream.
 
 const std = @import("std");
 const reading = @import("../reading.zig");
@@ -8,7 +8,7 @@ const Awb = @This();
 
 sounds: []const Sound,
 
-/// Part of the key of those that are encrypted. 0 for none.
+/// For encrypted sounds. 0 for none.
 key: u16,
 
 pub const Sound = struct { id: u32, at: u64, size: u64 };
@@ -23,7 +23,7 @@ pub fn read(a: std.mem.Allocator, file: anytype) reading.Error!Awb {
     const count: u64 = int(u32, head, 8);
     const alignment = @max(1, int(u16, head, 12));
     if (wide == 0 or wide > 8 or id_wide == 0 or id_wide > 4) return error.Unreadable;
-    // Their ids, then where each starts, and the last ends
+    // Ids, starts, then the last end
     const table = try reading.read(a, file, 16, count * id_wide + (count + 1) * wide);
     defer a.free(table);
     const sounds = try a.alloc(Sound, @intCast(count));
@@ -54,7 +54,7 @@ fn small(bytes: []const u8) u64 {
 
 const head_size: u32 = 32;
 
-/// What's before the sound in an `.awb` with only it, whose key is `key`.
+/// For an `.awb` with one sound.
 pub fn headFor(size: u32, key: u16) [head_size]u8 {
     var out: [head_size]u8 = @splat(0);
     out[0..8].* = "AFS2".* ++ .{ 2, 4, 2, 0 };
@@ -71,7 +71,7 @@ const tests = struct {
 
     test "an awb's sounds are found, past what aligns them" {
         const a = testing.allocator;
-        // Ids of 2 bytes and places of 4: sound 5, `abc`, and sound 6, `de`
+        // 2-byte ids, 4-byte offsets: sound 5 is `abc`, 6 is `de`
         const file: []const u8 = "AFS2\x02\x04\x02\x00" ++ "\x02\x00\x00\x00\x10\x00\x34\x12" ++ "\x05\x00\x06\x00" ++ "\x20\x00\x00\x00" ++ "\x23\x00\x00\x00" ++ "\x32\x00\x00\x00" ++ "abc" ++ "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++ "de";
         var awb: Awb = try .read(a, file);
         defer awb.deinit(a);

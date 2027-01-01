@@ -15,7 +15,7 @@ const Plugin = struct {
     api: W.Api = .none,
     heaps: Workbench.Heaps = undefined,
 
-    /// Exists as long as the workbench, whose window may never be opened.
+    /// Lives as long as the plugin, as its window may never open.
     project: Edits = undefined,
     workbench: ?*Workbench = null,
 

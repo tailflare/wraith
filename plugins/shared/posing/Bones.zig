@@ -19,10 +19,10 @@ selection: W.Selection,
 
 search: lib_view.Text = .{},
 
-/// Rows folded or opened by the player. A model on another's starts folded, and the rest open.
+/// Folded or opened by the player. A model on another starts folded, and the rest open.
 turned: std.hash_map.Auto(u64, void) = .empty,
 
-/// The picks it has opened to, by the selection's `changes`.
+/// The selection's `changes` when it last opened to the picks.
 opened_to: ?u64 = null,
 
 rows: lib_view.Tree(Row),
@@ -35,7 +35,6 @@ models: std.ArrayList(W.EntityId) = .empty,
 
 under: []const Under = &.{},
 
-/// The selected rows' keys.
 chosen: []const u64 = &.{},
 
 /// The keys of the models with a selected bone.
@@ -45,7 +44,7 @@ lit: []const u64 = &.{},
 arranged: u64 = 0,
 seen: u64 = 0,
 
-/// Counts what it has to be built again for.
+/// Counts changes that need a rebuild.
 turns: u64 = 0,
 
 const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, alias: ?[]const u8 = null, posed: bool, has_ik: bool = false };
@@ -64,12 +63,11 @@ pub fn deinit(b: *Bones) void {
     b.arena.deinit();
 }
 
-/// No part has one as high.
+/// No part's ID has the top bit set.
 fn keyOf(entity: W.EntityId, part: ?W.PartId) u64 {
     return if (part) |id| @backingInt(id) else @as(u64, @backingInt(entity)) | (1 << 63);
 }
 
-/// Reads the current selection.
 fn gather(b: *Bones) !void {
     b.rows.cut(0);
     _ = b.arena.reset(.retain_capacity);
@@ -123,7 +121,7 @@ pub fn build(b: *Bones, ui: Ui.View) void {
     t.folded(.init(b, setFolded));
 }
 
-/// Unfolds all that `pick` is in.
+/// Unfolds everything `pick` is in.
 fn openTo(b: *Bones, scene: W.Scene, v: W.SceneView, pick: W.Pick) !void {
     var entity = pick.entity;
     var part = pick.part.get();
@@ -144,7 +142,7 @@ fn openTo(b: *Bones, scene: W.Scene, v: W.SceneView, pick: W.Pick) !void {
     }
 }
 
-/// A model on another's starts folded.
+/// A model on another starts folded.
 fn unfold(b: *Bones, entity: W.EntityId, is_on: bool) !void {
     const key = keyOf(entity, null);
     if (is_on) try b.turned.put(b.a, key, {}) else _ = b.turned.remove(key);
@@ -152,13 +150,19 @@ fn unfold(b: *Bones, entity: W.EntityId, is_on: bool) !void {
 
 fn underOf(a: std.mem.Allocator, scene: W.Scene, v: W.SceneView) ![]const Under {
     var out: std.ArrayList(Under) = .empty;
-    for (v.entities()) |*one| {
-        if (one.parent == W.game_entity or one.parent == one.entity) continue;
-        if (scene.components(W.Skeleton).read(v, one.entity) == null or scene.components(W.Skeleton).read(v, one.parent) == null) continue;
-        const joint = if (scene.components(W.Parent).read(v, one.entity)) |x| x.bone.get() else null;
-        try out.append(a, .{ .entity = one.entity, .name = try a.dupe(u8, one.name.slice()), .on = one.parent, .bone = joint });
+    for (v.having(W.Skeleton)) |one| {
+        const on = parentOf(scene, v, one) orelse continue;
+        if (scene.components(W.Skeleton).read(v, on.entity) == null) continue;
+        try out.append(a, .{ .entity = one, .name = try pose.nameOf(a, scene, v, one), .on = on.entity, .bone = on.bone.get() });
     }
     return out.items;
+}
+
+/// The model it's attached to, if that has bones too. Null for the game.
+fn parentOf(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?W.Parent {
+    const on = scene.components(W.Parent).read(v, entity) orelse return null;
+    if (on.entity == W.game_entity or on.entity == entity or scene.components(W.Skeleton).read(v, entity) == null) return null;
+    return on.*;
 }
 
 /// Its row, its bones, and what's attached to them.
@@ -179,7 +183,7 @@ fn model(b: *Bones, v: W.SceneView, entity: W.EntityId, name: []const u8, depth:
     var i = bones.len;
     while (i > 0) {
         i -= 1;
-        // What only follows another's isn't its own to pose
+        // A bone that only copies another can't be posed
         if (bones[i].copies.get() != null) continue;
         const on = if (bones[i].parent.get()) |p| (if (p < i and bones[p].copies.get() == null) &tree.first[p] else &tops) else &tops;
         tree.next[i] = on.*;
@@ -216,7 +220,7 @@ fn bone(b: *Bones, v: W.SceneView, tree: *const Bony, i: u32, depth: u32, is_see
     while (it) |at| : (it = tree.next[at]) try b.bone(v, tree, at, depth + 1, is_open);
 }
 
-/// Adds a folded one's bones and attachments, without rows.
+/// A folded model and what's attached, without rows.
 fn unseen(b: *Bones, entity: W.EntityId) error{OutOfMemory}!void {
     if (std.mem.findScalar(W.EntityId, b.models.items, entity) != null) return;
     try b.models.append(b.arena.allocator(), entity);
@@ -255,7 +259,7 @@ fn choose(b: *Bones, keys: []const u64) !void {
     b.selection.set(@as([]const W.Pick, picks.items));
 }
 
-/// It's lit where it is in the game.
+/// Lights it up in the game.
 fn setHovered(b: *Bones, key: ?u64) void {
     const one = b.rows.find(key orelse return b.marks.light(null)) orelse return b.marks.light(null);
     b.marks.light(.{ .entity = one.entity, .part = if (one.part) |id| .from(id) else .none });
@@ -287,7 +291,7 @@ fn hashOf(b: *const Bones, v: W.SceneView) u64 {
     return h.final();
 }
 
-/// Changes when it has to be built again, but for the selection. Each frame.
+/// Changes when it needs a rebuild, except for the selection. Each frame.
 pub fn changes(b: *Bones) u64 {
     const v = b.api.scene().view();
     if (v.table != null) {
@@ -297,17 +301,18 @@ pub fn changes(b: *Bones) u64 {
     return b.turns;
 }
 
-/// Whether the attachments have changed since it was built.
+/// The attachments changed since the last build.
 fn isOld(b: *Bones, v: W.SceneView) bool {
     if (b.hashOf(v) != b.arranged) return true;
     const now = v.changes();
     if (now == b.seen) return false;
     b.seen = now;
     var count: usize = 0;
-    for (v.entities()) |*one| {
-        if (std.mem.findScalar(W.EntityId, b.models.items, one.parent) == null or one.parent == one.entity) continue;
-        if (b.api.scene().components(W.Skeleton).read(v, one.entity) == null) continue;
-        if (std.mem.findScalar(W.EntityId, b.models.items, one.entity) == null) return true;
+    const scene = b.api.scene();
+    for (v.having(W.Skeleton)) |one| {
+        const on = parentOf(scene, v, one) orelse continue;
+        if (std.mem.findScalar(W.EntityId, b.models.items, on.entity) == null) continue;
+        if (std.mem.findScalar(W.EntityId, b.models.items, one) == null) return true;
         count += 1;
     }
     var had: usize = 0;

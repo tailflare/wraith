@@ -1,5 +1,3 @@
-//! The ways to look for values of each kind.
-
 const std = @import("std");
 const kinds = @import("../../kinds.zig");
 const isNumber = kinds.isNumber;
@@ -10,7 +8,7 @@ pub const Way = struct {
     is: W.SearchCompare,
     label: []const u8,
 
-    /// How many values it's given.
+    /// How many values the player types.
     given: u2 = 0,
 
     /// It compares with the last value, so it can't be first.
@@ -38,7 +36,7 @@ pub fn wayOf(is: W.SearchCompare) *const Way {
     } else &all[0];
 }
 
-/// Whether values of `kind` can be looked for by it, first or once some are found.
+/// This way works for values of `kind`. `begun` is false for the first pass.
 pub fn fits(is: W.SearchCompare, kind: W.ValueKind, begun: bool) bool {
     const way = wayOf(is);
     if (if (begun) is == .unknown else way.before) return false;
@@ -49,7 +47,7 @@ pub fn fits(is: W.SearchCompare, kind: W.ValueKind, begun: bool) bool {
     };
 }
 
-/// Which of two values is bigger, each as its first 8 bytes.
+/// Compares values by their first 8 bytes.
 pub fn order(o: *const W.SearchOptions, x: u64, y: u64) std.math.Order {
     const big = o.bigEndian and hasOrder(o.kind);
     const a = if (big) turned(o.kind, x) else x;
@@ -75,7 +73,7 @@ fn of(comptime T: type, a: u64, b: u64) std.math.Order {
     const x: T = @bitCast(@as(Bits, @truncate(a)));
     const y: T = @bitCast(@as(Bits, @truncate(b)));
     if (@typeInfo(T) == .float) {
-        // Any that aren't numbers go last
+        // NaNs go last
         if (x != x or y != y) return std.math.order(@intFromBool(x != x), @intFromBool(y != y));
     }
     return std.math.order(x, y);

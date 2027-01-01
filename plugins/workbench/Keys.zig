@@ -1,4 +1,4 @@
-//! The workbench's keys, as the player has them. The tool's thread's.
+//! The player's keys for the workbench. Tool's thread only.
 
 const std = @import("std");
 const Copied = @import("shared_settings").Keys;

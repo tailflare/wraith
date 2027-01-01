@@ -1,4 +1,4 @@
-//! Breakpoints: all there are, whoever put them there.
+//! Every breakpoint, whoever added it.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -20,10 +20,8 @@ shared: *Shared,
 rows: listing.Rows(Row),
 seeing: problem.Seeing = .{},
 
-/// The address of a new one is being typed.
 adding: bool = false,
 
-/// How many times that's been started.
 asked: u64 = 0,
 typed: lib_view.Text = .{},
 
@@ -38,7 +36,6 @@ const columns = [_]Ui.Column{
 };
 
 const Row = struct {
-    /// Its id.
     key: u64,
 
     is: W.Breakpoint,
@@ -99,7 +96,7 @@ pub fn close(x: *Breakpoints) void {
     x.typed.deinit();
 }
 
-/// While it isn't seen too.
+/// Call while hidden too.
 pub fn follow(x: *Breakpoints) void {
     const n = x.shared.debugging.breakpoints.len;
     x.view.count(if (n > 0) n else null);
@@ -114,7 +111,7 @@ pub fn build(x: *Breakpoints, a: std.mem.Allocator, ui: Ui.View) !void {
     ui.live(described.often, .init(x, list));
     const corner = ui.corner();
     if (x.adding) {
-        // Its own each time, so it has the keyboard again
+        // A new key each time, to get the keyboard again
         corner.with(.{ .key = .from(std.mem.asBytes(&x.asked)), .width = 250, .on = true }).field("An address, a name or game.exe+0x1234", x.typed.get(), .init(x, setTyped), .init(x, add), .none);
         corner.with(.{ .key = .from("stop"), .tone = .quiet, .icon = .from("x"), .tip = .from("Cancel") }).button("", .init(x, stopAsking));
     } else corner.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("By address or name. You can also add one from the disassembly") }).button("Add", .init(x, ask));
@@ -172,7 +169,7 @@ fn setTyped(x: *Breakpoints, text: []const u8) void {
     x.typed.set(x.shared.a, text) catch {};
 }
 
-/// With Enter. It's asked for again if it can't be there.
+/// Asks again if a breakpoint can't be there.
 fn add(x: *Breakpoints, text: []const u8) void {
     if (x.shared.debugging.add(text)) x.adding = false else x.asked += 1;
 }
@@ -191,7 +188,6 @@ fn take(x: *Breakpoints) !void {
 
 const Change = union(enum) { on: bool, stop: W.StopMode, kind: W.BreakpointKind, gone };
 
-/// Changes the selected ones.
 fn change(x: *Breakpoints, to: Change) void {
     const d = &x.shared.debugging;
     for (x.rows.shown.items) |row| {

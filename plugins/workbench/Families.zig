@@ -1,4 +1,4 @@
-//! The menu after the game's name in the status bar, with which game of each family this is. Found by exe, or chosen by the player.
+//! The status bar's menu for which game of each family this is. Detected by exe, or chosen.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -8,12 +8,10 @@ const skry = @import("wraith").skry;
 
 const Families = @This();
 
-/// Picked for none of them.
 const none = -1;
 
 api: W.Api,
 
-/// The value of `targets.changes` this is from.
 at: ?u32 = null,
 
 arena: std.heap.ArenaAllocator,
@@ -24,7 +22,7 @@ const Choice = struct { value: i64, label: []const u8 };
 const One = struct {
     name: []const u8,
 
-    /// In order. If there's an override but nothing detected, `none` is last, to undo it.
+    /// In order. `none` is last if there's an override but nothing detected.
     choices: []const Choice,
     now: ?i64,
     found: ?i64,
@@ -47,7 +45,6 @@ fn read(f: *Families) !void {
     const sets = f.api.targets().sets();
     var all: std.ArrayList(One) = try .initCapacity(a, sets.len);
     for (sets) |s| {
-        // There's nothing to pick
         if (s.tags.len == 1 and s.found.optional() != null) continue;
         const current = nth(s.tags.slice(), s.current);
         const found = nth(s.tags.slice(), s.found);
@@ -66,7 +63,7 @@ fn nth(tags: []const skry.String, tag: skry.String) ?i64 {
     return null;
 }
 
-/// Adds its menu, named after what's picked, if there's any to pick. Handlers are in `a`.
+/// Only if there's something to pick. Handlers are in `a`.
 pub fn build(f: *Families, a: std.mem.Allocator, ui: Ui.View) !void {
     try f.read();
     if (f.all.len == 0) return;
@@ -81,7 +78,6 @@ pub fn build(f: *Families, a: std.mem.Allocator, ui: Ui.View) !void {
     }
 }
 
-/// Each family's pick, in `a`.
 fn said(f: *const Families, a: std.mem.Allocator) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     for (f.all) |*one| {

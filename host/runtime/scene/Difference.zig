@@ -8,7 +8,7 @@ const Field = @import("../settings/Field.zig");
 const Unit = lang.Unit;
 const Allocator = std.mem.Allocator;
 
-/// `now` as `from` becomes `to`, all of one type, in `a` with its text and lists still theirs.
+/// `now` with the change from `from` to `to`, in `a`. Text and lists are shared.
 pub fn of(a: Allocator, now: dyn.Value, from: dyn.Value, to: dyn.Value) error{OutOfMemory}!dyn.Value {
     const out = try dyn.fill.make(a, now.unit, now.variant, now.type);
     put(out, now);
@@ -17,7 +17,7 @@ pub fn of(a: Allocator, now: dyn.Value, from: dyn.Value, to: dyn.Value) error{Ou
     return out;
 }
 
-/// `now`, with what's still as in `with` as it is in `was`.
+/// `now` with every part that still matches `with` set back to `was`.
 pub fn back(a: Allocator, now: dyn.Value, with: dyn.Value, was: dyn.Value) error{OutOfMemory}!dyn.Value {
     const out = try dyn.fill.make(a, now.unit, now.variant, now.type);
     put(out, now);
@@ -30,7 +30,7 @@ fn undo(x: dyn.Value, with: dyn.Value, was: dyn.Value) dyn.Value.Error!void {
     switch (x.kind()) {
         .array => for (0..@intCast(try x.len())) |i| try undo(try x.element(i), try with.element(i), try was.element(i)),
         .@"struct" => {
-            // No part of one means anything alone
+            // A quaternion only changes as a whole
             if (isQuat(x.unit.decl(x.decl().?).name)) return;
             if (try x.base()) |b| try undo(b, (try with.base()).?, (try was.base()).?);
             for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) try undo(try x.field(@intCast(i)), try with.field(@intCast(i)), try was.field(@intCast(i)));
@@ -61,12 +61,12 @@ fn move(x: dyn.Value, from: dyn.Value, to: dyn.Value) dyn.Value.Error!void {
         .@"struct" => {
             const name = x.unit.decl(x.decl().?).name;
             if (isQuat(name)) return turn(x, from, to);
-            // No part of one means anything alone
+            // A matrix only changes as a whole
             if (std.mem.eql(u8, name, "Wraith.Math.Mat4f") or std.mem.eql(u8, name, "Wraith.Math.Mat4d")) return;
             if (try x.base()) |b| try move(b, (try from.base()).?, (try to.base()).?);
             const fields = try x.fields();
             for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null and inOf(x, f) == null) try move(try x.field(@intCast(i)), try from.field(@intCast(i)), try to.field(@intCast(i)));
-            // After the rotations they're in
+            // After the rotations they're relative to
             for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) if (inOf(x, f)) |r| {
                 const n: u32 = @intCast(i);
                 try inAxes(try x.field(n), try from.field(n), try to.field(n), try x.field(r), try to.field(r));
@@ -76,7 +76,7 @@ fn move(x: dyn.Value, from: dyn.Value, to: dyn.Value) dyn.Value.Error!void {
     }
 }
 
-/// `now` with the edit from `from` to `to` applied. `dragged` numbers move by the same amount, others are set.
+/// Applies the edit from `from` to `to`. `dragged` numbers move by the same amount, others are set.
 pub fn along(a: Allocator, now: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool) error{OutOfMemory}!dyn.Value {
     const out = try dyn.fill.make(a, now.unit, now.variant, now.type);
     put(out, now);
@@ -84,7 +84,7 @@ pub fn along(a: Allocator, now: dyn.Value, from: dyn.Value, to: dyn.Value, dragg
     return out;
 }
 
-/// `said` is about the field containing it.
+/// `said` is the containing field's attributes.
 fn follow(x: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool, said: []const Unit.Attribute) dyn.Value.Error!void {
     if (try dyn.equal(from, to)) return;
     switch (x.kind()) {
@@ -116,7 +116,7 @@ fn isQuat(name: []const u8) bool {
     return std.mem.eql(u8, name, "Wraith.Math.Quatf") or std.mem.eql(u8, name, "Wraith.Math.Quatd");
 }
 
-/// The index of the rotation a `Vec3f` or `Vec3d` field's `In`.
+/// The index of the rotation named by the field's `In`.
 fn inOf(x: dyn.Value, f: Unit.Field) ?u32 {
     const named = switch (Field.argument(x.unit.attribute(f.attributes, "Wraith.In") orelse return null, 0) orelse return null) {
         .name => |n| n,
@@ -137,9 +137,9 @@ fn isNamed(u: *const Unit, t: Unit.TypeId, name: []const u8) bool {
     };
 }
 
-/// Moved as far as from `from` to `to`, in the axes of `turning` as `turned` had them.
+/// Moves `x` by the same change, turned from `turned`'s axes to `turning`'s.
 fn inAxes(x: dyn.Value, from: dyn.Value, to: dyn.Value, turning: dyn.Value, turned: dyn.Value) dyn.Value.Error!void {
-    // Unturned, each part's restored exactly
+    // Not turned, so restore each part exactly
     if (std.mem.eql(u8, bytes(turning), bytes(turned))) return move(x, from, to);
     if (x.size() == @sizeOf(math.Vec3d)) moveIn(f64, x, from, to, turning, turned) else moveIn(f32, x, from, to, turning, turned);
 }
@@ -151,7 +151,6 @@ fn moveIn(comptime T: type, x: dyn.Value, from: dyn.Value, to: dyn.Value, turnin
     as(math.Vec3(T), x).* = as(math.Vec3(T), x).add(quatAs(T, turning).rotate(local));
 }
 
-/// Either precision of rotation, as `T`.
 fn quatAs(comptime T: type, x: dyn.Value) math.Quat(T) {
     return if (x.size() == @sizeOf(math.Quatd)) as(math.Quatd, x).cast(T) else as(math.Quatf, x).cast(T);
 }
@@ -164,7 +163,7 @@ fn as(comptime T: type, x: dyn.Value) *T {
     return @ptrCast(@alignCast(x.ptr));
 }
 
-/// By the same turn, about its own axes.
+/// Turns `x` as `from` turned to `to`, about its own axes.
 fn turn(x: dyn.Value, from: dyn.Value, to: dyn.Value) void {
     if (x.size() == @sizeOf(math.Quatd)) turnAs(math.Quatd, x, from, to) else turnAs(math.Quatf, x, from, to);
 }

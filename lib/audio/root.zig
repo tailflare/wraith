@@ -1,4 +1,4 @@
-//! Sound files decoded a part at a time, to floats with their channels next to each other.
+//! Decodes sound files a part at a time, to interleaved floats.
 
 const std = @import("std");
 
@@ -17,16 +17,15 @@ pub const Info = struct {
     /// In frames.
     length: u64,
 
-    /// Which speakers its channels are for, as Windows' `dwChannelMask`. 0 if it doesn't say.
+    /// Windows' `dwChannelMask`. 0 if the file doesn't say.
     speakers: u32 = 0,
 
-    /// How many recordings are side by side in its channels.
+    /// Recordings side by side in its channels.
     layers: u16 = 1,
 
-    /// The part that repeats, if its file says.
     loop: ?Loop = null,
 
-    /// In frames. `end` is after its last.
+    /// In frames. `end` is one past the last.
     pub const Loop = struct { start: u64, end: u64 };
 
     /// Once its layers are mixed.
@@ -38,7 +37,7 @@ pub const Info = struct {
     }
 };
 
-/// Adds up the layers of `samples`, `channels` in all, into `out`, each going from its volume in `from` to that in `to`.
+/// `samples` has `channels` in all. Each layer's volume goes from `from` to `to`.
 pub fn mix(samples: []align(1) const f32, channels: usize, from: []const f32, to: []const f32, out: []align(1) f32) void {
     const wide = channels / from.len;
     const frames = out.len / wide;
@@ -58,11 +57,10 @@ pub const Error = error{
     /// Damaged, cut short, or not a sound.
     Unreadable,
 
-    /// A format there's no decoder for.
     Unsupported,
 };
 
-/// A file that's decoded as it's read. One thread at a time.
+/// Decodes a file as it's read. One thread at a time.
 pub const Decoder = union(enum) {
     wav: Wav,
     vorbis: Vorbis,
@@ -70,33 +68,30 @@ pub const Decoder = union(enum) {
     vgmstream: Vgmstream,
     media: Media,
 
-    /// What a file doesn't say. With either, its channels stay in the file's order.
+    /// What the file doesn't say. Setting either keeps its channels in the file's order.
     pub const Options = struct {
         layers: u32 = 1,
 
-        /// 0 for its format's.
+        /// 0 for the format's usual ones.
         speakers: u32 = 0,
     };
 
-    /// What decodes a file.
     pub const Kind = union(enum) {
-        /// Windows' too, for a codec we don't have.
+        /// Uses Windows for codecs we don't have.
         wav,
 
         vorbis,
         opus,
 
-        /// FMOD's.
         fsb,
 
-        /// Windows' Media Foundation.
         media,
 
-        /// Its format, as `Vgmstream.open` takes it.
+        /// The format, as `Vgmstream.open` takes it.
         vgmstream: []const u8,
     };
 
-    /// `file` has to last until `close`.
+    /// `file` must last until `close`.
     pub fn open(a: std.mem.Allocator, file: []const u8, kind: Kind, options: Options) Error!Decoder {
         var d: Decoder = switch (kind) {
             .wav => if (Wav.parse(file)) |wav| .{ .wav = wav } else |err| if (err == error.Unsupported) .{ .media = try .open(a, file) } else return err,
@@ -134,7 +129,7 @@ pub const Decoder = union(enum) {
         };
     }
 
-    /// What its samples are in, like `Ogg Vorbis`. It lasts until `close`.
+    /// Like `Ogg Vorbis`. Valid until `close`.
     pub fn codec(d: *const Decoder) []const u8 {
         return switch (d.*) {
             .vorbis => "Ogg Vorbis",
@@ -144,7 +139,7 @@ pub const Decoder = union(enum) {
         };
     }
 
-    /// Reads from frame `at` and returns how many there were. `out` has room for whole frames.
+    /// Returns how many frames it got, from `at`. `out` must hold whole frames.
     pub fn read(d: *Decoder, at: u64, out: []f32) usize {
         return switch (d.*) {
             inline else => |*x| x.read(at, out),
@@ -168,7 +163,7 @@ const tests = struct {
     }
 
     test "layers add up, each fading to its volume" {
-        // Two stereo ones, over two frames
+        // Two stereo layers, over two frames
         const samples = [_]f32{ 1, 2, 10, 20, 1, 2, 10, 20 };
         var out: [4]f32 = undefined;
         mix(&samples, 4, &.{ 1, 0 }, &.{ 1, 0 }, &out);

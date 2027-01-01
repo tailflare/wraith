@@ -1,4 +1,4 @@
-//! Freecam's strip along the bottom of the game: the camera's numbers, and what can be done with it.
+//! Freecam's strip along the bottom: the camera's numbers and actions.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -9,8 +9,6 @@ const W = wraith.Wraith;
 
 const FreecamStrip = @This();
 
-const degrees = 180.0 / std.math.pi;
-
 freecam: *Freecam,
 panel: W.Panel = .none,
 
@@ -19,7 +17,7 @@ pub fn open(s: *FreecamStrip) !void {
     if (s.panel.table == null) return error.Closing;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn close(s: *FreecamStrip) void {
     s.panel.drop();
     s.panel = .none;
@@ -33,8 +31,8 @@ fn contents(s: *FreecamStrip, ui: Ui.View) void {
     const f = s.freecam;
     const row = ui.with(.{ .spacing = 12 }).row();
     if (f.viewNow()) |view| {
-        if (view.fov.get()) |fov| cell(row, "fov", "Field of view").number("", tenths(fov * degrees), .{ .min = 5, .max = 150, .step = 1, .unit = .from("°") }, .init(s, setFov));
-        cell(row, "roll", "Roll").number("", tenths(view.angles.z * degrees), .{ .min = -180, .max = 180, .step = 0.5, .unit = .from("°") }, .init(s, setRoll));
+        if (view.fov.get()) |fov| cell(row, "fov", "Field of view").number("", tenths(std.math.radiansToDegrees(fov)), .{ .min = 5, .max = 150, .step = 1, .unit = .from("°") }, .init(s, setFov));
+        cell(row, "roll", "Roll").number("", tenths(std.math.radiansToDegrees(view.angles.z)), .{ .min = -180, .max = 180, .step = 0.5, .unit = .from("°") }, .init(s, setRoll));
     }
     cell(row, "speed", "Speed").number("", f.flying.get().speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(s, setSpeed));
     row.with(.{ .key = .from("rest"), .grow = 1 }).gap();
@@ -48,7 +46,6 @@ fn contents(s: *FreecamStrip, ui: Ui.View) void {
     does.with(.{ .key = .from("close"), .icon = .from("x"), .tip = .from("Turns Freecam off and puts everything back") }).button("", .init(f, Freecam.turnOff));
 }
 
-/// One value, under its label.
 fn cell(row: Ui.View, key: []const u8, label: []const u8) Ui.View {
     const in = row.with(.{ .key = .from(key), .spacing = 2, .width = 108 }).column();
     in.with(.{ .tone = .soft, .size = .small }).text(label);
@@ -61,13 +58,13 @@ fn tenths(x: f64) f64 {
 
 fn setFov(s: *FreecamStrip, to: f64) void {
     var view = s.freecam.viewNow() orelse return;
-    view.fov = .from(to / degrees);
+    view.fov = .from(std.math.degreesToRadians(to));
     s.freecam.setView(view);
 }
 
 fn setRoll(s: *FreecamStrip, to: f64) void {
     var view = s.freecam.viewNow() orelse return;
-    view.angles.z = to / degrees;
+    view.angles.z = std.math.degreesToRadians(to);
     s.freecam.setView(view);
 }
 

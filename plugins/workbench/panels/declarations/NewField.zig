@@ -1,4 +1,4 @@
-//! The box for adding a field or enum member, or changing a field's type. Shows errors and stays open until it's valid or cancelled. Tool thread only.
+//! The box for a new field or member, or a field's type. Stays open until valid or cancelled. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,25 +14,24 @@ const Text = lib_view.Text;
 
 const NewField = @This();
 
-/// Has what `asked` is of.
+/// Holds `asked`.
 arena: std.heap.ArenaAllocator,
 asked: ?Asked = null,
 name: Text = .{},
 type: Text = .{},
 
-/// The offset for a struct's field, or empty to put it last.
+/// Empty to go last.
 offset: Text = .{},
 
-/// A member's, empty for one past the last.
+/// Empty for one past the last.
 value: Text = .{},
 
-/// Why the typed text isn't valid, or empty.
 problem: Text = .{},
 
-/// How many times it's been opened. Focuses the first box, or the type's after an error.
+/// Times opened. Focuses the first box, or the type's after an error.
 times: u64 = 0,
 
-/// Types matching the typed text, and the memory for its rows, until the next build.
+/// Types matching the typed text, until the next build.
 fits: []const []const u8 = &.{},
 made: std.mem.Allocator = undefined,
 
@@ -47,7 +46,7 @@ const Asked = struct {
 
 const wide = 460;
 
-/// As much of the types that fit is seen at once.
+/// Height of the list of types. The rest scroll.
 const listed_h = 168;
 const listed_row = 24;
 
@@ -56,7 +55,7 @@ pub fn deinit(n: *NewField) void {
     n.arena.deinit();
 }
 
-/// Asks for what `row` adds to `of`, or replaces, with its starting name and value.
+/// Opens the box to add to `of`, or replace `row`, with a starting name and value.
 pub fn ask(n: *NewField, what: What, row: Rows.Row, of: Building.Of, name: []const u8, is: []const u8) !void {
     const a = n.arena.child_allocator;
     n.asked = null;
@@ -77,7 +76,7 @@ pub fn ask(n: *NewField, what: What, row: Rows.Row, of: Building.Of, name: []con
     n.times += 1;
 }
 
-/// Over everything in the window, while it's asking.
+/// Covers the whole window while open.
 pub fn build(n: *NewField, x: *Details, a: std.mem.Allocator, ui: Ui.View) !void {
     n.fits = &.{};
     n.made = a;
@@ -105,7 +104,7 @@ pub fn build(n: *NewField, x: *Details, a: std.mem.Allocator, ui: Ui.View) !void
 }
 
 fn box(n: *NewField, x: *Details, f: *const Facts, label: []const u8, hint: []const u8, text: *Text, has_keys: bool) !void {
-    // Its own each time it's asked, so it has the keyboard again
+    // A new key each time, to get the keyboard again
     const key = if (has_keys) units.say(f.a, "{s} {d}", .{ label, n.times }) else label;
     f.room(label).with(.{ .key = .from(key), .grow = 1, .on = has_keys }).field(hint, text.get(), try handlers.typed(f.a, setText, .{ n, text }), try handlers.typed(f.a, entered, .{ n, x }), .none);
 }
@@ -118,7 +117,7 @@ fn entered(n: *NewField, x: *Details, _: []const u8) void {
     if (n.isReady()) n.finish(x);
 }
 
-/// The ones containing `typed`, or none once it matches one.
+/// Types containing `typed`, or none once it matches one.
 fn fitting(a: std.mem.Allocator, all: []const []const u8, typed: []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (all) |one| {

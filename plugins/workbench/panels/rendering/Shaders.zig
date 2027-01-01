@@ -1,4 +1,4 @@
-//! Shaders: those the game has, or that the frame or what's picked uses, beside the code of the selected one, which is marked in the game.
+//! Shaders: the game's, or the frame's or selection's, beside the selected one's code. That one is marked in the game.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -26,15 +26,13 @@ scope: Scope = .loaded,
 order: Order,
 code: ShaderCode,
 
-/// How many the game has loaded, as it was last said.
 loaded: usize = 0,
 
 turn: u32 = 0,
 
-/// 0 for all, or one of `stages` after that.
+/// 0 for all, else an index in `stages` plus 1.
 stage: u32 = 0,
 
-/// The row last marked.
 marked: u64 = 0,
 
 const stages = [_]W.ShaderStage{ .vertex, .hull, .domain, .geometry, .pixel, .compute };
@@ -55,7 +53,7 @@ const Row = struct {
     draws: ?u32 = null,
     nanos: u64 = 0,
 
-    /// Those under the mouse stay there as their draws change.
+    /// Rows under the mouse stay there as their draws change.
     pub const holds = true;
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
@@ -110,7 +108,6 @@ pub fn used(p: *Shaders) void {
     if (p.rows.picked() != null) p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe });
 }
 
-/// Marks the one selected.
 pub fn seen(p: *Shaders) void {
     p.code.seen();
     if (p.turn != p.shared.rendering.taken.turn) {
@@ -198,9 +195,8 @@ fn add(p: *Shaders, s: *const W.SeenShader, draws: ?u32, nanos: u64) !void {
     try p.rows.add(.{ .key = keyOf(s), .what = s.*, .draws = draws, .nanos = nanos });
 }
 
-/// Selects it.
 pub fn goTo(p: *Shaders, s: *const W.SeenShader) void {
-    // One made before Wraith came may only be in the frame
+    // One made before Wraith loaded may only be in the frame
     p.scope = for (p.shared.api.graphics().shaders()) |*x| {
         if (keyOf(x) == keyOf(s)) break .loaded;
     } else .frame;
@@ -218,8 +214,6 @@ fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     try details.shader(.init(ui, a, &p.shared.common, null), &x.what);
 }
 
-// Actions
-
 fn setScope(p: *Shaders, to: Scope) void {
     p.scope = to;
 }
@@ -228,5 +222,5 @@ fn setStage(p: *Shaders, to: u32) void {
     p.stage = @min(to, @as(u32, stages.len));
 }
 
-/// It's beside them already.
+/// Already shown beside the list.
 fn openOne(_: *Shaders, _: u64) void {}

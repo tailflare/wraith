@@ -1,4 +1,4 @@
-//! A value a drawer draws, for as long as the view has any of its handlers.
+//! A drawer's value. Lasts while the view has its handlers.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -15,7 +15,7 @@ pub fn Field(comptime Of: type, comptime T: type) type {
         arena: std.heap.ArenaAllocator,
         refs: atomic.RefCount(u32) = .init(1),
 
-        /// `letGo` of it once it's drawn.
+        /// Call `letGo` once it's drawn.
         pub fn create(x: *Of, value: W.Shown(T)) ?*Self {
             const o = x.ones.take() catch return null;
             x.refs.retain();
@@ -30,7 +30,7 @@ pub fn Field(comptime Of: type, comptime T: type) type {
             x.release();
         }
 
-        /// `function` as the handler that fits it, given this first.
+        /// A handler, with this as the first argument.
         pub fn held(o: *Self, comptime function: anytype) Handler(@TypeOf(function)) {
             o.refs.retain();
             return .owned(o, function, letGo);
@@ -38,7 +38,7 @@ pub fn Field(comptime Of: type, comptime T: type) type {
     };
 }
 
-/// One that gives choices, is pressed, picks a choice or takes text.
+/// The handler type for `F`: for choices, a press, a pick or text.
 fn Handler(comptime F: type) type {
     const f = @typeInfo(F).@"fn";
     if (f.return_type.? != void) return handlers.Offered;

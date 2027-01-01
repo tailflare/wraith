@@ -1,11 +1,11 @@
-//! The Danger menu: ending or crashing the game on purpose, to try how crashes are handled.
+//! The Danger menu: ends or crashes the game, to test how crashes are handled.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Danger = @import("wraith_workbench").Wraith.Workbench.Danger;
 const W = @import("wraith").Wraith;
 
-/// `api` lasts as long as `ui`.
+/// `api` must outlive `ui`.
 pub fn commands(api: *W.Api, ui: Ui.View) void {
     const allowed = api.settings().of(Danger).get().allowed;
     ui.with(.{ .on = allowed, .tip = .from("These close or crash the game on purpose") }).command("Enable these", &.{}, .init(api, allow));

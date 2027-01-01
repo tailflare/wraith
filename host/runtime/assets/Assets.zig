@@ -1,4 +1,4 @@
-//! The game's assets, their folders and recent use. There can be hundreds of thousands, so entries are small and scans let go of the lock.
+//! The game's assets, folders and recent use. There can be hundreds of thousands, so entries are small and scans let go of the lock at times.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,10 +19,10 @@ const Allocator = std.mem.Allocator;
 
 const Assets = @This();
 
-/// How many times are remembered.
+/// Recent uses remembered.
 pub const most = 4096;
 
-/// How many are looked through at a time.
+/// Assets a scan checks per lock.
 pub const stride = 1024;
 
 const none = std.math.maxInt(u32);
@@ -31,17 +31,17 @@ const unknown_size = std.math.maxInt(u64);
 a: Allocator,
 lock: os.sync.RwLock = .{},
 
-/// By its source and its key.
+/// By source and key.
 all: std.array_hash_map.Auto(Key, Asset) = .empty,
 
-/// Their numbers by `hashOf` each id. It can be one that's gone.
+/// Asset numbers by `hashOf` each id. May be gone.
 by_id: std.hash_map.Auto(u64, u32) = .empty,
 
 by_name: ByName = .{},
 uses: std.ArrayList(Use) = .empty,
 sources: std.ArrayList(Source) = .empty,
 
-/// The newest last.
+/// Newest last.
 handlers: std.ArrayList(*Handler) = .empty,
 
 offers: Offers = .{},
@@ -52,24 +52,24 @@ words: StringPool,
 /// Folders by path. The first is the root, and each comes after its parent.
 folders: std.array_hash_map.String(Folder) = .empty,
 
-/// How many with no name are from each of `words`.
+/// Unnamed assets by where they're from, in `words`.
 unnamed: std.array_hash_map.Auto(u32, u32) = .empty,
 
 /// The number of assets per type and per folder, including subfolders.
 types: std.array_hash_map.Auto(u32, u32) = .empty,
 typed: std.hash_map.Auto(Spot, u32) = .empty,
 
-/// The rest of their text, which stays as long as this does.
+/// All other text, for as long as this lives.
 texts: std.heap.ArenaAllocator,
 
 names: Names,
 
-/// Whether something's looked at what there is, changed under `looking`.
+/// Changed under `looking`.
 is_looked_at: os.atomic.Value(bool) = .init(false),
 
 looking: os.sync.Mutex = .{},
 
-/// Told once something does.
+/// Told at the first look.
 wanting: Things.Watches(Tasks.Work) = .{},
 
 changed: os.atomic.Value(u32) = .init(0),
@@ -80,13 +80,12 @@ const Source = struct {
     title: []const u8,
     saves_names: bool,
 
-    /// The types it reads, or empty for all. In `a`.
+    /// Types it can read, or empty for all. In `a`.
     reads: []const []const u8 = &.{},
 
-    /// Whose reading it has, while it's here.
+    /// Null once its plugin stops reading.
     reader: ?*Reader = null,
 
-    /// Null if it can't read a `type_`.
     fn readerOf(s: *const Source, type_: []const u8) ?*Reader {
         if (s.reads.len == 0) return s.reader;
         for (s.reads) |one| if (std.ascii.eqlIgnoreCase(one, type_)) return s.reader;
@@ -99,14 +98,13 @@ const Source = struct {
     }
 };
 
-/// How to read a source's assets.
 pub const Reader = struct {
-    /// Keeps it there.
+    /// Keeps this alive.
     thing: *Things.Thing,
 
     open: Things.Callback(Open),
 
-    /// What it has open for others, under `lock`.
+    /// Opened by other plugins. Under `lock`.
     opened: std.DoublyLinkedList = .{},
 
     lock: os.sync.Mutex = .{},
@@ -137,20 +135,17 @@ const Asset = struct {
     kind: W.AssetKind,
     listed: bool = false,
 
-    /// Its source removed it.
     removed: bool = false,
 
     naming: W.AssetNaming,
 };
 
-/// Where it's counted.
 const Place = union(enum) {
-    /// It doesn't exist.
     nowhere,
 
     folder: u32,
 
-    /// It has no name, and this is where it's from.
+    /// An unnamed asset, by where it's from.
     unnamed: u32,
 };
 
@@ -165,7 +160,7 @@ const Use = struct {
     missing: bool = false,
     loaded: bool = false,
 
-    /// The thread its replacement went to as a file, and whose it was, in `words`. For the next `used` there.
+    /// Thread that opened its replacement as a file, and who replaced it, in `words`. For the next `used` there.
     given_to: u32 = 0,
     given_by: u32 = 0,
 };
@@ -174,7 +169,7 @@ const Folder = struct {
     parent: u32,
     count: u32 = 0,
 
-    /// The last folder added in it, and the one added before this in its parent. Or `none`.
+    /// The last folder added in it, and the one added before it in its parent, or `none`.
     newest: u32 = none,
     older: u32 = none,
 };
@@ -222,21 +217,20 @@ pub fn deinit(x: *Assets) void {
     x.wanting.deinit(x.a);
 }
 
-/// `text`, for as long as this lasts. Empty if there's no memory.
+/// A copy that lasts as long as this. Empty if out of memory.
 pub fn keep(x: *Assets, text: []const u8) []const u8 {
     x.lock.lock();
     defer x.lock.unlock();
     return x.words.at(x.words.number(text) catch return "");
 }
 
-/// A source's name.
 pub fn titleOf(x: *Assets, source: u16) []const u8 {
     x.lock.lock();
     defer x.lock.unlock();
     return x.sources.items[source].title;
 }
 
-/// The place in `sources` of a plugin's with this title.
+/// Index in `sources` of the plugin's source titled `title`.
 pub fn sourceOf(x: *Assets, plugin: []const u8, title: []const u8, options: W.AssetSourceOptions) error{ OutOfMemory, TooMany }!u16 {
     x.lock.lock();
     defer x.lock.unlock();
@@ -273,7 +267,7 @@ pub fn setReader(x: *Assets, source: u16, reader: *Reader, is_over: *const os.at
     if (!is_over.load(.acquire)) x.sources.items[source].reader = reader;
 }
 
-/// Nothing new is read with it, unless another's is there already.
+/// Stops new reads with `reader`, unless another has replaced it.
 pub fn leave(x: *Assets, source: u16, reader: *Reader) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -281,7 +275,7 @@ pub fn leave(x: *Assets, source: u16, reader: *Reader) void {
     if (s.reader == reader) s.reader = null;
 }
 
-/// Something looks at what there is.
+/// Call when the assets are looked at.
 pub fn look(x: *Assets) void {
     if (x.is_looked_at.load(.acquire)) return;
     x.looking.lock();
@@ -290,7 +284,7 @@ pub fn look(x: *Assets) void {
     x.wanting.tell({}, Things.anyWatch);
 }
 
-/// Calls `run` in a task of its plugin's at the first `look`. Owns it once made.
+/// Runs `run` in a task of its plugin at the first `look`. Owns it once made.
 pub fn whenLooked(x: *Assets, things: *Things, run: Tasks.Work) error{ OutOfMemory, Closing }!Skry.Owned {
     x.looking.lock();
     defer x.looking.unlock();
@@ -303,13 +297,12 @@ pub fn whenLooked(x: *Assets, things: *Things, run: Tasks.Work) error{ OutOfMemo
     return made;
 }
 
-/// Shows assets of some types.
 pub const Handler = struct {
     thing: *Things.Thing,
 
     types: []const W.AssetType,
 
-    /// Null for what it doesn't do, as with the rest.
+    /// Null if the plugin doesn't handle it, like the rest.
     picture: ?Things.Callback(@FieldType(W.AssetHandler, "picture")),
     sound: ?Things.Callback(@FieldType(W.AssetHandler, "sound")),
     animation: ?Things.Callback(@FieldType(W.AssetHandler, "animation")),
@@ -339,7 +332,7 @@ pub fn unhandle(x: *Assets, handler: *Handler) void {
     x.moved();
 }
 
-/// The newest for its type, with a reference to its `thing`, or null.
+/// The newest for the asset's type, with a reference to its `thing`.
 pub fn handlerOf(x: *Assets, number: u32) ?*Handler {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -372,7 +365,7 @@ pub const Readable = struct {
     ids: []const W.AssetId,
 };
 
-/// The asset `number` is and what reads it. Its ids are in `a`.
+/// With its reader. Ids are in `a`.
 pub fn readable(x: *Assets, a: Allocator, number: u32) error{ OutOfMemory, NotFound, Unsupported }!Readable {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -403,7 +396,7 @@ pub fn list(x: *Assets, source: u16, entries: []const W.AssetEntry) error{OutOfM
     }
 }
 
-/// Hides them until they're listed or used again. Their use counts stay.
+/// Hidden until listed or used again. Use counts stay.
 pub fn remove(x: *Assets, source: u16, keys: []const u64) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -415,7 +408,7 @@ pub fn remove(x: *Assets, source: u16, keys: []const u64) void {
     }
 }
 
-/// The game's freed them. They stay listed.
+/// The game freed them. They stay listed.
 pub fn unloaded(x: *Assets, source: u16, keys: []const u64) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -437,7 +430,7 @@ pub fn used(x: *Assets, source: u16, use: W.AssetUse) u64 {
     return x.usedAt(i, use.outcome, use.onlyChecked, x.words.number(use.replacedBy.slice()) catch 0) catch 0;
 }
 
-/// A source's asset at `path` is opened as a file, or only checked, as `by`'s if one replaces it. With `calls_used`, `used` is to have `by` too.
+/// Opened as a file, or only checked. `by` is who replaced it. With `calls_used`, the next `used` gets `by` too.
 pub fn openedFile(x: *Assets, source: u16, path: []const u8, only_checked: bool, outcome: W.AssetOutcome, by: []const u8, calls_used: bool) void {
     if (calls_used and by.len == 0) return;
     const i = x.withId(&.{ .kind = .path, .scope = .empty, .text = .from(path), .value = 0 }) orelse return;
@@ -498,7 +491,7 @@ fn usedAt(x: *Assets, i: u32, outcome: W.AssetOutcome, only_checked: bool, repla
     return if (is_asked) ((@as(u64, i) + 1) << 32) | @as(u32, @truncate(number)) else 0;
 }
 
-/// `number` came from `used` for `source`. Only counts once, while its time is remembered.
+/// `number` is from `used`. Only counts once, while its time is remembered.
 pub fn finished(x: *Assets, source: u16, number: u64, outcome: W.AssetOutcome) void {
     if (number >> 32 == 0 or outcome == .asked) return;
     x.lock.lock();
@@ -508,7 +501,7 @@ pub fn finished(x: *Assets, source: u16, number: u64, outcome: W.AssetOutcome) v
     if (i >= x.all.count()) return;
     const k = &x.all.values()[@intCast(i)];
     if (k.source != source or k.use == none) return;
-    // How many requests ago it was. The upper half is lost past that
+    // Requests ago. `number` only has the lower 32 bits
     const back = @as(u32, @truncate(x.done.count)) -% @as(u32, @truncate(number));
     if (back >= 1) if (x.done.newest(back - 1)) |d| {
         if (d.asset != i or d.outcome != .asked) return;
@@ -541,7 +534,7 @@ fn moved(x: *Assets) void {
 
 // Under the lock
 
-/// The asset with this key, added if new and back if removed. A listing replaces, a use only adds.
+/// Adds the asset if new, and restores it if removed. Listing replaces its details, a use only adds.
 fn placeOf(x: *Assets, key: Key, kind: W.AssetKind, ids: []const W.AssetId, how: W.AssetNaming, type_: []const u8, from: []const u8, replaces: bool) error{OutOfMemory}!u32 {
     const saves = x.sources.items[key.source].saves_names and !isName(ids[0]);
     const type_at = try x.words.number(type_);
@@ -560,13 +553,13 @@ fn placeOf(x: *Assets, key: Key, kind: W.AssetKind, ids: []const W.AssetId, how:
             return @intCast(i);
         }
         if (k.naming != .listed and nameOf(ids) != null) k.naming = how;
-        // A new id, like the path of one known by its hash
+        // A new id, like a path for an asset known by hash
         if (ids.len > k.ids.len) {
             x.rename(k, @intCast(i), try x.copyOf(ids));
             try x.indexIds(@intCast(i));
             if (saves) if (nameOf(ids)) |name| try x.names.learn(ids[0], name);
         }
-        // A use's type is what it was loaded as, like `Object`, not what it is
+        // A use gives the type it's loaded as, like `Object`, maybe not its real one
         if (k.type == 0) k.type = type_at;
         if (k.from == 0) k.from = from_at;
         return @intCast(i);
@@ -584,7 +577,7 @@ fn rename(x: *Assets, k: *Asset, number: u32, ids: []const W.AssetId) void {
     const text = nameTextOf(k);
     const value = k.ids[0].value;
     k.ids = ids;
-    // A plugin listing its own again rarely changes any
+    // Listing again rarely renames any
     if (value != ids[0].value or !std.mem.eql(u8, text, nameTextOf(k))) x.by_name.note(x.a, number);
 }
 
@@ -595,7 +588,6 @@ fn indexIds(x: *Assets, number: u32) error{OutOfMemory}!void {
     }
 }
 
-/// Whether it exists, with this id.
 fn has(x: *const Assets, number: u32, id: *const W.AssetId) bool {
     const k = &x.all.values()[number];
     if (!x.isThere(k)) return false;
@@ -603,7 +595,7 @@ fn has(x: *const Assets, number: u32, id: *const W.AssetId) bool {
     return false;
 }
 
-/// The same for ids that `Offers.isSame` says are.
+/// Equal for ids that `Offers.isSame`.
 fn hashOf(id: *const W.AssetId) u64 {
     var h: std.hash.Wyhash = .init(0);
     h.update(std.mem.asBytes(&id.kind));
@@ -642,7 +634,7 @@ fn withName(x: *Assets, ids: []const W.AssetId, how: W.AssetNaming, saves: bool)
     return .{ .ids = try x.copyOf(all), .naming = naming };
 }
 
-/// All of them if null. Leaves the rest if out of memory.
+/// Null forgets all learned names. Stops early if out of memory.
 pub fn forget(x: *Assets, numbers: ?[]const u32) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -656,7 +648,6 @@ pub fn forget(x: *Assets, numbers: ?[]const u32) void {
     x.names.forgetAll();
 }
 
-/// Under the lock.
 fn unname(x: *Assets, k: *Asset, number: u32) error{OutOfMemory}!void {
     if (k.naming != .used and k.naming != .saved) return;
     if (!x.sources.items[k.source].saves_names or isName(k.ids[0])) return;
@@ -675,7 +666,6 @@ fn copyOf(x: *Assets, ids: []const W.AssetId) error{OutOfMemory}![]const W.Asset
     return out;
 }
 
-/// Counts it where it is now.
 fn settle(x: *Assets, k: *Asset) error{OutOfMemory}!void {
     const to: Place = if (!x.isThere(k)) .nowhere else if (nameOf(k.ids)) |name| .{ .folder = if (name.kind == .path) try x.folderOf(dirOf(name.text.slice())) else 0 } else .{ .unnamed = k.from };
     const type_ = try x.typeOf(k);
@@ -697,7 +687,7 @@ fn settle(x: *Assets, k: *Asset) error{OutOfMemory}!void {
     k.counted = type_;
 }
 
-/// The type `Asset.counted` uses.
+/// For `Asset.counted`.
 fn typeOf(x: *Assets, k: *const Asset) error{OutOfMemory}!u32 {
     const said = x.saidType(k);
     var short: [32]u8 = undefined;
@@ -707,12 +697,12 @@ fn typeOf(x: *Assets, k: *const Asset) error{OutOfMemory}!u32 {
     return x.words.number(into);
 }
 
-/// Its type, or its file's extension, as they were given.
+/// Type or file extension, in its original case.
 fn saidType(x: *const Assets, k: *const Asset) []const u8 {
     return if (k.type != 0) x.words.at(k.type) else if (nameOf(k.ids)) |name| extensionOf(name) else "";
 }
 
-/// Adds to its place's totals. Space must already be reserved.
+/// Adds to `place`'s totals. Space must be reserved.
 fn tally(x: *Assets, place: Place, type_: u32, by: i32) void {
     switch (place) {
         .nowhere => return,
@@ -744,7 +734,6 @@ fn add(n: *u32, by: i32) void {
     n.* = @intCast(@as(i64, n.*) + by);
 }
 
-/// How many a folder has without those types, out of `count`.
 fn countIn(x: *const Assets, place: Place, count: u32, without: []const u32) u32 {
     var left = count;
     for (without) |t| left -= x.typed.get(.{ .place = place, .type = t }) orelse 0;
@@ -755,7 +744,7 @@ fn countOf(x: *const Assets, folder: u32, without: []const u32) u32 {
     return x.countIn(.{ .folder = folder }, x.folders.values()[folder].count, without);
 }
 
-/// The index in `words` of each type, without duplicates or unknown ones. In `a`.
+/// Indexes in `words`, without duplicates or unknowns. In `a`.
 fn typesNamed(x: *const Assets, a: Allocator, names: []const skry.String) error{OutOfMemory}![]u32 {
     var out: std.ArrayList(u32) = try .initCapacity(a, names.len);
     errdefer out.deinit(a);
@@ -768,7 +757,7 @@ fn typesNamed(x: *const Assets, a: Allocator, names: []const skry.String) error{
     return out.toOwnedSlice(a);
 }
 
-/// Not one that was only looked for, and wasn't.
+/// False if the game only looked and didn't find it.
 fn isThere(x: *const Assets, k: *const Asset) bool {
     if (k.removed) return false;
     if (k.listed or k.use == none) return k.listed;
@@ -776,7 +765,7 @@ fn isThere(x: *const Assets, k: *const Asset) bool {
     return !u.missing or u.loads > 0;
 }
 
-/// The index of the folder at `path`. Adds it and its parents if new.
+/// Adds the folder and its parents if new.
 fn folderOf(x: *Assets, path: []const u8) error{OutOfMemory}!u32 {
     if (x.folders.getIndex(path)) |i| return @intCast(i);
     const parent = try x.folderOf(dirOf(path));
@@ -798,7 +787,7 @@ fn isName(id: W.AssetId) bool {
     return id.kind == .path or id.kind == .name;
 }
 
-/// Its path, or its name if it has none.
+/// Its path, or else its name.
 fn nameOf(ids: []const W.AssetId) ?W.AssetId {
     for ([_]W.AssetIdKind{ .path, .name }) |kind| for (ids) |id| if (id.kind == kind) return id;
     return null;
@@ -811,12 +800,12 @@ pub fn withId(x: *Assets, id: *const W.AssetId) ?u32 {
     defer x.lock.unlockShared();
     const known = x.by_id.get(hashOf(id)) orelse return null;
     if (x.has(known, id)) return known;
-    // That one's gone, but another can have the same id
+    // It's gone, but another can have the same id
     for (0..x.all.count()) |i| if (x.has(@intCast(i), id)) return @intCast(i);
     return null;
 }
 
-/// Every id of a source's asset that has `id`, in `a`. Null if it has none.
+/// Every id of the asset that has `id`, in `a`.
 pub fn idsWith(x: *Assets, a: Allocator, source: u16, id: *const W.AssetId) error{OutOfMemory}!?[]W.AssetId {
     if (x.offers.count.load(.acquire) == 0) return null;
     const i = x.withId(id) orelse return null;
@@ -826,7 +815,7 @@ pub fn idsWith(x: *Assets, a: Allocator, source: u16, id: *const W.AssetId) erro
     return if (k.source == source) try a.dupe(W.AssetId, k.ids) else null;
 }
 
-/// In `a`. Nothing once `asker` is cancelled.
+/// In `a`. Empty once `asker` is cancelled.
 pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery, asker: ?*const rt.Resolver) error{OutOfMemory}![]u32 {
     var rows: std.ArrayList(Row) = .empty;
     defer rows.deinit(x.a);
@@ -862,10 +851,10 @@ pub fn find(x: *Assets, a: Allocator, q: W.AssetQuery, asker: ?*const rt.Resolve
     return out;
 }
 
-/// They're sorted already.
+/// From the sorted list.
 fn findByName(x: *Assets, a: Allocator, q: W.AssetQuery, in: In, without: []const u32, hash: ?u64, asker: ?*const rt.Resolver) error{OutOfMemory}![]u32 {
     const b = &x.by_name;
-    // The first can take a while
+    // The first sort can be slow
     while (!b.lock.tryLock()) {
         if (asker) |by| if (by.cancelled()) return &.{};
         os.thread.sleepMs(1);
@@ -892,12 +881,11 @@ fn findByName(x: *Assets, a: Allocator, q: W.AssetQuery, in: In, without: []cons
         }
         at = end;
     }
-    // Those without a name stay last
+    // Unnamed assets stay last
     if (q.isDown) for ([_][]u32{ found.items[0..named], found.items[named..] }) |part| std.mem.reverse(u32, part);
     return a.dupe(u32, found.items);
 }
 
-/// Whether the search is for it.
 fn lets(x: *const Assets, k: *const Asset, q: W.AssetQuery, in: In, without: []const u32, hash: ?u64) bool {
     if (k.removed) return false;
     const u: Use = if (k.use == none) .{} else x.uses.items[k.use];
@@ -912,9 +900,8 @@ fn lets(x: *const Assets, k: *const Asset, q: W.AssetQuery, in: In, without: []c
     return wanted.len == 0 or x.matches(k, wanted, hash);
 }
 
-/// The place to list.
 const In = struct {
-    /// Whether each folder's in the one asked for, if one is.
+    /// Folders in the searched one. Empty without one.
     folders: []bool = &.{},
 
     /// In `words`.
@@ -924,7 +911,7 @@ const In = struct {
         const any = q.folder.slice().len == 0;
         return switch (place) {
             .nowhere => any and !q.isUnnamed,
-            // If it's made after this, the next look finds it
+            // The next search finds folders added since
             .folder => |f| !q.isUnnamed and (any or (f < in.folders.len and in.folders[f])),
             .unnamed => |from| if (q.isUnnamed) any or in.from.? == from else any,
         };
@@ -951,7 +938,7 @@ fn matches(x: *const Assets, k: *const Asset, wanted: []const u8, hash: ?u64) bo
     return contains(x.words.at(k.type), wanted) or contains(x.words.at(k.from), wanted);
 }
 
-/// Case ignored. Looks for the first letter before the rest, as the standard library's takes seconds over a million.
+/// Ignores case. Checks the first letter first, as std's search takes seconds over a million.
 fn contains(text: []const u8, wanted: []const u8) bool {
     if (wanted.len == 0) return true;
     if (text.len < wanted.len) return false;
@@ -989,7 +976,7 @@ fn extensionOf(name: W.AssetId) []const u8 {
     return base[if (std.mem.lastIndexOfScalar(u8, base, '.')) |at| at + 1 else base.len..];
 }
 
-/// In `a`. Their text stays as long as this does.
+/// In `a`. Text lives as long as this.
 pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]W.Asset {
     if (!x.enter()) return &.{};
     defer x.lock.unlockShared();
@@ -998,7 +985,7 @@ pub fn get(x: *Assets, a: Allocator, numbers: []const u32) error{OutOfMemory}![]
     return out.items;
 }
 
-/// As `get`, waiting its turn. Null if it's gone.
+/// Waits for the lock. Null if it's gone.
 pub fn getOne(x: *Assets, number: u32) ?W.Asset {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -1054,7 +1041,7 @@ pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, b
     } else {
         const in = x.folders.getIndex(path) orelse return &.{};
         const all = x.folders.values();
-        // Only through its own, as there can be hundreds of thousands
+        // Only its subfolders, as there can be hundreds of thousands
         var i = all[in].newest;
         while (i != none) : (i = all[i].older) {
             const count = x.countOf(i, without);
@@ -1073,7 +1060,7 @@ pub fn foldersIn(x: *Assets, a: Allocator, path: []const u8, is_unnamed: bool, b
     return out.items;
 }
 
-/// In `a`, by name, with none last.
+/// In `a`, by name, unnamed last.
 pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
     if (!x.enter()) return &.{};
     defer x.lock.unlockShared();
@@ -1082,9 +1069,9 @@ pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
         const name = x.words.at(t);
         try out.put(a, name, .{ .name = .from(name), .label = .from(name), .icon = .empty, .isShown = true, .isHandled = false, .count = count });
     }
-    // The newest last, so its say stands
+    // Newest last, so its labels win
     for (x.handlers.items) |h| for (h.types) |*one| {
-        // Copied, as the handler can go
+        // The handler can be removed
         const name = try std.ascii.allocLowerString(a, one.name.slice());
         const label = if (one.label.len > 0) try a.dupe(u8, one.label.slice()) else name;
         const at = try out.getOrPut(a, name);
@@ -1101,7 +1088,7 @@ pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
     return all;
 }
 
-/// In `a`. Their text stays as long as this does.
+/// In `a`. Text lives as long as this.
 pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
     if (!x.enter()) return &.{};
     defer x.lock.unlockShared();
@@ -1132,7 +1119,7 @@ pub fn activity(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetActivity {
     return out;
 }
 
-/// False if it can't be had soon, as a thread the debugger's stopped can be holding it.
+/// False if it takes too long, as the debugger may have stopped the holder.
 pub fn enter(x: *Assets) bool {
     for (0..100) |_| {
         if (x.lock.tryLockShared()) return true;
@@ -1141,13 +1128,13 @@ pub fn enter(x: *Assets) bool {
     return false;
 }
 
-/// As `enter`, for as long as `asker` waits. One that's listing many can have it most of the time.
+/// Waits as long as `asker`. Listing many assets can hold the lock most of the time.
 pub fn enterFor(x: *Assets, asker: ?*const rt.Resolver) bool {
     while (!x.lock.tryLockShared()) if (!waits(asker)) return false;
     return true;
 }
 
-/// As `enterFor`, but to change them.
+/// `enterFor`, for writing.
 pub fn enterAloneFor(x: *Assets, asker: ?*const rt.Resolver) bool {
     while (!x.lock.tryLock()) if (!waits(asker)) return false;
     return true;

@@ -10,12 +10,12 @@ const Allocator = std.mem.Allocator;
 const Value = dyn.Value;
 const Error = Value.Error || Allocator.Error;
 
-/// Each in change `change` of its step, null for none, all of it in `a`.
+/// For change `change` of its step. Null for no value. Allocated with `a`.
 pub fn add(a: Allocator, out: *std.ArrayList(W.HistoryDifference), change: u32, before: ?*const Stored, after: ?*const Stored) error{OutOfMemory}!void {
     const w: Walk = .{ .a = a, .out = out, .change = change };
     const x = if (before) |s| s.value else null;
     const y = if (after) |s| s.value else null;
-    // Two versions of a type have other fields
+    // Two versions of a type can have different fields
     const is_one = x == null or y == null or Stored.alike(.of(x.?), .of(y.?));
     (if (is_one) w.walk("", x, y) else w.leaf("", x, y)) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
 }
@@ -44,7 +44,7 @@ const Walk = struct {
         }
     }
 
-    /// Compares the middle of two lists, as items that match at the start and end only moved.
+    /// Compares the middle of two lists, as matches at the start and end only moved.
     fn list(w: *const Walk, path: []const u8, x: ?Value, y: ?Value) Error!void {
         const n: usize = if (x) |v| @intCast(try v.len()) else 0;
         const m: usize = if (y) |v| @intCast(try v.len()) else 0;

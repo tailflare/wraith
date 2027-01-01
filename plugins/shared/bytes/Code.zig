@@ -1,11 +1,11 @@
-//! Text in columns of characters, as hex and disassembly are drawn.
+//! Text in columns of characters, for hex and disassembly.
 const Ui = @import("wraith_ui").Wraith.Ui;
 
 const Code = @This();
 
 d: Ui.Draw,
 
-/// How wide a character is, and how tall a line.
+/// A character's width, and a line's height.
 char: f32,
 high: f32,
 
@@ -22,13 +22,13 @@ pub fn say(c: Code, x: f32, y: f32, row_h: f32, color: u32, text: []const u8) f3
     return x + c.d.text(.{ .x = x, .y = y + (row_h - c.high) / 2 }, text, .{ .font = .code, .size = size, .color = color }).x;
 }
 
-/// As `say`, cut short past `room`.
+/// Cut off after `room`.
 pub fn sayIn(c: Code, x: f32, y: f32, row_h: f32, room: f32, color: u32, text: []const u8) f32 {
     if (text.len == 0) return x;
     return x + c.d.text(.{ .x = x, .y = y + (row_h - c.high) / 2 }, text, .{ .font = .code, .size = size, .color = color, .room = room, .fit = .cut }).x;
 }
 
-/// `by` from 0 for none of it to 1 for all.
+/// `by` is 0 for invisible to 1 for unchanged.
 pub fn faded(color: u32, by: f32) u32 {
     const alpha: u32 = @round(@as(f32, @floatFromInt(color & 0xFF)) * by);
     return (color & 0xFFFFFF00) | alpha;

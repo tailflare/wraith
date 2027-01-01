@@ -1,4 +1,4 @@
-//! Plays the sounds in the asset that's picked, in Details.
+//! Plays the picked asset's sounds, in Details.
 
 const std = @import("std");
 const Facts = @import("plugins_shared").Facts;
@@ -15,16 +15,15 @@ const Heard = @This();
 
 const wave_h = 110;
 
-/// Its number. Null for none.
 number: ?u32 = null,
 
 items: Items,
 sound: Sound,
 
-/// Of those that can be played, which one's shown.
+/// Index among the playable sounds.
 at: u32 = 0,
 
-/// For a frame's text.
+/// Memory for a frame's text.
 said: std.heap.ArenaAllocator,
 
 pub fn init(shared: *Shared) Heard {
@@ -37,7 +36,7 @@ pub fn deinit(h: *Heard) void {
     h.said.deinit();
 }
 
-/// Stops it, unless it's of asset `number`.
+/// Stops the sound, unless it's from `number`.
 pub fn keep(h: *Heard, number: ?u32) void {
     if (h.number == null or h.number == number) return;
     h.number = null;
@@ -69,14 +68,14 @@ pub fn build(h: *Heard, a: std.mem.Allocator, f: Facts, x: *const W.Asset) !void
     part.ui.with(.{ .key = .from("wave") }).canvas(wave_h, .init(h, draw));
 }
 
-/// In the order its plugin has them.
+/// In the plugin's order.
 fn sounds(h: *const Heard, a: std.mem.Allocator) ![]const Items.Item {
     var out: std.ArrayList(Items.Item) = .empty;
     for (h.items.rows.all.items) |one| if (one.has_sound) try out.append(a, one);
     return out.items;
 }
 
-/// The one that's shown, or null for an asset with only one.
+/// Null for an asset with only one.
 pub fn item(h: *const Heard, a: std.mem.Allocator) !?u64 {
     const all = try h.sounds(a);
     return if (h.at < all.len) all[h.at].id() else null;

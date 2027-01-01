@@ -1,5 +1,3 @@
-//! What a draw or a step is, in words.
-
 const std = @import("std");
 const stepping = @import("stepping.zig");
 const units = @import("plugins_shared").units;
@@ -8,7 +6,7 @@ const W = @import("wraith").Wraith;
 
 const Line = std.ArrayList([]const u8);
 
-/// What a step is and costs, like `Color, 2560 x 1440, 43 draws`.
+/// A step's name and cost, like `Color, 2560 x 1440, 43 draws`.
 pub fn ofStep(a: std.mem.Allocator, t: *const Taken, i: u32) ![]const u8 {
     const s = &t.steps[i];
     var out: Line = .empty;
@@ -19,7 +17,6 @@ pub fn ofStep(a: std.mem.Allocator, t: *const Taken, i: u32) ![]const u8 {
     return std.mem.join(a, ", ", out.items);
 }
 
-/// Everything known of a draw.
 pub fn ofDraw(a: std.mem.Allocator, c: *const W.DrawnCommand, state: ?W.DrawState, whole: u64) ![]const u8 {
     var out: Line = .empty;
     try out.append(a, c.name.slice());
@@ -53,13 +50,13 @@ fn counted(a: std.mem.Allocator, n: u64, one: []const u8, more: []const u8) []co
     return units.say(a, "{s} {s}", .{ units.count(a, n), if (n == 1) one else more });
 }
 
-/// `ns` on the GPU, and how much of the frame's that is.
+/// `ns` of GPU time, with its share of the frame.
 fn share(a: std.mem.Allocator, whole: u64, ns: u64) []const u8 {
     if (whole == 0) return units.time(a, ns);
     return units.say(a, "{s} ({d:.1}% of the frame)", .{ units.time(a, ns), 100 * @as(f64, @floatFromInt(ns)) / @as(f64, @floatFromInt(whole)) });
 }
 
-/// What's drawn where its depth is this to what's there.
+/// Pixels are drawn where their depth is this to the stored one.
 fn comparison(x: W.Comparison) []const u8 {
     return switch (x) {
         .never => "never",

@@ -1,4 +1,4 @@
-//! An argument's starting value: zero for its type, like `null`, an enum's first member or `{"x": 0, "y": 0}`. Text starts empty.
+//! An argument's starting value, like `null`, an enum's first member or `{"x": 0, "y": 0}`. Text starts empty.
 
 const std = @import("std");
 const Rows = @import("Rows.zig");
@@ -6,13 +6,13 @@ const W = @import("wraith").Wraith;
 
 const Error = error{WriteFailed};
 
-/// False while any of its types are still being read.
+/// False while its types are still being read.
 pub fn write(rows: *Rows, out: *std.Io.Writer, p: *const W.TypeParam) Error!bool {
     if (p.pointer or std.mem.startsWith(u8, p.type.slice(), "?")) {
         try out.writeAll("null");
         return true;
     }
-    // A list, as Skry writes one, then as C# does
+    // A list as Skry writes it, or as C# does
     const list: ?[]const u8 = if (std.mem.startsWith(u8, p.type.slice(), "[")) "[]" else if (std.mem.endsWith(u8, p.type.slice(), "]")) "null" else null;
     if (list) |text| {
         try out.writeAll(text);
@@ -47,7 +47,7 @@ fn one(rows: *Rows, out: *std.Io.Writer, holds: W.TypeHolds, opens: []const u8, 
     return true;
 }
 
-/// The fields to fill in, the base's first. C# strings, lists and objects start as null. The rest can be left out.
+/// The fields to fill in, the base's first. C# strings, lists and objects start as null.
 fn fields(rows: *Rows, out: *std.Io.Writer, name: []const u8, any: *bool) Error!bool {
     const answer = rows.outlines.get(rows.group, rows.source, name) orelse return false;
     const o = answer.is orelse return true;

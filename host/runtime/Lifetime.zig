@@ -72,13 +72,12 @@ plugin: *Plugin,
 id: []const u8,
 scoped: ScopedLog,
 
-/// Its main one.
 heap: *usage.heap.Record,
 
 /// The unnamed scope, used if there's no memory for another.
 scope: *Scopes.Record,
 
-/// The code's owner. Closing it refuses calls into it and settles what it owes `gone`.
+/// Closing it refuses calls into the code and ends its promises with `gone`.
 owner: rt.Owner = .{},
 
 /// What its code gives is called through these.
@@ -86,62 +85,44 @@ guards: *skry_rt.Guards,
 
 tasks: Tasks,
 
-/// Its hold on the game.
 game: Game,
 
-/// The game's C#.
 managed: PluginManaged,
 
-/// The game's tweaks.
 tweaks: PluginTweaks,
 
-/// Its undo steps.
 history: PluginHistory,
 
-/// The scene.
 scene: PluginScene,
 
-/// How types are shown.
 drawers: PluginDrawers,
 
-/// What's said of what's picked.
 details: PluginDetails,
 
-/// Every plugin's aliases.
 aliases: PluginAliases,
 
-/// Its tools, and what it adds to others'.
 tools: Tools,
 
-/// How it changes lists.
 lists: PluginLists,
 
-/// Every plugin's types.
 types: PluginTypes,
 
-/// Its calls by signatures made at run time.
 calls: Calls,
 
-/// Its hold on frames, input and our windows.
 things: Things,
 
-/// Its plugin's settings.
 settings: PluginSettings,
 
-/// The plugins in its game.
 provided: Provided,
 
-/// Where what its Skry declares is.
 locating: Locating,
 
-/// The scripts in its game.
 scripts: Sessions.Api,
 
 files: Files,
 http: Http,
 game_files: PluginGameFiles,
 
-/// Every plugin's assets.
 assets: PluginAssets,
 
 shaders: Shaders,
@@ -151,20 +132,19 @@ pub const Options = struct {
     /// It outlives this.
     id: []const u8,
 
-    /// Whether its code can run on a fiber.
     on_fibers: bool,
 
     /// The plugin the code belongs to, whose tweaks it can use by short name.
     of: []const u8,
 
-    /// Where its plugin is, if it's anywhere. It outlives this.
+    /// Must outlive the lifetime.
     folder: ?[]const u8,
 
-    /// What its code sees, if it's more than Wraith's. It outlives this.
+    /// Null for only Wraith's API. Must outlive the lifetime.
     checked: ?*const PluginSkry.Checked,
 };
 
-/// Its plugin has its host, id and runtime by now. `l` is where it stays.
+/// `plugin` already has its host, id and runtime. `l` must not move after this.
 pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
     const h = &plugin.host;
     const id = o.id;
@@ -190,7 +170,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .managed = .{ .game = &l.game, .things = &l.things },
         .tweaks = .{ .game = &l.game, .things = &l.things, .plugin = o.of, .arena = .init(game) },
         .history = .{ .history = h.history, .things = &l.things, .pending = .{ .a = h.history.a } },
-        .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .selected = .{ .scene = h.scene, .things = &l.things }, .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
+        .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .drawn = .init(h.scene.a), .selected = .{ .scene = h.scene, .things = &l.things }, .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
         .drawers = .{ .things = &l.things },
         .details = .{ .things = &l.things, .scene = &l.scene },
         .aliases = .{ .things = &l.things },
@@ -225,19 +205,19 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
     l.game.enter();
 }
 
-/// A call into code that can't run on a fiber, from anywhere.
+/// From anywhere.
 fn offFiber(context: *anyopaque, call: skry_rt.Guards.Call) void {
     const t: *Tasks = @ptrCast(@alignCast(context));
     t.runOffFiber(call, skry_rt.Guards.Call.run);
 }
 
-/// Its library's going, with what it keeps addresses in.
+/// Call before it unloads.
 pub fn forgetLibrary(l: *Lifetime) void {
     l.locating.forget();
     l.game.names.removeOwner(&l.game.owner);
 }
 
-/// Cancels its tasks, removes its hooks and patches, and refuses new calls. May block.
+/// Cancels tasks, removes hooks and patches, and refuses calls. Can block.
 pub fn close(l: *Lifetime) void {
     l.tasks.cancel();
     l.tweaks.close();
@@ -254,7 +234,7 @@ pub fn wait(l: *Lifetime) bool {
     return true;
 }
 
-/// Ends it: closed, waited for, and freed. False if it has to stay, as `wait` says.
+/// False if it must stay, as with `wait`.
 pub fn end(l: *Lifetime) bool {
     l.plugin.host.fibers.runBlocking(l, close);
     if (!l.wait()) return false;
@@ -282,7 +262,6 @@ pub fn deinit(l: *Lifetime) void {
     l.guards.drop();
 }
 
-/// The `Wraith` object given to code, for this lifetime.
 const Handed = struct {
     lifetime: *Lifetime,
 

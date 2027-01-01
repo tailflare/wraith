@@ -1,4 +1,4 @@
-//! Assets: every game asset its plugins list, by folder. Unnamed ones are grouped by source. Details shows the selected one, and plays it.
+//! Assets: what the game's plugins list, by folder. Unnamed ones are by source. Details shows and plays the selected one.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -21,14 +21,14 @@ const Browser = @This();
 view: described.Described(Browser),
 shared: *Shared,
 
-/// In any of their ids, types or where they're from.
+/// By id, type and source.
 search: lib_view.Text = .{},
 
-/// Which are shown, of `shows`, and of which types.
+/// Index in `shows`, and the types to list.
 show: u32 = 0,
 types: Types,
 
-// The folders, from when `changes` was read
+// Holds the folders, as of `changes`
 arena: std.heap.ArenaAllocator,
 folders: lib_view.Tree(Folder),
 opened: std.hash_map.Auto(u64, void) = .empty,
@@ -42,32 +42,31 @@ made: f64 = 0,
 /// The folder whose assets are listed. Its text lasts as long as Wraith does.
 in: Folder = everything,
 
-/// Select `in` and scroll to it.
+/// Selects `in` and scrolls to it.
 shows_folder: bool = true,
 
-// Its assets, and the selected ones
+// The folder's assets, and the selected ones
 finding: Finding,
 keys: std.ArrayList(u64) = .empty,
 sort: Ui.Sort = .{ .column = 0 },
 picks: std.ArrayList(u64) = .empty,
 
-/// The sounds in the one Details shows.
+/// The sounds in Details.
 heard: Heard,
 
-/// The one to pick and scroll to, once it's found.
+/// The asset to pick and scroll to, once found.
 reveal: ?u32 = null,
 shows_asset: ?u64 = null,
 
 /// `Explore.changes` when it was last built.
 controls: u32 = 0,
 
-/// What its commands were last built for.
+/// What the commands were last built for.
 offered: Offered = .{},
 
-/// What a row says, while it's built.
 said: std.heap.ArenaAllocator,
 
-/// The most of the panel the folders take, until it's resized.
+/// The folders' largest part, until resized.
 const usual_part = 0.4;
 
 const shows = [_]skry.String{ .from("All"), .from("Used"), .from("Loaded") };
@@ -81,7 +80,7 @@ const Folder = struct {
     name: []const u8 = "",
     unnamed: bool = false,
 
-    /// How many are in it, if that's known.
+    /// Assets in it, if known.
     count: ?u32 = null,
 
     fn key(f: Folder) u64 {
@@ -134,7 +133,7 @@ pub fn close(p: *Browser) void {
     p.said.deinit();
 }
 
-/// Picks it, with nothing left out.
+/// Clears the search and filters that could hide it.
 pub fn goTo(p: *Browser, number: u32) void {
     p.search.clear();
     p.show = 0;
@@ -154,12 +153,10 @@ fn showDetails(p: *Browser) void {
     p.shared.details.show(.{ .ctx = p, .page = &p.view.page, .build = describe, .commands = commands });
 }
 
-/// A row's key for one, as 0 means none.
+/// Plus 1, as 0 means none.
 fn keyFor(number: u32) u64 {
     return @as(u64, number) + 1;
 }
-
-// Building
 
 pub fn used(p: *Browser) void {
     if (p.picks.items.len > 0) p.showDetails();
@@ -195,7 +192,7 @@ pub fn seen(p: *Browser) void {
     p.offered = offered;
 }
 
-/// Updates them if they changed and it's been a while.
+/// Only if they changed, and not too often.
 fn makeFolders(p: *Browser, now: f64) !void {
     const changes = p.shared.api.assets().changes();
     if (p.changes == changes or (p.changes != null and now - p.made < every)) return;
@@ -217,14 +214,13 @@ fn makeFolders(p: *Browser, now: f64) !void {
         try p.addFolder(all, .{ .folds = true, .open = is_open });
         if (is_open) for (unnamed) |f| try p.addFolder(.{ .path = f.path.slice(), .name = if (f.name.len > 0) f.name.slice() else "Somewhere", .unnamed = true, .count = f.count }, .{ .depth = 1 });
     }
-    // There's nothing to show at all
     if (p.folders.len() == 1 and p.finding.numbers.items.len == 0 and p.types.all.len == 0) {
         p.folders.cut(0);
         p.changes = null;
     }
 }
 
-/// Copied, as the next call's answer can take its place.
+/// The next call can replace the answer.
 fn foldersIn(p: *Browser, path: []const u8, unnamed: bool) ![]const W.AssetFolder {
     return p.arena.allocator().dupe(W.AssetFolder, p.shared.api.assets().folders(path, unnamed, p.types.without().slice()));
 }
@@ -267,7 +263,7 @@ pub fn build(p: *Browser, a: std.mem.Allocator, ui_: Ui.View) !void {
     t.opened(.init(p, fold));
     t.folded(.init(p, setFolded));
     if (p.shows_folder) t.show(&[_]u64{p.in.key()});
-    // Their details change as they're used
+    // Details change as assets are used
     parts.live(described.often, .init(p, assets));
 
     if (p.current()) |x| try ids.copies(a, ui_, &p.shared.common, x.ids.slice());
@@ -314,13 +310,12 @@ fn assetRow(p: *Browser, ui: Ui.View, i: u64) void {
     });
 }
 
-/// The current one. Valid until the second next call.
+/// As it is now. Valid until the second call after this.
 fn get(p: *const Browser, key: u64) ?W.Asset {
     const all = p.shared.api.assets().get(&[_]u32{@intCast(key - 1)});
     return if (all.len > 0) all[0] else null;
 }
 
-/// The last selected one, from `get`.
 fn current(p: *const Browser) ?W.Asset {
     return p.get(p.picks.getLastOrNull() orelse return null);
 }
@@ -363,7 +358,6 @@ fn showActivity(p: *Browser, number: u32) void {
     p.shared.asset = .{ .number = number, .in = .use };
 }
 
-/// By its row's key.
 fn openOne(p: *Browser, key: u64) void {
     p.openIt(@intCast(key - 1));
 }
@@ -381,8 +375,6 @@ fn kindOf(kind: W.AssetKind) []const u8 {
         else => "Asset",
     };
 }
-
-// Actions
 
 fn setSearch(p: *Browser, text: []const u8) void {
     p.search.set(p.shared.a, text) catch return;
@@ -409,7 +401,7 @@ pub fn resetTypes(p: *Browser) void {
     p.turnedSome();
 }
 
-/// The folders only count enabled types.
+/// Call after turning types on or off, as folders only count enabled ones.
 fn turnedSome(p: *Browser) void {
     p.changes = null;
     p.finding.again();
@@ -457,7 +449,7 @@ fn setPicks(p: *Browser, all: []const u64) void {
 const Does = enum { open, activity, forget, forget_all };
 const O = @import("plugins_shared").offers.Offers(Browser, Does, do);
 
-/// Commands for the selection.
+/// What the selection allows, for its commands.
 const Offered = struct { key: u64 = 0, readable: bool = false, used: bool = false, known: bool = false, several: bool = false };
 
 fn offeredNow(p: *const Browser) Offered {
@@ -492,7 +484,7 @@ fn do(p: *Browser, what: Does) void {
     }
 }
 
-/// For Details, while it shows the selected one.
+/// In Details, for the selected asset.
 fn commands(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
     if (p.current()) |x| try ids.copies(a, ui, &p.shared.common, x.ids.slice());

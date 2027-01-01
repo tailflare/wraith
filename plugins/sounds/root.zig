@@ -1,4 +1,4 @@
-//! Lists and opens what games of any engine have from audio middleware: Wwise, FMOD and CRI's.
+//! Lists and opens sounds from Wwise, FMOD and CRI, in games of any engine.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -40,7 +40,7 @@ const Plugin = struct {
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
-        // What opens sounds waits for the listing
+        // Opening a sound waits for the listing
         p.loose.cancel();
         p.wwise.stop();
         p.cri.stop();

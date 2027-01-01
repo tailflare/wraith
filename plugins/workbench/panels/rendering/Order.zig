@@ -1,4 +1,4 @@
-//! Keeps things in the order they were first seen, as the game's own list has none.
+//! Keeps things in the order they were first seen, as the game's list has no order.
 
 const std = @import("std");
 
@@ -6,11 +6,9 @@ const Order = @This();
 
 a: std.mem.Allocator,
 
-/// By key.
 places: std.hash_map.Auto(u64, u64) = .empty,
 next: u64 = 0,
 
-/// For sorting.
 keyed: std.heap.ArenaAllocator,
 
 pub fn init(a: std.mem.Allocator) Order {
@@ -22,7 +20,7 @@ pub fn deinit(o: *Order) void {
     o.keyed.deinit();
 }
 
-/// New ones go last. Those that aren't in `all` any more are forgotten.
+/// New ones go last. Any missing from `all` are forgotten.
 pub fn sort(o: *Order, comptime T: type, all: []T, comptime keyOf: fn (*const T) u64) !void {
     defer _ = o.keyed.reset(.retain_capacity);
     const Keyed = struct { place: u64, key: u64, it: T };

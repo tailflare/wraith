@@ -1,4 +1,4 @@
-//! Edits a field's or variable's label, default, range and step in the file's text, at the cursor.
+//! Edits a declaration's label, default, range and step in the text, at the cursor.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -18,14 +18,12 @@ const Written = @This();
 
 shared: *Shared,
 
-/// The part being typed, and its text so far.
 typing: ?Which = null,
 text: Text = .{},
 
-/// Frames since it was last visible. Typing ends when it's hidden.
+/// Frames since it was visible. Typing ends when hidden.
 unseen: u8 = 0,
 
-/// Why the last change failed, or empty.
 problem: Text = .{},
 
 pub fn deinit(x: *Written) void {
@@ -33,23 +31,22 @@ pub fn deinit(x: *Written) void {
     x.problem.deinit();
 }
 
-/// For another.
+/// Call before showing another.
 pub fn clear(x: *Written) void {
     x.typing = null;
     x.problem.clear();
 }
 
-/// It's being typed in, so it has to stay.
+/// Being typed in, so it has to stay.
 pub fn isBusy(x: *const Written) bool {
     return x.typing != null and x.unseen <= 2;
 }
 
-/// Whether `part` has anything to show.
 pub fn has(part: *const W.SyntaxPart) bool {
     return (part.kind == .variable or part.kind == .field) and part.value.get() != null;
 }
 
-/// `cursor` gets what's typed for `part`, which must be where it is.
+/// `cursor` gets what's typed. `part` must be the one there.
 pub fn build(x: *Written, f: *const Facts, part: *const W.SyntaxPart, cursor: *Cursor) !void {
     x.unseen = 0;
     const value = part.value.get() orelse return;
@@ -84,7 +81,7 @@ fn type_(x: *Written, which: Which, text: []const u8) void {
     x.typing = which;
 }
 
-/// Writes `to` in place of `part`'s text. True if it changed `b`.
+/// True if it changed `b`.
 pub fn set(x: *Written, b: *Source, part: *const W.SyntaxPart, which: Which, to: []const u8) bool {
     x.problem.clear();
     return x.trySet(b, part, which, to) catch |err| {
@@ -93,7 +90,7 @@ pub fn set(x: *Written, b: *Source, part: *const W.SyntaxPart, which: Which, to:
     };
 }
 
-/// Keeps the caret on the same text.
+/// The caret stays on the same text.
 fn trySet(x: *Written, b: *Source, part: *const W.SyntaxPart, which: Which, to: []const u8) !bool {
     var arena: std.heap.ArenaAllocator = .init(x.shared.a);
     defer arena.deinit();

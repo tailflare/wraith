@@ -59,7 +59,6 @@ pub const Api = opaque {
         };
     }
 
-    /// Why it can't be compressed.
     fn uncompressed(c: *Api, err: anyerror) Error {
         return if (err == error.Unsupported) rt.explain(c.runtime(), error.Unsupported, "zstd can only be decompressed", .{}) else Bytes.explained(c.thingsOf(), err);
     }
@@ -119,7 +118,7 @@ fn levelOf(level: W.CompressionLevel) compression.Level {
     };
 }
 
-/// A reader's data, decompressed.
+/// Decompresses a reader.
 const Unpacked = struct {
     input: Bytes.Input,
     unpacker: compression.Unpacker,
@@ -134,7 +133,7 @@ const Unpacked = struct {
     }
 
     pub fn readInto(u: *Unpacked, things: *Things, offset: u64, into: []u8) Error!usize {
-        // It's where it stays by now
+        // `u` doesn't move any more
         if (u.unpacker.state == null) u.unpacker.source = u.input.source();
         return u.unpacker.read(offset, into) catch |err| u.input.explain(things, err);
     }
@@ -168,7 +167,7 @@ const Packed = struct {
     }
 };
 
-/// What a zip and the files open in it read from.
+/// For a zip and its open files.
 const Shared = struct {
     from: W.ByteReader,
     refs: atomic.Value(u32) = .init(1),
@@ -190,7 +189,6 @@ const Zip = struct {
     thing: Things.Thing,
     from: *Shared,
 
-    /// Has the entries.
     arena: std.heap.ArenaAllocator,
 
     all: []const zip.Entry,
@@ -217,7 +215,7 @@ const Zip = struct {
         return .from(z);
     }
 
-    /// Its list stays until none of its plugin's code runs, as it may be in use.
+    /// Entries stay until the plugin's code is gone, as it may use them.
     fn end(t: *Things.Thing) void {
         const z = t.as(Zip);
         z.from.unref();
@@ -276,15 +274,14 @@ const Zip = struct {
     }
 };
 
-/// One file in a zip.
 const OfEntry = struct {
     from: *Shared,
     input: Bytes.Input,
 
-    /// Its path is the zip's, so not for here.
+    /// Its path is the zip's, so don't use it.
     entry: zip.Entry,
 
-    /// Where its data starts, once it's known.
+    /// Where its data starts, once known.
     at: ?u64 = null,
 
     unpacker: ?compression.Unpacker = null,

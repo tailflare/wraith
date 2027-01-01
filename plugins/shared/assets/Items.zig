@@ -21,11 +21,11 @@ asking: ?Asking = null,
 is_known: bool = false,
 any: bool = false,
 
-/// Why its contents can't be read, or empty.
+/// Why the contents can't be read, or empty.
 problem: lib_view.Text = .{},
 
 pub const Item = struct {
-    /// Its id plus 1, as 0 means none.
+    /// The id plus 1, as 0 means none.
     key: u64,
 
     name: []const u8,
@@ -33,7 +33,7 @@ pub const Item = struct {
     height: u32,
     has_sound: bool = false,
 
-    /// In bytes, if they can be read.
+    /// In bytes. Null if it can't be read.
     file_size: ?u64 = null,
 
     pub fn id(x: Item) u64 {
@@ -50,14 +50,14 @@ pub const Item = struct {
         return if (column == 0) .plain else .soft;
     }
 
-    /// In the order they're in by name, and then the biggest.
+    /// Names in their usual order, or else by size.
     pub fn order(x: Item, y: Item, column: usize) std.math.Order {
         if (column == 0) return Rows.words(x.name, y.name);
         const sizes = std.math.order(@as(u64, x.width) * x.height, @as(u64, y.width) * y.height);
         return if (sizes == .eq) std.math.order(x.file_size orelse 0, y.file_size orelse 0) else sizes;
     }
 
-    /// The name is cut short if it doesn't fit.
+    /// The column may cut the name short.
     pub fn tip(x: Item, column: usize, _: std.mem.Allocator) []const u8 {
         return if (column == 0) x.name else "";
     }
@@ -87,7 +87,7 @@ fn forget(x: *Items) void {
     x.rows.restart();
 }
 
-/// Asks for the contents, if something handles it.
+/// Asks for the contents, if something handles the asset.
 pub fn show(x: *Items, number: u32) void {
     x.number = number;
     x.again();
@@ -99,7 +99,7 @@ pub fn again(x: *Items) void {
     if (p.table != null) x.asking = p;
 }
 
-/// Call each visible frame. True once its contents are known, with the first one selected.
+/// Call each visible frame. True when the contents arrive, with the first item selected.
 pub fn follow(x: *Items) bool {
     const got = lib_view.answered(&x.asking) orelse return false;
     x.take(got) catch |err| {
@@ -115,7 +115,7 @@ fn take(x: *Items, got: anyerror![]const W.AssetItem) !void {
     try x.fill(try got);
 }
 
-/// Lists `all`, with the first one selected.
+/// With the first item selected.
 pub fn fill(x: *Items, all: []const W.AssetItem) !void {
     x.any = all.len > 0;
     for (all) |one| {
@@ -126,7 +126,7 @@ pub fn fill(x: *Items, all: []const W.AssetItem) !void {
     if (x.rows.shown.items.len > 0) x.rows.pick(x.rows.shown.items[0].key);
 }
 
-/// The selected one, even if it's filtered out. Valid until the next call.
+/// Even if it's filtered out. Valid until the next call.
 pub fn current(x: *const Items) ?Item {
     for (x.rows.all.items) |one| if (x.rows.picks.contains(one.key)) return one;
     return null;

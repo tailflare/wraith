@@ -1,5 +1,3 @@
-//! State: set, viewed, applied by one plugin or all, edited in a panel and undone.
-
 const std = @import("std");
 const testing = std.testing;
 const io = testing.io;
@@ -32,7 +30,7 @@ const skry = wraith.skry;
 
 const game = W.game_entity;
 
-/// As `example_skry` has them.
+/// Must match `example_skry`.
 const Weather = extern struct { rain: bool = false, wind: f32 = 0.5, name: skry.String = .empty };
 const Pace = extern struct { scale: f32 = 1 };
 const Mix = extern struct { rate: f64 = 1, stopped: bool = false, n: i32 = 0 };
@@ -79,7 +77,6 @@ pub const Test = struct {
     plugins: [2]Plugin,
     names: Names,
 
-    /// The last result of `view`, and its plugin.
     held: W.SceneView = .none,
 
     held_by: usize = 0,
@@ -92,7 +89,7 @@ pub const Test = struct {
         scene: PluginScene,
         history: PluginHistory,
 
-        /// Only for where its components are.
+        /// Only used to find components' addresses.
         game: Game,
 
         unloaded: bool = false,
@@ -102,7 +99,7 @@ pub const Test = struct {
         return t.initWith(.{ example_skry, example_skry });
     }
 
-    /// With each plugin's own.
+    /// Each plugin declares its own library.
     pub fn initWith(t: *Test, skrys: [2][]const u8) !void {
         const a = testing.allocator;
         t.tmp = testing.tmpDir(.{});
@@ -122,7 +119,7 @@ pub const Test = struct {
         t.is_updating = false;
         for (&t.plugins, &t.h.plugins, skrys) |*p, *in, text| {
             try t.tmp.dir.writeFile(io, .{ .sub_path = "example.skry", .data = text });
-            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .history = &p.history, .scene = &t.scene, .views = .init(a), .selected = .{ .scene = &t.scene, .things = &in.things }, .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
+            p.* = .{ .skry = .{ .id = in.things.id, .api = &t.api, .bridges = &t.h.bridges, .targets = null }, .checked = undefined, .history = .{ .history = &t.history, .things = &in.things, .pending = .{ .a = a } }, .scene = .{ .history = &p.history, .scene = &t.scene, .views = .init(a), .drawn = .init(a), .selected = .{ .scene = &t.scene, .things = &in.things }, .things = &in.things, .game = &p.game, .arena = .init(a) }, .game = .{
                 .a = a,
                 .owner = .{ .id = in.things.id },
                 .log = &t.h.log,
@@ -170,13 +167,13 @@ pub const Test = struct {
         p.skry.deinit();
     }
 
-    /// The game's update starts.
+    /// Starts the game's update.
     pub fn ticking(t: *Test) void {
         t.begin(W.Update);
         t.is_updating = true;
     }
 
-    /// It ends, which reads the scene.
+    /// Ends the update, which reads the scene.
     pub fn tick(t: *Test) void {
         if (!t.is_updating) t.ticking();
         t.end(W.Update);
@@ -193,7 +190,7 @@ pub const Test = struct {
         phases.end(phases.phaseOf(P));
     }
 
-    /// The components of the type `name`, which is `T` in code.
+    /// `T` must match the type `name`.
     pub fn components(t: *Test, comptime T: type, plugin: usize, name: []const u8) W.Components(T) {
         return skry.cast(W.Components(T), t.plugins[plugin].scene.components(t.idOf(plugin, name)));
     }
@@ -230,7 +227,7 @@ pub const Test = struct {
     }
 };
 
-/// What something hears, each as a letter or number.
+/// Collects events, each as a letter or number.
 const Heard = struct {
     lock: os.sync.Mutex = .{},
     text: [64]u8 = undefined,
@@ -248,7 +245,6 @@ const Heard = struct {
         return h.text[0..h.len];
     }
 
-    /// Waits until it has received exactly this.
     fn is(h: *Heard, text: []const u8) !void {
         for (0..1000) |_| {
             if (h.now().len >= text.len) break;
@@ -258,7 +254,6 @@ const Heard = struct {
     }
 };
 
-/// Two that apply, saying which they are.
 const Applier = struct {
     heard: *Heard,
     name: []const u8,
@@ -338,7 +333,7 @@ test "a component's shown in a panel to change, with its steps to undo, and why 
     defer panel.destroy();
     panel.run();
     const Rows = struct {
-        /// What changes the row called `label`, and what puts it back if it's changed.
+        /// The row's editor, and its restore button if it's changed.
         fn of(p: *kit.Panel, label: []const u8) *kit.Panel.Node {
             var n = p.tree.?.root.first.?.what.live.part.?.root.first;
             while (n) |row| : (n = row.next) if (std.mem.eql(u8, row.what.named, label)) return row;
@@ -354,7 +349,7 @@ test "a component's shown in a panel to change, with its steps to undo, and why 
     };
     const gusts = Rows.of(panel, "Gusts");
     try testing.expectEqual(0.5, gusts.first.?.what.slider.value);
-    // It has its default value, so there's nothing to restore
+    // Already its default, so there's nothing to restore
     try testing.expect(!gusts.last.?.enabled);
     Rows.does(panel, gusts.first.?, .{ .value = 0.75 });
     const now = t.now(Weather, weather, game).?;
@@ -437,7 +432,7 @@ test "what a view's read is there till it's dropped, and what's changed has a ne
     const generation = mine.changes(v, game);
     const tagged = tag.changes(v, game);
     try mine.set(game, .{ .name = .from("after") });
-    // Changes in the same epoch are kept for the view, and so are later epochs until it's dropped
+    // The view keeps its value through this epoch and later ones, until it's dropped
     t.tick();
     t.tick();
     try testing.expectEqualStrings("before", was.name.slice());
@@ -445,7 +440,7 @@ test "what a view's read is there till it's dropped, and what's changed has a ne
     try testing.expect(mine.changes(v, game) != generation);
     try testing.expectEqual(tagged, tag.changes(v, game));
     try testing.expectEqual(0, mine.changes(v, @fromBackingInt(7)));
-    // Changing a value doesn't count as changing the contents
+    // A new value isn't a change of contents
     const later = s.view();
     defer later.drop();
     try testing.expectEqual(v.changes(), later.changes());
@@ -471,7 +466,7 @@ test "one applies it at a time, the newest, and each hears it's gone before the 
     try theirs.set(game, .{ .scale = 3 });
     try heard.is("a2 a- b2 b3 ");
 
-    // It unloads without dropping it
+    // Unloading without dropping it
     t.unload(1);
     try heard.is("a2 a- b2 b3 b- a3 ");
     first.fails = true;
@@ -608,7 +603,7 @@ test "what's driven is over what's set, the newest first, and that's back as it'
     second.set(null);
     try testing.expectEqual(4, t.now(Weather, mine, game).?.wind);
 
-    // Values set while driven show up after, and unloading ends a drive
+    // A value set while driven shows once the drive ends, here by unloading
     second.set(Weather{ .wind = 5 });
     try mine.set(game, .{ .wind = 6, .name = .from("set") });
     try testing.expectEqual(5, t.now(Weather, mine, game).?.wind);
@@ -618,7 +613,7 @@ test "what's driven is over what's set, the newest first, and that's back as it'
     try testing.expectEqual(6, t.now(Weather, mine, game).?.wind);
     try testing.expectEqualStrings("set", t.now(Weather, mine, game).?.name.slice());
 
-    // Without a set value it ends up with none, and removing a driven entity is safe
+    // With no set value, it ends up with none. Removing a driven entity is safe
     const alone = mine.drive(other, "");
     alone.set(Weather{});
     try testing.expect(mine.read(t.view(), other) != null);
@@ -656,7 +651,6 @@ test "drives combine with what's set by field, which is still what's edited" {
     try testing.expectEqualStrings(by[1].plugin.slice(), by[1].title.slice());
     try testing.expectEqual(2, by[1].fields.len);
 
-    // Editing one field leaves the rest as set, and it's still under the drives
     try t.all(0).setNamed(game, "Example.Mix", "rate", .of(.{ .number = 2 }));
     try testing.expectEqual(Mix{ .rate = 2, .n = 1 }, mine.undriven(game).?);
     try testing.expectEqual(1, t.now(Mix, mine, game).?.rate);
@@ -748,7 +742,7 @@ test "world drawings and plugins see from the camera its world's override names,
     const pushed = t.all(0).pushActiveCamera(cameras[0]);
     defer pushed.drop();
     try instead.set(game, .{ .camera = cameras[1] });
-    // Read once to be wanted
+    // The first read makes it wanted
     _ = t.scene.camera();
     t.tick();
     try testing.expectEqual(3, t.scene.camera().?.fov);
@@ -769,7 +763,7 @@ test "it's edited as it's shown, and what one plugin does is undone a step at a 
     const weather: skry.String = .from("Example.Weather");
     const wind: skry.String = .from("wind");
     {
-        // Wraith's own first, then both plugins', once each
+        // Wraith's own first, then both plugins', without duplicates
         const kinds = t.view().kinds();
         try testing.expectEqual(13, kinds.len);
         try testing.expectEqualStrings("Wraith.AnimationOverride", kinds[0].name.slice());
@@ -800,7 +794,7 @@ test "it's edited as it's shown, and what one plugin does is undone a step at a 
     try testing.expectError(error.ReadOnly, s.addNamed(game, "Example.Place"));
 
     const h = &t.plugins[0].history;
-    // Another's step has none of it
+    // Another plugin's step doesn't include it
     t.plugins[1].history.step("Nothing");
     try testing.expect(h.undoes().optional() == null);
     h.step("Weather");
@@ -825,7 +819,7 @@ test "it's edited as it's shown, and what one plugin does is undone a step at a 
     h.undo();
     try testing.expectEqual(1, t.now(Weather, mine, game).?.wind);
 
-    // It still exists after its last user is gone
+    // It stays after its last user is gone
     t.unload(1);
     t.plugins[0].scene.scene.undeclare(&t.plugins[0].scene.declared[0]);
     try testing.expectEqual(0, (try t.view().components(game)).len);
@@ -850,7 +844,6 @@ test "what a plugin sets as it starts isn't in its first step" {
     try testing.expectEqual(0.75, t.now(Weather, t.components(Weather, 1, "Example.Weather"), game).?.wind);
 }
 
-/// Something of a game's.
 const Actor = struct { id: u32, over: ?*Actor = null, name: ?[]const u8 = null };
 
 fn handleOf(x: anytype) W.GameHandle {
@@ -886,7 +879,6 @@ test "an entity in a component is edited as one, with what it's to have" {
         try testing.expectEqualStrings("Example.Marked", v[1].has.slice()[1].slice());
         try testing.expectEqual(0, v[2].has.len);
     }
-    // `Has` only helps with choosing
     try s.setNamed(game, follow.slice(), "camera", .of(.{ .entity = .from(one) }));
     try s.setNamed(game, follow.slice(), "target", .of(.{ .entity = .from(one) }));
     {
@@ -899,25 +891,24 @@ test "an entity in a component is edited as one, with what it's to have" {
     try testing.expectError(error.Invalid, s.setNamed(game, follow.slice(), "target", .of(.{ .number = 1 })));
 }
 
-/// The entity with this handle, or null.
 fn at(comptime T: type, scene: W.Scene, entity: W.EntityId) ?*T {
     return @ptrCast(@alignCast((scene.fromId(entity) orelse return null).get().?.pointer));
 }
 
-/// A game plugin's hold on its actors.
+/// A game plugin that reads its actors.
 const Reader = struct {
     scene: W.Scene,
     names: W.Components(W.Name),
     parents: W.Components(W.Parent),
     worlds: W.Components(W.World),
 
-    /// How many times a name's read.
+    /// How many times a name was read.
     asked: usize = 0,
 
-    /// One with its own world.
+    /// An actor with its own world.
     level: ?*const Actor = null,
 
-    /// Till the first plugin's unloaded.
+    /// Lasts until the first plugin unloads.
     fn start(x: *Reader, t: *Test) void {
         x.* = .{
             .scene = t.all(0),
@@ -1005,7 +996,7 @@ test "one that's read on demand is empty until something asks for it" {
     try testing.expectEqualStrings("Fist", t.now(W.Name, names, held).?.text.slice());
     try testing.expectEqual(asked + 2, reader.asked);
 
-    // Gone before anything asked
+    // Removed before anything asked for it
     reader.scene.removeEntity(handleOf(&sword));
     t.tick();
     try testing.expectEqual(null, t.now(W.Name, names, blade));
@@ -1022,7 +1013,7 @@ test "a game's own come and go, named and under one another as it has them" {
     reader.start(&t);
     const actors = reader.scene;
 
-    // Added before its parent, whose id it already has
+    // Added before its parent, which already has an id
     const blade = try reader.add(&sword);
     try testing.expectEqual(blade, actors.addEntity(handleOf(&sword)));
     t.tick();
@@ -1060,12 +1051,12 @@ test "a game's own come and go, named and under one another as it has them" {
     try testing.expectEqual(asked + 1, reader.asked);
     try testing.expectEqualStrings("Fist", t.now(W.Name, names, held).?.text.slice());
 
-    // The game's own, for any plugin
+    // Any plugin can use the game's own
     const others = t.all(1);
     try testing.expectEqual(&hand, at(Actor, others, held).?);
     try testing.expect(others.fromId(game) == null);
 
-    // They can have state components, which go when they do
+    // Its state components go when it does
     const weather = t.components(Weather, 1, "Example.Weather");
     try weather.set(blade, .{ .rain = true });
     try testing.expect(t.now(Weather, weather, blade).?.rain);
@@ -1081,7 +1072,6 @@ test "a game's own come and go, named and under one another as it has them" {
     t.tick();
     try testing.expectEqualSlices(W.EntityId, &.{again}, t.view().children(blade));
 
-    // A loop is refused and logged
     sword.over = &hand;
     reader.parents.reread(blade);
     t.tick();
@@ -1146,7 +1136,7 @@ test "the game's world is as its plugin reads it, till that stops" {
     const now = t.now(W.World, world, game).?;
     try testing.expect(now.up == .z and now.forward == .minusX and !now.leftHanded and now.unitsPerMetre == 100);
 
-    // A length's dragged by it
+    // Dragging a length uses it
     {
         try t.components(Weather, 0, "Example.Weather").set(game, .{});
         const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(&t, struct {
@@ -1165,7 +1155,7 @@ test "the game's world is as its plugin reads it, till that stops" {
         try testing.expectApproxEqAbs(0.2, n.?.first.?.what.slider.range.speed, 1e-6);
     }
 
-    // Entities inside another world use that one, the rest use the game's
+    // Entities in another world use that one, and the rest the game's
     var level: Actor = .{ .id = 1 };
     var hand: Actor = .{ .id = 2, .over = &level };
     var sword: Actor = .{ .id = 3, .over = &hand };
@@ -1183,7 +1173,7 @@ test "the game's world is as its plugin reads it, till that stops" {
     try testing.expect(t.now(W.World, world, game) == null);
 }
 
-/// Where its speed can change: all of them, from `min` up.
+/// The worlds whose speed can change, from `min` up.
 const Ranges = struct {
     min: f32 = 0,
 
@@ -1211,7 +1201,7 @@ test "a world's time goes at its speed and its parents', where that can change, 
     t.tick();
     t.scene.time.last = second;
 
-    // Nothing says it can change, so it doesn't
+    // Nothing says it can change
     try speed.set(game, .{ .simulation = 0.5 });
     try testing.expectEqual(1, time.speed(game));
     const from = .{ time.simulation(game), time.simulation(held) };
@@ -1232,7 +1222,7 @@ test "a world's time goes at its speed and its parents', where that can change, 
     try testing.expectApproxEqAbs(1, time.simulation(game) - then[0], 1e-9);
     try testing.expectApproxEqAbs(4, time.simulation(held) - then[1], 1e-9);
 
-    // Pausing one affects everything in it, but not its parent
+    // Pauses everything in it, but not its parent
     try speed.set(inner, .{ .paused = true });
     t.scene.time.tick(4 * second);
     try testing.expectApproxEqAbs(1.5, time.simulation(game) - then[0], 1e-9);
@@ -1241,7 +1231,7 @@ test "a world's time goes at its speed and its parents', where that can change, 
     try testing.expectEqual(0, time.speed(game));
     try testing.expect(time.real() > 0);
 
-    // Whoever could change it has gone
+    // The plugin that could change it is gone
     t.unload(0);
     try testing.expectEqual(1, time.speed(game));
 }
@@ -1269,17 +1259,16 @@ test "what's named is known till nothing names it, if it's never there" {
     try testing.expect(named != actors.fromHandle(handleOf(&hand)));
 }
 
-/// Edits are on from the end of an update to the start of the next.
+/// Puts edits on after an update, and takes them off before the next.
 fn putAfter(map: anytype, of: anytype, comptime write: anytype) void {
     map.apply(W.Update, .after, .init(of, write)) catch unreachable;
     map.rollback(W.Update, .before, .init(of, write)) catch unreachable;
 }
 
-/// A game object whose health the plugin reads and writes.
 const Body = struct {
     health: i32,
 
-    /// What it is once the game's made it `now` in an update.
+    /// Its value after an update in which the game sets it to `now`.
     fn after(b: *Body, t: *Test, now: i32) i32 {
         t.ticking();
         b.health = now;
@@ -1293,7 +1282,7 @@ const Bodies = struct {
     health: W.Components(Health),
     asked: usize = 0,
 
-    /// Till the first plugin's unloaded.
+    /// Lasts until the first plugin unloads.
     fn start(b: *Bodies, t: *Test) void {
         b.* = .{ .scene = t.all(0), .health = t.components(Health, 0, "Example.Health") };
         putAfter(b.health.map(.init(b, read)), b, write);
@@ -1332,7 +1321,6 @@ test "what's live is read while anything reads the scene, and written before the
     try testing.expectError(error.Failed, b.health.add(e, .{}));
     try testing.expectError(error.ReadOnly, health.set(e, .{ .now = 1 }));
 
-    // Without a write function, and then with one
     const read_only = b.health.map(.init(&b, Bodies.read));
     try b.health.add(e, .{});
     try testing.expectError(error.ReadOnly, health.set(e, .{ .now = 1 }));
@@ -1345,7 +1333,7 @@ test "what's live is read while anything reads the scene, and written before the
     try testing.expect(health.canSet(e));
     _ = try b.add(&other);
 
-    // Only once it's read, from the next update
+    // Read only from the update after something asks
     for (0..3) |_| t.tick();
     try testing.expectEqual(0, b.asked);
     try testing.expect(t.now(Health, health, e) == null);
@@ -1358,19 +1346,18 @@ test "what's live is read while anything reads the scene, and written before the
     try testing.expectEqual(4, t.now(Health, health, e).?.now);
     try testing.expectEqualStrings("Example.Health", (try t.held.components(e))[0].name.slice());
 
-    // Raw is now
+    // `raw` reads it right now
     body.health = 3;
     try testing.expectEqual(3, health.raw(e).?.now);
     try testing.expectEqual(4, t.now(Health, health, e).?.now);
     try testing.expect(health.raw(game) == null);
     try testing.expectEqual(4, health.undriven(e).?.now);
 
-    // Writes wait for the update, and the last one wins
     try health.set(e, .{ .now = 7 });
     try health.set(e, .{ .now = 8 });
     try testing.expectEqual(3, body.health);
 
-    // The next edit starts from the last, not from what the game still has
+    // The next edit starts from the last one, not from the game's value
     try testing.expectEqual(4, t.now(Health, health, e).?.now);
     try testing.expectEqual(8, health.undriven(e).?.now);
     t.tick();
@@ -1389,7 +1376,6 @@ test "what's live is read while anything reads the scene, and written before the
     try testing.expectEqual(asked, b.asked);
     try testing.expect(kind.live.current.raw == null);
 
-    // Not once it's taken away
     try b.health.remove(e);
     try testing.expect(health.raw(e) == null);
 
@@ -1420,7 +1406,7 @@ test "what's live is listed before it's read, and not once it's known to have no
     const e = t.all(0).addEntity(handleOf(&body));
     try health.map(.init(&some, Some.read)).add(e, .{});
     const Listed = struct {
-        /// How many values it's listed with, or null if it isn't.
+        /// Null if it isn't listed.
         fn of(x: *Test, entity: W.EntityId) !?usize {
             for (try x.view().components(entity)) |c| if (std.mem.eql(u8, c.name.slice(), "Example.Health")) return c.values.slice().len;
             return null;
@@ -1431,12 +1417,12 @@ test "what's live is listed before it's read, and not once it's known to have no
         t.letGo();
         t.tick();
         try testing.expect((try Listed.of(&t, e)).? > 0);
-        // Long unread
+        // Nothing has read it for a while
         t.letGo();
         for (0..3) |_| t.tick();
     }
 
-    // It's looked at again as it changes
+    // Read again once its contents change
     some.has = false;
     const first = t.view().changes();
     _ = try Listed.of(&t, e);
@@ -1547,7 +1533,7 @@ test "held edits are put on the game's after each update, and drives are pinned"
     _ = t.now(Health, health, e);
     t.tick();
 
-    // On top of what the game works out again
+    // On top of the game's new value
     try health.set(e, .{ .now = 8 });
     t.ticking();
     try testing.expectEqual(5, body.health);
@@ -1556,26 +1542,26 @@ test "held edits are put on the game's after each update, and drives are pinned"
     try testing.expectEqual(13, body.health);
     try testing.expectEqual(13, t.now(Health, health, e).?.now);
 
-    // Pinned, it's put back as it was then
+    // Pinned, it goes back to the value from then
     try health.hold(e, .pinned);
     body.health = 1;
     t.tick();
     try testing.expectEqual(13, body.health);
 
-    // Unpinned, it stays there and follows the game from now
+    // Unpinned, it stays there, then follows the game
     try testing.expectEqual(13, body.after(&t, 20));
     try health.hold(e, .onTop);
     try testing.expectEqual(13, body.after(&t, 20));
     try testing.expectEqual(18, body.after(&t, 25));
     try testing.expectEqual(23, body.after(&t, 30));
 
-    // Once, the game carries on
+    // With `once`, the game can change it again
     try health.hold(e, .once);
     body.health = 2;
     t.tick();
     try testing.expectEqual(2, body.health);
 
-    // By name, as the Inspector pins it, then back to what its add said, as it does when let go
+    // The Inspector pins by name. Null goes back to what `add` said, and so does letting go
     const s = t.all(1);
     try s.holdNamed(e, "Example.Health", .pinned);
     try testing.expectEqual(W.Held.pinned, health.held(e).?);
@@ -1589,7 +1575,7 @@ test "held edits are put on the game's after each update, and drives are pinned"
     try health.set(e, .{ .now = 1 });
     try testing.expectEqual(W.Held.onTop, health.held(e).?);
 
-    // Driven, then set from what the game had before
+    // Driven, then set from the game's value before that
     var other: Body = .{ .health = 2 };
     const o = b.scene.addEntity(handleOf(&other));
     try b.health.add(o, .{});
@@ -1607,7 +1593,6 @@ test "held edits are put on the game's after each update, and drives are pinned"
     t.tick();
     try testing.expectEqual(58, other.health);
 
-    // Let go, back to what the game had
     try testing.expectEqual(W.Held.onTop, health.held(o).?);
     try health.letGo(o);
     try testing.expect(health.held(o) == null);
@@ -1631,7 +1616,7 @@ test "an edit on top is off while the game updates, so what the game leaves alon
     _ = t.now(Health, health, e);
     t.tick();
 
-    // Dragged between the write before an update and the one after it
+    // Dragged between taking edits off and putting them on
     for ([_]i32{ 6, 7, 9, 8 }) |to| {
         t.ticking();
         try testing.expectEqual(5, body.health);
@@ -1640,7 +1625,7 @@ test "an edit on top is off while the game updates, so what the game leaves alon
         try testing.expectEqual(to, body.health);
     }
 
-    // What the game adds to is its own
+    // The game's own changes add up
     for (1..4) |i| {
         t.ticking();
         body.health += 10;
@@ -1648,7 +1633,7 @@ test "an edit on top is off while the game updates, so what the game leaves alon
         try testing.expectEqual(8 + 10 * @as(i32, @intCast(i)), body.health);
     }
 
-    // Let go, it's the game's, and moved once, it stays
+    // Let go, it has the game's value. Edited once, it stays
     try health.letGo(e);
     t.ticking();
     try testing.expectEqual(35, body.health);
@@ -1699,7 +1684,7 @@ test "edits go in and come out where a plugin says, and are what's read all alon
         try testing.expectEqual(now + 3, health.raw(e).?.now);
     }
 
-    // What the game changes while it's on is left, and pinned ones come off too
+    // The game's change while an edit is on stays. Pinned edits come off too
     t.begin(W.DrawUi);
     body.health = 50;
     t.end(W.DrawUi);
@@ -1710,7 +1695,7 @@ test "edits go in and come out where a plugin says, and are what's read all alon
     t.end(W.DrawUi);
     try testing.expectEqual(50, body.health);
 
-    // From one phase to another, with the game's own in between
+    // On in one phase and off in another
     try health.hold(e, .onTop);
     const between = b.health.map(.init(&b, Bodies.read));
     try between.apply(W.Update, .after, .init(&b, Bodies.write));
@@ -1726,13 +1711,12 @@ test "edits go in and come out where a plugin says, and are what's read all alon
     try testing.expectEqual(60, body.health);
     t.end(W.DrawUi);
 
-    // Never taken off in a round, it isn't put on twice
+    // Not taken off in a round, so not put on twice
     for (0..2) |_| {
         t.tick();
         try testing.expectEqual(on, body.health);
     }
 
-    // It's the game's again once nothing puts it there
     between.drop();
     try testing.expectEqual(60, body.health);
 }
@@ -1759,7 +1743,6 @@ test "applied and never taken out, it stays, and it's put on what the game works
         try testing.expectEqual(8, body.health);
     }
 
-    // Let go, what the game had is put back
     try b.health.letGo(e);
     t.begin(W.DrawUi);
     t.end(W.DrawUi);
@@ -1777,7 +1760,7 @@ test "a held one that nothing reads is held when it's set, each time" {
     try x.apply(W.DrawUi, .on, .init(&b, Bodies.write));
     try x.add(e, .{ .held = .pinned });
     for ([_]i32{ 8, 9 }) |to| {
-        // Long enough that a value it had is no longer read
+        // Long enough for the value to stop updating
         for (0..200) |_| t.tick();
         try b.health.set(e, .{ .now = to });
         for ([_]i32{ 5, 6 }) |now| {
@@ -1789,14 +1772,13 @@ test "a held one that nothing reads is held when it's set, each time" {
         }
     }
 
-    // Let go, what the game had is put back
     try b.health.letGo(e);
     t.begin(W.DrawUi);
     t.end(W.DrawUi);
     try testing.expectEqual(6, body.health);
 }
 
-/// What `example_skry` declares.
+/// Must match `example_skry`.
 const Bones = extern struct {
     pub const skry_type: Skry.TypeId = .{ .name = .from("Example.Bones"), .hash = 1 };
 };
@@ -1848,7 +1830,7 @@ test "a round of a pipeline with fields only has the edits of its own entities, 
     };
     var skinners: [2]Skinner = undefined;
     for (&skinners, &bodies, entities, [_]i32{ 3, 10 }) |*k, *body, e, by| k.* = .{ .skinning = skinning, .bones = bones, .body = body, .entity = e, .game = body.health, .by = by };
-    // Alone, the other's left as it is
+    // Only one of them, so the other is unchanged
     skinning.table.?.begin(skinning.self, @ptrCast(&entities[0]));
     bones.begin();
     try testing.expectEqual(8, bodies[0].health);
@@ -1861,7 +1843,7 @@ test "a round of a pipeline with fields only has the edits of its own entities, 
     skinners[0].run();
     other.join();
     for (skinners) |k| try testing.expectEqual(0, k.wrong);
-    // Off, it's still read with them on
+    // Edits are off, but reads still include them
     t.tick();
     try testing.expectEqual(8, t.now(Health, b.health, entities[0]).?.now);
     x.drop();
@@ -1937,7 +1919,7 @@ test "what's unpinned follows the game from where it was, also once driven again
     _ = t.now(Health, health, e);
     t.tick();
 
-    // Parked twice, as the game's moves
+    // Dropped twice, while the game's value moves
     for ([_]i32{ 50, 70 }, [_]i32{ 10, 30 }) |to, game_| {
         const drive = health.drive(e, "");
         drive.set(Health{ .now = to });
@@ -1951,13 +1933,13 @@ test "what's unpinned follows the game from where it was, also once driven again
     try testing.expectEqual(70, body.after(&t, 35));
     try testing.expectEqual(72, body.after(&t, 37));
 
-    // Pinned again where it's followed to, then followed from there
+    // Pinned where it is now, then follows from there
     try health.hold(e, .pinned);
     try testing.expectEqual(72, body.after(&t, 50));
     try health.hold(e, null);
     try testing.expectEqual(74, body.after(&t, 52));
 
-    // One moved once is pinned where the game's taken it
+    // Edited once, it's pinned at the game's current value
     try health.hold(e, .once);
     t.ticking();
     _ = t.now(Health, health, e);
@@ -1974,7 +1956,6 @@ test "what's unpinned follows the game from where it was, also once driven again
 const Spot = extern struct { x: f32 = 0, y: f32 = 0 };
 const Trail = extern struct { n: i32 = 0, spots: W.Collections.List(Spot) };
 
-/// A game object with a list of places it's been.
 const Trails = struct {
     scene: W.Scene,
     asked: usize = 0,
@@ -2012,14 +1993,14 @@ test "a list in what's live is filled where it's read, is as it was while a view
 
     const before = t.now(Trail, theirs, e).?;
     try testing.expectEqualSlices(Spot, there, before.spots.items());
-    // It's the frame's, so it's not to change
+    // The frame owns the list, so it can't be resized
     try testing.expect(!before.spots.resize(0));
     there = &spots;
     t.tick();
     try testing.expectEqual(3, before.spots.items().len);
     try testing.expectEqual(40, t.now(Trail, theirs, e).?.spots.items().len);
 
-    // Once each frame's been used, they've the room they need
+    // Once every frame was used, they have the room they need
     for (0..8) |_| {
         t.tick();
         _ = t.now(Trail, theirs, e);
@@ -2036,7 +2017,7 @@ test "a list in what's live is filled where it's read, is as it was while a view
     try testing.expectEqualSlices(Spot, there, raw.spots.items());
     try testing.expectEqual(5, now.spots.items().len);
 
-    // A panel has all of it, its own after it's gone from the scene
+    // A panel has its own copy, even once it's gone from the scene
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const list = @import("../collections/list.zig");
@@ -2053,7 +2034,6 @@ test "a list in what's live is filled where it's read, is as it was while a view
     try testing.expect(list.elementOf(in, 5) == null);
 }
 
-/// The game's layout, with unknown data between the fields.
 const Groups = extern struct {
     before: u32 = 77,
     groups: [2]extern struct { rate: f32 = 1, secret: u32 = 5, step: f32 = 0 } = @splat(.{}),
@@ -2083,7 +2063,6 @@ test "a component that's at a place is read and written there with no map" {
     const groups = t.components(Groups, 0, "Example.Groups");
     try groups.add(game, .{});
 
-    // Not there yet
     try testing.expect(groups.raw(game) == null);
     Groups.at = &Groups.one;
     _ = t.now(Groups, groups, game);
@@ -2095,7 +2074,7 @@ test "a component that's at a place is read and written there with no map" {
     try testing.expectEqualStrings("Groups 1 Rate", values[2].label.slice());
     try testing.expectEqual(3, t.now(Groups, groups, game).?.count);
 
-    // Only writes what changed, the rest stays the game's
+    // Writes only what changed
     try t.all(1).setNamed(game, "Example.Groups", "groups[1].rate", .of(.{ .number = 0.5 }));
     Groups.one.groups[1].secret = 9;
     t.tick();
@@ -2108,6 +2087,49 @@ test "a component that's at a place is read and written there with no map" {
     try testing.expectError(error.ReadOnly, groups.set(game, .{}));
     try groups.remove(game);
     try testing.expect(groups.raw(game) == null);
+}
+
+test "what's live only counts as changed once its value is another" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    var b: Bodies = undefined;
+    b.start(&t);
+    var body: Body = .{ .health = 5 };
+    const e = try b.add(&body);
+    _ = t.now(Health, b.health, e);
+    t.tick();
+    _ = t.now(Health, b.health, e).?;
+    const first = b.health.changes(t.held, e);
+    try testing.expect(first != 0);
+    for (0..4) |_| {
+        t.tick();
+        _ = t.now(Health, b.health, e).?;
+        try testing.expectEqual(first, b.health.changes(t.held, e));
+    }
+    body.health = 6;
+    t.tick();
+    _ = t.now(Health, b.health, e).?;
+    try testing.expect(b.health.changes(t.held, e) != first);
+
+    var spots: [3]Spot = @splat(.{ .x = 1, .y = 2 });
+    var there: []const Spot = &spots;
+    var x: Trails = .{ .scene = t.all(0) };
+    const trails = t.components(Trail, 0, "Example.Trail");
+    _ = trails.map(.init(&x, Trails.read));
+    const other = x.scene.addEntity(handleOf(&there));
+    try trails.add(other, .{});
+    _ = t.now(Trail, trails, other);
+    t.tick();
+    _ = t.now(Trail, trails, other).?;
+    const listed = trails.changes(t.held, other);
+    t.tick();
+    _ = t.now(Trail, trails, other).?;
+    try testing.expectEqual(listed, trails.changes(t.held, other));
+    spots[2].y = 3;
+    t.tick();
+    _ = t.now(Trail, trails, other).?;
+    try testing.expect(trails.changes(t.held, other) != listed);
 }
 
 test "what's live stays there for who reads it slower than the game updates" {
@@ -2164,6 +2186,8 @@ test "those with a component are found, whatever it is, without reading what's l
     try testing.expectEqualSlices(W.EntityId, &.{one}, v.havingNamed("Example.Health"));
     try testing.expectEqualSlices(W.EntityId, &.{other}, v.havingNamed("Example.Marked"));
     try testing.expectEqual(0, v.havingNamed("Example.Missing").len);
+    try testing.expect(v.hasNamed(one, "Example.Health") and !v.hasNamed(other, "Example.Health"));
+    try testing.expect(!v.hasNamed(one, "Example.Missing"));
     var seen: usize = 0;
     for (v.types()) |x| {
         if (std.mem.eql(u8, x.name.slice(), "Example.Health")) {
@@ -2194,7 +2218,7 @@ test "what's live is a frame used again once no view could read it, so nothing's
     for (&bodies, &all) |*x, *e| e.* = try b.add(x);
     const kind = try t.scene.kindNamed("Example.Health");
 
-    // Read from the first update after it's used, and a view keeps its values
+    // Read from the first update after it's used. A view keeps its values
     const v = t.all(1).view();
     try testing.expect(health.read(v, all[0]) == null);
     t.tick();
@@ -2207,7 +2231,6 @@ test "what's live is a frame used again once no view could read it, so nothing's
     try testing.expectEqual(0, read.now);
     try testing.expectEqual(3, kind.live.waiting().count);
 
-    // After it's dropped, its frames are reused
     v.drop();
     const w = t.all(1).view();
     defer w.drop();
@@ -2222,7 +2245,7 @@ test "what's live is a frame used again once no view could read it, so nothing's
     }
     try testing.expectEqual(frames, kind.live.spare.items.len + kind.live.retired.items.len);
 
-    // Nothing's touched once nothing reads it
+    // Not read once nothing asks
     for (0..2) |_| t.tick();
     try testing.expect(kind.live.current.raw == null);
 }
@@ -2265,7 +2288,7 @@ test "a query has every entity with what it asks for, read after each update, in
     const rows = t.query(Hurt, 1, "Example.Hurt").open(.frame);
     try testing.expect(rows.table != null);
     try testing.expectEqual(0, rows.all().len);
-    // Live values are requested when the query opens, and arrive with the next update
+    // Opening the query asks for live values, which arrive with the next update
     for (0..2) |_| t.tick();
     const first = rows.changes();
     var seen = rows.all();
@@ -2276,7 +2299,6 @@ test "a query has every entity with what it asks for, read after each update, in
         try testing.expectEqual(i == 1, row.mark.get() != null);
     }
 
-    // Updated as they change, without removed ones
     bodies[0].health = 1;
     b.scene.removeEntity(handleOf(&bodies[2]));
     t.tick();
@@ -2285,7 +2307,6 @@ test "a query has every entity with what it asks for, read after each update, in
     try testing.expectEqual(2, seen.len);
     for (seen) |row| if (row.entity == all[0]) try testing.expectEqual(1, row.health.now);
 
-    // Nothing's read for it once it's dropped
     rows.drop();
     try testing.expectEqual(0, (try t.scene.kindNamed("Example.Health")).queried);
 
@@ -2304,14 +2325,14 @@ test "a game's handles can be numbers or names" {
     try testing.expectEqual(3, s.fromId(next).?.get().?.number);
     try testing.expectEqual(next, t.all(1).fromHandle(.of(.{ .number = 3 })));
 
-    // It exists until both plugins that added it remove it
+    // It exists until both plugins remove it
     try testing.expectEqual(one, t.all(1).addEntity(.of(.{ .number = 2 })));
     s.removeEntity(.of(.{ .number = 2 }));
     try testing.expectEqual(2, s.fromId(one).?.get().?.number);
     t.unload(1);
     try testing.expect(s.fromId(one) == null);
 
-    // Found by its message, wherever that is
+    // Found by the text's contents, not its address
     var text = "town".*;
     const town = s.addEntity(.of(.{ .text = .from(&text) }));
     text = "cave".*;
@@ -2320,7 +2341,6 @@ test "a game's handles can be numbers or names" {
     try testing.expect(s.addEntity(.of(.{ .text = .from(&text) })) != town);
 }
 
-/// A game object with a position the plugin reads and writes.
 const Placed = struct {
     scene: W.Scene,
     places: W.Components(W.Transform),
@@ -2370,7 +2390,7 @@ test "an entity whose object's freed waits for the next one, with what's on it" 
     const e = s.addEntity(handleOf(&places[0]));
     try p.places.add(e, .{ .held = .onTop });
     try names.add(e, .{});
-    // Read once it's asked for
+    // Read once something asks
     _ = p.places.read(t.view(), e);
     t.tick();
     var moved = p.places.read(t.view(), e).?.*;
@@ -2380,12 +2400,13 @@ test "an entity whose object's freed waits for the next one, with what's on it" 
     try testing.expectEqual(3, places[0].position.x);
     try testing.expectEqual(1, Named.asked);
 
-    // It's there, with no handle, and nothing's read of its object
+    // It exists without a handle, and its object isn't read
     s.detachHandle(W.Update, handleOf(&places[0]), 2);
     places[0].position.x = 100;
     try testing.expect(s.fromId(e) == null and s.find(handleOf(&places[0])) == null);
-    // Seen at once, as another can be made this frame
+    // Visible at once, as the game can make another object this frame
     try testing.expectEqualSlices(W.EntityId, &.{e}, t.view().having(W.Detached));
+    try testing.expect(t.view().has(W.Detached, e));
     t.tick();
     try testing.expectEqual(100, places[0].position.x);
     try testing.expect(away.read(t.view(), e) != null);
@@ -2395,7 +2416,7 @@ test "an entity whose object's freed waits for the next one, with what's on it" 
     try testing.expectEqualStrings("it", names.read(t.view(), e).?.text.slice());
     try testing.expectEqual(1, Named.asked);
 
-    // The next one has its edit, on top of where that is
+    // The next object gets its edit, on top of its own position
     try s.attachHandle(e, handleOf(&places[1]));
     try testing.expectEqual(e, s.fromHandle(handleOf(&places[1])));
     t.tick();
@@ -2404,19 +2425,19 @@ test "an entity whose object's freed waits for the next one, with what's on it" 
     try testing.expectEqual(100, places[0].position.x);
     try testing.expectEqual(2, Named.asked);
 
-    // Attached to what another has, it stays where it is
+    // Another entity has that object, so it isn't moved to it
     const other = s.addEntity(handleOf(&places[0]));
     try testing.expectError(error.Failed, s.attachHandle(e, handleOf(&places[0])));
     try testing.expectError(error.NotFound, s.attachHandle(@fromBackingInt(9999), .of(.{ .number = 5 })));
     try testing.expectEqual(handleOf(&places[1]).get().?.pointer, s.fromId(e).?.get().?.pointer);
-    // One that's only been asked for gives way
+    // An entity only asked for gives way
     _ = s.fromHandle(.of(.{ .number = 5 }));
     try testing.expect(s.find(.of(.{ .number = 5 })) == null);
     try s.attachHandle(other, .of(.{ .number = 5 }));
     try testing.expectEqual(other, s.find(.of(.{ .number = 5 })).?);
     try testing.expectEqual(5, s.fromId(other).?.get().?.number);
 
-    // Never back, it's removed after two whole rounds
+    // Not attached again, so it's removed after two whole rounds
     s.detachHandle(W.Update, handleOf(&places[1]), 2);
     for (0..2) |_| t.tick();
     try testing.expect(t.view().exists(e));
@@ -2425,7 +2446,7 @@ test "an entity whose object's freed waits for the next one, with what's on it" 
     try testing.expect(t.view().exists(other));
 }
 
-/// As `example_skry` has it.
+/// Must match `example_skry`.
 const Joints = extern struct { first: ?*u32 = null, n: u32 = 0 };
 
 const Joined = struct {
@@ -2466,6 +2487,19 @@ test "an entity's data stays where it is until the entity goes, or what has it d
         try mine.data.add(e.*, .{ .first = &number, .n = @intCast(n) });
     }
     try theirs.data.add(all[0], .{ .n = 100 });
+    {
+        const figures = s.figures().data.slice();
+        try testing.expectEqual(2, figures.len);
+        try testing.expectEqualStrings("Example.Joints", figures[0].type.slice());
+        try testing.expectEqualStrings(t.plugins[0].scene.things.id, figures[0].plugin.slice());
+        try testing.expectEqual(@sizeOf(Joints), figures[0].bytes);
+        try testing.expectEqualSlices(W.EntityId, &all, figures[0].entities.slice());
+        try testing.expectEqualSlices(W.EntityId, all[0..1], figures[1].entities.slice());
+        const said = s.dataOf(all[0]);
+        try testing.expectEqual(2, said.len);
+        try testing.expectEqualStrings("{\"first\": null, \"n\": 100}", said[1].value.slice());
+        try testing.expectEqual(1, s.dataOf(all[1]).len);
+    }
     const one = mine.data.get(all[0]).?;
     try testing.expectEqual(&number, one.first);
     one.n = 10;
@@ -2473,14 +2507,14 @@ test "an entity's data stays where it is until the entity goes, or what has it d
     try testing.expectError(error.Failed, mine.data.add(all[0], .{}));
     try testing.expectError(error.NotFound, mine.data.add(@fromBackingInt(9999), .{}));
 
-    // The second removes itself on the way
+    // The second removes itself during the call
     mine.data.each(.init(&mine, Joined.see));
     try testing.expectEqual(10 + 2 + 3 + 4, mine.seen);
     try testing.expectEqual(2, mine.gone);
     try testing.expectEqual(null, mine.data.get(all[1]));
     try testing.expectEqual(one, mine.data.get(all[0]).?);
 
-    // Detached, it stays till that's over
+    // Detached, so its data stays until it's removed
     s.detachHandle(W.Update, handleOf(&bodies[2]), 1);
     try testing.expectEqual(3, mine.data.get(all[2]).?.n);
     for (0..2) |_| t.tick();
@@ -2492,7 +2526,7 @@ test "an entity's data stays where it is until the entity goes, or what has it d
     try testing.expectEqual(15, mine.gone);
     try testing.expectEqual(100, theirs.gone);
 
-    // The other plugin's goes with the one whose entity it was
+    // The other plugin's data goes with the entity
     try theirs.data.add(all[3], .{ .n = 1 });
     t.unload(0);
     try testing.expectEqual(19, mine.gone);
@@ -2512,7 +2546,7 @@ test "detaching waits for reads on other threads, not its own" {
         frees: ?W.GameHandle = null,
 
         fn read(x: *@This(), entity: W.EntityId, into: *W.Transform) bool {
-            // The game can free it from a call made to read it
+            // The game can free the object while it's read
             if (x.frees) |handle| {
                 x.scene.detachHandle(W.Update, handle, 1);
                 return x.scene.fromId(entity) != null;
@@ -2570,7 +2604,7 @@ test "what's pointed at is all that's ahead with what's asked for, the nearest f
     const any: skry.ConstSlice(skry.String) = .empty;
     const marked: []const skry.String = &.{.from("Example.Marked")};
     {
-        // They're asked for, and there from the update after
+        // Requested now, and there after the next update
         const v = t.view();
         try testing.expectEqual(0, v.hitNamed(ray, any.slice()).len);
     }
@@ -2580,7 +2614,7 @@ test "what's pointed at is all that's ahead with what's asked for, the nearest f
     try testing.expectEqualSlices(W.EntityId, all[1..2], v.hitNamed(ray, marked));
     try testing.expectEqualSlices(W.EntityId, all[0..2], v.hit(W.Transform, ray));
 
-    // One with a box is before what has none, however much further
+    // Ones with a box come first, however far away
     try t.components(W.Bounds, 0, "Wraith.Bounds").give(all[1], .{ .min = .init(-1, -1, 8), .max = .init(1, 1, 10) });
     _ = t.view().hitNamed(ray, any.slice());
     t.tick();
@@ -2613,7 +2647,7 @@ test "what's pointed at among many is read a part at a time, and as it was till 
     try testing.expectEqual(places.len / 2, Seen.count(&t, ray));
     t.tick();
     try testing.expectEqual(places.len, Seen.count(&t, ray));
-    // Gone from the ray one turn after another
+    // They leave the ray in turns
     for (&places) |*x| x.position.x = 50;
     t.tick();
     try testing.expectEqual(places.len / 2, Seen.count(&t, ray));
@@ -2636,7 +2670,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     _ = t.now(W.Transform, places, e);
     t.tick();
 
-    // A drag, which the game's walked on through
+    // Dragged while the game keeps moving it
     for ([_]f64{ 1.7, 4.3, 10.1 }) |x| {
         var to = t.now(W.Transform, places, e).?;
         to.position.x = x;
@@ -2657,7 +2691,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     try testing.expectEqual(6, body.position.z);
     t.tick();
 
-    // Where the game's put it since counts
+    // From where the game has moved it since
     h.redo();
     t.tick();
     t.tick();
@@ -2670,7 +2704,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     try testing.expectEqual(6, body.position.z);
     t.tick();
 
-    // Redoes the same rotation, whichever way it faces by then
+    // Redo turns it by the same amount, whichever way it faces now
     const math = @import("lib_math");
     const quarter: math.Quatd = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1);
     _ = t.now(W.Transform, places, e);
@@ -2688,7 +2722,7 @@ test "a move's undone exactly, or by as much if the game's moved it since, and o
     try testing.expectApproxEqAbs(1, @abs(body.rotation.dot(over)), 1e-5);
     t.tick();
 
-    // A removed entity leaves nothing to undo
+    // Nothing to undo on a removed entity
     _ = t.now(W.Transform, places, e);
     t.tick();
     to = t.now(W.Transform, places, e).?;
@@ -2729,7 +2763,7 @@ test "what's changed of one is of others with it: dragged by as much, and typed 
         const to = try @import("skry_dyn").fill.make(a, now.value.unit, now.value.variant, now.value.type);
         const field = try to.field(0);
         try field.setInt(80);
-        // Typed, it's from one it wasn't
+        // Typed, it starts from a value it no longer has
         if (!dragged) {
             try b.health.set(both[1], .{ .now = 70 });
             t.tick();
@@ -2744,12 +2778,11 @@ test "what's changed of one is of others with it: dragged by as much, and typed 
     }
 }
 
-test "a part's the same each time it's added, till all who did have removed it or its entity's gone" {
+test "a part's the same each time it's added, and gone with its entity" {
     var t: Test = undefined;
     try t.init();
     defer t.deinit();
     const p = t.all(0);
-    const q = t.all(1);
     var bodies: [2]Body = @splat(.{ .health = 1 });
     const one = p.addEntity(handleOf(&bodies[0]));
     const two = p.addEntity(handleOf(&bodies[1]));
@@ -2766,15 +2799,74 @@ test "a part's the same each time it's added, till all who did have removed it o
     try testing.expectEqualStrings("Example.Health", is.component.slice());
     try testing.expectEqual(5, is.handle.get().?.number);
 
-    p.removePart(arm);
-    p.removePart(arm);
-    try testing.expect(p.part(arm) != null);
-    q.removePart(arm);
-    try testing.expect(p.part(arm) == null);
-    const again = mine.addPart(one, joint);
-    try testing.expect(again != arm);
     p.removeEntity(handleOf(&bodies[0]));
-    try testing.expect(p.part(again) == null);
+    try testing.expect(p.part(arm) == null);
+}
+
+test "a part that isn't listed any more is gone for its plugin, and comes back as the same, with its edits" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const p = t.all(0);
+    var body: Body = .{ .health = 1 };
+    const e = p.addEntity(handleOf(&body));
+    const Model = struct {
+        ids: [3]W.PartId = undefined,
+        count: usize = 2,
+        is_loading: bool = false,
+        bones: [3]W.Bone = undefined,
+
+        fn read(m: *@This(), _: W.EntityId, into: *W.Skeleton) bool {
+            if (m.is_loading) return false;
+            for (&m.bones, m.ids) |*to, id| to.* = .{ .id = id, .name = .from("bone"), .parent = .none };
+            into.bones = .from(m.bones[0..m.count]);
+            return true;
+        }
+    };
+    var model: Model = .{};
+    const mine = t.components(W.Skeleton, 0, "Wraith.Skeleton");
+    const theirs = t.components(W.Skeleton, 1, "Wraith.Skeleton");
+    const handles = [_]W.GameHandle{ .of(.{ .number = 1 }), .of(.{ .number = 2 }), .of(.{ .number = 3 }) };
+    for (&model.ids, handles) |*id, h| id.* = mine.addPart(e, h);
+    const hip, const knee, const foot = model.ids;
+    const reads = mine.map(.init(&model, Model.read));
+    defer reads.drop();
+    try mine.add(e, .{});
+    t.tick();
+    // A part that isn't listed yet may have been added after the read
+    try testing.expect(p.part(foot) != null);
+    const overrides = t.components(W.SkeletonOverride, 0, "Wraith.SkeletonOverride");
+    try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{.{ .bone = knee, .position = .from(Vec3d.init(1, 2, 3)) }}) });
+
+    model.count = 1;
+    mine.reread(e);
+    t.tick();
+    try testing.expect(p.part(hip) != null);
+    try testing.expect(p.part(knee) == null);
+    try testing.expect(p.part(foot) == null);
+
+    // Back with the same id, so the edit still applies
+    try testing.expectEqual(knee, mine.addPart(e, handles[1]));
+    model.count = 2;
+    mine.reread(e);
+    t.tick();
+    const of = (t.now(W.SkeletonOverride, overrides, e) orelse return error.NoOverride).bones.slice()[0].bone;
+    try testing.expectEqual(knee, of);
+    try testing.expect(p.part(of) != null);
+
+    // None for now, like while loading, keeps them. Another plugin's stay too
+    _ = theirs.addPart(e, handles[1]);
+    model.is_loading = true;
+    mine.reread(e);
+    t.tick();
+    try testing.expect(p.part(hip) != null);
+    model = .{ .ids = model.ids, .count = 1 };
+    mine.reread(e);
+    t.tick();
+    try testing.expect(p.part(knee) != null);
+
+    try mine.remove(e);
+    try testing.expect(p.part(hip) == null);
 }
 
 test "the selection has what's picked in order, each once, without what's gone, the same for each plugin, and tells who watches it" {
@@ -2897,14 +2989,14 @@ test "details have each section that's for any of what's picked, with only those
     try testing.expectEqual(two, late.last);
     try testing.expectEqualStrings("1 of 2", sections.first.?.corner.?.first.?.what.text);
 
-    // Not for who this one's for
+    // For another audience
     var other: Section = .{};
     _ = theirs.addNamed(W.Author, "Example.Marked", .{ .title = .from("Other"), .tab = .from("Other") }, .init(&other, Section.draw));
 
     try testing.expectEqual(0, mine.tabs(shower.what()).len);
     try testing.expect(mine.hasNamed("Example.Health") and !mine.hasNamed("Example.Pace"));
 
-    // Each tab once, with those on it, titled unless it's the only one and called the same
+    // Each tab once with its sections, titled unless there's only one with the same name
     var more: Section = .{};
     const second = theirs.addNamed(W.Player, "Example.Pace", .{ .title = .from("Speed"), .tab = .from("Speed"), .order = 9 }, .init(&more, Section.draw));
     const nothing: W.Detailed = .of(.{ .picks = .empty });
@@ -2929,7 +3021,7 @@ test "details have each section that's for any of what's picked, with only those
     first.changed();
     const now = mine.changes(shower.what());
     try testing.expect(now != was);
-    // A bone goes to those for its component, and who has it, once, to the rest
+    // A bone goes to sections for its component, and its entity to the others, once
     shower.picks = &.{ .{ .entity = one }, arm };
     early.count = 0;
     early.last = null;
@@ -2950,7 +3042,7 @@ test "details have each section that's for any of what's picked, with only those
     try testing.expectEqual(1, parts.count);
     try testing.expect(mine.changes(shower.what()) != mine.changes(nothing));
 
-    // What it gave isn't called once it's gone, though it's still in the panel
+    // Its click isn't called once the plugin is gone, though the button is still shown
     const button = again.first.?.id;
     const click = struct {
         fn click(x: *kit.Panel, id: u64) void {
@@ -2991,7 +3083,7 @@ test "state isn't edited as the plugin that applies it set it, and goes back to 
     try testing.expectEqual(0, t.view().edits().len);
     try testing.expect(t.now(Marked, mine, game) != null);
 
-    // On anything else it's only ever an edit
+    // On other entities it's always an edit
     const e = t.all(1).addEntity(.of(.{ .text = .from("example.mob") }));
     try mine.set(e, .{});
     t.letGo();
@@ -3040,7 +3132,7 @@ test "a toggle gives the game its state, as a step, while something applies it, 
     const panel = try kit.Panel.create(.{ .a = testing.allocator, .build = .init(&shower, Shower.build), .wake = .{ .ctx = &shower, .func = Shower.woken } });
     defer panel.destroy();
     panel.run();
-    // Its button and command, as nothing applies the other
+    // One button with its command, as nothing applies the other
     const button = panel.tree.?.root.first.?;
     try testing.expectEqual(null, button.next.?.next);
     panel.lock.lock();
@@ -3077,7 +3169,6 @@ test "the game's is put back to what it'd be with nothing changed of it, once so
             try x.scene.alter(&.{entity}, "Example.Health", &.{ .label = "Now", .of = .of(now.value), .path = &.{0}, .to = .{ .back = try now.start.?.field(0) } }, pending);
         }
 
-        /// What it can be put back to.
         fn start(x: *Test, in: std.mem.Allocator, entity: W.EntityId) !?i128 {
             var now: Values.Now = (try x.scene.shownNow(in, &.{entity}, "Example.Health")).?;
             defer now.release();
@@ -3107,7 +3198,7 @@ test "the game's is put back to what it'd be with nothing changed of it, once so
     try testing.expectEqual(35, body.health);
     try testing.expectEqual(null, try Put.start(&t, a, e));
 
-    // Which is a step too
+    // Restoring is a step too
     t.plugins[0].history.step("Back");
     t.plugins[0].history.undo();
     t.tick();
@@ -3145,7 +3236,7 @@ test "a component that's added and taken away again is undone as that" {
         try testing.expectEqual(there, t.now(W.HideHud, hud, game) != null);
     }
 
-    // Both at once come to nothing
+    // Adding and removing at once changes nothing
     try t.all(0).addNamed(game, name.slice());
     try t.all(0).removeNamed(game, name.slice());
     h.step("Nothing");
@@ -3177,7 +3268,7 @@ test "a plugin's steps are set aside and done again, but for those left out or u
     const but = [_]skry.String{.from("Wraith.HideHud")};
     for (0..2) |_| {
         h.setAside(&but);
-        // Theirs is over the first
+        // The other plugin's value is over this one
         try testing.expectEqual(0.2, t.now(Weather, mine, game).?.wind);
         try testing.expect(t.now(W.HideHud, hud, game) != null);
         try testing.expect(speeds.undriven(game) == null);
@@ -3204,7 +3295,6 @@ test "a plugin's steps are set aside and done again, but for those left out or u
     try testing.expect(speeds.undriven(game) == null);
     try speeds.set(game, .{ .simulation = 0.5 });
     h.step("Slow");
-    // What's still aside goes with the rest
     h.setAside(&but);
     t.letGo();
 }
@@ -3236,7 +3326,7 @@ test "a mark is passed over by undo and redo, gone to, and replaced by one right
     try testing.expect(speeds.undriven(game) == null);
     try testing.expect(h.undoes().optional() == null);
 
-    // On to one from before it, and back to one from after
+    // To one before it, then back to one after
     h.goTo(marks[0]);
     try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
     try testing.expect(!h.steps().slice()[0].isUndone);
@@ -3248,7 +3338,7 @@ test "a mark is passed over by undo and redo, gone to, and replaced by one right
     h.goTo(marks[0]);
     try testing.expectEqual(0.5, speeds.undriven(game).?.simulation);
 
-    // What's undone can still be redone after another
+    // A mark doesn't clear what can be redone
     h.mark("Later");
     try testing.expectEqualStrings("Slower", h.redoes().slice());
     h.setAside(&.{});
@@ -3279,7 +3369,7 @@ test "what another plugin changes in a plugin's tool is set aside with it" {
     second.setAside(&.{});
     try testing.expect(speeds.undriven(game) == null);
     try testing.expectEqual(0.1, t.now(Weather, weather, game).?.wind);
-    // It's for whoever put it there to bring back
+    // Only the plugin that set it aside brings it back
     first.restore();
     try testing.expect(speeds.undriven(game) == null);
     second.restore();
@@ -3367,7 +3457,7 @@ test "a plugin's own changes are undone as it says, in order with the rest, till
     const one: Slot = .{ .bag = .from("a"), .n = 1 };
     const two: Slot = .{ .bag = .from("a"), .n = 2 };
 
-    // With nothing to undo it
+    // Nothing handles it yet, so there's nothing to undo
     items.changed(one, null, Item{ .name = .from("x"), .count = 1 });
     h.step("Nothing");
     try testing.expect(h.undoes().optional() == null);
@@ -3390,7 +3480,7 @@ test "a plugin's own changes are undone as it says, in order with the rest, till
     h.redo();
     try heard.is("a2:0>2 a1:5>0 a1:0>5 a2:2>0 ");
 
-    // Typed letters make one step, until something else is done
+    // Typed letters merge into one step, until something else is done
     const Went = struct {
         fn heardIt(x: *Heard, s: W.HistoryStep) void {
             x.add("{s}{s} ", .{ s.title.slice(), if (s.isUndone) "-" else "+" });
@@ -3416,7 +3506,7 @@ test "a plugin's own changes are undone as it says, in order with the rest, till
     try testing.expectEqual(count, h.steps().len);
     watching.drop();
 
-    // Scene changes still work after the other kind is removed
+    // Scene changes still work once the other kind is removed
     handling.drop();
     try testing.expectEqual(1, h.steps().slice()[0].changes.len);
     h.undo();
@@ -3434,7 +3524,7 @@ test "a plugin's own changes are undone as it says, in order with the rest, till
     try testing.expect(t.plugins[1].history.undoes().optional() == null);
 }
 
-/// Hears what a watch says, as + and - with the entity.
+/// Records what a watch reports, as + or - and the entity.
 const Ear = struct {
     heard: Heard = .{},
 
@@ -3504,7 +3594,7 @@ test "a component made from a type in Types is read like any live one" {
     const made = try scene.make("Example.Placed", "wraith", "Wraith.Transform", .init(&place, Reading.read), .none);
     const e = scene.addEntity(handleOf(&place));
     try made.add(e);
-    // Read from the update after it's wanted
+    // Read after the next update
     _ = try t.view().components(e);
     t.tick();
     const infos = (try t.view().components(e));
@@ -3518,7 +3608,7 @@ test "a component made from a type in Types is read like any live one" {
     scene.removeEntity(handleOf(&place));
 }
 
-/// Boxes around each actor's id, a metre wide, and a model marked for its children's.
+/// A metre-wide box at each actor's id, and a model that uses its children's.
 const Boxes = struct {
     reader: Reader,
     bounds: W.Components(W.Bounds),
@@ -3563,7 +3653,7 @@ test "one marked for its children's bounds has them all together, as it's read" 
     try b.marks.add(e, .{});
     for ([_]*Actor{ &body, &face }) |x| try b.bounds.add(try b.reader.add(x), .{});
     const boxes = t.components(W.Bounds, 1, "Wraith.Bounds");
-    // Watches are heard in the host's task, and the model's read wants its children's, which come later
+    // Takes a while, as watches run in the host's task and children's boxes come after the model's
     try expectBounds(&t, boxes, e, .{ .min = .init(2, 0, 0), .max = .init(6, 1, 1) });
     try b.marks.remove(e);
     try expectBounds(&t, boxes, e, null);
@@ -3596,7 +3686,6 @@ test "one marked for its pose's bounds has the box around its placed bones, with
     try expectBounds(&t, boxes, e, null);
 }
 
-/// Waits until it has these bounds.
 fn expectBounds(t: *Test, boxes: W.Components(W.Bounds), entity: W.EntityId, want: ?W.Bounds) !void {
     for (0..1000) |_| {
         if (std.meta.eql(t.now(W.Bounds, boxes, entity), want)) return;
@@ -3606,7 +3695,7 @@ fn expectBounds(t: *Test, boxes: W.Components(W.Bounds), entity: W.EntityId, wan
     try testing.expectEqual(want, t.now(W.Bounds, boxes, entity));
 }
 
-/// One clip of 2 seconds, on whatever has the actor.
+/// One clip of 2 seconds, on every entity with the actor.
 const Clips = struct {
     reader: Reader,
     clips: W.Components(W.AnimationClips),
@@ -3643,13 +3732,16 @@ test "a clip's played seconds loop, stop at its end, and run by the clock it's o
     try testing.expectEqual(1, s.played(e, .{ .clip = x.id, .at = 3 }));
     try testing.expectEqual(2, s.played(e, .{ .clip = x.id, .at = 2 }));
     try testing.expectEqual(2, s.played(e, .{ .clip = x.id, .at = 3, .loops = false }));
-    // Not one of its clips, so it isn't held to a length
+    // Not one of its clips, so its length is unknown
     try testing.expectEqual(3, s.played(e, .{ .clip = @fromBackingInt(99), .at = 3 }));
+    try testing.expectEqual(0.5, s.weightOf(e, .{ .clip = x.id, .at = 3, .weight = 0.5 }));
+    try testing.expectEqual(0.25, s.weightOf(e, .{ .clip = x.id, .at = 1, .weight = 0.5, .blendIn = 2 }));
+    try testing.expectEqual(1, s.weightOf(e, .{ .clip = x.id, .at = 3, .weight = 4, .blendIn = 2 }));
     const ran = s.played(e, .{ .clip = x.id, .loops = false, .rate = 2, .since = .from(t.scene.time.real() - 0.25), .source = .real });
     try testing.expect(ran >= 0.5 and ran < 2);
 }
 
-/// A game's model of three bones in a row, with two arrays that it swaps between.
+/// A model of three bones in a row, with two arrays the game swaps between.
 const Puppet = struct {
     scene: W.Scene,
     model: Mat4d = .identity,
@@ -3700,7 +3792,7 @@ const Puppet = struct {
         try shapes.add(e, .{});
         try poses.add(e, .{});
         try weights.add(e, .{});
-        // What it has is read once something asks
+        // Read once something asks
         for (0..3) |_| {
             _ = t.now(W.Skeleton, skeletons, e);
             _ = t.now(W.BlendShapes, shapes, e);
@@ -3742,7 +3834,7 @@ const Puppet = struct {
         @memcpy(&p.weights, to.weights.items());
     }
 
-    /// As the game would work them out.
+    /// The pose the game computes.
     fn moveTo(p: *Puppet, now: [3]Mat4d) void {
         p.arrays[p.at] = now;
     }
@@ -3791,13 +3883,13 @@ test "a pose goes on the game's bones and comes off before its update, and so do
     try p.expect(.{ place(3, 0), place(4, 0), place(5, 0) });
     try testing.expectEqual([2]f64{ 0.25, 0.5 }, p.weights);
 
-    // Nothing's written once nothing's changed
+    // Nothing is written once nothing changes
     for (0..6) |_| t.tick();
     const written = p.written;
     for (0..3) |_| t.tick();
     try testing.expectEqual(written, p.written);
 
-    // Nor does it stay once what writes it is gone
+    // It comes off once its writer is gone
     try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{p.override(.onTop, 1)}) });
     t.tick();
     try p.expect(.{ place(3, 0), place(4, 1), place(5, 1) });
@@ -3827,7 +3919,7 @@ test "a pose that stays never goes on twice, whether or not the game works its b
     };
     const place = Puppet.place;
     try overrides.set(e, .{ .bones = .from(&[_]W.BoneOverride{p.override(.onTop, 1)}) });
-    // Neither worked out again, as while it's paused, but it's moved
+    // The game doesn't recompute it, like while paused, but moves the model
     for (0..7) |i| {
         p.at = i % 2;
         p.model = place(1000 * @as(f64, @floatFromInt(i)), 5);
@@ -3835,7 +3927,7 @@ test "a pose that stays never goes on twice, whether or not the game works its b
         try p.expect(.{ place(0, 0), place(1, 1), place(2, 1) });
     }
 
-    // Without the pose, in the world
+    // `unpose` takes the override off in world space
     var worlds: [3]Mat4d = undefined;
     for (&worlds, p.arrays[p.at]) |*w, m| w.* = m.mul(p.model);
     p.scene.unpose(e, p.model, &worlds);

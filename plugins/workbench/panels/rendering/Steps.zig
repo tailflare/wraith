@@ -1,4 +1,4 @@
-//! Steps: a slider through the frame's passes, over what drew the clicked spot and what the step or draw uses.
+//! Steps: a slider through the frame's passes, what drew the clicked spot, and what the step or draw uses.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -26,12 +26,12 @@ view: described.Described(Steps),
 shared: *Shared,
 turn: u32 = 0,
 
-/// What's listed, in the last build's `made`.
+/// In the last build's memory.
 made: std.mem.Allocator = undefined,
 drew: []const Drew = &.{},
 uses: []const Use = &.{},
 
-/// For a frame's text.
+/// Reset before each use.
 said: std.heap.ArenaAllocator,
 
 const edge = 10;
@@ -49,12 +49,10 @@ const Drew = struct {
     where: []const u8,
 };
 
-/// Something a step or a draw uses.
 const Use = struct {
     slot: []const u8,
     what: ?Rendering.Thing,
 
-    /// What it draws into, if so.
     target: ?u64 = null,
 
     says: []const u8,
@@ -124,8 +122,6 @@ pub fn build(p: *Steps, a: std.mem.Allocator, in: Ui.View) !void {
     try p.using(a, sides.with(.{ .key = .from("uses"), .spacing = 4, .padding = 6 }).column());
 }
 
-// What drew the spot
-
 fn spot(p: *Steps, a: std.mem.Allocator, ui: Ui.View) !void {
     const r = &p.shared.rendering;
     const t = &r.taken;
@@ -171,7 +167,7 @@ fn turnCovered(r: *Rendering) void {
     r.shows_covered = !r.shows_covered;
 }
 
-/// The same thing drawn again, like each of a hundred sparks.
+/// Drawn again alike, like a hundred sparks.
 fn isAlike(t: *const Taken, x: *const stepping.Hit, y: *const stepping.Hit) bool {
     const commands = t.frame.?.commands();
     const had = if (t.mainTexture(x.command)) |one| one.handle else 0;
@@ -195,7 +191,7 @@ fn edgeOf(ui: Ui.View) void {
     ui.with(.{ .key = .from("edge"), .width = 2 }).text("");
 }
 
-/// So the text's in line with the others'.
+/// Lines the text up with rows that have a picture.
 fn noPicture(ui: Ui.View) void {
     ui.with(.{ .key = .from("picture"), .width = picture_side }).text("");
 }
@@ -205,8 +201,6 @@ fn twoLines(_: *Steps, ui: Ui.View, first: []const u8, second: []const u8, is_on
     says.with(.{ .key = .from("first"), .tone = if (is_on) .main else .plain, .cut = true }).text(first);
     if (second.len > 0) says.with(.{ .key = .from("second"), .tone = .soft, .size = .small, .cut = true }).text(second);
 }
-
-// What the picked draw uses, or the step
 
 fn using(p: *Steps, a: std.mem.Allocator, ui: Ui.View) !void {
     const t = &p.shared.rendering.taken;
@@ -259,7 +253,7 @@ fn targets(p: *Steps, a: std.mem.Allocator, all: *std.ArrayList(Use), pass: *con
 fn useOf(p: *Steps, a: std.mem.Allocator, slot: []const u8, handle: u64, more: []const u8) Use {
     const t = &p.shared.rendering.taken;
     const one = t.texture(handle) orelse {
-        // The window's own or a renderbuffer, on OpenGL
+        // The window or a renderbuffer, on OpenGL
         const is_window = t.api.graphics().api() == .opengl and handle >> 32 != 0;
         return .{ .slot = slot, .what = null, .says = if (is_window) "The screen" else "Not there anymore", .more = more };
     };
@@ -293,7 +287,6 @@ fn useRow(p: *Steps, ui: Ui.View, i: u64) void {
     });
 }
 
-/// Shows it in Frame.
 fn look(shared: *Shared, x: W.SeenTexture) void {
     shared.rendering.looks = x;
     shared.visit = shared.rendering.page;
@@ -302,8 +295,6 @@ fn look(shared: *Shared, x: W.SeenTexture) void {
 fn openShader(r: *Rendering, what: Rendering.Thing) void {
     r.opens = what;
 }
-
-// The slider
 
 /// Its keys, in any panel that shows the frame.
 pub fn hear(d: Ui.Draw, r: *Rendering, keys: *const Settings.FrameKeys) void {
@@ -334,7 +325,7 @@ fn draw(p: *Steps, d: Ui.Draw, all: Vec2f) void {
     const wide = @max(each - 1, 1);
     for (t.steps, 0..) |*s, i| tick(d, i, each, wide, if (s.target == null) 8 else 18, if (r.hover != null and r.hover.? == i) colors.text else if (s.target == null) colors.lineStrong else colors.mute);
     tick(d, t.steps.len, each, @max(wide, 3), 26, colors.soft);
-    // Over the others, as they can be narrower than a pixel
+    // Over the others, as ticks can be narrower than a pixel
     for (t.hits) |*h| tick(d, h.pass, each, @max(wide, 3), 32, colors.warn);
     p.labels(d, each);
 
@@ -348,7 +339,7 @@ fn tick(d: Ui.Draw, i: usize, each: f32, wide: f32, high: f32, color: u32) void 
     d.rect(.{ .x = x, .y = ticks_h - high }, .{ .x = wide, .y = high }, color, 0, 0);
 }
 
-/// Under each run of steps, where there's room for it.
+/// Names each run of steps, where there's room.
 fn labels(p: *Steps, d: Ui.Draw, each: f32) void {
     const t = &p.shared.rendering.taken;
     const colors = d.colors();

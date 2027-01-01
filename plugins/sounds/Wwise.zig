@@ -1,4 +1,4 @@
-//! Opens Wwise's `.wem`s, and those in its banks and packages.
+//! Opens Wwise's `.wem`, including in banks and packages.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -29,15 +29,14 @@ pub fn start(w: *Wwise) void {
     };
 }
 
-/// Waits for what's being opened.
+/// Waits for sounds being opened.
 pub fn stop(w: *Wwise) void {
     for (w.handlers) |h| h.drop();
 }
 
-/// Where a sound is in what holds it.
 const Part = struct { sound: u64, at: u64, size: u64 };
 
-/// What opens an item, as `partOf` finds it.
+/// Opens the sound `partOf` finds.
 fn In(comptime partOf: fn (*Wwise, W.ByteReader, u64) reading.Error!?Part) type {
     return struct {
         fn sound(w: *Wwise, asset: W.Asset, data: W.ByteReader, item: u64) Error!W.Sound {
@@ -77,7 +76,7 @@ fn bankItems(w: *Wwise, _: W.Asset, data: W.ByteReader, into: W.AssetItems) Erro
     for (bank.sounds) |s| try w.add(into, .{ .item = s.id, .sound = s.id, .size = s.size });
 }
 
-/// A package's sounds are numbered as they come, and then those in its banks, by bank and id.
+/// A package's item numbers have the bank above this bit and the sound below. Bank 0 is its own sounds, by number.
 const inside = 32;
 
 fn packagePart(w: *Wwise, data: W.ByteReader, item: u64) reading.Error!?Part {
@@ -119,7 +118,7 @@ fn nameOf(w: *Wwise, i: Item) error{OutOfMemory}![]const u8 {
     return if (i.language) |l| std.fmt.allocPrint(w.o.a, "{s} ({s})", .{ name, l }) else w.o.a.dupe(u8, name);
 }
 
-/// All of a sound, from another file if this one only has its start. Drop its owner.
+/// From another file if this only has its start. Drop its owner.
 fn whole(w: *Wwise, asset: W.Asset, data: W.ByteReader, p: Part) Error!Skry.Blob {
     const blob = data.read(p.at, p.size) catch |err| return w.o.failed(err);
     if (!Bank.isCut(blob.bytes.slice())) return blob;

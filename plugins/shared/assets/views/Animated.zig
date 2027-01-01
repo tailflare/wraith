@@ -16,15 +16,14 @@ common: *Common,
 page: W.ToolPage,
 animation: Animation,
 
-/// Its title says it's a skeleton.
 is_skeleton: bool = false,
 
-/// For what's built, and a frame's text.
+/// For the last build and a frame's text.
 built: std.heap.ArenaAllocator,
 
 said: std.heap.ArenaAllocator,
 
-/// For its details, which outlast a frame's text.
+/// For Details, which outlast a frame's text.
 detailed: std.heap.ArenaAllocator,
 
 pub fn has(of: Of) bool {

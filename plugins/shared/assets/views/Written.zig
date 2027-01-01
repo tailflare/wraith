@@ -1,4 +1,4 @@
-//! An asset's text, if that's what its bytes are.
+//! An asset's text, if its bytes are text.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -14,20 +14,20 @@ const Written = @This();
 
 const io = @import("shared_builtin").io;
 
-/// How much says whether it's text.
+/// Read to tell if it's text.
 const start = 256 << 10;
 
-/// More than this is only shown as bytes, as an editor has all of it at once.
+/// More is only shown as bytes, as an editor holds all of it at once.
 const most = 16 << 20;
 
 common: *Common,
 page: W.ToolPage,
 number: u32,
 
-/// Its item, or null for the asset's own.
+/// Null for the asset itself.
 item: ?u64,
 
-/// The ending of its name, which says its language.
+/// The file extension.
 language: Text = .{},
 
 group: W.TaskGroup,
@@ -35,7 +35,6 @@ group: W.TaskGroup,
 /// Between its task and the tool's thread.
 lock: std.Io.Mutex = .init,
 
-/// Its text, once it's read.
 text: ?[]const u8 = null,
 
 editor: Ui.Editor = .none,
@@ -58,7 +57,7 @@ pub fn open(v: *Written, of: Of) !void {
 }
 
 pub fn drop(v: *Written) void {
-    // Waits for what's running
+    // Waits for running tasks
     v.group.drop();
     v.editor.drop();
     if (v.text) |t| v.common.a.free(t);
@@ -69,7 +68,7 @@ pub fn drop(v: *Written) void {
 
 /// In a task.
 fn read(v: *Written) void {
-    // Its bytes say why if it can't be read
+    // The bytes view says why it can't be read
     const text = (v.tryRead() catch return) orelse return;
     {
         v.lock.lockUncancelable(io);
@@ -95,7 +94,7 @@ fn tryRead(v: *Written) !?[]const u8 {
     const had = first.bytes.slice();
     if (had.len < start) return v.textOf(had);
     if (!isText(had, true)) return null;
-    // One more says it's too long
+    // One more shows it's too long
     const all = try reader.read(0, most + 1);
     defer all.owner.drop();
     return v.textOf(all.bytes.slice());
@@ -113,19 +112,19 @@ const utf8_mark = "\xEF\xBB\xBF";
 const utf16_mark = 2;
 
 fn fromWide(a: std.mem.Allocator, all: []const u8) ![]u8 {
-    // Copied, as it can be at any address
+    // Copied, as it may not be aligned
     const letters = try a.alloc(u16, all.len / 2);
     defer a.free(letters);
     @memcpy(std.mem.sliceAsBytes(letters), all);
     return std.unicode.wtf16LeToWtf8Alloc(a, letters);
 }
 
-/// UTF-16, which says so in its first two bytes.
+/// UTF-16, by its first two bytes.
 fn isWide(all: []const u8) bool {
     return all.len >= 2 and all.len % 2 == 0 and all[0] == 0xFF and all[1] == 0xFE;
 }
 
-/// Whether it's UTF-8 or UTF-16 text. The last letter of one that's `cut` can be partly there.
+/// UTF-8 or UTF-16. If it's `cut`, the last letter can be incomplete.
 fn isText(all: []const u8, cut: bool) bool {
     if (isWide(all)) {
         for (0..all.len / 2) |i| {

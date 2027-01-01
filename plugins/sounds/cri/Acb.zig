@@ -1,4 +1,4 @@
-//! CRI's `.acb`: cues, by name, and the sounds each plays, in it or in an `.awb` beside it.
+//! CRI's `.acb`: cues and the sounds they play, stored in it or an `.awb` beside it.
 
 const std = @import("std");
 const Table = @import("Table.zig");
@@ -6,35 +6,33 @@ const big = Table.big;
 
 const Acb = @This();
 
-/// Its one row.
 head: Table,
 
 sounds: []const Sound,
 
 pub const Sound = struct {
-    /// Its number in `inMemory`, unless it's streamed.
+    /// Index in `inMemory`. Null if streamed.
     memory: ?u32,
 
-    /// Its number in an `.awb` beside this one.
+    /// Index in an `.awb` beside this file.
     streamed: ?u32,
 
-    /// Which of those.
     port: u32,
 
-    /// The first cue that plays it, which can be empty.
+    /// The first cue that plays it. Can be empty.
     cue: []const u8 = "",
 
-    /// Its place among those of that cue, if there are more.
+    /// Its position in that cue, if it has several.
     nth: ?u32 = null,
 };
 
-/// `bytes` have to last as long as it does. `deinit` it.
+/// `bytes` must outlive it. `deinit` it.
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) error{ OutOfMemory, Unreadable }!Acb {
     const head: Table = try .parse(bytes);
     if (head.rows == 0 or head.column("CueTable") == null) return error.Unreadable;
     const waves = head.inside("WaveformTable") orelse return .{ .head = head, .sounds = &.{} };
     const how = waves.column("Streaming");
-    // Older ones have one number for either
+    // Older files have one number for either
     const either = waves.column("Id");
     const memory = waves.column("MemoryAwbId") orelse either;
     const streamed = waves.column("StreamAwbId") orelse either;
@@ -45,7 +43,7 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) error{ OutOfMemory, Unread
         const streams = waves.int(i, how) orelse 0;
         const at = waves.int(i, port) orelse 0;
         s.* = .{
-            // With 2, its start's in memory and all of it streamed
+            // 2 means its start is in memory and all is streamed
             .memory = if (streams == 0) waves.int(i, memory) else null,
             .streamed = if (streams != 0) waves.int(i, streamed) else null,
             .port = if (at == none) 0 else at,
@@ -60,32 +58,29 @@ pub fn deinit(x: *Acb, a: std.mem.Allocator) void {
     a.free(x.sounds);
 }
 
-/// Its own `.awb`, or empty.
 pub fn inMemory(x: *const Acb) []const u8 {
     return x.head.data(0, x.head.column("AwbFile"));
 }
 
-/// What the `.awb` at `port` is called, without its ending, or null if it doesn't say.
+/// Without extension. Null if the file doesn't say.
 pub fn streamName(x: *const Acb, port: u32) ?[]const u8 {
     const names = x.head.inside("StreamAwbHash") orelse return null;
     const name = names.text(port, names.column("Name"));
     return if (name.len > 0) name else null;
 }
 
-/// For an index there isn't.
 const none = 0xffff;
 
-/// Follows each cue to its sounds.
 const Cues = struct {
     head: Table,
     sounds: []Sound,
 
-    /// How many of the current cue's were found.
+    /// Sounds found in this cue.
     found: u32 = 0,
 
     first: ?*Sound = null,
 
-    /// Further in than any real one, for a damaged one that goes round.
+    /// Deeper than any real cue, for loops in damaged files.
     const deepest = 32;
 
     fn name(c: *Cues, a: std.mem.Allocator) error{OutOfMemory}!void {
@@ -95,7 +90,7 @@ const Cues = struct {
         const index_of = cues.column("ReferenceIndex");
         const text = names.column("CueName");
         const cue_of = names.column("CueIndex");
-        // Each table once, as there can be tens of thousands of cues
+        // Once, as there can be tens of thousands of cues
         const tables = try a.create(Tables);
         defer a.destroy(tables);
         tables.* = .init(c.head);
@@ -130,19 +125,19 @@ const Cues = struct {
             const track = big(u16, tracks, i * 2) orelse return;
             const event = t.tracks.int(track, .EventIndex) orelse continue;
             if (event == none) continue;
-            // What it does: a code, how long the rest is, and that
+            // Each command is a code, a length, then data
             const does = t.events.data(event, .Command);
             var at: usize = 0;
             while (big(u16, does, at)) |code| {
                 const size = big(u8, does, at + 2) orelse break;
-                // Plays something
+                // These play something
                 if ((code == 2000 or code == 2003) and size >= 4) c.followPairs(t, does[@min(at + 3, does.len)..@min(at + 7, does.len)], cue, depth);
                 at += 3 + @as(usize, size);
             }
         }
     }
 
-    /// Kinds and indices, one after the other.
+    /// Alternating kinds and indices.
     fn followPairs(c: *Cues, t: *const Tables, pairs: []const u8, cue: []const u8, depth: u32) void {
         var at: usize = 0;
         while (big(u16, pairs, at + 2)) |index| : (at += 4) c.follow(t, big(u16, pairs, at).?, index, cue, depth + 1);
@@ -161,7 +156,6 @@ const Cues = struct {
     }
 };
 
-/// The tables cues are followed through.
 const Tables = struct {
     synths: Found,
     sequences: Found,
@@ -177,13 +171,12 @@ const Tables = struct {
             .block_sequences = .init(head, "BlockSequenceTable"),
             .blocks = .init(head, "BlockTable"),
             .tracks = .init(head, "TrackTable"),
-            // Older ones have every kind of command in one
+            // Older files have one table for every command
             .events = .init(head, if (head.inside("TrackEventTable") != null) "TrackEventTable" else "CommandTable"),
         };
     }
 };
 
-/// A table, and where what's used of it is.
 const Found = struct {
     table: ?Table,
     columns: std.enums.EnumArray(Name, ?Table.Column) = .initFill(null),

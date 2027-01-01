@@ -57,25 +57,21 @@ const typeIn = @import("../ByType.zig").typeIn;
 scene: *Scene,
 things: *Things,
 
-/// For where its components are.
 game: *Game,
 
-/// Where what its `Maps` use is. Null in tests with none.
+/// Null in tests without one.
 locating: ?*Locating = null,
 
-/// What its objects are of components.
 mappings: []const Mapping = &.{},
 
-/// What finds its objects, under the scene's lock.
+/// Under the scene's lock.
 finders: std.ArrayList(*Objects.Finder) = .empty,
 
-/// What its code sees, its plugin's.
 checked: ?PluginSkry.Checked.Seen = null,
 
 /// Holds the declarations and the handles' data.
 arena: std.heap.ArenaAllocator,
 
-/// Its own components, available to everyone while it's loaded.
 declared: []const Component = &.{},
 
 /// Has the changes not in an undo step yet.
@@ -85,45 +81,42 @@ handles: ByType(PluginScene, Handle) = .{},
 objects_: ByType(PluginScene, Objects) = .{},
 queries: ByType(PluginScene, Query) = .{},
 
-/// For `make`.
 types: ?*Types = null,
 
-/// What `make` made, kept till it's deinited, as what reads them can outlast a drop.
+/// Made by `make`. Kept until `deinit`, as readers can outlast a drop.
 made: std.ArrayList(*MadeType) = .empty,
 
 made_lock: os.sync.Mutex = .{},
 
 views: Pool(View),
+drawn: Pool(Drawn),
 selected: Selection.Given,
 
-/// Any type's, as every one has the same table.
+/// Stands for any type, as they share one table.
 pub const Components = W.Components(Skry.AnyValue);
 
-/// What a function of `Components` called `name` takes first.
+/// The type of argument `i` of function `name`.
 pub fn Taken(comptime name: []const u8, comptime i: usize) type {
     return @typeInfo(@TypeOf(@field(Components, name))).@"fn".param_types[i + 1].?;
 }
 
-/// What applies it, and reads it.
 pub const Apply = Taken("apply", 0);
 
 pub const Read = Taken("map", 0);
 
 const Map = W.ComponentMap(Skry.AnyValue);
 
-/// What puts edits in the game or takes them out.
 pub const Write = @typeInfo(@typeInfo(@FieldType(Map.Table, "apply")).pointer.child).@"fn".param_types[3].?;
 
-/// The plugin's `Components` for one type.
 pub const Handle = struct {
     of: *PluginScene,
     kind: *Scene.Kind,
     component: Component,
 
-    /// What of its plugin's objects it is.
+    /// Which of its plugin's objects give it.
     sources: []const Objects.Source,
 
-    /// Its default value, or none if it has lists.
+    /// Its default value, or empty if it has lists.
     default: []const u8,
 
     pub fn make(p: *PluginScene, T: Skry.TypeId, why: *[]const u8) Failure!Handle {
@@ -416,7 +409,7 @@ pub const Handle = struct {
         return if (h.kind.values.read(entity)) |e| e.generation else 0;
     }
 
-    /// Copies it, with text and lists in this task's answers. False if there's no value.
+    /// Text and lists go in this task's answers. False if there's no value.
     fn get(h: *Handle, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
         const scene = h.of.scene;
         const s = blk: {
@@ -432,7 +425,7 @@ pub const Handle = struct {
         return true;
     }
 
-    /// What it's set to, as `get`.
+    /// Like `get`, but ignores drives.
     fn undriven(h: *Handle, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
         const scene = h.of.scene;
         if (h.component.kind != .state) {
@@ -457,7 +450,7 @@ pub const Handle = struct {
         return true;
     }
 
-    /// As `read` in `in`, without its edits.
+    /// Like `read`, without its edits.
     fn unedited(h: *Handle, in: ?*View, entity: W.EntityId, to: [*]u8) error{OutOfMemory}!bool {
         const c = &h.component;
         if (c.kind == .state or c.lists.len > 0) return false;
@@ -471,7 +464,7 @@ pub const Handle = struct {
         return true;
     }
 
-    /// Puts `x`, one of it, at `to`, its text and lists in this task's answers.
+    /// Copies `x` to `to`, with text and lists in this task's answers.
     pub fn give(h: *const Handle, x: dyn.Value, to: [*]u8) error{OutOfMemory}!void {
         const n: usize = @intCast(x.size());
         if (h.component.is_plain) {
@@ -561,7 +554,7 @@ pub const Handle = struct {
         for (s.readers.items) |y| if (y != x and y.handle == h) y.forget(entity);
     }
 
-    /// What has the values it's given.
+    /// The reader with the values it's given.
     fn giver(h: *const Handle) ?*Reader {
         const s = h.of.scene;
         s.lock.lock();
@@ -571,7 +564,7 @@ pub const Handle = struct {
         } else null;
     }
 
-    /// Adds it by `x`, and by no other of its plugin's.
+    /// Adds it through `x`, not its plugin's other readers.
     fn addTo(h: *Handle, x: *Reader, entity: W.EntityId, options: W.AddOptions) Error!void {
         const s = h.of.scene;
         const made: error{ OutOfMemory, NotFound }!void = blk: {
@@ -585,7 +578,7 @@ pub const Handle = struct {
         made catch |err| return h.of.explained(entity, h.component.name, "", err);
     }
 
-    /// The first `map` with a read, or else what its `At` or `Maps` made. One that says where it's applied only counts with `any`.
+    /// The first `map` with a read, or the one from its `At` or `Maps`. A `map` that says where it's applied only counts with `any`.
     fn byDefault(h: *const Handle, any: bool) ?*Reader {
         const s = h.of.scene;
         s.lock.lock();
@@ -640,7 +633,7 @@ pub const Handle = struct {
     }
 };
 
-/// The `Components` of what can't be had.
+/// For types that can't be used.
 const nothing: Components.Table = .{
     .read = Nothing.read,
     .changes = Nothing.changes,
@@ -772,7 +765,6 @@ const Nothing = struct {
     }
 };
 
-/// A query of this plugin's, which its `Query` is.
 pub const Query = struct {
     of: *PluginScene,
     shape: Rows.Shape,
@@ -832,7 +824,7 @@ pub fn see(p: *PluginScene, checked: ?PluginSkry.Checked.Seen) error{OutOfMemory
     }
 }
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call once none of its plugin's code runs, before it unloads.
 pub fn deinit(p: *PluginScene) void {
     const a = p.scene.a;
     p.scene.leave(p.things);
@@ -841,6 +833,7 @@ pub fn deinit(p: *PluginScene) void {
     for (p.made.items) |m| m.destroy();
     p.made.deinit(a);
     p.views.deinit();
+    p.drawn.deinit();
     p.handles.deinit(a);
     p.objects_.deinit(a);
     p.finders.deinit(a);
@@ -855,7 +848,7 @@ pub fn components(p: *PluginScene, T: Skry.TypeId) Components {
     return if (p.handles.get(p.scene.a, p, T)) |h| .{ .self = h, .table = &Handle.table } else .{ .self = p, .table = &nothing };
 }
 
-/// Component `T`'s full name. Null if it isn't one, which is logged.
+/// Null, and logged, if `T` isn't a component.
 pub fn nameOf(p: *PluginScene, T: Skry.TypeId) ?[]const u8 {
     return (p.handles.get(p.scene.a, p, T) orelse return null).component.name;
 }
@@ -891,7 +884,6 @@ pub const View = struct {
 
     lock: os.sync.Mutex = .{},
 
-    /// What a `SceneView` given back is.
     fn given(v: W.SceneView) ?*View {
         return @ptrCast(@alignCast(v.self));
     }
@@ -932,6 +924,14 @@ pub const View = struct {
         v.lock.lock();
         defer v.lock.unlock();
         return v.of.scene.having(v.arena.allocator(), component) catch return &.{};
+    }
+
+    pub fn has(v: *View, T: Skry.TypeId, entity: W.EntityId) bool {
+        return v.hasNamed(entity, v.of.nameOf(T) orelse return false);
+    }
+
+    pub fn hasNamed(v: *View, entity: W.EntityId, component: []const u8) bool {
+        return v.of.scene.hasNamed(entity, component);
     }
 
     pub fn edits(v: *View) []const W.EntityEdit {
@@ -1025,7 +1025,7 @@ pub fn clear(p: *PluginScene) void {
     Making.clear(p.scene, p.history.history) catch p.say("out of memory to clear the scene", .{});
 }
 
-/// Its error, explained.
+/// Explains its error.
 fn created(p: *PluginScene, component: []const u8, result: Scene.Error!W.EntityId) Error!W.EntityId {
     const runtime = p.things.tasks.runtime;
     return result catch |err| switch (err) {
@@ -1072,10 +1072,6 @@ pub fn fromId(p: *PluginScene, entity: W.EntityId) skry.Opt(W.GameHandle) {
     return .from(p.scene.fromId(Answers, entity) catch null);
 }
 
-pub fn removePart(p: *PluginScene, id: W.PartId) void {
-    p.scene.removePart(p.things, id);
-}
-
 pub fn part(p: *PluginScene, id: W.PartId) skry.Opt(W.PartInfo) {
     return .from(p.scene.partOf(Answers, id) catch null);
 }
@@ -1115,13 +1111,26 @@ pub fn showNamed(p: *PluginScene, ui: Ui.View, entities: []const W.EntityId, com
 }
 
 pub fn figures(p: *PluginScene) W.SceneFigures {
-    const empty: W.SceneFigures = .{ .epoch = 0, .views = .empty, .kinds = .empty };
+    const empty: W.SceneFigures = .{ .epoch = 0, .views = .empty, .kinds = .empty, .data = .empty };
     const a = Answers.fresh() catch return empty;
     return p.scene.figures(a) catch empty;
 }
 
+pub fn dataOf(p: *PluginScene, entity: W.EntityId) skry.ConstSlice(W.DataInfo) {
+    return .from(p.sayDataOf(entity) catch return .empty);
+}
+
+fn sayDataOf(p: *PluginScene, entity: W.EntityId) error{OutOfMemory}![]const W.DataInfo {
+    const a = try Answers.fresh();
+    const all = try p.scene.dataOf(a, entity);
+    defer for (all) |x| x.deinit();
+    const out = try a.alloc(W.DataInfo, all.len);
+    for (out, all) |*to, x| to.* = try x.say(a, p.game.names);
+    return out;
+}
+
 pub fn pose(p: *PluginScene, entity: W.EntityId, bones: []Mat4d) bool {
-    // It may be inside a reader called for one of this task's answers
+    // This may run inside a reader, as it makes one of this task's answers
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.pose(Answers.fresh() catch return false, entity, bones) catch false;
@@ -1135,6 +1144,10 @@ pub fn played(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
     const aside = Answers.setAside();
     defer Answers.restore(aside);
     return p.scene.played(Answers.fresh() catch return play.at, entity, play) catch play.at;
+}
+
+pub fn weightOf(p: *PluginScene, entity: W.EntityId, play: W.AnimationPlay) f64 {
+    return p.scene.weightOf(entity, play);
 }
 
 pub fn bakeIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) skry.Result(W.SceneError, skry.ConstSlice(W.BoneOverride)) {
@@ -1208,7 +1221,6 @@ pub fn watchNamed(p: *PluginScene, component: []const u8, added: Watcher.Functio
     };
 }
 
-/// What `make` takes to read and write.
 const MadeRead = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[4].?;
 
 const MadeWrite = @typeInfo(@TypeOf(W.Scene.make)).@"fn".param_types[5].?;
@@ -1219,7 +1231,6 @@ pub fn make(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
         write.drop();
         return err;
     };
-    // They're called just as `map`'s are
     m.mapping = m.handle.map(skry.cast(Read, read_));
     if (m.mapping.table == null) {
         write.drop();
@@ -1230,7 +1241,6 @@ pub fn make(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
     return W.MadeComponent.from(m);
 }
 
-/// A component `make` made, with the unit its type is in.
 const MadeType = struct {
     of: *PluginScene,
     arena: std.heap.ArenaAllocator,
@@ -1238,7 +1248,7 @@ const MadeType = struct {
     mapping: Map = .none,
     declared: bool = false,
 
-    /// Its type's, in `arena`.
+    /// In `arena`.
     unit: ?*const Unit = null,
 
     pub fn add(m: *MadeType, entity: W.EntityId) W.SceneError {
@@ -1249,7 +1259,7 @@ const MadeType = struct {
         return .from(m.of.said(entity, m.handle.component.name, "", m.handle.remove(entity)));
     }
 
-    /// It's gone from every entity, and kept till its plugin's gone.
+    /// Removes it from every entity. Freed with its plugin.
     pub fn drop(m: *MadeType) void {
         m.end();
     }
@@ -1269,7 +1279,7 @@ const MadeType = struct {
     }
 };
 
-/// Its type in `types` as a component, kept till the plugin's gone. Not mapped yet.
+/// Makes a component of a type in `types`. Freed with the plugin, and not mapped yet.
 fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []const u8) Error!*MadeType {
     const runtime = p.things.tasks.runtime;
     const types = p.types orelse return rt.explain(runtime, error.Failed, "there are no types to make {s} from", .{name});
@@ -1326,7 +1336,7 @@ fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
     return m;
 }
 
-/// Its error, explained.
+/// Explains its error.
 pub fn said(p: *PluginScene, entity: W.EntityId, component: []const u8, field: []const u8, result: Scene.Error!void) Error!void {
     result catch |err| return p.explained(entity, component, field, err);
 }

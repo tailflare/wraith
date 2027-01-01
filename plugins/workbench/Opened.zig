@@ -1,4 +1,4 @@
-//! What a view of ours has of the document it's in.
+//! What a workbench view uses of its document.
 
 const std = @import("std");
 const Shared = @import("Shared.zig");
@@ -12,7 +12,7 @@ page: W.ToolPage,
 /// Its `W.NamedSubject.name`.
 name: []const u8,
 
-/// Memory that lasts until it's built again.
+/// Lasts until the next build.
 arena: std.heap.ArenaAllocator,
 
 pub fn changed(x: *const Opened) void {

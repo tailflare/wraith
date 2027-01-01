@@ -10,7 +10,7 @@ pub fn Slots(comptime P: type) type {
     return struct {
         const Self = @This();
 
-        /// Shared by readers, taken by what adds or removes one.
+        /// Shared by readers, taken to add or remove one.
         lock: os.sync.RwLock = .{},
 
         at: std.hash_map.Auto(W.EntityId, *Slot) = .empty,
@@ -58,7 +58,7 @@ pub fn Slots(comptime P: type) type {
             }
         };
 
-        // What follows is for the writer
+        // Only for the writer from here on
 
         pub fn get(s: *const Self, entity: W.EntityId) ?*P {
             return &(s.at.get(entity) orelse return null).data;
@@ -72,7 +72,6 @@ pub fn Slots(comptime P: type) type {
             return s.at.count();
         }
 
-        /// Every one, in storage order.
         pub fn each(s: *const Self) Each {
             return .{ .chunks = s.chunks.items };
         }
@@ -102,7 +101,6 @@ pub fn Slots(comptime P: type) type {
             return &x.data;
         }
 
-        /// Removes `entity`, giving back what it had.
         pub fn remove(s: *Self, entity: W.EntityId) ?P {
             const x = blk: {
                 s.lock.lock();
@@ -113,7 +111,7 @@ pub fn Slots(comptime P: type) type {
             };
             const was = x.data;
             x.data = .{};
-            // There's room, as `slot` makes it
+            // `slot` made room
             s.free.appendAssumeCapacity(x);
             return was;
         }
@@ -122,7 +120,7 @@ pub fn Slots(comptime P: type) type {
             if (s.free.pop()) |x| return x;
             const c = try a.create([chunk]Slot);
             errdefer a.destroy(c);
-            // Room for every slot there is, so putting one back can't fail
+            // Room for every slot, so putting one back can't fail
             try s.free.ensureTotalCapacity(a, (s.chunks.items.len + 1) * chunk);
             c.* = @splat(.{});
             // Readers walk the chunks under the shared lock

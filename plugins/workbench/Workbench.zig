@@ -66,7 +66,6 @@ const Panels = struct {
 
 const panel_names = std.meta.fieldNames(Panels);
 
-/// Whose the Settings panel shows.
 const settings_of = "wraith.workbench";
 
 pub const Heaps = builtin.Heaps(enum { main, panels });
@@ -77,14 +76,13 @@ api: W.Api,
 project: *Edits,
 tool: W.Tool = .none,
 
-/// There's a `tool`.
 ready: atomic.Value(bool) = .init(false),
 keys: W.InputContext = .none,
 
-/// Everything below exists, from the first frame.
+/// All below exists, from the first frame.
 made: bool = false,
 
-/// The game's view was opened, as Explore was shown. It stays closed if the user closes it.
+/// Opened when Explore first shows. Stays closed if the user closes it.
 has_shown_game: bool = false,
 shared: Shared,
 file: File,
@@ -92,7 +90,6 @@ panels: Panels,
 pages: [panel_names.len]*Page,
 documents: Documents,
 
-/// Our ways to see assets.
 asset_views: AssetViews.All,
 
 finder: Finder,
@@ -100,16 +97,14 @@ bar: Bar,
 status: Status,
 stop_bar: StopBar,
 
-/// Holds the middle of two of its modes while nothing is open there.
+/// For the middle of Explore and Rendering while nothing is open.
 empty: std.heap.ArenaAllocator,
 settings: SettingsPage,
 settings_panel: W.DockPanel,
 settings_changes: wraith.Skry.Owned,
 
-/// They have, since the last frame.
 settings_changed: atomic.Value(bool) = .init(false),
 
-/// What other plugins add to Explore.
 explore: Explore = undefined,
 
 /// `close` it.
@@ -133,11 +128,11 @@ pub fn open(heaps: *Heaps, api: W.Api, project: *Edits) !*Workbench {
     return b;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn close(b: *Workbench) void {
     b.keys.drop();
     b.explore.close();
-    // Its thread has ended after this
+    // Ends its thread
     b.tool.drop();
     if (b.made) b.free();
     b.explore.deinit();
@@ -148,7 +143,7 @@ fn keyed(b: *Workbench, e: W.InputEvent) void {
     if (e.what.get()) |what| if (what == .press) b.tool.focus();
 }
 
-/// Makes its contents, the first time it's shown.
+/// Called when first shown.
 fn make(b: *Workbench) void {
     const a = b.panels_a;
     b.shared = .init(a, b.api, b.tool, b.project, &b.explore);
@@ -201,7 +196,7 @@ fn free(b: *Workbench) void {
     b.shared.deinit();
 }
 
-/// It's made by now, as this comes after `frame`.
+/// The contents exist, as this comes after `frame`.
 fn documentOpened(b: *Workbench, document: W.ToolDocument) void {
     b.documents.abouts.add(document);
 }
@@ -210,13 +205,12 @@ fn panelAdded(b: *Workbench, panel: W.ToolPart) void {
     b.documents.abouts.addPanel(panel);
 }
 
-/// A task.
+/// Runs in a task.
 fn settingsChanged(b: *Workbench) void {
     b.settings_changed.store(true, .release);
     if (b.settings_panel.table != null) b.settings_panel.changed();
 }
 
-/// Closed if they're seen.
 pub fn toggleSettings(b: *Workbench) void {
     const p = b.settings_panel;
     if (p.table == null) return;
@@ -228,12 +222,12 @@ fn nothing(b: *Workbench, ui: Ui.View) void {
     Documents.none(&b.shared, b.empty.allocator(), ui) catch {};
 }
 
-/// In Explore's middle, while nothing's open.
+/// Explore's middle while nothing is open.
 fn noAsset(b: *Workbench, ui: Ui.View) void {
     Documents.middle(ui, "Open something from Assets to see it here.").with(.{ .size = .small, .icon = .from("images") }).button("Assets", .init(&b.panels.assets.view.page, toPage));
 }
 
-/// In Rendering's.
+/// Rendering's middle while nothing is open.
 fn noneDrawn(b: *Workbench, ui: Ui.View) void {
     Documents.middle(ui, "Take a frame to see it here.").with(.{ .size = .small, .icon = .from("monitor-play") }).button("Frame", .init(&b.panels.frame.view.page, toPage));
 }
@@ -242,12 +236,11 @@ fn toPage(page: *Page) void {
     page.panel.focus();
 }
 
-/// Shown and in use.
 fn show(_: *Workbench, page: *Page) void {
     page.focus();
 }
 
-/// Adds what panels have for the address list, and shows what was undone in it.
+/// Adds what panels asked for, and shows what undo changed.
 fn list(b: *Workbench) void {
     if (b.shared.listed.takeUndone()) |id| {
         const p = &b.panels.addresses;
@@ -262,7 +255,7 @@ fn list(b: *Workbench) void {
     p.take(new.items);
 }
 
-/// What panels ask of the project's files.
+/// Handles panels' requests for project files.
 fn edit(b: *Workbench) void {
     if (b.shared.saving) b.file.save();
     b.shared.saving = false;
@@ -276,7 +269,6 @@ fn edit(b: *Workbench) void {
     b.panels.project.failed("");
 }
 
-/// Where a panel's asked to go in the game.
 fn go(b: *Workbench) void {
     if (b.shared.patches.takeUndone()) |x| b.shared.go = .{ .in = if (x.is_asm) .disassembly else .hex, .address = x.address, .size = @max(x.size, 1) };
     const to = b.shared.go orelse return;
@@ -284,7 +276,7 @@ fn go(b: *Workbench) void {
     b.documents.go(b.shared.framed.allocator(), to) catch {};
 }
 
-/// Shows the selected stopped thread, when it stops or is selected.
+/// When it stops or is selected.
 fn debug(b: *Workbench) void {
     const d = &b.shared.debugging;
     const shows = d.shows orelse return;
@@ -305,7 +297,7 @@ fn debug(b: *Workbench) void {
     if (shows == .all) p.in.focus();
 }
 
-/// What a panel asks to have opened, shown or closed.
+/// Opens, shows or closes what panels asked for.
 fn settle(b: *Workbench) void {
     const s = &b.shared;
     if (s.over) |over| {
@@ -404,7 +396,7 @@ fn frame(b: *Workbench, seen: bool) void {
     b.panels.breakpoints.follow();
     b.panels.stopped.follow();
     b.panels.watches.follow();
-    // First, or those would be closed as gone
+    // First, or moved files would be closed as gone
     for (b.shared.moves.items) |one| if (b.documents.files.named(one.from)) |f| f.renamed(one.to);
     b.shared.moved();
     b.documents.follow();

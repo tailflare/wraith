@@ -1,4 +1,4 @@
-//! What the debugger marks an instruction, a thread or a breakpoint with.
+//! The marks the debugger puts on an instruction, thread or breakpoint.
 
 const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
@@ -7,20 +7,17 @@ pub const Sign = enum {
     none,
     breakpoint,
 
-    /// A disabled breakpoint.
     off,
 
-    /// The selected thread is here, or this is it.
+    /// The selected thread, or where it is.
     here,
 
-    /// Another stopped thread's there.
     other,
 };
 
-/// The width of the space for one.
 pub const wide = 14;
 
-/// With its left at `x`, around `y`.
+/// Draws it from `x`, centered on `y`.
 pub fn draw(d: Ui.Draw, x: f32, y: f32, sign: Sign) void {
     const at: Vec2f = .{ .x = x + wide / 2 - 1, .y = y };
     switch (sign) {

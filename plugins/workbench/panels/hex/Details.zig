@@ -1,4 +1,4 @@
-//! The selected bytes as numbers, which can be edited, a pointer, text and an instruction, plus their memory region.
+//! The selected bytes as numbers, a pointer, text and an instruction, and their region.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -16,19 +16,17 @@ const Details = @This();
 
 shared: *Shared,
 
-/// The number being typed, and its text.
 typing: ?usize = null,
 typed: Text = .{},
 
-/// Why the typed value wasn't written, or empty.
 problem: Text = .{},
 seen: Seen,
 marks: Marks,
 
-/// The selected pointer's target, if it can be read.
+/// The selected pointer's target, if readable.
 pointer: ?usize = null,
 
-/// What takes a little finding, so it's found twice a second.
+/// Slower to find, so only twice a second.
 const Seen = struct {
     arena: std.heap.ArenaAllocator,
     at: usize = 0,
@@ -71,7 +69,6 @@ pub fn deinit(x: *Details) void {
     x.marks.deinit();
 }
 
-/// Of the `size` bytes from `at` in `source`.
 pub fn build(x: *Details, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size: usize, source: W.CodeSource, goes: Facts.Goes) !void {
     const start = at orelse {
         x.pointer = null;
@@ -118,7 +115,7 @@ pub fn build(x: *Details, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size: u
 
     const what = second.head("is", "Type");
     what.say("Name", if (x.seen.name.len > 0) .plain else .quiet, if (x.seen.name.len > 0) x.seen.name else "none");
-    // Always shown, so the rest doesn't move when the bytes change
+    // Always shown, so the rest doesn't move
     if (x.pointer) |to| what.to("Points to", x.seen.points, .{ .hex = .{ .address = to, .size = 1 } }) else what.say("Points to", .quiet, "nothing");
     const text = try a.dupe(u8, textIn(bytes));
     what.say("Text", if (text.len > 0) .plain else .quiet, if (text.len > 0) text else "none");
@@ -128,7 +125,7 @@ pub fn build(x: *Details, a: std.mem.Allocator, ui: Ui.View, at: ?usize, size: u
     if (live) try Uses.ofMemory(&second, start, size, null, false);
 }
 
-/// The target of the pointer at their start, if it can be read.
+/// The target of the pointer they start with, if readable.
 fn pointerIn(api: W.Api, bytes: []const u8) ?usize {
     if (bytes.len < @sizeOf(usize)) return null;
     const to = std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little);
@@ -140,7 +137,7 @@ fn textIn(bytes: []const u8) []const u8 {
     return bytes;
 }
 
-/// A box for number `i`, showing `shown` until it's typed in. Enter applies it.
+/// Shows `shown` until typed in. Enter applies it.
 fn box(x: *Details, a: std.mem.Allocator, ui: Ui.View, i: usize, shown: []const u8, live: bool) !void {
     const text = if (x.typing == i) x.typed.get() else shown;
     ui.with(.{ .key = .from(std.mem.asBytes(&i)), .grow = 1, .enabled = live and shown.len > 0 }).field("", text, try lib_view.handlers.typed(a, type_, .{ x, i }), try lib_view.handlers.typed(a, entered, .{ x, i }), .init(x, done));
@@ -155,7 +152,7 @@ fn entered(x: *Details, i: usize, text: []const u8) void {
     x.put(i, std.mem.trim(u8, text, " "));
 }
 
-/// Without Enter, nothing changes.
+/// Changes nothing without Enter.
 fn done(x: *Details, _: bool) void {
     x.typing = null;
 }

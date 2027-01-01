@@ -18,16 +18,14 @@ view: described.Described(Modules),
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// What reads their files.
 group: W.TaskGroup,
 
-/// For what follows.
+/// Guards the fields below.
 lock: std.Io.Mutex = .init,
 
-/// Holds `files`.
 arena: std.heap.ArenaAllocator,
 
-/// By path, null until it's read. Each is read once.
+/// By path. Null until read, once each.
 files: std.hash_map.String(?File) = .empty,
 
 unread: std.ArrayList([]const u8) = .empty,
@@ -176,7 +174,7 @@ fn take(p: *Modules) !void {
     const plugins = (try rt.await(io, api.plugins().list()));
     const folders = try a.alloc(Folder, plugins.len);
     for (folders, plugins) |*to, one| to.* = .{ .path = try a.dupe(u8, one.folder.slice()), .title = try a.dupe(u8, one.title.slice()) };
-    // Its text stays as long as Wraith does
+    // The text lasts as long as Wraith
     const about = api.about();
 
     const all = try a.dupe(W.Module, api.memory().modules());
@@ -220,7 +218,7 @@ fn isIn(path: []const u8, folder: []const u8) bool {
     return plain(path[folder.len]) == '\\' or plain(folder[folder.len - 1]) == '\\';
 }
 
-/// As paths are compared.
+/// For comparing paths.
 fn plain(x: u8) u8 {
     return if (x == '/') '\\' else std.ascii.toLower(x);
 }
@@ -236,7 +234,7 @@ fn fileOf(p: *Modules, path: []const u8) !?File {
     return null;
 }
 
-/// A task that runs until each has been read.
+/// Runs in a task.
 fn read(p: *Modules) void {
     while (true) {
         const path = path: {
@@ -247,7 +245,7 @@ fn read(p: *Modules) void {
                 break;
             };
         };
-        // Its result lasts until this task's next call
+        // Only valid until this task's next call
         const info = disk.version(p.shared.api.files(), path) catch null;
         p.lock.lockUncancelable(io);
         defer p.lock.unlock(io);
@@ -257,7 +255,7 @@ fn read(p: *Modules) void {
     p.mark();
 }
 
-/// In `arena`. Under `lock`.
+/// In `arena`. Call with `lock` held.
 fn said(p: *Modules, info: *const W.FileVersion) !File {
     const a = p.arena.allocator();
     return .{
@@ -267,7 +265,7 @@ fn said(p: *Modules, info: *const W.FileVersion) !File {
     };
 }
 
-/// Which graphics DLLs aren't as Windows has them.
+/// Graphics DLLs that aren't Windows' own.
 fn mark(p: *Modules) void {
     const all = p.shared.api.graphics().replacedDlls();
     p.lock.lockUncancelable(io);

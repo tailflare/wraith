@@ -1,4 +1,4 @@
-//! What Wraith and its plugins run as tasks, and the last that were done, in the Threads panel.
+//! Running and recently finished tasks, in the Threads panel.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -26,7 +26,7 @@ pub const Row = struct {
     key: u64,
     name: []const u8,
 
-    /// It's by its scope, rather than by the code that started it.
+    /// Named by its scope, not by the code that started it.
     named: bool,
 
     whose: []const u8,

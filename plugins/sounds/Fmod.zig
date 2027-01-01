@@ -22,12 +22,12 @@ pub fn start(f: *Fmod) void {
     f.handlers = .{ f.o.handle("bank", with), f.o.handle("fsb", with) };
 }
 
-/// Waits for what's being opened.
+/// Waits for sounds being opened.
 pub fn stop(f: *Fmod) void {
     for (f.handlers) |h| h.drop();
 }
 
-/// Its sounds are numbered as they come.
+/// Numbered in order.
 fn items(f: *Fmod, _: W.Asset, data: W.ByteReader, into: W.AssetItems) Error!void {
     var all: Fsb = Fsb.read(f.o.a, data) catch |err| return f.o.explained(err);
     defer all.deinit(f.o.a);
@@ -37,16 +37,16 @@ fn items(f: *Fmod, _: W.Asset, data: W.ByteReader, into: W.AssetItems) Error!voi
     }
 }
 
-/// One of them, and all in `arena` but what's in `file`, which is an `.fsb` of its own.
+/// All in `arena` except `file`, an `.fsb` with only this sound.
 const One = struct {
     about: Fsb.Sound,
     file: Skry.Blob,
 
-    /// Its channels' MP3s, if it's MPEG.
+    /// Each channel's MP3, for MPEG.
     parts: []const []const u8,
 };
 
-/// Drop its file.
+/// Drop the result's `file`.
 fn one(f: *Fmod, arena: std.mem.Allocator, data: W.ByteReader, item: u64) Error!One {
     const all = Fsb.read(arena, data) catch |err| return f.o.explained(err);
     if (item >= all.sounds.len) return f.o.fail(error.NotFound, "there's no such sound in it", .{});
@@ -71,7 +71,7 @@ fn blobOf(f: *Fmod, parts: []const []const u8) ?Skry.Blob {
     return blob;
 }
 
-/// An `.mp3` if that's all it is, or an `.fsb` of its own.
+/// An `.mp3` if there's one, or an `.fsb` with only this sound.
 fn read(f: *Fmod, _: W.Asset, data: W.ByteReader, item: u64) Error!Skry.Blob {
     var arena: std.heap.ArenaAllocator = .init(f.o.a);
     defer arena.deinit();
@@ -100,16 +100,16 @@ fn sound(f: *Fmod, _: W.Asset, data: W.ByteReader, item: u64) Error!W.Sound {
     return Joined.create(f, opened.items, loop) catch f.o.explained(error.OutOfMemory);
 }
 
-/// Frames of an MP3's start that Windows leaves out, and FMOD doesn't.
+/// Frames Windows drops from an MP3's start, unlike FMOD.
 const decoder_delay = 528;
 
-/// Several sounds played at once, their channels side by side.
+/// Sounds played at once, their channels side by side.
 const Joined = struct {
     f: *Fmod,
     parts: []W.Sound,
     about: W.SoundInfo,
 
-    /// Takes `parts`, unless it fails.
+    /// Takes ownership of `parts`, unless it fails.
     fn create(f: *Fmod, parts: []const W.Sound, loop: ?W.SoundLoop) error{OutOfMemory}!W.Sound {
         const j = try f.o.a.create(Joined);
         errdefer f.o.a.destroy(j);
@@ -156,7 +156,7 @@ const Joined = struct {
         return blob;
     }
 
-    /// Only Wraith reads it, in tasks.
+    /// Wraith only calls it in tasks.
     pub fn readAsync(_: *Joined, _: u64, _: u64) Skry.Promise(skry.Result(W.AudioError, Skry.Blob)) {
         return .none;
     }

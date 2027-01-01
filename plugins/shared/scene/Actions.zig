@@ -1,4 +1,4 @@
-//! What can be done to all of what's selected, with the top of Details, which has it as buttons. Tool's thread only.
+//! Actions on the selection, and the top of Details with their buttons. Tool's thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -16,23 +16,22 @@ steps: *Steps,
 speeds: W.Components(W.Speed),
 ranges: W.Components(W.SpeedRange),
 
-/// The last answer.
+/// The last `look`.
 now: Now = .{},
 
-/// Who the picks are of, each once. Reused, so looking doesn't allocate.
+/// The picks' entities, once each. Reused, so looking doesn't allocate.
 tops: std.ArrayList(W.EntityId) = .empty,
 
 pub const Now = struct {
     can_freeze: bool = false,
     frozen: bool = false,
 
-    /// Whether anything on or under it is edited.
+    /// Something on or under it is edited.
     edited: bool = false,
 
-    /// Some bone of it has a rest pose.
     can_rest: bool = false,
 
-    /// Any of it is on something else.
+    /// Some are attached.
     above: bool = false,
 };
 
@@ -49,7 +48,6 @@ fn picks(x: *const Actions) []const W.Pick {
     return x.api.scene().selection().all();
 }
 
-/// Reads it again.
 pub fn look(x: *Actions) void {
     x.now = x.read() catch .{};
 }
@@ -70,17 +68,21 @@ fn read(x: *Actions) !Now {
         now.edited = true;
         break;
     }
-    if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having(W.Skeleton)) |one| {
-        if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
-        for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
-            now.can_rest = true;
-            break;
-        }
+    if (scene.components(W.SkeletonOverride).applied() == .yes) {
+        now.can_rest = for (v.having(W.Skeleton)) |one| {
+            if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) != null and hasRest(pose.bonesOf(scene, v, one))) break true;
+        } else false;
     }
     return now;
 }
 
-/// Whether any can be frozen, and whether all that can are.
+fn hasRest(bones: []const W.Bone) bool {
+    return for (bones) |*b| {
+        if (b.parent.get() != null and b.rest.get() != null) break true;
+    } else false;
+}
+
+/// Whether any can be frozen, and whether all of those are.
 fn readFrozen(x: *const Actions, v: W.SceneView, tops: []const W.EntityId, now: *Now) void {
     if (x.speeds.applied() != .yes) return;
     var is = true;
@@ -93,11 +95,11 @@ fn readFrozen(x: *const Actions, v: W.SceneView, tops: []const W.EntityId, now: 
     now.frozen = now.can_freeze and is;
 }
 
-/// Who they're of, each once, in `tops`, till the next call.
+/// The picks' entities, once each, in `tops`. Valid until the next call.
 pub fn topsOf(x: *Actions, scene: W.Scene, v: W.SceneView, all: []const W.Pick) error{OutOfMemory}![]const W.EntityId {
     x.tops.clearRetainingCapacity();
     for (all) |pick| {
-        // Everything's under it, and what's on it has its own controls
+        // Everything is under the game, and it has its own controls
         if (pick.entity == W.game_entity) continue;
         const whole = pose.topOf(scene, v, pick.entity);
         if (std.mem.findScalar(W.EntityId, x.tops.items, whole) == null) try x.tops.append(x.a, whole);
@@ -105,10 +107,10 @@ pub fn topsOf(x: *Actions, scene: W.Scene, v: W.SceneView, all: []const W.Pick) 
     return x.tops.items;
 }
 
-/// Whether it's one of `tops`, or on one.
+/// True if it's in `tops`, or attached to one.
 fn isUnder(scene: W.Scene, v: W.SceneView, entity: W.EntityId, tops: []const W.EntityId) bool {
     var at = entity;
-    // A game can have two under each other
+    // A game can parent two entities to each other
     for (0..256) |_| {
         if (std.mem.findScalar(W.EntityId, tops, at) != null) return true;
         const parent = scene.components(W.Parent).read(v, at) orelse return false;
@@ -122,20 +124,19 @@ pub const Top = struct {
     name: []const u8,
     kind: []const u8,
 
-    /// Nothing's selected.
     is_none: bool = false,
 
-    /// What only makes sense for something that's somewhere.
+    /// Shows actions that need a place.
     has_place: bool,
 
     /// Cameras are reset another way.
     can_reset: bool = true,
 };
 
-/// Its two lines, for more buttons. `deselect` goes last on the second.
+/// The two lines, to add buttons to. `deselect` goes last on the second.
 pub const Lines = struct { name: Ui.View, kind: Ui.View };
 
-/// The name of what's selected, then its kind, each with what can be done to it.
+/// The selection's name and kind, with buttons.
 pub fn top(x: *Actions, ui: Ui.View, of: Top) Lines {
     const now = x.now;
     const tone: Ui.Tone = if (of.is_none) .quiet else .plain;
@@ -148,7 +149,7 @@ pub fn top(x: *Actions, ui: Ui.View, of: Top) Lines {
     return .{ .name = name, .kind = kind };
 }
 
-/// A button that does, for the end of `kind`.
+/// For the end of `kind`.
 pub fn deselect(x: *Actions, kind: Ui.View, enabled: bool) void {
     kind.with(.{ .key = .from("clear"), .enabled = enabled, .icon = .from("x"), .tip = .from("Deselect") }).button("", .init(x, clear));
 }
@@ -169,7 +170,7 @@ pub fn freeze(x: *Actions) void {
     x.steps.did(if (on) "Freeze" else "Unfreeze");
 }
 
-/// Undoes every edit to the selected and what's under them, as one step.
+/// Undoes every edit to the selection and what's under it, as one step.
 pub fn reset(x: *Actions) void {
     const scene = x.api.scene();
     const v = scene.view();
@@ -180,7 +181,7 @@ pub fn reset(x: *Actions) void {
     x.steps.did("Reset");
 }
 
-/// Each bone of the selected where it rests, but for roots, which stay where they are.
+/// Root bones stay where they are.
 pub fn restPose(x: *Actions) void {
     const scene = x.api.scene();
     const v = scene.view();
@@ -207,7 +208,7 @@ pub fn clear(x: *Actions) void {
     x.api.scene().selection().set(&.{});
 }
 
-/// The parent of `pick`: another bone, its own entity, or what that's attached to.
+/// Another bone, its own entity, or what that's attached to.
 fn above(scene: W.Scene, v: W.SceneView, pick: W.Pick) ?W.Pick {
     if (pick.part.get()) |id| {
         const on = pose.parentOf(pose.bonesOf(scene, v, pick.entity), id) orelse return .{ .entity = pick.entity };
@@ -218,7 +219,7 @@ fn above(scene: W.Scene, v: W.SceneView, pick: W.Pick) ?W.Pick {
     return .{ .entity = parent.entity, .part = parent.bone };
 }
 
-/// Ones without a parent stay.
+/// Picks without one stay.
 pub fn pickParents(x: *Actions) void {
     const scene = x.api.scene();
     const v = scene.view();

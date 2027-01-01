@@ -1,4 +1,4 @@
-//! A plugin's `Wraith.Assets`, with the sources it adds.
+//! A plugin's `Wraith.Assets`, and the sources it adds.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -28,10 +28,10 @@ const PluginAssets = @This();
 
 things: *Things,
 
-/// Null in a test with none.
+/// Null in some tests.
 assets: ?*Assets,
 
-/// Its plugin's, for what's opened as files. Null in tests.
+/// For assets opened as files. Null in tests.
 game_files: ?*PluginGameFiles = null,
 
 pub fn addSource(p: *PluginAssets, title: []const u8, options: W.AssetSourceOptions, opens: Open) W.AssetSource {
@@ -85,13 +85,12 @@ pub fn readNow(p: *PluginAssets, number: u32) Error!Skry.Blob {
     return Bytes.all(p.things, reader) catch |err| p.failed(err);
 }
 
-/// `err` as an asset's, with why.
 fn failed(p: *PluginAssets, err: anyerror) Error {
     const runtime = p.things.tasks.runtime;
     return rt.explain(runtime, errorOf(err), "{s}", .{rt.explanation(runtime, err)});
 }
 
-/// One of a source's readers, for another plugin. Closed by whichever's done with it first.
+/// A source's reader, lent to another plugin. Either can close it.
 pub const Held = struct {
     /// With a reference to its `thing`.
     by: *Assets.Reader,
@@ -102,11 +101,11 @@ pub const Held = struct {
     /// In `by.opened`, until it's closed.
     node: std.DoublyLinkedList.Node = .{},
 
-    /// Its source closed it, or its user dropped it after that began. The last frees it. Under `by.lock`.
+    /// Closed by its source, or dropped since closing began. The last of them frees it. Under `by.lock`.
     is_closed: bool = false,
     is_dropped: bool = false,
 
-    /// `things` are its user's.
+    /// `things` are the user's.
     fn open(x: *Assets, things: *Things, number: u32) Error!*Held {
         const runtime = things.tasks.runtime;
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -119,7 +118,7 @@ pub const Held = struct {
         return with(things, from);
     }
 
-    /// Takes the reference to its reader's `thing`, even if it fails.
+    /// Takes the reference to the reader's `thing`, even on failure.
     pub fn with(things: *Things, from: Assets.Readable) Error!*Held {
         errdefer from.reader.thing.unref();
         return within(things, &from.reader.open, *Held, errorOf, from, struct {
@@ -144,7 +143,7 @@ pub const Held = struct {
             fn work(r: Reading) anyerror!Skry.Blob {
                 const blob = try r.held.from.read(r.offset, r.count);
                 defer Bytes.dropBlob(blob);
-                // Its plugin's own kind is copied, as it may unload first
+                // Copied, as the plugin may unload first
                 var ours = r.runtime.share(blob);
                 if (ours.owner.table == null) return error.OutOfMemory;
                 const some = ours.bytes.slice();
@@ -174,7 +173,7 @@ pub const Held = struct {
         };
     }
 
-    /// For a source that ends, once nothing's in its calls.
+    /// Call as a source ends, with no calls left in it.
     fn closeAll(by: *Assets.Reader) void {
         while (true) {
             by.lock.lock();
@@ -191,13 +190,13 @@ pub const Held = struct {
 
 const gone = "its source doesn't have it any more";
 
-/// An asset's data, opened by its first read if it isn't yet.
+/// An asset's data, opened at the first read.
 pub const OfAsset = struct {
     assets: *Assets,
     number: u32,
     held: ?*Held = null,
 
-    /// To open instead of `number`, with a reference to its reader's `thing`.
+    /// Opened instead of `number`. Holds its reader's `thing`.
     from: ?Assets.Readable = null,
 
     pub fn size(o: *const OfAsset) ?u64 {
@@ -227,7 +226,7 @@ pub const OfAsset = struct {
     }
 };
 
-/// Runs `work(ctx)` as `c`'s plugin, where it may block, unless `c` is over. `things` are the asker's, who's told why it fails.
+/// Runs `work(ctx)` as `c`'s plugin, unless `c` is over. It may block. Errors are explained to `things`, the asker.
 pub fn within(things: *Things, c: anytype, comptime R: type, comptime as: anytype, ctx: anytype, comptime work: fn (@TypeOf(ctx)) anyerror!R) @typeInfo(@TypeOf(as)).@"fn".return_type.?!R {
     const runtime = things.tasks.runtime;
     if (!c.enter()) return rt.explain(runtime, as(error.Unsupported), "its plugin is off", .{});
@@ -281,7 +280,7 @@ fn bytesErrorOf(err: anyerror) Bytes.Error {
     };
 }
 
-// What's in them
+// Contents
 
 const Pictured = skry.Result(W.AssetError, W.Image);
 
@@ -432,7 +431,7 @@ fn readItemNow(p: *PluginAssets, number: u32, item: u64) Error!Skry.Blob {
             defer data.drop();
             const blob = try x.c.func.call(.{ x.of.asset, data, x.item });
             defer Bytes.dropBlob(blob);
-            // Its plugin's own kind is copied, as it may unload first
+            // Copied, as the plugin may unload first
             const ours = x.runtime.share(blob);
             return if (ours.owner.table == null) error.OutOfMemory else ours;
         }
@@ -455,13 +454,13 @@ const Adding = struct {
     }
 };
 
-/// An asset, and what handles it, with a reference to its `thing`.
+/// Holds a reference to the handler's `thing`.
 const Handled = struct {
     by: *Assets.Handler,
     assets: *Assets,
     asset: W.Asset,
 
-    /// For its handler, whose `things` they are.
+    /// `things` are the handler's.
     fn data(h: Handled, things: *Things) Bytes.Error!W.ByteReader {
         return Bytes.Reader(OfAsset).create(things, .{ .assets = h.assets, .number = h.asset.number });
     }
@@ -544,20 +543,18 @@ pub fn activity(p: *PluginAssets) skry.ConstSlice(W.AssetActivity) {
     return .from(x.activity(a) catch return .empty);
 }
 
-/// What `handle` gives.
 const Handler = struct {
     thing: Things.Thing,
     assets: *Assets,
     is_over: os.atomic.Value(bool) = .init(false),
 
-    /// `handler`'s types.
     arena: std.heap.ArenaAllocator,
 
     handler: Assets.Handler,
 
     const calls = [_][]const u8{ "picture", "sound", "animation", "items", "read" };
 
-    /// Owns what `with` has once made.
+    /// Owns `with`'s callbacks once made.
     fn create(assets: ?*Assets, things: *Things, handled: []const W.AssetType, with: W.AssetHandler) error{ OutOfMemory, Closing, NoAssets }!*Handler {
         const x = assets orelse return error.NoAssets;
         const h = try x.a.create(Handler);
@@ -569,7 +566,7 @@ const Handler = struct {
         h.handler.types = (try copied(a, skry.ConstSlice(W.AssetType).from(handled))).slice();
         inline for (calls) |name| @field(h.handler, name) = if (@field(with, name).table != null) .init(things, @field(with, name)) else null;
         errdefer inline for (calls) |name| if (@field(h.handler, name)) |*c| c.forget();
-        // Before it's tracked by the plugin, as a refusal removes it
+        // Before the plugin tracks it, as a refusal removes it
         try x.addHandler(&h.handler, &h.is_over);
         errdefer x.unhandle(&h.handler);
         try things.add(&h.thing);
@@ -599,20 +596,20 @@ pub const Source = struct {
     thing: Things.Thing,
     assets: *Assets,
 
-    /// Its place among them.
+    /// Index in `sources`.
     source: u16,
 
     is_over: os.atomic.Value(bool) = .init(false),
     reader: ?Assets.Reader = null,
     game_files: ?*PluginGameFiles,
 
-    /// Over the next.
+    /// For `files` and `lists`.
     lock: os.sync.Mutex = .{},
 
-    /// What `asFiles` hooked. Null if it isn't, or it's over.
+    /// From `asFiles`. Empty once it's over.
     files: Skry.Owned = .none,
 
-    /// What `wanted` started. The same.
+    /// From `wanted`. Empty once it's over.
     lists: Skry.Owned = .none,
 
     /// Owns `opens` once made.
@@ -629,7 +626,7 @@ pub const Source = struct {
         return s;
     }
 
-    /// What there isn't the memory for is left out.
+    /// Skips entries there's no memory for.
     pub fn list(s: *Source, entries: []const W.AssetEntry) void {
         if (!s.is_over.load(.acquire)) s.assets.list(s.source, entries) catch {};
     }
@@ -738,7 +735,7 @@ const tests = struct {
             t.assets.deinit();
         }
 
-        /// Each result by its last id: its text or hash.
+        /// Compares last ids, as text or hashes.
         fn expectFound(t: *Test, expected: []const u8, q: W.AssetQuery) !void {
             const a = t.arena.allocator();
             var said: std.ArrayList(u8) = .empty;
@@ -774,7 +771,7 @@ const tests = struct {
         return .{ .kind = .file, .ids = .from(ids), .type = .empty, .from = .from(from), .size = .from(size), .key = keyOf(ids) };
     }
 
-    /// From the first id, as these tests' sources key them.
+    /// From the first id, the key in these tests.
     fn keyOf(ids: []const W.AssetId) u64 {
         return if (ids[0].kind == .hash) ids[0].value else std.hash.Wyhash.hash(0, ids[0].text.slice());
     }
@@ -810,7 +807,7 @@ const tests = struct {
         try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
         try testing.expectEqual(null, p.withId(hashOf(8)));
 
-        // Another source has it too, so it's still there without the first's
+        // Another source has it too, so it stays
         others.list(&.{entry});
         files.remove(&.{entry.key});
         try testing.expectEqual(1, p.withId(pathOf("a/b.tex")));
@@ -819,7 +816,7 @@ const tests = struct {
         files.list(&.{entry});
         try testing.expectEqual(0, p.withId(pathOf("a/b.tex")));
 
-        // One the game only looked for
+        // The game only looked for it
         _ = files.used(useOf(&.{pathOf("a/c.tex")}, .missing));
         try testing.expectEqual(null, p.withId(pathOf("a/c.tex")));
         _ = files.used(useOf(&.{pathOf("a/c.tex")}, .loaded));
@@ -845,7 +842,7 @@ const tests = struct {
         const two = files.used(use);
         try testing.expect(one != 0 and two != 0 and one != two);
         files.finished(one, .loaded);
-        // Only once, and only its own source's
+        // Counts once, for its own source
         files.finished(one, .loaded);
         others.finished(two, .loaded);
         use.outcome = .loaded;
@@ -916,7 +913,7 @@ const tests = struct {
             t.assets.by_name.all_changed = true;
             try testing.expectEqualSlices(u32, try t.assets.find(a, everything, null), found);
             try testing.expectEqual(found.len, back.len);
-            // Those without a name are last either way
+            // Unnamed last either way
             const named = for (found, 0..) |n, i| {
                 if ((try t.assets.get(a, &.{n}))[0].ids.len == 1) break i;
             } else found.len;
@@ -957,7 +954,7 @@ const tests = struct {
         q.folder = .from("data.1");
         try t.expectFound("C, D, ", q);
 
-        // Named when it's used, and a missing one isn't in any folder
+        // Named once used. A missing asset isn't in any folder
         const was = p.changes();
         const named = [_]W.AssetId{ hashOf(0xC), pathOf("model/pl/c.mesh") };
         _ = files.used(useOf(&named, .loaded));
@@ -971,7 +968,7 @@ const tests = struct {
         try t.expectFound("model/pl/c.mesh, ", q);
         q.show = .missing;
         try t.expectFound("gone/e.tex, ", q);
-        // Loaded till the game frees it, and still listed after
+        // Loaded until freed, then still listed
         q.show = .loaded;
         try t.expectFound("model/pl/c.mesh, ", q);
         files.unloaded(&[_]u64{named[0].value});
@@ -982,7 +979,7 @@ const tests = struct {
         try testing.expectEqual(10, now.size.get().?);
         try testing.expectEqualStrings("data.1", now.from.slice());
 
-        // Forgotten, except listed names, until used again
+        // Forgotten until used again. Listed names stay
         try testing.expectEqual(W.AssetNaming.used, now.naming);
         p.forgetNames(&[_]u32{ 0, 2 });
         const after = try t.assets.get(t.arena.allocator(), &.{ 0, 2 });
@@ -1098,10 +1095,8 @@ const tests = struct {
     }
 
     const Letters = struct {
-        /// What it says it has.
         const all = "abcdefghijklmnopqrstuvwxyz";
 
-        /// How many are open.
         open: u32 = 0,
 
         fn opens(l: *Letters, ids: []const W.AssetId) W.AssetError.Error!W.ByteReader {
@@ -1211,7 +1206,7 @@ const tests = struct {
             images: W.Images,
             letters: *Letters,
 
-            /// Of the letter at `item`, or of nothing if it's 100.
+            /// A pixel of letter `item`, or a fixed one for 100.
             fn picture(x: *const @This(), _: W.Asset, data: W.ByteReader, item: u64, _: u32) W.AssetError.Error!W.Image {
                 if (x.letters.open != 0) return error.Failed;
                 var pixel: [4]u8 = @splat(1);
@@ -1245,7 +1240,7 @@ const tests = struct {
         }
     };
 
-    /// In a set, as two paintings with two layers each.
+    /// Two paintings of two layers each.
     fn listPaintings(asset: W.Asset, _: W.ByteReader, into: W.AssetItems) W.AssetError {
         if (asset.ids.slice()[0].value == 2) return .Failed;
         const layers = [_]skry.String{ .from("Colour"), .from("Normals") };
@@ -1256,7 +1251,7 @@ const tests = struct {
         return @fromBackingInt(0);
     }
 
-    /// Its letter, of those in its asset.
+    /// The painting's letter in the data.
     fn readPainting(_: W.Asset, _: W.ByteReader, item: u64) W.AssetError.Error!Skry.Blob {
         if (item > 1) return error.NotFound;
         return .{ .bytes = .from("ab"[@intCast(item)..][0..1]), .owner = .none };
@@ -1292,7 +1287,7 @@ const tests = struct {
         defer one.drop();
         const runtime = t.plugins[1].things.tasks.runtime;
         {
-            // As a long search does
+            // Like a long search
             const lock = &t.plugins[1].assets.?.lock;
             lock.lockShared();
             defer lock.unlockShared();
@@ -1324,7 +1319,7 @@ const tests = struct {
         const a = t.arena.allocator();
         for (try t.assets.get(a, &.{ 0, 1, 2, 3 }), [_]bool{ true, true, true, false }) |x, is| try testing.expectEqual(is, x.isHandled);
 
-        // As the newest says, and without some
+        // The newest handler's labels, then fewer types
         const there = try t.assets.allTypes(a);
         try testing.expectEqual(3, there.len);
         for (there, [_][]const u8{ "bin", "Paintings", "Textures" }, [_]u32{ 1, 2, 1 }) |x, label, count| {
@@ -1552,7 +1547,6 @@ const tests = struct {
         try testing.expectEqual(.bc3_unorm, got.format);
         try testing.expectEqual(was.levels, got.levels);
 
-        // One of another size, made from the original
         const Smaller = struct {
             images: W.Images,
             bytes: W.Bytes,

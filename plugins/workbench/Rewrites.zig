@@ -1,4 +1,4 @@
-//! Files of the project's that a panel's changed, as the history has them.
+//! Undo steps for project files a panel changed.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -10,10 +10,10 @@ const skry = wraith.skry;
 
 const Rewrites = @This();
 
-/// From the first on.
+/// Added at the first change.
 handling: wraith.Skry.Owned = .none,
 
-/// The file last undone or redone, and where in it, until it's shown.
+/// Guards the last undone or redone path and place, until shown.
 lock: std.Io.Mutex = .init,
 path: Text = .{},
 place: ?u32 = null,
@@ -25,14 +25,14 @@ pub fn deinit(x: *Rewrites) void {
     x.path.deinit();
 }
 
-/// The file at `path` has been written, which is undone with the history's next step.
+/// Call after writing the file. Undone with the history's next step.
 pub fn note(x: *Rewrites, s: *Shared, path: []const u8, before: []const u8, after: []const u8) void {
     const changes = s.api.history().of(Workbench.EditedFile, Workbench.EditedText);
     if (x.handling.table == null) x.handling = changes.handle(.init(s, put));
     changes.changed(.{ .path = .from(path) }, Workbench.EditedText{ .text = .from(before) }, Workbench.EditedText{ .text = .from(after) });
 }
 
-/// The last that was undone or redone is opened where that was. The tool's thread's.
+/// Opens the last undone or redone file, at the change. Tool's thread only.
 pub fn show(x: *Rewrites, s: *Shared, a: std.mem.Allocator) void {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -51,7 +51,7 @@ fn went(x: *Rewrites, a: std.mem.Allocator, path: []const u8, from: []const u8, 
     x.place = @intCast(to.len - same);
 }
 
-/// If the file's still as that left it. Any thread.
+/// Undoes or redoes, if the file is as the change left it. Any thread.
 fn put(s: *Shared, of: Workbench.EditedFile, from: ?Workbench.EditedText, to: ?Workbench.EditedText) void {
     const why = if (putBack(s.api.project(), of.path, from.?.text, to.?.text)) return s.rewrites.went(s.a, of.path.slice(), from.?.text.slice(), to.?.text.slice()) else |err| s.why(err);
     _ = s.api.toasts().push(.{ .kind = .failure, .title = of.path, .text = .from(why) });

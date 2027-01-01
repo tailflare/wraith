@@ -26,7 +26,7 @@ const Drawing = struct {
     high: f32,
 };
 
-/// Shows `none` when empty. Returns code that was double clicked, to edit and run again. Lasts until the next block.
+/// Returns code that was double clicked, to edit and run again. Valid until the next block.
 pub fn draw(t: *Transcript, d: Ui.Draw, size: Vec2f, none: []const u8) ?[]const u8 {
     if (size.x < 4 * pad or size.y < row_h) return null;
     const g: Drawing = .{ .code = .of(d), .colors = d.colors(), .wide = size.x - Span.wide, .high = size.y };
@@ -99,7 +99,7 @@ fn drawRow(t: *Transcript, g: Drawing, y: f32, i: usize, over: bool) void {
     var right = g.wide - pad;
     if (b.kind == .code and (i == 0 or t.rows.items[i - 1].block != row.block)) {
         _ = g.code.say(pad, y, row_h, colors.accent, ">");
-        // Where it ran, if that isn't plain
+        // Which script it ran in, if there are several
         if (t.mixed) {
             var tag: Ui.TextStyle = .{ .size = 12, .color = colors.dim, .fit = .cut };
             const all = d.measure(b.from.title, tag);
@@ -153,14 +153,14 @@ fn isNumber(text: []const u8) bool {
     return digits.len > 0 and std.ascii.isDigit(digits[0]);
 }
 
-/// Draws part of a row from `x`, cut short at `right`. Returns where the next goes.
+/// Draws from `x`, cut at `right`. Returns where the next part goes.
 fn part(g: Drawing, y: f32, x: f32, right: f32, color: u32, text: []const u8) f32 {
     if (x >= right) return x;
     const line = text[0 .. std.mem.findScalar(u8, text, '\n') orelse text.len];
     return g.code.sayIn(x, y, row_h, right - x, color, line);
 }
 
-/// The mouse on its rows, giving the one under it.
+/// Handles the mouse. Returns the row under it.
 fn hear(t: *Transcript, g: Drawing, m: Ui.Area, again: *?[]const u8) ?usize {
     const y = std.math.clamp(m.at.y, 0, g.high - 1) + t.top;
     const i: usize = @trunc(y / row_h);

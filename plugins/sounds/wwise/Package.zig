@@ -22,7 +22,7 @@ pub fn read(a: std.mem.Allocator, file: anytype) reading.Error!Package {
     const head = try reading.read(a, file, 8, int(u32, start, 4));
     defer a.free(head);
     if (head.len < 16) return error.Unreadable;
-    // Its version, then the size of each table. Older ones don't have the last
+    // Version, then table sizes. Older files lack the last
     var sizes: [4]u32 = @splat(0);
     for (sizes[0..3], 1..) |*s, i| s.* = int(u32, head, i * 4);
     var at: usize = 16;
@@ -58,14 +58,14 @@ pub fn deinit(p: *Package, a: std.mem.Allocator) void {
     a.free(p.languages);
 }
 
-/// Null for what's in none, like most effects.
+/// Null for none, like most effects.
 pub fn languageOf(p: *const Package, f: File) ?[]const u8 {
     if (f.language == 0) return null;
     for (p.languages) |l| if (l.id == f.language) return l.name;
     return null;
 }
 
-/// Each table's bytes, and the type of its ids.
+/// `tables` has each table's bytes and id type.
 fn filesIn(a: std.mem.Allocator, tables: anytype) reading.Error![]const File {
     var files: std.ArrayList(File) = .empty;
     errdefer files.deinit(a);
@@ -80,7 +80,7 @@ fn filesIn(a: std.mem.Allocator, tables: anytype) reading.Error![]const File {
                 const rest = row[@sizeOf(Id)..];
                 try files.append(a, .{
                     .id = int(Id, row, 0),
-                    // In blocks, or bytes if that's 0
+                    // In blocks, or bytes if the block size is 0
                     .at = @as(u64, int(u32, rest, 8)) * @max(1, int(u32, rest, 0)),
                     .size = int(u32, rest, 4),
                     .language = int(u32, rest, 12),
@@ -114,7 +114,6 @@ fn textIn(a: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}![]const u8
     if (bytes.len < 2 or bytes[1] != 0) return a.dupe(u8, std.mem.sliceTo(bytes, 0));
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
-    // Languages are named in ASCII
     var i: usize = 0;
     while (i + 1 < bytes.len and int(u16, bytes, i) != 0) : (i += 2) try out.append(a, std.math.cast(u7, int(u16, bytes, i)) orelse '?');
     return out.toOwnedSlice(a);

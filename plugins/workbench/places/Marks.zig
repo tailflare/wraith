@@ -1,5 +1,3 @@
-//! Claims on the visible bytes, with their colours and names.
-
 const std = @import("std");
 const copied = @import("lib_memory").copied;
 const W = @import("wraith").Wraith;
@@ -19,7 +17,7 @@ pub fn deinit(m: *Marks) void {
     m.arena.deinit();
 }
 
-/// The current ones on the `size` bytes at `address`. Ones in copies of the game's code are skipped.
+/// Takes the claims on the `size` bytes at `address`, except in copies of the game's code.
 pub fn take(m: *Marks, api: W.Api, address: usize, size: usize, source: W.CodeSource) void {
     m.all = &.{};
     _ = m.arena.reset(.retain_capacity);
@@ -28,7 +26,7 @@ pub fn take(m: *Marks, api: W.Api, address: usize, size: usize, source: W.CodeSo
     m.all = got;
 }
 
-/// The changes touching the `size` bytes at `address`: ones over the game's own code or data first, then changes, then Wraith's allocations.
+/// The claim that matters most: hooks and patches, then changes, then Wraith's allocations.
 pub fn on(m: *const Marks, address: usize, size: usize) ?*const W.Claim {
     var best: ?*const W.Claim = null;
     for (m.all) |*claim| {
@@ -58,7 +56,7 @@ pub fn color(kind: W.ClaimKind, colors: Ui.Colors) u32 {
     };
 }
 
-/// As `color`, where it's described.
+/// Matches `color`, for text.
 pub fn tone(kind: W.ClaimKind) Ui.Tone {
     return switch (kind) {
         .code, .memory, .relay, .cave, .reserved => .success,
@@ -87,7 +85,7 @@ pub fn say(a: std.mem.Allocator, claim: *const W.Claim) []const u8 {
         .reserved => "reserved place",
         else => if (claim.hook.get()) |hook| (if (hook == .inject) "injected code" else "hook code") else "code",
     };
-    // Code shared by the hooks on one address has no owner
+    // Code shared by the hooks at one address has no owner
     if (claim.plugin.slice().len == 0) return what;
     return units.say(a, "{s}'s {s}", .{ claim.plugin.slice(), what });
 }

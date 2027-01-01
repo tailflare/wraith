@@ -1,8 +1,8 @@
-//! MPEG as FMOD has it: frames with padding after them, and those of each two channels in turn if there are more than two.
+//! FMOD's MPEG: frames with padding. Past two channels, each pair's frames take turns.
 
 const std = @import("std");
 
-/// The channels of `bytes` as files any decoder reads, a mono or stereo one each. In `a`, an arena. Empty if there's no MPEG in it.
+/// Splits into normal mono or stereo files. `a` is an arena. Empty if there's no MPEG.
 pub fn split(a: std.mem.Allocator, bytes: []const u8, channels: u32) error{OutOfMemory}![]const []const u8 {
     var files: std.ArrayList(std.ArrayList(u8)) = .empty;
     var first: ?[4]u8 = null;
@@ -23,7 +23,7 @@ pub fn split(a: std.mem.Allocator, bytes: []const u8, channels: u32) error{OutOf
         }
         try files.items[turn].appendSlice(a, bytes[at..][0..frame]);
         at += frame;
-        // What's left over in it can look like a frame
+        // Leftovers in the padding can look like a frame
         if (channels > 2) at = std.mem.alignForward(usize, at, 16);
         turn += 1;
         if (turn == files.items.len and covered >= channels) turn = 0;
@@ -33,12 +33,12 @@ pub fn split(a: std.mem.Allocator, bytes: []const u8, channels: u32) error{OutOf
     return out;
 }
 
-/// Of the same version, layer and rate.
+/// Same version, layer and rate.
 fn isAlike(x: [4]u8, y: [4]u8) bool {
     return (x[1] ^ y[1]) & 0xFE == 0 and (x[2] ^ y[2]) & 0x0C == 0;
 }
 
-/// A layer 2 or 3 frame's, in bytes. Null if it isn't one.
+/// Layer 2 or 3, in bytes. Null if it isn't a frame.
 fn sizeOf(head: [4]u8) ?usize {
     if (head[0] != 0xFF or head[1] & 0xE0 != 0xE0) return null;
     const version = (head[1] >> 3) & 3;
@@ -69,7 +69,7 @@ const tests = struct {
         return all;
     }
 
-    /// Layer 3 at 40 kbit/s and 48000 Hz, so 120 bytes.
+    /// Layer 3, 40 kbit/s, 48000 Hz: 120 bytes.
     fn frame(comptime is_mono: bool, comptime fill: u8) []const u8 {
         return "\xFF\xFB\x24" ++ (if (is_mono) "\xC0" else "\x00") ++ of(&.{fill}, 116);
     }
@@ -87,7 +87,7 @@ const tests = struct {
     test "more than two channels are split" {
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
-        // Each to 16 bytes, with a header left in there
+        // Padded to 16 bytes, with a leftover header in the padding
         const pad = "\xFF\xFB\x24\x00\x00\x00\x00\x00";
         const x = comptime frame(false, 1);
         const y = comptime frame(true, 2);

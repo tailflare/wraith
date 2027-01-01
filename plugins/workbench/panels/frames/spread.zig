@@ -1,5 +1,3 @@
-//! How many frames took about as long as each other.
-
 const std = @import("std");
 const label = @import("label.zig");
 const scale = @import("scale.zig");
@@ -7,7 +5,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("wraith_math").Wraith.Math.Vec2f;
 const W = @import("wraith").Wraith;
 
-/// The first also counts everything shorter, and the last everything longer.
+/// The first and last also count everything beyond them.
 const bars = 16;
 
 const Bins = struct {
@@ -23,7 +21,7 @@ const Bins = struct {
         return b;
     }
 
-    /// The shortest in the `i`th.
+    /// The shortest time in bar `i`.
     fn start(b: Bins, i: usize) f64 {
         return b.from + b.by * @as(f64, @floatFromInt(i));
     }
@@ -42,7 +40,7 @@ pub fn draw(d: Ui.Draw, size: Vec2f, times: []const f64, stats: W.FrameStats) vo
     for (b.counts, 0..) |n, i| {
         const x = @round(each * @as(f32, @floatFromInt(i)));
         const wide = @max(@round(each * @as(f32, @floatFromInt(i + 1))) - x - 2, 1);
-        // One is still seen
+        // Even one is visible
         const high = if (n == 0) 0 else @max(@round(@as(f32, @floatFromInt(n)) / most * plot.y), 2);
         d.rect(.{ .x = x, .y = plot.y - high }, .{ .x = wide, .y = high }, if (under == i) d.colors().text else d.colors().accent, 0, 0);
         const at: Vec2f = .{ .x = x, .y = plot.y + 4 };

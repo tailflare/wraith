@@ -18,7 +18,7 @@ shared: *Shared,
 rows: listing.Rows(Row),
 kind: u32 = 0,
 
-/// Each hook's calls, by its key.
+/// Call rates, by hook key.
 rates: Rates,
 
 const kinds = [_]wraith.skry.String{ .from("Everything"), .from("Hooks"), .from("Patches"), .from("Code and memory"), .from("Breakpoints"), .from("Outside") };
@@ -43,22 +43,22 @@ const Row = struct {
     size: usize,
     where: []const u8,
 
-    /// 0 runs first of the hooks on one function.
+    /// Order among hooks on one function. 0 runs first.
     depth: u32,
 
     what: []const u8,
     whose: []const u8,
 
-    /// The original contents, or the reason for it.
+    /// The original contents, or the claim's reason.
     there: []const u8,
     changes: bool,
 
-    /// The function its hook's on, or that it's for, if it is.
+    /// The function it hooks or is for, if any.
     hooked: []const u8,
 
     target: ?usize,
 
-    /// Into its hook, and for how long in all.
+    /// Calls per second, then total calls and time.
     second: f32,
     calls: u64,
     total: u64,
@@ -66,7 +66,7 @@ const Row = struct {
     /// Calls inside it right now.
     running: u32,
 
-    /// Taken out, but something may still go through it.
+    /// Removed, but something may still run through it.
     left: bool,
 
     fn each(r: Row) u64 {
@@ -115,7 +115,7 @@ const Row = struct {
             9 => std.math.order(a.calls, b.calls),
             else => std.math.order(a.total, b.total),
         };
-        // Hooks on one function, in the order they run
+        // Hooks on one function, in running order
         return if (by == .eq and a.start == b.start) std.math.order(a.depth, b.depth) else by;
     }
 };
@@ -136,7 +136,7 @@ pub fn close(p: *Claims) void {
     p.rows.deinit();
 }
 
-/// They're timed while it is.
+/// Times hooks while visible.
 pub fn seen(p: *Claims) void {
     p.shared.calls.want();
 }
@@ -221,7 +221,7 @@ fn lets(p: *const Claims, claim: W.Claim) bool {
     };
 }
 
-/// It's over the game's own.
+/// Whether it changes the game's own memory.
 fn changes(claim: W.Claim) bool {
     return switch (claim.kind) {
         .code, .memory, .breakpoint, .reserved => false,

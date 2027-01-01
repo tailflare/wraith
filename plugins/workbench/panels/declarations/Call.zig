@@ -1,4 +1,4 @@
-//! A function call to make on the chosen thread: its arguments, task and result. Tool thread only.
+//! A function call to make on the chosen thread. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,50 +14,45 @@ const Call = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Its task's, so it's cancelled without any other.
+/// Only for its task, so cancelling it stops nothing else.
 group: W.TaskGroup,
 source: []const u8,
 name: []const u8,
 
 args: []Arg,
 
-/// The object filled in automatically, until it's typed over.
+/// The object filled in automatically, until typed over.
 this: Text = .{},
 job: ?*Job = null,
 said: Text = .{},
 failed: bool = false,
 
 pub const Arg = struct {
-    /// As typed.
     text: Text = .{},
 
-    /// It has been given its starting value.
     begun: bool = false,
 };
 
 pub const State = enum(u8) {
     idle,
 
-    /// For its thread, so it can be cancelled.
+    /// Waiting for its thread. Can still be cancelled.
     waiting,
     calling,
     done,
 };
 
-/// Where it can be called.
 pub const Place = enum(u32) {
-    /// The game window's thread.
     window,
 
     /// Right before the game's update.
     game,
 
-    /// Called each frame it's drawn.
+    /// While the game draws.
     render,
     worker,
 };
 
-/// What its task has.
 const Job = struct {
     api: W.Api,
     arena: std.heap.ArenaAllocator,
@@ -67,7 +62,7 @@ const Job = struct {
     args: []skry.String,
     state: atomic.Value(State) = .init(.waiting),
 
-    /// What it gave, or why it didn't.
+    /// The result, or why it failed.
     said: []const u8 = "",
     failed: bool = false,
 
@@ -87,7 +82,7 @@ const Job = struct {
         });
     }
 
-    /// Where it's to be called.
+    /// Runs on the chosen thread.
     fn call(j: *Job) void {
         j.state.store(.calling, .release);
         const gave = j.api.types().call(j.source, j.name, j.args) catch |err| {
@@ -112,7 +107,6 @@ const Job = struct {
     }
 };
 
-/// Of the function called `name` in `source`, which takes `count`.
 pub fn create(a: std.mem.Allocator, api: W.Api, source: []const u8, name: []const u8, count: usize) !*Call {
     const x = try a.create(Call);
     errdefer a.destroy(x);
@@ -129,7 +123,7 @@ pub fn create(a: std.mem.Allocator, api: W.Api, source: []const u8, name: []cons
     return x;
 }
 
-/// Cancels one that's waiting, and waits for one that's running.
+/// Cancels a waiting call, or waits for a running one.
 pub fn destroy(x: *Call) void {
     const a = x.a;
     x.group.drop();
@@ -151,7 +145,7 @@ pub fn on(x: *Call, this: []const u8) !void {
     try x.this.set(x.a, this);
 }
 
-/// Where it's got to, with what came of it taken.
+/// Takes the result once it's done.
 pub fn state(x: *Call) State {
     const j = x.job orelse return .idle;
     const now = j.state.load(.acquire);
@@ -163,7 +157,7 @@ pub fn state(x: *Call) State {
     return .idle;
 }
 
-/// Calls it at `place`, once the game gets there. Not while it's being called.
+/// Calls it once the game gets to `place`. Does nothing if already calling.
 pub fn start(x: *Call, place: Place) void {
     if (x.state() != .idle) return;
     x.said.clear();
@@ -184,7 +178,7 @@ fn begin(x: *Call, place: Place) !void {
     x.job = j;
 }
 
-/// Cancels one that's waiting for its thread.
+/// Cancels it if it's still waiting for its thread.
 pub fn cancel(x: *Call) void {
     if (x.state() == .waiting) x.group.cancel();
 }

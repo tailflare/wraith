@@ -1,4 +1,4 @@
-//! Stopped: the stopped threads and the selected one's details. Its commands are also above documents and in the Debug menu.
+//! The stopped threads and the selected one's details. Its commands are also above documents and in the Debug menu.
 
 const std = @import("std");
 const CallStack = @import("CallStack.zig");
@@ -32,7 +32,7 @@ pub fn close(p: *Stopped) void {
     p.stack.deinit();
 }
 
-/// While it isn't seen too.
+/// Call while hidden too.
 pub fn follow(p: *Stopped) void {
     const n = p.shared.debugging.stopped.len;
     p.view.count(if (n > 0) n else null);
@@ -48,7 +48,6 @@ pub fn build(p: *Stopped, a: std.mem.Allocator, ui: Ui.View) !void {
     const threads = sides.with(.{ .key = .from("threads"), .grow = 0.6 }).column();
     threads.live(described.often, .init(&p.threads, Threads.build));
     try p.threads.commands(a, threads);
-    // The stack's nothing's while nothing's stopped
     if (p.shared.debugging.any()) sides.with(.{ .key = .from("stack"), .grow = 0.4 }).column().live(described.often, .init(p, listStack));
 }
 

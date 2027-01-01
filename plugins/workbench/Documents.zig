@@ -19,7 +19,7 @@ const W = @import("wraith").Wraith;
 
 const Documents = @This();
 
-/// All of them, for Details and Search.
+/// All kinds of details, for Details and Search.
 abouts: Abouts,
 
 files: Views(Editor),
@@ -30,7 +30,7 @@ textures: Views(Picture),
 
 const views = .{ "files", "hex", "disassembly", "typed", "textures" };
 
-/// `picked` has Details show the selection.
+/// `picked` shows the selection in Details.
 pub fn open(d: *Documents, shared: *Shared, picked: Abouts.Picked) void {
     inline for (views) |name| @field(d, name).open(shared);
     d.abouts = .{ .common = &shared.common, .details = &shared.details, .picked = picked, .lists = .{ .ctx = shared, .func = listed } };
@@ -40,7 +40,7 @@ pub fn close(d: *Documents) void {
     inline for (.{"abouts"} ++ views) |name| @field(d, name).close();
 }
 
-/// Where it's asked to go in the game. `a` lasts for the frame.
+/// `a` lasts for the frame.
 pub fn go(d: *Documents, a: std.mem.Allocator, to: Shared.Go) !void {
     switch (to.in) {
         .hex => try d.hex.goTo(a, .{ .address = to.address, .size = to.size, .source = to.source }, to.new),
@@ -58,7 +58,7 @@ pub fn edit(d: *Documents, shared: *const Shared, to: Shared.Edit) !void {
     d.files.ask(to.path, std.fs.path.basenamePosix(to.path), place);
 }
 
-/// In the one that has it, unless it's to be new.
+/// Reuses a view of it, unless `new`.
 pub fn over(d: *Documents, a: std.mem.Allocator, to: Shared.Over) !void {
     if (!to.new) if (d.typed.find(to)) |p| {
         try p.show(to);
@@ -69,22 +69,21 @@ pub fn over(d: *Documents, a: std.mem.Allocator, to: Shared.Over) !void {
 
 pub fn texture(d: *Documents, a: std.mem.Allocator, what: W.SeenTexture) void {
     if (d.textures.find(what)) |p| return p.in.focus();
-    // Its handle says which, as those just like it have the same title
+    // By handle, as identical textures share a title
     d.textures.ask(units.say(a, "{X}", .{what.handle}), names.titleOf(a, &what), what);
 }
 
-/// Shows an asset in Assets.
 fn listed(ctx: *anyopaque, asset: u32) void {
     const shared: *Shared = @ptrCast(@alignCast(ctx));
     shared.asset = .{ .number = asset, .in = .browser };
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn follow(d: *Documents) void {
     inline for (.{"abouts"} ++ views) |name| @field(d, name).follow();
 }
 
-/// To the last view of its kind, or a new one where the game starts.
+/// Uses the last view of its kind, or a new one where the game starts.
 pub fn goTo(d: *Documents, shared: *Shared, in: Shared.Go.In, new: bool) void {
     if (!new) switch (in) {
         inline else => |one| if (@field(d, @tagName(one)).last()) |view| {
@@ -101,7 +100,7 @@ pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     in.with(.{ .size = .small, .icon = .from("cpu") }).button("Disassembly", .init(shared, newCode));
     in.with(.{ .size = .small, .icon = .from("plus") }).button("New file", .init(shared, newFile));
 
-    // Their keys are the View menu's
+    // No shortcuts here, as the View menu has them
     ui.command("Hex view", &.{}, .init(shared, newHex));
     ui.command("Disassembly", &.{}, .init(shared, newCode));
     ui.line();
@@ -113,7 +112,7 @@ pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     }
 }
 
-/// What to show when nothing is open. What to do about it goes in what's returned.
+/// Shown when nothing is open. Put what to do in the returned view.
 pub fn middle(ui: Ui.View, says: []const u8) Ui.View {
     return parts.empty(ui.with(.{ .padding = 20 }).column(), says, .page, .plain);
 }
@@ -134,7 +133,6 @@ fn openFile(shared: *Shared, path: []const u8) void {
     shared.edit = .{ .path = path };
 }
 
-/// Where the game starts.
 fn entry(shared: *const Shared) usize {
     return Disassembly.entryOf(shared.api.memory());
 }

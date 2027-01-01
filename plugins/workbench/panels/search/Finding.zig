@@ -1,4 +1,4 @@
-//! A search across its passes: what it's for, the running pass, and any error. Tool thread only.
+//! A search over its passes. Tool thread only.
 
 const wraith = @import("wraith");
 const lib_view = @import("lib_view");
@@ -13,20 +13,18 @@ const Finding = @This();
 
 shared: *Shared,
 
-/// The options for the next search. They don't change until there's a new one.
+/// For the next new search. The current one doesn't change.
 options: W.SearchOptions = .{ .kind = .i32, .ignoreCase = true },
 
-/// From its first pass.
+/// Set from the first pass.
 search: W.Search = .none,
 compare: W.SearchCompare = .equal,
 value: Text = .{},
 to: Text = .{},
 
-/// As of the last frame.
 state: W.SearchState = .{},
 pass: Promise = .none,
 
-/// Why the last pass couldn't be.
 problem: Text = .{},
 
 const Promise = Skry.Promise(skry.Result(W.SearchError, u64));
@@ -47,7 +45,7 @@ fn leave(f: *Finding) void {
     f.problem.clear();
 }
 
-/// It's had its first pass, so its type can't change.
+/// The first pass is done, so the type can't change.
 pub fn begun(f: *const Finding) bool {
     return f.state.passes > 0;
 }
@@ -56,7 +54,7 @@ pub fn running(f: *const Finding) bool {
     return f.pass.table != null or f.state.running;
 }
 
-/// Goes back to nothing found, keeping the options.
+/// Clears the results, but not the options.
 pub fn restart(f: *Finding) void {
     f.leave();
     f.settle();
@@ -67,7 +65,6 @@ pub fn settle(f: *Finding) void {
     if (!ways.fits(f.compare, f.options.kind, f.begun())) f.compare = .equal;
 }
 
-/// Its first pass, or the next.
 pub fn look(f: *Finding) void {
     if (f.running()) return;
     f.problem.clear();
@@ -83,7 +80,7 @@ fn start(f: *Finding) !void {
     if (f.pass.table == null) return error.OutOfMemory;
 }
 
-/// Each frame. True if it's found others than it had.
+/// Call each frame. True if the results changed.
 pub fn follow(f: *Finding) bool {
     if (f.search.table == null) return false;
     f.state = f.search.state();
@@ -98,12 +95,12 @@ pub fn follow(f: *Finding) bool {
         f.unbegin();
         return false;
     };
-    // The old value wasn't known, so start from how it changes now
+    // The first pass had no value, so next look for what changed
     if (first and f.compare == .unknown) f.compare = .changed;
     return true;
 }
 
-/// If the first pass didn't finish, the type can be changed again.
+/// Lets the type change again, without a finished first pass.
 fn unbegin(f: *Finding) void {
     if (f.begun()) return;
     f.search.drop();
@@ -111,7 +108,7 @@ fn unbegin(f: *Finding) void {
     f.state = .{};
 }
 
-/// The pass under way, which leaves what there was.
+/// Leaves the previous results.
 pub fn cancel(f: *Finding) void {
     if (f.pass.table != null) _ = f.pass.cancel();
     f.pass = .none;

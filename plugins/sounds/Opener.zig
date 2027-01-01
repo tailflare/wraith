@@ -1,4 +1,4 @@
-//! What opening each format's sounds has in common.
+//! Shared by every format's opener.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -32,13 +32,12 @@ pub fn add(into: W.AssetItems, id: u64, name: []const u8, size: ?u64) void {
     into.add(&[_]W.AssetItem{.{ .id = id, .name = .from(name), .size = .none, .layers = .empty, .hasPicture = false, .hasSound = true, .fileSize = if (size) |n| .from(n) else .none }});
 }
 
-/// Its path, or empty.
 pub fn pathOf(asset: *const W.Asset) []const u8 {
     for (asset.ids.slice()) |id| if (id.kind == .path) return id.text.slice();
     return "";
 }
 
-/// The file called `name` in the same folder, or else in the most alike, as each language has its own. Null if there's none. Drop it.
+/// `name` in the same folder, or else the most similar one, as languages have their own. Drop it.
 pub fn beside(o: Opener, asset: *const W.Asset, name: []const u8) Error!?W.ByteReader {
     const path = pathOf(asset);
     const folder = path[0..if (std.mem.lastIndexOfScalar(u8, path, '/')) |at| at + 1 else 0];
@@ -53,7 +52,7 @@ fn elsewhere(o: Opener, near: []const u8, name: []const u8) Error!?u32 {
     const found = rt.await(builtin.io, o.api.assets().find(.{ .folder = .empty, .text = .from(name), .without = .empty })) catch return o.fail(error.Failed, "the search for {s} was cancelled", .{name});
     var best: ?u32 = null;
     var most: usize = 0;
-    // Only there till the next call
+    // Only valid until the next call
     const numbers = o.a.dupe(u32, found) catch return o.explained(error.OutOfMemory);
     defer o.a.free(numbers);
     for (o.api.assets().get(numbers)) |*x| {
@@ -67,7 +66,6 @@ fn elsewhere(o: Opener, near: []const u8, name: []const u8) Error!?u32 {
     return best;
 }
 
-/// How many of `x`'s folders `y` has too.
 pub fn foldersShared(x: []const u8, y: []const u8) usize {
     var count: usize = 0;
     var in_x = std.mem.tokenizeScalar(u8, std.fs.path.dirnamePosix(x) orelse "", '/');
@@ -86,7 +84,6 @@ pub fn fail(o: Opener, err: Error, comptime fmt: []const u8, args: anytype) Erro
     return rt.explain(o.api.runtime(), err, fmt, args);
 }
 
-/// Passes on why a call failed with `err`.
 pub fn failed(o: Opener, err: anytype) Error {
     return o.fail(error.Failed, "{s}", .{rt.explanation(o.api.runtime(), err)});
 }

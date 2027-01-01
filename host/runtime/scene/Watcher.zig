@@ -1,4 +1,4 @@
-//! Tells a plugin, in its task and in order, as entities get or lose a component, or come and go.
+//! Tells a plugin, in its task and in order, when entities get or lose a component, or come and go.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -19,18 +19,17 @@ heard: Things.Callback(Heard),
 
 // Under the scene's lock
 
-/// What's happened since it was last told, and what it's being told now, which swap.
+/// What happened since it was last told, and what it's being told now. They swap.
 pending: std.ArrayList(Event) = .empty,
 
 telling_now: std.ArrayList(Event) = .empty,
 telling: bool = false,
 
-/// Its holder dropped it, or its plugin's stopping.
+/// Dropped, or its plugin is stopping.
 over: bool = false,
 
 const Event = struct { entity: W.EntityId, added: bool };
 
-/// What `Scene.watch` takes, either of them.
 pub const Function = @typeInfo(@TypeOf(W.Scene.watchNamed)).@"fn".param_types[2].?;
 
 const Heard = struct {
@@ -49,13 +48,13 @@ const Heard = struct {
     }
 };
 
-/// Owns `added` and `removed` once made.
+/// Takes ownership of `added` and `removed` on success.
 pub fn create(scene: *Scene, things: *Things, component: []const u8, added: Function, removed: Function) error{ OutOfMemory, Closing }!Skry.Owned {
     const x = try scene.a.create(Watcher);
     errdefer scene.a.destroy(x);
     const name = try scene.a.dupe(u8, component);
     errdefer scene.a.free(name);
-    // Its holder's reference, and that of the scene's list
+    // For the holder, and the scene's list
     x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = scene, .component = name, .heard = .init(things, .{ .added = added, .removed = removed }) };
     errdefer x.heard.forget();
     scene.lock.lock();
@@ -70,7 +69,7 @@ pub fn drop(x: *Watcher) void {
     x.thing.drop();
 }
 
-/// `entity` got it, or lost it. Under the scene's lock.
+/// Call when `entity` got or lost it, with the scene's lock held.
 pub fn hear(x: *Watcher, entity: W.EntityId, added: bool) void {
     if (x.over) return;
     x.pending.append(x.scene.a, .{ .entity = entity, .added = added }) catch {
@@ -89,7 +88,7 @@ fn run(x: *Watcher) void {
     if (x.isDone()) x.finish();
 }
 
-/// What's happened since, valid until the next call. Null once there's nothing.
+/// Valid until the next call. Null once there's nothing new.
 fn next(x: *Watcher) ?[]const Event {
     const s = x.scene;
     s.lock.lock();
@@ -103,7 +102,7 @@ fn next(x: *Watcher) ?[]const Event {
     return x.telling_now.items;
 }
 
-/// Takes it out of the list if it's over and isn't telling. True once.
+/// Removes it from the list if it's over and idle. True once.
 fn isDone(x: *Watcher) bool {
     const s = x.scene;
     s.lock.lock();
@@ -114,13 +113,13 @@ fn isDone(x: *Watcher) bool {
     return true;
 }
 
-/// Nothing of the plugin's is touched after.
+/// Uses nothing of the plugin's after this.
 fn finish(x: *Watcher) void {
     x.heard.end();
     x.thing.unref();
 }
 
-/// Waits out a running call, and a run that's on calls nothing more.
+/// Waits for a running call, and stops any more.
 fn end(t: *Things.Thing) void {
     const x = t.as(Watcher);
     {

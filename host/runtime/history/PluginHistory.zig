@@ -23,23 +23,23 @@ const PluginHistory = @This();
 history: *History,
 things: *Things,
 
-/// What its code sees, its plugin's.
+/// What the plugin's code can see.
 checked: ?PluginSkry.Checked.Seen = null,
 
 /// Changes not in a step yet, including the scene's.
 pending: History.Pending,
 
-/// What was last changed where a component's shown, for its step once the mouse is let go. Under `doing_lock`.
+/// Title of the last change made in a component's UI, a step once the mouse is released. Under `doing_lock`.
 doing: std.ArrayList(u8) = .empty,
 
 doing_lock: os.sync.Mutex = .{},
 handles: ByType.ByType(PluginHistory, Handle) = .{},
 
-/// Any types', as all have the same table.
+/// Any type, as they all share one table.
 const Changes = W.Changes(Skry.AnyValue, Skry.AnyValue);
 const Set = @typeInfo(@TypeOf(Changes.handle)).@"fn".param_types[1].?;
 
-/// The plugin's `Changes` for one kind.
+/// A plugin's `Changes` for one kind.
 pub const Handle = struct {
     p: *PluginHistory,
     checked: *const PluginSkry.Checked,
@@ -51,7 +51,7 @@ pub const Handle = struct {
 
     const table: Changes.Table = .{ .handle = handle, .changed = changed };
 
-    /// The table for ones that failed, with the `PluginHistory` as data.
+    /// For failed calls, with the `PluginHistory` as data.
     const nothing: Changes.Table = .{ .handle = handleNothing, .changed = changedNothing };
 
     pub fn make(p: *PluginHistory, T: [2]Skry.TypeId, why: *[]const u8) ByType.Error!Handle {
@@ -66,7 +66,7 @@ pub const Handle = struct {
     }
 
     fn stored(h: *const Handle, t: Type, x: *const Skry.AnyValue) error{ OutOfMemory, Invalid }!*Stored {
-        return Stored.createOf(h.p.history.a, h.checked, false, .at(t.unit, t.variant, t.type, @ptrCast(@constCast(x))));
+        return Stored.createOf(h.p.history.a, h.checked, .at(t.unit, t.variant, t.type, @ptrCast(@constCast(x))));
     }
 
     fn handle(self: ?*anyopaque, set: Set) callconv(.c) Skry.Owned {
@@ -113,7 +113,7 @@ pub const Handle = struct {
     fn changedNothing(_: ?*anyopaque, _: *const Skry.AnyValue, _: ?*const Skry.AnyValue, _: ?*const Skry.AnyValue) callconv(.c) void {}
 };
 
-/// What takes one kind of change back, as its plugin does.
+/// A plugin's undo and redo of one kind of change.
 const Handler = struct {
     a: Allocator,
     thing: Things.Thing,
@@ -217,7 +217,6 @@ const Handler = struct {
 
 const Moved = @typeInfo(@TypeOf(W.History.moved)).@"fn".param_types[1].?;
 
-/// Called after each undo and redo.
 const Watcher = struct {
     history: *History,
     thing: Things.Thing,
@@ -292,14 +291,14 @@ const Watcher = struct {
     }
 };
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call before the plugin unloads, when none of its code is running.
 pub fn deinit(p: *PluginHistory) void {
     p.pending.deinit();
     p.doing.deinit(p.history.a);
     p.handles.deinit(p.history.a);
 }
 
-/// Something shown was changed, and `settle` makes the step.
+/// Something shown changed. `settle` makes the step.
 pub fn does(p: *PluginHistory, title: []const u8) void {
     p.doing_lock.lock();
     defer p.doing_lock.unlock();
@@ -307,7 +306,7 @@ pub fn does(p: *PluginHistory, title: []const u8) void {
     p.doing.appendSlice(p.history.a, title) catch p.say("out of memory to record {s} for undo", .{title});
 }
 
-/// Makes the step for what was changed, once nothing's dragged.
+/// Makes the step for what changed, once nothing is dragged.
 pub fn settle(p: *PluginHistory) void {
     if (!Windows.mouseNow().buttons.left) p.finish();
 }

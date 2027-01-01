@@ -1,4 +1,4 @@
-//! A menu of which asset types to list. Each starts as its plugin says until the player changes it, and others are on.
+//! The menu of asset types to list. Their plugins set which start on, until the player changes them.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -16,14 +16,13 @@ const Types = @This();
 shared: *Shared,
 arena: std.heap.ArenaAllocator,
 
-/// From the last update, and the names of the disabled ones.
+/// The types at the last update, and names of those off.
 all: []const W.AssetTypeInfo = &.{},
 off: std.ArrayList(skry.String) = .empty,
 
 /// Types the player changed, by name, and whether they're on.
 turned: std.array_hash_map.String(bool) = .empty,
 
-/// Searches the names in the list.
 search: lib_view.Text = .{},
 
 pub fn init(shared: *Shared) Types {
@@ -38,7 +37,6 @@ pub fn deinit(t: *Types) void {
     t.arena.deinit();
 }
 
-/// The current types.
 pub fn take(t: *Types) !void {
     t.all = &.{};
     t.off.clearRetainingCapacity();
@@ -76,14 +74,14 @@ pub fn turnAll(t: *Types, on: bool) !void {
     for (t.all) |*x| try t.turn(x.name.slice(), on);
 }
 
-/// As the plugins say.
+/// Back to the plugins' defaults.
 pub fn reset(t: *Types) void {
     for (t.turned.keys()) |name| t.shared.a.free(name);
     t.turned.clearRetainingCapacity();
     t.arrange() catch {};
 }
 
-/// The button in `bar`, highlighted when any type is off. `a` lasts until the next build, and `browser` is told of changes.
+/// Highlighted when any type is off. `a` lasts until the next build, and `browser` is told of changes.
 pub fn put(t: *const Types, a: std.mem.Allocator, bar: Ui.View, browser: *Browser) !void {
     const sheet = bar.with(.{ .key = .from("types"), .icon = .from("ellipsis"), .on = t.off.items.len > 0, .tip = .from("Filter by type") }).popup("", 320);
     sheet.with(.{ .on = true }).search("Search by name", t.search.get(), .init(browser, Browser.setTypeSearch));

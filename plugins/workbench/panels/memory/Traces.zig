@@ -1,4 +1,4 @@
-//! Where the selected heaps allocate while tracing is on, with the call stack of the selected place.
+//! Where the selected heaps allocate while traced, with the selected place's call stack.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -23,27 +23,23 @@ const Asked = Skry.Promise(skry.Slice(W.HeapTrace));
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// The calls in them all, as most are in many.
+/// Every call's text, as traces share most.
 places: StringPool,
 
-/// Ticked by the player.
 on: bool = false,
 
 /// The selected heaps, from `begin` to `settle`, and their hash.
 wanted: std.ArrayList(W.HeapName) = .empty,
 hash: u64 = 0,
 
-/// The hash of the traced ones, and their names.
 traced: ?u64 = null,
 name: std.ArrayList(u8) = .empty,
 
 /// The request in progress. The first one reads from disk, so don't wait for it.
 asked: ?Asked = null,
 
-/// There's been an answer since the heaps were selected.
 answered: bool = false,
 
-/// The allocations of each row, by key.
 rates: Rates,
 
 pub const tip = "Records where the selected heaps allocate from. This is slow";
@@ -60,7 +56,6 @@ const Row = struct {
     key: u64,
     frames: []const []const u8,
 
-    /// The call that asked for it.
     where: []const u8,
     heap: []const u8,
     now: u64,
@@ -121,11 +116,11 @@ pub fn begin(t: *Traces) void {
 /// `owner` and `heap` must last until `settle`.
 pub fn add(t: *Traces, owner: []const u8, heap: []const u8) !void {
     try t.wanted.append(t.shared.a, .{ .owner = .from(owner), .name = .from(heap) });
-    // The same in whatever order they come, which is how they're sorted
+    // A sum, so the order they're sorted in doesn't matter
     t.hash +%= listing.keyOf(.{ owner, heap });
 }
 
-/// They're called `name` together.
+/// `name` is what to call them all together.
 pub fn settle(t: *Traces, name: []const u8) !void {
     if (!t.on) return t.stop();
     if (t.traced == t.hash) return;
@@ -173,7 +168,7 @@ const call_columns = [_]Ui.Column{
     .{ .part = 40, .@"align" = .right, .sorts = false },
 };
 
-/// The call stack, innermost first, starting at the named place. Calls before it are the allocator's.
+/// The call stack from the named place, innermost first. Earlier calls are the allocator's.
 fn calls(t: *Traces, ui: Ui.View, row: Row) !void {
     if (row.frames.len == 0) return;
     const keys = try t.rows.arena.allocator().alloc(u64, row.frames.len);
@@ -196,7 +191,7 @@ fn ask(t: *Traces) void {
     if (t.asked.?.table == null) t.asked = null;
 }
 
-/// Takes the answer, and asks again for the next time.
+/// Takes the answer, then asks again.
 fn look(t: *Traces, now: u64) !void {
     if (t.asked == null) return t.ask();
     const got = lib_view.answered(&t.asked) orelse return;
@@ -228,12 +223,11 @@ fn look(t: *Traces, now: u64) !void {
     }
 }
 
-/// The selected rows, or all.
 fn wants(t: *const Traces, row: Row) bool {
     return t.rows.picked() == null or t.rows.picks.contains(row.key);
 }
 
-/// Each with the calls that led to it.
+/// Copies each row with its calls.
 fn copyThem(t: *Traces) void {
     t.copy() catch {};
 }

@@ -1,4 +1,4 @@
-//! What Rendering follows: the frame that's shown, counts, and what's marked in the game. The tool's thread's.
+//! Rendering's state: the shown frame, counts, and marks in the game. Tool's thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -19,7 +19,6 @@ const Rendering = @This();
 api: W.Api,
 taken: Taken,
 
-/// From `open`.
 small: Small = undefined,
 
 counting: Skry.Owned = .none,
@@ -28,27 +27,26 @@ marked: Skry.Owned = .none,
 /// What Details shows for the frame and its steps. Only a click changes it.
 picked: ?Thing = null,
 
-/// What's marked while the mode's shown.
+/// Marked in the game while the mode is shown.
 at: ?Thing = null,
 how: How = .normal,
 shown: bool = false,
 
-/// Steps lists the draws too that only wrote depth or were drawn over.
+/// Steps also lists draws that only wrote depth or were drawn over.
 shows_covered: bool = false,
 
-/// The step the mouse is on, which Frame shows small.
+/// The hovered step, shown small in Frame.
 hover: ?u32 = null,
 
-/// Where the game's picture was clicked in another panel, from 0 to 1, for Frame.
+/// Where another panel's game picture was clicked, from 0 to 1. For Frame.
 clicked: ?Vec2f = null,
 
 /// A texture that was double clicked, for Frame to show.
 looks: ?W.SeenTexture = null,
 
-/// Frame's.
 page: ?*Page = null,
 
-/// Opened at the end of the frame.
+/// What to open at the end of the frame.
 opens: ?Thing = null,
 
 pub const Thing = union(enum) {
@@ -69,7 +67,7 @@ pub fn init(a: std.mem.Allocator, api: W.Api) Rendering {
     return .{ .api = api, .taken = .init(a, api) };
 }
 
-/// Once `shared` is where it stays.
+/// `shared` must not move after this.
 pub fn open(r: *Rendering, shared: *Shared) void {
     r.small.start(shared);
     r.taken.small = &r.small;
@@ -86,7 +84,7 @@ fn drop(x: *Skry.Owned) void {
     x.* = .none;
 }
 
-/// Each frame, with whether it's the mode shown.
+/// Call each frame. `on` while the mode is shown.
 pub fn show(r: *Rendering, on: bool) void {
     if (on) {
         r.taken.follow();
@@ -113,19 +111,18 @@ fn mark(r: *Rendering) void {
 
 pub fn select(r: *Rendering, to: ?Thing) void {
     r.picked = to;
-    // Lists show which it is
     r.taken.turn +%= 1;
     if (to) |x| if (r.at) |at| if (at.isSame(x)) return;
     r.at = to;
     r.mark();
 }
 
-/// The step alone, so Details stays as it is.
+/// Details stays as it is.
 pub fn pickPass(r: *Rendering, i: ?u32) void {
     r.taken.pickPass(i);
 }
 
-/// With the texture it's mostly made of.
+/// Also selects its main texture.
 pub fn pickDraw(r: *Rendering, command: u32) void {
     r.taken.pickDraw(command);
     r.follow();
@@ -145,15 +142,15 @@ fn setHow(r: *Rendering, to: Thing, how: u32) void {
     r.mark();
 }
 
-/// The file put in its place is seen, so it's not marked any more.
+/// For a replaced texture, so its new picture can be seen.
 pub fn unmark(r: *Rendering, what: *const W.SeenTexture) void {
     if (r.how == .hide or r.at == null or !r.at.?.isSame(.{ .texture = what.* })) return;
-    // How it's done stays for what's selected next
+    // `how` stays, for the next selection
     r.at = null;
     r.mark();
 }
 
-/// Whether the game's draws only have descriptors and pipelines.
+/// Draws use descriptors and pipelines.
 fn isIndirect(r: *const Rendering) bool {
     return switch (r.api.graphics().api() orelse return false) {
         .d3d12, .vulkan => true,
@@ -161,7 +158,7 @@ fn isIndirect(r: *const Rendering) bool {
     };
 }
 
-/// How `one` is shown in the game, in its details.
+/// Details' controls for how `one` shows in the game.
 pub fn control(r: *Rendering, f: Facts, one: Thing) !void {
     const is_compute = one == .shader and std.meta.eql(one.shader.stage.get(), .compute);
     const is_marked = r.marked.table != null and r.at != null and r.at.?.isSame(one);
@@ -171,7 +168,7 @@ pub fn control(r: *Rendering, f: Facts, one: Thing) !void {
     if (is_compute) f.note(.quiet, "A compute shader draws nothing itself, so it can only be hidden.") else if (one == .shader and r.isIndirect() and one.shader.hash == 0) f.note(.quiet, "This one was loaded before Wraith was attached, so it can only be hidden.");
 }
 
-/// What a list misses as Wraith came after the game started, in a toolbar. Direct3D 8 and 9 miss nothing.
+/// Says what a list lacks because Wraith attached late. Direct3D 8 and 9 lack nothing.
 pub fn sayLate(r: *const Rendering, top: Ui.View) void {
     const g = r.api.graphics();
     if (!g.isLate()) return;

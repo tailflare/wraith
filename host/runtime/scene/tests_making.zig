@@ -21,10 +21,9 @@ const source =
 const NewThing = extern struct { file: skry.String = .from("barrel"), size: i32 = 1 };
 const Note = extern struct { n: i32 = 0 };
 
-/// One of the game's.
 const Thing = struct { is_there: bool = false, place: W.Transform = .{}, size: i32 = 0 };
 
-/// A plugin that makes them.
+/// A plugin that makes things.
 const Shop = struct {
     t: *Test,
     scene: W.Scene,
@@ -34,13 +33,12 @@ const Shop = struct {
     maker: Skry.Owned = .none,
     things: [8]Thing = @splat(.{}),
 
-    /// How many times it was asked.
     asked: usize = 0,
 
     is_loading: bool = false,
     is_away: bool = false,
 
-    /// Has one made be seen before `make` returns.
+    /// Adds the entity before `make` returns.
     is_early: bool = false,
 
     held: W.Held = .once,
@@ -57,7 +55,7 @@ const Shop = struct {
         x.maker = x.from.maker(W.Update, .before, .init(x, make), .init(x, free), .init(x, describe));
     }
 
-    /// On its phase's thread, as nothing else runs that here.
+    /// On the phase's thread, as nothing else runs it here.
     fn close(x: *Shop) void {
         x.t.ticking();
         x.maker.drop();
@@ -82,7 +80,7 @@ const Shop = struct {
     fn free(x: *Shop, handle: W.GameHandle) void {
         const one: *Thing = @ptrCast(@alignCast(handle.get().?.pointer));
         one.is_there = false;
-        // As a hook on that would
+        // Like a hook on it would
         x.scene.removeEntity(handle);
     }
 
@@ -109,7 +107,6 @@ const Shop = struct {
         return n;
     }
 
-    /// Moves it, as a player does.
     fn move(x: *Shop, entity: W.EntityId, by: f64) !void {
         _ = x.places.read(x.t.view(), entity);
         x.t.tick();
@@ -171,10 +168,10 @@ const tests = struct {
         try testing.expect(!x.isDetached(e));
         try testing.expectEqual(5, x.of(e).?.place.position.x);
         try testing.expectEqual(e, x.scene.find(handleOf(x.of(e).?)).?);
-        // A hook that sees it later finds the same one
+        // A hook that sees the object later gets the same entity
         try testing.expectEqual(e, x.scene.addEntity(handleOf(x.of(e).?)));
 
-        // Changed, it's made again where it was, with its edits
+        // Changing what it's made from remakes it in place, with its edits
         try x.move(e, 3);
         try testing.expectEqual(8, x.of(e).?.place.position.x);
         try x.from.set(e, .{ .size = 7 });
@@ -183,7 +180,6 @@ const tests = struct {
         try testing.expectEqual(7, x.of(e).?.size);
         try testing.expectEqual(8, x.of(e).?.place.position.x);
 
-        // The game freed it
         const was = x.of(e).?;
         was.is_there = false;
         x.scene.removeEntity(handleOf(was));
@@ -240,10 +236,9 @@ const tests = struct {
         try testing.expect(t.now(Note, x.notes, e) == null);
         try testing.expectEqual(1, x.of(e).?.place.position.x);
 
-        // Taking off what it's made from is the same as deleting it
+        // Removing what it's made from deletes it
         try x.from.remove(e);
         try testing.expect(!t.view().exists(e));
-        // Both at once come to nothing
         x.step("Delete");
         const other = try create(&x, .{}, .{});
         try x.scene.delete(other);
@@ -297,7 +292,6 @@ const tests = struct {
         try testing.expectEqual(1, x.count());
         x.is_early = false;
 
-        // The game's own aren't changed so
         const own = x.scene.addEntity(handleOf(&x.things[7]));
         try testing.expectError(error.Invalid, x.from.set(own, .{}));
         try testing.expectError(error.Invalid, x.scene.delete(own));
@@ -359,7 +353,7 @@ const tests = struct {
         t.tick();
         try testing.expect(!t.view().exists(copy) and x.count() == 1);
 
-        // One of the game's own, as its maker says
+        // One of the game's own, described by its maker
         x.things[7] = .{ .is_there = true, .size = 9 };
         const own = x.scene.addEntity(handleOf(&x.things[7]));
         t.ticking();

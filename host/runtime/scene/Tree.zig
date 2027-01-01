@@ -20,15 +20,13 @@ pub const By = struct { id: []const u8 };
 pub const Links = struct {
     parent: os.atomic.Value(Entity) = .init(root),
 
-    /// The first plugin that added it, of those that still have it.
+    /// The first that added it and still has it.
     by: os.atomic.Value(?*const By) = .init(null),
 
-    /// Its children, in the order they came.
     first: ?Entity = null,
 
     last: ?Entity = null,
 
-    /// Its parent's others.
     before: ?Entity = null,
 
     after: ?Entity = null,
@@ -47,13 +45,13 @@ pub fn share(t: *Tree) Slots(Links).Shared {
     return t.links.share();
 }
 
-/// Adds `e`, which must be new, under the root.
+/// `e` must be new. It goes under the root.
 pub fn add(t: *Tree, a: Allocator, e: Entity, by: ?*const By) error{OutOfMemory}!void {
     _ = try t.links.add(a, e, .{ .by = .init(by) });
     t.join(e, root);
 }
 
-/// Its children are under the root from here.
+/// Its children move under the root.
 pub fn remove(t: *Tree, e: Entity) void {
     std.debug.assert(e != root);
     while (t.links.get(e).?.first) |child| {
@@ -77,7 +75,6 @@ pub fn setBy(t: *Tree, e: Entity, by: ?*const By) void {
     t.links.get(e).?.by.store(by, .release);
 }
 
-/// Moves `e` under `parent`.
 pub fn move(t: *Tree, e: Entity, parent: Entity) error{ NotFound, Loop }!void {
     if (e == root or !t.has(e) or !t.has(parent)) return error.NotFound;
     if (t.parentOf(e) == parent) return;

@@ -1,4 +1,4 @@
-//! Finds the bytes of a struct that have no field, and what they could be.
+//! Finds a struct's bytes that have no field, and their likely types.
 
 const std = @import("std");
 const units = @import("plugins_shared").units;
@@ -7,7 +7,7 @@ pub const Gap = struct {
     at: u32,
     len: u32,
 
-    /// What of it there is from `from` to the next 8 bytes' start.
+    /// From `from` to the next multiple of 8.
     pub fn piece(g: Gap, from: u32) Gap {
         return .{ .at = from, .len = @min(std.mem.alignForward(u32, from + 1, 8), g.at + g.len) - from };
     }
@@ -17,10 +17,10 @@ pub const Gap = struct {
 pub const Finder = struct {
     size: u32,
 
-    /// How far it's covered.
+    /// End of what's covered.
     to: u32 = 0,
 
-    /// The gap before a field of `len` bytes at `at`, or before the end with a field there.
+    /// The gap before `at`, if any. Then counts `len` bytes as covered.
     pub fn before(f: *Finder, at: u32, len: u32) ?Gap {
         const end = @min(at, f.size);
         defer f.to = @max(f.to, at +| len);
@@ -32,7 +32,6 @@ fn isLikelyFloat(x: f32) bool {
     return std.math.isFinite(x) and @abs(x) > 0.0001 and @abs(x) < 1e7;
 }
 
-/// What a field there is likely to be.
 pub fn typeOf(bytes: []const u8, names: anytype) []const u8 {
     if (bytes.len >= @sizeOf(usize) and names.has(std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little))) return "usize";
     if (bytes.len < 4) return if (bytes.len >= 2) "u16" else "u8";
@@ -61,7 +60,7 @@ const tests = struct {
         var f: Finder = .{ .size = 0x20 };
         try testing.expectEqual(null, f.before(0, 4));
         try testing.expectEqual(Gap{ .at = 4, .len = 5 }, f.before(9, 3));
-        // Over another
+        // Overlaps another field
         try testing.expectEqual(null, f.before(8, 1));
         const last = f.before(0x20, 0).?;
         try testing.expectEqual(Gap{ .at = 12, .len = 20 }, last);

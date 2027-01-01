@@ -18,28 +18,29 @@ unit: *const Unit,
 variant: usize,
 type: Unit.TypeId,
 
-/// Has the unit, null for the API's.
+/// Null for the API's own.
 checked: ?*const Checked,
 
-/// What another unit's values of it are converted through.
+/// Converts other units' versions of it.
 bridges: *Bridges,
 
-/// Its bytes are all of it, with no text or lists.
+/// No text or lists.
 is_plain: bool,
 
-/// Every `Collections.List` directly in it.
 lists: []const list.Field,
 
 /// Contains only plain data and lists of plain data, so it can be live.
 can_be_live: bool,
 
-/// Contains an `Entity` somewhere.
+/// No padding, in list items either, so equal values have equal bytes.
+is_tight: bool,
+
 names_entities: bool,
 
-/// Contains a `PartId` somewhere, which is only one entity's.
+/// Parts belong to one entity.
 names_parts: bool,
 
-/// It's state that says what its entity's made from.
+/// It says what its entity is made from.
 is_made_from: bool,
 
 /// In full, like `Wraith.HideHud`.
@@ -49,36 +50,33 @@ label: []const u8,
 help: []const u8,
 kind: W.ComponentKind,
 
-/// From its `Shown`.
 icon: []const u8,
 
 filters: bool,
 
-/// Its group in Studio, if it's `Listed`. Empty without one.
+/// Its group in Studio, if it's `Listed`. Can be empty.
 listed: ?[]const u8,
 
 order: i32,
 hidden: bool,
 
-/// Only the newest to apply it does.
+/// Only the newest applier applies it.
 by_one: bool,
 
 /// Names of the components an entity with it should also have.
 has: []const []const u8,
 
-/// The name and location of the game's value, if it has one.
 at: ?struct { name: []const u8, text: []const u8 },
 
 fields: []const Part,
 
-/// Whether any of `fields` isn't the newest's.
+/// Whether any field's `how` isn't `newest`.
 combines: bool,
 
-/// Every field, including ones in nested structs, like `position.x`.
+/// Nested fields too, like `position.x`.
 leaves: []const Leaf,
 
 pub const Part = struct {
-    /// In its struct's fields.
     index: u32,
 
     as: Field,
@@ -87,7 +85,7 @@ pub const Part = struct {
 };
 
 pub const Leaf = struct {
-    /// Each field's index, from its own.
+    /// Each field's index, from the component down.
     path: []const u32,
 
     as: Field,
@@ -101,7 +99,7 @@ pub const Leaf = struct {
 
 pub const Error = error{ OutOfMemory, Invalid };
 
-/// Whether anything can have one: it's all in itself, or it's live, with lists that are Wraith's.
+/// Whether it holds all its data, or is live with Wraith's lists.
 pub fn canBe(c: *const Component) bool {
     return isWhole(c.unit, c.type) or (c.kind == .live and c.can_be_live);
 }
@@ -122,7 +120,7 @@ fn isOutside(u: *const Unit, t: Unit.TypeId) bool {
     };
 }
 
-/// What a type's in, as a struct can have a list of itself.
+/// The types it's nested in, as a struct can have a list of itself.
 const In = struct { decl: Unit.DeclId, next: ?*const In };
 
 /// Whether `t` matches `is`, or contains one that does.
@@ -151,10 +149,9 @@ fn reaches(u: *const Unit, t: Unit.TypeId, is: *const fn (*const Unit, Unit.Type
     };
 }
 
-/// Where a library's are.
 pub const Source = struct { unit: *const Unit, variant: usize, checked: ?*const Checked = null, bridges: *Bridges };
 
-/// Null if `t` isn't a component. Allocated in `a`, or part of the unit.
+/// Null if `t` isn't a component. In `a`, or part of the unit.
 pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Component {
     const u = from.unit;
     const variant = from.variant;
@@ -186,6 +183,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .is_plain = dyn.copy.plain(u, t),
         .lists = lists,
         .can_be_live = can_be_live,
+        .is_tight = isTight(u, variant, t),
         .names_entities = reaches(u, t, Field.isEntity, null),
         .names_parts = reaches(u, t, Field.isPart, null),
         .is_made_from = kind == .state and u.attribute(d.attributes, "Wraith.MadeFrom") != null,
@@ -209,7 +207,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
     };
 }
 
-/// The first name its `Needs` or a field's `Has` gives that isn't a component.
+/// The first name in a `Needs` or `Has` that isn't a component.
 pub fn wrongName(c: *const Component) ?[]const u8 {
     if (c.wrongIn(c.has)) |name| return name;
     return for (c.fields) |*p| {
@@ -224,7 +222,7 @@ fn wrongIn(c: *const Component, names: []const []const u8) ?[]const u8 {
     } else null;
 }
 
-/// The newest's if it's of a type that can't be combined so.
+/// `newest` if the type can't be combined another way.
 fn howOf(u: *const Unit, attributes: []const Unit.Attribute, t: Unit.TypeId) W.Combining {
     const said = Field.argument(u.attribute(attributes, "Wraith.Combine") orelse return .newest, 0) orelse return .newest;
     const how: W.Combining = switch (said) {
@@ -239,7 +237,6 @@ fn howOf(u: *const Unit, attributes: []const Unit.Attribute, t: Unit.TypeId) W.C
     return if (can) how else .newest;
 }
 
-/// Puts `over`'s fields on `to`, both of it, by how each combines.
 pub fn combine(c: *const Component, to: dyn.Value, over: dyn.Value) void {
     for (c.fields) |*p| {
         const x = to.field(p.index) catch continue;
@@ -259,7 +256,7 @@ fn multiply(comptime F: type, to: dyn.Value, by: dyn.Value) void {
     x.* *= y.*;
 }
 
-/// Whether a drive's `x` changes field `p` of what's under it. `is_newest` if none over it has a value.
+/// Whether a drive's `x` changes field `p`. `is_newest` if no drive over it has a value.
 pub fn changes(p: *const Part, x: dyn.Value, is_newest: bool) bool {
     const y = x.field(p.index) catch return false;
     return switch (p.how) {
@@ -267,6 +264,62 @@ pub fn changes(p: *const Part, x: dyn.Value, is_newest: bool) bool {
         .any => y.ptr[0] != 0,
         else => is_newest,
     };
+}
+
+/// Whether it has no padding, or bytes only some values use.
+fn isTight(u: *const Unit, variant: usize, t: Unit.TypeId) bool {
+    return switch (u.resolved(t)) {
+        .int, .usize, .isize, .utf8, .utf16, .float, .bool => true,
+        .array => |x| isTight(u, variant, x.child),
+        .decl => |id| {
+            const d = u.decl(id);
+            if (list.itemOfDecl(u, d)) |item| return isTight(u, variant, item);
+            if (d.kind == .@"enum") return true;
+            if (d.kind != .@"struct" or d.kind.@"struct".base != null) return false;
+            var used: u64 = 0;
+            for ((d.layout[variant] orelse return false).fields) |f| {
+                const in = d.kind.@"struct".fields[f.field].type orelse return false;
+                if (!isTight(u, variant, in)) return false;
+                used += u.mem(in, variant).size;
+            }
+            return used == u.mem(t, variant).size;
+        },
+        else => false,
+    };
+}
+
+/// Compares lists' contents too.
+pub fn same(c: *const Component, x: dyn.Value, y: dyn.Value) bool {
+    if (x.unit != y.unit or x.type != y.type or x.variant != y.variant) return false;
+    if (c.lists.len == 0) return alike(c, x, y);
+    return (sameFields(c, x, y) catch false);
+}
+
+fn sameFields(c: *const Component, x: dyn.Value, y: dyn.Value) !bool {
+    if (try x.base()) |b| if (!alike(c, b, (try y.base()).?)) return false;
+    for (try x.fields(), 0..) |f, i| {
+        if (!f.only.contains(x.variant) or f.type == null) continue;
+        const a = try x.field(@intCast(i));
+        const b = try y.field(@intCast(i));
+        const n = list.lenOf(a) orelse {
+            if (!alike(c, a, b)) return false;
+            continue;
+        };
+        if (n != list.lenOf(b).?) return false;
+        if (n == 0) continue;
+        const first = list.elementOf(a, 0).?;
+        const other = list.elementOf(b, 0).?;
+        const size = n * @as(usize, @intCast(first.size()));
+        if (std.mem.eql(u8, first.ptr[0..size], other.ptr[0..size])) continue;
+        if (c.is_tight) return false;
+        for (0..n) |at| if (!try dyn.equal(list.elementOf(a, at).?, list.elementOf(b, at).?)) return false;
+    }
+    return true;
+}
+
+fn alike(c: *const Component, x: dyn.Value, y: dyn.Value) bool {
+    const n: usize = @intCast(x.size());
+    return std.mem.eql(u8, x.ptr[0..n], y.ptr[0..n]) or (!c.is_tight and (dyn.equal(x, y) catch false));
 }
 
 /// The lists directly in `d`, and whether everything else is plain data.
@@ -323,7 +376,7 @@ fn spread(a: Allocator, u: *const Unit, variant: usize, t: Unit.TypeId, attribut
     try out.append(a, .{ .path = path, .as = as });
 }
 
-/// What it starts as, in `a`.
+/// Its starting value, in `a`.
 pub fn start(c: *const Component, a: Allocator) error{OutOfMemory}!dyn.Value {
     const x = try dyn.fill.make(a, c.unit, c.variant, c.type);
     for (c.leaves) |*l| try l.as.fill(a, l.in(x) orelse continue, null);
@@ -332,7 +385,7 @@ pub fn start(c: *const Component, a: Allocator) error{OutOfMemory}!dyn.Value {
     return x;
 }
 
-/// `x` with one of its leaves edited, in `a`, the rest still its.
+/// `x` with one leaf changed, in `a`. The rest still points into `x`.
 pub fn edited(c: *const Component, a: Allocator, x: dyn.Value, name: []const u8, to: W.SettingValue) (Error || error{NotFound})!dyn.Value {
     const l = for (c.leaves) |*l| {
         if (std.mem.eql(u8, l.as.name, name)) break l;
@@ -346,7 +399,7 @@ pub fn edited(c: *const Component, a: Allocator, x: dyn.Value, name: []const u8,
     return out;
 }
 
-/// `now`, a value of it, for showing and editing, without the fields it `lacks`. All in `a`.
+/// `now` for showing and editing, without the fields it `lacks`. All in `a`.
 pub fn info(c: *const Component, a: Allocator, now: ?dyn.Value, applied: W.Applied, can_set: bool, generation: u64, lacks: []const []const u8) error{OutOfMemory}!W.ComponentInfo {
     const first = try c.start(a);
     var values: std.ArrayList(W.SettingInfo) = .empty;
@@ -370,7 +423,7 @@ pub fn info(c: *const Component, a: Allocator, now: ?dyn.Value, applied: W.Appli
     };
 }
 
-/// Whether `name`, or what it's nested in, is one of `names`.
+/// Whether `name`, or a struct it's in, is one of `names`.
 fn isIn(name: []const u8, names: []const []const u8) bool {
     for (names) |x| if (std.mem.startsWith(u8, name, x) and (name.len == x.len or name[x.len] == '.')) return true;
     return false;

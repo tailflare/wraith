@@ -16,12 +16,12 @@ const Game = @This();
 view: described.Described(Game),
 shared: *Shared,
 
-/// The game's, once it's first built.
+/// None until first built.
 live: W.LivePicture = .none,
 
 rates: Rates,
 
-/// The text under the picture, updated a few times a second so it's readable.
+/// Under the picture. Changes slowly enough to read.
 said: std.heap.ArenaAllocator,
 lines: [2][]const u8 = @splat(""),
 taken: u64 = 0,

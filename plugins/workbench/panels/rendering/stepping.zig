@@ -1,4 +1,4 @@
-//! A frame's passes as steps, how they lie along a slider, and which of its draws made a spot.
+//! A frame's passes as steps, their places on a slider, and which draws made a spot.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -6,16 +6,15 @@ const W = @import("wraith").Wraith;
 pub const Size = @FieldType(W.DrawnTarget, "size");
 
 pub const Step = struct {
-    /// The game's, or what it draws into.
+    /// The game's name for it, or its target's.
     name: []const u8,
 
-    /// Of what it draws into, or 0.
     size: Size = .{ .width = 0, .height = 0 },
 
     draws: u32 = 0,
     nanos: ?u64 = null,
 
-    /// What its picture is of: its first color, or its depth.
+    /// The first color target, or else the depth.
     target: ?*const W.DrawnTarget = null,
 };
 
@@ -38,7 +37,6 @@ pub fn all(a: std.mem.Allocator, passes: []const W.DrawnPass, commands: []const 
     return out;
 }
 
-/// The game's name for it, or what it draws into.
 fn nameOf(a: std.mem.Allocator, pass: *const W.DrawnPass, commands: []const W.DrawnCommand) ![]const u8 {
     if (pass.name.slice().len > 0) return pass.name.slice();
     const targets = pass.targets.slice();
@@ -81,13 +79,12 @@ pub fn runs(a: std.mem.Allocator, steps: []const Step) ![]const Run {
     return out.items;
 }
 
-/// The nearest of `count` places as wide as `each`, `x` along them.
+/// The nearest of `count` places, each `each` wide, to `x`.
 pub fn placeAt(x: f32, each: f32, count: usize) usize {
     if (count == 0 or !(x > 0) or each <= 0) return 0;
     return @intFromFloat(@min(@floor(x / each), @as(f32, @floatFromInt(count - 1))));
 }
 
-/// Those of `all` that `pass` drew.
 pub fn hitsIn(all_: []const Hit, pass: u32) []const Hit {
     const first = for (all_, 0..) |*h, i| {
         if (h.pass == pass) break i;
@@ -97,7 +94,7 @@ pub fn hitsIn(all_: []const Hit, pass: u32) []const Hit {
     return all_[first..end];
 }
 
-/// The pass of the nearest one before `place`, or after it.
+/// The pass of the nearest hit before or after `place`.
 pub fn nextHit(all_: []const Hit, place: usize, forward: bool) ?u32 {
     var found: ?u32 = null;
     for (all_) |*h| {
@@ -109,19 +106,18 @@ pub fn nextHit(all_: []const Hit, place: usize, forward: bool) ?u32 {
     return found;
 }
 
-/// A draw that made the spot.
 pub const Hit = struct {
     command: u32,
     pass: u32,
 
-    /// A later one of the same target's fully covers it there.
+    /// A later draw to the target fully covers it there.
     is_over: bool,
 
-    /// It drew all of its target, or more.
+    /// Covered its whole target.
     is_whole: bool,
 };
 
-/// The last first, of `drew`'s for each command.
+/// Last first. `drew` has one for each command.
 pub fn hits(a: std.mem.Allocator, frame: anytype, drew: []const W.Drew) ![]const Hit {
     const passes = frame.passes();
     const commands = frame.commands();
@@ -151,7 +147,7 @@ pub fn hits(a: std.mem.Allocator, frame: anytype, drew: []const W.Drew) ![]const
     return out.items;
 }
 
-/// How many draws into pictures of the shape of any of `sizes` it's not known of.
+/// How many draws into targets shaped like one of `sizes` can't be checked.
 pub fn unknown(passes: []const W.DrawnPass, commands: []const W.DrawnCommand, drew: []const W.Drew, sizes: []const Size) usize {
     var n: usize = 0;
     for (passes) |*pass| {
@@ -162,7 +158,6 @@ pub fn unknown(passes: []const W.DrawnPass, commands: []const W.DrawnCommand, dr
     return n;
 }
 
-/// Whether it's the shape of any of `sizes`.
 pub fn isShaped(x: Size, sizes: []const Size) bool {
     for (sizes) |y| if (isLike(x, y)) return true;
     return false;

@@ -1,4 +1,4 @@
-//! A type's members as rows: fields with live values that expand, then statics and functions. Made each frame, as pointers change. Tool thread only.
+//! A type's members as rows, with live values that expand. Made each frame, as pointers change. Tool thread only.
 
 const std = @import("std");
 const asked = @import("asked.zig");
@@ -17,7 +17,6 @@ pub const Row = struct {
     what: What,
     name: []const u8,
 
-    /// As written.
     type: []const u8 = "",
 
     doc: []const u8 = "",
@@ -26,42 +25,39 @@ pub const Row = struct {
     /// From the start of its parent.
     offset: ?u32 = null,
 
-    /// Where its value is, or a function's code.
+    /// The address of its value or code.
     at: ?usize = null,
 
-    /// A static's or function's, to find it by.
+    /// A static's or function's full name.
     full: []const u8 = "",
 
-    /// What a function takes.
     params: []const W.TypeParam = &.{},
 
-    /// A member's or constant's.
     value: ?i64 = null,
 
-    /// Why it's empty, or how many are in a group.
+    /// Why it's empty, or a group's count.
     note: []const u8 = "",
 
-    /// The full name of the type a field, member or gap is in, with its file, and the key of its rows.
+    /// The containing type's full name, its rows' key and its file.
     of: []const u8 = "",
     in: u64 = 0,
     file: []const u8 = "",
 
-    /// Where the field after it in memory is.
+    /// The next field's offset in memory.
     next_at: ?u32 = null,
 
-    /// It adds a member to an enum.
     adds_member: bool = false,
 
-    /// It can be added at any offset, as it's a struct.
+    /// Structs can have a field added at any offset.
     places: bool = false,
 
     pub const What = enum { field, item, member, variable, function, base, group, range, note, gap, adding };
 };
 
-/// A gap up to this is open at first.
+/// Gaps up to this size start open.
 const small_gap = 0x100;
 
-/// How many items are shown at once, before they're in ranges of as many.
+/// Items shown at once. More are split into ranges.
 const most = 1000;
 
 a: std.mem.Allocator,
@@ -70,34 +66,30 @@ group: W.TaskGroup,
 outlines: asked.Outlines,
 addresses: asked.Addresses,
 
-/// The source of what's shown.
 source: []const u8 = "",
 
-/// Statics' and functions' addresses are looked for unasked, as nothing runs for it.
+/// Looks up addresses unasked, where that runs none of the game's code.
 finds: bool = false,
 
-/// The bytes of structs that no field has are rows too.
+/// Also shows bytes that have no field.
 shows_gaps: bool = false,
 
-/// There's a row last to add another field or member with.
+/// Ends with a row for adding another.
 adding: bool = false,
 
-/// Only rows whose names have this, and what they're in, ignoring case.
+/// Shows only matching names and their parents. Ignores case.
 filter: []const u8 = "",
 
-/// Rows the player asked for.
 wanted: std.hash_map.Auto(u64, void) = .empty,
 
-/// Folded or unfolded by the player, unlike how they first are.
 turned: std.hash_map.Auto(u64, void) = .empty,
 
-/// Holds the rows' text until they're rebuilt.
 arena: std.heap.ArenaAllocator,
 all: std.ArrayList(Row) = .empty,
 keys: std.ArrayList(u64) = .empty,
 shapes: std.ArrayList(Ui.Shape) = .empty,
 
-/// Its task group has ended.
+/// Call after its task group ends.
 pub fn deinit(r: *Rows) void {
     r.outlines.deinit();
     r.addresses.deinit();
@@ -109,18 +101,17 @@ pub fn deinit(r: *Rows) void {
     r.arena.deinit();
 }
 
-/// `name`'s in `source`, one of which is `at`. Both outlast the rows.
+/// `at` is an instance. Both names must outlast the rows.
 pub fn make(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
     try r.makeAll(source, name, at);
     if (r.filter.len > 0) r.prune();
 }
 
-/// Leaves rows that match `filter`, and those they're in.
 fn prune(r: *Rows) void {
     var deepest: u32 = std.math.maxInt(u32);
     var first = r.all.items.len;
     var i = r.all.items.len;
-    // Backwards, so the nearest row less deep than a match is what it's in
+    // Backwards, so the next row less deep than a match is its parent
     while (i > 0) {
         i -= 1;
         const depth = r.shapes.items[i].depth;
@@ -161,7 +152,6 @@ fn makeAll(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
             .places = o.kind == .structure,
         }, .{ .depth = 0 });
     }
-    // By itself it's the only one
     const alone = o.kind == .variable or o.kind == .function or o.kind == .constant;
     if (alone) {
         for (o.rows.slice()) |*x| try r.placed(x, 0, key, true);
@@ -171,7 +161,7 @@ fn makeAll(r: *Rows, source: []const u8, name: []const u8, at: ?usize) !void {
     try r.grouped(o, .function, "Functions", o.kind == .trait, key);
 }
 
-/// Of the field or member called `name` beside `row`.
+/// The key of `name` beside `row`.
 pub fn beside(row: Row, name: []const u8) u64 {
     return keyOf(.{ row.in, name });
 }
@@ -187,7 +177,6 @@ pub fn turn(r: *Rows, key: u64) void {
     if (!r.turned.remove(key)) r.turned.put(r.a, key, {}) catch {};
 }
 
-/// Has `full`'s address looked for.
 pub fn want(r: *Rows, full: []const u8) void {
     r.wanted.put(r.a, keyOf(.{ r.source, full }), {}) catch {};
 }
@@ -204,7 +193,6 @@ fn add(r: *Rows, row: Row, fold: Fold) !void {
     try r.shapes.append(r.a, .{ .depth = fold.depth, .folds = fold.folds, .open = fold.open });
 }
 
-/// A foldable row, true if it's open.
 fn folded(r: *Rows, row: Row, depth: u32, first: bool) !bool {
     const searched = r.filter.len > 0 and (row.what == .base or row.what == .group);
     const open = searched or r.turned.contains(row.key) != first;
@@ -220,7 +208,7 @@ fn say(r: *Rows, depth: u32, key: u64, text: []const u8) !void {
     try r.add(.{ .key = keyOf(.{ key, @as([]const u8, "note") }), .what = .note, .name = text }, .{ .depth = depth });
 }
 
-/// Null with a row saying why.
+/// If null, adds a row saying why.
 fn outlineOf(r: *Rows, name: []const u8, depth: u32, key: u64) !?W.TypeOutline {
     const x = r.outlines.get(r.group, r.source, name) orelse {
         try r.say(depth, key, "Reading...");
@@ -230,7 +218,6 @@ fn outlineOf(r: *Rows, name: []const u8, depth: u32, key: u64) !?W.TypeOutline {
     return x.is;
 }
 
-/// Its base, fields and members.
 fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: bool) error{OutOfMemory}!void {
     const base = o.base.slice();
     var finder: ?gaps.Finder = if (r.shows_gaps and o.kind == .structure) (if (o.size.get()) |size| .{ .size = size } else null) else null;
@@ -248,7 +235,7 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: b
             const offset = x.offset.get();
             if (finder) |*f| if (offset) |by| if (f.before(by, x.size)) |g| try r.gapRows(o, g, at, depth, key);
             var slot: Slot = .of(x);
-            // A bitfield's bits are in its own bytes
+            // The bits of a big endian bitfield are big endian too
             slot.big = slot.big or big;
             try r.slotRow(.{
                 .key = keyOf(.{ key, x.name.slice() }),
@@ -271,14 +258,14 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: b
     if (finder) |*f| if (f.before(f.size, 0)) |g| try r.gapRows(o, g, at, depth, key);
 }
 
-/// Where the field written after `i` is, if they're one after another.
+/// Offset of the field after `i`, if fields follow each other in memory.
 fn nextAt(o: W.TypeOutline, i: usize) ?u32 {
     if (o.kind != .structure) return null;
     for (o.rows.slice()[i + 1 ..]) |x| if (x.kind == .field and x.extendedIn.len == 0) return x.offset.get();
     return null;
 }
 
-/// What no field has, 8 bytes to a row.
+/// Bytes that have no field, 8 to a row.
 fn gapRows(r: *Rows, o: W.TypeOutline, g: gaps.Gap, at: ?usize, depth: u32, key: u64) error{OutOfMemory}!void {
     var row: Row = .{
         .key = keyOf(.{ key, @as([]const u8, "gap"), g.at }),
@@ -321,7 +308,6 @@ fn grouped(r: *Rows, o: W.TypeOutline, kind: W.TypeRowKind, name: []const u8, fi
     for (o.rows.slice()) |*x| if (x.kind == kind) try r.placed(x, 1, k, false);
 }
 
-/// A static or function, with its address if it was found.
 fn placed(r: *Rows, x: *const W.TypeRow, depth: u32, key: u64, alone: bool) !void {
     const full = x.fullName.slice();
     const is_function = x.kind == .function;
@@ -347,7 +333,7 @@ fn placed(r: *Rows, x: *const W.TypeRow, depth: u32, key: u64, alone: bool) !voi
     try r.slotRow(row, depth);
 }
 
-/// A row with a value, followed by its contents while it's open.
+/// Adds its contents too while open.
 fn slotRow(r: *Rows, row: Row, depth: u32) error{OutOfMemory}!void {
     const s = row.slot;
     const inside = if (s.items) |items| !s.isText() and items.count.tag != .ended else s.holds == .structure and s.opens.len > 0;
@@ -369,7 +355,7 @@ fn slotRow(r: *Rows, row: Row, depth: u32) error{OutOfMemory}!void {
     if (try r.outlineOf(s.opens, depth + 1, row.key)) |o| try r.typeRows(o, at, depth + 1, row.key, s.big);
 }
 
-/// `count` of them from `from`, in ranges if there are too many to see.
+/// In ranges if there are too many.
 fn itemRows(r: *Rows, of: Row, run: values.Run, from: u64, count: u64, depth: u32) error{OutOfMemory}!void {
     const step = stepOf(count);
     const slot = of.slot.item();
@@ -394,14 +380,14 @@ fn itemRows(r: *Rows, of: Row, run: values.Run, from: u64, count: u64, depth: u3
     }
 }
 
-/// How many each row has, out of `count`.
+/// Items per row.
 fn stepOf(count: u64) u64 {
     var step: u64 = 1;
     while ((count - 1) / step >= most) step *= most;
     return step;
 }
 
-/// What each of `Enemy[]` or `[4]Enemy` is.
+/// The item type of `Enemy[]` or `[4]Enemy`.
 fn itemType(text: []const u8) []const u8 {
     if (std.mem.endsWith(u8, text, "[]")) return text[0 .. text.len - 2];
     if (!std.mem.startsWith(u8, text, "[")) return text;
@@ -410,9 +396,7 @@ fn itemType(text: []const u8) []const u8 {
     return if (std.mem.startsWith(u8, rest, "const ")) rest["const ".len..] else rest;
 }
 
-// Values
-
-/// `row`'s as text, empty where it has none, in `a`'s memory.
+/// Empty if it has no value. In `a`.
 pub fn valueOf(r: *Rows, row: Row, a: std.mem.Allocator) values.Error![]const u8 {
     if (row.value) |x| return r.named(row.slot, x, a);
     const at = row.at orelse return row.note;
@@ -434,7 +418,7 @@ pub fn bytesOf(r: *Rows, row: Row, into: *[8]u8) []const u8 {
     return bytes;
 }
 
-/// Types a gap could be, with the names they point to.
+/// Types a gap could be, and names it points to.
 fn guess(r: *Rows, row: Row, a: std.mem.Allocator) values.Error![]const u8 {
     if (row.slot.size > 8) return "";
     var into: [8]u8 = undefined;
@@ -446,7 +430,7 @@ fn guess(r: *Rows, row: Row, a: std.mem.Allocator) values.Error![]const u8 {
     return std.fmt.allocPrint(a, "{s}  {s}", .{ said, name }) catch said;
 }
 
-/// A number, after its name in its enum.
+/// The enum's name for it, then the number.
 fn named(r: *Rows, s: Slot, x: i64, a: std.mem.Allocator) []const u8 {
     const is: i64 = if (s.holds == .signed) values.signed(s, @bitCast(x)) else x;
     if (s.holds == .flag) return if (x != 0) "true" else "false";
@@ -456,18 +440,16 @@ fn named(r: *Rows, s: Slot, x: i64, a: std.mem.Allocator) []const u8 {
     return (if (s.holds == .unsigned) std.fmt.allocPrint(a, "{d}", .{@as(u64, @bitCast(is))}) else std.fmt.allocPrint(a, "{d}", .{is})) catch "";
 }
 
-/// In as many bits as there are.
+/// Compares only the bits `s` has.
 fn same(a: i64, b: i64, s: Slot) bool {
     return a == b or (s.size > 0 and values.signed(s, @bitCast(a)) == values.signed(s, @bitCast(b)));
 }
 
-/// An enum's, once it's been read.
 fn members(r: *Rows, name: []const u8) []const W.TypeRow {
     const x = r.outlines.get(r.group, r.source, name) orelse return &.{};
     return if (x.is) |o| o.rows.slice() else &.{};
 }
 
-/// What enum `name`'s can be, in `a`.
 pub fn choices(r: *Rows, name: []const u8, a: std.mem.Allocator) error{OutOfMemory}![]const Ui.Choice {
     const all = r.members(name);
     const out = try a.alloc(Ui.Choice, all.len);
@@ -479,13 +461,12 @@ pub fn choices(r: *Rows, name: []const u8, a: std.mem.Allocator) error{OutOfMemo
     return out[0..n];
 }
 
-/// Its value as a number, which it has if it's named.
 pub fn numberOf(r: *Rows, row: Row) values.Error!i64 {
     const x = try values.raw(r.api.memory(), row.slot, row.at.?);
     return if (row.slot.holds == .signed) values.signed(row.slot, x) else @bitCast(x);
 }
 
-/// `row`'s value with `typed` over it, in `a`.
+/// `row`'s bytes with `typed` written over them, in `a`.
 pub fn typedOver(r: *Rows, a: std.mem.Allocator, row: Row, typed: []const u8) ![]u8 {
     const Names = struct {
         rows: []const W.TypeRow,
@@ -499,7 +480,6 @@ pub fn typedOver(r: *Rows, a: std.mem.Allocator, row: Row, typed: []const u8) ![
     return values.typedOver(a, r.api.memory(), row.slot, row.at.?, typed, named_);
 }
 
-/// Its value has a name.
 pub fn isNamed(row: Row) bool {
     return types(row) and row.slot.opens.len > 0;
 }

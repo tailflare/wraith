@@ -1,4 +1,4 @@
-//! The selected tweak or group: Edit changes what's written, and Play is what the player gets.
+//! The selected tweak or group. Edit changes what's written, Play is what the player gets.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -18,10 +18,9 @@ shared: *Shared,
 writing: Writing,
 play: Tweaks.Play,
 
-/// When its data was last looked at.
 looked: ?u64 = null,
 
-/// Nanoseconds between looks at its data, which the game may change.
+/// In nanoseconds. The game may change its data.
 const every = 200 * std.time.ns_per_ms;
 
 pub fn init(shared: *Shared) Tweak {
@@ -33,7 +32,6 @@ pub fn deinit(p: *Tweak) void {
     p.play.deinit();
 }
 
-/// Shows the tweak with this id.
 pub fn show(p: *Tweak, id: []const u8) void {
     if (std.mem.eql(u8, p.play.id.get(), id)) return;
     p.writing.leave();
@@ -45,7 +43,7 @@ pub fn shown(p: *const Tweak) ?*const W.TweakInfo {
     return p.shared.tweaks.of(p.play.id.get());
 }
 
-/// Adds its commands, wherever it's shown. `a` lasts until the next build.
+/// `a` must last until the next build.
 pub fn put(p: *Tweak, a: std.mem.Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     try p.play.put(a, ui, t, p.shared.keys.panel.now.turn.slice(), listen, p);
     const files = try a.alloc([]const u8, t.places.len);
@@ -57,7 +55,7 @@ fn again(p: *Tweak, files: []const []const u8) void {
     for (files) |path| p.shared.running.scripts.run(path);
 }
 
-/// The next key pressed is its.
+/// Takes the next key pressed.
 fn listen(p: *Tweak, id: []const u8) void {
     p.show(id);
     p.setPlays(1);
@@ -65,13 +63,13 @@ fn listen(p: *Tweak, id: []const u8) void {
     p.shared.opens_details = true;
 }
 
-/// Its shortcut as written, or empty, in `a`.
+/// As written, or empty, in `a`.
 pub fn keyOf(p: *const Tweak, a: std.mem.Allocator, t: *const W.TweakInfo) []const u8 {
     return Tweaks.keyOf(a, p.shared.api.input(), t);
 }
 
 pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View) !void {
-    // It has another id once it's renamed
+    // Renaming changes the id
     if (p.writing.renamed) {
         p.writing.renamed = false;
         p.play.show(p.writing.id.get());
@@ -84,9 +82,9 @@ pub fn build(p: *Tweak, a: std.mem.Allocator, ui: Ui.View) !void {
         p.looked = now;
         p.shared.tweaks.stale = true;
     }
-    // Text typed for one isn't for the next
+    // Keyed by id, so typed text doesn't carry over
     const f: Facts = .init(ui.with(.{ .key = .from(id), .spacing = 4 }).column(), a, &p.shared.common, null);
-    // Only the project's can be written
+    // Only the project's can be edited
     const writes = t.plugin.len == 0 and t.places.len > 0;
     if (writes) f.ui.tabs(&[_]skry.String{ .from("Edit"), .from("Play") }, @intFromBool(p.shared.plays), .init(p, setPlays));
     const edits = writes and !p.shared.plays;
@@ -120,10 +118,10 @@ fn heading(p: *Tweak, f: *const Facts, t: *const W.TweakInfo, edits: bool) !void
     const file = if (t.places.len == 1) std.fs.path.basenamePosix(t.places.slice()[0].file.slice()) else units.say(f.a, "{d} files", .{t.places.len});
     const in = if (p.shared.tweaks.of(t.parent.slice())) |g| g.title.slice() else "";
     const place = units.say(f.a, "in {s}{s}{s}", .{ file, if (in.len > 0) ", " else "", in });
-    // Its title and help are boxes when it's edited
+    // The title and help are boxes while editing
     const tools = if (edits) f.heading(place, kind) else f.heading(units.say(f.a, "{s} {s}", .{ kind, place }), t.title.slice());
     try p.play.switchIn(f.a, tools, t);
-    // Play says these itself
+    // Play shows the rest
     if (!edits) return;
     if (t.onBy.len > 0) f.note(.soft, units.say(f.a, "Turned on by {s}", .{t.onBy.slice()}));
     p.play.problems(f.ui, t);

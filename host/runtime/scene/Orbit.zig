@@ -1,4 +1,4 @@
-//! Where a camera is as it orbits something, in Wraith's space. It looks at `offset` from `centre`, `distance` away.
+//! A camera orbiting something, in Wraith's space. It looks at `offset` from `centre`, `distance` away.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -20,7 +20,7 @@ to_angles: Vec3d,
 
 angles: Vec3d,
 
-/// In radians. Null if the game doesn't say.
+/// In radians. Null if unknown.
 to_fov: ?f64,
 
 fov: ?f64,
@@ -34,7 +34,6 @@ const nearest = 0.2;
 
 const furthest = 100;
 
-/// Orbits `centre` from `view`, turning to face it.
 pub fn start(view: W.CameraView, centre: Vec3d) Orbit {
     const way = centre.sub(view.position);
     const far = way.length();
@@ -52,7 +51,7 @@ pub fn start(view: W.CameraView, centre: Vec3d) Orbit {
     return o;
 }
 
-/// How `view` is turned to look at `at`. Null if it's there already.
+/// The angles that look at `at`. Null if it already does.
 pub fn facing(view: W.CameraView, at: Vec3d) ?Vec3d {
     const way = at.sub(view.position);
     const far = way.length();
@@ -65,7 +64,7 @@ pub fn step(o: *Orbit, in: Flight.Input) W.CameraView {
     const to = &o.to_angles;
     to.* = .init(std.math.clamp(to.x - in.up, -steepest, steepest), to.y + in.right, to.z + in.roll);
     if (o.to_fov) |fov| o.setFov(fov * @exp(-in.zoom));
-    // The keys move what it looks at
+    // The keys move the point it looks at
     const untipped: Quatd = .fromAngles(.init(to.x, to.y, 0));
     const move = untipped.rotate(.init(in.move.x, 0, in.move.z)).add(.init(0, in.move.y, 0));
     o.to_offset = o.to_offset.add(move.scale(in.speed * in.seconds / @max(move.length(), 1)));
@@ -79,7 +78,7 @@ pub fn step(o: *Orbit, in: Flight.Input) W.CameraView {
     return .{ .position = o.position(), .angles = o.angles, .fov = .from(o.fov) };
 }
 
-/// Where it is, and how it'll be turned.
+/// Where it is, and the angles it's turning to.
 pub fn target(o: Orbit) W.CameraView {
     return .{ .position = o.position(), .angles = Flight.within(o.to_angles), .fov = .from(o.to_fov) };
 }
@@ -92,12 +91,11 @@ fn ahead(angles: Vec3d) Vec3d {
     return Quatd.fromAngles(angles).rotate(.init(0, 0, 1));
 }
 
-/// Looks at `at` instead.
 pub fn lookAt(o: *Orbit, at: Vec3d) void {
     o.to_offset = at.sub(o.centre);
 }
 
-/// What it'll look at.
+/// The point it's moving to look at.
 pub fn point(o: Orbit) Vec3d {
     return o.centre.add(o.to_offset);
 }
@@ -110,7 +108,7 @@ pub fn setFov(o: *Orbit, fov: f64) void {
     if (o.to_fov != null) o.to_fov = std.math.clamp(fov, least_fov, most_fov);
 }
 
-/// Smoothly, the short way round.
+/// Turns the short way round.
 pub fn turnTo(o: *Orbit, angles: Vec3d) void {
     o.to_angles = .init(std.math.clamp(angles.x, -steepest, steepest), nearestTurn(angles.y, o.angles.y), nearestTurn(angles.z, o.angles.z));
 }
@@ -130,7 +128,6 @@ const from: W.CameraView = .{ .position = .init(1, 2, 3), .angles = .init(0, 0, 
 const tests = struct {
     const testing = std.testing;
 
-    /// `asked`, in one step of `seconds`.
     fn input(asked: anytype, smoothing: f64, seconds: f64) Flight.Input {
         var out: Flight.Input = .{ .smoothing = smoothing, .seconds = seconds };
         inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);

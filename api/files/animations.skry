@@ -1,23 +1,22 @@
 namespace Wraith;
 
 error AnimationError {
-    /// Its bones and places don't fit together.
+    /// The bones and `places` don't match.
     Invalid,
 
     Failed,
 }
 
 struct AnimationInfo {
-    /// What it moves, each after its parent.
+    /// Each after its parent.
     bones: []const Bone,
 
-    /// 1 for one that doesn't move, like a skeleton at rest.
+    /// 1 for a still pose, like a skeleton at rest.
     frames: u32,
 
-    /// In a second.
     frameRate: f64 = 30,
 
-    /// The asset its bones are from, if that's another.
+    /// The asset its bones are from, if another.
     skeleton: ?AssetId = null,
 }
 
@@ -26,12 +25,12 @@ trait Animation: Skry.Owned {
     /// Valid until it's dropped.
     fn info() AnimationInfo;
 
-    /// Where each bone is at `time`, in seconds, from where the whole of it is. Blended between frames.
+    /// Each bone at `time` seconds, relative to the whole model. Blended between frames.
     fn pose(time: f64) []const Math.Mat4d;
 }
 
 /// Any thread.
 trait Animations {
-    /// `places` is where every bone is in the first frame, relative to its parent, then in the next. They're copied.
+    /// `places` is every bone relative to its parent, for one frame after another. Copied.
     fn make(info: AnimationInfo, places: []const Transform) AnimationError!Animation;
 }

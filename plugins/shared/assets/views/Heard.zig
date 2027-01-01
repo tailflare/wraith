@@ -1,5 +1,3 @@
-//! An asset's sound.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const Facts = @import("../../Facts.zig");
@@ -16,12 +14,12 @@ common: *Common,
 page: W.ToolPage,
 sound: Sound,
 
-/// For what's built, and a frame's text.
+/// For the last build and a frame's text.
 built: std.heap.ArenaAllocator,
 
 said: std.heap.ArenaAllocator,
 
-/// For its details, which outlast a frame's text.
+/// For Details, which outlast a frame's text.
 detailed: std.heap.ArenaAllocator,
 
 pub fn has(of: Of) bool {
@@ -43,7 +41,7 @@ pub fn drop(v: *Heard) void {
     v.common.a.destroy(v);
 }
 
-/// It's opened and played by tasks.
+/// Tasks open and play it, so check each frame.
 pub fn seen(v: *Heard) void {
     v.page.changed();
 }

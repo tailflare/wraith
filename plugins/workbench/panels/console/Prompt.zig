@@ -14,14 +14,14 @@ of: *Console,
 editor: Ui.Editor,
 words: Words = .{},
 
-/// Everything entered, oldest first, and which one is shown. Past the end is the text being typed.
+/// Oldest first, and the shown index. Past the end is the text being typed.
 history: std.ArrayList([]const u8) = .empty,
 at: usize = 0,
 
 /// The text being typed, saved while an older entry is shown.
 draft: Text = .{},
 
-/// Where it stays.
+/// `p` must not move after this.
 pub fn open(p: *Prompt, of: *Console) !void {
     p.* = .{ .a = of.shared.a, .of = of, .editor = of.shared.api.editors().make(.{ .hint = .from("[[key:Enter]] runs, [[key:Shift+Enter]] adds a line") }) };
     if (p.editor.table == null) return error.Closing;
@@ -35,7 +35,7 @@ pub fn close(p: *Prompt) void {
     p.draft.deinit();
 }
 
-/// As tall as it gets before it scrolls.
+/// Scrolls past this height.
 const most_h = 160;
 
 pub fn build(p: *Prompt, ui: Ui.View) void {
@@ -46,7 +46,7 @@ pub fn build(p: *Prompt, ui: Ui.View) void {
     does.completes(.init(p, completes));
 }
 
-/// Only a script can say what could be typed.
+/// Opens a script if there's none, for suggestions.
 fn changed(p: *Prompt, _: bool) void {
     _ = p.of.scripts.toRun() catch {};
     p.follow();
@@ -69,7 +69,7 @@ fn entered(p: *Prompt, text: []const u8) bool {
     return true;
 }
 
-/// Whether or not it's whole.
+/// Even if incomplete.
 pub fn run(p: *Prompt) void {
     p.enter(p.editor.text());
 }
@@ -80,7 +80,6 @@ fn enter(p: *Prompt, code: []const u8) void {
     p.editor.set("");
 }
 
-/// To be recalled.
 fn remember(p: *Prompt, code: []const u8) void {
     defer p.at = p.history.items.len;
     if (std.mem.trim(u8, code, " \t\r\n").len == 0) return;
@@ -89,7 +88,6 @@ fn remember(p: *Prompt, code: []const u8) void {
     p.history.append(p.a, copy) catch p.a.free(copy);
 }
 
-/// Replaces the text with the previous or next entry.
 fn recall(p: *Prompt, by: i32) void {
     const n = p.history.items.len;
     if (if (by < 0) p.at == 0 else p.at >= n) return;
@@ -98,7 +96,7 @@ fn recall(p: *Prompt, by: i32) void {
     p.editor.set(if (p.at == n) p.draft.get() else p.history.items[p.at]);
 }
 
-/// `code` to be changed and run, with the keyboard.
+/// To edit and run. Gives it the keyboard.
 pub fn set(p: *Prompt, code: []const u8) void {
     p.editor.set(code);
     p.at = p.history.items.len;
@@ -112,7 +110,6 @@ const tests = struct {
 
     const testing = std.testing;
 
-    /// An editor that just holds its text.
     const Fake = struct {
         in: Text = .{},
 

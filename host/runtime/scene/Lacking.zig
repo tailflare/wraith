@@ -1,4 +1,4 @@
-//! What a plugin says not to show of a component: fields the game doesn't have, or all of it.
+//! What a plugin hides of a component: fields the game doesn't have, or all of it.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -14,7 +14,7 @@ thing: Things.Thing,
 scene: *Scene,
 kind: *Scene.Kind,
 
-/// Null for all of it.
+/// Null hides all of it.
 fields: ?[]const []const u8,
 
 pub fn create(handle: *const PluginScene.Handle, fields: ?[]const skry.String) error{ OutOfMemory, Closing }!Skry.Owned {

@@ -1,4 +1,4 @@
-//! The debugger section of an instruction's details: what it's about to do if a thread is stopped there, and its breakpoint.
+//! An instruction's debugger details: its breakpoint, and what it's about to do if stopped there.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,7 +14,7 @@ const Break = @This();
 
 shared: *Shared,
 
-/// How many hits the breakpoint here waits for, while it's being typed.
+/// Hits to wait for, while typed.
 typing: ?usize = null,
 typed: lib_view.Text = .{},
 
@@ -22,13 +22,13 @@ pub fn deinit(x: *Break) void {
     x.typed.deinit();
 }
 
-/// What `t`'s next instruction reads and writes, with the current values.
+/// What `t`'s next instruction reads and writes.
 pub fn next(all: *const Facts, t: *const W.StoppedThread) !void {
     const shared = Shared.of(all.common);
     const f = all.head("next", "About to");
     f.ui.corner().with(.{ .tone = .quiet }).text("not run yet");
     const found = shared.api.code().accesses(Debugging.ipOf(&t.cpu), &t.cpu) catch return f.note(.quiet, "Unknown.");
-    // Reading it can ask more of the API
+    // Reading values can replace the answer
     const uses = try f.a.dupe(W.MemoryAccess, found);
     if (uses.len == 0) return f.note(.quiet, "No memory access.");
     for (uses) |use| {
@@ -39,7 +39,6 @@ pub fn next(all: *const Facts, t: *const W.StoppedThread) !void {
     }
 }
 
-/// The breakpoint at `address`, if there is one.
 pub fn build(x: *Break, all: *const Facts, address: usize) !void {
     const d = &x.shared.debugging;
     const b = d.pointAt(address) orelse return;
@@ -59,7 +58,7 @@ fn type_(x: *Break, address: usize, text: []const u8) void {
     x.typed.set(x.shared.a, text) catch {};
 }
 
-/// Without Enter, nothing changes.
+/// Changes nothing without Enter.
 fn done(x: *Break, _: bool) void {
     x.typing = null;
 }
@@ -80,7 +79,7 @@ fn set(x: *Break, address: usize, comptime option: []const u8, to: anytype) void
     d.set(address, options);
 }
 
-/// Its `option` is one of `all`, by its `field`.
+/// Picks `option` from `all`, by each one's `field`.
 fn pick(x: *Break, f: *const Facts, label: []const u8, comptime all: anytype, comptime field: []const u8, comptime option: []const u8, address: usize, has: anytype) !void {
     const labels = try f.a.alloc(skry.String, all.len);
     for (labels, all) |*to, one| to.* = .from(@as([]const u8, one.label));

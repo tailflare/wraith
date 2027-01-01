@@ -8,10 +8,8 @@ const Vec3d = math.Vec3d;
 
 const Flight = @This();
 
-/// Where it's been told to be.
 to: Pose,
 
-/// On the way there.
 now: Pose,
 
 pub const Pose = struct {
@@ -20,7 +18,7 @@ pub const Pose = struct {
     /// As in `Quatd.fromAngles`. `y` can be any number of turns.
     angles: Vec3d,
 
-    /// From top to bottom, in radians. Null for one that isn't known.
+    /// Vertical, in radians. Null if unknown.
     fov: ?f64,
 
     pub fn of(position: Vec3d, turned: Quatd, fov: ?f64) Pose {
@@ -40,12 +38,11 @@ pub const Pose = struct {
     }
 };
 
-/// The player's for one frame.
 pub const Input = struct {
     /// Since the last frame.
     seconds: f64,
 
-    /// Each from -1 to 1: right, up and ahead.
+    /// Right, up and ahead, from -1 to 1.
     move: Vec3d = .zero,
 
     /// In radians, right and up.
@@ -61,25 +58,25 @@ pub const Input = struct {
     /// Forward, in wheel notches.
     closer: f64 = 0,
 
-    /// The roll is to be taken out.
+    /// Removes the roll.
     level: bool = false,
 
-    /// In metres a second.
+    /// In metres per second.
     speed: f64 = 1,
 
-    /// Seconds to get to where it's told to be.
+    /// Seconds to reach `to`.
     smoothing: f64,
 };
 
 const radians = std.math.pi / 180.0;
 
-/// Short of straight up, where right is anywhere.
+/// Short of straight up, where right is undefined.
 pub const steepest = 89.5 * radians;
 
 pub const least_fov = 5 * radians;
 pub const most_fov = 150 * radians;
 
-/// How long it'd take to fly one notch forward, in seconds.
+/// Seconds of flying one wheel notch is worth.
 const notch = 0.25;
 
 pub fn at(pose: Pose) Flight {
@@ -93,10 +90,10 @@ pub fn step(f: *Flight, asked: Input) void {
     to.angles.x = std.math.clamp(to.angles.x - asked.up, -steepest, steepest);
     to.angles.z += asked.roll;
     if (to.fov) |fov| to.fov = std.math.clamp(fov * @exp(-asked.zoom), least_fov, most_fov);
-    // Up is the world's, and ahead where it looks, however it's tipped
+    // Roll doesn't change which way is up or ahead
     const untipped: Quatd = .fromAngles(.init(to.angles.x, to.angles.y, 0));
     const move = untipped.rotate(.init(asked.move.x, 0, asked.move.z)).add(.init(0, asked.move.y, 0));
-    // Two ways at once is no faster than one
+    // Diagonal is no faster
     const moved = move.scale(asked.speed * asked.seconds / @max(move.length(), 1));
     to.position = to.position.add(moved).add(untipped.rotate(.init(0, 0, 1)).scale(asked.closer * asked.speed * notch));
 
@@ -106,7 +103,7 @@ pub fn step(f: *Flight, asked: Input) void {
     f.now.fov = if (f.now.fov) |fov| fov + ((to.fov orelse fov) - fov) * part else to.fov;
 }
 
-/// On its way to `pose`, the short way round.
+/// Turns the short way round.
 pub fn goTo(f: *Flight, pose: Pose) void {
     f.to = pose;
     f.to.angles.x = std.math.clamp(pose.angles.x, -steepest, steepest);
@@ -117,7 +114,7 @@ pub fn goTo(f: *Flight, pose: Pose) void {
     }
 }
 
-/// The same, with each within half a turn.
+/// The same angles, each within half a turn.
 pub fn within(angles: Vec3d) Vec3d {
     const turn = 2 * std.math.pi;
     return .init(angles.x, angles.y - turn * @round(angles.y / turn), angles.z - turn * @round(angles.z / turn));
@@ -136,7 +133,6 @@ const tests = struct {
 
     const testing = std.testing;
 
-    /// `asked`, in one step of `seconds`.
     fn input(asked: anytype, speed: f64, smoothing: f64, seconds: f64) Input {
         var out: Input = .{ .speed = speed, .smoothing = smoothing, .seconds = seconds };
         inline for (@typeInfo(@TypeOf(asked)).@"struct".field_names) |name| @field(out, name) = @field(asked, name);

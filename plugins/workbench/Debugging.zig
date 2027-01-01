@@ -16,7 +16,7 @@ const Debugging = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// What `breakpoints` and `stopped` are in.
+/// Hold `breakpoints` and `stopped`.
 arenas: [2]std.heap.ArenaAllocator,
 
 /// The player's keys for it, valid until the next frame.
@@ -25,41 +25,39 @@ keys: Settings.DebugKeys = .{},
 /// By address.
 breakpoints: []const W.Breakpoint = &.{},
 
-/// The first first.
+/// In the order they stopped.
 stopped: []const W.StoppedThread = &.{},
 
-/// When the selected thread was last stepped, in nanoseconds, until it stops again. Its old state shows for a moment so nothing flickers.
+/// When the selected thread was stepped, in nanoseconds, until it stops. Its old state lingers to avoid flicker.
 stepped: ?u64 = null,
 
 /// The selected stopped thread's id, and the last stop.
 picked: u32 = 0,
 last: u32 = 0,
 
-/// What to show of the selected one, at the end of the frame.
 shows: ?Shows = null,
 
-/// Why the last thing asked for wasn't done, else empty.
 problem: Text = .{},
 
-/// Where the cursor is in the disassembly last used, to run to.
+/// In the last used disassembly, to run to.
 cursor: ?usize = null,
 
 /// Goes up when something changed besides hit counts and stop times.
 changes: u32 = 0,
 seen: u64 = 0,
 
-/// How long a stepped one keeps showing its old state.
+/// How long a stepped thread shows its old state.
 const lingers = 300 * std.time.ns_per_ms;
 
 pub const Shows = enum {
-    /// Where it is, in a disassembly that follows.
+    /// Its place, in a disassembly that follows threads.
     code,
 
-    /// That, and the Stopped panel, in front of the game.
+    /// Also the Stopped panel, in front of the game.
     all,
 };
 
-/// The `stop` of a breakpoint, as the player's asked.
+/// Choices for a breakpoint's `stop`.
 pub const stops = [_]struct { mode: W.StopMode, label: [:0]const u8, command: [:0]const u8, tip: []const u8 }{
     .{ .mode = .thread, .label = "stop thread", .command = "Stop thread", .tip = "Stops only the thread that hits it" },
     .{ .mode = .all, .label = "stop all", .command = "Stop all", .tip = "Stops every game thread" },
@@ -80,7 +78,6 @@ pub fn deinit(d: *Debugging) void {
     for (&d.arenas) |*arena| arena.deinit();
 }
 
-/// Once a frame, before anything's drawn.
 pub fn follow(d: *Debugging) void {
     const its = d.api.debugger();
     d.breakpoints = taken(&d.arenas[0], its.breakpoints());
@@ -99,13 +96,12 @@ pub fn follow(d: *Debugging) void {
     d.shows = if (newest.reason == .step) .code else .all;
 }
 
-/// A copy of `all`, or none if there isn't the memory for it.
 fn taken(arena: *std.heap.ArenaAllocator, all: anytype) @TypeOf(all) {
     _ = arena.reset(.retain_capacity);
     return (copied(arena.allocator(), all) catch return &.{});
 }
 
-/// What there is, less what moves by itself.
+/// Hash of all but what changes by itself.
 fn look(d: *const Debugging) u64 {
     var h: std.hash.Wyhash = .init(0);
     for (d.breakpoints) |*b| {
@@ -127,7 +123,7 @@ fn newestOf(all: []const W.StoppedThread) ?*const W.StoppedThread {
     return out;
 }
 
-/// The selected one, or the newest. Null if none is stopped.
+/// The selected thread, or the newest.
 pub fn current(d: *const Debugging) ?*const W.StoppedThread {
     for (d.stopped) |*t| if (t.thread == d.picked) return t;
     return newestOf(d.stopped);
@@ -156,15 +152,12 @@ pub fn spOf(cpu: *const W.Cpu) usize {
     return if (@hasField(W.Cpu, "rip")) cpu.rsp else cpu.esp;
 }
 
-// Actions
-
 /// Shows an error after `what`.
 fn check(d: *Debugging, what: []const u8, result: W.DebuggerError.Error!void) void {
     d.problem.clear();
     result catch |err| d.complain(what, err);
 }
 
-/// Why the last action failed.
 pub fn say(d: *Debugging, text: []const u8) void {
     d.problem.set(d.a, text) catch {};
 }
@@ -188,12 +181,12 @@ pub fn removeAll(d: *Debugging) void {
     for (d.breakpoints) |b| d.remove(b.address);
 }
 
-/// Removes the one there, or adds one of `kind`.
+/// Removes it if there is one.
 pub fn toggle(d: *Debugging, address: usize, kind: W.BreakpointKind) void {
     if (d.pointAt(address) != null) d.remove(address) else d.set(address, .{ .kind = kind });
 }
 
-/// `text` is as an address is typed anywhere.
+/// `text` is an address in any form.
 pub fn add(d: *Debugging, text: []const u8) bool {
     d.problem.clear();
     const word = std.mem.trim(u8, text, " \t");
@@ -206,17 +199,15 @@ pub fn add(d: *Debugging, text: []const u8) bool {
     return d.problem.get().len == 0;
 }
 
-/// Keeps any thread from running, or lets it go.
+/// Keeps a thread from running, or lets it go.
 pub fn hold(d: *Debugging, thread: u32, on: bool) void {
     d.check("Can't hold it: ", d.api.debugger().hold(thread, on));
 }
 
-/// Resumes the selected thread.
 pub fn go(d: *Debugging, how: W.ResumeHow) void {
     d.resumeAt(how, d.cursor orelse 0);
 }
 
-/// Till it's at `address`.
 pub fn runTo(d: *Debugging, address: usize) void {
     d.resumeAt(.to, address);
 }
@@ -235,7 +226,7 @@ pub fn goAll(d: *Debugging) void {
     d.api.debugger().resumeAll();
 }
 
-/// Sets the registers it will have when it resumes.
+/// For when the thread resumes.
 pub fn setCpu(d: *Debugging, t: *const W.StoppedThread, cpu: *const W.Cpu) void {
     d.check("Can't change it: ", d.api.debugger().setCpu(t.id, cpu));
 }
@@ -248,8 +239,6 @@ pub fn setNext(d: *Debugging, address: usize) void {
     d.setCpu(t, &cpu);
 }
 
-// Its commands
-
 const Step = struct { how: W.ResumeHow, label: [:0]const u8, key: []const u8, tip: []const u8 };
 
 pub const steps = [_]Step{
@@ -259,7 +248,7 @@ pub const steps = [_]Step{
     .{ .how = .to, .label = "To the cursor", .key = "toCursor", .tip = "Run to the selected instruction" },
 };
 
-/// It can do `how` now. A crash can't be stepped past, as it'd crash again.
+/// A crash can't be stepped past, as it'd crash again.
 pub fn can(d: *const Debugging, how: W.ResumeHow) bool {
     if (d.stepped != null) return false;
     const t = d.current() orelse return false;
@@ -275,7 +264,7 @@ pub const skip_tip = "Continue after this instruction without running it";
 pub const crash_tip = "Let the game crash and make a report";
 pub const run_tip = "";
 
-/// The selected thread's commands, in `a`. Their shortcuts work everywhere through the title bar, so elsewhere they're only in the tips.
+/// The selected thread's commands, in `a`. The title bar handles their keys, so without `keys` they only show in tips.
 pub fn describe(d: *Debugging, a: std.mem.Allocator, ui: Ui.View, keys: bool) !void {
     const press = lib_view.handlers.press;
     const k = &d.keys;
@@ -289,14 +278,12 @@ pub fn describe(d: *Debugging, a: std.mem.Allocator, ui: Ui.View, keys: bool) !v
     ui.with(.{ .enabled = d.any() }).command("Continue all threads", &.{}, .init(d, goAll));
 }
 
-/// `tip` with the keys that do it, unless the command says them itself.
+/// With the shortcut, unless the command shows it.
 fn tipped(a: std.mem.Allocator, tip: []const u8, keys: skry.ConstSlice(Ui.Chord), says: bool) !skry.String {
     return .from(if (says) tip else try lib_view.keys.tipped(a, tip, keys.slice()));
 }
 
-// Text
-
-/// Its name, or else its id.
+/// The thread's name, or else its id.
 pub fn called(a: std.mem.Allocator, t: *const W.StoppedThread) []const u8 {
     const name = t.name.slice();
     return if (name.len > 0) name else units.say(a, "{d}", .{t.thread});

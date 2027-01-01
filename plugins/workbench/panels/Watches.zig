@@ -21,7 +21,7 @@ rows: listing.Rows(Row),
 found: Found,
 seeing: problem.Seeing = .{},
 
-/// How many ran when it was last built, and had a register.
+/// Running, and with a register, at the last build.
 was: [2]u64 = .{ 0, 0 },
 
 /// How many debug registers there are.
@@ -40,19 +40,18 @@ const Row = struct {
     address: usize,
     where: []const u8,
 
-    /// Null for a hardware breakpoint.
     what: ?Watching.For,
 
     on: bool,
     ousted: bool,
 
-    /// Bytes, or 0 for one on an instruction.
+    /// In bytes, or 0 for an instruction.
     size: u32,
 
-    /// Instructions or addresses, or a breakpoint's hits.
+    /// Instructions or addresses found, or a breakpoint's hits.
     found: u64,
 
-    /// How long it's run, in seconds.
+    /// In seconds.
     lasted: f64,
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
@@ -83,7 +82,6 @@ const Row = struct {
             0 => std.math.order(a.address, b.address),
             1 => std.math.order(a.nth(), b.nth()),
             2 => std.math.order(a.found, b.found),
-            // Ones with a register first
             3 => std.math.order(@intFromBool(b.on), @intFromBool(a.on)),
             else => std.math.order(a.size, b.size),
         };
@@ -110,7 +108,7 @@ pub fn close(x: *Watches) void {
     x.rows.deinit();
 }
 
-/// Checks running ones, even while it isn't visible.
+/// Counts running ones in the title, even while hidden.
 pub fn follow(x: *Watches) void {
     const n = x.shared.watching.running();
     x.view.count(if (n > 0) n else null);
@@ -136,7 +134,7 @@ pub fn build(x: *Watches, a: std.mem.Allocator, ui: Ui.View) !void {
     corner.with(.{ .enabled = running > 0, .tip = .from("Keeps the results") }).button("Stop all", .init(x, stopAll));
 }
 
-/// Breakpoints that have a register.
+/// Breakpoints with a register.
 fn hardware(x: *const Watches) usize {
     var n: usize = 0;
     for (x.shared.debugging.breakpoints) |*b| {
@@ -145,7 +143,7 @@ fn hardware(x: *const Watches) usize {
     return n;
 }
 
-/// The list, and next to it what the selected one has found.
+/// The list, and what the selected one found.
 fn list(x: *Watches, ui: Ui.View) void {
     x.rows.restart();
     x.take() catch {};
@@ -188,7 +186,7 @@ fn take(x: *Watches) !void {
     });
 }
 
-/// Where it is, with Details saying the same of it.
+/// Details there shows what it found.
 fn goTo(x: *Watches, key: u64) void {
     const row = x.rows.find(key) orelse return;
     x.shared.go = .{ .in = if (row.size == 0) .disassembly else .hex, .address = row.address, .size = @max(row.size, 1) };
@@ -215,7 +213,6 @@ fn commands(x: *Watches, ui: Ui.View) !void {
     Shared.places(ui, has, x, spot);
 }
 
-/// Turns the selected ones on or off.
 fn turn(x: *Watches, on: bool) void {
     const s = x.shared;
     for (x.rows.shown.items) |row| {
@@ -231,7 +228,6 @@ fn turn(x: *Watches, on: bool) void {
         };
         if (on) {
             s.watch(what, row.address, @max(row.size, 1));
-            // What it finds is here too
             s.opens_details = false;
         } else if (s.watching.find(what, row.address)) |one| one.stop();
     }

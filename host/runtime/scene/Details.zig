@@ -1,5 +1,3 @@
-//! Every section and toggle of details added by plugins.
-
 const std = @import("std");
 const os = @import("lib_os");
 const wraith = @import("wraith");
@@ -14,10 +12,10 @@ const Details = @This();
 a: Allocator,
 lock: os.sync.Mutex = .{},
 
-/// As shown.
+/// In the order shown.
 all: std.ArrayList(*Section) = .empty,
 
-/// As shown.
+/// In the order shown.
 toggles: std.ArrayList(*Toggle) = .empty,
 
 last: u64 = 0,
@@ -25,14 +23,13 @@ last: u64 = 0,
 pub const Draw = @typeInfo(@TypeOf(W.Details.addNamed)).@"fn".param_types[4].?;
 pub const DrawAsset = @typeInfo(@TypeOf(W.Details.addForAssets)).@"fn".param_types[4].?;
 
-/// What a section's for, with what draws it.
 pub const What = union(enum) {
     picks: struct { component: []const u8, draw: Draw },
 
-    /// Any, with no types.
+    /// Any asset if `types` is empty.
     asset: struct { types: []const skry.String, draw: DrawAsset },
 
-    /// If it can't be added.
+    /// Call if it can't be added.
     pub fn drop(w: What) void {
         switch (w) {
             inline else => |x| x.draw.drop(),
@@ -55,7 +52,7 @@ pub const Section = struct {
     of: *Details,
     id: u64,
 
-    /// Its text, and what's in `what`.
+    /// Holds its text, and what's in `what`.
     arena: std.heap.ArenaAllocator,
 
     what: What,
@@ -67,13 +64,13 @@ pub const Section = struct {
 
     order: i32,
 
-    /// The full name of its audience's struct.
+    /// Full name of the audience's struct.
     audience: []const u8,
 
     draws: Things.Callback(Draws),
     changes: os.atomic.Value(u32) = .init(0),
 
-    /// What `draws` drops.
+    /// Dropped by `draws`.
     const Draws = struct {
         what: What,
 
@@ -107,7 +104,7 @@ pub const Section = struct {
         x.thing.drop();
     }
 
-    /// Call when done with one from `those`.
+    /// Call when done with a section from `those`.
     pub fn leave(x: *Section) void {
         x.draws.leave();
         x.thing.unref();
@@ -139,7 +136,7 @@ pub const Toggle = struct {
 
     component: []const u8,
 
-    /// As a section's.
+    /// Full name of the audience's struct.
     audience: []const u8,
 
     order: i32,
@@ -175,7 +172,7 @@ pub fn addToggle(s: *Details, things: *Things, audience: []const u8, component: 
     errdefer a.free(name);
     const who = try a.dupe(u8, audience);
     errdefer a.free(who);
-    // Its holder's reference, and the list's
+    // For the holder, and the list
     x.* = .{ .thing = .{ .things = things, .end = Toggle.end, .destroy = Toggle.destroy, .refs = .init(2) }, .of = s, .component = name, .audience = who, .order = order };
     s.lock.lock();
     defer s.lock.unlock();
@@ -187,7 +184,7 @@ pub fn addToggle(s: *Details, things: *Things, audience: []const u8, component: 
     return x;
 }
 
-/// The components of the toggles for `audiences`, in `a`, each once.
+/// Their components, without duplicates, in `a`.
 pub fn togglesFor(s: *Details, a: Allocator, audiences: []const []const u8) error{OutOfMemory}![]const []const u8 {
     s.lock.lock();
     defer s.lock.unlock();
@@ -204,12 +201,12 @@ pub fn isIn(all: []const []const u8, name: []const u8) bool {
     return false;
 }
 
-/// `what` is still the caller's on an error. Its text is copied.
+/// The caller still owns `what` on an error. Its text is copied.
 pub fn add(s: *Details, things: *Things, audience: []const u8, what: What, options: W.DetailsOptions) error{ OutOfMemory, Closing }!*Section {
     const a = s.a;
     const x = try a.create(Section);
     errdefer a.destroy(x);
-    // Its holder's reference, and the list's
+    // For the holder, and the list
     x.* = .{ .thing = .{ .things = things, .end = Section.end, .destroy = Section.destroy, .refs = .init(2) }, .of = s, .id = undefined, .arena = .init(a), .what = what, .without = undefined, .title = undefined, .tab = undefined, .order = options.order, .audience = undefined, .draws = .init(things, .{ .what = what }) };
     errdefer x.draws.forget();
     errdefer x.arena.deinit();
@@ -238,7 +235,7 @@ pub fn add(s: *Details, things: *Things, audience: []const u8, what: What, optio
     return x;
 }
 
-/// All of them, in `a`, each to `leave`.
+/// In `a`. Call `leave` on each.
 pub fn those(s: *Details, a: Allocator) error{OutOfMemory}![]const *Section {
     s.lock.lock();
     defer s.lock.unlock();

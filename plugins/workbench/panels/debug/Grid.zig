@@ -16,10 +16,10 @@ shared: *Shared,
 rows: listing.Rows(Row),
 cpu: W.Cpu = std.mem.zeroes(W.Cpu),
 
-/// The stop they're from, or 0 for a thread that isn't stopped, whose registers can't be changed.
+/// The stop the registers are from, or 0 for a running thread, which can't be changed.
 stop: u32 = 0,
 
-/// The one being typed over, and how many times one has been.
+/// The register being typed over, and times a box was opened.
 typing: ?usize = null,
 asked: u64 = 0,
 typed: lib_view.Text = .{},
@@ -31,7 +31,7 @@ const columns = [_]Ui.Column{
 };
 
 const Row = struct {
-    /// Where it is in `registers.names`.
+    /// Index in `registers.names`.
     key: u64,
 
     of: *Grid,
@@ -61,7 +61,6 @@ const Row = struct {
         return if (column == 1) registers.explain(a, &r.of.cpu, r.at()) else "";
     }
 
-    /// The box replaces its value.
     pub fn put(r: Row, column: usize, ui: Ui.View) bool {
         const x = r.of;
         if (column != 1 or x.typing != r.at()) return false;
@@ -83,11 +82,11 @@ pub fn deinit(x: *Grid) void {
     x.typed.deinit();
 }
 
-/// `cpu` is what `t` has, or a thread's that isn't stopped.
+/// `t` is null for a running thread.
 pub fn build(x: *Grid, ui: Ui.View, cpu: *const W.Cpu, t: ?*const W.StoppedThread) void {
     const stop = if (t) |one| one.id else 0;
     const one = x.rows.picked();
-    // Until it continues, or another is selected
+    // Typing ends when the thread continues or another register is selected
     if (stop != x.stop or stop == 0 or one == null or x.typing != one.?.at()) x.typing = null;
     x.stop = stop;
     x.cpu = cpu.*;
@@ -106,7 +105,6 @@ pub fn build(x: *Grid, ui: Ui.View, cpu: *const W.Cpu, t: ?*const W.StoppedThrea
     Shared.places(ui, x.spot() != null, x, spot);
 }
 
-/// What the whole ones are the address of, and which flags are set.
 fn take(x: *Grid) !void {
     const a = x.rows.arena.allocator();
     const api = x.shared.api;
@@ -121,7 +119,6 @@ fn take(x: *Grid) !void {
     } });
 }
 
-/// It's already selected.
 fn opened(x: *Grid, key: u64) void {
     if (key != registers.sp) x.change();
 }
@@ -144,7 +141,7 @@ fn entered(x: *Grid, text: []const u8) void {
     if (t.id == x.stop) x.set(t, i, text);
 }
 
-/// Hex, or a name for an address.
+/// `text` is hex, or a name for an address.
 fn set(x: *Grid, t: *const W.StoppedThread, i: usize, text: []const u8) void {
     const d = &x.shared.debugging;
     var cpu = t.cpu;

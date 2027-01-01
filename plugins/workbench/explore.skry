@@ -1,20 +1,20 @@
 namespace Wraith.Workbench;
 use Wraith;
 
-/// Controls above the list of assets, until it's dropped.
+/// Controls above the list of assets, until dropped.
 trait AssetControls: Skry.Owned {
-    /// Builds them again. Any thread.
+    /// Rebuilds them. Any thread.
     fn changed() void;
 }
 
-/// Scene, as the player left it.
+/// Scene's options.
 [Saved, Hidden] struct SceneLook {
-    /// What's selected is marked over the game, with the gizmo.
+    /// Marks the selection over the game, with the gizmo.
     onGame: bool = false,
 }
 
 /// Where plugins that depend on the workbench add to its Explore. Drop what's added before stopping.
 trait Explore {
-    /// A row above the list of assets, for a source's own controls. It's on the workbench's thread.
+    /// Adds a row above the assets, for a source's own controls. `build` runs on the workbench's thread.
     fn addAssetControls(build: fn(ui: Ui.View) void) ?AssetControls;
 }

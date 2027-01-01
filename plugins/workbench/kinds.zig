@@ -1,4 +1,4 @@
-//! Kinds of values, as they're shown and chosen.
+//! Kinds of values, and how they're shown and picked.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -42,19 +42,18 @@ pub fn isWhole(kind: W.ValueKind) bool {
     return isNumber(kind) and kind != .f32 and kind != .f64;
 }
 
-/// Whether its bytes can be the other way round.
+/// Its bytes can be in either order.
 pub fn hasOrder(kind: W.ValueKind) bool {
     return isNumber(kind) and kind != .i8 and kind != .u8;
 }
 
-/// The label of each.
 pub const labels: [all.len][]const u8 = labels: {
     var out: [all.len][]const u8 = undefined;
     for (all, &out) |k, *label| label.* = k.label;
     break :labels out;
 };
 
-/// The label of `kind`, saying so if it's `big` endian.
+/// Says if it's `big` endian.
 pub fn labelOf(kind: W.ValueKind, big: bool) []const u8 {
     return if (big and hasOrder(kind)) big_labels[at(kind)] else of(kind).label;
 }
@@ -65,7 +64,6 @@ const big_labels: [all.len][]const u8 = labels: {
     break :labels out;
 };
 
-/// The one called `label`, as it can be typed.
 pub fn called(label: []const u8) ?W.ValueKind {
     const t = std.mem.trim(u8, label, " ");
     return for (all) |k| {
@@ -73,7 +71,7 @@ pub fn called(label: []const u8) ?W.ValueKind {
     } else null;
 }
 
-/// What `size` bytes most likely are.
+/// The likeliest kind for `size` bytes.
 pub fn ofSize(size: usize) W.ValueKind {
     return switch (size) {
         1 => .u8,
@@ -94,7 +92,7 @@ pub fn sizeOf(e: *const W.ListEntry) usize {
     };
 }
 
-/// Of text and bytes.
+/// For text and bytes, 32 if not set.
 pub fn lengthOf(e: *const W.ListEntry) u32 {
     return if (e.length == 0) 32 else e.length;
 }

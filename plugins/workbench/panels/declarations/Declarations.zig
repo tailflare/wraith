@@ -1,4 +1,4 @@
-//! Declarations: every type, static and function from Skry or the game, as a tree or search results, plus named addresses. Details shows the selected one. Opening it views it over memory.
+//! Declarations: every type, static and function from Skry or the game, as a tree or search results, plus named addresses. Opening one views it over memory.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -21,24 +21,22 @@ const Declarations = @This();
 view: described.Described(Declarations),
 shared: *Shared,
 
-/// What asks for types. Everything asked for outlasts it.
+/// Runs type lookups. What they use outlasts it.
 group: W.TaskGroup,
 listed: Listing,
 tree: Tree,
 details: Details,
 places: Places,
 
-/// How many copies have been made.
 copies: u32 = 0,
 
-/// The ones matching the filters, sorted if they're in a list.
+/// Filtered declarations, sorted if in a list.
 items: std.ArrayList(Item) = .empty,
 rows: lib_view.Tree(Row),
 
-/// Holds a row's text until it's drawn.
 said: std.heap.ArenaAllocator,
 
-/// By key, so they stay expanded when they're listed again.
+/// By key, so they stay expanded after the next copy.
 unfolded: std.hash_map.Auto(u64, void) = .empty,
 
 search: lib_view.Text = .{},
@@ -47,19 +45,18 @@ kind: usize = 0,
 whose: usize = 0,
 sort: Ui.Sort = .{ .column = 0 },
 
-/// To be filtered again, or only folded.
+/// Needs filtering again, or only folding.
 stale: bool = true,
 refold: bool = false,
 
-/// The selected ones, the one that's shown, and the one to select and scroll to.
+/// The selected rows, the shown one, and one to select and scroll to.
 picks: std.ArrayList(u64) = .empty,
 picked: ?u64 = null,
 shows: ?u64 = null,
 
-/// It was reading when it was last built.
 reading: bool = false,
 
-/// Wraith's own aren't the game's, so they're asked for.
+/// Wraith's aren't the game's, so they're hidden at first.
 const whose_labels = said: {
     var out: [6]skry.String = undefined;
     for (&out, [_][]const u8{ "Not Wraith", "Everyone's", "Project", "Plugins'", "Game", "Wraith's" }) |*to, label| to.* = .from(label);
@@ -72,7 +69,7 @@ const kind_labels = said: {
     break :said out;
 };
 
-/// One declared, or only a namespace if it has no item.
+/// A declaration, or a namespace if `item` is null.
 const Row = struct { item: ?u32, node: ?u32 = null };
 
 const columns = [_]Ui.Column{
@@ -82,7 +79,7 @@ const columns = [_]Ui.Column{
     .{ .title = .from("From"), .part = 16, .digits = 10, .extra = true },
 };
 
-/// A tree's, with what each is at its right.
+/// The tree's only column.
 const names = [_]Ui.Column{.{ .sorts = false }};
 
 pub fn open(p: *Declarations, shared: *Shared) void {
@@ -123,19 +120,18 @@ fn of(ctx: *anyopaque) *Declarations {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// Looks for a new copy. Whatever shows any of it does.
+/// Checks for a new copy, and updates what shows it.
 pub fn refresh(p: *Declarations) void {
     if (p.group.table == null) return;
     if (!p.listed.refresh(p.group)) return;
     p.copies +%= 1;
-    // The old ones may be gone
     p.rows.cut(0);
     p.items.clearRetainingCapacity();
     p.changed();
     p.forget(&p.details, true);
 }
 
-/// Asks `x`'s changed ones again, or all of them if it missed a copy.
+/// Looks up what changed in `x`, or everything if it missed a copy.
 pub fn forget(p: *Declarations, x: *Details, next: bool) void {
     x.rows.clear();
     if (next) {
@@ -156,7 +152,6 @@ fn never(_: *Declarations, _: []const u8) bool {
     return false;
 }
 
-/// They're filtered and put in order again.
 fn changed(p: *Declarations) void {
     p.stale = true;
     p.view.changed();
@@ -181,7 +176,7 @@ pub fn build(p: *Declarations, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.filter().isPlaces()) {
         p.places.missing = p.filter() == .missing;
         p.places.rows.setFilter(p.search.get());
-        // Where each is can change
+        // Addresses can change
         ui.live(described.often, .init(p, findPlaces));
         return p.places.commands(a, ui);
     }
@@ -263,7 +258,7 @@ fn lets(p: *const Declarations, origin: W.TypeOrigin) bool {
     };
 }
 
-/// They're in a list, rather than a tree.
+/// Shown as a list, not a tree.
 fn flat(p: *const Declarations) bool {
     return p.search.get().len > 0 or p.filter() == .code;
 }
@@ -310,7 +305,6 @@ fn before(by: Ui.Sort, a: Item, b: Item) bool {
         3 => listing.words(a.from.title.slice(), b.from.title.slice()),
         else => listing.words(a.is.name.slice(), b.is.name.slice()),
     };
-    // Equal ones are sorted by name
     if (o == .eq) return listing.words(a.is.name.slice(), b.is.name.slice()) == .lt;
     return o == if (by.down) std.math.Order.gt else .lt;
 }
@@ -340,7 +334,7 @@ fn rowOf(p: *Declarations, ui: Ui.View, i: u64) void {
     ui.with(.{ .tone = .second }).text(item.from.title.slice());
 }
 
-/// A row of the tree: where they're from, a namespace, or one declared.
+/// A source, a namespace or a declaration.
 fn put(p: *const Declarations, a: std.mem.Allocator, in: Ui.View, node: *const Tree.Node, is_picked: bool) void {
     const ui = in.with(.{ .grow = 1, .spacing = 4 }).row();
     const item = if (node.item) |n| p.items.items[n] else null;
@@ -356,7 +350,7 @@ fn setPicks(p: *Declarations, all: []const u64) void {
     p.shows = null;
     p.picks.clearRetainingCapacity();
     p.picks.appendSlice(p.shared.a, all) catch {};
-    // Of several it's still the one it was
+    // With several selected, the shown one stays
     if (p.picked) |at| if (std.mem.findScalar(u64, p.picks.items, at) != null) return;
     p.picked = p.picks.getLastOrNull();
     const x = p.itemOf(p.picked orelse return) orelse return;
@@ -372,7 +366,6 @@ fn opened(p: *Declarations, key: u64) void {
     if (p.rows.folds(key)) p.turn(key) else p.over(p.itemOf(key), false);
 }
 
-/// Opens it in its own document.
 fn over(p: *Declarations, item: ?Item, new: bool) void {
     const x = item orelse return;
     p.shared.over = .{ .source = x.from.id.slice(), .name = x.is.name.slice(), .new = new };
@@ -383,7 +376,7 @@ fn turn(p: *Declarations, key: u64) void {
     p.refold = true;
 }
 
-/// Goes to the type Details was asked for.
+/// Goes to the type clicked in Details.
 fn follow(p: *Declarations) void {
     const go = p.details.go orelse return;
     p.details.go = null;
@@ -397,7 +390,7 @@ fn itemOf(p: *const Declarations, key: u64) ?Item {
     return p.items.items[row.item orelse return null];
 }
 
-/// Shows `name` from `source`, over `at` if given, and selects it if listed. Clears filters that would hide it.
+/// Shows `name` over `at` if given, and selects it. Clears filters that would hide it.
 pub fn reveal(p: *Declarations, source: []const u8, name: []const u8, at: ?usize) !void {
     const a = p.shared.a;
     const from = p.listed.find(source) orelse return;
@@ -415,7 +408,6 @@ pub fn reveal(p: *Declarations, source: []const u8, name: []const u8, at: ?usize
     p.changed();
 }
 
-/// Lists what `only` lets by with `text` in its name.
 pub fn seek(p: *Declarations, only: words.Filter, text: []const u8) !void {
     try p.search.set(p.shared.a, text);
     p.kind = @backingInt(only);
@@ -434,7 +426,6 @@ fn commands(p: *Declarations, ui: Ui.View) void {
     ui.with(.{ .enabled = !p.flat() and p.unfolded.count() > 0 }).command("Collapse all", &.{}, .init(p, foldAll));
 }
 
-/// The one that's shown, if it's in the list.
 fn current(p: *const Declarations) ?Item {
     return p.itemOf(p.picked orelse return null);
 }

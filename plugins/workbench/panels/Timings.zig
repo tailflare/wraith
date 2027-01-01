@@ -18,27 +18,25 @@ view: described.Described(Timings),
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// Each one's last figures, by key, and when they were read.
+/// Last figures by key, and when read.
 was: std.hash_map.Auto(u64, Was) = .empty,
 at: f64 = 0,
 
-/// What the rows are made from: each record's totals, the change since the last copy, and the seconds between.
+/// The rows' source: totals, changes since the last copy, and seconds between.
 taken: std.heap.ArenaAllocator,
 all: []W.TimingUsage = &.{},
 each: []Each = &.{},
 seconds: f32 = 1,
 
-/// Updates are paused.
 paused: bool = false,
 
-/// Shows ones that haven't run lately too.
 idle: bool = false,
 
-/// Top level rows after everyone's frames, measured per second as they're not part of a frame.
+/// Top level rows after the frames. Measured per second.
 const Other = enum {
     background,
 
-    /// In others' time here too.
+    /// Also counted in other rows.
     heaps,
 
     fn key(o: Other) u64 {
@@ -46,18 +44,18 @@ const Other = enum {
     }
 };
 
-/// What it had, and when it was last seen to run. Null if it hasn't been since it was first seen.
+/// Last figures, and when it last ran. Null if it hasn't run since first seen.
 const Was = struct { calls: u64, total: u64, ran: ?f64 };
 
 const game = "Game";
 
-/// How long one stays after it stops running, in seconds.
+/// Seconds a row stays after it stops running.
 const lately = 10;
 
-/// The key of what the game's frames have that isn't ours.
+/// Key of the game's own part of its frames.
 const itself = std.math.maxInt(u64) - 2;
 
-/// Per frame, except for rows per second, which say so.
+/// Per frame, unless the row says per second.
 const columns = [_]Ui.Column{
     .{ .title = .from("What"), .part = 34, .digits = 16 },
     .{ .title = .from("Kind"), .part = 10, .digits = 7 },
@@ -81,22 +79,21 @@ const Row = struct {
     kind: []const u8,
     whose: []const u8,
 
-    /// Its position among the top level rows, which don't move.
+    /// Position at the top level, which stays in place.
     rank: usize = 0,
 
     by_second: bool = false,
 
-    /// Since it was last reset.
     count: u64 = 0,
     each: u64 = 0,
     longest: u64 = 0,
 
-    /// In each recent frame or second, in nanoseconds, and without what it called.
+    /// Per recent frame or second: calls, nanoseconds, and nanoseconds without what it called.
     calls: f32,
     time: f32,
     self: f32,
 
-    /// Of the frame, or of everything per second. Null for top level rows.
+    /// Of the frame, or of everything per second. Null at the top level.
     share: ?f32 = null,
 
     pub fn text(r: Row, column: usize, a: std.mem.Allocator) []const u8 {
@@ -171,7 +168,6 @@ pub fn close(p: *Timings) void {
     p.taken.deinit();
 }
 
-/// Calls are timed while it is.
 pub fn seen(p: *Timings) void {
     if (!p.paused) p.shared.calls.want();
 }
@@ -192,20 +188,20 @@ pub fn build(p: *Timings, _: std.mem.Allocator, ui: Ui.View) !void {
 
 fn list(p: *Timings, ui: Ui.View) void {
     p.rows.restart();
-    // While paused, the rows are only rebuilt
+    // While paused, only rebuild the rows
     if (!p.paused) p.take(p.shared.api.time().real()) catch {};
     p.make() catch {};
     p.rows.table(ui, "Nothing has run lately.", .none) catch {};
 }
 
-/// With no rows there, as they've its text.
+/// Call with no rows left, as they use its text.
 fn take(p: *Timings, now: f64) !void {
     p.all = &.{};
     p.each = &.{};
     _ = p.taken.reset(.retain_capacity);
     const a = p.taken.allocator();
     const api = p.shared.api;
-    // Valid until this thread takes another promise, so it's copied
+    // Only valid until this thread's next promise
     const all = try a.dupe(W.TimingUsage, (try rt.await(io, api.usage().figures())).timings.slice());
     for (all) |*t| {
         t.name = .from(try a.dupe(u8, t.name.slice()));
@@ -219,13 +215,13 @@ fn take(p: *Timings, now: f64) !void {
         const key = keyOf(t);
         const slot = p.was.getOrPutAssumeCapacity(key);
         const was: Was = if (slot.found_existing) slot.value_ptr.* else .{ .calls = t.calls, .total = t.total, .ran = if (first) now else null };
-        // They restart after a reset
+        // Counts restart after a reset
         const calls = t.calls -| was.calls;
         slot.value_ptr.* = .{ .calls = t.calls, .total = t.total, .ran = if (calls > 0) now else was.ran };
         x.* = .{ .key = key, .calls = calls, .total = t.total -| was.total, .recent = if (slot.value_ptr.ran) |ran| now - ran < lately else false };
         x.self = x.total;
         if (t.id != 0) try by_id.put(a, t.id, i);
-        // What it ran in is before it
+        // What it ran in comes first
         const in = if (t.within != 0) by_id.get(t.within) else null;
         x.in = in;
         x.top = if (in) |n| each[n].top else i;
@@ -263,7 +259,7 @@ fn make(p: *Timings) !void {
             .under = if (x.in) |n| each[n].key else if (other) |o| o.key() else 0,
             .what = named(t),
             .kind = kindOf(t.kind),
-            // Its id, as a game plugin's title is the game's
+            // By id, as a game plugin's title is the game's
             .whose = try p.rows.text(units.whose(t.owner.slice())),
             .by_second = other != null,
             .count = t.calls,
@@ -281,7 +277,7 @@ fn make(p: *Timings) !void {
             row.kind = try std.fmt.allocPrint(a, "{d:.0} fps", .{@as(f32, @floatFromInt(x.calls)) / p.seconds});
             if (t.owner.len == 0) {
                 row.whose = game;
-                // All that isn't ours, which nothing times
+                // The game's own part, which isn't timed
                 try p.rows.add(.{ .key = itself, .under = x.key, .what = game, .kind = "", .whose = game, .calls = row.calls, .time = row.self, .self = row.self, .share = if (x.total > 0) @as(f32, @floatFromInt(x.self)) / time else 0 });
             }
         } else if (other) |o| {
@@ -302,7 +298,7 @@ fn make(p: *Timings) !void {
     while (it.next()) |one| try p.rows.add(one.value.*);
 }
 
-/// Continues from now, skipping the pause, as hooks and heaps weren't timed all that time.
+/// Skips the pause, as hooks and heaps weren't timed.
 fn resumed(p: *Timings, now: f64) !void {
     for ((try rt.await(io, p.shared.api.usage().figures())).timings.slice()) |t| if (p.was.getPtr(keyOf(t))) |was| {
         if (was.ran) |*ran| ran.* += now - p.at;
@@ -312,7 +308,7 @@ fn resumed(p: *Timings, now: f64) !void {
     p.at = now;
 }
 
-/// One since they were last taken.
+/// What a record did since the last copy.
 const Each = struct {
     key: u64,
     calls: u64,
@@ -320,12 +316,12 @@ const Each = struct {
     self: u64 = 0,
     recent: bool,
 
-    /// What it ran in, and the top level row of that.
+    /// What it ran in, and that one's top level row.
     in: ?usize = null,
     top: usize = 0,
 };
 
-/// Null for someone's frames.
+/// Null for a frame.
 fn otherOf(t: W.TimingUsage) ?Other {
     return switch (t.kind) {
         .frame => null,

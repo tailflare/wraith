@@ -20,7 +20,7 @@ const columns = [_]Ui.Column{
 const Row = struct {
     key: u64,
 
-    /// A heading for the rows after it, without a `value`.
+    /// Heads the rows after it. Has no `value`.
     heading: bool = false,
 
     name: []const u8,
@@ -34,7 +34,7 @@ const Row = struct {
         return if (r.heading) .second else if (column == 0) .quiet else .soft;
     }
 
-    /// Keeps their original order.
+    /// Keeps the original order.
     pub fn order(_: Row, _: Row, _: usize) std.math.Order {
         return .eq;
     }
@@ -56,7 +56,6 @@ pub fn close(p: *Environment) void {
     p.rows.deinit();
 }
 
-/// What the game draws with.
 pub fn deviceName(shared: *const Shared) []const u8 {
     return switch (shared.api.graphics().api() orelse return "none yet") {
         .d3d8 => "D3D8",
@@ -83,7 +82,7 @@ fn list(p: *Environment, ui: Ui.View) void {
 }
 
 fn take(p: *Environment) !void {
-    // Its rows can ask Wraith for more, so their text is copied
+    // The rows can call Wraith again
     const a = p.rows.arena.allocator();
     var group: []const u8 = "";
     for (p.shared.api.environment()) |*f| {

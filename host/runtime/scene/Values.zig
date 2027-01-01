@@ -10,10 +10,10 @@ const Allocator = std.mem.Allocator;
 
 const Values = @This();
 
-/// Each entity's, swapped in its slot.
+/// Swapped in their slots.
 slots: Slots(Slot) = .{},
 
-/// Replaced or removed values with their epochs, kept until no view can have them.
+/// Replaced or removed values, freed once no view can have them.
 retired: std.ArrayList(Retired) = .empty,
 
 const Slot = struct {
@@ -23,7 +23,6 @@ const Slot = struct {
 
 const Retired = struct { stored: *Stored, epoch: u64 };
 
-/// What a view finds.
 pub const Found = struct { stored: *Stored, generation: u64 };
 
 pub fn deinit(v: *Values, a: Allocator) void {
@@ -42,7 +41,7 @@ pub fn read(v: *Values, entity: W.EntityId) ?Found {
     return .{ .stored = s.value.load(.acquire).?, .generation = s.generation.load(.acquire) };
 }
 
-/// Entities that have one, in `a`. Any thread.
+/// In `a`. Any thread.
 pub fn those(v: *Values, a: Allocator) error{OutOfMemory}![]W.EntityId {
     const shared = v.slots.share();
     defer shared.done();
@@ -52,7 +51,7 @@ pub fn those(v: *Values, a: Allocator) error{OutOfMemory}![]W.EntityId {
     return out;
 }
 
-// What follows is under the scene's lock
+// Call the rest with the scene's lock held
 
 pub fn get(v: *const Values, entity: W.EntityId) ?*Stored {
     return (v.slots.get(entity) orelse return null).value.raw;
@@ -71,7 +70,6 @@ pub fn count(v: *const Values) usize {
     return v.slots.count();
 }
 
-/// Every one, in storage order.
 pub fn each(v: *const Values) Each {
     return .{ .all = v.slots.each() };
 }
@@ -101,7 +99,7 @@ pub fn put(v: *Values, a: Allocator, entity: W.EntityId, x: *Stored, generation:
     return true;
 }
 
-/// `entity` has none. What it had is retired in `epoch`. False if it had none.
+/// Retires its value in `epoch`. False if it had none.
 pub fn remove(v: *Values, entity: W.EntityId, epoch: u64) bool {
     const was = v.slots.remove(entity) orelse return false;
     v.retire(was.value.raw.?, epoch);
@@ -109,7 +107,7 @@ pub fn remove(v: *Values, entity: W.EntityId, epoch: u64) bool {
 }
 
 fn retire(v: *Values, x: *Stored, epoch: u64) void {
-    // There's always room, as `put` makes it
+    // `put` made room
     v.retired.appendAssumeCapacity(.{ .stored = x, .epoch = epoch });
 }
 
@@ -127,7 +125,7 @@ pub fn reclaim(v: *Values, oldest: u64) void {
     }
 }
 
-/// Retired values waiting for views, and the oldest and newest epochs they're in.
+/// Retired values waiting for views, and their oldest and newest epochs.
 pub fn waiting(v: *const Values) struct { count: u32, oldest: u64, newest: u64 } {
     var oldest: u64 = 0;
     var newest: u64 = 0;

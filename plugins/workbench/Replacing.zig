@@ -1,4 +1,4 @@
-//! The game's textures shown as files the player picked, until they're put back or the workbench closes.
+//! Textures replaced with the player's files, until put back or the workbench closes.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -16,7 +16,7 @@ const Replacing = @This();
 const Picked = Skry.Promise(skry.Result(W.FilesError, skry.String));
 const io = @import("shared_builtin").io;
 
-/// The game may not be drawing.
+/// A limit, as the game may not be drawing.
 const within: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(5000), .clock = .awake } };
 
 a: std.mem.Allocator,
@@ -27,7 +27,7 @@ all: std.ArrayList(*One) = .empty,
 picking: Picked = .none,
 picking_for: W.SeenTexture = undefined,
 
-/// Shown since `takeShown`.
+/// Last replaced since `takeShown`.
 newest: ?W.SeenTexture = null,
 
 const One = struct {
@@ -35,18 +35,18 @@ const One = struct {
     what: W.SeenTexture,
     path: []const u8,
 
-    /// It's put back once its task is done.
+    /// Put it back once its task ends.
     is_over: bool = false,
 
-    /// For what follows, which its task changes.
+    /// Guards the fields below, which its task changes.
     lock: std.Io.Mutex = .init,
 
     is_working: bool = true,
 
-    /// Not told to the panels yet.
+    /// Panels haven't been told yet.
     is_news: bool = false,
 
-    /// Every one of the game's like it is replaced.
+    /// Replaces every game texture with this id.
     id: ?W.TextureId = null,
 
     shown: Skry.Owned = .none,
@@ -83,7 +83,7 @@ const One = struct {
         };
         defer image.drop();
         const graphics = api.graphics();
-        // Its picture changes as the game draws into it
+        // The game draws into it, so its picture changes. Replaced by handle
         if (one.what.target) return rt.awaitFor(io, graphics.replaceTexture(one.what.handle, image), within);
         const id = try rt.awaitFor(io, graphics.identifyTexture(one.what.handle), within);
         {
@@ -94,7 +94,7 @@ const One = struct {
         return rt.awaitFor(io, graphics.replaceTextures(id, image), within);
     }
 
-    /// These files have their rows as the game does, as they're exported.
+    /// `.dds` and `.ktx2` are exported with rows in the game's order.
     fn laidOut(one: *One, image: W.Image) !W.Image {
         const extension = std.fs.path.extension(one.path);
         const is_exact = for ([_][]const u8{ ".dds", ".ktx2" }) |x| {
@@ -111,7 +111,7 @@ const One = struct {
         if (one.is_over) return false;
         one.lock.lockUncancelable(io);
         defer one.lock.unlock(io);
-        // The same texture can be at another handle later
+        // The same texture can get another handle
         if (one.id) |id| if (what.id.get()) |its| return std.meta.eql(id, its);
         return one.what.handle == what.handle;
     }
@@ -119,13 +119,13 @@ const One = struct {
 
 pub fn deinit(r: *Replacing) void {
     r.picking.drop();
-    // Waits for running ones
+    // Waits for running tasks
     r.group.drop();
     for (r.all.items) |one| one.destroy();
     r.all.deinit(r.a);
 }
 
-/// Each frame. True if what's shown of them has changed.
+/// Call each frame. True if anything shown changed.
 pub fn follow(r: *Replacing) bool {
     var is_news = false;
     if (lib_view.answered(&r.picking)) |got| {
@@ -148,7 +148,7 @@ pub fn follow(r: *Replacing) bool {
     return is_news;
 }
 
-/// One that's been replaced since the last call.
+/// Each replaced texture, once.
 pub fn takeShown(r: *Replacing) ?W.SeenTexture {
     defer r.newest = null;
     return r.newest;
@@ -167,7 +167,6 @@ pub fn canReplace(what: *const W.SeenTexture) bool {
     return what.shape == .flat and what.layers == 1;
 }
 
-/// Asks for the file to show in its place.
 pub fn pick(r: *Replacing, what: W.SeenTexture) void {
     if (r.picking.table != null) return;
     r.picking_for = what;
@@ -194,7 +193,7 @@ pub fn putBack(r: *Replacing, what: W.SeenTexture) void {
     if (r.find(&what)) |one| one.is_over = true;
 }
 
-/// What it's replaced with, in its details.
+/// Details' controls for its replacement.
 pub fn control(r: *Replacing, f: Facts, what: *const W.SeenTexture) !void {
     if (!canReplace(what)) return;
     const row = f.room("Replaced with");

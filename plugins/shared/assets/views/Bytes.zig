@@ -28,26 +28,24 @@ const Unpacking = @TypeOf(@as(W.Assets, undefined).readItemAsync(0, 0));
 const Asking = @TypeOf(@as(W.ByteReader, undefined).readAsync(0, 0));
 const row_h = cells.row_h;
 
-/// How much is read at a time.
+/// Read at a time.
 const part = 256 << 10;
 
-/// Reads more when the view is this close to the end of what's loaded.
+/// Reads more this close to the end of what's loaded.
 const near = 16 << 10;
 
-/// More than this isn't copied, as text three times its size.
+/// The text is three times this.
 const most_copied = 64 << 20;
 
 common: *Common,
 page: W.ToolPage,
 number: u32,
 
-/// Its item, or null for all of the asset.
+/// Null for the whole asset.
 item: ?u64,
 
-/// Its size, once that's known.
 size: ?usize = null,
 
-/// Null before it's open.
 reader: ?W.ByteReader = null,
 
 opening: ?Opening = null,
@@ -59,10 +57,10 @@ start: usize = 0,
 asking: ?Asking = null,
 asked: usize = 0,
 
-/// Why it can't be read, or empty. It isn't retried until it's asked to.
+/// Why it can't be read, or empty. Only retried when asked.
 problem: Text = .{},
 
-/// Where it's typed to go to.
+/// The address typed to go to.
 to: Text = .{},
 
 /// What to copy once it's read, and whether as text.
@@ -72,7 +70,7 @@ copies_text: bool = false,
 top: usize = 0,
 picked: Picked = .{},
 
-/// That side was last clicked.
+/// The text side was clicked last.
 as_text: bool = false,
 
 // As of the last frame
@@ -81,12 +79,12 @@ per: usize = 16,
 wheel: Span.Rows = .{},
 edge: Span.Rows = .{},
 
-/// For what's built, and a frame's text.
+/// For the last build and a frame's text.
 built: std.heap.ArenaAllocator,
 
 said: std.heap.ArenaAllocator,
 
-/// For its details, which outlast a frame's text.
+/// For Details, which outlast a frame's text.
 detailed: std.heap.ArenaAllocator,
 
 pub fn has(_: Of) bool {
@@ -111,7 +109,7 @@ pub fn drop(p: *Bytes) void {
     p.common.a.destroy(p);
 }
 
-/// Drops all that's loaded, or being read.
+/// Everything loaded or being read.
 fn forget(p: *Bytes) void {
     inline for (.{ &p.asking, &p.copying, &p.opening, &p.unpacking, &p.reader }) |slot| {
         if (slot.*) |x| x.drop();
@@ -130,8 +128,6 @@ pub fn seen(p: *Bytes) void {
     p.copied() catch |err| p.fail("Can't copy it: ", err);
     p.page.changed();
 }
-
-// Reading
 
 fn bytes(p: *const Bytes) []const u8 {
     return if (p.there) |blob| blob.bytes.slice() else "";
@@ -176,7 +172,7 @@ fn unpacked(p: *Bytes, got: anyerror!Skry.Blob) !void {
     p.size = @intCast(blob.bytes.len);
 }
 
-/// Whether `len` bytes from `start` include the `page` bytes from `top`, and some around them.
+/// The `len` bytes from `start` cover the `page` bytes from `top`, and some around them.
 fn covers(start: usize, len: usize, size: ?usize, top: usize, page: usize) bool {
     const end = top +| page +| near;
     return (start == 0 or top -| near >= start) and @min(end, size orelse end) <= start + len;
@@ -201,12 +197,10 @@ fn again(p: *Bytes) void {
     p.problem.clear();
 }
 
-/// Its size, as far as it's known.
+/// As far as it's known.
 fn length(p: *const Bytes) usize {
     return p.size orelse (p.start + p.bytes().len);
 }
-
-// Building
 
 pub fn build(p: *Bytes, ui: Ui.View, tools: Ui.View) void {
     _ = p.built.reset(.retain_capacity);
@@ -266,7 +260,7 @@ fn draw(p: *Bytes, d: Ui.Draw, all: Vec2f) void {
     }
 }
 
-/// On a row, with the last of them at the end at most.
+/// Rounded to a row, with the last one at the bottom at most.
 fn setTop(p: *Bytes, to: usize) void {
     const all = std.mem.alignForward(usize, @min(p.length(), std.math.maxInt(usize) - p.per), p.per);
     p.top = std.mem.alignBackward(usize, @min(to, all -| p.rows * p.per), p.per);
@@ -290,7 +284,6 @@ fn mouse(p: *Bytes, area: Ui.Area, g: Grid) void {
     }
 }
 
-/// The byte the mouse is nearest to.
 fn under(p: *const Bytes, area: Ui.Area, g: Grid) usize {
     const i = std.math.clamp(@floor(area.at.y / row_h), 0, @as(f32, @floatFromInt(p.rows - 1)));
     return @min(p.top +| @as(usize, @trunc(i)) * g.per +| g.byteAt(area.at.x), p.length() - 1);
@@ -328,8 +321,6 @@ fn tryDetails(p: *Bytes, a: std.mem.Allocator, ui: Ui.View) !void {
     } else from[0..@min(from.len, 256)];
     f.head("is", "Type").say("Text", if (text.len > 0) .plain else .quiet, if (text.len > 0) text else "none");
 }
-
-// Actions
 
 fn setTo(p: *Bytes, text: []const u8) void {
     p.to.set(p.common.a, text) catch {};
@@ -370,7 +361,7 @@ fn do(p: *Bytes, what: Does) void {
     }
 }
 
-/// Copies it once it's been read.
+/// Copies what was asked for, once it's read.
 fn copied(p: *Bytes) !void {
     const blob = try (answered(&p.copying) orelse return);
     defer blob.owner.drop();
@@ -387,7 +378,7 @@ const tests = struct {
 
     test "read again as what's shown nears the end of what's there" {
         const k = 1 << 10;
-        // From its start, and all of a small one
+        // At the start, or all of a small one
         try testing.expect(covers(0, part, 1000 * k, 0, 4 * k));
         try testing.expect(covers(0, 100, 100, 0, 4 * k));
         try testing.expect(!covers(0, part, null, part - 4 * k, 4 * k));

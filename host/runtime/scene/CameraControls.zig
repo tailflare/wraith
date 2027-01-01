@@ -1,4 +1,4 @@
-//! Who moves which camera. The newest control to take one drives its place and lens before each update, and the last one flown has the player's input.
+//! Decides who moves which camera. The newest control of a camera drives it, and the last one flown gets the player's input.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -29,33 +29,32 @@ overrides: W.Components(W.ActiveCameraOverride) = .none,
 hands: FlyingInput,
 ticks: Skry.Owned = .none,
 
-/// For the live pictures that show what these move.
 pictures: ?*CameraPictures = null,
 
-/// Those Wraith made, while the host's plugin runs.
+/// Cameras Wraith made, while the host's plugin runs.
 added: ?*Cameras = null,
 
-/// For what follows, taken before `lock`.
+/// Guards the fields below. Taken before `lock`.
 grip: os.sync.Mutex = .{},
 
-/// The mouse, while a picture's flown with it.
+/// While flying from a picture.
 held: W.HeldMouse = .none,
 
 held_by: ?*Control = null,
 
-/// For the controls. Never held while a plugin's code runs.
+/// Guards the controls. Never held while plugin code runs.
 lock: os.sync.Mutex = .{},
 
-/// The last to take its camera is last.
+/// By when they took their camera, newest last.
 all: std.ArrayList(*Control) = .empty,
 
-/// Counts flights, so the last one started has the input.
+/// Counts flights, as the last one started gets the input.
 turns: u64 = 0,
 
-/// Who has the player's input. Only to compare.
+/// Who has the input. Only compared, never used.
 pilot: ?*const Control = null,
 
-// The game's thread's
+// Only used on the game's thread
 
 /// This tick's, with references.
 now: std.ArrayList(*Control) = .empty,
@@ -64,7 +63,6 @@ stepped: f64 = 0,
 
 const Rests = @typeInfo(@TypeOf(W.CameraControl.rests)).@"fn".param_types[1].?;
 
-/// Who hears that a camera's at rest.
 const Resting = struct {
     a: Allocator,
     refs: os.atomic.Value(u32) = .init(1),
@@ -74,7 +72,7 @@ const Resting = struct {
         if (s.refs.fetchSub(1, .acq_rel) == 1) s.a.destroy(s);
     }
 
-    /// Waits out a call to it.
+    /// Waits for a running call.
     fn end(s: *Resting) void {
         s.by.end();
         s.unref();
@@ -92,10 +90,9 @@ const Drives = struct {
     }
 };
 
-/// What it did with a camera it was told to leave.
+/// What a control did before leaving a camera.
 const Left = struct { from: ?W.CameraView, to: W.CameraView, has_cut: bool };
 
-/// A `Wraith.CameraControl`.
 pub const Control = struct {
     thing: Things.Thing,
     of: *CameraControls,
@@ -103,15 +100,15 @@ pub const Control = struct {
 
     // Under the lock
 
-    /// It was dropped, and the next tick takes it out.
+    /// Dropped. The next tick removes it.
     is_over: bool = false,
 
-    /// Null for whichever is active.
+    /// Null for the active one.
     chosen: ?W.EntityId = null,
 
     left: ?Left = null,
 
-    /// It's moved the camera since it last let go.
+    /// Whether it moved the camera since it last let go.
     has: bool = false,
 
     is_active: bool = false,
@@ -122,73 +119,65 @@ pub const Control = struct {
     /// By the mouse on a picture.
     is_held: bool = false,
 
-    /// By the wheel over a picture, until then.
+    /// By the wheel over a picture, until this time.
     scrolls_till: ?f64 = null,
 
-    /// Which flight it was, counted by `turns`.
+    /// Its last flight, from `turns`.
     turn: u64 = 0,
 
     notches: f64 = 0,
 
-    /// Where it's to be put.
     put: ?W.CameraView = null,
 
-    /// Where it's to go, before it's had a camera.
+    /// Where to go once it has a camera.
     wanted: ?W.CameraView = null,
 
-    /// It's on its way until then.
+    /// When it arrives.
     till: f64 = 0,
 
-    /// Null until it's had a camera.
     flight: ?Flight = null,
 
-    /// It's to turn to this, from where it is.
+    /// A point to turn to.
     faces: ?math.Vec3d = null,
 
-    /// It's to orbit this.
     around: ?W.CameraOrbit = null,
 
-    /// How far away it last orbited.
+    /// The last orbit's distance.
     far: ?f64 = null,
 
-    /// Null until it's begun.
     circle: ?Orbit = null,
 
-    /// Where the camera was as it was taken.
+    /// The view when it took the camera.
     began: ?W.CameraView = null,
 
-    /// The game went to another camera since.
+    /// The game switched cameras since.
     has_cut: bool = false,
 
-    /// With a reference.
+    /// Holds a reference.
     resting: ?*Resting = null,
 
-    // The game's thread's
+    // Only used on the game's thread
 
     camera_: ?W.EntityId = null,
     drives: Drives = .{},
 
-    /// The ones before, dropped once the new ones are set.
+    /// Dropped once the new ones are set.
     before: Drives = .{},
 
-    /// The camera's, which moving it leaves alone.
+    /// The camera's own, which moving keeps.
     scale: math.Vec3d = .one,
 
     drawn: ?W.DrawnCamera = null,
 
-    /// The last one it had.
     last: ?W.EntityId = null,
 
-    /// The one to move this tick.
     wants: ?W.EntityId = null,
 
-    /// A newer one has its camera.
+    /// A newer control has its camera.
     is_beaten: bool = false,
 
-    /// It was over as this tick began.
+    /// It was over before this tick.
     goes: bool = false,
-
-    // `Wraith.CameraControl`
 
     pub fn isActive(x: *Control) bool {
         x.of.lock.lock();
@@ -324,7 +313,7 @@ pub const Control = struct {
         const before = swapped: {
             c.lock.lock();
             defer c.lock.unlock();
-            // Nothing's there to end it
+            // Nothing would end it later
             if (x.is_over) break :swapped made;
             const before = x.resting;
             x.resting = made;
@@ -361,7 +350,7 @@ pub const Control = struct {
 
     // Under the lock
 
-    /// All it knows of is that much further.
+    /// Moves every position it holds.
     fn shift(x: *Control, by: math.Vec3d) void {
         for ([_]*?W.CameraView{ &x.put, &x.wanted, &x.began }) |v| shiftView(v, by);
         if (x.flight) |*f| for ([_]*Flight.Pose{ &f.to, &f.now }) |p| {
@@ -376,7 +365,6 @@ pub const Control = struct {
         }
     }
 
-    /// Has the camera, over those that had it before.
     fn takes(x: *Control) void {
         if (x.has or x.is_over) return;
         x.has = true;
@@ -402,7 +390,6 @@ pub const Control = struct {
         return .{ .at = a.at, .distance = .from(a.distance.get() orelse x.far) };
     }
 
-    /// Goes there from where it is.
     fn head(x: *Control, to: W.CameraView) void {
         if (x.circle) |*o| {
             o.turnTo(to.angles);
@@ -410,7 +397,7 @@ pub const Control = struct {
         } else x.flight.?.goTo(.from(to));
     }
 
-    /// Stays where it is, unless it's still flown.
+    /// Stops, unless it's still flown.
     fn stay(x: *Control) void {
         if (x.flownNow() != null) return;
         x.till = 0;
@@ -420,7 +407,7 @@ pub const Control = struct {
         if (x.flight) |*f| f.* = .at(f.now);
     }
 
-    /// It'd begin again, from wherever the camera is then.
+    /// The next orbit starts from wherever the camera is.
     fn leaveOrbit(x: *Control) void {
         const now = x.orbitNow() orelse return;
         if (x.circle == null) return;
@@ -429,7 +416,6 @@ pub const Control = struct {
         x.circle = null;
     }
 
-    /// From where its camera is, whichever that is.
     fn startOver(x: *Control) void {
         x.leaveOrbit();
         x.flight = null;
@@ -442,7 +428,6 @@ pub const Control = struct {
         x.notches = 0;
     }
 
-    /// Where it has the camera this frame.
     fn step(x: *Control, input: Flight.Input, now: f64) W.CameraView {
         const f = &x.flight.?;
         if (x.put) |to| {
@@ -468,19 +453,17 @@ pub const Control = struct {
         return f.now.view();
     }
 
-    /// Whether whoever hears of it is to be told it's at rest.
     fn isAtRest(x: *const Control, now: f64) bool {
         return x.resting != null and x.has and x.put == null and x.flownNow() == null and now >= x.till;
     }
 
-    /// Whether the game went to another camera as it was only on its way.
+    /// Whether the game switched cameras while it was on its way.
     fn isCut(x: *const Control, v: W.SceneView, active: ?W.EntityId) bool {
         if (x.resting == null or !x.has or x.flownNow() != null) return false;
         const to = x.cameraIn(v, active) orelse return false;
         return x.camera_ != null and x.camera_ != to;
     }
 
-    /// The one it's to move. Null for one that isn't there.
     fn cameraIn(x: *const Control, v: W.SceneView, active: ?W.EntityId) ?W.EntityId {
         const chosen = x.chosen orelse return active;
         return if (v.exists(chosen)) chosen else null;
@@ -488,7 +471,7 @@ pub const Control = struct {
 
     // On the game's thread
 
-    /// Drives `camera`, from where it's drawn if it's just got it. False if that isn't known yet.
+    /// Drives `camera_now` from where it's drawn. False if that isn't known yet.
     fn board(x: *Control, v: W.SceneView, camera_now: W.EntityId) bool {
         const c = x.of;
         const at = c.places.raw(camera_now) orelse return false;
@@ -520,7 +503,7 @@ pub const Control = struct {
         return true;
     }
 
-    /// Without a camera. It goes on from where it was once there's one, unless it's to start over.
+    /// Without a camera. It continues from there with the next one, unless it's to start over.
     fn lose(x: *Control) void {
         x.drives.drop();
         x.camera_ = null;
@@ -529,14 +512,13 @@ pub const Control = struct {
         x.is_active = false;
         if (!x.has) return x.startOver();
         if (!x.is_beaten) return;
-        // From where the newer one leaves it
+        // From where the newer control leaves it
         x.leaveOrbit();
         x.flight = null;
         x.began = null;
         x.has_cut = false;
     }
 
-    /// Puts its camera there for this frame.
     fn drive(x: *Control, v: W.SceneView, camera_now: W.EntityId, to: W.CameraView) void {
         const there = v.fromWraith(camera_now, .{ .position = to.position, .rotation = .fromAngles(to.angles) });
         const place: W.Transform = .{ .position = there.position, .rotation = there.rotation.normalize(), .scale = x.scale };
@@ -550,7 +532,7 @@ pub const Control = struct {
         x.drawn = .{ .place = place, .lens = lens };
     }
 
-    /// Says it's at rest where it's drawn, then lets go of it. Not of one that never moved.
+    /// Reports that the camera came to rest, unless it never moved.
     fn rest(x: *Control, did: Left) void {
         const from = did.from orelse return;
         const camera_now = x.camera_ orelse return;
@@ -578,7 +560,7 @@ fn isSame(one: W.CameraView, other: W.CameraView) bool {
     return @abs((one.fov.get() orelse 0) - (other.fov.get() orelse 0)) < by;
 }
 
-/// `Wraith.Cameras` for one plugin, which is its scene.
+/// Points to the plugin's `PluginScene`.
 pub const Api = opaque {
     fn scene(p: *Api) *PluginScene {
         return @ptrCast(@alignCast(p));
@@ -624,7 +606,7 @@ pub const Api = opaque {
     }
 };
 
-/// On the host's plugin's task.
+/// Runs on the host's plugin's task.
 pub fn start(c: *CameraControls, api: W.Api, pictures: *CameraPictures) void {
     c.api = api;
     c.pictures = pictures;
@@ -638,7 +620,7 @@ pub fn start(c: *CameraControls, api: W.Api, pictures: *CameraPictures) void {
     c.ticks = api.phases().before(W.Update, .init(c, tick));
 }
 
-/// On the host's plugin's task, once every plugin's gone.
+/// Runs on the host's plugin's task, after every plugin is gone.
 pub fn stop(c: *CameraControls) void {
     c.ticks.drop();
     c.ticks = .none;
@@ -663,7 +645,7 @@ fn add(c: *CameraControls, things: *Things, title: []const u8) error{ OutOfMemor
     errdefer c.a.destroy(x);
     const copy = try c.a.dupe(u8, if (title.len > 0) title else things.id);
     errdefer c.a.free(copy);
-    // Its holder's reference, and the list's
+    // For the holder, and the list
     x.* = .{ .thing = .{ .things = things, .end = Control.end, .destroy = Control.destroy, .refs = .init(2) }, .of = c, .title = copy };
     c.lock.lock();
     defer c.lock.unlock();
@@ -673,7 +655,7 @@ fn add(c: *CameraControls, things: *Things, title: []const u8) error{ OutOfMemor
     return x;
 }
 
-/// The one a plugin has as `of`, with a reference.
+/// With a reference.
 pub fn find(c: *CameraControls, of: W.CameraControl) ?*Control {
     c.lock.lock();
     defer c.lock.unlock();
@@ -684,7 +666,7 @@ pub fn find(c: *CameraControls, of: W.CameraControl) ?*Control {
     return null;
 }
 
-/// Whether any has a camera `things` added.
+/// Whether any control has a camera `things` added.
 pub fn haveAnyOf(c: *CameraControls, s: *Scene, things: *const Things) bool {
     if (c.ticks.table == null) return false;
     const active = c.activeNow();
@@ -703,7 +685,6 @@ pub fn haveAnyOf(c: *CameraControls, s: *Scene, things: *const Things) bool {
     return false;
 }
 
-/// The game has every camera back.
 pub fn letGoOfAll(c: *CameraControls) void {
     var i: usize = 0;
     while (c.nth(i)) |x| : (i += 1) {
@@ -713,7 +694,7 @@ pub fn letGoOfAll(c: *CameraControls) void {
     }
 }
 
-/// With a reference, or null past the last.
+/// With a reference.
 fn nth(c: *CameraControls, i: usize) ?*Control {
     c.lock.lock();
     defer c.lock.unlock();
@@ -734,14 +715,14 @@ fn moved(c: *CameraControls, by: math.Vec3d) void {
     for (c.all.items) |x| x.shift(to.sub(from));
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn toTop(c: *CameraControls, x: *Control) void {
     const at = std.mem.findScalar(*Control, c.all.items, x) orelse return;
     _ = c.all.orderedRemove(at);
     c.all.appendAssumeCapacity(x);
 }
 
-/// When one that's told to go somewhere now is there.
+/// When every control on its way arrives.
 fn settledBy(c: *CameraControls) f64 {
     return c.api.time().real() + 3 * c.hands.smoothing() + 0.1;
 }
@@ -758,9 +739,6 @@ fn activeIn(c: *const CameraControls, v: W.SceneView) ?W.EntityId {
     return (c.active_cameras.read(v, W.game_entity) orelse return null).camera;
 }
 
-// From a live picture
-
-/// Flies `x` with the mouse on a picture of its camera.
 pub fn aim(c: *CameraControls, x: *Control, mouse: Ui.Area) void {
     const windows = c.api.windows();
     if (mouse.right or (mouse.over and mouse.wheel != 0)) if (!c.places.canSet(x.camera() orelse c.activeNow() orelse return)) return;
@@ -796,14 +774,13 @@ fn isPilot(c: *CameraControls, x: *const Control) bool {
     return c.pilot == x;
 }
 
-/// The mouse is free again, if `x` has it.
 fn release(c: *CameraControls, x: *const Control) void {
     c.grip.lock();
     defer c.grip.unlock();
     if (c.held_by == x) c.releaseLocked();
 }
 
-/// Under `grip`.
+/// Call with `grip` held.
 fn releaseLocked(c: *CameraControls) void {
     const x = c.held_by orelse return;
     c.held.drop();
@@ -815,7 +792,7 @@ fn releaseLocked(c: *CameraControls) void {
     x.stay();
 }
 
-/// The picture may not be drawn any more to see the button go up.
+/// Frees the mouse once its button is up, as the picture may not be drawn then.
 fn keepGrip(c: *CameraControls) void {
     c.grip.lock();
     defer c.grip.unlock();
@@ -844,7 +821,7 @@ pub fn tick(c: *CameraControls) void {
         defer c.lock.unlock();
         x.wants = if (x.has) x.cameraIn(v, active) else null;
     }
-    // The newest first, and each loses its camera only once the next one's drive is set
+    // Newest first. Each loses its camera once the next one's drive is set
     var i = c.now.items.len;
     while (i > 0) {
         i -= 1;
@@ -868,7 +845,7 @@ pub fn tick(c: *CameraControls) void {
     c.takeOut();
 }
 
-/// All there are. False with none.
+/// Fills `now`. False if there are none.
 fn gather(c: *CameraControls, now: f64) bool {
     c.lock.lock();
     defer c.lock.unlock();
@@ -885,7 +862,6 @@ fn gather(c: *CameraControls, now: f64) bool {
     return c.now.items.len > 0;
 }
 
-/// Those that are over, once their cameras are let go.
 fn takeOut(c: *CameraControls) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -902,7 +878,7 @@ fn takeOut(c: *CameraControls) void {
     c.all.items.len = n;
 }
 
-/// Tells whoever asked that `x` left its camera or is at rest, with the camera still there, and lets go of it.
+/// Reports that `x` left its camera or is at rest while it's still there, then lets go.
 fn tellRest(c: *CameraControls, x: *Control, v: W.SceneView, active: ?W.EntityId, now: f64) void {
     const did = did: {
         c.lock.lock();
@@ -933,7 +909,6 @@ fn tellRest(c: *CameraControls, x: *Control, v: W.SceneView, active: ?W.EntityId
     x.has = false;
 }
 
-/// Moves each that has its camera.
 fn move(c: *CameraControls, v: W.SceneView, seconds: f64, now: f64) void {
     const pilot, const from, const orbits = found: {
         c.lock.lock();

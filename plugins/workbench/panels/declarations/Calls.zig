@@ -1,4 +1,4 @@
-//! Details' call section: argument boxes, the thread to call on and the result. Remembered for each function. Tool thread only.
+//! Details' call section: arguments, thread and result, remembered per function. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -20,27 +20,26 @@ const Calls = @This();
 
 shared: *Shared,
 
-/// By their function's key.
+/// By the function's key.
 all: std.hash_map.Auto(u64, *Call) = .empty,
 
-/// A C# game's own code is mostly the window's, as engines' main one is.
+/// Most C# game code runs on the window's thread, most engines' main one.
 place: Call.Place = .window,
 
-/// The function being called, and its arguments.
 now: ?*Call = null,
 params: []const W.TypeParam = &.{},
 
-/// What it takes and gave has this much at most, then scrolls.
+/// Scrolls past this height.
 const most_h = 260;
 
-/// Any that are waiting are cancelled.
+/// Cancels waiting calls.
 pub fn deinit(x: *Calls) void {
     var it = x.all.valueIterator();
     while (it.next()) |call| call.*.destroy();
     x.all.deinit(x.shared.a);
 }
 
-/// Selects the function `name`, called on the object at `this` if that isn't empty.
+/// `this` is the object to call it on, or empty.
 pub fn pick(x: *Calls, source: []const u8, name: []const u8, params: []const W.TypeParam, this: []const u8) void {
     x.now = x.of(source, name, params.len) catch null;
     x.params = params;
@@ -48,7 +47,6 @@ pub fn pick(x: *Calls, source: []const u8, name: []const u8, params: []const W.T
     if (params.len > 0 and std.mem.eql(u8, params[0].name.slice(), "this")) call.on(this) catch {};
 }
 
-/// There's no function to call.
 pub fn none(x: *Calls) void {
     x.now = null;
     x.params = &.{};
@@ -59,7 +57,7 @@ fn of(x: *Calls, source: []const u8, name: []const u8, count: usize) !*Call {
     const key = keyOf(.{ source, name });
     if (x.all.get(key)) |call| {
         if (call.args.len == count) return call;
-        // It's declared differently now
+        // Its declaration changed
         _ = x.all.remove(key);
         call.destroy();
     }
@@ -73,7 +71,7 @@ pub fn start(x: *Calls) void {
     if (x.now) |call| call.start(x.place);
 }
 
-/// `rows` has the types of its parameters.
+/// `rows` has the parameters' types.
 pub fn build(x: *Calls, a: std.mem.Allocator, ui: Ui.View, rows: *Rows) !void {
     const call = x.now orelse return;
     const state = call.state();
@@ -93,10 +91,10 @@ pub fn build(x: *Calls, a: std.mem.Allocator, ui: Ui.View, rows: *Rows) !void {
     }
 }
 
-/// A box for `arg`, or a choice if it's one of a few.
+/// A box, or a choice if there are few values.
 fn box(x: *Calls, f: *const Facts, arg: *Call.Arg, p: *const W.TypeParam, i: usize, rows: *Rows) !void {
     const a = f.a;
-    // The object it's called on is the one that's shown
+    // `this` is the shown object
     const is_this = std.mem.eql(u8, p.name.slice(), "this");
     if (!arg.begun and !is_this) {
         var out: std.Io.Writer.Allocating = .init(a);
@@ -121,7 +119,7 @@ fn box(x: *Calls, f: *const Facts, arg: *Call.Arg, p: *const W.TypeParam, i: usi
         else => {},
     };
     ui.field("", now, try handlers.typed(a, setArg, .{ x, i }), try handlers.typed(a, entered, .{ x, i }), .none);
-    // The call that gets this object isn't offered, as that would be one more to wait for
+    // Not if getting this object takes a call, as that's another to wait for
     const it = if (p.pointer and !is_this and p.opens.len > 0) instance.of(rows, rows.source, p.opens.slice()) else null;
     if (it) |one| if (!one.called) row.with(.{ .key = .from("instance"), .size = .small, .tip = .from(units.say(a, "Value of {s}", .{one.full})) }).button("Instance", try handlers.press(a, setArg, .{ x, i, @as([]const u8, try one.location(a)) }));
 }

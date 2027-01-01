@@ -1,4 +1,4 @@
-//! How each type is drawn. The newest drawer wins. Holds what drawers give other plugins' panels, so unloading is safe.
+//! How each type is drawn. The newest drawer wins. Tracks what drawers give other plugins' panels, for unloading.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,32 +21,33 @@ lock: os.sync.Mutex = .{},
 all: std.ArrayList(*Added) = .empty,
 links: std.DoublyLinkedList = .{},
 
-/// How many `Values.Root`s exist. Without any, cached memory is freed.
+/// Live `Values.Root`s. Without any, cached memory is freed.
 shown: os.atomic.Value(u32) = .init(0),
 
-/// Reused memory for describing values each frame.
+/// Reused each frame.
+roots: Pool(Values.Root),
 builds: Pool(Values.Build),
 held: Pool(Room),
 scratch: Pool(Room),
 
 pub fn init(a: std.mem.Allocator) Drawers {
-    return .{ .a = a, .builds = .init(a), .held = .init(a), .scratch = .init(a) };
+    return .{ .a = a, .roots = .init(a), .builds = .init(a), .held = .init(a), .scratch = .init(a) };
 }
 
 pub fn deinit(d: *Drawers) void {
-    inline for (.{ &d.builds, &d.held, &d.scratch }) |x| x.deinit();
+    inline for (.{ &d.roots, &d.builds, &d.held, &d.scratch }) |x| x.deinit();
     d.all.deinit(d.a);
 }
 
-/// One less is shown.
+/// A `Values.Root` is gone.
 pub fn hidden(d: *Drawers) void {
-    if (d.shown.fetchSub(1, .acq_rel) == 1) inline for (.{ &d.builds, &d.held, &d.scratch }) |x| x.clear();
+    if (d.shown.fetchSub(1, .acq_rel) == 1) inline for (.{ &d.roots, &d.builds, &d.held, &d.scratch }) |x| x.clear();
 }
 
-/// A drawer as its plugin gives it.
+/// As the plugin passes it.
 pub const Given = wraith.Wraith.Drawer(wraith.Skry.AnyValue);
 
-/// A drawer, until its plugin drops it or unloads.
+/// In use until its plugin drops it or unloads.
 pub const Added = struct {
     thing: Things.Thing,
     of: *Drawers,
@@ -57,7 +58,6 @@ pub const Added = struct {
         x.thing.drop();
     }
 
-    /// Done with what `find` gave.
     pub fn leave(x: *Added) void {
         x.uses.leave();
         x.thing.unref();
@@ -80,12 +80,12 @@ pub const Added = struct {
     }
 };
 
-/// `given` is still the caller's on an error.
+/// On an error the caller still owns `given`.
 pub fn add(d: *Drawers, h: *PluginDrawers.Handle, given: Given) error{ OutOfMemory, Closing }!*Added {
     const things = h.of.things;
     const x = try d.a.create(Added);
     errdefer d.a.destroy(x);
-    // Its holder's reference, and the list's
+    // References for the holder and the list
     x.* = .{ .thing = .{ .things = things, .end = Added.end, .destroy = Added.destroy, .refs = .init(2) }, .of = d, .handle = h, .uses = .init(things, given) };
     errdefer x.uses.forget();
     d.lock.lock();
@@ -96,7 +96,7 @@ pub fn add(d: *Drawers, h: *PluginDrawers.Handle, given: Given) error{ OutOfMemo
     return x;
 }
 
-/// The newest for `t`, to `leave`.
+/// The newest. Call `leave` after.
 pub fn find(d: *Drawers, t: Stored.Type) ?*Added {
     d.lock.lock();
     defer d.lock.unlock();
@@ -111,15 +111,14 @@ pub fn find(d: *Drawers, t: Stored.Type) ?*Added {
     return null;
 }
 
-/// Something of a plugin's that another's panel holds.
+/// A plugin's object, held by another's panel.
 pub const Link = struct {
     of: *Drawers,
     things: *Things,
 
-    /// Null if it's no guest's.
     guest: ?*const Guest = null,
 
-    /// Nothing of the plugin's is called after.
+    /// The plugin isn't called after this.
     end: *const fn (l: *Link) void,
 
     destroy: *const fn (l: *Link) void,
@@ -127,7 +126,7 @@ pub const Link = struct {
     over: bool = false,
     node: std.DoublyLinkedList.Node = .{},
 
-    /// False once its plugin's unloading.
+    /// False if its plugin is unloading.
     pub fn start(l: *Link) bool {
         l.of.lock.lock();
         defer l.of.lock.unlock();
@@ -136,7 +135,7 @@ pub const Link = struct {
         return true;
     }
 
-    /// Its holder's done with it.
+    /// The holder is done with it.
     pub fn drop(l: *Link) void {
         l.of.lock.lock();
         const was = l.over;
@@ -152,12 +151,12 @@ pub const Link = struct {
     }
 };
 
-/// `things` is closing, so never call its drawers again.
+/// Ends every link of `things`, as it's closing.
 pub fn leave(d: *Drawers, things: *const Things) void {
     while (d.take(things, null)) |l| finish(l);
 }
 
-/// The same for what `guest` was given.
+/// For links given to `guest`.
 pub fn leaveGuest(d: *Drawers, guest: *const Guest) void {
     while (d.take(guest.thing.things, guest)) |l| finish(l);
 }
@@ -167,7 +166,7 @@ fn finish(l: *Link) void {
     l.release();
 }
 
-/// One that's `guest`'s, or anyone's if it's null.
+/// Any of `things`' if `guest` is null.
 fn take(d: *Drawers, things: *const Things, guest: ?*const Guest) ?*Link {
     d.lock.lock();
     defer d.lock.unlock();

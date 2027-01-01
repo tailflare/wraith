@@ -1,4 +1,4 @@
-//! Scene debug: the epoch, open views, stored component values, and every entity's components with their generations.
+//! Scene debug: the epoch, open views, stored component values, every entity's components with their generations, and what plugins have of each.
 
 const std = @import("std");
 const Shared = @import("../../Shared.zig");
@@ -16,24 +16,33 @@ shared: *Shared,
 showing: u32 = 0,
 kinds: listing.Rows(KindRow),
 entities: listing.Rows(EntityRow),
+data: listing.Rows(DataRow),
 
-/// The scene's `changes` when `entities` was listed.
 listed_at: ?u64 = null,
 
-/// Components of the entities whose rows are drawn, since the last refresh.
+data_of: ?u64 = null,
+
+/// While rows are listed.
+labels: std.hash_map.Auto(W.EntityId, []const u8) = .empty,
+
+/// For the drawn rows, since the last refresh.
 read: std.hash_map.Auto(W.EntityId, []const Read) = .empty,
 reading: std.heap.ArenaAllocator,
 
-/// The text above the table, read along with the rows.
+/// The text above the table.
 said: std.ArrayList(u8) = .empty,
+
+/// For the drawn rows, since the last refresh.
+read_data: std.hash_map.Auto(W.EntityId, []const Data) = .empty,
 
 /// Live values stop updating if they aren't read for 250 ms.
 const entities_often = 200;
 
-/// One component's value, as text.
 const Read = struct { component: []const u8, changes: u64, value: []const u8 };
 
-const shown = [_]wraith.skry.String{ .from("Components"), .from("Entities") };
+const Data = struct { type: []const u8, plugin: []const u8, value: []const u8 };
+
+const shown = [_]wraith.skry.String{ .from("Components"), .from("Entities"), .from("Entity data") };
 
 const kind_columns = [_]Ui.Column{
     .{ .title = .from("Component"), .part = 30, .digits = 12 },
@@ -122,6 +131,55 @@ const EntityRow = struct {
     }
 };
 
+const data_columns = [_]Ui.Column{
+    .{ .title = .from("Entity"), .part = 20, .digits = 10 },
+    .{ .title = .from("Plugin"), .part = 14, .digits = 8 },
+    .{ .title = .from("Type"), .part = 18, .digits = 10 },
+    .{ .title = .from("Bytes"), .part = 8, .digits = 5, .@"align" = .right, .down = true },
+    .{ .title = .from("Value"), .part = 40, .digits = 16, .sorts = false },
+};
+
+const DataRow = struct {
+    key: u64,
+    panel: *Debug,
+    entity: W.EntityId,
+    label: []const u8,
+    plugin: []const u8,
+    type: []const u8,
+    bytes: u32,
+
+    pub fn text(r: DataRow, column: usize, a: std.mem.Allocator) []const u8 {
+        return switch (column) {
+            0 => r.label,
+            1 => r.plugin,
+            2 => r.type,
+            3 => units.count(a, r.bytes),
+            else => r.panel.dataOf(r),
+        };
+    }
+
+    /// Reading every value slows the game.
+    pub fn searches(column: usize) bool {
+        return column < 3;
+    }
+
+    pub fn tone(_: DataRow, column: usize) Ui.Tone {
+        return if (column == 0) .plain else .soft;
+    }
+
+    pub fn order(a: DataRow, b: DataRow, column: usize) std.math.Order {
+        const by = switch (column) {
+            0 => std.math.order(@backingInt(a.entity), @backingInt(b.entity)),
+            1 => listing.words(a.plugin, b.plugin),
+            2 => listing.words(a.type, b.type),
+            else => std.math.order(a.bytes, b.bytes),
+        };
+        if (by != .eq) return by;
+        const next = std.math.order(@backingInt(a.entity), @backingInt(b.entity));
+        return if (next == .eq) listing.words(a.type, b.type) else next;
+    }
+};
+
 fn kindName(kind: W.ComponentKind) []const u8 {
     return switch (kind) {
         .state => "state",
@@ -137,6 +195,7 @@ pub fn open(p: *Debug, shared: *Shared) void {
         .shared = shared,
         .kinds = .init(shared.a, shared.api.clipboard(), &kind_columns, .{ .column = 0 }),
         .entities = .init(shared.a, shared.api.clipboard(), &entity_columns, .{ .column = 0 }),
+        .data = .init(shared.a, shared.api.clipboard(), &data_columns, .{ .column = 0 }),
         .reading = .init(shared.a),
     };
     p.view.open(shared, p, .{ .key = .from("scene_debug"), .title = .from("Scene debug"), .icon = .from("bug") });
@@ -146,17 +205,20 @@ pub fn close(p: *Debug) void {
     p.view.close();
     p.kinds.deinit();
     p.entities.deinit();
+    p.data.deinit();
+    p.read_data.deinit(p.shared.a);
     p.read.deinit(p.shared.a);
+    p.labels.deinit(p.shared.a);
     p.reading.deinit();
     p.said.deinit(p.shared.a);
 }
 
 pub fn build(p: *Debug, _: std.mem.Allocator, ui: Ui.View) !void {
-    ui.live(if (p.showing == 1) entities_often else described.often, .init(p, list));
+    ui.live(if (p.showing > 0) entities_often else described.often, .init(p, list));
     const corner = ui.corner();
     corner.with(.{ .key = .from("showing"), .width = 124 }).choice("", @as([]const wraith.skry.String, &shown), p.showing, .init(p, setShowing));
     switch (p.showing) {
-        inline 0, 1 => |i| {
+        inline 0, 1, 2 => |i| {
             p.rowsOf(i).search(corner);
             p.rowsOf(i).copying(ui, p.shared.keys.panel.now.copy);
         },
@@ -168,13 +230,14 @@ fn rowsOf(p: *Debug, comptime i: u32) *@FieldType(Debug, names[i]) {
     return &@field(p, names[i]);
 }
 
-/// Of the rows of each of `shown`.
-const names = [_][]const u8{ "kinds", "entities" };
+/// The field with each tab's rows, in the order of `shown`.
+const names = [_][]const u8{ "kinds", "entities", "data" };
 
 fn list(p: *Debug, ui: Ui.View) void {
     switch (p.showing) {
         0 => p.listed(ui, 0, takeKinds, "No components declared."),
-        else => p.listed(ui, 1, takeEntities, "The scene is empty."),
+        1 => p.listed(ui, 1, takeEntities, "The scene is empty."),
+        else => p.listed(ui, 2, takeData, "No plugin has any."),
     }
 }
 
@@ -189,7 +252,7 @@ fn setShowing(p: *Debug, to: u32) void {
     p.showing = to;
 }
 
-/// The epoch and the views open, the oldest of which holds back reuse, as the line above the table.
+/// The epoch and open views. The oldest view holds back reuse.
 fn say(p: *Debug, f: W.SceneFigures) !void {
     const a = p.shared.a;
     p.said.clearRetainingCapacity();
@@ -211,7 +274,7 @@ fn takeKinds(p: *Debug) anyerror!void {
     }
 }
 
-/// Lists them again if any came or went. Values are read as rows are drawn.
+/// Lists entities again if any came or went. Values are read as drawn.
 fn takeEntities(p: *Debug) anyerror!void {
     p.read.clearRetainingCapacity();
     _ = p.reading.reset(.retain_capacity);
@@ -225,20 +288,80 @@ fn takeEntities(p: *Debug) anyerror!void {
     p.listed_at = null;
     p.entities.restart();
     const a = p.entities.arena.allocator();
-    var labels: std.hash_map.Auto(W.EntityId, []const u8) = .empty;
-    defer labels.deinit(p.shared.a);
-    for (view.entities()) |one| try labels.put(p.shared.a, one.entity, try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() }));
+    try p.listLabels(a, view);
     for (view.types()) |one| {
         const component = try p.entities.text(one.name.slice());
         for (view.havingNamed(component)) |entity| {
-            const label = labels.get(entity) orelse continue;
+            const label = p.labels.get(entity) orelse continue;
             try p.entities.add(.{ .key = listing.keyOf(.{ @backingInt(entity), component }), .panel = p, .entity = entity, .label = label, .component = component });
         }
     }
     p.listed_at = changes;
 }
 
-/// `entity`'s `component`, or null without a value yet. Lasts until the next refresh.
+fn listLabels(p: *Debug, a: std.mem.Allocator, view: W.SceneView) !void {
+    p.labels.clearRetainingCapacity();
+    for (view.entities()) |one| try p.labels.put(p.shared.a, one.entity, try std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(one.entity), one.name.slice() }));
+}
+
+/// Its number, then its name if it has one.
+fn labelOf(a: std.mem.Allocator, scene: W.Scene, view: W.SceneView, entity: W.EntityId) ![]const u8 {
+    const name = if (scene.components(W.Name).read(view, entity)) |x| x.text.slice() else "";
+    return std.fmt.allocPrint(a, "{d} {s}", .{ @backingInt(entity), name });
+}
+
+/// Lists the data again if any came or went, which the scene's `changes` doesn't count.
+fn takeData(p: *Debug) anyerror!void {
+    p.read_data.clearRetainingCapacity();
+    _ = p.reading.reset(.retain_capacity);
+    const api = p.shared.api.scene();
+    const view = api.view();
+    if (view.table == null) return;
+    defer view.drop();
+    var h: std.hash.Wyhash = .init(view.changes());
+    const f = api.figures();
+    try p.say(f);
+    for (f.data.slice()) |one| {
+        h.update(one.plugin.slice());
+        h.update(one.type.slice());
+        h.update(std.mem.sliceAsBytes(one.entities.slice()));
+    }
+    const now = h.final();
+    if (p.data_of == now) return;
+    p.data_of = null;
+    p.data.restart();
+    const a = p.data.arena.allocator();
+    p.labels.clearRetainingCapacity();
+    // The last is gone by now
+    for (api.figures().data.slice()) |one| {
+        const plugin = try p.data.text(one.plugin.slice());
+        const name = try p.data.text(one.type.slice());
+        for (one.entities.slice()) |entity| {
+            const label = try p.labels.getOrPut(p.shared.a, entity);
+            if (!label.found_existing) label.value_ptr.* = try labelOf(a, api, view, entity);
+            try p.data.add(.{ .key = listing.keyOf(.{ @backingInt(entity), plugin, name }), .panel = p, .entity = entity, .label = label.value_ptr.*, .plugin = plugin, .type = name, .bytes = one.bytes });
+        }
+    }
+    p.data_of = now;
+}
+
+/// Valid until the next refresh.
+fn dataOf(p: *Debug, r: DataRow) []const u8 {
+    const all = p.read_data.get(r.entity) orelse (p.readData(r.entity) catch return "");
+    for (all) |one| if (std.mem.eql(u8, one.type, r.type) and std.mem.eql(u8, one.plugin, r.plugin)) return one.value;
+    return "";
+}
+
+fn readData(p: *Debug, entity: W.EntityId) ![]const Data {
+    const a = p.reading.allocator();
+    const from = p.shared.api.scene().dataOf(entity);
+    const all = try a.alloc(Data, from.len);
+    for (all, from) |*to, x| to.* = .{ .type = try a.dupe(u8, x.type.slice()), .plugin = try a.dupe(u8, x.plugin.slice()), .value = try a.dupe(u8, x.value.slice()) };
+    try p.read_data.put(p.shared.a, entity, all);
+    return all;
+}
+
+/// Valid until the next refresh.
 fn readOf(p: *Debug, entity: W.EntityId, component: []const u8) ?Read {
     const all = p.read.get(entity) orelse (p.readAll(entity) catch return null);
     for (all) |one| if (std.mem.eql(u8, one.component, component)) return one;
@@ -257,7 +380,6 @@ fn readAll(p: *Debug, entity: W.EntityId) ![]const Read {
     return all;
 }
 
-/// Its fields with their values, in `a`.
 fn valueOf(a: std.mem.Allocator, c: W.ComponentInfo) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     for (c.values.slice(), 0..) |v, i| {

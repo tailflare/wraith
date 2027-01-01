@@ -1,5 +1,3 @@
-//! Wraith's log.
-
 const std = @import("std");
 const lines = @import("shared_log_lines");
 const described = @import("../Described.zig");
@@ -15,14 +13,14 @@ log: W.Log,
 /// Holds the last page's text while it's shown.
 arena: std.heap.ArenaAllocator,
 
-/// Where what hasn't been counted starts.
+/// Start of the lines not counted yet.
 next: u64 = 0,
 
-/// How many there have been since it was cleared, and how many of them errors.
+/// Lines and errors since it was cleared.
 count: u64 = 0,
 errors: usize = 0,
 
-/// Pages counted at once, so a long log's are over a few frames.
+/// Pages counted per frame, so a long log takes a few.
 const pages = 8;
 
 pub fn open(p: *Log, shared: *Shared) void {
@@ -39,7 +37,7 @@ pub fn close(p: *Log) void {
     p.arena.deinit();
 }
 
-/// Each frame, seen or not, as the status says how many errors there are.
+/// Call each frame, as the status bar shows the errors.
 pub fn follow(p: *Log) void {
     for (0..pages) |_| {
         const page = p.log.since(p.next);

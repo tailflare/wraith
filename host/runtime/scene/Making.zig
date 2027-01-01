@@ -1,4 +1,4 @@
-//! Entities made with `Scene.create`, which are there while they have `Created`, and what makes the game's objects for them.
+//! Entities made with `Scene.create`, which exist while they have `Created`, and what makes their game objects.
 
 const std = @import("std");
 const rt = @import("skry_rt_zig");
@@ -17,21 +17,21 @@ const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 const Error = Scene.Error;
 
-/// One that was created, there or not, as undo can bring it back with the same id.
+/// There or not, as undo can bring it back with the same id.
 pub const Created = struct {
     by: *const Tree.By,
     at: W.Transform,
 
-    /// What it's made from is one of these.
+    /// The component it's made from.
     kind: *Scene.Kind,
 
-    /// What its object was made from, and by what. Null if there's none that's ours to free.
+    /// Null if it has no object of ours to free.
     made: ?struct { from: *Stored, by: *Maker } = null,
 
-    /// What couldn't be made, which isn't tried again.
+    /// The value that failed, so it isn't tried again.
     tried: ?*Stored = null,
 
-    /// The last round its maker was asked in.
+    /// The last round its maker tried in.
     asked: u64 = 0,
 
     pub fn forgetMade(x: *Created) void {
@@ -51,10 +51,10 @@ pub const Created = struct {
     }
 };
 
-/// An object to free. Its handle's key is ours.
+/// An object to free. `key` is its handle's, and ours.
 pub const Gone = struct { entity: W.EntityId, key: []const u8 };
 
-/// A plugin's functions that make one kind, called where it says.
+/// A plugin's functions that make one kind, called in its phase.
 pub const Maker = struct {
     thing: Things.Thing,
     scene: *Scene,
@@ -64,15 +64,14 @@ pub const Maker = struct {
     when: W.When,
     given: Things.Callback(Given),
 
-    /// Its turn in each round.
     call: ?*Phases.Call = null,
 
-    /// Goes up each time, only there.
+    /// Counts its turns. Only used there.
     round: u64 = 0,
 
     // Under the scene's lock
 
-    /// Has room for all it made.
+    /// Always has room for everything it made.
     gone: std.ArrayList(Gone) = .empty,
 
     leaving: bool = false,
@@ -94,7 +93,6 @@ pub const Maker = struct {
             g.free.table.?.call(g.free.self, handle);
         }
 
-        /// Describes one.
         pub fn call(g: Given, args: struct { *Describing }) void {
             args[0].run(g.describe);
         }
@@ -106,7 +104,7 @@ pub const Maker = struct {
         }
     };
 
-    /// Owns the functions once made.
+    /// Takes ownership of the functions on success.
     pub fn create(handle: *const PluginScene.Handle, phase: *Phases.Phase, when: W.When, make_: Make, free_: Free, describe: Describe) error{ OutOfMemory, Closing }!Skry.Owned {
         const things = handle.of.things;
         const s = handle.of.scene;
@@ -122,7 +120,7 @@ pub const Maker = struct {
             .given = .init(things, .{ .make = make_, .free = free_, .describe = describe }),
         };
         errdefer m.given.forget();
-        // Nothing's asked of it till it's in the list
+        // Nothing is asked of it until it's in the list
         const call = try Phases.Call.create(things, phase, when, .init(m, turn), false);
         errdefer call.drop();
         m.call = call;
@@ -140,7 +138,7 @@ pub const Maker = struct {
         m.thing.drop();
     }
 
-    /// Another maker may do what one couldn't. Under the scene's lock.
+    /// Retries what failed, as another maker may manage. Call with the scene's lock held.
     fn tryAgain(m: *Maker) void {
         for (m.scene.created.values()) |*x| if (x.kind == m.kind) x.setTried(null);
     }
@@ -150,7 +148,7 @@ pub const Maker = struct {
         m.work();
     }
 
-    /// Frees what's to go, and makes what isn't there. In its phase.
+    /// Frees objects to remove, and makes missing ones. Runs in its phase.
     fn work(m: *Maker) void {
         if (!m.given.enter()) return;
         defer m.given.leave();
@@ -211,7 +209,7 @@ pub const Maker = struct {
         const c = &m.handle.component;
         const value = try x.from.as(room.arena.allocator(), c) orelse return m.fail(x, "it's from another version of the plugin");
         const made = m.given.invokeMethod("makeOne", .{ x.entity, value.ptr, x.at }) catch |err| {
-            // It can be there later
+            // It may be there later
             if (err == error.NotFound) return;
             const why = rt.explanation(m.thing.things.tasks.runtime, err);
             return m.fail(x, if (why.len > 0) why else @errorName(err));
@@ -264,7 +262,7 @@ pub const Maker = struct {
         try s.give(s.not_made_ones, x.entity, said);
     }
 
-    /// Whether the game has any of its. Under the scene's lock.
+    /// Whether the game has any of its objects. Call with the scene's lock held.
     fn hasAny(m: *const Maker) bool {
         if (m.gone.items.len > 0) return true;
         return for (m.scene.created.values()) |x| {
@@ -272,7 +270,7 @@ pub const Maker = struct {
         } else false;
     }
 
-    /// Frees all it made, where it made them.
+    /// Frees everything it made, in its phase.
     fn end(t: *Things.Thing) void {
         const m = t.as(Maker);
         const s = m.scene;
@@ -306,14 +304,14 @@ pub const Maker = struct {
     }
 };
 
-/// Adds an entity made from `from`, one of `k`.
+/// `from` is a value of `k`.
 fn create(s: *Scene, things: *const Things, k: *Scene.Kind, from: *Stored, at: W.Transform, by: *History.Pending) Error!W.EntityId {
     s.lock.lock();
     defer s.lock.unlock();
     return add(s, things, k, from, at, by);
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn add(s: *Scene, things: *const Things, k: *Scene.Kind, from: *Stored, at: W.Transform, by: *History.Pending) Error!W.EntityId {
     const who = try s.byOf(things.id);
     var value: W.Created = .{ .at = at };
@@ -354,14 +352,14 @@ pub fn createNamed(s: *Scene, things: *const Things, component: []const u8, at: 
     return add(s, things, k, from, at, by);
 }
 
-/// With no lock held.
+/// Call with no lock held.
 pub fn delete(s: *Scene, e: W.EntityId, by: *History.Pending) Error!void {
     {
         s.lock.lock();
         defer s.lock.unlock();
         if (!s.tree.has(e)) return error.NotFound;
         const kind = (s.created.getPtr(e) orelse return error.Invalid).kind;
-        // Undone from the last, so it's there before what's on it
+        // Undo goes backwards, so the entity is back before its components
         for (s.kinds.values()) |k| if (k != s.created_ones and k != kind) {
             if (k.edits.get(e)) |x| try by.note(.{ .system = &s.games, .of = .{ .component = .{ .kind = k, .entity = e } } }, .{ .before = x.to, .after = x.from }, false);
             if ((k.newest() orelse continue).kind == .state and k.wasSet(e) != null) try s.change(k, e, null, by);
@@ -376,7 +374,7 @@ pub fn delete(s: *Scene, e: W.EntityId, by: *History.Pending) Error!void {
 /// What an entity's made from, with a reference.
 const From = struct { kind: *Scene.Kind, value: *Stored };
 
-/// Without its place, and what names its parts.
+/// Without its transform, and what names its parts.
 pub fn duplicate(s: *Scene, things: *Things, e: W.EntityId, at: W.Transform, by: *History.Pending) Error!W.EntityId {
     const from = try fromOf(s, things, e) orelse return error.NotFound;
     defer from.value.unref();
@@ -406,7 +404,7 @@ pub fn duplicate(s: *Scene, things: *Things, e: W.EntityId, at: W.Transform, by:
     return to;
 }
 
-/// Null if nothing says.
+/// What `e` is made from, if anything says.
 fn fromOf(s: *Scene, things: *Things, e: W.EntityId) error{OutOfMemory}!?From {
     var makers: std.ArrayList(*Maker) = .empty;
     defer makers.deinit(s.a);
@@ -463,7 +461,7 @@ const Describing = struct {
     }
 };
 
-/// `clear`, if anything done was to what `things` added or applies, so none of it outlives that. True if it did.
+/// Calls `clear` if any change was to something `things` added or applies. True if it did.
 pub fn clearOf(s: *Scene, history: *History, things: *const Things) error{OutOfMemory}!bool {
     const Of = struct {
         scene: *Scene,
@@ -483,7 +481,7 @@ pub fn clearOf(s: *Scene, history: *History, things: *const Things) error{OutOfM
     return true;
 }
 
-/// Undoes all that was done to the scene, for good, and removes what was created. The game has its cameras back.
+/// Undoes everything for good, removes what was created, and gives the game its cameras back.
 pub fn clear(s: *Scene, history: *History) error{OutOfMemory}!void {
     s.controls.letGoOfAll();
     try history.undoAll(&.{ &s.state, &s.games });
@@ -491,7 +489,7 @@ pub fn clear(s: *Scene, history: *History) error{OutOfMemory}!void {
         const e = blk: {
             s.lock.lock();
             defer s.lock.unlock();
-            // The newest first, as nothing's under what it's in then
+            // Newest first, so children go before parents
             var i = s.created.count();
             while (i > 0) {
                 i -= 1;

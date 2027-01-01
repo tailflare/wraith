@@ -1,4 +1,4 @@
-//! Entities whose object the game freed, until they're attached to another, and what's reading or writing objects, which freeing one waits for.
+//! Entities whose object the game freed, and the calls using objects, which freeing waits for.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,22 +11,20 @@ const Detached = @This();
 
 lock: os.sync.Mutex = .{},
 
-/// Every `Use` there is.
 uses: ?*Use = null,
 
 waiters: ?*Waiter = null,
 
-/// How many of those there are, so a `Use` needn't look under the lock.
+/// Lets a `Use` skip the lock when nothing waits.
 waiting: os.atomic.Value(u32) = .init(0),
 
 all: std.array_hash_map.Auto(W.EntityId, Until) = .empty,
 
-/// Its count.
+/// The count of `all`, readable without the lock.
 count: os.atomic.Value(usize) = .init(0),
 
-/// When it's removed.
 const Until = struct {
-    /// Null for one that waits for as long as it takes.
+    /// Null to wait as long as it takes.
     pipeline: ?*const Phases.Pipeline,
 
     from: u64,
@@ -42,12 +40,12 @@ const Waiter = struct {
     next: ?*Waiter,
 };
 
-/// Calls to a plugin about entities' objects, on this thread. On its stack.
+/// Calls to a plugin about entities' objects. On its thread's stack.
 pub const Use = struct {
     of: *Detached,
     thread: u32,
 
-    /// For what's read. Null if it can't have text or slices.
+    /// For text and slices. Null if there can't be any.
     memory: ?Allocator,
 
     /// 0 for none.
@@ -77,7 +75,7 @@ pub const Use = struct {
         if (u.prev) |x| x.next = u.next else d.uses = u.next;
     }
 
-    /// False if its object's gone. Its object stays till `leave`.
+    /// False if its object is gone. Otherwise it stays until `leave`.
     pub fn enter(u: *Use, e: W.EntityId) bool {
         // Either this sees it's detached, or `waitOut` sees this
         u.entity.store(@backingInt(e), .seq_cst);
@@ -116,7 +114,7 @@ pub fn add(d: *Detached, a: Allocator, e: W.EntityId, pipeline: ?*const Phases.P
     d.count.store(d.all.count(), .seq_cst);
 }
 
-/// It's attached, or gone.
+/// Call when it's attached again, or gone.
 pub fn remove(d: *Detached, e: W.EntityId) void {
     if (d.count.load(.seq_cst) == 0) return;
     d.lock.lock();
@@ -125,7 +123,6 @@ pub fn remove(d: *Detached, e: W.EntityId) void {
     d.count.store(d.all.count(), .seq_cst);
 }
 
-/// One whose rounds are over.
 pub fn late(d: *Detached) ?W.EntityId {
     if (d.count.load(.seq_cst) == 0) return null;
     d.lock.lock();
@@ -135,7 +132,7 @@ pub fn late(d: *Detached) ?W.EntityId {
     } else null;
 }
 
-/// Waits for other threads' calls about `e` that are under way. No lock of the scene's can be held.
+/// Waits for other threads' calls about `e`. Hold none of the scene's locks.
 pub fn waitOut(d: *Detached, e: W.EntityId) void {
     var x: Waiter = .{ .next = null };
     const thread = os.thread.currentId();
@@ -155,7 +152,7 @@ pub fn waitOut(d: *Detached, e: W.EntityId) void {
     _ = d.waiting.fetchSub(1, .seq_cst);
 }
 
-/// The newest on this thread.
+/// This thread's newest.
 pub fn here(d: *Detached) ?*Use {
     const thread = os.thread.currentId();
     d.lock.lock();
@@ -166,7 +163,7 @@ pub fn here(d: *Detached) ?*Use {
     } else null;
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn isUsed(d: *const Detached, e: W.EntityId, except: u32) bool {
     var each = d.uses;
     while (each) |u| : (each = u.next) if (u.thread != except and u.entity.load(.seq_cst) == @backingInt(e)) return true;

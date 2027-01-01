@@ -1,4 +1,4 @@
-//! Mutes the game by hooking WASAPI, which every audio API ends in. Marks buffers as silent, and zeroes spatial sound.
+//! Mutes the game by hooking WASAPI, which every audio API uses. Silences buffers, and zeroes spatial sound.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,10 +18,10 @@ const EndUpdating = hook.Method(onEndUpdating);
 
 a: std.mem.Allocator,
 
-/// How many things have it muted.
+/// Active mutes.
 holds: os.atomic.Value(u32) = .init(0),
 
-/// The thread that plays ours, which is never silenced.
+/// Our sounds' thread, never muted.
 ours: os.atomic.Value(u32) = .init(0),
 
 hooked: bool = false,
@@ -29,7 +29,7 @@ hooked: bool = false,
 /// For `handed`.
 lock: os.sync.Mutex = .{},
 
-/// Spatial buffers given out in each thread's update.
+/// Spatial buffers from each thread's update.
 handed: std.ArrayList(Handed) = .empty,
 
 const Handed = struct { thread: u32, buffer: []u8 };
@@ -38,7 +38,7 @@ pub fn isOn(m: *const Mute) bool {
     return m.holds.load(.acquire) > 0;
 }
 
-/// On a thread with COM.
+/// Needs COM on this thread.
 pub fn install(m: *Mute) !void {
     const at = try wasapi.Methods.find();
     // Sound threads can't wait for a task
@@ -53,7 +53,7 @@ pub fn install(m: *Mute) !void {
     m.hooked = true;
 }
 
-/// False if a call never left a hook, and then it stays.
+/// False if a hook still has a call in it, so it can't be freed.
 pub fn deinit(m: *Mute) bool {
     m.holds.store(0, .release);
     var clear = true;
@@ -99,7 +99,6 @@ fn onEndUpdating(m: *Mute, original: @FieldType(A.ISpatialAudioObjectRenderStrea
 const tests = struct {
     const testing = std.testing;
 
-    /// Stands in for Windows'.
     const Fake = struct {
         var flags: u32 = 0;
         var bytes: [8]u8 = @splat(7);
@@ -123,7 +122,7 @@ const tests = struct {
     test "the game's buffers are silenced while it's on, and ours aren't" {
         var m: Mute = .{ .a = testing.allocator };
         defer m.handed.deinit(testing.allocator);
-        // None of them use the object they're called on
+        // The fakes ignore their object
         var object: usize = 0;
         _ = onRelease(&m, &Fake.release, @ptrCast(&object), 1, 1);
         try testing.expectEqual(1, Fake.flags);

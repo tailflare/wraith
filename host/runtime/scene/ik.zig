@@ -24,7 +24,7 @@ pub fn apply(a: Allocator, bones: []const W.Bone, chains: []const W.IkChain, wor
     return any;
 }
 
-/// What one chain turns its bones by, each in its own axes.
+/// The turns one chain gives its bones, in each bone's own axes.
 pub const Baking = struct {
     tip: W.PartId,
     turns: std.ArrayList(Turn) = .empty,
@@ -32,7 +32,7 @@ pub const Baking = struct {
     pub const Turn = struct { bone: W.PartId, by: math.Quatd };
 };
 
-/// `edits` with what `turns` do on top of them, in `a`.
+/// `edits` with `turns` on top, in `a`.
 pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Baking.Turn) error{OutOfMemory}![]const W.BoneOverride {
     var out: std.ArrayList(W.BoneOverride) = .empty;
     try out.appendSlice(a, edits);
@@ -41,7 +41,7 @@ pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Baking.
             if (e.bone == t.bone) break e;
         } else null;
         if (had) |e| {
-            // In place of the game's, with the game's turn, it has none to turn further
+            // Pinned with the game's rotation, so there's nothing to turn further
             if (e.mode != .onTop and e.rotation.get() == null) continue;
             e.rotation = .from(t.by.mul(e.rotation.get() orelse .identity).normalize());
         } else if (@abs(t.by.w) < 1 - 1e-7) {
@@ -105,7 +105,7 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
         if (next == at.len or at[next] != i) continue;
         const want = chain[next];
         next += 1;
-        // Only turned, so its length and size stay
+        // Only turned, so its length and size don't change
         var by = want.rotation().mul(world.rotation().conjugate()).normalize();
         if (weight < 1) by = Quatd.identity.slerp(by, weight).normalize();
         const undo = was.inverse() orelse continue;
@@ -130,13 +130,13 @@ fn turnAt(chain: []Mat4d, from: usize, q: Quatd) void {
     for (chain[from..]) |*c| c.* = c.mul(m);
 }
 
-/// Turns `chain[from..]` so `dir` points along `to`. Nothing if either's zero.
+/// Turns `chain[from..]` so `dir` points along `to`. Does nothing if either is zero.
 fn turnToward(chain: []Mat4d, from: usize, dir: Vec3d, to: Vec3d) void {
     if (dir.lengthSq() < tiny * tiny or to.lengthSq() < tiny * tiny) return;
     turnAt(chain, from, .between(dir.normalize(), to.normalize()));
 }
 
-/// Any direction at right angles to `v`, which is 1 long.
+/// `v` must be 1 long.
 fn anyPerpendicular(v: Vec3d) Vec3d {
     const c = Vec3d.unit_x.cross(v);
     return if (c.lengthSq() > tiny) c.normalize() else Vec3d.unit_y.cross(v).normalize();
@@ -153,11 +153,11 @@ fn twoBone(chain: []Mat4d, target: Vec3d, pole: ?Vec3d) void {
     const far = target.distance(a);
     if (upper < tiny or lower < tiny or far < tiny) return;
     const reach = std.math.clamp(far, @abs(upper - lower), upper + lower);
-    // The middle's inside angle for that reach
+    // The middle joint's inside angle for that reach
     const want = std.math.acos(std.math.clamp((upper * upper + lower * lower - reach * reach) / (2 * upper * lower), -1, 1));
     const u = a.sub(b).normalize();
     const w = c.sub(b).normalize();
-    // At right angles to `u` in the bend's plane, on the side it bends now, else away from the pole
+    // Perpendicular to `u` in the bend's plane, on its current side, or away from the pole if it's straight
     var v = w.sub(u.scale(w.dot(u)));
     if (v.lengthSq() < tiny) {
         const away = if (pole) |p| b.sub(p).normalize() else Vec3d.zero;
@@ -173,11 +173,11 @@ fn twoBone(chain: []Mat4d, target: Vec3d, pole: ?Vec3d) void {
     const from = mid.sub(axis.scale(mid.dot(axis)));
     const to = toward.sub(axis.scale(toward.dot(axis)));
     if (from.length() < tiny or to.length() < tiny) return;
-    // Round that line itself, as the short way between them is any way when they're opposite
+    // Round that line, as the shortest turn is ambiguous when they're opposite
     turnAt(chain, 0, .fromAxisAngle(axis, std.math.atan2(axis.dot(from.cross(to)), from.dot(to))));
 }
 
-/// From the bone above the tip back to the root, each turned to put the tip on the line to the target.
+/// From the bone above the tip to the root, turns each so the tip is in line with the target.
 fn ccd(chain: []Mat4d, target: Vec3d, iterations: u32, tolerance: f64) void {
     const tip = chain.len - 1;
     for (0..@max(iterations, 1)) |_| {
@@ -191,7 +191,7 @@ fn ccd(chain: []Mat4d, target: Vec3d, iterations: u32, tolerance: f64) void {
     }
 }
 
-/// Joints moved to the target and back to the root, keeping their lengths, then bones turned to them.
+/// Moves joints to the target and back to the root, keeping their lengths, then turns the bones to match.
 fn fabrik(a: Allocator, chain: []Mat4d, target: Vec3d, iterations: u32, tolerance: f64) error{OutOfMemory}!void {
     const n = chain.len;
     if (n < 2) return;
@@ -207,7 +207,7 @@ fn fabrik(a: Allocator, chain: []Mat4d, target: Vec3d, iterations: u32, toleranc
     }
     const root = p[0];
     if (target.distance(root) >= total) {
-        // Out of reach, so straight at it
+        // Out of reach, so point straight at it
         for (long, 0..) |x, i| p[i + 1] = p[i].add(towards(p[i], target, p[i + 1]).scale(x));
     } else for (0..@max(iterations, 1)) |_| {
         if (p[n - 1].distance(target) <= tolerance) break;
@@ -226,7 +226,7 @@ fn fabrik(a: Allocator, chain: []Mat4d, target: Vec3d, iterations: u32, toleranc
     }
 }
 
-/// The way from `from` to `to`, or to `fallback` when they're the same place.
+/// The direction from `from` to `to`, or `fallback` if they're the same place.
 fn towards(from: Vec3d, to: Vec3d, fallback: Vec3d) Vec3d {
     const d = to.sub(from);
     if (d.length() > tiny) return d.normalize();
@@ -234,7 +234,7 @@ fn towards(from: Vec3d, to: Vec3d, fallback: Vec3d) Vec3d {
     return if (f.length() > tiny) f.normalize() else Vec3d.unit_x;
 }
 
-/// Only the last of it.
+/// Turns only the last bone.
 fn lookAt(chain: []Mat4d, target: Vec3d, axis: Vec3d) void {
     const last = chain.len - 1;
     turnToward(chain, last, chain[last].transformDir(axis), target.sub(pos(chain, last)));
@@ -269,7 +269,7 @@ const tests = struct {
         for (&bones, &worlds, 0..) |*b, *w, i| {
             b.* = .{ .id = id(i + 1), .name = .empty, .parent = if (i == 0) .none else .from(@as(u32, @intCast(i - 1))) };
             const x: f64 = @floatFromInt(i);
-            // Each turned and sized its own way, as a game's are
+            // Each has its own turn and size, like in a game
             w.* = .transform(.init(x, if (i % 2 == 0) 0.1 else 0, 0), .fromAxisAngle(.unit_y, x), .splat(1 + x));
         }
         return .{ .bones = bones, .worlds = worlds };
@@ -295,7 +295,7 @@ const tests = struct {
                 try testing.expect(pos(&worlds, 1).approxEql(pos(&arm.worlds, 1), 1e-4));
                 try expectLengths(&arm.worlds, &worlds);
             }
-            // Out of reach it points straight at it
+            // Out of reach, it points straight at the target
             var worlds = arm.worlds;
             _ = try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], .init(1, 100, 0))}, &worlds, null);
             try testing.expect(pos(&worlds, x[1]).sub(pos(&worlds, 1)).normalize().approxEql(.unit_y, 0.05));

@@ -10,18 +10,18 @@ a: std.mem.Allocator,
 stream: *Stream,
 info: root.Info,
 
-/// Puts its channels in Windows' order, from Vorbis'.
+/// From Vorbis' channel order to Windows'.
 reorders: bool = true,
 
-/// The next frame it gives, or null after a failed seek.
+/// The next frame to read, or null after a failed seek.
 at: ?u64 = 0,
 
-/// Stays where it is, as libvorbis points into it.
+/// Must not move, as libvorbis points into it.
 const Stream = struct {
     ogg: c.OggVorbis_File,
     file: []const u8,
 
-    /// Where in `file` it reads next.
+    /// Where it reads next in `file`.
     place: usize = 0,
 
     fn from(p: ?*anyopaque) *Stream {
@@ -56,9 +56,9 @@ const Stream = struct {
     }
 };
 
-/// `file` has to last until `close`. libvorbis' own memory is the C library's.
+/// `file` must last until `close`. libvorbis allocates with the C library.
 pub fn open(a: std.mem.Allocator, file: []const u8) root.Error!Vorbis {
-    // It tells where it is by a `long`
+    // libvorbis takes positions as a `long`
     if (file.len > std.math.maxInt(c_long)) return error.Unsupported;
     const s = try a.create(Stream);
     errdefer a.destroy(s);
@@ -82,7 +82,6 @@ pub fn close(v: *Vorbis) void {
     v.a.destroy(v.stream);
 }
 
-/// As `Decoder.read`.
 pub fn read(v: *Vorbis, at: u64, out: []f32) usize {
     if (at >= v.info.length) return 0;
     const ogg = &v.stream.ogg;
@@ -100,7 +99,7 @@ pub fn read(v: *Vorbis, at: u64, out: []f32) usize {
         // A damaged part is skipped
         if (n == c.OV_HOLE) continue;
         if (n <= 0) break;
-        // Another stream after the first can have its own
+        // A later stream can have other channels
         const said: *c.vorbis_info = c.ov_info(ogg, link) orelse break;
         if (said.channels != channels) break;
         for (0..@intCast(n)) |i| {
@@ -113,7 +112,7 @@ pub fn read(v: *Vorbis, at: u64, out: []f32) usize {
     return done;
 }
 
-/// Where each of Windows' channels is in Vorbis' order, which puts the middle one second. Null where they're the same.
+/// The index in Vorbis' order of each of Windows' channels. Null if they're the same.
 fn orderOf(channels: u16) ?[]const u8 {
     return switch (channels) {
         3 => &.{ 0, 2, 1 },
@@ -125,7 +124,7 @@ fn orderOf(channels: u16) ?[]const u8 {
     };
 }
 
-/// What `reorder` puts them in, or 0 for the usual.
+/// After `reorder`. 0 for the usual ones.
 pub fn speakersOf(channels: u16) u32 {
     return switch (channels) {
         3 => 0x7,
@@ -135,7 +134,7 @@ pub fn speakersOf(channels: u16) u32 {
     };
 }
 
-/// To Windows' order.
+/// From Vorbis' order to Windows'.
 pub fn reorder(channels: u16, samples: []f32) void {
     const order = orderOf(channels) orelse return;
     var at: usize = 0;

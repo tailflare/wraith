@@ -18,13 +18,13 @@ const Audio = @This();
 
 const log = std.log.scoped(.audio);
 
-/// For Windows' own sounds, read on our thread.
+/// For Windows' own sounds, on our thread.
 const io = std.Io.Threaded.global_single_threaded.io();
 
-/// How often to refill playing sounds. A stream holds four times as much.
+/// How often to refill sounds. A stream's buffer holds four times this.
 const fill_ms = 50;
 
-/// How long to wait before trying to mute again, like without speakers.
+/// Wait before muting again, as without speakers.
 const retry_ms = 2000;
 
 a: std.mem.Allocator,
@@ -32,18 +32,18 @@ mute: Mute,
 wake: os.sync.Signal = .{},
 stopping: os.atomic.Value(bool) = .init(false),
 
-/// The mute's trouble has been logged. Our thread's.
+/// A failed mute was logged. Our thread only.
 complained: bool = false,
 
-/// For what follows, and what each voice says is under it.
+/// For the fields below and the voices' state.
 lock: os.sync.Mutex = .{},
 
-/// How many times the game was unmuted, which ends the mutes from before.
+/// Each unmute ends every earlier mute.
 unmutes: u32 = 0,
 
 thread: ?os.thread.Thread = null,
 
-/// What's playing or paused, each with a reference. Only our thread takes them out.
+/// Playing and paused, with references. Only our thread removes them.
 voices: std.ArrayList(*Voice) = .empty,
 
 /// Null if the player turned it off.
@@ -70,7 +70,7 @@ pub fn init(a: std.mem.Allocator) Audio {
     return .{ .a = a, .mute = .{ .a = a } };
 }
 
-/// Once no plugin's left. False if a call never left a hook, and then it stays.
+/// Call once no plugins are left. False if a hook still has a call in it, so it can't be freed.
 pub fn deinit(x: *Audio) bool {
     x.stopping.store(true, .release);
     if (x.thread) |t| {
@@ -81,7 +81,7 @@ pub fn deinit(x: *Audio) bool {
     return x.mute.deinit();
 }
 
-/// Has our thread look again, starting it if need be. Under the lock.
+/// Wakes our thread, or starts it. Under the lock.
 fn tell(x: *Audio) error{SystemResources}!void {
     if (x.thread == null) x.thread = try os.thread.spawn("Wraith audio", x, run);
     x.wake.set();
@@ -104,7 +104,6 @@ fn run(x: *Audio) void {
     _ = x.stepAll();
 }
 
-/// Whether any are still playing.
 fn stepAll(x: *Audio) bool {
     var playing = false;
     var i: usize = 0;
@@ -120,14 +119,14 @@ fn stepAll(x: *Audio) bool {
             if (!v.isPaused()) playing = true;
             continue;
         }
-        // Here, as one that's moved can be back in the list already
+        // Closed here, as a moved voice can be listed again already
         if (v.stream) |*s| s.close();
         v.stream = null;
         v.thing.unref();
     }
 }
 
-/// False if it should be tried again.
+/// False to try again later.
 fn hookMute(x: *Audio) bool {
     x.mute.install() catch |err| {
         if (!x.complained) log.warn("can't mute the game yet: {t}", .{err});
@@ -137,7 +136,7 @@ fn hookMute(x: *Audio) bool {
     return true;
 }
 
-/// Has our thread play `v`. Under the lock.
+/// Plays `v` on our thread. Under the lock.
 pub fn list(x: *Audio, v: *Voice) error{ OutOfMemory, SystemResources, Closing }!void {
     if (v.is_stopped) return error.Closing;
     try x.voices.ensureUnusedCapacity(x.a, 1);
@@ -147,7 +146,7 @@ pub fn list(x: *Audio, v: *Voice) error{ OutOfMemory, SystemResources, Closing }
     x.voices.appendAssumeCapacity(v);
 }
 
-/// A plugin's `Things`, as its `Wraith.Audio`.
+/// A plugin's `Things`, for its `Wraith.Audio`.
 pub const Api = opaque {
     fn things(p: *Api) *Things {
         return @ptrCast(@alignCast(p));
@@ -214,7 +213,6 @@ pub const Api = opaque {
     }
 };
 
-/// The game silenced for a plugin.
 const Muting = struct {
     thing: Things.Thing,
 
@@ -325,7 +323,7 @@ const tests = struct {
         try h.init(true);
         defer h.deinit();
         const x = h.plugins[0].audio();
-        // Two of mono: a quarter and an eighth
+        // Mono layers of a quarter and an eighth
         const bytes = comptime stereo: {
             const file = audio.Wav.made(1, 16, 8000, &.{ 0, 0x20, 0, 0x10 });
             var all = file[0..file.len].*;
@@ -367,7 +365,7 @@ const tests = struct {
         try till(nothing);
         nothing.drop();
         try testing.expectEqual(1, none.drops.load(.acquire));
-        // One that's paused has nobody to resume it
+        // Dropping a paused sound ends it
         var paused: Counting = .{ .length = 800, .runtime = h.runtime };
         (try x.play(.from(&paused), .{ .isPaused = true })).drop();
         try testing.expectEqual(1, paused.drops.load(.acquire));

@@ -24,45 +24,44 @@ marks: std.ArrayList(*[chunk]os.atomic.Value(u64)) = .empty,
 /// Slots whose entity had no value when last read. Under the scene's lock.
 missing: std.DynamicBitSetUnmanaged = .{},
 
-/// The number of the frame's round.
+/// The next frame's number.
 round: os.atomic.Value(u64) = .init(1),
 
-/// How long a read keeps a value updating. Covers many frames, as readers run at their own pace.
+/// Each is many frames. A value updates for a beat or two after it's read, as readers run at their own pace.
 beat: os.atomic.Value(u64) = .init(2),
 
-/// The newest, null while nothing reads.
+/// Null while nothing reads.
 current: os.atomic.Value(?*Frame) = .init(null),
 
-/// The beat any was last read in, and the one every one was last wanted in.
+/// The last beats any value was read in, and `wantAll` was called in.
 wanted: os.atomic.Value(u64) = .init(0),
 
 all: os.atomic.Value(u64) = .init(0),
 
 // Under the scene's lock
 
-/// How many panels show each entity's. They stay updated even out of sight, so a rebuilt panel never lacks one.
+/// How many panels show each entity. These update even out of sight, so a rebuilt panel always has a value.
 shown: std.array_hash_map.Auto(W.EntityId, u32) = .empty,
 
 spare: std.ArrayList(*Frame) = .empty,
 retired: std.ArrayList(*Frame) = .empty,
 
-/// How many readers have the entity in this slot.
 const Slot = struct { at: u32, readers: u32 };
 
 const chunk = 256;
 
 pub const Frame = struct {
-    /// The round it was written in, used as each value's generation.
+    /// The round it was written in.
     number: u64 = 0,
 
     entries: std.ArrayList(Entry) = .empty,
     bytes: std.array_list.Aligned(u8, .@"16") = .empty,
     stride: usize = 0,
 
-    /// Space for its values' lists, reused.
+    /// Reused space for its values' lists.
     rooms: list.Rooms = .{},
 
-    /// The one it was replaced in.
+    /// The epoch it was replaced in.
     epoch: u64 = 0,
 
     pub fn at(f: *const Frame, i: usize) ?dyn.Value {
@@ -72,8 +71,14 @@ pub const Frame = struct {
     }
 };
 
-/// Whose it is if it was read, and how its value's laid out. Null for one that has none.
-pub const Entry = struct { entity: W.EntityId, of: ?*const Component };
+/// `of` is null if the entity had no value.
+pub const Entry = struct {
+    entity: W.EntityId,
+    of: ?*const Component,
+
+    /// The round its value last changed in, its generation.
+    since: u64 = 0,
+};
 
 pub const Found = struct { value: dyn.Value, generation: u64 };
 
@@ -111,10 +116,10 @@ pub fn read(l: *Live, entity: W.EntityId) ?Found {
     l.want(&l.wanted);
     const f = l.current.load(.acquire) orelse return null;
     if (i >= f.entries.items.len or f.entries.items[i].entity != entity) return null;
-    return .{ .value = f.at(i) orelse return null, .generation = f.number };
+    return .{ .value = f.at(i) orelse return null, .generation = f.entries.items[i].since };
 }
 
-/// As `read`, but doesn't keep it updating.
+/// Like `read`, but doesn't keep it updating.
 pub fn peek(l: *Live, entity: W.EntityId) ?dyn.Value {
     const i = blk: {
         l.lock.lockShared();
@@ -126,7 +131,7 @@ pub fn peek(l: *Live, entity: W.EntityId) ?dyn.Value {
     return f.at(i);
 }
 
-/// Reads every one for the next frames, in turns over a few of them. Any thread.
+/// Keeps every value updating for a while, in turns over a few frames. Any thread.
 pub fn wantAll(l: *Live) void {
     l.want(&l.all);
 }
@@ -136,7 +141,7 @@ fn want(l: *const Live, mark: *os.atomic.Value(u64)) void {
     if (mark.load(.monotonic) != beat) mark.store(beat, .release);
 }
 
-/// Whether `mark` is of this beat or the one before.
+/// From this beat or the one before.
 pub fn isWanted(l: *const Live, mark: *const os.atomic.Value(u64)) bool {
     return mark.load(.acquire) + 1 >= l.beat.load(.acquire);
 }
@@ -145,7 +150,7 @@ pub fn isRead(l: *const Live, slot: u32) bool {
     return l.isWanted(&l.marks.items[slot / chunk][slot % chunk]);
 }
 
-// What follows is under the scene's lock
+// Call the rest with the scene's lock held
 
 pub fn show(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!void {
     const n = try l.shown.getOrPutValue(a, entity, 0);
@@ -158,7 +163,7 @@ pub fn hide(l: *Live, entity: W.EntityId) void {
     if (n.* == 0) _ = l.shown.swapRemove(entity);
 }
 
-/// The next beat, in which those that are shown are wanted again.
+/// The next beat, which wants the shown values again.
 pub fn beatOn(l: *Live) void {
     _ = l.beat.fetchAdd(1, .acq_rel);
     for (l.shown.keys()) |entity| {
@@ -168,9 +173,9 @@ pub fn beatOn(l: *Live) void {
     }
 }
 
-/// Where a reader's to put `entity`'s.
+/// The slot for a reader to put `entity`'s value in.
 pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32 {
-    // Room for every slot there is, so freeing one can't fail, and a mark for each
+    // Room for every slot, so freeing one can't fail, and a mark for each
     try l.free.ensureTotalCapacity(a, l.size + 1);
     l.lock.lock();
     defer l.lock.unlock();
@@ -195,7 +200,7 @@ pub fn slotOf(l: *Live, a: Allocator, entity: W.EntityId) error{OutOfMemory}!u32
     return i;
 }
 
-/// A reader of `entity` is gone.
+/// Call when a reader of `entity` is gone.
 pub fn release(l: *Live, entity: W.EntityId) void {
     l.lock.lock();
     defer l.lock.unlock();
@@ -206,7 +211,7 @@ pub fn release(l: *Live, entity: W.EntityId) void {
     _ = l.slots.remove(entity);
 }
 
-/// Each entity that has one there, in `a`. Any thread.
+/// Every entity with a slot, in `a`. Any thread.
 pub fn those(l: *Live, a: Allocator) error{OutOfMemory}![]W.EntityId {
     l.lock.lockShared();
     defer l.lock.unlockShared();
@@ -225,17 +230,25 @@ pub fn mayHave(l: *const Live, entity: W.EntityId) bool {
     return !l.missing.isSet((l.slots.get(entity) orelse return false).at);
 }
 
-/// An entity whose value's as it was in the last frame.
+/// Marks slot `i` of `f` as `entity`'s. Call before `f` is the newest.
+pub fn put(l: *const Live, f: *Frame, i: usize, entity: W.EntityId, c: *const Component) void {
+    const to = &f.entries.items[i];
+    to.* = .{ .entity = entity, .of = c, .since = f.number };
+    const was = l.current.raw orelse return;
+    if (i >= was.entries.items.len or was.entries.items[i].entity != entity) return;
+    if (c.same(was.at(i) orelse return, f.at(i).?)) to.since = was.entries.items[i].since;
+}
+
 pub const Carried = struct { entity: W.EntityId, slot: u32 };
 
-/// Has `f` have what the newest does of each of `all` that wasn't read into it.
+/// Copies the newest frame's values of `all` that weren't read into `f`.
 pub fn carry(l: *const Live, f: *Frame, all: []const Carried) void {
     const was = l.current.raw orelse return;
     for (all) |one| {
         const i = one.slot;
         if (i >= was.entries.items.len or @backingInt(f.entries.items[i].entity) != 0) continue;
         const e = was.entries.items[i];
-        // The slot was another's
+        // The slot had another entity then
         if (e.entity != one.entity) continue;
         f.entries.items[i] = e;
         if (e.of == null) continue;
@@ -261,9 +274,9 @@ pub fn count(l: *const Live) usize {
     return l.slots.count();
 }
 
-/// An empty frame to write to, for values up to `stride` big, with `lists` in them.
+/// An empty frame, for values up to `stride` bytes, with `lists` in them.
 pub fn begin(l: *Live, a: Allocator, stride: usize, lists: []const list.Field) error{OutOfMemory}!*Frame {
-    // Room for every frame there is in each list, so moving one between them can't fail
+    // Room for every frame in each list, so moving one can't fail
     const frames = l.spare.items.len + l.retired.items.len + 2;
     try l.spare.ensureTotalCapacity(a, frames);
     try l.retired.ensureTotalCapacity(a, frames);
@@ -282,7 +295,7 @@ pub fn begin(l: *Live, a: Allocator, stride: usize, lists: []const list.Field) e
     return f;
 }
 
-/// `f`'s now, and the one before's retired in `epoch`.
+/// Makes `f` the newest, and retires the one before in `epoch`.
 pub fn finish(l: *Live, f: *Frame, epoch: u64) void {
     if (l.current.swap(f, .acq_rel)) |was| {
         was.epoch = epoch;
@@ -290,14 +303,14 @@ pub fn finish(l: *Live, f: *Frame, epoch: u64) void {
     }
 }
 
-/// There's none now, as nothing reads it.
+/// Retires the newest frame, as nothing reads it.
 pub fn clear(l: *Live, epoch: u64) void {
     const was = l.current.swap(null, .acq_rel) orelse return;
     was.epoch = epoch;
     l.retired.appendAssumeCapacity(was);
 }
 
-/// Frames retired before `oldest`, the epoch of the oldest view open, are used again.
+/// Reuses frames retired before `oldest`, the oldest open view's epoch.
 pub fn reclaim(l: *Live, oldest: u64) void {
     var i: usize = 0;
     while (i < l.retired.items.len) {
@@ -311,7 +324,6 @@ pub fn reclaim(l: *Live, oldest: u64) void {
     }
 }
 
-/// Each that has one in the newest frame.
 pub fn each(l: *const Live) Each {
     return .{ .frame = l.current.raw };
 }
@@ -331,7 +343,7 @@ pub const Each = struct {
     }
 };
 
-/// Retired frames waiting for views, and the oldest and newest epochs they're in.
+/// Retired frames waiting for views, and their oldest and newest epochs.
 pub fn waiting(l: *const Live) struct { count: u32, oldest: u64, newest: u64 } {
     var oldest: u64 = 0;
     var newest: u64 = 0;

@@ -1,4 +1,4 @@
-//! The visible instructions and a few around them. Decoded again as the view moves, and twice a second for live code.
+//! The visible instructions and a few around them. Live code is decoded twice a second.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -11,12 +11,10 @@ shared: *Shared,
 arena: std.heap.ArenaAllocator,
 all: std.ArrayList(Line) = .empty,
 
-/// Which of them is at the top.
 first: usize = 0,
 marks: Marks,
 made: ?Made = null,
 
-/// What they were made for.
 const Made = struct { top: usize, rows: usize, source: W.CodeSource, changes: u32, at: f64 };
 
 pub const Line = struct {
@@ -24,16 +22,15 @@ pub const Line = struct {
     is: enum {
         code,
 
-        /// A byte that isn't.
+        /// A byte that isn't code.
         data,
 
-        /// Up to the next 16 that might be read.
+        /// Can't be read, up to the next multiple of 16.
         unreadable,
     },
     size: usize,
     bytes: []const u8 = "",
 
-    /// The decoded instruction.
     text: []const u8 = "",
 
     flow: W.InstructionFlow = .next,
@@ -62,7 +59,6 @@ pub const Line = struct {
 
 /// An instruction's text, with its target's name in place of its address.
 pub const Parts = struct {
-    /// What it does, like `call`.
     word: []const u8,
 
     before: []const u8 = "",
@@ -83,7 +79,7 @@ pub const Parts = struct {
         try w.print("{s}{s}{s}{s}{s}", .{ p.word, space, p.before, p.name, p.after });
     }
 
-    /// Where `number` is in `text`, however many zeros it starts with.
+    /// Where `number` is in `text`, with any leading zeros.
     fn whereIs(text: []const u8, number: usize) ?[2]usize {
         var i: usize = 0;
         while (std.mem.findPos(u8, text, i, "0x")) |from| {
@@ -96,13 +92,13 @@ pub const Parts = struct {
     }
 };
 
-/// How far above the top instructions are looked for.
+/// Bytes above the top to look for instructions in.
 const back = 50;
 
-/// Seconds between decoding live code again.
+/// Seconds between decoding live code.
 const every = 0.5;
 
-/// Extra rows decoded past the visible ones, for moving the cursor down.
+/// Extra rows, for moving the cursor down.
 const spare = 4;
 
 pub fn init(shared: *Shared) Lines {
@@ -115,7 +111,6 @@ pub fn deinit(l: *Lines) void {
     l.marks.deinit();
 }
 
-/// Decodes `rows` rows from `top`, if needed.
 pub fn make(l: *Lines, top: usize, rows: usize, source: W.CodeSource, now: f64) void {
     const changes = l.shared.patches.changes.load(.monotonic);
     if (l.made) |m| {
@@ -126,11 +121,11 @@ pub fn make(l: *Lines, top: usize, rows: usize, source: W.CodeSource, now: f64) 
     l.all.clearRetainingCapacity();
     _ = l.arena.reset(.retain_capacity);
     l.first = 0;
-    // Out of memory, there are fewer
+    // Out of memory, so fewer
     l.decode(top, rows, source) catch {};
 }
 
-/// They're decoded again the next time they're needed.
+/// Decodes again when next needed.
 pub fn again(l: *Lines) void {
     l.made = null;
 }
@@ -145,7 +140,7 @@ fn decode(l: *Lines, top: usize, rows: usize, source: W.CodeSource) !void {
     try l.nameAll(source);
 }
 
-/// Adds the ones from `start`, if they end exactly at `top`.
+/// Adds instructions from `start`, if one ends exactly at `top`.
 fn above(l: *Lines, start: usize, top: usize, source: W.CodeSource) !bool {
     const got = l.shared.api.code().disassemble(start, back, source) catch return false;
     const all = got;
@@ -158,7 +153,7 @@ fn above(l: *Lines, start: usize, top: usize, source: W.CodeSource) !bool {
     return true;
 }
 
-/// Adds up to `most` from `at`, and gives where the next would be.
+/// Returns where the next would be.
 fn below(l: *Lines, at: usize, most: usize, source: W.CodeSource) !?usize {
     const got = l.shared.api.code().disassemble(at, @intCast(most), source) catch {
         const there = l.shared.api.memory().readAvailable(at, 1, source);
@@ -184,7 +179,6 @@ fn add(l: *Lines, one: W.Instruction) !void {
     });
 }
 
-/// Finds their targets' names and owners.
 fn nameAll(l: *Lines, source: W.CodeSource) !void {
     const all = l.all.items;
     if (all.len == 0) return;
@@ -200,13 +194,13 @@ fn nameAll(l: *Lines, source: W.CodeSource) !void {
     }
 }
 
-/// The address `by` rows from row `i`, down positive, as far as there are any below.
+/// The address `by` rows down from row `i`, at most the last.
 pub fn scrolled(l: *const Lines, i: usize, by: isize) usize {
     const all = l.all.items;
     if (all.len == 0) return l.made.?.top;
     const to = @as(isize, @intCast(i)) + by;
     if (to >= 0) return all[@min(@as(usize, @intCast(to)), all.len - 1)].address;
-    // Nothing before the first of them is code
+    // There's no code before the first row
     const more: usize = @intCast(-to);
     const first = all[0].address;
     return if (l.shared.api.memory().isReadable(first -| 1, 1)) first -| more else std.mem.alignForward(usize, first, 16) -| 16 * more;

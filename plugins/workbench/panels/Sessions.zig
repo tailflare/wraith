@@ -59,12 +59,11 @@ const Row = struct {
             0 => listing.words(a.title, b.title),
             1 => std.math.order(@backingInt(a.kind), @backingInt(b.kind)),
             2 => listing.words(a.language, b.language),
-            // The ones running the most first
             else => std.math.order(b.running, a.running),
         };
     }
 
-    /// A plugin's stops with its plugin.
+    /// A plugin's script stops with its plugin.
     fn stops(r: Row) bool {
         return r.kind != .plugin and r.state != .stopping;
     }
@@ -123,7 +122,6 @@ fn take(x: *Sessions) !void {
     });
 }
 
-/// In the Console.
 fn goOn(x: *Sessions, key: u64) void {
     const row = x.rows.find(key) orelse return;
     if (row.state == .running) x.shared.console = .{ .script = row.id };

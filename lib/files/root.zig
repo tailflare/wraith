@@ -1,4 +1,4 @@
-//! Files by relative path, read and written together: a folder's, or a zip's.
+//! The files of a folder or a zip, by relative path.
 
 const std = @import("std");
 
@@ -8,7 +8,7 @@ const Allocator = std.mem.Allocator;
 
 pub const File = zip.File;
 
-/// Relative, with names Windows can have between each `/`, none starting with a dot.
+/// Relative, split by `/`, with names Windows allows that don't start with a dot.
 pub fn isValid(path: []const u8) bool {
     if (path.len > 512) return false;
     var names = std.mem.splitScalar(u8, path, '/');

@@ -1,4 +1,4 @@
-//! Puts bone and blend shape overrides on what the game has written. Remembers what was put, as the game may not work it out again each frame. Posing allocates nothing.
+//! Puts bone and blend shape overrides over what the game wrote, and remembers them, as the game may not write again each frame. Posing allocates nothing.
 
 const std = @import("std");
 const list = @import("../collections/list.zig");
@@ -19,37 +19,36 @@ const W = wraith.Wraith;
 
 const Overriding = @This();
 
-/// How many writes are remembered, as Unreal swaps between arrays.
+/// Writes to remember, as Unreal swaps between arrays.
 const most = 4;
 
-/// How close a value has to be to one that was put to be it, from rounding.
+/// How close a value must be to one we put to count as it, for rounding.
 const same = 1e-5;
 
 const What = enum { bones, weights };
 
-/// Its entities, under the scene's lock.
+/// By entity. Under the scene's lock.
 all: std.array_hash_map.Auto(Applying.Key, *One) = .empty,
 
-/// One entity's bones or weights. Its round has it while it's busy.
+/// One entity's bones or weights. While busy, its round has it.
 const One = struct {
-    /// Whose edits it is.
     by: *Applying,
 
     bones: Last(Mat4d) = .{},
     weights: Last(f64) = .{},
 
-    /// Rounds left to put the game's back in each array, once its override's gone.
+    /// Rounds left to restore each array, once its override is gone.
     left: u32 = most,
 
-    /// The edits are in the game now, and come off later.
+    /// Edits are in the game, and come off later.
     is_on: bool = false,
 
     is_busy: bool = false,
 
-    /// Its entity went while it was busy.
+    /// Its entity was removed while it was busy.
     is_gone: bool = false,
 
-    /// Why it couldn't be put is in the log.
+    /// Already logged why it couldn't be put.
     is_said: bool = false,
 
     fn destroy(x: *One, a: Allocator) void {
@@ -59,14 +58,13 @@ const One = struct {
     }
 };
 
-/// What the game had, and what was last put there.
 fn Last(comptime T: type) type {
     return struct {
         const Self = @This();
 
         game: std.ArrayList(T) = .empty,
 
-        /// Not numbers where nothing was changed.
+        /// NaN where nothing was changed.
         puts: [most]std.ArrayList(T) = @splat(.empty),
 
         at: usize = 0,
@@ -76,7 +74,7 @@ fn Last(comptime T: type) type {
             for (&x.puts) |*p| p.deinit(a);
         }
 
-        /// Forgets all of it if there are more or fewer now.
+        /// Forgets everything if the count changed.
         fn fit(x: *Self, a: Allocator, n: usize) error{OutOfMemory}!void {
             if (x.game.items.len == n) return;
             try x.game.resize(a, n);
@@ -84,7 +82,7 @@ fn Last(comptime T: type) type {
             for (&x.puts) |*p| @memset(p.items, unset(T));
         }
 
-        /// The game's own of `now`'s item `i`, or null if that's what it is.
+        /// The game's value if `now` is one we put, or null if it's already the game's.
         fn gamesOf(x: *const Self, i: usize, now: T) ?T {
             for (&x.puts) |*p| if (isSame(p.items[i], now)) return x.game.items[i];
             return null;
@@ -124,7 +122,6 @@ fn kindOf(s: *const Scene, what: What) *Scene.Kind {
     return if (what == .bones) s.poses else s.weighings;
 }
 
-/// Puts on what `d` is to, for the entities of `g`.
 pub fn putAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!void {
     for (std.enums.values(What)) |what| for (try wanted(s, d, g, what)) |e| {
         const x = try open(s, d, what, e) orelse continue;
@@ -133,7 +130,6 @@ pub fn putAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
     }
 }
 
-/// Takes off what `d` has on, for the entities of `g`.
 pub fn takeAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!void {
     const a = g.arena.allocator();
     var on: std.ArrayList(Applying.Key) = .empty;
@@ -154,14 +150,14 @@ pub fn takeAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!v
     }
 }
 
-/// Whether anything of `x`'s is on. Under the scene's lock.
+/// Whether any of `x`'s overrides is on. Call with the scene's lock held.
 pub fn isOn(o: *const Overriding, d: *const Applying, x: *const Reader) bool {
     return for (o.all.keys(), o.all.values()) |key, y| {
         if (y.by == d and y.is_on and key.kind == x.handle.kind and x.attached.contains(key.entity)) break true;
     } else false;
 }
 
-/// Under the scene's lock.
+/// Call with the scene's lock held.
 pub fn forget(o: *Overriding, a: Allocator, key: Applying.Key) void {
     const x = o.all.get(key) orelse return;
     if (x.is_busy) {
@@ -172,7 +168,7 @@ pub fn forget(o: *Overriding, a: Allocator, key: Applying.Key) void {
     x.destroy(a);
 }
 
-/// Entities with an override, or one that's just gone, in `g`'s memory.
+/// Entities with an override, or that just lost it, in `g`'s memory.
 fn wanted(s: *Scene, d: *Applying, g: *Applying.Going, what: What) error{OutOfMemory}![]const W.EntityId {
     const a = g.arena.allocator();
     const k = kindOf(s, what);
@@ -242,7 +238,7 @@ fn put(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x:
             if (posed) |p| {
                 x.left = most;
                 const edits = p.override.bones.slice();
-                // Those are the game's from here on
+                // `once` edits are the game's own from here on
                 if (try s.isNewPose(entity, p.generation) and try posing.apply(a, p.bones, edits, to, .once)) {
                     s.lock.lock();
                     defer s.lock.unlock();
@@ -259,7 +255,7 @@ fn put(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x:
             // Before it's written, as another thread can ask what's on
             noteBones(s, d, x, to, game, to, now.from_world);
             write(s, a, w, entity, .{ .bones = .{ .to = to, .model = now.model } }, .apply, x);
-            // As it's read back, which rounding can change
+            // As read back, which rounding can change
             if (try poseOf(s, a, w, entity)) |after| if (after.bones.len == to.len) noteBones(s, d, x, to, game, after.bones, after.from_world);
         },
         .weights => {
@@ -318,14 +314,14 @@ fn take(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x
     }
 }
 
-/// A copy, aligned as a list's items are.
+/// A copy with a list's alignment.
 fn room(comptime T: type, a: Allocator, from: []const T) error{OutOfMemory}![]align(16) T {
     const out = try a.alignedAlloc(T, list.alignment, from.len);
     @memcpy(out, from);
     return out;
 }
 
-/// That `to` is in the game in place of `game`, where it's read back as `now`.
+/// Records that `to` is in the game over `game`, and reads back as `now`.
 fn noteBones(s: *Scene, d: *const Applying, x: *One, to: []const Mat4d, game: []const Mat4d, now: []const Mat4d, from_world: Mat4d) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -333,7 +329,7 @@ fn noteBones(s: *Scene, d: *const Applying, x: *One, to: []const Mat4d, game: []
     for (to, game, now, 0..) |t, g, m, i| x.bones.put(i, if (std.meta.eql(t, g)) null else m.mul(from_world));
 }
 
-/// Takes what's been put on `entity`'s bones off world-space `bones`, moving with `model`.
+/// Takes our overrides of `entity` off world-space `bones`, moving with `model`.
 pub fn takeOff(s: *Scene, entity: W.EntityId, model: Mat4d, bones: []Mat4d) void {
     const from_world = inverse(model);
     s.lock.lock();
@@ -345,13 +341,13 @@ pub fn takeOff(s: *Scene, entity: W.EntityId, model: Mat4d, bones: []Mat4d) void
     }
 }
 
-/// As it's read now, and what puts it in the space of its model.
+/// As read now, and what turns it into model space.
 const Pose = struct { bones: []const Mat4d, model: Mat4d, from_world: Mat4d };
 
 fn poseOf(s: *Scene, a: Allocator, w: *Reader, entity: W.EntityId) error{OutOfMemory}!?Pose {
     const now = try Stored.converted(a, try w.now(a, entity) orelse return null, s.pose_type) orelse return null;
     const p: *const W.Pose = @ptrCast(@alignCast(now.ptr));
-    // All zeros if it isn't given
+    // All zeros if the game doesn't give it
     const model = if (p.model.inverse() != null) p.model else Mat4d.identity;
     return .{ .bones = p.bones.items(), .model = model, .from_world = inverse(model) };
 }
@@ -370,7 +366,7 @@ const To = union(What) {
     weights: []align(16) f64,
 };
 
-/// Says why it can't the first time.
+/// Logs why it can't, the first time.
 fn write(s: *Scene, a: Allocator, w: *Reader, entity: W.EntityId, to: To, how: Reader.Way, x: *One) void {
     var l: list.List = switch (to) {
         inline else => |y| of: {

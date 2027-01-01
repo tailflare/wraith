@@ -16,7 +16,7 @@ pub fn deinit(x: *StopBar) void {
     x.arena.deinit();
 }
 
-/// Call each frame. Empty if nothing is stopped.
+/// Call each frame. Empty if no thread is stopped.
 pub fn build(x: *StopBar, ui: Ui.View) void {
     _ = x.arena.reset(.retain_capacity);
     x.describe(x.arena.allocator(), ui) catch {};

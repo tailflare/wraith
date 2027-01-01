@@ -14,7 +14,6 @@ const Bar = @This();
 b: *Workbench,
 arena: std.heap.ArenaAllocator,
 
-/// Held while its button has the game muted.
 muted: wraith.Skry.Owned = .none,
 
 pub fn init(b: *Workbench, a: std.mem.Allocator) Bar {
@@ -26,7 +25,7 @@ pub fn deinit(x: *Bar) void {
     x.arena.deinit();
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn build(x: *Bar, ui: Ui.View) void {
     _ = x.arena.reset(.retain_capacity);
     x.describe(x.arena.allocator(), ui) catch |err| x.b.file.fail(err);
@@ -112,7 +111,6 @@ fn showGames(b: *Workbench) void {
     b.panels.scene.cameras.showGames(b.tool);
 }
 
-/// Commands for the stopped thread, and for every breakpoint.
 fn debug(x: *Bar, a: std.mem.Allocator, menu: Ui.View) !void {
     const d = &x.b.shared.debugging;
     try d.describe(a, menu, true);
@@ -126,7 +124,7 @@ fn showStopped(b: *Workbench) void {
     b.shared.raise = &b.panels.stopped.view.page;
 }
 
-/// Mutes or unmutes the game, lit while anything has it muted.
+/// Lit while muted.
 fn mute(x: *Bar, row: Ui.View) void {
     const on = x.b.api.audio().isMuted();
     const tip = if (on) "Unmute the game" else "Mute the game until you click again or the game closes";

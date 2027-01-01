@@ -1,4 +1,4 @@
-//! The new file box: its kind, name and folder. Adds the extension. Tool thread only.
+//! The new file box. Adds the extension. Tool thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,18 +14,16 @@ const NewFile = @This();
 of: *Files,
 asking: bool = false,
 
-/// Of `kinds`. It stays for the next.
+/// Index in `kinds`, saved for the next file.
 kind: usize = 0,
 name: Text = .{},
 folder: Text = .{},
 
-/// The last one made.
 path: Text = .{},
 
-/// Why the typed text isn't valid, or empty.
 problem: Text = .{},
 
-/// How often the name's been given the keyboard.
+/// Times the name got the keyboard.
 asked: u32 = 0,
 
 const Kind = struct {
@@ -33,11 +31,11 @@ const Kind = struct {
     says: []const u8,
     icon: []const u8,
 
-    /// The extension, added after the name unless it's typed too.
+    /// Added unless it's typed.
     end: []const u8 = "",
     hint: []const u8,
 
-    /// What it has to begin with.
+    /// The file's starting contents.
     starts: enum { nothing, script, tweak, types } = .nothing,
 };
 
@@ -55,7 +53,6 @@ pub fn deinit(n: *NewFile) void {
     for ([_]*Text{ &n.name, &n.folder, &n.path, &n.problem }) |t| t.deinit();
 }
 
-/// For one in `folder`, to begin with.
 pub fn ask(n: *NewFile, folder: []const u8) void {
     const a = n.of.shared.a;
     if (n.asking) return;
@@ -66,11 +63,11 @@ pub fn ask(n: *NewFile, folder: []const u8) void {
     n.asked +%= 1;
 }
 
-/// Covers the whole window while it's open. `a` lasts until the next build.
+/// Covers the whole window while open.
 pub fn build(n: *NewFile, a: std.mem.Allocator, ui: Ui.View) !void {
     if (!n.asking) return;
     const d = ui.with(.{ .key = .from("new file"), .width = wide }).dialog("NEW FILE", .init(n, cancel));
-    // Its kinds are what Up and Down go through as the name's typed
+    // Up and Down in the name box pick a kind
     d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder(units.say(a, "Name, {c}{s}", .{ std.ascii.toLower(kinds[n.kind].hint[0]), kinds[n.kind].hint[1..] }), n.name.get(), .{
         .count = kinds.len,
         .height = kind_h,
@@ -112,7 +109,7 @@ fn moved(n: *NewFile, at: u64) void {
     n.problem.clear();
 }
 
-/// A click's only for its kind, and the name's typed next, so it doesn't leave that.
+/// A click only picks the kind. Enter makes the file.
 fn picked(n: *NewFile, one: Ui.FinderPick) void {
     n.moved(one.at);
     if (one.clicked) n.asked +%= 1 else n.finish();
@@ -140,7 +137,7 @@ fn finish(n: *NewFile) void {
     var arena: std.heap.ArenaAllocator = .init(shared.a);
     defer arena.deinit();
     const a = arena.allocator();
-    // Enter leaves it
+    // Enter drops the keyboard, so take it back
     n.asked +%= 1;
     if (trimmed(&n.name).len == 0) return;
     n.make(a) catch |err| n.problem.set(shared.a, switch (err) {
@@ -153,7 +150,6 @@ fn trimmed(t: *const Text) []const u8 {
     return std.mem.trim(u8, t.get(), " ");
 }
 
-/// Every folder that isn't empty.
 fn folders(n: *const NewFile, a: std.mem.Allocator) ![]const []const u8 {
     var all: std.ArrayList([]const u8) = .empty;
     for (n.of.paths) |path| for (path, 0..) |letter, i| if (letter == '/') {
@@ -205,7 +201,7 @@ fn begins(a: std.mem.Allocator, kind: *const Kind, path: []const u8) ![]const u8
     };
 }
 
-/// The title for the player: the quoted text, capitalized.
+/// The quoted name, capitalized.
 fn titled(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     const out = try a.dupe(u8, name);
     for (out) |*letter| switch (letter.*) {
@@ -217,7 +213,7 @@ fn titled(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     return out;
 }
 
-/// What a namespace can be called, each word of it with a capital.
+/// A valid namespace, each word capitalized.
 fn named(a: std.mem.Allocator, name: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var starts = true;

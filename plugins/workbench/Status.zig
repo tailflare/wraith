@@ -19,16 +19,12 @@ shared: *Shared,
 arena: std.heap.ArenaAllocator,
 families: Families,
 
-/// What knows the game's name.
 file: *File,
 
-/// What says how many errors there have been.
 log: *@import("panels/Log.zig"),
 
-/// The threads that are stopped.
 stopped: *Page,
 
-/// The game's frame count at the last check.
 frames: u64 = 0,
 at: ?u64 = null,
 drawing: bool = false,
@@ -47,7 +43,7 @@ fn look(s: *Status) void {
     s.at = now;
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn build(s: *Status, ui: Ui.View) void {
     s.look();
     _ = s.arena.reset(.retain_capacity);
@@ -85,26 +81,25 @@ fn describe(s: *Status, a: std.mem.Allocator, ui: Ui.View) !void {
         if (n > 0) say(line, tone, units.say(a, "{d} tweak{s} {s}", .{ n, plural(n), what }));
     }
     const working = try a.dupe(W.ProgressInfo, s.shared.api.tasks().allProgress());
-    // Asking for a plugin's title ends what the list had
+    // Asking for a plugin's title invalidates the list
     for (working) |*p| p.* = .{ .plugin = .from(try a.dupe(u8, p.plugin.slice())), .title = .from(try a.dupe(u8, p.title.slice())), .done = p.done, .total = p.total };
     for (working) |*p| say(line, .main, units.say(a, "{s}: {s}{s}", .{ units.whose(p.plugin.slice()), p.title.slice(), progressOf(a, p) }));
-    // The rest are at its right
     line.with(.{ .key = .from("room"), .grow = 1 }).text("");
     say(line, .soft, Environment.deviceName(s.shared));
     for (try a.dupe(W.FrameLoop, s.shared.loops.all()), 0..) |x, i| {
-        // The game's is there always, as it says when it isn't drawing
+        // The game's loop always shows, even when not drawing
         if (i == 0 or x.isDrawing) say(line, .soft, units.say(a, "{s} {d:.0} fps", .{ Loops.name(x), x.frames.stats().fps }));
     }
     say(line, .soft, units.say(a, "{s} pid {d}", .{ Environment.arch, std.os.windows.GetCurrentProcessId() }));
 }
 
-/// Like `, 43%`, or `, 12,345` if it can't say of how many.
+/// Like `, 43%`, or `, 12,345` if the total is unknown.
 fn progressOf(a: std.mem.Allocator, p: *const W.ProgressInfo) []const u8 {
     if (p.total.get()) |total| return units.say(a, ", {d}%", .{@min(p.done, total) * 100 / @max(total, 1)});
     return if (p.done > 0) units.say(a, ", {s}", .{units.count(a, p.done)}) else "";
 }
 
-/// Characters of the game's name shown, the rest in its tip.
+/// Characters of the game's name. The tip has the rest.
 const name_most = 30;
 
 fn short(a: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {

@@ -1,8 +1,7 @@
 namespace Wraith.Workbench;
 
-/// The workbench's Rendering mode.
 [Saved, Order(2)] struct Rendering {
-    /// By the size of the game's picture. Smaller takes less of the graphics card's memory.
+    /// Relative to the game's picture. Smaller uses less video memory.
     [Label("Size of each step's picture"), Range(0.125, 1), Step(0.125)]
     scale: f32 = 0.5,
 }

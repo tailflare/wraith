@@ -1,4 +1,4 @@
-//! What the game's textures and shaders are called, and what's known of them for Details.
+//! Names for the game's textures and shaders, and their text in Details.
 
 const std = @import("std");
 const Shared = @import("../../Shared.zig");
@@ -7,12 +7,12 @@ const Facts = @import("plugins_shared").Facts;
 const units = @import("plugins_shared").units;
 const W = @import("wraith").Wraith;
 
-/// Another at the same address has another, unless it's just like it.
+/// A new texture at the same address differs, unless it's identical.
 pub fn keyOf(t: *const W.SeenTexture) u64 {
     return listing.keyOf(.{ t.handle, t.size.width, t.size.height, t.levels, t.format.slice() });
 }
 
-/// Like `1024 x 512`, with its depth or layers if it has more than one.
+/// Like `1024 x 512`, plus depth or layers if there's more than one.
 pub fn sizeOf(a: std.mem.Allocator, t: *const W.SeenTexture) []const u8 {
     if (t.shape == .cube) return units.say(a, "{d} x {d} cube", .{ t.size.width, t.size.height });
     const more = @max(t.depth, t.layers);
@@ -58,7 +58,6 @@ fn timesOf(a: std.mem.Allocator, n: anytype) []const u8 {
     return if (n == 1) "Once" else units.say(a, "{s} times", .{units.count(a, n)});
 }
 
-/// `Pixel`, or `Unknown`.
 pub fn stageOf(s: *const W.SeenShader) []const u8 {
     return switch (s.stage.get() orelse return "Unknown") {
         .vertex => "Vertex",
@@ -82,7 +81,7 @@ fn codeOf(format: W.ShaderTarget) []const u8 {
     };
 }
 
-/// Empty for one made before Wraith came.
+/// Empty for one made before Wraith loaded.
 pub fn hashOf(a: std.mem.Allocator, s: *const W.SeenShader) []const u8 {
     return if (s.hash == 0) "" else units.say(a, "{X:0>16}", .{s.hash});
 }

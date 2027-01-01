@@ -8,7 +8,6 @@ const Checks = @This();
 
 project: W.Project,
 
-/// Has `all`.
 arena: std.heap.ArenaAllocator,
 all: []const W.FileProblem = &.{},
 changes: ?u32 = null,
@@ -21,7 +20,7 @@ pub fn deinit(x: *Checks) void {
     x.arena.deinit();
 }
 
-/// Call each frame. `changes` goes up when there's something new, and the old ones are gone.
+/// Call each frame. New results raise `changes` and free the old.
 pub fn follow(x: *Checks) void {
     const now = x.project.checks();
     if (x.changes == now) return;
@@ -31,14 +30,12 @@ pub fn follow(x: *Checks) void {
     x.all = (copied(x.arena.allocator(), x.project.problems()) catch return);
 }
 
-/// How many things are wrong in `path`.
 pub fn count(x: *const Checks, path: []const u8) usize {
     var n: usize = 0;
     for (x.all) |p| n += @intFromBool(std.mem.eql(u8, p.file.slice(), path));
     return n;
 }
 
-/// The first problem in `path`.
 pub fn first(x: *const Checks, path: []const u8) ?W.FileProblem {
     for (x.all) |p| if (std.mem.eql(u8, p.file.slice(), path)) return p;
     return null;

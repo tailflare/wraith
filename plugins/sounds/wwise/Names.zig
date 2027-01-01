@@ -1,4 +1,4 @@
-//! What sounds were called in Wwise, from the `SoundbanksInfo.xml` or `.json` some games leave beside their banks.
+//! Wwise's sound names, from a `SoundbanksInfo.xml` or `.json` beside the banks.
 
 const std = @import("std");
 
@@ -20,11 +20,10 @@ pub fn of(n: *const Names, sound: u64) ?[]const u8 {
     return n.all.get(sound);
 }
 
-/// Adds those in `text`, a whole file.
+/// `text` is a whole file.
 pub fn add(n: *Names, a: std.mem.Allocator, text: []const u8) error{OutOfMemory}!void {
     const is_xml = std.mem.startsWith(u8, std.mem.trimStart(u8, text, "\xef\xbb\xbf \r\n\t"), "<");
     const id_mark, const name_mark, const end = if (is_xml) .{ "<File Id=\"", "<ShortName>", "</" } else .{ "\"Id\": \"", "\"ShortName\": \"", "\"" };
-    // Each sound has its id first, then its name
     var at: usize = 0;
     while (std.mem.indexOfPos(u8, text, at, name_mark)) |found| {
         const before = text[at..found];
@@ -41,7 +40,7 @@ pub fn add(n: *Names, a: std.mem.Allocator, text: []const u8) error{OutOfMemory}
     }
 }
 
-/// A file's name, without its folder and ending.
+/// Without folder and extension.
 fn plain(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
     const name = path[if (std.mem.lastIndexOfAny(u8, path, "\\/")) |i| i + 1 else 0..];
     const stem = if (std.ascii.endsWithIgnoreCase(name, ".wav")) name[0 .. name.len - ".wav".len] else name;

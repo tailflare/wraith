@@ -9,23 +9,23 @@ const Vgmstream = @This();
 a: std.mem.Allocator,
 stream: *c.libvgmstream_t,
 
-/// Its name, for the files vgmstream opens of it.
+/// The file name vgmstream sees.
 name: [:0]const u8,
 
 info: root.Info,
 
-/// The next frame it gives.
+/// The next frame to read.
 at: u64 = 0,
 
-/// `file` has to last until `close`. `format` is the extension its files have, without the dot. vgmstream's own memory is the C library's.
+/// `file` must last until `close`. `format` is the extension without the dot. vgmstream allocates with the C library.
 pub fn open(a: std.mem.Allocator, file: []const u8, format: []const u8) root.Error!Vgmstream {
-    // It tells most formats by their extension too
+    // vgmstream also goes by the extension
     const name = try std.fmt.allocPrintSentinel(a, "sound.{s}", .{format}, 0);
     errdefer a.free(name);
     const of = File.create(a, file, name) orelse return error.OutOfMemory;
-    // It opens its own from this one
+    // vgmstream opens its own copy from this one
     defer File.close(&of.vtable);
-    // Loops are the player's to do
+    // The player handles loops
     var config: c.libvgmstream_config_t = .{ .ignore_loop = true, .disable_config_override = true, .force_sfmt = c.LIBVGMSTREAM_SFMT_FLOAT };
     const stream: *c.libvgmstream_t = c.libvgmstream_create(&of.vtable, 0, &config) orelse return error.Unsupported;
     errdefer c.libvgmstream_free(stream);
@@ -47,12 +47,10 @@ pub fn close(v: *Vgmstream) void {
     v.a.free(v.name);
 }
 
-/// As vgmstream calls it.
 pub fn codec(v: *const Vgmstream) []const u8 {
     return std.mem.sliceTo(&v.stream.format.*.codec_name, 0);
 }
 
-/// As `Decoder.read`.
 pub fn read(v: *Vgmstream, at: u64, out: []f32) usize {
     if (at >= v.info.length) return 0;
     if (v.at != at) c.libvgmstream_seek(v.stream, @intCast(at));
@@ -69,7 +67,7 @@ pub fn read(v: *Vgmstream, at: u64, out: []f32) usize {
     return done;
 }
 
-/// The sound as vgmstream reads it, one for each time it opens it.
+/// vgmstream makes another each time it opens the file.
 const File = struct {
     vtable: c.libstreamfile_t,
     a: std.mem.Allocator,
@@ -103,7 +101,7 @@ const File = struct {
         return from(p).name.ptr;
     }
 
-    /// Null for the files some formats look for beside theirs.
+    /// Null for the other files some formats look for.
     fn again(p: ?*anyopaque, name: [*c]const u8) callconv(.c) [*c]c.libstreamfile_t {
         const f = from(p);
         if (name == null or !std.mem.eql(u8, std.mem.span(name), f.name)) return null;
@@ -120,7 +118,7 @@ const File = struct {
 const tests = struct {
     const testing = std.testing;
 
-    /// CRI's ADX, one channel at 8000 Hz: `blocks` of 32 samples, whose nibbles are all `nibble`.
+    /// CRI's ADX, one channel at 8000 Hz: `blocks` of 32 samples, with every nibble `nibble`.
     fn adx(comptime blocks: u32, comptime nibble: u8) []const u8 {
         return comptime made: {
             var out: [0x40 + blocks * 18 + 18]u8 = @splat(0);
@@ -168,7 +166,6 @@ const tests = struct {
         var part: [100]f32 = undefined;
         try testing.expectEqual(part.len, v.read(1000, &part));
         try testing.expectEqualSlices(f32, whole[1000..1100], &part);
-        // The end is as much as there is
         try testing.expectEqual(48, v.read(2000, &part));
         try testing.expectEqualSlices(f32, whole[2000..], part[0..48]);
     }
@@ -193,7 +190,7 @@ const tests = struct {
         try testing.checkAllAllocationFailures(testing.allocator, struct {
             fn run(a: std.mem.Allocator) !void {
                 var v = open(a, adx(4, 1), "adx") catch |err| switch (err) {
-                    // What it can't open again, it takes as not a sound
+                    // If vgmstream can't open the file again, it says it isn't a sound
                     error.Unsupported, error.OutOfMemory => return error.OutOfMemory,
                     else => |e| return e,
                 };

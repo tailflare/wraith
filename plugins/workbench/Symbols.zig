@@ -1,4 +1,4 @@
-//! Symbol names for code, looked up when needed and cached. Only used on the tool's thread.
+//! Symbol names for code, looked up on demand and cached. Tool's thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -14,16 +14,16 @@ a: std.mem.Allocator,
 api: W.Api,
 arena: std.heap.ArenaAllocator,
 
-/// By address, empty for one that couldn't be read.
+/// By address. Empty if it couldn't be read.
 known: std.hash_map.Auto(usize, []const u8) = .empty,
 
 wanted: std.ArrayList(usize) = .empty,
 
-/// What `asking` is of.
+/// Addresses `asking` is for.
 asked: std.ArrayList(usize) = .empty,
 asking: ?Asking = null,
 
-/// More than this and it starts again, as a running thread's always somewhere new.
+/// Clears past this, as a running thread is always somewhere new.
 const most = 1 << 15;
 
 pub fn init(a: std.mem.Allocator, api: W.Api) Symbols {
@@ -38,7 +38,7 @@ pub fn deinit(s: *Symbols) void {
     s.arena.deinit();
 }
 
-/// Once a frame.
+/// Call each frame.
 pub fn follow(s: *Symbols) void {
     if (s.asking != null) {
         const got = lib_view.answered(&s.asking) orelse return;
@@ -61,7 +61,7 @@ fn take(s: *Symbols, got: anyerror![]wraith.skry.String) !void {
     for (s.asked.items, found) |address, text| s.known.putAssumeCapacity(address, try short(s.arena.allocator(), text.slice()));
 }
 
-/// Null if it can't be told, or not yet.
+/// Null until known.
 pub fn of(s: *Symbols, address: usize) ?[]const u8 {
     if (s.known.get(address)) |text| return if (text.len > 0) text else null;
     for ([_][]const usize{ s.wanted.items, s.asked.items }) |all| if (std.mem.findScalar(usize, all, address) != null) return null;
@@ -69,7 +69,7 @@ pub fn of(s: *Symbols, address: usize) ?[]const u8 {
     return null;
 }
 
-/// `update main.zig:34` for one with a line, else like `ntdll.dll!NtClose`. Empty for one with neither.
+/// Like `update main.zig:34`, or `ntdll.dll!NtClose` without a line. Empty without either.
 fn short(a: std.mem.Allocator, text: []const u8) ![]const u8 {
     if (std.mem.findScalar(u8, text, '!') == null) return "";
     const f: Frame = .read(text);

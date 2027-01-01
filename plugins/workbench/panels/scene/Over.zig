@@ -1,4 +1,4 @@
-//! The selection over the game while the workbench is open, if the player has it so. There the gizmo takes the game's mouse and keyboard while it's up, for its handles and keys.
+//! The selection drawn over the game while the workbench is open, if the player wants it. While the gizmo is up it takes the game's mouse and keyboard.
 
 const std = @import("std");
 const Settings = @import("wraith_workbench").Wraith.Workbench;
@@ -21,21 +21,18 @@ handles: Handles,
 /// Pushed while the gizmo's up. Workbench thread only.
 mode: W.PushedMode = .none,
 
-/// Guards `pressed`.
 lock: std.Io.Mutex = .init,
 
 /// The last key pressed over the game while the gizmo's up.
 pressed: ?Ui.Chord = null,
 
 pub const Followed = struct {
-    /// A click in the game changed the selection.
     selected: bool,
 
-    /// Escape was pressed over the game.
     cleared: bool,
 };
 
-/// It can't be moved after this.
+/// `x` must not move after this.
 pub fn open(x: *Over, a: std.mem.Allocator, api: W.Api) void {
     x.* = .{ .api = api, .marks = .init(a, api), .handles = .init(a, api, &x.marks) };
     x.handles.mode.store(.move, .release);
@@ -44,14 +41,14 @@ pub fn open(x: *Over, a: std.mem.Allocator, api: W.Api) void {
     x.handles.open();
 }
 
-/// Once the workbench's thread has ended.
+/// Call after the workbench's thread ends.
 pub fn close(x: *Over) void {
     x.takeInput(false);
     x.handles.close();
     x.marks.close();
 }
 
-/// Each frame, before anything's built.
+/// Call each frame, before building.
 pub fn follow(x: *Over, keys: *const Settings.SceneKeys) Followed {
     const selected = x.marks.follow(true);
     x.handles.follow(true);
@@ -68,7 +65,7 @@ pub fn setOnGame(x: *Over, on: bool) void {
     x.api.settings().of(Settings.SceneLook).set(.{ .onGame = on });
 }
 
-/// The workbench is closed, so nothing's over the game.
+/// Call when the workbench closes.
 pub fn hide(x: *Over) void {
     x.marks.setPicking(false);
     _ = x.marks.follow(false);
@@ -105,7 +102,7 @@ fn heard(x: *Over, e: W.InputEvent) void {
     }
 }
 
-/// Does what was pressed over the game. True for Escape.
+/// Handles the last key pressed over the game. True for Escape.
 fn heed(x: *Over, keys: *const Settings.SceneKeys) bool {
     const pressed = blk: {
         x.lock.lockUncancelable(io);

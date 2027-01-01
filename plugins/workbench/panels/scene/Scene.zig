@@ -1,4 +1,4 @@
-//! Scene: the game's entities as a tree. Details shows and edits the selected one's components.
+//! Scene: the game's entities as a tree, with the selected one's components in Details.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -9,6 +9,7 @@ const Filter = @import("Filter.zig");
 const Posing = @import("plugins_shared").Posing;
 const Steps = @import("plugins_shared").Steps;
 const gizmo = @import("plugins_shared").gizmo;
+const pose = @import("plugins_shared").pose;
 const Actions = @import("plugins_shared").Actions;
 const CameraViews = @import("plugins_shared").CameraViews;
 const Changes = @import("plugins_shared").Changes;
@@ -34,15 +35,14 @@ shared: *Shared,
 entities: Entities,
 changes: Changes,
 
-/// What Studio has too.
+/// Shared with Studio.
 actions: Actions,
 
 new: NewComponent,
 
-/// Its tab in Details.
 components: Components,
 
-/// Null without the memory for it.
+/// Null if out of memory.
 reference: ?*Reference = null,
 
 over: Over,
@@ -52,34 +52,32 @@ flights: Flights,
 
 cameras: CameraViews,
 
-/// Goes up as the player's keys change.
 keys_changes: u32 = 0,
 
-/// The tabs in Details for what has bones.
+/// For entities with bones.
 posing: Posing,
 steps: Steps,
 
-/// Details' tabs' `turns` as last followed.
+/// Details' tabs' `turns`, when last checked.
 turns: u32 = 0,
 
-/// Timings for updating the scene and its rows, and building the tree.
 following: W.Scope,
 tree: W.Scope,
 
-/// Searches the names. Parents of matches are shown too, expanded.
+/// Searches names. Shows matches' parents too, expanded.
 search: lib_view.Text = .{},
 
 filter: Filter,
 
-// Made from `entities`, at this version
+// The version of `entities` the rows are from
 made: ?u64 = null,
 rows: lib_view.Tree(*const W.EntityInfo),
 folded: std.hash_map.Auto(u64, void) = .empty,
 
-/// The rows to select and scroll to, until the player selects others.
+/// Rows to select and scroll to, until the player selects another.
 shows: std.ArrayList(u64) = .empty,
 
-/// The selection's `changes` the tree was last opened to.
+/// The selection's `changes` when last expanded to.
 opened_to: ?u64 = null,
 
 is_shown: bool = false,
@@ -88,7 +86,6 @@ is_shown: bool = false,
 hearing: wraith.Skry.Owned = .none,
 undone: atomic.Value(u64) = .init(0),
 
-/// Of all it's built from but its rows, as that last was.
 was: u64 = 0,
 
 pub fn open(p: *Scene, shared: *Shared) void {
@@ -123,7 +120,7 @@ pub fn open(p: *Scene, shared: *Shared) void {
     p.showPicks();
 }
 
-/// Selects the entity it changed, when the next frame starts. Any thread.
+/// Selects what an undo changed, next frame. Any thread.
 fn moved(p: *Scene, step: W.HistoryStep) void {
     for (step.changes.slice()) |one| if (one.entity.get()) |entity| return p.undone.store(@backingInt(entity), .release);
 }
@@ -153,7 +150,7 @@ fn of(ctx: *anyopaque) *Scene {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// Each frame, before anything's drawn, as Details can show it with this closed.
+/// Call each frame before drawing, even when closed, as Details can show its tabs.
 pub fn follow(p: *Scene) void {
     const in = p.following.enter();
     defer p.following.leave(in);
@@ -186,11 +183,10 @@ pub fn follow(p: *Scene) void {
     };
 }
 
-/// Whether the workbench is open.
 pub fn setShown(p: *Scene, on: bool) void {
     if (!on) p.over.hide();
     if (!on and p.is_shown) p.flights.parkAll();
-    // Undone while it was closed
+    // Ignore undos from while it was closed
     if (on and !p.is_shown) p.undone.store(0, .release);
     p.is_shown = on;
     if (!on) {
@@ -199,11 +195,11 @@ pub fn setShown(p: *Scene, on: bool) void {
     }
 }
 
-/// Shows what's picked in the tree once it changes, wherever that was.
+/// Expands the tree to a new selection, wherever it was made.
 fn openTo(p: *Scene) void {
     const now = p.entities.selection.changes();
     if (p.opened_to == now) return;
-    // Till the copy has them, if they're new
+    // New ones may not be in the copy yet
     for (p.entities.picks.items) |one| if (p.entities.of(one) == null) return;
     p.opened_to = now;
     for (p.entities.picks.items) |one| p.expandTo(one);
@@ -213,24 +209,23 @@ fn openTo(p: *Scene) void {
     if (p.anyPicked()) p.showDetails();
 }
 
-/// Selects the game, like at the start, which isn't marked.
+/// Selects the game, as at the start.
 fn unpick(p: *Scene) void {
     if (p.anyPicked()) p.goTo(W.game_entity);
 }
 
-/// Anything but only the game.
+/// True unless only the game is picked.
 fn anyPicked(p: *const Scene) bool {
     return p.entities.picks.items.len != 1 or p.entities.picked != W.game_entity;
 }
 
-/// Picks only it, and shows it.
 pub fn goTo(p: *Scene, entity: W.EntityId) void {
     if (p.entities.of(entity) == null) return;
     p.entities.pick(&.{entity});
     p.reveal(entity);
 }
 
-/// Shows it with its parents expanded, and clears the search and filter if they hide it.
+/// Expands its parents, and clears the search and filter if they hide it.
 fn reveal(p: *Scene, entity: W.EntityId) void {
     const one = p.entities.of(entity) orelse return;
     if (!p.matches(one)) {
@@ -249,12 +244,10 @@ fn expandTo(p: *Scene, entity: W.EntityId) void {
     while (up.next()) |key| _ = p.folded.remove(key);
 }
 
-/// The key of the row that the one with `key` is right under.
 pub fn above(p: *const Scene, key: u64) ?u64 {
     return @backingInt(p.entities.nodes.parent(@fromBackingInt(key)) orelse return null);
 }
 
-/// Makes the table's selection match.
 fn showPicks(p: *Scene) void {
     p.shows.clearRetainingCapacity();
     for (p.entities.picks.items) |one| p.shows.append(p.shared.a, @backingInt(one)) catch return;
@@ -275,7 +268,6 @@ fn arrange(p: *Scene) !void {
     p.made = p.entities.copies;
 }
 
-/// By name or by component.
 fn isSearching(p: *const Scene) bool {
     return p.search.get().len > 0 or p.filter.isOn();
 }
@@ -284,7 +276,7 @@ fn matches(p: *const Scene, one: *const W.EntityInfo) bool {
     return p.filter.has(one.entity) and std.ascii.findIgnoreCase(one.name.slice(), p.search.get()) != null;
 }
 
-/// Adds one of `entities.nodes`, then its children. While searching, only if any of them match.
+/// Adds a node, then its children. While searching, only with a match.
 fn add(p: *Scene, at: usize, depth: u32) !void {
     const nodes = &p.entities.nodes;
     const one = &nodes.all[at];
@@ -304,7 +296,7 @@ pub fn used(p: *Scene) void {
     p.showDetails();
 }
 
-/// For what has nothing of its own for Details.
+/// For panels without their own Details.
 pub fn usedNow(ctx: *anyopaque) void {
     of(ctx).showDetails();
 }
@@ -315,7 +307,7 @@ pub fn seen(p: *Scene) void {
     p.was = now;
 }
 
-/// Changes with everything `build` uses, except its rows, whose text is made when they're shown.
+/// Changes with everything `build` uses, except the rows, whose text is made when shown.
 fn fingerprint(p: *Scene) u64 {
     const e = &p.entities;
     var h: std.hash.Wyhash = .init(0);
@@ -344,7 +336,7 @@ pub fn build(p: *Scene, a: std.mem.Allocator, ui_: Ui.View) !void {
     try p.filter.put(a, top, p);
 
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.rows.keys.items), .init(p, row));
-    // Wait until it's been read
+    // Wait until the scene is read
     if (p.made != null) t.empty("No matches.");
     t.tree(@as([]const Ui.Shape, p.rows.shapes.items));
     t.picked(.init(p, setPicks));
@@ -359,7 +351,7 @@ fn row(p: *Scene, ui: Ui.View, i: u64) void {
     const one = (p.rows.at(i) orelse return).*;
     const mark = p.changes.of(@backingInt(one.entity));
     const in = ui.with(.{ .grow = 1, .spacing = 6 }).row();
-    // Quiet if it's only shown as a parent of others
+    // Only here as a parent of a match
     in.with(.{ .tone = if (p.isSearching() and !p.matches(one)) .quiet else Changes.toneOf(mark) orelse .plain }).text(one.name.slice());
     Changes.dot(in, mark);
 }
@@ -368,7 +360,7 @@ fn setPicks(p: *Scene, all: []const u64) void {
     const a = p.shared.a;
     p.shows.clearRetainingCapacity();
     if (all.len == 0) return p.unpick();
-    // Already selected ones keep their order, followed by the new ones
+    // Keep the order of the selected, then add new ones
     var picks: std.ArrayList(W.EntityId) = .empty;
     defer picks.deinit(a);
     for (p.entities.picks.items) |one| if (std.mem.findScalar(u64, all, @backingInt(one)) != null) picks.append(a, one) catch return;
@@ -386,7 +378,7 @@ fn setSearch(p: *Scene, text: []const u8) void {
     p.again();
 }
 
-/// What fits has changed.
+/// The search or filter changed.
 fn again(p: *Scene) void {
     p.made = null;
     p.arrange() catch {
@@ -394,7 +386,7 @@ fn again(p: *Scene) void {
     };
 }
 
-/// Only shows entities with any ticked component. Toggles `name`, or clears them all if it's empty.
+/// Toggles `name` in the filter, or clears it if empty.
 pub fn turnType(p: *Scene, name: []const u8) void {
     if (name.len == 0) p.filter.clear() else p.filter.turn(name) catch return;
     p.again();
@@ -414,7 +406,7 @@ fn fold(p: *Scene, key: u64) void {
     p.again();
 }
 
-/// A camera's view, or what's under the row.
+/// Opens a camera's view, or folds the row.
 fn openRow(p: *Scene, key: u64) void {
     const one = (p.rows.find(key) orelse return).*.entity;
     if (p.isCamera(one) and p.cameras.show(p.shared.tool, one)) return;
@@ -422,7 +414,10 @@ fn openRow(p: *Scene, key: u64) void {
 }
 
 fn isCamera(p: *const Scene, entity: W.EntityId) bool {
-    return p.flights.cameras.raw(entity) != null;
+    const view = p.shared.api.scene().view();
+    if (view.table == null) return false;
+    defer view.drop();
+    return pose.isCamera(view, entity);
 }
 
 fn togglePicking(p: *Scene) void {
@@ -442,7 +437,7 @@ fn toggleOnGame(p: *Scene) void {
     p.over.setOnGame(!p.over.isOnGame());
 }
 
-/// A view has its own, which goes for the game too.
+/// A view has its own toggle, which covers the game too.
 fn hasBonesToggle(p: *const Scene) bool {
     return p.over.isOnGame() and p.cameras.all.items.len == 0;
 }
@@ -497,8 +492,6 @@ fn moves(ctx: *anyopaque) u64 {
     return of(ctx).pickedNow();
 }
 
-// For `cameras`
-
 fn toolOf(ctx: *anyopaque) W.Tool {
     return of(ctx).shared.tool;
 }
@@ -543,13 +536,12 @@ const Does = union(enum) {
 
 const O = @import("plugins_shared").offers.Offers(Scene, Does, do);
 
-/// For Details, while it shows the selected one.
 fn commands(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
     try p.putOffers(a, ui);
 }
 
-/// For the selected one, with their handlers in `a`.
+/// With handlers in `a`.
 fn putOffers(p: *Scene, a: std.mem.Allocator, ui: Ui.View) !void {
     const g = &p.over.handles;
     const keys = &p.shared.keys.scene.now;
@@ -572,7 +564,7 @@ fn isPicking(p: *const Scene) bool {
     return p.over.marks.picking.load(.acquire);
 }
 
-/// For its components and what's been done, in `a`.
+/// In `a`.
 fn offers(p: *Scene, a: std.mem.Allocator) ![]const O.Offer {
     var out: std.ArrayList(O.Offer) = .empty;
     try out.append(a, .{ .does = .add, .label = "Add component...", .keys = p.shared.keys.scene.now.addComponent, .enabled = p.new.any(), .tip = "" });

@@ -1,4 +1,4 @@
-//! Textures: a picture of each the game has, or that the frame or what's picked uses. The selected one is marked in the game.
+//! Textures: the game's, or the frame's or selection's. The selected one is marked in the game.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -23,23 +23,21 @@ shared: *Shared,
 scope: Scope = .loaded,
 filter: std.ArrayList(u8) = .empty,
 
-/// Only those that are replaced.
 only_replaced: bool = false,
 
-/// What's shown, copied when it can have changed.
 all: std.ArrayList(W.SeenTexture) = .empty,
 order: Order,
 copied_at: u64 = 0,
 turn: u32 = 0,
 
-/// How many the game has loaded, and how many are replaced, as they were last said.
+/// The game's textures and replacements, when last listed.
 loaded: usize = 0,
 replaced: usize = 0,
 
 top: f32 = 0,
 picked: ?W.SeenTexture = null,
 
-/// For a frame's text.
+/// Reset before each use.
 said: std.heap.ArenaAllocator,
 
 const least_w = 118;
@@ -74,7 +72,6 @@ pub fn seen(p: *Textures) void {
     if (is_turned or !std.meta.eql(had, .{ p.loaded, p.replaced })) p.view.changed();
 }
 
-/// Copies them again, by the next frame.
 fn again(p: *Textures) void {
     p.copied_at = 0;
 }
@@ -196,8 +193,6 @@ fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const x = p.picked orelse return ui.with(.{ .tone = .quiet }).text("Select a texture to see more.");
     try details.texture(.init(ui, a, &p.shared.common, null), &x, null);
 }
-
-// Actions
 
 fn setScope(p: *Textures, to: Scope) void {
     if (p.scope != to) p.top = 0;

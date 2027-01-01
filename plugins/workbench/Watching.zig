@@ -8,14 +8,13 @@ const Watching = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Started first, first.
+/// In the order started.
 all: std.ArrayList(*One) = .empty,
 
 pub const For = enum {
     writes,
     reads,
 
-    /// What an instruction uses.
     used,
 };
 
@@ -26,19 +25,18 @@ pub const One = struct {
     watch: W.Watch,
     running: bool = true,
 
-    /// When it started, then how long it ran once it's stopped, in seconds.
+    /// In seconds: the start, or how long it ran once stopped.
     time: f64,
 
-    /// Holds its uses, from the last check.
     arena: std.heap.ArenaAllocator,
     uses: []const W.WatchUse = &.{},
     missed: u64 = 0,
     seen: f64 = -1,
 
-    /// The last clicked row's instruction, or its address if that's what it's for.
+    /// The last clicked row's instruction, or the address for a watch on one.
     picked: usize = 0,
 
-    /// It was stopped to make room for another.
+    /// Stopped to make room for another.
     ousted: bool = false,
 
     const every = 0.2;
@@ -59,7 +57,7 @@ pub const One = struct {
         x.missed = x.watch.missed();
     }
 
-    /// For how long, in seconds.
+    /// In seconds.
     pub fn lasted(x: *const One) f64 {
         return if (x.running) x.api.time().real() - x.time else x.time;
     }
@@ -84,7 +82,7 @@ fn free(s: *Watching, x: *One) void {
     s.a.destroy(x);
 }
 
-/// The last started at `address`, on memory or an instruction there.
+/// The last watch at `address`, on memory or an instruction.
 pub fn at(s: *const Watching, address: usize, instruction: bool) ?*One {
     var i = s.all.items.len;
     while (i > 0) {
@@ -95,7 +93,6 @@ pub fn at(s: *const Watching, address: usize, instruction: bool) ?*One {
     return null;
 }
 
-/// The one started at `address` for `what`.
 pub fn find(s: *const Watching, what: For, address: usize) ?*One {
     for (s.all.items) |x| if (x.address == address and x.what == what) return x;
     return null;
@@ -113,7 +110,7 @@ pub fn running(s: *const Watching) usize {
     return n;
 }
 
-/// Afresh, if `address` was watched for it already. With four running, the first of them stops.
+/// Restarts an existing watch. With four running, the oldest stops.
 pub fn start(s: *Watching, what: For, address: usize, size: usize) (error{OutOfMemory} || W.WatchError.Error)!void {
     if (s.find(what, address)) |x| s.remove(x);
     try s.all.ensureUnusedCapacity(s.a, 1);

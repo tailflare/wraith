@@ -1,4 +1,4 @@
-//! The address list as shown: a copy, its rows, and commands for the selected ones. Tool thread only.
+//! The address list as shown, and commands for the selection. Tool thread only.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -13,33 +13,28 @@ const Listing = @This();
 
 shared: *Shared,
 
-/// All of them, with their text in `arena`.
+/// Holds every entry's text.
 arena: std.heap.ArenaAllocator,
 all: []const Row = &.{},
 
-/// The list's `changes` when they were taken.
 changes: ?u32 = null,
 
-/// The indices in `all` of those with a row, with their keys and tree shapes.
+/// Indices in `all` of visible entries, with their keys and tree shapes.
 shown: std.ArrayList(usize) = .empty,
 keys: std.ArrayList(u64) = .empty,
 shapes: std.ArrayList(Ui.Shape) = .empty,
 
-/// The selected ones, and the one to select and scroll to, like a new one.
+/// The selected entries, and one to select and scroll to.
 picks: std.hash_map.Auto(u64, void) = .empty,
 shows: ?u64 = null,
 filter: Text = .{},
 
-/// `shown` needs rebuilding.
 stale: bool = true,
 
-/// Goes up when `shown` is rebuilt.
 version: u32 = 0,
 
-/// The selection when last asked for.
 chosen: std.ArrayList(u64) = .empty,
 
-/// Why the last change couldn't be, else empty.
 problem: Text = .{},
 
 pub fn init(shared: *Shared) Listing {
@@ -62,7 +57,7 @@ fn list(l: *const Listing) W.AddressList {
     return l.shared.api.addressList();
 }
 
-/// Once a frame, before it's drawn.
+/// Call each frame, before drawing.
 pub fn follow(l: *Listing) void {
     const now = l.list().changes();
     if (l.changes != now) {
@@ -87,14 +82,14 @@ fn clearShown(l: *Listing) void {
     l.shapes.clearRetainingCapacity();
 }
 
-/// They're looked through, so it isn't a tree.
+/// Searched, so not shown as a tree.
 pub fn filtered(l: *const Listing) bool {
     return l.filter.get().len > 0;
 }
 
 fn arrange(l: *Listing) !void {
     const a = l.shared.a;
-    // How deep the folded group is that they're in
+    // Depth of the folded group it's in
     var folded: ?u32 = null;
     for (l.all, 0..) |*r, i| {
         if (l.filtered()) {
@@ -114,7 +109,6 @@ fn has(r: *const Row, part: []const u8) bool {
     return false;
 }
 
-/// Its name in the list.
 pub fn titleOf(r: *const Row) []const u8 {
     if (r.entry.label.slice().len > 0) return r.entry.label.slice();
     if (r.entry.group) return if (r.entry.name.slice().len > 0) r.entry.name.slice() else "Group";
@@ -131,14 +125,14 @@ fn placeOf(l: *const Listing, id: u64) ?usize {
     return null;
 }
 
-/// The selected ones with a row, in order. Valid until the next call.
+/// Visible ones only, in order. Valid until the next call.
 pub fn picked(l: *Listing) []const u64 {
     l.chosen.clearRetainingCapacity();
     for (l.keys.items) |id| if (l.picks.contains(id)) l.chosen.append(l.shared.a, id) catch break;
     return l.chosen.items;
 }
 
-/// Selects only this one, and scrolls to it.
+/// Selects only this, and scrolls to it.
 pub fn pick(l: *Listing, id: u64) void {
     l.setPicks(&.{id});
     l.shows = id;
@@ -149,13 +143,10 @@ pub fn setPicks(l: *Listing, ids: []const u64) void {
     for (ids) |id| l.picks.put(l.shared.a, id, {}) catch return;
 }
 
-/// The selected one, if it's the only one.
 pub fn one(l: *Listing) ?*const Row {
     const ids = l.picked();
     return if (ids.len == 1) l.rowOf(ids[0]) else null;
 }
-
-// Changes
 
 fn complain(l: *Listing, what: []const u8, err: anyerror) void {
     const a = l.shared.a;
@@ -179,7 +170,7 @@ fn put(l: *Listing, to: W.ListEntry) !void {
     try l.list().update(to);
 }
 
-/// Like `Change player.health`, the caller's to free.
+/// Like `Change player.health`. The caller frees it.
 fn titled(l: *const Listing, what: []const u8, id: u64) error{OutOfMemory}![]u8 {
     return std.fmt.allocPrint(l.shared.a, "{s} {s}", .{ what, if (l.rowOf(id)) |r| titleOf(r) else "address" });
 }
@@ -221,14 +212,13 @@ pub fn add(l: *Listing, entries: []const W.ListEntry) ?u64 {
         return null;
     };
     l.pick(first);
-    // Filtered, they might not have rows
+    // The filter could hide them
     l.filter.clear();
     l.stale = true;
     if (parent != 0) if (l.rowOf(parent)) |r| if (!r.entry.expanded) l.fold(r);
     return first;
 }
 
-/// Returns the first one's id.
 fn tryAdd(l: *Listing, entries: []const W.ListEntry, parent: u64, after: u64) !u64 {
     return (try l.list().add(entries, parent, after))[0];
 }
@@ -245,7 +235,7 @@ fn tryRemove(l: *Listing, ids: []const u64) !void {
     l.list().remove(ids);
 }
 
-/// Moves the selected ones into `parent`, before `before`, or last for 0.
+/// Puts the selection before `before`, or last if that's 0.
 fn moveTo(l: *Listing, parent: u64, before: u64) void {
     l.problem.clear();
     l.shared.listed.change("Move addresses", tryMove, .{ l, l.picked(), parent, before }) catch |err| l.complain("Can't move them", err);
@@ -255,7 +245,7 @@ fn tryMove(l: *Listing, ids: []const u64, parent: u64, before: u64) !void {
     try l.list().move(ids, parent, before);
 }
 
-/// Puts them in a new group, where the first one is, and returns it.
+/// A new group of the selected entries, where the first one is.
 pub fn group(l: *Listing) ?u64 {
     const ids = l.picked();
     if (ids.len == 0) return null;
@@ -276,7 +266,6 @@ fn tryGroup(l: *Listing, ids: []const u64, parent: u64) !u64 {
     return made;
 }
 
-/// The next sibling of `all[i]`.
 fn next(l: *const Listing, i: usize) ?usize {
     var at = i + 1;
     while (at < l.all.len and l.all[at].depth > l.all[i].depth) at += 1;
@@ -297,7 +286,7 @@ fn idAt(l: *const Listing, i: ?usize) u64 {
     return if (i) |x| l.all[x].entry.id else 0;
 }
 
-/// Moves them above the closest one that isn't selected.
+/// Above the closest unselected entry.
 pub fn up(l: *Listing) void {
     const ids = l.picked();
     if (ids.len == 0) return;
@@ -314,7 +303,7 @@ pub fn down(l: *Listing) void {
     while (l.next(i)) |n| : (i = n) if (!l.picks.contains(l.idAt(n))) return l.moveTo(parent, l.idAt(l.next(n)));
 }
 
-/// Last into the group just above them.
+/// To the end of the group just above.
 pub fn into(l: *Listing) void {
     const ids = l.picked();
     if (ids.len == 0) return;
@@ -326,7 +315,7 @@ pub fn into(l: *Listing) void {
     }
 }
 
-/// After the group they're in.
+/// To after their group.
 pub fn out(l: *Listing) void {
     const ids = l.picked();
     if (ids.len == 0) return;
@@ -335,7 +324,7 @@ pub fn out(l: *Listing) void {
     l.moveTo(l.all[in].parent, l.idAt(l.next(in)));
 }
 
-/// Where they're dropped, by `to`.
+/// Moves the selection to where it was dropped by `to`.
 pub fn drop(l: *Listing, to: u64, where: Ui.RowPlace) void {
     const i = l.placeOf(to) orelse return;
     const parent = l.all[i].parent;

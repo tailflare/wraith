@@ -1,4 +1,4 @@
-// In place of vgmstream's decoders whose licenses don't allow us to use them: Relic's, CompressWave and MIO. Their files aren't opened.
+// Replaces vgmstream's decoders whose licenses don't let us use them: Relic's, CompressWave and MIO. Their files don't open.
 
 #include "coding/coding.h"
 #include "base/codec_info.h"

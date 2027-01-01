@@ -1,4 +1,4 @@
-//! A declaration's attributes, default and doc as text, and the edits that change them.
+//! A declaration's attributes, default and doc as text, and edits to them.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -7,7 +7,7 @@ pub const Which = enum { doc, start, label, least, most, step, unit, choices, ti
 
 pub const Error = W.SyntaxError.Error || error{ OutOfMemory, NotANumber };
 
-/// Where one's an argument.
+/// An argument's attribute, name and position.
 const Place = struct { of: []const u8, name: []const u8, at: usize = 0, quoted: bool = false };
 
 fn placeOf(part: *const W.SyntaxPart, which: Which) Place {
@@ -34,12 +34,10 @@ fn firstOf(part: *const W.SyntaxPart, names: []const []const u8) ?[]const u8 {
     return null;
 }
 
-/// `Tweak` or `Group`.
 pub fn kindOf(part: *const W.SyntaxPart) ?[]const u8 {
     return firstOf(part, &.{ "Tweak", "Group" });
 }
 
-/// `Patch` or `Inject`.
 pub fn patchOf(part: *const W.SyntaxPart) ?[]const u8 {
     return firstOf(part, &.{ "Patch", "Inject" });
 }
@@ -53,14 +51,14 @@ pub fn shortOf(name: []const u8) []const u8 {
     return if (std.mem.findScalarLast(u8, name, '.')) |i| name[i + 1 ..] else name;
 }
 
-/// By its name, or by its place if it has none.
+/// By name, or by position if unnamed.
 fn argumentOf(part: *const W.SyntaxPart, p: Place) ?*const W.SyntaxArgument {
     const all = (find(part, p.of) orelse return null).arguments.slice();
     for (all) |*one| if (std.mem.eql(u8, one.name.slice(), p.name)) return one;
     return if (p.at < all.len and all[p.at].name.len == 0) &all[p.at] else null;
 }
 
-/// As it's typed over, or empty if it's missing. In `a` or `part`.
+/// The text to edit, or empty if missing. In `a` or `part`.
 pub fn now(a: std.mem.Allocator, part: *const W.SyntaxPart, which: Which) error{OutOfMemory}![]const u8 {
     switch (which) {
         .doc => return part.doc.slice(),
@@ -71,7 +69,7 @@ pub fn now(a: std.mem.Allocator, part: *const W.SyntaxPart, which: Which) error{
     return if (which == .choices) listed(a, text) else text;
 }
 
-/// What makes `which` be `to`, or null if it is already. In `a`, or good until the next.
+/// Null if nothing changes. In `a`, or valid until the next call.
 pub fn edit(a: std.mem.Allocator, syntax: W.Syntax, text: []const u8, part: *const W.SyntaxPart, which: Which, to: []const u8) Error!?W.SyntaxEdit {
     if (std.mem.eql(u8, to, try now(a, part, which))) return null;
     switch (which) {
@@ -87,12 +85,12 @@ pub fn edit(a: std.mem.Allocator, syntax: W.Syntax, text: []const u8, part: *con
         else => .{ .text = .from(to), .quoted = p.quoted },
     };
     const all = try arguments(a, part, p, value);
-    // Without any it says nothing, but for what makes it a tweak
+    // Without arguments it does nothing, unless it makes this a tweak
     if (all.len == 0 and which != .title and which != .mode) return if (find(part, p.of) == null) null else try syntax.removeAttribute(text, part.start, p.of);
     return try syntax.setAttribute(text, part.start, .{ .name = .from(p.of), .arguments = .from(all) });
 }
 
-/// Its attribute's, with `value` at `p`.
+/// The attribute's arguments, with `value` at `p`.
 fn arguments(a: std.mem.Allocator, part: *const W.SyntaxPart, p: Place, value: ?W.SyntaxValue) error{OutOfMemory}![]const W.SyntaxArgument {
     var out: std.ArrayList(W.SyntaxArgument) = .empty;
     const was = argumentOf(part, p);
@@ -105,7 +103,7 @@ fn arguments(a: std.mem.Allocator, part: *const W.SyntaxPart, p: Place, value: ?
                 continue;
             };
         } else if (gone and its.name.len == 0) {
-            // What's after one that's gone isn't at its own place
+            // One before it was removed, so it needs its name
             its.name = .from(nameAt(p.of, i));
         }
         try out.append(a, its);
@@ -125,14 +123,14 @@ fn nameAt(of: []const u8, i: usize) []const u8 {
     return if (i == 1) "size" else "expect";
 }
 
-/// An address is text, like `game.exe+0x10`, unless it's a signature, like `Sig("48 8B")`.
+/// An address is text, like `game.exe+0x10`, but not a signature, like `Sig("48 8B")`.
 fn place(to: []const u8) W.SyntaxValue {
     const open = std.mem.findNone(u8, to, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.") orelse to.len;
     const is_code = to[0] == '"' or (open > 0 and open < to.len and to[open] == '(' and to[to.len - 1] == ')');
     return .{ .text = .from(to), .quoted = !is_code };
 }
 
-/// `{ "a", "b" }` as `a, b`, or as it is if that can't be read back.
+/// `{ "a", "b" }` as `a, b`, or unchanged if that can't be read back.
 fn listed(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     const inner = trimmed(if (text.len > 1 and text[0] == '{' and text[text.len - 1] == '}') text[1 .. text.len - 1] else return text);
     if (std.mem.findScalar(u8, inner, '\\') != null) return text;
@@ -150,7 +148,7 @@ fn listed(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const u8 
     return out.items;
 }
 
-/// The other way.
+/// `a, b` as `{ "a", "b" }`.
 fn list(a: std.mem.Allocator, to: []const u8) error{OutOfMemory}![]const u8 {
     if (to[0] == '{') return to;
     var out: std.ArrayList(u8) = .empty;
@@ -209,7 +207,7 @@ const tests = struct {
         const a = arena.allocator();
         const patch: W.SyntaxAttribute = .{ .name = .from("Patch"), .arguments = .from(&[_]W.SyntaxArgument{ arg("", "x"), arg("", "5"), arg("", "76") }) };
         var part = having(&patch);
-        // One that's gone leaves the next with its name
+        // The one after a removed argument gets its name
         const without = try arguments(a, &part, placeOf(&part, .size), null);
         try testing.expectEqual(2, without.len);
         try testing.expectEqualStrings("expect", without[1].name.slice());
@@ -237,7 +235,7 @@ const tests = struct {
         const a = arena.allocator();
         try testing.expectEqualStrings("5: Five, Six", try listed(a, "{ \"5: Five\", \"Six\" }"));
         try testing.expectEqualStrings("{ \"5: Five\", \"Six\" }", try list(a, "5: Five,  Six,"));
-        // A comma in one would split it
+        // A comma inside would split it
         try testing.expectEqualStrings("{ \"a, b\" }", try listed(a, "{ \"a, b\" }"));
         try testing.expectEqualStrings("{ \"a, b\" }", try list(a, "{ \"a, b\" }"));
     }

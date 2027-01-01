@@ -1,4 +1,4 @@
-//! Declarations as a tree, by source then name: `Game.Combat.Player` is under `Game` and `Combat`. Only rebuilt when the filter or sort changes.
+//! Declarations as a tree, by source then name: `Game.Combat.Player` is under `Game` and `Combat`.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -8,7 +8,6 @@ const Listing = @import("Listing.zig");
 
 const Tree = @This();
 
-/// A declaration, and the source it's from.
 pub const Item = struct {
     from: *const W.TypeSourceInfo,
     is: *const W.Declared,
@@ -22,13 +21,12 @@ pub const Item = struct {
 pub const Node = struct {
     key: u64,
 
-    /// The last part of its name.
     label: []const u8,
 
-    /// Which of the items it is, if it's more than a namespace.
+    /// Null for only a namespace.
     item: ?u32 = null,
 
-    /// Where they're from, not a namespace.
+    /// A source, not a namespace.
     group: bool = false,
 
     parent: ?u32 = null,
@@ -36,13 +34,12 @@ pub const Node = struct {
     last: ?u32 = null,
     next: ?u32 = null,
 
-    /// Declarations under it.
     count: u32 = 0,
 };
 
 a: std.mem.Allocator,
 
-/// The first holds the top ones.
+/// The first holds the top level.
 nodes: std.ArrayList(Node) = .empty,
 by_key: std.hash_map.Auto(u64, u32) = .empty,
 sorting: std.ArrayList(u32) = .empty,
@@ -53,7 +50,7 @@ pub fn deinit(t: *Tree) void {
     t.sorting.deinit(t.a);
 }
 
-/// Makes a tree of `items`. Each namespace's own come after its child namespaces, sorted by `less(ctx, a, b)`. Groups keep their order.
+/// Child namespaces come first, then items sorted by `less(ctx, a, b)`. Groups stay in order.
 pub fn build(t: *Tree, items: []const Item, ctx: anytype, comptime less: fn (@TypeOf(ctx), Item, Item) bool) !void {
     t.nodes.clearRetainingCapacity();
     t.by_key.clearRetainingCapacity();
@@ -76,7 +73,7 @@ pub fn build(t: *Tree, items: []const Item, ctx: anytype, comptime less: fn (@Ty
         if (n.first == n.last) continue;
         t.sorting.clearRetainingCapacity();
         var kid = n.first;
-        // Plugins' stay as they came too
+        // Plugins stay in order too
         if (t.nodes.items[kid.?].group) continue;
         while (kid) |k| : (kid = t.nodes.items[k].next) try t.sorting.append(t.a, k);
         const kids = t.sorting.items;
@@ -95,11 +92,10 @@ fn add(t: *Tree, x: Item, i: u32) !void {
     var part = parts.next() orelse return;
     while (parts.next()) |after| : (part = after) {
         const in = name[0..part.end];
-        // Inside its type, or else its namespace
         const inside = keyOf(.{ x.from.id.slice(), in });
         parent = try t.at(parent, if (t.by_key.contains(inside)) inside else namespaceKey(x.from, in), name[part.start..part.end]);
     }
-    // A namespace it names becomes it, but a second of one name is another
+    // Uses the node of a namespace with its name. A second item gets another
     var n = try t.at(parent, x.key(), name[part.start..part.end]);
     if (t.nodes.items[n].item != null) n = try t.make(parent, keyOf(.{ x.key(), i }), name[part.start..part.end]);
     t.nodes.items[n].item = i;
@@ -132,12 +128,12 @@ fn groupOf(t: *Tree, from: *const W.TypeSourceInfo) !u32 {
     return n;
 }
 
-/// For origins with several sources, each with its own group.
+/// Origins with several sources, each in its own group.
 fn severalOf(origin: W.TypeOrigin) bool {
     return origin == .plugin or origin == .runtime;
 }
 
-/// The project's files share theirs.
+/// The project's files share namespaces.
 fn namespaceKey(from: *const W.TypeSourceInfo, name: []const u8) u64 {
     return keyOf(.{ if (from.origin == .project) Listing.project else from.id.slice(), name });
 }
@@ -160,7 +156,6 @@ pub fn originName(origin: W.TypeOrigin) [:0]const u8 {
     };
 }
 
-/// The last part of `name`.
 pub fn shortOf(name: []const u8) []const u8 {
     var parts: Parts = .{ .name = name };
     var last = name;
@@ -168,7 +163,7 @@ pub fn shortOf(name: []const u8) []const u8 {
     return last;
 }
 
-/// The keys of what `name` can be in, outermost first: each as a namespace, and as a type.
+/// Keys of all `name` can be in, outermost first: each as a namespace, then as a type.
 pub const Around = struct {
     from: *const W.TypeSourceInfo,
     name: []const u8,
@@ -203,14 +198,14 @@ pub const Around = struct {
     }
 };
 
-/// A name's parts. Dots split it, but not inside `<>`, `[]` or `()`, so generics stay whole.
+/// Dots split a name, but not inside `<>`, `[]` or `()`, so generics stay whole.
 const Parts = struct {
     name: []const u8,
     at: usize = 0,
 
     const Part = struct { start: usize, end: usize };
 
-    /// Without what its group says already, `Wraith.` or `Project.`.
+    /// Without `Wraith.` or `Project.`, as the group says it.
     fn of(from: *const W.TypeSourceInfo, name: []const u8) Parts {
         const said: []const u8 = switch (from.origin) {
             .wraith => "Wraith.",
@@ -249,7 +244,7 @@ const tests = struct {
         return std.ascii.lessThanIgnoreCase(a.is.name.slice(), b.is.name.slice());
     }
 
-    /// Checks every node's label, indented by depth, and its count.
+    /// Checks labels, indented by depth, and counts.
     fn expect(t: *const Tree, wanted: []const u8) !void {
         var out: std.Io.Writer.Allocating = .init(testing.allocator);
         defer out.deinit();
@@ -343,7 +338,6 @@ const tests = struct {
         while (to_stats.next()) |key| found += @intFromBool(project.by_key.contains(key));
         try testing.expectEqual(3, found);
 
-        // Its parents are the ones to expand
         var around: Around = .of(&mono, "Game.Player.Stats");
         var up: [4]u64 = undefined;
         for (&up) |*key| key.* = around.next().?;

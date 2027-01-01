@@ -1,4 +1,4 @@
-//! Which of the calls in a trace is the one that says where it is.
+//! Picks the call in a trace that says where it allocates.
 
 const std = @import("std");
 
@@ -6,7 +6,7 @@ const std = @import("std");
 const files = [_][]const u8{ "Allocator.zig", "ArenaAllocator.zig", "array_list.zig", "array_hash_map.zig", "hash_map.zig", "heap.zig", "promise.zig", "skryrt.zig", "Fibers.zig", "wraith.zig", "skry.zig", "fmt.zig", "Writer.zig", "unicode.zig" };
 const functions = [_][]const u8{ "alloc", "holdAlloc", "remap", "resize", "ImGui::MemAlloc", "ImGui_MemAlloc", "operator new" };
 
-/// The first of `frames` that isn't one of those, or 0.
+/// The first of `frames` outside those files, or 0.
 pub fn of(frames: []const []const u8) usize {
     for (frames, 0..) |text, i| {
         const f: Frame = .read(text);
@@ -25,7 +25,6 @@ pub const Frame = struct {
     function: []const u8,
     file: []const u8 = "",
 
-    /// With its line.
     at: []const u8 = "",
 
     pub fn read(text: []const u8) Frame {

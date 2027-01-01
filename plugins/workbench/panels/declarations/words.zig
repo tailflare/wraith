@@ -1,4 +1,4 @@
-//! What kinds of declaration are called, and which a filter lets by.
+//! Names for kinds of declaration, and what each filter shows.
 
 const W = @import("wraith").Wraith;
 
@@ -22,7 +22,7 @@ pub fn kind(of: W.DeclaredKind) []const u8 {
     };
 }
 
-/// Whether it can exist in the game with fields.
+/// Whether the game can have one, with fields.
 pub fn hasFields(of: W.DeclaredKind) bool {
     return switch (of) {
         .object, .structure, .variant, .bitfield => true,
@@ -37,10 +37,8 @@ pub const Filter = enum(usize) {
     enums,
     code,
 
-    /// Every name there is, and where it is.
     places,
 
-    /// The ones that weren't found.
     missing,
 
     pub const labels = [_][]const u8{ "Everything", "Types", "Classes and structs", "Enums and errors", "Functions and statics", "Addresses", "Not found" };

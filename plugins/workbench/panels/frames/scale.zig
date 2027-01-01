@@ -1,8 +1,8 @@
-//! Steps a chart's marks are at.
+//! Steps between a chart's marks.
 
 const std = @import("std");
 
-/// The least of 1, 2 or 5 times a power of ten that `room` of them cover.
+/// The smallest 1, 2 or 5 times a power of ten where `room` steps reach `covers`.
 pub fn step(room: f64, covers: f64) f64 {
     const least = @max(covers / room, 0.001);
     const tens = std.math.pow(f64, 10, @floor(@log10(least)));
@@ -10,7 +10,7 @@ pub fn step(room: f64, covers: f64) f64 {
     return tens * 10;
 }
 
-/// A whole number if its steps are.
+/// No decimals if the steps are whole.
 pub fn say(buf: []u8, value: f64, by: f64) []const u8 {
     const places: usize = if (by >= 1) 0 else if (by >= 0.1) 1 else 2;
     return std.fmt.bufPrint(buf, "{d:.[1]}", .{ value, places }) catch "";

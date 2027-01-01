@@ -1,4 +1,4 @@
-//! Which of the project's files run with the game, as its `plugin.skry` says. The tool's thread's.
+//! Files that run with the game, from `plugin.skry`. Tool's thread only.
 
 const std = @import("std");
 const Edits = @import("Edits.zig");
@@ -11,7 +11,6 @@ const file = "plugin.skry";
 edits: *Edits,
 project: W.Project,
 
-/// Has the rest.
 arena: std.heap.ArenaAllocator,
 paths: []const []const u8 = &.{},
 
@@ -58,7 +57,7 @@ pub fn has(x: *const Starts, path: []const u8) bool {
     return false;
 }
 
-/// Has the file at `path` run with the game, last, or not.
+/// Runs it with the game, after the others, or stops that.
 pub fn set(x: *const Starts, path: []const u8, on: bool) !void {
     if (x.has(path) == on) return;
     const a = x.edits.a;

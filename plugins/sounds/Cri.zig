@@ -1,4 +1,4 @@
-//! Opens the sounds in CRI's `.acb` and `.awb`, and in the cue sheets Unreal keeps an `.acb` in.
+//! Opens CRI's `.acb` and `.awb`, and Unreal's cue sheets, which hold an `.acb`.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -25,10 +25,10 @@ pub fn start(c: *Cri) void {
     };
 }
 
-/// CRI's class for one, with the `.acb` as its data.
+/// CRI's Unreal class for a cue sheet.
 const cue_sheet = "SoundAtomCueSheet";
 
-/// Waits for what's being opened.
+/// Waits for sounds being opened.
 pub fn stop(c: *Cri) void {
     for (c.handlers) |h| h.drop();
 }
@@ -36,7 +36,7 @@ pub fn stop(c: *Cri) void {
 /// One sound's bytes. Drop their owner.
 const File = struct { blob: Skry.Blob, key: u16 };
 
-/// What opens an item, as `fileOf` finds it.
+/// Opens the sound `fileOf` finds.
 fn Of(comptime fileOf: fn (*Cri, *const W.Asset, W.ByteReader, u64) Error!File) type {
     return struct {
         fn sound(c: *Cri, asset: W.Asset, data: W.ByteReader, item: u64) Error!W.Sound {
@@ -56,7 +56,7 @@ fn open(c: *Cri, file: File) Error!W.Sound {
     const format = formatOf(bytes) orelse return c.o.fail(error.Unsupported, "its codec isn't supported", .{});
     if (file.key == 0) return c.o.open(file.blob, format, .{});
     const size = std.math.cast(u32, bytes.len) orelse return c.o.explained(error.Unreadable);
-    // The key's only taken from an `.awb`
+    // Only an `.awb` has the key
     const head = Awb.headFor(size, file.key);
     const one = c.o.api.runtime().blob(head.len + bytes.len);
     if (one.owner.table == null) return c.o.explained(error.OutOfMemory);
@@ -69,14 +69,14 @@ fn open(c: *Cri, file: File) Error!W.Sound {
 
 fn formatOf(bytes: []const u8) ?W.SoundFormat {
     if (bytes.len < 4) return null;
-    // An encrypted one has the top bit of each letter set
+    // Encrypted files set each letter's top bit
     const magic: [3]u8 = @as(@Vector(3, u8), bytes[0..3].*) & @as(@Vector(3, u8), @splat(0x7f));
     if (std.mem.eql(u8, &magic, "HCA")) return .hca;
     if (bytes[0] == 0x80 and bytes[1] == 0) return .adx;
     return null;
 }
 
-/// An `.acb`, and what it's in.
+/// An `.acb`, and the bytes it points into.
 const Loaded = struct {
     blob: Skry.Blob,
     acb: Acb,
@@ -93,7 +93,7 @@ const Loaded = struct {
     }
 };
 
-/// Its sounds are numbered as they come.
+/// Numbered in order.
 fn acbItems(c: *Cri, _: W.Asset, data: W.ByteReader, into: W.AssetItems) Error!void {
     var l: Loaded = try .load(c, data);
     defer l.drop(c);
@@ -112,13 +112,13 @@ fn acbFile(c: *Cri, asset: *const W.Asset, data: W.ByteReader, item: u64) Error!
     }
     const id = s.memory orelse return c.o.explained(error.Unreadable);
     const all = l.acb.inMemory();
-    // Shares nothing with it, so it's copied
+    // The bytes have no owner, so the reader copies them
     const reader = c.o.api.bytes().reader(.{ .bytes = .from(all), .owner = .none }) catch |err| return c.o.failed(err);
     defer reader.drop();
     return c.fileIn(reader, id);
 }
 
-/// The `.awb` with what it streams, beside it unless it's a cue sheet.
+/// The `.awb` with streamed sounds, beside the `.acb` unless that's in a cue sheet.
 fn streamOf(c: *Cri, asset: *const W.Asset, acb: *const Acb, port: u32) Error!W.ByteReader {
     const stem = std.fs.path.stem(std.fs.path.basenamePosix(Opener.pathOf(asset)));
     const said = acb.streamName(port) orelse stem;
@@ -130,7 +130,7 @@ fn streamOf(c: *Cri, asset: *const W.Asset, acb: *const Acb, port: u32) Error!W.
     return c.o.fail(error.NotFound, "it's in {s}.awb, which can't be found", .{said});
 }
 
-/// Named by the `.acb` beside it.
+/// Names come from the `.acb` beside it.
 fn awbItems(c: *Cri, asset: W.Asset, data: W.ByteReader, into: W.AssetItems) Error!void {
     var awb: Awb = Awb.read(c.o.a, data) catch |err| return c.o.explained(err);
     defer awb.deinit(c.o.a);
@@ -149,11 +149,10 @@ fn awbItems(c: *Cri, asset: W.Asset, data: W.ByteReader, into: W.AssetItems) Err
     for (awb.sounds) |s| try c.add(into, s.id, by_id.get(s.id), s.size, s.id);
 }
 
-/// The one an `.awb` goes with, or null.
 fn acbOf(c: *Cri, asset: *const W.Asset) Error!?Loaded {
     const stem = std.fs.path.stem(std.fs.path.basenamePosix(Opener.pathOf(asset)));
     const plain = if (std.mem.endsWith(u8, stem, "_streamfiles")) stem[0 .. stem.len - "_streamfiles".len] else stem;
-    // Unreal's are named twice, for the package and what's in it
+    // Unreal names assets twice, by package and object
     for ([_][]const u8{ "acb", plain }) |ending| {
         const name = std.mem.concat(c.o.a, u8, &.{ plain, ".", ending }) catch return c.o.explained(error.OutOfMemory);
         defer c.o.a.free(name);
@@ -168,7 +167,6 @@ fn awbFile(c: *Cri, _: *const W.Asset, data: W.ByteReader, item: u64) Error!File
     return c.fileIn(data, std.math.cast(u32, item) orelse return c.o.explained(error.Unreadable));
 }
 
-/// Sound `id` of an `.awb`.
 fn fileIn(c: *Cri, data: W.ByteReader, id: u32) Error!File {
     var awb: Awb = Awb.read(c.o.a, data) catch |err| return c.o.explained(err);
     defer awb.deinit(c.o.a);
@@ -176,7 +174,7 @@ fn fileIn(c: *Cri, data: W.ByteReader, id: u32) Error!File {
     return .{ .blob = data.read(s.at, s.size) catch |err| return c.o.failed(err), .key = awb.key };
 }
 
-/// By its cue, or `number` if none plays it.
+/// Named by its cue, or `number` if none plays it.
 fn add(c: *Cri, into: W.AssetItems, item: u64, sound: ?Acb.Sound, size: ?u64, number: u64) Error!void {
     const cue = if (sound) |s| s.cue else "";
     const nth = if (sound) |s| s.nth else null;

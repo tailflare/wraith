@@ -5,13 +5,12 @@ const Rows = @import("Rows.zig");
 const W = @import("wraith").Wraith;
 
 pub const Instance = struct {
-    /// Finds the static or function.
     full: []const u8,
 
-    /// It has to be called.
+    /// A function, which has to be called.
     called: bool,
 
-    /// Where it is, as location text. Only a static's.
+    /// Location text, for a static only.
     pub fn location(x: Instance, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
         for (x.full) |ch| switch (ch) {
             'a'...'z', 'A'...'Z', '0'...'9', '_', '.', ':' => {},
@@ -21,12 +20,11 @@ pub const Instance = struct {
     }
 };
 
-/// The likeliest way to get an instance of class `name`, judging by names. Null if there's none, or it's still loading.
+/// The likeliest instance of `name`, judging by names. Null while loading too.
 pub fn of(rows: *Rows, source: []const u8, name: []const u8) ?Instance {
     var best: ?Instance = null;
     var best_fit: u32 = 0;
     var class = name;
-    // Deeper than any real one
     for (0..32) |_| {
         const answer = rows.outlines.get(rows.group, source, class) orelse return null;
         const o = answer.is orelse break;
@@ -42,7 +40,7 @@ pub fn of(rows: *Rows, source: []const u8, name: []const u8) ?Instance {
     return best;
 }
 
-/// `full`, of class `name`'s own, if it's one.
+/// `full` as an instance, if `name` itself has it.
 pub fn at(rows: *Rows, source: []const u8, name: []const u8, full: []const u8) ?Instance {
     const answer = rows.outlines.found(source, name) orelse return null;
     const o = answer.is orelse return null;
@@ -54,7 +52,7 @@ fn in(r: *const W.TypeRow) Instance {
     return .{ .full = r.fullName.slice(), .called = r.kind == .function };
 }
 
-/// Higher for likelier ones, 0 if it isn't one.
+/// Higher is likelier. 0 if it can't be one.
 fn fitOf(r: *const W.TypeRow, name: []const u8) u32 {
     if (!r.pointer or r.items.get() != null or r.fullName.len == 0 or !std.mem.eql(u8, r.opens.slice(), name)) return 0;
     const called = switch (r.kind) {
@@ -65,7 +63,7 @@ fn fitOf(r: *const W.TypeRow, name: []const u8) u32 {
     const named: u32 = for ([_][]const u8{ "instance", "singleton" }) |word| {
         if (std.ascii.findIgnoreCase(r.name.slice(), word) != null) break 2;
     } else 0;
-    // Reading a static runs nothing of the game's
+    // Reading a static runs none of the game's code
     return 1 + named + @intFromBool(!called);
 }
 

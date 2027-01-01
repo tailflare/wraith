@@ -1,4 +1,4 @@
-//! Details' Edit tab: what's written for a tweak or group, changed in its file. Tool thread only.
+//! Details' Edit tab: changes a tweak or group in its file. Tool thread only.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
@@ -19,36 +19,33 @@ const Writing = @This();
 shared: *Shared,
 building: Building,
 
-/// The tweak's id, and where it's written.
 id: Text = .{},
 file: Text = .{},
 
-/// Holds the rest, from the project as of `changes`.
+/// The fields below, read at version `changes`.
 arena: std.heap.ArenaAllocator,
 changes: ?u32 = null,
 text: []const u8 = "",
 part: ?W.SyntaxPart = null,
 
-/// Where the namespace it's in starts, or null for the file.
+/// Start of its namespace, or null for the file.
 in: ?u32 = null,
 its: []const W.SyntaxPart = &.{},
 
-/// What's being typed, and its text so far.
 typing: ?Cell = null,
 typed: Text = .{},
 
-/// The value with all its settings shown, by name.
+/// The value showing all its settings.
 open: Text = .{},
 
-/// Why the last change failed, or empty.
 problem: Text = .{},
 
-/// It was renamed, so `id` is another.
+/// Renamed, so `id` changed.
 renamed: bool = false,
 
 const follows = [_][]const u8{ "both", "on", "off", "none" };
 
-/// The tweak's own, or the `at`th thing in it, from 1.
+/// `at` is 0 for the tweak itself, or counts its contents from 1.
 const Cell = struct { at: usize, which: Which };
 
 const Which = union(enum) { name, type, attribute: attributes.Which };
@@ -65,12 +62,11 @@ pub fn deinit(w: *Writing) void {
     w.arena.deinit();
 }
 
-/// Writes what's being typed, before something else is shown.
+/// Writes typed text before something else is shown.
 pub fn leave(w: *Writing) void {
     if (w.typing) |cell| w.finish(cell, false);
 }
 
-/// Shows another tweak.
 pub fn show(w: *Writing, t: *const W.TweakInfo) void {
     const file = if (t.places.len > 0) t.places.slice()[0].file.slice() else "";
     if (std.mem.eql(u8, w.id.get(), t.id.slice()) and std.mem.eql(u8, w.file.get(), file)) return;
@@ -82,7 +78,6 @@ pub fn show(w: *Writing, t: *const W.TweakInfo) void {
     w.changes = null;
 }
 
-/// Shows all of a value's settings.
 pub fn opens(w: *Writing, name: []const u8) void {
     w.open.set(w.shared.a, name) catch {};
 }
@@ -91,7 +86,7 @@ fn syntax(w: *const Writing) W.Syntax {
     return w.shared.api.syntax();
 }
 
-/// Reads it again if the project has changed.
+/// Only if the project changed.
 fn read(w: *Writing) !void {
     const project = w.shared.api.project();
     const now = project.changes();
@@ -112,7 +107,7 @@ fn read(w: *Writing) !void {
     if (w.part.?.kind == .namespace) w.its = try copied(a, try w.syntax().inside(w.text, w.part.?.start));
 }
 
-/// The project's as it was read.
+/// The project hasn't changed since it was read.
 fn isFresh(w: *const Writing) bool {
     return w.changes == w.shared.api.project().changes();
 }
@@ -136,7 +131,7 @@ fn at(w: *const Writing, i: usize) ?*const W.SyntaxPart {
     return if (i <= w.its.len) &w.its[i - 1] else null;
 }
 
-/// Puts `edits` in the file as one step. Each is made from what the last left.
+/// One undo step. Each edit applies to the last one's result.
 fn write(w: *Writing, what: []const u8, name: []const u8, edits: anytype) void {
     w.problem.clear();
     w.tryWrite(what, name, edits) catch |err| w.problem.set(w.shared.a, w.building.why(err)) catch {};
@@ -166,7 +161,6 @@ fn finish(w: *Writing, cell: Cell, escaped: bool) void {
     if (!escaped) w.take(cell, std.mem.trim(u8, w.typed.get(), " \t"));
 }
 
-/// Writes `to` as `cell`.
 fn take(w: *Writing, cell: Cell, to: []const u8) void {
     // Something else could be there now
     if (cell.at > 0 and !w.isFresh()) return;
@@ -198,7 +192,7 @@ fn tryAttribute(w: *Writing, part: *const W.SyntaxPart, which: attributes.Which,
     try w.put("Change", attributes.shortOf(part.name.slice()), try std.mem.concat(a, u8, &.{ w.text[0..e.start], e.text.slice(), w.text[e.end..] }));
 }
 
-/// Its id has the name last.
+/// The id ends with the name.
 fn move(w: *Writing, name: []const u8) !void {
     const a = w.shared.a;
     const id = w.id.get();
@@ -267,7 +261,7 @@ fn values(w: *Writing, f: *const Facts, is_group: bool) !void {
         const its = s.under(units.say(f.a, "settings {s}", .{name}));
         try w.box(&its, its.room("Name"), i, .name, "");
         try w.box(&its, its.room("Type"), i, .type, "");
-        // A place in the game has none
+        // An address in the game has no default
         if (one.value.get() != null) try w.box(&its, its.room("Default"), i, .{ .attribute = .start }, "");
         if (is_open) try w.settings(&its, one, i);
     }
@@ -310,7 +304,7 @@ fn code(w: *Writing, f: *const Facts) !void {
     if (!any) s.note(.quiet, "None. A patch or script here is active while it's on.");
 }
 
-/// What's in it that isn't a value or code: a group's tweaks, and any types and functions.
+/// Everything but values and code: a group's tweaks, types and functions.
 fn others(w: *Writing, f: *const Facts, is_group: bool) !void {
     const count = for (w.its) |*one| {
         if (one.kind != .variable and one.kind != .code) break true;
@@ -331,7 +325,7 @@ fn others(w: *Writing, f: *const Facts, is_group: bool) !void {
     }
 }
 
-/// A link to where it's written, with `about` after it.
+/// A link to where it's written, then `about`.
 fn goes(w: *Writing, a: std.mem.Allocator, row: Ui.View, i: usize, tip: []const u8, name: []const u8, about: []const u8) !void {
     const said = row.with(.{ .key = .from("go"), .grow = 1, .spacing = 6, .tip = .from(tip) }).row();
     said.with(.{ .tone = .main }).text(name);
@@ -363,7 +357,6 @@ fn type_(w: *Writing, cell: Cell, text: []const u8) void {
     w.typing = cell;
 }
 
-/// Shows a value's settings, or hides them.
 fn turn(w: *Writing, i: usize) void {
     const name = attributes.shortOf((w.at(i) orelse return).name.slice());
     if (std.mem.eql(u8, name, w.open.get())) w.open.clear() else w.opens(name);
@@ -385,7 +378,7 @@ fn setMode(w: *Writing, i: u32) void {
     w.take(.{ .at = 0, .which = .{ .attribute = .mode } }, if (i == 0) "" else "once");
 }
 
-/// Whether it has code, and it's all patches and injects.
+/// Has code, all of it patches and injects.
 fn onlyPatches(w: *const Writing) bool {
     var any = false;
     for (w.its) |*one| if (one.kind == .code) {
@@ -408,7 +401,6 @@ fn setGroup(w: *Writing, to: u32) void {
     const start = part.start;
     const name = attributes.shortOf(part.name.slice());
     const made: W.SyntaxAttribute = .{ .name = .from(wanted), .arguments = .from(title) };
-    // Only a group has it
     if (attributes.find(part, "Children") != null) {
         w.write("Change", name, .{ .{ .setAttribute, .{ start, made } }, .{ .removeAttribute, .{ start, now } }, .{ .removeAttribute, .{ start, "Children" } } });
     } else w.write("Change", name, .{ .{ .setAttribute, .{ start, made } }, .{ .removeAttribute, .{ start, now } } });
@@ -446,13 +438,13 @@ fn tryAdd(w: *Writing, what: Adding) !void {
     try w.put("Add", if (what == .value or what == .group or what == .tweak or what == .beside) name else @tagName(what), try std.mem.concat(a, u8, &.{ w.text[0..e.start], e.text.slice(), w.text[e.end..] }));
     switch (what) {
         .value => w.opens(name),
-        // Its address is next
+        // Its address comes next
         .patch, .inject => {},
         else => w.shared.edit = .{ .path = w.file.get(), .place = place },
     }
 }
 
-/// `name`, with a number if something there has it.
+/// Adds a number if `name` is taken.
 fn unused(a: std.mem.Allocator, all: []const W.SyntaxPart, name: []const u8) ![]const u8 {
     var out = name;
     var n: usize = 2;

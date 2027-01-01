@@ -21,10 +21,10 @@ scene: *Scene,
 shape: *const Shape,
 rate: W.Rate,
 
-/// For each of `shape`'s fields. Under the scene's lock.
+/// One for each of `shape`'s fields. Under the scene's lock.
 seen: []Shape.Seen,
 
-/// For `given`, `ready` and what follows.
+/// Guards `given`, `ready` and the fields below.
 lock: os.sync.Mutex = .{},
 
 /// The last result of `all`, and the newest one.
@@ -37,7 +37,6 @@ changes: u32 = 0,
 
 building: Buffer = .{},
 
-/// For components converted from another version.
 arena: std.heap.ArenaAllocator,
 
 made_at: ?u64 = null,
@@ -58,10 +57,9 @@ pub const Shape = struct {
         kind: *Scene.Kind,
         component: Component,
 
-        /// The field's full type, if it's optional.
         optional: ?Unit.TypeId,
 
-        /// The component's size, and for an optional, the whole field's and where its flag is.
+        /// The component's size. For an optional, also the whole field's, and where its flag is.
         size: usize,
         whole: usize,
         flag: ?usize,
@@ -119,7 +117,7 @@ pub const Shape = struct {
     }
 };
 
-/// Rows of one size, as many as `count`.
+/// `count` rows of one size.
 const Buffer = struct {
     bytes: []align(16) u8 = &.{},
     count: usize = 0,
@@ -147,7 +145,7 @@ pub fn create(scene: *Scene, things: *Things, shape: *const Shape, rate: W.Rate)
     const seen = try scene.a.alloc(Shape.Seen, shape.fields.len);
     errdefer scene.a.free(seen);
     @memset(seen, .{});
-    // Its holder's reference, and the scene's
+    // For the holder, and the scene
     x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .scene = scene, .shape = shape, .rate = rate, .seen = seen, .arena = .init(scene.a) };
     scene.lock.lock();
     defer scene.lock.unlock();
@@ -186,7 +184,7 @@ pub fn changed(x: *Rows) u32 {
     return x.changes;
 }
 
-/// Made again from what the scene has, if it's time, after an update. Under the scene's lock.
+/// Rebuilds the rows after an update, if it's time. Call with the scene's lock held.
 pub fn make(x: *Rows, now: u64) void {
     if (x.rate == .second) if (x.made_at) |at| if (now -% at < std.time.ns_per_s) return;
     x.made_at = now;
@@ -220,7 +218,7 @@ pub fn make(x: *Rows, now: u64) void {
     x.changes +%= 1;
 }
 
-/// The value of one of `e`'s fields. False if a required one is missing.
+/// False if a required field is missing.
 fn put(x: *Rows, f: *const Shape.Part, seen: *Shape.Seen, row: []u8, e: W.EntityId) bool {
     const at = row[f.offset..];
     const w = switch (f.what) {

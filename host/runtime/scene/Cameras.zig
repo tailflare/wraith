@@ -1,4 +1,4 @@
-//! The cameras `AddedCameras` lists, where no plugin applies them, each a copy of another.
+//! Makes the cameras in `AddedCameras` when no plugin does, each a copy of another.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,10 +23,9 @@ api: W.Api = .none,
 scene: W.Scene = .none,
 internal: ?*Scene = null,
 
-/// Its appliers and maps.
 owned: [6]Skry.Owned = @splat(.none),
 
-/// Runs `sync` once, after the scene's next read, on the game's thread.
+/// Runs `sync` once after the scene's next read, on the game's thread.
 queue: Skry.Queue = .none,
 
 posted: bool = false,
@@ -36,12 +35,12 @@ posted: bool = false,
 lock: os.sync.Mutex = .{},
 made: std.ArrayList(Made) = .empty,
 
-/// What `AddedCameras` last asked.
+/// From `AddedCameras`.
 wanted: std.ArrayList(Want) = .empty,
 
 names: std.heap.ArenaAllocator = undefined,
 
-/// The game's thread's.
+/// Only used on the game's thread.
 next: u64 = 1,
 
 const Want = struct { key: u32, name: []const u8, like: ?W.EntityId };
@@ -54,13 +53,13 @@ const Made = struct {
     position: math.Vec3d,
     rotation: Quatd,
 
-    /// From top to bottom, in radians.
+    /// Vertical, in radians.
     fov: f64,
 
-    /// From its world to its view, as the engine has it: the copied one's world, then its view.
+    /// The copied camera's world times its view, as engines' view axes differ.
     axes: Mat4d,
 
-    /// The copied one's, at `copied_fov`.
+    /// The copied camera's, at `copied_fov`.
     projection: Mat4d,
 
     copied_fov: f64,
@@ -80,7 +79,7 @@ const Made = struct {
     }
 };
 
-/// On the host's plugin's task.
+/// Runs on the host's plugin's task.
 pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
     c.a = internal.a;
     c.api = api;
@@ -101,12 +100,12 @@ pub fn start(c: *Cameras, api: W.Api, internal: *Scene) void {
         s.components(W.AddedCameras).apply(.init(c, applyAdded)),
         s.components(W.ActiveCameraOverride).apply(.from(applyShown)),
     };
-    // Before the update, as the game draws from them in it
+    // Before the update, as the game draws with them in it
     cameras.apply(W.Update, .on, .init(c, writeCamera)) catch {};
     transforms.apply(W.Update, .on, .init(c, writeTransform)) catch {};
 }
 
-/// Whether the host's appliers of these count only while a plugin writes `Camera`.
+/// With `on`, the host's appliers only count while a plugin writes `Camera`.
 fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
     const needed = try internal.kindNamed("Wraith.Camera");
     for ([_][]const u8{ "Wraith.AddedCameras", "Wraith.ActiveCameraOverride" }) |name| {
@@ -117,7 +116,7 @@ fn needs(_: *Cameras, internal: *Scene, on: bool) error{OutOfMemory}!void {
     }
 }
 
-/// On the host's plugin's task.
+/// Runs on the host's plugin's task.
 pub fn stop(c: *Cameras) void {
     const internal = c.internal orelse return;
     internal.controls.added = null;
@@ -141,7 +140,7 @@ pub fn stop(c: *Cameras) void {
     c.* = .{};
 }
 
-// What's asked, on the host's plugin's tasks
+// On the host's plugin's tasks
 
 fn applyAdded(c: *Cameras, entity: W.EntityId, to: ?W.AddedCameras) W.SceneError.Error!void {
     if (entity != W.game_entity) return;
@@ -166,24 +165,24 @@ fn post(c: *Cameras) void {
     if (c.queue.table == null or !c.queue.post(.init(c, sync))) @atomicStore(bool, &c.posted, false, .release);
 }
 
-/// Everything they look at moved that much, and they do too.
+/// Call when everything they look at moved.
 pub fn moved(c: *Cameras, by: Vec3d) void {
     c.lock.lock();
     defer c.lock.unlock();
     for (c.made.items) |*m| m.position = m.position.add(by);
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn find(c: *Cameras, entity: W.EntityId) ?*Made {
     for (c.made.items) |*m| if (m.entity == entity) return m;
     return null;
 }
 
-// Doing it, on the game's thread, where raw values can be read
+// On the game's thread, where raw values can be read
 
 fn sync(c: *Cameras) void {
     @atomicStore(bool, &c.posted, false, .release);
-    // It hears of them while another plugin makes them, or none can move them
+    // It's still told when another plugin makes them, or nothing can move them
     const is_ours = c.scene.components(W.AddedCameras).applied() == .yes;
     var arena: std.heap.ArenaAllocator = .init(c.a);
     defer arena.deinit();
@@ -234,7 +233,7 @@ fn handleOf(n: u64, space: *Space) W.GameHandle {
     return .of(.{ .text = .from(std.fmt.bufPrint(space, "wraith.camera.{d}", .{n}) catch unreachable) });
 }
 
-/// A copy of `like` or else the active camera, where it is with its edits.
+/// Copies `like` or the active camera, with its edits.
 fn make(c: *Cameras, w: Want) void {
     const from = w.like orelse c.active() orelse return log.warn("no camera to copy for {s}", .{w.name});
     const transforms = c.scene.components(W.Transform);
@@ -280,8 +279,6 @@ fn active(c: *Cameras) ?W.EntityId {
     return (c.scene.components(W.ActiveCamera).read(v, W.game_entity) orelse return null).camera;
 }
 
-// Its cameras' values, for the scene
-
 fn readName(c: *Cameras, entity: W.EntityId, into: *W.Name) bool {
     c.lock.lock();
     defer c.lock.unlock();
@@ -306,7 +303,7 @@ fn readCamera(c: *Cameras, entity: W.EntityId, into: *W.Camera) bool {
     return true;
 }
 
-/// Only its field of view, as the rest follows from it and its place.
+/// Only the field of view, as the rest follows from it.
 fn writeCamera(c: *Cameras, entity: W.EntityId, to: W.Camera) W.SceneError.Error!void {
     c.lock.lock();
     defer c.lock.unlock();

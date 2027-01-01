@@ -21,10 +21,9 @@ done: listing.Rows(Done),
 missing: listing.Rows(Missing),
 finding: Finding,
 
-/// Which is shown, of `shows`.
 show: u32 = 0,
 
-/// What wasn't there is in Activity too.
+/// Activity also lists assets that weren't found.
 all: bool = false,
 
 const shows = [_]skry.String{ .from("Activity"), .from("Not found") };
@@ -48,7 +47,7 @@ const Done = struct {
     key: u64,
     d: W.AssetActivity,
 
-    /// Seconds since it was.
+    /// In seconds.
     ago: f64,
 
     fn did(r: Done) []const u8 {
@@ -82,7 +81,7 @@ const Done = struct {
         };
     }
 
-    /// The newest first, as they're added.
+    /// Newest first, as added.
     pub fn order(_: Done, _: Done, _: usize) std.math.Order {
         return .eq;
     }
@@ -133,7 +132,6 @@ const Missing = struct {
         const y = b.it.ids.slice();
         return switch (column) {
             0, 6 => ids.order(x, y),
-            // The last used first
             1 => std.math.order(b.ago, a.ago),
             2 => std.math.order(a.it.asks, b.it.asks),
             3 => std.math.order(a.it.checks, b.it.checks),
@@ -162,7 +160,7 @@ pub fn close(p: *Use) void {
     p.finding.deinit();
 }
 
-/// Only shows uses of this one, or ones with the same name.
+/// Shows uses of this asset, or of any with its name.
 pub fn goTo(p: *Use, number: u32) void {
     const all = p.shared.api.assets().get(&[_]u32{number});
     if (all.len == 0) return;
@@ -220,7 +218,7 @@ fn showIt(p: *Use) void {
     p.shared.asset = .{ .number = one.d.asset, .in = .browser };
 }
 
-/// Their text stays as long as Wraith does.
+/// The text lasts as long as Wraith.
 fn takeDone(p: *Use) !void {
     const now = p.shared.api.time().real();
     const all = p.shared.api.assets().activity();

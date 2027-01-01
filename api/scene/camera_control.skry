@@ -7,11 +7,10 @@ struct CameraView {
     /// Pitch, yaw and roll in radians, as `Quatd.fromAngles` takes them.
     angles: Math.Vec3d,
 
-    /// From top to bottom, in radians. Null if the game doesn't say.
+    /// Vertical, in radians. Null if the game doesn't say.
     fov: ?f64 = null,
 }
 
-/// What the player flies a camera with.
 enum FlyFrom {
     /// The game's keyboard, mouse and controllers.
     game,
@@ -25,75 +24,73 @@ struct CameraOrbit {
     /// In Wraith's space.
     at: Math.Vec3d,
 
-    /// From 0.2 to 100 meters. Null for as far as the camera is.
+    /// From 0.2 to 100 meters. Null for its current distance.
     distance: ?f64 = null,
 }
 
-/// A camera that was moved, where it was left.
+/// Where a moved camera was left.
 struct CameraRest {
     camera: EntityId,
 
-    /// As its own components.
+    /// Where the camera was left.
     drawn: DrawnCamera,
 
     /// Where it was before.
     from: CameraView,
 }
 
-/// Moves one camera: the game's, whichever that is, or the one it chose. Any thread.
+/// Moves one camera: the game's active one, or a chosen one. Any thread.
 ///
-/// It has the camera from the first call that moves it until `letGo`, starting from where the camera is. The newest to take the same camera wins.
+/// It has the camera from the first call that moves it until `letGo`, starting where the camera is. The newest to take a camera wins.
 trait CameraControl: Skry.Owned {
-    /// Whether the camera's its right now.
+    /// Whether it has the camera now.
     fn isActive() bool;
 
-    /// The one it chose. Null for the game's, and once that one's gone.
+    /// The chosen one. Null for the game's, or once it's gone.
     fn camera() ?EntityId;
 
-    /// Moves `camera` from here on, or the game's for null. The one before is left as by `letGo`, after `rests`.
+    /// Null for the game's. The one before is let go as by `letGo`, after `rests`.
     fn choose(camera: ?EntityId) void;
 
-    /// Where it has the camera. Null until it's had one.
+    /// Where it has the camera. Null until it has had one.
     fn view() ?CameraView;
 
-    /// Where the camera's going.
+    /// Where the camera is going.
     fn target() ?CameraView;
 
-    /// Puts the camera there at once.
+    /// Moves the camera at once.
     fn set(view: CameraView) void;
 
-    /// Goes there smoothly, turning the short way. Without a `fov` it keeps its own. While it orbits, it only turns and zooms.
+    /// Moves smoothly, turning the short way. A null `fov` leaves it. While orbiting, it only turns and zooms.
     fn goTo(view: CameraView) void;
 
-    /// Turns to a point and circles it, also when flown. If it does already, moves the point. Null flies freely again.
+    /// Turns to a point and circles it, also when flown. If already orbiting, moves the point. Null flies freely again.
     ///
     ///     control.orbit({ at: head });
     fn orbit(around: ?CameraOrbit) void;
 
-    /// Null while it flies freely.
     fn orbiting() ?CameraOrbit;
 
     /// Lets the player fly it with the game's input, or stops it where it is.
     fn fly(on: bool) void;
 
-    /// Null while the player isn't flying it.
     fn flying() ?FlyFrom;
 
-    /// The game has its camera back, till it's moved again.
+    /// Gives the camera back to the game until it's moved again.
     fn letGo() void;
 
-    /// Calls `by` on the game's thread each time the camera's been moved and comes to rest, then lets go of it. With null it's held where it is.
+    /// Calls `by` on the game's thread each time a moved camera comes to rest, then lets go. With null, holds it there.
     ///
     ///     control.rests(saveShot);
     fn rests(by: ?fn(rest: CameraRest) void) void;
 
-    /// Turns to a point from where it is, smoothly. It no longer orbits.
+    /// Turns smoothly to a point from where it is, and stops orbiting.
     fn face(at: Math.Vec3d) void;
 }
 
 /// A camera a `LivePicture` shows, to be drawn into a texture.
 struct CameraPicture {
-    /// The same for as long as the picture's there, whichever camera it shows.
+    /// The same while the picture exists, whichever camera it shows.
     id: u32,
 
     camera: EntityId,
@@ -102,21 +99,21 @@ struct CameraPicture {
     size: Math.Size,
 }
 
-/// Draws cameras for live pictures, until dropped. The newest counts. The game's thread.
+/// Draws cameras for live pictures, until dropped. The newest counts. On the game's thread.
 trait CameraPictures: Skry.Owned {
-    /// Those to draw this frame. The textures of any others can be freed.
+    /// Pictures to draw this frame. Textures of any others can be freed.
     fn wanted() []const CameraPicture;
 
-    /// `picture` is drawn into `texture`, a handle as `GameTexture` has it, from this frame on, as `lens` sees it.
+    /// `picture` is in `texture` from this frame on, as `lens` sees it. `texture` is as in `GameTexture`.
     fn drew(picture: CameraPicture, texture: u64, lens: Camera, isLastRowFirst: bool) void;
 }
 
-/// The game's camera, and who has it. Any thread.
+/// The game's cameras, and who has them. Any thread.
 trait Cameras {
-    /// The one the game's seen from, with any `ActiveCameraOverride`.
+    /// The camera the game is seen from, with any `ActiveCameraOverride`.
     fn active() ?EntityId;
 
-    /// Whether a plugin can move that one.
+    /// Whether a plugin can move the active camera.
     fn canMove() bool;
 
     /// For moving a camera. `title` says what for, like `Freecam`. Null if the plugin is unloading.
@@ -128,10 +125,10 @@ trait Cameras {
     /// Whether a plugin can draw any camera for a `LivePicture`.
     fn canShow() bool;
 
-    /// For the plugin that draws them. Null if it's unloading.
+    /// For the plugin that draws them. Null if unloading.
     fn drawPictures() ?CameraPictures;
 
-    /// Everything in sight moved by this, like to another map. Takes along the cameras that stay where they're put. In the game's axes and units, on its thread.
+    /// Call when everything in view moved by this, like to another map. Placed cameras move along. In the game's axes and units, on its thread.
     fn moved(by: Math.Vec3d) void;
 }
 
@@ -141,21 +138,21 @@ enum LookWith {
     [Label("Middle button")] middle,
     [Label("Left button")] left,
 
-    /// The cursor's hidden while it flies, but with the bar open.
+    /// The cursor is hidden while flying, unless the bar is open.
     [Label("Only when moving it")] always,
 }
 
 /// How the camera flies.
 [Saved, Label("Camera flying"), Order(-1)] struct Flying {
-    /// The wheel changes it as it flies.
+    /// The wheel changes it while flying.
     [Range(0.1, 100), Step(0.1), Unit(" m/s")]
     speed: f64 = 3,
 
-    /// How long it takes to get to where it's told to be.
+    /// Time to reach its target.
     [Range(0, 2), Step(0.05), Unit(" s")]
     smoothing: f64 = 0.3,
 
-    /// Over the game. The cursor's free the rest of the time.
+    /// While flying over the game. The cursor is free otherwise.
     [Label("Look with")]
     look: LookWith = right,
 
@@ -188,6 +185,6 @@ enum LookWith {
     [Key("Equal, Pad1.DpadUp")] zoomIn: []const Ui.Chord,
     [Key("Minus, Pad1.DpadDown")] zoomOut: []const Ui.Chord,
 
-    /// Takes the roll out.
+    /// Removes the roll.
     [Key("X, Pad1.Y")] level: []const Ui.Chord,
 }

@@ -1,11 +1,11 @@
-//! What `Scene.make` makes a component from: a type's outline in `Types`, as Skry, each field it can show at its offset.
+//! Writes `Scene.make`'s components as Skry, from a type's outline in `Types`.
 
 const std = @import("std");
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const Allocator = std.mem.Allocator;
 
-/// What a made component's unit has of Wraith's API. A test checks it's the API's.
+/// The parts of Wraith's API that made components use. A test checks they match.
 pub const api =
     \\namespace Wraith;
     \\
@@ -16,7 +16,7 @@ pub const api =
     \\
 ;
 
-/// Gives the outline of a type named in another, like a field's struct.
+/// Finds the outline of a type named in another.
 pub const Outlines = struct {
     context: *anyopaque,
     outline: *const fn (context: *anyopaque, a: Allocator, name: []const u8) anyerror!W.TypeOutline,
@@ -28,7 +28,7 @@ pub const Outlines = struct {
 
 pub const Error = error{ OutOfMemory, Invalid };
 
-/// The Skry for component `name` laid out as `top`, its bases' fields first. `why` says what's wrong if it's `Invalid`.
+/// Skry for component `name` laid out like `top`, its bases' fields first. `why` explains `Invalid`.
 pub fn source(a: Allocator, name: []const u8, top: W.TypeOutline, outlines: Outlines, why: *[]const u8) Error![]const u8 {
     if (!isName(name)) {
         why.* = try std.fmt.allocPrint(a, "{s} isn't a name, like Game.Enemy", .{name});
@@ -61,7 +61,7 @@ pub fn source(a: Allocator, name: []const u8, top: W.TypeOutline, outlines: Outl
     return out.items;
 }
 
-/// Whether it's names joined by dots, each Skry's.
+/// Skry names joined by dots.
 fn isName(text: []const u8) bool {
     var parts = std.mem.splitScalar(u8, text, '.');
     while (parts.next()) |p| if (!isIdentifier(p) or keywords.has(p)) return false;
@@ -88,10 +88,10 @@ const Writer = struct {
     /// Structs and enums fields use, written before the component.
     helpers: std.ArrayList(u8) = .empty,
 
-    /// Each type written as a helper, by its name in `Types`, and what it's called here. Null if it can't be one.
+    /// Each type's helper, by its name in `Types`. Null if it can't have one.
     made: std.StringHashMapUnmanaged(?[]const u8) = .empty,
 
-    /// Each row it can show, as Skry fields. Of ones that overlap, like a C# explicit layout's, the longest.
+    /// Skry fields for the rows it can show. The longest wins where some overlap, like in a C# explicit layout.
     fn fields(w: *Writer, rows: []const W.TypeRow) Error![]const u8 {
         const Field = struct { name: []const u8, type: []const u8, offset: u64, end: u64, shown: bool = false };
         var all: std.ArrayList(Field) = .empty;
@@ -139,10 +139,9 @@ const Writer = struct {
         return if (r.bigEndian) try std.fmt.allocPrint(w.a, "Skry.Big<{s}>", .{t orelse return null}) else t;
     }
 
-    /// A struct or enum for `name`, written once.
     fn helper(w: *Writer, name: []const u8, r: W.TypeRow) Error!?[]const u8 {
         if (w.made.get(name)) |x| return x;
-        // Till it's written, so one that has itself isn't
+        // Null until written, so a type that contains itself stops here
         try w.made.put(w.a, name, null);
         const o = w.outlines.of(w.a, name) orelse return null;
         const helper_name = try w.helperName(name);
@@ -163,7 +162,7 @@ const Writer = struct {
         for (o.rows.slice()) |r| {
             if (r.kind != .member) continue;
             const value = r.value.get() orelse continue;
-            // Another name for one that's there
+            // Another name for the same value
             if ((try values.getOrPut(w.a, value)).found_existing) continue;
             try body.print(w.a, "{s} = {d}, ", .{ try unique(w.a, &names, try identifier(w.a, r.name.slice())), value });
         }
@@ -197,7 +196,6 @@ const Writer = struct {
     }
 };
 
-/// A whole number type of `r`'s size.
 fn number(r: W.TypeRow) ?[]const u8 {
     const signed = r.holds == .signed;
     return switch (r.size) {
@@ -209,7 +207,7 @@ fn number(r: W.TypeRow) ?[]const u8 {
     };
 }
 
-/// `text` as a Skry name: an auto-property's own name, and anything else that can't be in one as `_`.
+/// `text` as a Skry name. An auto-property gets its own name, and invalid characters become `_`.
 fn identifier(a: Allocator, text: []const u8) Error![]const u8 {
     const name = if (std.mem.startsWith(u8, text, "<") and std.mem.endsWith(u8, text, ">k__BackingField")) text[1..std.mem.findScalar(u8, text, '>').?] else text;
     var out: std.ArrayList(u8) = .empty;
@@ -219,7 +217,7 @@ fn identifier(a: Allocator, text: []const u8) Error![]const u8 {
     return out.items;
 }
 
-/// `name`, or with a number after if it's in `names` already.
+/// `name`, with a number after it if it's taken.
 fn unique(a: Allocator, names: *std.StringHashMapUnmanaged(void), name: []const u8) Error![]const u8 {
     var out = name;
     var n: usize = 1;

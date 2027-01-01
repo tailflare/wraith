@@ -13,21 +13,19 @@ name: []const u8,
 text: []const u8,
 kind: []const u8,
 
-/// 0 if it's empty.
+/// 0 if it has no contents.
 id: u64,
 
 open: bool = false,
 
-/// Its contents, once they're loaded.
 in: ?[]Value = null,
 asked: Promise = .none,
 
-/// Why that didn't.
+/// Why its contents didn't load.
 problem: []const u8 = "",
 
 const Promise = wraith.Skry.Promise(skry.Result(W.ScriptError, skry.Slice(W.ScriptValue)));
 
-/// Copies of `all`, in `a`.
 pub fn copies(a: std.mem.Allocator, all: []const W.ScriptValue) error{OutOfMemory}![]Value {
     const out = try a.alloc(Value, all.len);
     for (out, all) |*to, *v| to.* = .{
@@ -39,14 +37,14 @@ pub fn copies(a: std.mem.Allocator, all: []const W.ScriptValue) error{OutOfMemor
     return out;
 }
 
-/// Before its arena's freed.
+/// Call before its arena is freed.
 pub fn cancel(v: *Value) void {
     if (v.asked.table != null) _ = v.asked.cancel();
     v.asked = .none;
     if (v.in) |in| for (in) |*one| one.cancel();
 }
 
-/// Opens or closes it. Its contents are read again each time, as the game changes them.
+/// Reads the contents again each time, as the game changes them.
 pub fn toggle(v: *Value, session: W.ScriptSession) void {
     v.open = !v.open;
     v.cancel();

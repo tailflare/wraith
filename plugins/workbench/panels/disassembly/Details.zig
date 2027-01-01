@@ -1,4 +1,4 @@
-//! The selected instruction: what it does, its target, the original bytes and who changed them, and search results.
+//! The selected instruction: what it does, its target, original bytes, who changed them and search results.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -24,7 +24,7 @@ marks: Marks,
 breaks: Break,
 seen: Seen,
 
-/// What takes a little finding, so it's found twice a second.
+/// Slower to find, so only twice a second.
 const Seen = struct {
     arena: std.heap.ArenaAllocator,
     at: ?usize = null,
@@ -32,14 +32,12 @@ const Seen = struct {
     changes: u32 = 0,
     when: u64 = 0,
 
-    /// Null if it isn't code.
     insn: ?W.Instruction = null,
 
-    /// What was there before it was changed, else empty.
+    /// The original bytes, if changed.
     was: []const u8 = "",
     name: []const u8 = "",
 
-    /// The function it's in, and its offset there, by name.
     function: ?usize = null,
     in: []const u8 = "",
     branch: []const u8 = "",
@@ -90,7 +88,6 @@ fn named(a: std.mem.Allocator, api: W.Api, address: usize) ![]const u8 {
     return std.fmt.allocPrint(a, "0x{X}", .{address});
 }
 
-/// Of the instruction at `at` in `source`.
 pub fn build(x: *Details, a: std.mem.Allocator, ui: Ui.View, at: ?usize, source: W.CodeSource, goes: Facts.Goes) !void {
     const start = at orelse return ui.with(.{ .tone = .quiet }).text("Select an instruction to see what it does.");
     x.found.of(start);
@@ -119,7 +116,6 @@ pub fn build(x: *Details, a: std.mem.Allocator, ui: Ui.View, at: ?usize, source:
     x.around(&second, start);
 }
 
-/// What it does and to what.
 fn does(x: *Details, all: *const Facts, at: usize) void {
     const s = &x.seen;
     const f = all.head("does", "Effect");
@@ -152,7 +148,6 @@ fn does(x: *Details, all: *const Facts, at: usize) void {
     }
 }
 
-/// The current bytes at `at`, as different types.
 fn now(x: *const Details, f: *const Facts, at: usize) void {
     const memory = x.shared.api.memory();
     const bytes = memory.readAvailable(at, 4, .live);
@@ -166,7 +161,7 @@ fn now(x: *const Details, f: *const Facts, at: usize) void {
     if (n >= 4) f.say("", .plain, units.say(f.a, "\"{s}\"", .{text[0..n]}));
 }
 
-/// Its module, its owner, and the results.
+/// Its module, owner and search results.
 fn around(x: *Details, all: *const Facts, at: usize) void {
     const s = &x.seen;
     const f = all.head("where", "Location");
@@ -195,7 +190,7 @@ fn around(x: *Details, all: *const Facts, at: usize) void {
     f.ui.with(.{ .key = .from("references") }).list(n, 21, .init(r, References.row));
 }
 
-/// A row for each, built when it's visible.
+/// Rows are built when visible.
 const References = struct {
     of: *Details,
     facts: Facts,

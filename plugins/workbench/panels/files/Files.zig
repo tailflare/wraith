@@ -1,4 +1,4 @@
-//! Project: the game's files, to open, make, rename and remove, and their tweaks, to turn on and off.
+//! Project: the game's files and their tweaks, to manage and turn on.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -19,44 +19,39 @@ const Files = @This();
 view: described.Described(Files),
 shared: *Shared,
 
-/// The project's contents, from the last read.
 arena: std.heap.ArenaAllocator,
 paths: [][]const u8 = &.{},
 changes: ?u32 = null,
 
-/// The tweaks' version when its rows were last built.
 copies: ?u32 = null,
 tree: Tree,
 tweak: Tweak,
 
-/// The value of `Shared.at_tweak` at the last check.
 at_tweak: u64 = 0,
 keys: std.ArrayList(u64) = .empty,
 shapes: std.ArrayList(Ui.Shape) = .empty,
 folded: Tree.Folded = .empty,
 stale: bool = true,
 
-/// The selected row, and the one to select and scroll to.
+/// The selected row, and one to select and scroll to.
 at: ?u64 = null,
 shows: ?u64 = null,
 
-/// Holds its rows' text and handlers until the next build.
+/// The rows' text and handlers, until the next build.
 said: std.heap.ArenaAllocator,
 
 new: NewFile,
 asking: Asking = .nothing,
 
-/// How many times something's been asked, for its box to have the keyboard each time.
+/// Times a box was opened, so each gets the keyboard.
 asked: u64 = 0,
 
-/// The item being renamed or deleted, and the typed text.
+/// The item being renamed or deleted.
 of_path: Text = .{},
 typed: Text = .{},
 
-/// Why it couldn't be done, else empty.
 problem: Text = .{},
 
-/// The selected one's state when its commands were last built.
 runs: Runs = .{},
 
 const Asking = enum { nothing, rename, remove };
@@ -92,16 +87,16 @@ pub fn close(p: *Files) void {
     p.problem.deinit();
 }
 
-/// The file couldn't be opened. Shown until one is.
+/// Shown until a file opens.
 pub fn failed(p: *Files, why: []const u8) void {
     p.problem.set(p.shared.a, why) catch {};
     p.view.changed();
 }
 
-/// Each frame, before anything's drawn.
+/// Call each frame, before drawing.
 pub fn follow(p: *Files) void {
     p.read() catch {};
-    // Also select the one under the cursor here
+    // Also select the tweak at the cursor
     const at = p.shared.at_tweak;
     if (at != p.at_tweak and at != 0) p.pick(at);
     p.at_tweak = at;
@@ -114,7 +109,7 @@ fn pick(p: *Files, key: u64) void {
 }
 
 pub fn seen(p: *Files) void {
-    // Its commands depend on whether it's running
+    // Commands depend on whether it's running
     const row = p.picked();
     const now: Runs = if (row == null) .{} else .{ .on = if (p.shared.running.of(row.?.path)) |x| x.state != .failed else false, .can = p.shared.running.canRun(row.?.path), .starts = p.shared.starts.has(row.?.path) };
     if (!std.meta.eql(now, p.runs)) p.view.changed();
@@ -161,7 +156,7 @@ fn read(p: *Files) !void {
 pub fn build(p: *Files, a: std.mem.Allocator, ui_: Ui.View) !void {
     const ui = ui_.with(.{ .spacing = 0 }).column();
     if (p.asking != .nothing) try p.ask(a, ui) else if (p.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .padding = 8 }).column().with(.{ .tone = .danger }).text(p.problem.get());
-    // Each is read when it's drawn
+    // States are read when drawn
     ui.live(1, .init(p, rows));
     const tools = ui.with(.{ .key = .from("tools") }).toolbar();
     tools.with(.{ .key = .from("new"), .icon = .from("plus"), .marked = true, .tip = .from(try lib_view.keys.tipped(a, "A file in the project", p.shared.keys.any.now.newFile.slice())) }).button("New", .init(p, askNew));
@@ -173,7 +168,7 @@ pub fn build(p: *Files, a: std.mem.Allocator, ui_: Ui.View) !void {
 
 fn rows(p: *Files, ui: Ui.View) void {
     _ = p.said.reset(.retain_capacity);
-    // Not laid out, if there wasn't the memory
+    // Out of memory for the layout
     if (p.stale) return;
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, p.keys.items), .init(p, rowOf));
     t.empty("No files yet. Use New to add one.");
@@ -221,7 +216,7 @@ fn toneOf(p: *const Files, row: *const Tree.Row) Ui.Tone {
 
 const Note = struct { text: []const u8 = "", tone: Ui.Tone = .quiet };
 
-/// The text at the right of a row: its state, or else its key.
+/// Its state, or else its key.
 fn noteOf(p: *const Files, a: std.mem.Allocator, row: *const Tree.Row) Note {
     if (row.folder) return .{};
     if (row.tweak) |t| return switch (t.state) {
@@ -234,7 +229,7 @@ fn noteOf(p: *const Files, a: std.mem.Allocator, row: *const Tree.Row) Note {
     if (problems > 0) return .{ .text = std.fmt.allocPrint(a, "{d} problem{s}", .{ problems, if (problems == 1) "" else "s" }) catch "", .tone = .danger };
     const one = p.shared.running.of(row.path) orelse return if (p.shared.starts.has(row.path)) .{ .text = "runs at start" } else .{};
     if (one.state == .failed) return .{ .text = "failed", .tone = .danger };
-    // Its tweaks say which of them are on
+    // Its tweaks show which are on
     if (p.shared.tweaks.has(row.path)) return .{};
     return .{ .text = if (one.state == .running) "running" else "starting", .tone = if (one.state == .running) .success else .quiet };
 }
@@ -259,24 +254,21 @@ fn fold(p: *Files, key: u64) void {
     p.read() catch {};
 }
 
-/// Its file, at its line if it's a tweak.
 fn goTo(p: *Files, row: Tree.Row) void {
     p.shared.edit = .{ .path = row.path, .problem = if (row.tweak) |t| (if (placeIn(t, row.path)) |at| .{ .file = at.file, .line = at.line, .message = .empty } else null) else null };
 }
 
-/// Dropping one on another puts it next to that, in the group they share.
+/// Moves a tweak next to another in its group.
 fn drop(p: *Files, key: u64, to: u64, place: Ui.RowPlace) void {
     const moved = (p.rowAt(key) orelse return).tweak orelse return;
     const at = (p.rowAt(to) orelse return).tweak orelse return;
     p.did(p.shared.tweaks.drop(moved, at, place == .after));
 }
 
-/// Shows an error if it failed.
 fn did(p: *Files, result: anyerror!void) void {
     if (result) p.problem.clear() else |err| p.failed(p.shared.why(err));
 }
 
-/// Shows and selects the tweak with this id.
 pub fn seek(p: *Files, id: []const u8) void {
     const all = &p.shared.tweaks;
     const t = all.of(id) orelse return;
@@ -327,7 +319,7 @@ fn commands(p: *Files, a: std.mem.Allocator, ui: Ui.View) !void {
         const one = p.shared.running.of(row.?.path);
         const is_on = if (one) |x| x.state != .failed else false;
         const has_tweaks = p.shared.tweaks.has(row.?.path);
-        // Does the same as its page, which may not be open
+        // The same as on its page, which may not be open
         ui.with(.{ .enabled = is_on or !has_tweaks }).command(if (has_tweaks) "Apply" else "Run", p.shared.runKeys().slice(), .init(p, runPicked));
         ui.with(.{ .enabled = is_on }).command(if (has_tweaks) "Turn off" else "Stop", &.{}, .init(p, stopPicked));
     }
@@ -368,9 +360,7 @@ fn copyPath(p: *Files) void {
     if (p.picked()) |row| p.shared.copy(row.path);
 }
 
-// What it asks, over its list
-
-/// Asks for a new one, in the selected folder or the selected file's.
+/// In the selected folder, or the selected file's.
 pub fn askNew(p: *Files) void {
     p.new.ask(if (p.picked()) |x| (if (x.folder) x.path else std.fs.path.dirnamePosix(x.path) orelse "") else "");
 }
@@ -438,7 +428,7 @@ fn answer(p: *Files) !void {
                 p.asking = .nothing;
                 return;
             }
-            // Free every new position before moving any
+            // Check every new path before moving any
             for (p.paths) |path| if (p.isIn(path)) {
                 const there = try std.mem.concat(a, u8, &.{ to, path[from.len..] });
                 defer a.free(there);
@@ -460,7 +450,7 @@ fn answer(p: *Files) !void {
     p.asking = .nothing;
 }
 
-/// It's the one being asked about, or inside it.
+/// True for the item in question and everything in it.
 fn isIn(p: *const Files, path: []const u8) bool {
     const of_ = p.of_path.get();
     return std.mem.startsWith(u8, path, of_) and (path.len == of_.len or path[of_.len] == '/');

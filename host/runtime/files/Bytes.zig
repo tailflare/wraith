@@ -17,10 +17,10 @@ pub const Error = W.BytesError.Error;
 const Read = skry.Result(W.BytesError, Skry.Blob);
 const gpa = usage.heap.named("bytes");
 
-/// How much is read at a time where nobody says.
+/// Default size of a read.
 const step = 1 << 20;
 
-/// How much a stream reads for smaller reads.
+/// Least a stream reads, for small reads.
 const ahead = 64 << 10;
 
 pub const Api = opaque {
@@ -86,7 +86,6 @@ pub const Api = opaque {
     }
 };
 
-/// All of a plugin's reader.
 pub fn all(things: *Things, from: W.ByteReader) Error!Skry.Blob {
     if (from.size()) |size| {
         const blob = try from.read(0, size);
@@ -96,7 +95,7 @@ pub fn all(things: *Things, from: W.ByteReader) Error!Skry.Blob {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
     while (true) {
-        // Some only know their size once they're read
+        // Some only know their size after reading
         const left = if (from.size()) |size| size -| out.items.len else 0;
         const blob = try from.read(out.items.len, @max(step, left));
         defer dropBlob(blob);
@@ -106,7 +105,6 @@ pub fn all(things: *Things, from: W.ByteReader) Error!Skry.Blob {
     }
 }
 
-/// Why a call here failed.
 pub fn explained(things: *Things, err: anyerror) Error {
     const r = things.tasks.runtime;
     return switch (err) {
@@ -137,7 +135,7 @@ pub fn ioOf(things: *Things) std.Io {
     return things.tasks.fibers.io();
 }
 
-/// A `Wraith.ByteReader` of `Impl`, for one task at a time. `Impl` has `size`, `close`, `readInto` or `readBlob`, and maybe `prepare`, which readies `size`.
+/// A `Wraith.ByteReader`, for one task at a time. `Impl` has `size`, `close`, `readInto` or `readBlob`, and maybe `prepare`, for `size`.
 pub fn Reader(comptime Impl: type) type {
     return struct {
         thing: Things.Thing,
@@ -147,7 +145,7 @@ pub fn Reader(comptime Impl: type) type {
 
         const Self = @This();
 
-        /// Closes `impl` if it fails.
+        /// Closes `impl` on failure.
         pub fn create(things: *Things, impl: Impl) Error!W.ByteReader {
             var given = impl;
             const r = gpa.create(Self) catch |err| {
@@ -163,7 +161,7 @@ pub fn Reader(comptime Impl: type) type {
             return .from(r);
         }
 
-        /// Waits for a read that's running.
+        /// Waits for a running read.
         fn end(t: *Things.Thing) void {
             const r = t.as(Self);
             const io = ioOf(t.things);
@@ -199,7 +197,7 @@ pub fn Reader(comptime Impl: type) type {
             const known = r.impl.size();
             const most = if (known) |n| @min(count, n -| offset) else count;
             if (@hasDecl(Impl, "readBlob")) return r.impl.readBlob(things, offset, most);
-            // More than there may be, so it grows as it's read
+            // `most` may be more than there is, so grow
             if (known == null and most > step) return r.readOn(offset, most);
             var blob = try emptyBlob(things, most);
             errdefer blob.owner.drop();
@@ -231,7 +229,7 @@ pub fn Reader(comptime Impl: type) type {
     };
 }
 
-/// A `Wraith.ByteWriter` of `Impl`, for one task at a time. `Impl` has `write`, `finish`, and `close`, which undoes it if unfinished.
+/// A `Wraith.ByteWriter`, for one task at a time. `Impl` has `write`, `finish`, and `close`, which undoes an unfinished write.
 pub fn Writer(comptime Impl: type) type {
     return struct {
         thing: Things.Thing,
@@ -240,7 +238,7 @@ pub fn Writer(comptime Impl: type) type {
 
         const Self = @This();
 
-        /// Closes `impl` if it fails.
+        /// Closes `impl` on failure.
         pub fn create(things: *Things, impl: Impl) Error!W.ByteWriter {
             var given = impl;
             const w = gpa.create(Self) catch |err| {
@@ -306,12 +304,12 @@ pub fn Writer(comptime Impl: type) type {
     };
 }
 
-/// What's written by one task at a time, until it's finished, fails or is dropped.
+/// One task at a time, until it's finished, fails or is dropped.
 pub const Gate = struct {
     lock: std.Io.Mutex = .init,
     state: enum { open, finished, failed, dropped } = .open,
 
-    /// `leave` after, unless it fails.
+    /// Call `leave` after, unless it fails.
     pub fn enter(g: *Gate, t: *Things.Thing) Error!void {
         t.ref();
         g.lock.lockUncancelable(ioOf(t.things));
@@ -330,14 +328,14 @@ pub const Gate = struct {
         t.unref();
     }
 
-    /// Waits for what's running, and lets nothing in after. The caller unlocks it.
+    /// Waits for a running write and refuses more. The caller unlocks it.
     pub fn close(g: *Gate, t: *Things.Thing) void {
         g.lock.lockUncancelable(ioOf(t.things));
         g.state = .dropped;
     }
 };
 
-/// Takes its blob.
+/// Owns the blob.
 pub const OfBlob = struct {
     blob: Skry.Blob,
 
@@ -357,7 +355,7 @@ pub const OfBlob = struct {
     }
 };
 
-/// Part of another. Takes it.
+/// Part of another reader, which it owns.
 const OfPart = struct {
     from: W.ByteReader,
     start: u64,
@@ -381,16 +379,15 @@ const Stream = struct {
     thing: Things.Thing,
     from: W.ByteReader,
 
-    /// Over a read.
     lock: std.Io.Mutex = .init,
 
     is_over: bool = false,
 
-    /// What was read last, from `start`.
+    /// Last read, from `start`.
     there: Skry.Blob = .{ .bytes = .empty, .owner = .none },
     start: u64 = 0,
 
-    /// Over `at`.
+    /// For `at`.
     moving: os.sync.Mutex = .{},
 
     at: u64 = 0,
@@ -404,7 +401,7 @@ const Stream = struct {
         return .from(s);
     }
 
-    /// Waits for a read that's running.
+    /// Waits for a running read.
     fn end(t: *Things.Thing) void {
         const s = t.as(Stream);
         const io = ioOf(t.things);
@@ -466,7 +463,7 @@ const Stream = struct {
         return s.part(at, n) orelse explained(s.thing.things, error.OutOfMemory);
     }
 
-    /// Shares what's there already, if all of it is.
+    /// Shared, if it's all read already.
     fn part(s: *Stream, at: u64, count: u64) ?Skry.Blob {
         const bytes = s.there.bytes.slice();
         if (at < s.start or at - s.start > bytes.len or count > bytes.len - (at - s.start)) return null;
@@ -488,7 +485,7 @@ const Buffer = struct {
     thing: Things.Thing,
     lock: std.Io.Mutex = .init,
 
-    /// What was written last.
+    /// Last finished write.
     blob_: Skry.Blob = .{ .bytes = .empty, .owner = .none },
 
     is_over: bool = false,
@@ -513,7 +510,7 @@ const Buffer = struct {
     fn set(b: *Buffer, to: Skry.Blob, is_over: bool) void {
         const io = ioOf(b.thing.things);
         b.lock.lockUncancelable(io);
-        // Nobody's left to have it
+        // Nobody reads it any more
         const old = if (b.is_over) to else b.blob_;
         if (!b.is_over) b.blob_ = to;
         b.is_over = b.is_over or is_over;
@@ -560,11 +557,10 @@ const Buffer = struct {
     };
 };
 
-/// A plugin's reader, as our libraries read. It can't be moved once `source` is asked for.
+/// Reads a plugin's reader for our libraries. Don't move it after `source`.
 pub const Input = struct {
     from: W.ByteReader,
 
-    /// Why it failed, if it did.
     failure: ?Error = null,
 
     pub fn source(i: *Input) compression.Source {
@@ -584,22 +580,21 @@ pub const Input = struct {
         return n;
     }
 
-    /// `err`, or its own if that's why.
+    /// The reader's error, or else `err`.
     pub fn explain(i: *Input, things: *Things, err: anyerror) Error {
         return if (err == error.ReadFailed) i.failure orelse explained(things, err) else explained(things, err);
     }
 };
 
-/// A plugin's writer, as our libraries write. It can't be moved.
+/// Writes to a plugin's writer for our libraries. Don't move it.
 pub const Output = struct {
     to: W.ByteWriter,
 
-    /// Why it failed, if it did.
     failure: ?Error = null,
 
     writer: std.Io.Writer,
 
-    /// `buffer` is what's gathered for each write.
+    /// `buffer` collects small writes.
     pub fn init(o: *Output, to: W.ByteWriter, buffer: []u8) void {
         o.* = .{ .to = to, .writer = .{ .vtable = &.{ .drain = drain }, .buffer = buffer } };
     }
@@ -624,7 +619,7 @@ pub const Output = struct {
         };
     }
 
-    /// `err`, or its own if that's why.
+    /// The writer's error, or else `err`.
     pub fn explain(o: *Output, things: *Things, err: anyerror) Error {
         return if (err == error.WriteFailed) o.failure orelse explained(things, err) else explained(things, err);
     }
@@ -673,7 +668,7 @@ const tests = struct {
         try w.finish();
         try testing.expectError(error.Failed, w.write("more"));
         w.drop();
-        // Never finished
+        // Unfinished
         const again = try buffer.writer();
         try again.write("other");
         again.drop();
@@ -702,7 +697,7 @@ const tests = struct {
 
             pub fn close(_: *@This(), _: *Things) void {}
 
-            /// Each is its offset's low byte.
+            /// Each byte is its offset.
             pub fn readInto(c: *@This(), _: *Things, offset: u64, into: []u8) Error!usize {
                 c.reads.* += 1;
                 for (into, 0..) |*to, i| to.* = @truncate(offset + i);
@@ -728,7 +723,7 @@ const tests = struct {
         try testing.expectEqual(ahead + 1, big.bytes.slice().len);
         try testing.expectEqual(1, big.bytes.slice()[0]);
         try testing.expectEqual(ahead + 2, s.position());
-        // Up to the end, then past it
+        // To the end, then past it
         s.seek(Counted.len - 2);
         const last = try s.read(5);
         defer last.owner.drop();

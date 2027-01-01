@@ -20,10 +20,9 @@ shared: *Shared,
 rows: listing.Rows(Row),
 traces: Traces,
 
-/// Each heap's allocations, by its key.
 rates: Rates,
 
-/// Every heap there is, by owner, in the rows' arena.
+/// Every heap, by owner. In the rows' arena.
 heaps: []const W.HeapUsage = &.{},
 
 const columns = [_]Ui.Column{
@@ -41,7 +40,7 @@ const Figures = struct {
     peak: u64 = 0,
     blocks: u64 = 0,
 
-    /// Allocations.
+    /// Allocations per second.
     second: f32 = 0,
     allocs: u64 = 0,
 
@@ -53,16 +52,16 @@ const Figures = struct {
 const Row = struct {
     key: u64,
 
-    /// The process's and all of Wraith's are first, by their keys.
+    /// The process's and all of Wraith's rows are first, by their keys.
     what: enum { process, all, owner, heap },
     name: []const u8,
     is: Figures,
 
-    /// Its owner's id, and its name if it's a heap.
+    /// The owner's id, then the heap's name if it's a heap.
     owner: []const u8 = "",
     heap: []const u8 = "",
 
-    /// Its owner's, which it stays under however they're sorted.
+    /// The owner's figures, which its heaps stay under when sorted.
     group: Group = .{ .name = "", .is = .{} },
 
     const Group = struct { name: []const u8, is: Figures };
@@ -89,7 +88,7 @@ const Row = struct {
         };
     }
 
-    /// The whole's first, then each owner's together.
+    /// Totals first, then each owner's rows together.
     pub fn before(a: Row, b: Row, sort: Ui.Sort) bool {
         if (a.whole() or b.whole()) return a.whole() and (!b.whole() or a.key < b.key);
         const wanted: std.math.Order = if (sort.down) .gt else .lt;
@@ -158,7 +157,7 @@ fn list(p: *Memory, ui: Ui.View) void {
     if (p.traces.on) p.traces.build(sides.with(.{ .key = .from("traces"), .grow = 0.43 }).column(), now);
 }
 
-/// Traces the selected heaps, or all of an owner's. Call once they're sorted.
+/// Traces the selected heaps, or all of an owner's. Call after sorting.
 fn follow(p: *Memory) !void {
     var first: ?Row = null;
     var count: usize = 0;
@@ -171,7 +170,7 @@ fn follow(p: *Memory) !void {
             try p.traces.add(row.owner, row.heap);
             continue;
         }
-        // Filtered out too, and the only heap of its owner
+        // Includes filtered heaps, and an owner's only heap, which has no row
         for (p.heaps) |h| if (std.mem.eql(u8, h.owner.slice(), row.owner)) try p.traces.add(row.owner, h.name.slice());
     }
     const a = p.rows.arena.allocator();
@@ -184,7 +183,7 @@ fn take(p: *Memory) !void {
     p.heaps = &.{};
     const found = try rt.await(io, p.shared.api.usage().figures());
     const process = found.process;
-    // Valid until this thread takes another promise, so it's copied
+    // Valid until this thread takes another promise
     const heaps = try a.dupe(W.HeapUsage, found.heaps.slice());
     for (heaps) |*h| {
         h.owner = .from(try p.rows.text(h.owner.slice()));
@@ -218,7 +217,7 @@ fn take(p: *Memory) !void {
         const all = p.rows.all.items;
         all[from] = .{ .key = listing.keyOf(.{owner}), .what = .owner, .name = title, .is = sum, .owner = owner };
         for (all[from..]) |*r| r.group = .{ .name = title, .is = sum };
-        // One heap is its owner's line
+        // An owner's only heap shares its line
         if (all.len == from + 2) _ = p.rows.all.pop();
     }
     p.rows.all.items[2].is = whole;

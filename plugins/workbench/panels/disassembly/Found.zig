@@ -1,4 +1,4 @@
-//! Searches the game's code for references to the selected address, or makes its signature. Cancelled when the selection moves.
+//! Searches for references to the selected address, or makes its signature. Cancelled when the selection moves.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -15,11 +15,10 @@ shared: *Shared,
 at: usize = 0,
 references: std.ArrayList(usize) = .empty,
 
-/// Empty if it has none, once it's been looked for.
+/// Empty if none was found.
 signature: Text = .{},
 looking: struct { references: State = .no, signature: State = .no } = .{},
 
-/// Why one couldn't be, else empty.
 problem: Text = .{},
 pointing: Promise(References) = .none,
 signing: Promise(Signature) = .none,
@@ -47,7 +46,6 @@ fn letGo(f: *Found) void {
     f.signing = .none;
 }
 
-/// Sets the address to look up.
 pub fn of(f: *Found, address: usize) void {
     if (f.at == address) return;
     f.letGo();
@@ -74,7 +72,7 @@ pub fn makeSignature(f: *Found, address: usize) void {
     f.looking.signature = if (f.signing.table == null) .no else .going;
 }
 
-/// Takes the results. Call once a frame.
+/// Call each frame.
 pub fn take(f: *Found) void {
     const a = f.shared.a;
     if (answered(&f.pointing)) |got| {

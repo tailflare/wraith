@@ -1,4 +1,4 @@
-//! The undo and redo keys. They only take the key when there's something to undo.
+//! The undo and redo keys. Only taken when there's something to undo.
 
 const wraith = @import("wraith");
 const W = wraith.Wraith;
@@ -20,7 +20,7 @@ const One = struct {
     }
 };
 
-/// Don't move it until `stop`, which must be called even if this fails.
+/// Don't move it until `stop`. Call `stop` even if this fails.
 pub fn start(k: *Keys) !void {
     const input = k.api.input();
     k.undo.keys = input.context(true);
@@ -30,7 +30,7 @@ pub fn start(k: *Keys) !void {
     _ = try k.redo.keys.bindKey(W.HistorySettings, "redo", .{ .undoes = true }, .init(k, redoPressed));
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn follow(k: *Keys) void {
     const history = k.api.history();
     k.undo.follow(history.undoes() != null);

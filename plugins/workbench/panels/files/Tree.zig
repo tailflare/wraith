@@ -1,4 +1,4 @@
-//! Shows paths as rows, with folders before files, and each file's tweaks after it.
+//! Paths as rows. Folders come before files, and tweaks after their file.
 
 const std = @import("std");
 const placeIn = @import("shared_tweaks").placeIn;
@@ -8,13 +8,12 @@ const W = @import("wraith").Wraith;
 const Tree = @This();
 
 pub const Row = struct {
-    /// The path of a file, or of a folder without its last `/`. Points into one of the given paths. A tweak has its file's.
+    /// A tweak has its file's path. Folders have no last `/`. Points into the given paths.
     path: []const u8,
     folder: bool = false,
     tweak: ?*const W.TweakInfo = null,
     depth: u32,
 
-    /// It has contents, shown or not.
     folds: bool = false,
 
     pub fn key(r: Row) u64 {
@@ -44,7 +43,7 @@ pub fn deinit(t: *Tree) void {
     t.rows.deinit(t.a);
 }
 
-/// `paths` use `/` and get sorted here. `tweaks` come after their group, and plugins' are skipped. Contents of `folded` ones are skipped.
+/// Sorts `paths`, which use `/`. `tweaks` must come after their group.
 pub fn build(t: *Tree, paths: [][]const u8, tweaks: []const W.TweakInfo, folded: *const Folded) error{OutOfMemory}!void {
     t.rows.clearRetainingCapacity();
     std.mem.sort([]const u8, paths, {}, before);
@@ -72,13 +71,12 @@ pub fn build(t: *Tree, paths: [][]const u8, tweaks: []const W.TweakInfo, folded:
     }
 }
 
-/// Adds `one`, from the file in row `file`, unless its parent is folded.
+/// Skipped if its parent is folded.
 fn add(t: *Tree, file: usize, one: *const W.TweakInfo, tweaks: []const W.TweakInfo, folded: *const Folded) error{OutOfMemory}!void {
     const path = t.rows.items[file].path;
     const in = for (file + 1..t.rows.items.len) |i| {
         if (std.mem.eql(u8, t.rows.items[i].tweak.?.id.slice(), one.parent.slice())) break i;
     } else for (tweaks) |*group| {
-        // It exists, but its parent is folded
         if (std.mem.eql(u8, group.id.slice(), one.parent.slice()) and placeIn(group, path) != null) return;
     } else file;
     const parent = &t.rows.items[in];
@@ -88,7 +86,7 @@ fn add(t: *Tree, file: usize, one: *const W.TweakInfo, tweaks: []const W.TweakIn
     try t.rows.append(t.a, .{ .path = parent.path, .tweak = one, .depth = depth });
 }
 
-/// Folders first at each step, then by name.
+/// Folders first, then by name.
 fn before(_: void, x: []const u8, y: []const u8) bool {
     var i = std.mem.splitScalar(u8, x, '/');
     var j = std.mem.splitScalar(u8, y, '/');
@@ -154,7 +152,7 @@ const tests = struct {
         const b = "b.wrs";
         var both = info(a, "/Fun", "");
         both.places = .from(&[_]W.TweakPlace{ .{ .file = .from(a), .line = 1 }, .{ .file = .from(b), .line = 4 } });
-        // The last one is in a group that isn't in its file
+        // The last one's group isn't in its file
         const tweaks = [_]W.TweakInfo{ info(a, "/Top", ""), both, info(a, "a.wrs/Fun/X", "/Fun"), info(b, "b.wrs/Fun/Y", "/Fun"), info(b, "/Top/In", "/Top") };
         var paths = [_][]const u8{ a, b };
         for ([_][]const []const u8{

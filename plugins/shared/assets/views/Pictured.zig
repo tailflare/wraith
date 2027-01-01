@@ -1,5 +1,3 @@
-//! An asset's picture.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const Facts = @import("../../Facts.zig");
@@ -20,23 +18,22 @@ page: W.ToolPage,
 number: u32,
 item: u64,
 
-/// The last one's, till its own's there.
+/// The last item's, until this one's has loaded.
 texture: *Texture,
 
 layers: []const skry.String,
 layer: u32 = 0,
 
-/// For its name and `layers`.
 arena: std.heap.ArenaAllocator,
 
 name: []const u8,
 
-/// For what's built, and a frame's text.
+/// For the last build and a frame's text.
 built: std.heap.ArenaAllocator,
 
 said: std.heap.ArenaAllocator,
 
-/// For its details, which outlast a frame's text.
+/// For Details, which outlast a frame's text.
 detailed: std.heap.ArenaAllocator,
 
 pub fn has(of: Of) bool {
@@ -80,7 +77,7 @@ fn setLayer(v: *Pictured, to: u32) void {
     v.show();
 }
 
-/// It doesn't say when it's there.
+/// Nothing says when it's loaded, so check each frame.
 pub fn seen(v: *Pictured) void {
     v.page.changed();
 }

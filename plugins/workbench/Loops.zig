@@ -12,7 +12,7 @@ api: W.Api,
 /// The `timing` of the selected one. 0 is the game's, which always exists.
 picked: u32 = 0,
 
-/// All there are, the game's first. Good for a call or two.
+/// The game's first. Valid for a call or two.
 pub fn all(l: *const Loops) []const W.FrameLoop {
     return l.api.time().loops();
 }
@@ -24,12 +24,12 @@ pub fn now(l: *const Loops) ?W.FrameLoop {
     return if (each.len > 0) each[0] else null;
 }
 
-/// The game, or a tool by its title.
+/// `Game`, or a tool's title.
 pub fn name(x: W.FrameLoop) []const u8 {
     return if (x.owner.len == 0) "Game" else x.title.slice();
 }
 
-/// Where it's described, with memory that lasts as long as that.
+/// `a` must last until the next build.
 pub fn choose(l: *Loops, a: std.mem.Allocator, ui: Ui.View) !void {
     const each = try a.dupe(W.FrameLoop, l.all());
     if (each.len == 0) return;

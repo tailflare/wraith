@@ -1,4 +1,4 @@
-//! A plugin's objects of one of the game's types, `Wraith.Objects`. Their `Maps` are what they are of components.
+//! `Wraith.Objects`: a plugin's objects of one game type, mapped to components by their `Maps`.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -21,7 +21,6 @@ const Objects = @This();
 of: *PluginScene,
 type: Unit.DeclId,
 
-/// What finds one, a `Wraith.Objects`' own.
 const Find = @typeInfo(@TypeOf(W.Objects(Skry.AnyValue).find)).@"fn".param_types[1].?;
 
 pub const table: W.Objects(Skry.AnyValue).Table = .{ .find = find };
@@ -49,7 +48,6 @@ fn findNone(_: ?*anyopaque, by: Find) callconv(.c) Skry.Owned {
     return .none;
 }
 
-/// Finds them, until dropped.
 pub const Finder = struct {
     thing: Things.Thing,
     of: *PluginScene,
@@ -95,7 +93,7 @@ pub const Finder = struct {
     }
 };
 
-/// The one finding `p`'s objects of type `d`, with a reference.
+/// With a reference.
 fn finderOf(p: *PluginScene, d: Unit.DeclId) ?*Finder {
     p.scene.lock.lock();
     defer p.scene.lock.unlock();
@@ -106,16 +104,15 @@ fn finderOf(p: *PluginScene, d: Unit.DeclId) ?*Finder {
     return null;
 }
 
-/// All one of a plugin's types is to a component.
 pub const Source = struct {
     type: Unit.DeclId,
     maps: []const Mapping,
 
-    /// How many are in the sources before it.
+    /// How many mappings come before it in the sources.
     first: u32,
 };
 
-/// Those of `p`'s that map to component `to`, in `a`.
+/// Components in `p` that map to `to`, allocated with `a`.
 pub fn sourcesOf(a: std.mem.Allocator, p: *const PluginScene, to: Unit.DeclId) error{OutOfMemory}![]const Source {
     var out: std.ArrayList(Source) = .empty;
     var first: u32 = 0;
@@ -126,7 +123,7 @@ pub fn sourcesOf(a: std.mem.Allocator, p: *const PluginScene, to: Unit.DeclId) e
         } else false;
         if (had) continue;
         var maps: std.ArrayList(Mapping) = .empty;
-        // Whole ones first, so its fields go on top
+        // Whole objects first, so single fields go on top
         for ([_]bool{ true, false }) |whole| for (p.mappings) |x| if (x.to == to and x.of == m.of and (x.path.len == 0) == whole) try maps.append(a, x);
         try out.append(a, .{ .type = m.of, .maps = maps.items, .first = first });
         first += @intCast(maps.items.len);
@@ -140,19 +137,19 @@ pub fn isFound(p: *const PluginScene, sources: []const Source) bool {
     return false;
 }
 
-/// The words `given` takes for each entity.
+/// Words of `given` per entity.
 pub fn wordsOf(sources: []const Source) usize {
     if (sources.len == 0) return 0;
     const last = sources[sources.len - 1];
     return (last.first + last.maps.len + 31) / 32;
 }
 
-/// Reads each of `asked` from the objects it has, on top of what's there. `given` has a bit for each that gave something.
+/// Reads `asked` from their objects, over what's there. `given` gets a bit for each mapping that gave something.
 pub fn read(h: *PluginScene.Handle, asked: *const Reader.Asked, given: ?[]u32) void {
     for (h.sources) |*x| run(h, .{ .handle = h, .source = x, .what = .{ .read = .{ .asked = asked, .given = given } } });
 }
 
-/// Writes what of `to` isn't as in `was` to the objects `entity` has. `why` says what couldn't be, in `a`.
+/// Writes what differs between `to` and `was`. `why` explains a failure, in `a`.
 pub fn write(h: *PluginScene.Handle, a: std.mem.Allocator, entity: W.EntityId, to: dyn.Value, was: dyn.Value, why: *[]const u8) Mapping.Error!void {
     var failure: ?Mapping.Error = null;
     for (h.sources) |*x| run(h, .{ .handle = h, .source = x, .what = .{ .write = .{ .a = a, .entity = entity, .to = to, .was = was, .why = why, .failure = &failure } } });
@@ -180,7 +177,7 @@ const Doing = struct {
         was: dyn.Value,
         why: *[]const u8,
 
-        /// The first.
+        /// The first one.
         failure: *?Mapping.Error,
 
         fn fail(w: *const Write, on: *const Mapping.On, err: Mapping.Error) void {

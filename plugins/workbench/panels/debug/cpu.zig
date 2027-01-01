@@ -1,4 +1,4 @@
-//! The registers of a thread, by where they're listed.
+//! A thread's registers, by list position.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -19,7 +19,7 @@ pub const names = blk: {
 pub const ip = indexOf(if (is_x64) "rip" else "eip");
 pub const flags = indexOf(if (is_x64) "rflags" else "eflags");
 
-/// It does nothing to change it.
+/// Changing it does nothing.
 pub const sp = indexOf(if (is_x64) "rsp" else "esp");
 
 fn indexOf(comptime name: []const u8) usize {
@@ -28,7 +28,7 @@ fn indexOf(comptime name: []const u8) usize {
     } else unreachable;
 }
 
-/// Where each is in two columns: half of the general ones beside the rest, and then in pairs.
+/// Two columns: half the general registers in each, then the rest in pairs.
 pub fn place(i: usize) struct { column: usize, row: usize } {
     const half = ip / 2;
     return if (i < ip) .{ .column = i / half, .row = i % half } else .{ .column = (i - ip) % 2, .row = half + (i - ip) / 2 };
@@ -44,7 +44,6 @@ pub fn get(cpu: *const W.Cpu, i: usize) Value {
     unreachable;
 }
 
-/// Names as shown and typed.
 pub fn say(a: std.mem.Allocator, cpu: *const W.Cpu, i: usize) []const u8 {
     return switch (get(cpu, i)) {
         .whole => |x| std.fmt.allocPrint(a, "{X}", .{x}) catch "",
@@ -52,7 +51,7 @@ pub fn say(a: std.mem.Allocator, cpu: *const W.Cpu, i: usize) []const u8 {
     };
 }
 
-/// All ways of reading it, a line each.
+/// Every way of reading it, one per line.
 pub fn explain(a: std.mem.Allocator, cpu: *const W.Cpu, i: usize) []const u8 {
     return switch (get(cpu, i)) {
         .whole => |x| std.fmt.allocPrint(a, "0x{X}\n{d}\n{d}", .{ x, x, @as(isize, @bitCast(x)) }) catch "",
@@ -60,7 +59,7 @@ pub fn explain(a: std.mem.Allocator, cpu: *const W.Cpu, i: usize) []const u8 {
     };
 }
 
-/// Changes it in `cpu`. Hex, with or without `0x`.
+/// Takes hex, with or without `0x`.
 pub fn read(cpu: *W.Cpu, i: usize, text: []const u8) error{NotOne}!void {
     inline for (names, 0..) |name, n| if (n == i) {
         const to = &@field(cpu, name);
@@ -77,7 +76,6 @@ fn hex(text: []const u8) ?usize {
     return std.fmt.parseInt(usize, word, 16) catch null;
 }
 
-/// The flags that are set, like `PF ZF`.
 pub fn sayFlags(a: std.mem.Allocator, x: usize) []const u8 {
     var out: std.ArrayList(u8) = .empty;
     for ([_]struct { u5, []const u8 }{ .{ 0, "CF" }, .{ 2, "PF" }, .{ 4, "AF" }, .{ 6, "ZF" }, .{ 7, "SF" }, .{ 10, "DF" }, .{ 11, "OF" } }) |flag| {

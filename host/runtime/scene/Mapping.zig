@@ -1,4 +1,4 @@
-//! What a member of a game's object is to a component, by its `Maps`, and how it's read and written.
+//! How a game object's member maps to a component, from its `Maps`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,10 +19,9 @@ const Mapping = @This();
 /// In full, for messages.
 name: []const u8,
 
-/// The object's type.
 of: Unit.DeclId,
 
-/// The component, and its field, or empty for all of it.
+/// The component and its field, or empty for all of it.
 to: Unit.DeclId,
 path: []const u32,
 
@@ -31,13 +30,12 @@ set: ?Access = null,
 read: ?*Call = null,
 write: ?*Call = null,
 
-/// Whether it counts.
+/// Whether the member counts.
 when: ?Access = null,
 
-/// Its type's, called once all that's written of the component is.
+/// The type's `after`, called once the component is written.
 after: ?*Call = null,
 
-/// How a member is reached, and its type.
 const Access = struct {
     type: Unit.TypeId,
     how: union(enum) {
@@ -46,14 +44,14 @@ const Access = struct {
         /// An opaque's field, by its `FieldPlace`.
         place: *Symbol,
 
-        /// One that's an opaque itself, so it's its address.
+        /// A nested opaque, by its address.
         inside: *Symbol,
 
         call: *Call,
     },
 };
 
-/// It outlives the plugin's code, which can have its slot.
+/// Has its own slot for the address, as the plugin may unload first.
 const Symbol = struct { decl: Unit.DeclId, slot: usize = 0 };
 
 const Call = struct {
@@ -63,7 +61,6 @@ const Call = struct {
     args: []const Arg,
     is_given: bool,
 
-    /// What each argument gets.
     const Arg = enum { object, entity, value };
 
     fn value(c: *const Call) ?Unit.TypeId {
@@ -72,13 +69,12 @@ const Call = struct {
     }
 };
 
-/// One object of an entity's.
 pub const On = struct {
     seen: Seen,
     locating: *Locating,
     runtime: rt.Runtime,
 
-    /// For one call of `load` or `store`.
+    /// Lasts for one call of `load` or `store`.
     a: Allocator,
 
     object: usize,
@@ -103,7 +99,7 @@ pub const On = struct {
         return out;
     }
 
-    /// Changes only the bytes that differ, as the rest may be the game's to change.
+    /// Writes only bytes that differ, as the game may be changing the rest.
     fn put(on: *On, to: Access, value: Value) Error!void {
         if (to.how == .call) {
             _ = try on.call(to.how.call, value);
@@ -120,7 +116,7 @@ pub const On = struct {
         if (!os.memory.writeSafe(place.offset + first, bytes[first..end])) return on.fail("it can't be written", .{});
     }
 
-    /// What `c` gives, without its error. Null if it isn't there, or has nothing to call it with.
+    /// Without its error. Null if it isn't there, or has no value to take.
     fn call(on: *On, c: *Call, value: ?Value) Error!?Value {
         const u = on.seen.unit;
         const d = u.decl(c.at.decl);
@@ -156,7 +152,7 @@ pub const On = struct {
 
     const Place = struct { offset: usize, mask: u8 = 0 };
 
-    /// Where a member in memory is, and its bit.
+    /// A member's address, and its bit.
     fn placeOf(on: *On, x: Access) ?Place {
         const symbol = switch (x.how) {
             .offset => |n| return .{ .offset = on.object +% @as(usize, @intCast(n)) },
@@ -170,10 +166,10 @@ pub const On = struct {
     }
 };
 
-/// Null from what's asked isn't one.
+/// A null result isn't an error.
 pub const Error = error{ OutOfMemory, Failed };
 
-/// Every one in `seen`, in `a`. Those that can't work are left out, with why in `problems`.
+/// Every mapping in `seen`, in `a`. `problems` explains any left out.
 pub fn all(a: Allocator, seen: Seen, problems: *std.ArrayList([]const u8)) error{OutOfMemory}![]const Mapping {
     var f: Finding = .{ .a = a, .seen = seen, .problems = problems };
     const u = seen.unit;
@@ -220,13 +216,13 @@ const Finding = struct {
         of: Unit.DeclId,
         attributes: []const Unit.Attribute,
 
-        /// What it's named like, if it has no `Maps`.
+        /// What its name maps it to, if it has no `Maps`.
         named: ?Unit.Named = null,
 
         /// Null for the whole object.
         is: ?Access = null,
 
-        /// It's a function that sets it.
+        /// It's a function that sets the value.
         sets: bool = false,
     };
 
@@ -234,7 +230,6 @@ const Finding = struct {
         try f.problems.append(f.a, try std.fmt.allocPrint(f.a, "{s} can't be mapped: it " ++ fmt, .{name} ++ args));
     }
 
-    /// The type a function called `name` is in.
     fn ownerOf(f: *const Finding, name: []const u8) ?Unit.DeclId {
         const u = f.seen.unit;
         const d = u.find(name[0 .. std.mem.lastIndexOfScalar(u8, name, '.') orelse return null]) orelse return null;
@@ -244,15 +239,15 @@ const Finding = struct {
         };
     }
 
-    /// What a struct with `Maps` and no functions is like.
+    /// A struct with `Maps` and no functions, whose fields map by name.
     const Like = struct {
         named: Unit.Named,
         fields: []const Unit.Field,
 
-        /// Its fields that say what they map to.
+        /// What its fields' own `Maps` say.
         said: []const Unit.Named,
 
-        /// The one a field called `name` maps to, unless another says it does.
+        /// What field `name` maps to, unless another field says it does.
         fn of(l: Like, a: Allocator, name: []const u8) error{OutOfMemory}!?Unit.Named {
             const field = for (l.fields) |x| {
                 if (isNamedLike(x.name, name)) break x.name;
@@ -267,7 +262,7 @@ const Finding = struct {
         }
     };
 
-    /// Null if it isn't mapped by its fields' names. What's wrong with what it names is for `add` to say.
+    /// Null if its fields don't map by name. `add` reports any problems.
     fn like(f: *Finding, d: Unit.Decl, c: Unit.Container) error{OutOfMemory}!?Like {
         const u = f.seen.unit;
         const x = u.attribute(d.attributes, "Wraith.Maps") orelse return null;
@@ -295,20 +290,20 @@ const Finding = struct {
         return if (to == .decl and u.decl(to.decl).kind == .@"struct") u.decl(to.decl).kind.@"struct".fields else null;
     }
 
-    /// Whether all `d`'s own `Maps` says is what's called after, as its members have the rest.
+    /// Whether `d`'s own `Maps` only has an `after`.
     fn isOnlyAfter(f: *const Finding, d: Unit.Decl) bool {
         const x = f.seen.unit.attribute(d.attributes, "Wraith.Maps") orelse return false;
         return f.functionIn(x, 4) != null and f.functionIn(x, 1) == null and f.functionIn(x, 2) == null;
     }
 
-    /// Gives what each type maps to a component what's called after, its own or its nearest base's.
+    /// Sets `after` on every mapping, from its type or the nearest base with one.
     fn addAfters(f: *Finding) error{OutOfMemory}!void {
         const u = f.seen.unit;
         for (u.decls, 0..) |d, i| {
             const id: Unit.DeclId = @fromBackingInt(@intCast(i));
             const x = u.attribute(d.attributes, "Wraith.Maps") orelse continue;
             const after = f.functionIn(x, 4) orelse continue;
-            // A function's was said as it was added
+            // `add` already reported these for a function
             if (d.kind != .@"struct" and d.kind != .@"opaque") continue;
             const c = try f.call(after, id) orelse continue;
             if (c.value() != null) {
@@ -325,7 +320,7 @@ const Finding = struct {
         }
     }
 
-    /// The type whose `after` for component `to` counts for `of`.
+    /// The type whose `after` for component `to` applies to `of`.
     fn sayingAfter(f: *const Finding, of: Unit.DeclId, to: Unit.DeclId) ?Unit.DeclId {
         const u = f.seen.unit;
         var at: ?Unit.DeclId = of;
@@ -373,7 +368,7 @@ const Finding = struct {
         try f.out.append(f.a, made);
     }
 
-    /// Why `m`, to a `to`, can't work, tried on zeros.
+    /// Why `m` can't map to a `to`, tried on zeros.
     fn problemWith(f: *Finding, m: *Mapping, to: Unit.TypeId) error{OutOfMemory}!?[]const u8 {
         const is_like = "isn't like what it maps to, so it needs a `read` and a `write`";
         if (m.get) |get| {
@@ -389,7 +384,7 @@ const Finding = struct {
                 const takes = w.value() orelse return "has a `write` that takes no value";
                 if (!try f.goes(takes, to) or !try f.goes(set.type, w.signature.ret)) return "has a `write` for other types";
             } else if (m.read != null) {
-                // Only read
+                // Read only
                 m.set = null;
             } else if (!try f.goes(set.type, to)) return is_like;
         } else if (m.write) |w| {
@@ -405,7 +400,7 @@ const Finding = struct {
         return convert(try dyn.fill.make(f.a, u, v, to), try dyn.fill.make(f.a, u, v, from), null) != .cant;
     }
 
-    /// The function the attribute's argument `i` names.
+    /// The function named by argument `i`.
     fn functionIn(f: *const Finding, x: *const Unit.Attribute, i: u32) ?Unit.DeclId {
         const arg = x.arg(i, f.seen.variant) orelse return null;
         return if (arg == .name) arg.name.decl else null;
@@ -431,7 +426,7 @@ const Finding = struct {
         return if (u.resolved(access.type) == .bool) access else null;
     }
 
-    /// How function `id` reaches what it gets, or sets if true.
+    /// How function `id` gives a value, or sets one.
     fn function(f: *Finding, id: Unit.DeclId, x: Unit.Function, of: Unit.DeclId) error{OutOfMemory}!?struct { Access, bool } {
         switch (x.found) {
             .field => |field| {
@@ -445,7 +440,7 @@ const Finding = struct {
         return if (c.value()) |t| .{ .{ .type = t, .how = .{ .call = c } }, true } else .{ .{ .type = x.signature.ret, .how = .{ .call = c } }, false };
     }
 
-    /// Null, and says why, if `id` can't be called with one of `of`'s.
+    /// Null, and reports why, if `id` can't be called on an `of`.
     fn call(f: *Finding, id: Unit.DeclId, of: Unit.DeclId) error{OutOfMemory}!?*Call {
         const u = f.seen.unit;
         const d = u.decl(id);
@@ -499,7 +494,7 @@ const Finding = struct {
         return false;
     }
 
-    /// What `d`'s bases map, unless it maps the same itself.
+    /// Adds what `d`'s bases map, unless `d` maps the same.
     fn inherit(f: *Finding, d: Unit.DeclId, declared: usize) error{OutOfMemory}!void {
         const u = f.seen.unit;
         const from = f.out.items.len;
@@ -523,7 +518,7 @@ const Finding = struct {
     }
 };
 
-/// Whether two names are the same but for case and underscores, like `tint_strength` and `tintStrength`.
+/// Ignores case and underscores, like `tint_strength` and `tintStrength`.
 fn isNamedLike(x: []const u8, y: []const u8) bool {
     var i: usize = 0;
     var j: usize = 0;
@@ -537,7 +532,6 @@ fn isNamedLike(x: []const u8, y: []const u8) bool {
     }
 }
 
-/// Whether it's read at all.
 pub fn isRead(m: *const Mapping) bool {
     return m.get != null or (m.set == null and m.read != null);
 }
@@ -546,7 +540,6 @@ pub fn isWritten(m: *const Mapping) bool {
     return m.set != null or (m.get == null and m.write != null);
 }
 
-/// Whether it gives leaf `path` of its component.
 pub fn covers(m: *const Mapping, path: []const u32) bool {
     return std.mem.startsWith(u32, path, m.path);
 }
@@ -557,7 +550,7 @@ fn partOf(m: *const Mapping, component: Value) ?Value {
     return at;
 }
 
-/// Reads it into its part of `component`. False if there's nothing to.
+/// Reads its part of `component`. False if there's nothing to read.
 pub fn load(m: *const Mapping, on: *On, component: Value) Error!bool {
     const to = m.partOf(component) orelse return false;
     if (m.when) |w| {
@@ -569,7 +562,7 @@ pub fn load(m: *const Mapping, on: *On, component: Value) Error!bool {
     return convert(to, value, null) == .done;
 }
 
-/// Writes its part of `component` if it isn't as in `was`. False if there's nothing to write.
+/// Writes its part of `component` if it isn't the same in `was`. False if there's nothing to write.
 pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!bool {
     const from = m.partOf(component) orelse return false;
     const before = m.partOf(was) orelse return false;
@@ -579,7 +572,7 @@ pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!boo
         return true;
     };
     const u = on.seen.unit;
-    // As it is, so only what differs changes
+    // Start from the current value, so only what differs changes
     const now = if (set.how == .call) null else try on.get(set) orelse return on.fail("{s} isn't there", .{m.name});
     const raw = now orelse try dyn.fill.make(on.a, u, on.seen.variant, set.type);
     if (m.write) |w| {
@@ -595,14 +588,14 @@ pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!boo
     return true;
 }
 
-/// Calls what's `after`, once what's written is.
+/// Calls `after`, once everything is written.
 pub fn finish(m: *const Mapping, on: *On) Error!void {
     if (m.after) |c| _ = try on.call(c, null);
 }
 
 const Did = enum { done, none, cant };
 
-/// Sets `to` from `from`, which is like it, but for what's the same in `was`, a `from` too. `none` if it's an error or null.
+/// Sets `to` from `from`, skipping what's the same in `was`, an earlier `from`. `none` if it's an error or null.
 fn convert(to: Value, from: Value, was: ?Value) Did {
     return converted(to, from, was) catch .cant;
 }

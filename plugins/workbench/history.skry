@@ -1,10 +1,10 @@
 namespace Wraith.Workbench;
 
-/// A file of the project's, as what can be undone is of.
+/// A project file, for an undo step.
 struct EditedFile { path: string }
 struct EditedText { text: string }
 
-/// Memory written directly, starting here. `inHex` is the side it was typed in, so where to show it.
+/// Memory written directly. `inHex` is the side it was typed in.
 struct WrittenAt { address: usize, inHex: bool }
 struct WrittenBytes { bytes: []const u8 }
 
@@ -19,5 +19,5 @@ struct PatchPart { address: usize, size: u32, bytes: []const u8, source: string 
 struct ListChange { number: u64 }
 struct ListRows { rows: []const ListRow }
 
-/// The value of one of its entries.
+/// An address list entry's value.
 struct ListedValue { id: u64 }

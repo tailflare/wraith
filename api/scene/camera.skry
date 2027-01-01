@@ -9,7 +9,7 @@ struct Camera {
     /// From camera to clip space. Depth direction is the game's.
     projection: Math.Mat4d,
 
-    /// From top to bottom, in radians.
+    /// Vertical, in radians.
     [Label("Field of view"), Unit(" rad")] fov: f64,
 
     near: f64,
@@ -19,13 +19,13 @@ struct Camera {
     screen: Math.Mat4d = {},
 }
 
-/// Where a camera's drawn from and how.
+/// Where a camera is drawn from, and how.
 struct DrawnCamera {
     place: Transform,
     lens: Camera,
 }
 
-/// A camera's place as many games have it, in place of a rotation. It takes `up` or `roll`.
+/// A camera's place as many games have it, with a target instead of a rotation. Uses `up` or `roll`.
 struct Aim {
     eye: Math.Vec3d,
     target: Math.Vec3d,
@@ -42,16 +42,16 @@ struct Aim {
 struct ActiveCamera { [Has(Camera)] camera: EntityId }
 
 struct NewCamera {
-    /// Keeps it the same camera as the list changes. The next free one.
+    /// Identifies the camera as the list changes. Use the next free one.
     [Hidden] key: u32,
 
     name: string = "Camera",
 
-    /// Whose settings and place it starts with. The active camera's if null.
+    /// The camera whose settings and place it starts with. Null for the active one.
     [Has(Camera)] like: ?EntityId = null,
 }
 
-/// Cameras added to the game, made by the plugin that applies it. Each goes as it leaves the list.
+/// Cameras added to the game by the plugin that applies this. Each goes when it leaves the list.
 [Component(state), AppliedByOne, Needs(World), Label("Added cameras"), Icon("video")]
 struct AddedCameras { cameras: []const NewCamera }
 

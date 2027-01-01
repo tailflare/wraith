@@ -1,4 +1,4 @@
-//! Sections of Details for what uses the selected memory, or what the selected instruction uses.
+//! Details sections for what uses the memory, or what the instruction uses.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -12,10 +12,9 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 
 const row_h = 21;
 
-/// A column at the right of the first.
 const Column = struct { title: []const u8 = "", width: f32, tone: Ui.Tone = .soft };
 
-/// For the `size` bytes at `address`, which are a `kind` if that's known, `big` endian or not.
+/// `kind` is null if unknown. `big` is big endian.
 pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKind, big: bool) !void {
     const shared = Shared.of(all.common);
     const one = shared.watching.at(address, false);
@@ -38,7 +37,6 @@ pub fn ofMemory(all: *const Facts, address: usize, size: usize, kind: ?W.ValueKi
     empty(&f, x, "Nothing yet");
 }
 
-/// Of the instruction at `address`.
 pub fn ofCode(all: *const Facts, address: usize) !void {
     const shared = Shared.of(all.common);
     const one = shared.watching.at(address, true);
@@ -66,7 +64,7 @@ fn stop(shared: *Shared, address: usize, code: bool) void {
     if (shared.watching.at(address, code)) |one| one.stop();
 }
 
-/// The uses, with a row each, built as they come into view.
+/// Built as they come into view.
 const Listed = struct {
     facts: Facts,
     address: usize,
@@ -102,7 +100,7 @@ const Listed = struct {
         cells(ui, &.{ .{ .width = 62 }, .{ .width = 72, .tone = .second } }, &.{ units.count(f.a, use.times), value });
     }
 
-    /// The link it goes to, with the last clicked one marked.
+    /// A link. The last clicked is marked.
     fn first(l: *Listed, ui: Ui.View, x: *const Watching.One, key: usize, text: []const u8, go: Facts.Go) !void {
         ui.with(.{ .key = .from("first"), .tone = if (x.picked == key) .plain else .main, .grow = 1, .cut = true }).text(text);
         ui.press(try lib_view.handlers.press(l.facts.a, goTo, .{ l, key, go }));
@@ -120,7 +118,6 @@ fn list(f: *const Facts, x: *const Watching.One, of: Listed) !void {
     if (x.uses.len > 0) f.ui.with(.{ .key = .from("list") }).list(x.uses.len, row_h, .init(l, Listed.row));
 }
 
-/// How long it's been.
 fn heading(f: *const Facts, one: ?*const Watching.One) void {
     const x = one orelse return;
     f.ui.corner().with(.{ .tone = if (x.running) .success else .quiet }).text(units.say(f.a, "{s}{d:.0} s", .{ if (x.running) "for " else "stopped after ", @floor(x.lasted()) }));
@@ -163,7 +160,7 @@ pub fn ipOf(cpu: *const W.Cpu) usize {
     return if (@hasField(W.Cpu, "rip")) cpu.rip else cpu.eip;
 }
 
-/// `bytes` as a `kind`, or as the number they look most like.
+/// As a `kind`, or if null as the number they look most like.
 pub fn valueOf(shared: *const Shared, a: std.mem.Allocator, kind: ?W.ValueKind, big: bool, bytes: []const u8) []const u8 {
     if (bytes.len == 0) return "??";
     if (kind) |k| {
@@ -183,7 +180,7 @@ fn guess(a: std.mem.Allocator, bytes: []const u8) []const u8 {
     return numbers.say(.{ .as = if (float) .float else .signed, .size = size }, bytes, a);
 }
 
-/// One a game would have, where an integer's bits make a tiny or huge one.
+/// A size games use. An integer's bits read as a float are tiny or huge.
 fn seemsFloat(x: anytype) bool {
     return std.math.isFinite(x) and @abs(x) >= 1e-4 and @abs(x) < 1e9;
 }

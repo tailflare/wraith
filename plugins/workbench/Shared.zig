@@ -1,4 +1,4 @@
-//! What every panel has. The tool's thread's.
+//! What every panel shares. Tool's thread only.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -34,7 +34,7 @@ pub const Details = plugins_shared.Details;
 
 const Shared = @This();
 
-/// A script by its id, or a new console in a language. Good for the frame.
+/// A script's id, or a language for a new console. Valid for the frame.
 pub const Console = union(enum) { script: []const u8, new: []const u8 };
 
 a: std.mem.Allocator,
@@ -42,18 +42,16 @@ api: W.Api,
 tool: W.Tool,
 common: Common,
 
-/// What the Details panel shows.
 details: Details,
 
 keys: Keys,
 
-/// Memory for a frame.
 framed: std.heap.ArenaAllocator,
 
-/// Lists what's declared, for files and types.
+/// For files and types.
 declarations: *Declarations = undefined,
 
-/// Every panel and view of ours, seen or not.
+/// Every panel and view, visible or not.
 following: std.ArrayList(Described.Following) = .empty,
 
 loops: Loops,
@@ -73,58 +71,52 @@ debugging: Debugging,
 rendering: Rendering,
 replacing: Replacing,
 
-/// Why the last watch didn't start, and where that was to be.
+/// Why the last watch didn't start, and its address.
 watch_problem: struct { address: usize = 0, text: lib_view.Text = .{} } = .{},
 
-/// The path of the file last used, or empty.
 editing: lib_view.Text = .{},
 
-/// The entity selected in Scene.
 picked: W.EntityId = W.game_entity,
 
-/// Details shows tweaks as the player gets them, not to edit.
+/// Details shows tweaks as the player sees them, not for editing.
 plays: bool = false,
 
-/// The tweak the cursor's in in a file, by its row's key, or 0.
+/// The row key of the tweak at a file's cursor. 0 for none.
 at_tweak: u64 = 0,
 
-/// Opens Details on what's in use, at the end of the frame.
+/// Opens Details at the end of the frame.
 opens_details: bool = false,
 
-/// Somewhere in the game to show, likewise.
+/// Shown at the end of the frame, like all below.
 go: ?Go = null,
 
-/// An entity to pick in Scene and show there, likewise.
+/// Picked and shown in Scene.
 entity: ?W.EntityId = null,
 
-/// A type to show over memory, likewise.
+/// A type to show over memory.
 over: ?Over = null,
 
-/// One of the game's assets to show, likewise.
 asset: ?AssetGo = null,
 
-/// One to be shown where it is, likewise.
+/// Shown where it is now.
 raise: ?*Page = null,
 
-/// A panel to be shown in the mode it's planned in, likewise.
+/// Shown in its own mode.
 visit: ?*Page = null,
 
-/// A file of the project's to open, likewise.
 edit: ?Edit = null,
 
-/// What to continue in the Console, at the end of the frame.
+/// To continue in the Console.
 console: ?Console = null,
 
-/// Opens the dialog for a new one, at the end of the frame.
 new_file: bool = false,
 
-/// The project's to be saved, likewise.
 saving: bool = false,
 
-/// Files of the project's that have moved, likewise.
+/// Project files that moved.
 moves: std.ArrayList(Move) = .empty,
 
-/// To add to the address list, at the end of the frame.
+/// To add to the address list.
 listing: std.ArrayList(New) = .empty,
 
 /// Something in the game at `address`, or called `name`. The name is valid until the frame ends.
@@ -133,18 +125,18 @@ pub const New = struct {
     name: []const u8 = "",
     kind: W.ValueKind,
 
-    /// How many bytes it has.
+    /// In bytes.
     size: usize,
 
     hex: bool = false,
     big: bool = false,
 };
 
-/// Its text is valid until the frame ends.
+/// Text is valid until the frame ends.
 pub const Edit = struct {
     path: []const u8,
 
-    /// The problem or byte to go to in it.
+    /// Where to go in the file.
     problem: ?W.FileProblem = null,
 
     place: ?u32 = null,
@@ -164,16 +156,16 @@ pub const Go = struct {
     new: bool = false,
 };
 
-/// `number` is an `W.Asset.number`.
+/// `number` is a `W.Asset.number`.
 pub const AssetGo = struct { number: u32, in: enum { browser, use, opened } };
 
-/// Its text is valid until the frame ends.
+/// Text is valid until the frame ends.
 pub const Over = struct {
     source: []const u8,
     name: []const u8,
     at: ?usize = null,
 
-    /// In another tab, if it's open already.
+    /// Even if it's open already.
     new: bool = false,
 };
 
@@ -181,12 +173,12 @@ pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, project: *Edits, exp
     return .{ .a = a, .api = api, .tool = tool, .common = .init(a, api, tool), .details = .init(a, tool), .framed = .init(a), .keys = .init(a, api), .loops = .{ .api = api }, .symbols = .init(a, api), .calls = .{ .api = api }, .patches = .{ .a = a, .api = api }, .listed = .{ .a = a, .api = api }, .checks = .init(a, api.project()), .project = project, .explore = explore, .starts = .init(a, project, api.project()), .running = .init(a, api.scripts()), .tweaks = .init(a, api.tweaks()), .watching = .{ .a = a, .api = api }, .debugging = .init(a, api), .rendering = .init(a, api), .replacing = .{ .a = a, .api = api } };
 }
 
-/// The one `common` is in, as all of the workbench's are.
+/// All the workbench's `common`s are in one.
 pub fn of(common: *Common) *Shared {
     return @alignCast(@fieldParentPtr("common", common));
 }
 
-/// Once it's where it stays.
+/// `s` must not move after this.
 pub fn open(s: *Shared) void {
     s.common.goes = .{ .ctx = s, .func = struct {
         fn go(ctx: *anyopaque, to: Facts.Go) void {
@@ -202,13 +194,12 @@ pub fn open(s: *Shared) void {
     s.rendering.open(s);
 }
 
-/// As the player has them now.
 pub fn readKeys(s: *Shared) void {
     s.keys.read(s.api);
     s.common.keys = .{ .copy = s.keys.panel.now.copy, .copy_address = s.keys.panel.now.copyAddress };
 }
 
-/// In the view of memory last used.
+/// In the last used memory view.
 pub fn goTo(s: *Shared, to: Facts.Go) void {
     s.go = switch (to) {
         .code => |at| .{ .in = .disassembly, .address = at },
@@ -216,7 +207,7 @@ pub fn goTo(s: *Shared, to: Facts.Go) void {
     };
 }
 
-/// Each frame, before anything's built.
+/// Call each frame, before building.
 pub fn follow(s: *Shared) void {
     s.common.follow();
     s.debugging.keys = s.keys.debug.now;
@@ -232,7 +223,6 @@ pub fn follow(s: *Shared) void {
     }
 }
 
-/// The file at `path` is the one in use.
 pub fn edits(s: *Shared, path: []const u8) void {
     if (!std.mem.eql(u8, s.editing.get(), path)) s.editing.set(s.a, path) catch {};
 }
@@ -277,7 +267,7 @@ pub fn again(s: *Shared) void {
     for (s.following.items) |one| one.changed(one.ctx);
 }
 
-/// The one of `following` that's `ctx` is gone.
+/// Call when `ctx` is gone.
 pub fn left(s: *Shared, ctx: *const anyopaque) void {
     for (s.following.items, 0..) |one, i| if (one.ctx == ctx) {
         _ = s.following.orderedRemove(i);
@@ -295,7 +285,7 @@ pub fn isWraiths(path: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(path, ".wraith");
 }
 
-/// Out of memory, it's closed where it's open.
+/// If out of memory, closes the file.
 pub fn renamed(s: *Shared, from: []const u8, to: []const u8) void {
     const one: Move = .{ .from = s.a.dupe(u8, from) catch return, .to = s.a.dupe(u8, to) catch "" };
     s.moves.append(s.a, one) catch {
@@ -313,7 +303,7 @@ pub fn code(s: *Shared, a: std.mem.Allocator, address: usize, returned: bool) []
     return if (named.len > 0) named else std.fmt.allocPrint(a, "{X}", .{address}) catch "";
 }
 
-/// They've been told.
+/// Call once every move was handled.
 pub fn moved(s: *Shared) void {
     for (s.moves.items) |one| {
         s.a.free(one.from);
@@ -327,7 +317,7 @@ pub fn runKeys(s: *const Shared) skry.ConstSlice(Ui.Chord) {
     return if (s.debugging.any()) .empty else s.keys.debug.now.run;
 }
 
-/// For a panel that says how long calls take.
+/// For panels that show call times.
 pub fn keepsTiming(s: *Shared, ui: Ui.View) void {
     ui.with(.{ .tip = .from("Keep timing hooks and heaps while this is closed") }).toggle("Keep timing", s.calls.keep, .init(s, setKeep));
 }
@@ -339,7 +329,7 @@ fn setKeep(s: *Shared, on: bool) void {
 /// A place in the game that's selected in a panel.
 pub const Spot = struct { address: usize, size: usize = 1 };
 
-/// The commands that show it in the views of memory, for any panel with one, which has a `shared`.
+/// Commands that show the panel's `spot` in memory views. The panel needs a `shared`.
 pub fn places(ui: Ui.View, any: bool, panel: anytype, comptime spot: fn (@TypeOf(panel)) ?Spot) void {
     inline for (.{
         .{ "Show in hex", "hex", .hex, false },
@@ -364,7 +354,7 @@ pub fn watch(s: *Shared, what: Watching.For, address: usize, size: usize) void {
 
 const watch_tip = "";
 
-/// The commands for that, for a panel as `places` has.
+/// Commands that find what uses the panel's `spot`. The panel needs a `shared`.
 pub fn finding(ui: Ui.View, any: bool, panel: anytype, comptime spot: fn (@TypeOf(panel)) ?Spot) void {
     inline for (.{ .{ "Find what writes this", .writes, "whatWrites" }, .{ "Find what reads this", .reads, "whatReads" } }) |one| ui.with(.{ .enabled = any, .tip = .from(watch_tip) }).command(one[0], @field(panel.shared.keys.panel.now, one[2]).slice(), .init(panel, struct {
         fn find(p: @TypeOf(panel)) void {
@@ -432,12 +422,10 @@ pub fn undoing(s: *const Shared, a: std.mem.Allocator, way: Way) struct { label:
     return .{ .label = std.mem.join(a, ": ", &.{ what, title }) catch what, .keys = said, .any = true };
 }
 
-/// The axes of the game's world.
 pub fn world(s: *const Shared) W.World {
     return s.common.world();
 }
 
-/// Like `0x1234`.
 pub fn copyAddress(s: *const Shared, address: usize) void {
     var buf: [18]u8 = undefined;
     s.copy(std.fmt.bufPrint(&buf, "0x{X}", .{address}) catch unreachable);

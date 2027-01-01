@@ -20,7 +20,7 @@ enum CompressionFormat {
 enum CompressionLevel { fastest, normal, smallest }
 
 struct ZipEntry {
-    /// With `/`.
+    /// Uses `/`.
     path: string,
 
     /// Decompressed.
@@ -32,22 +32,22 @@ struct ZipEntry {
 
 /// An open zip. Any thread.
 trait Zip: Skry.Owned {
-    /// Its files, without folders. Nothing's decompressed.
+    /// Files without folders. Decompresses nothing.
     fn entries() []const ZipEntry;
 
     /// All of the file at `index` in `entries`.
     [Parks] fn read(index: u32) BytesError!Skry.Blob;
 
-    /// Reads a part of it at a time. It can outlast the zip.
+    /// Opens a file to read in parts. It can outlast the zip.
     fn open(index: u32) BytesError!ByteReader;
 }
 
-/// A zip being written, a file at a time. Dropped before it's finished, it leaves nothing.
+/// Written a file at a time. Dropped before it's finished, it leaves nothing.
 trait ZipWriter: Skry.Owned {
-    /// Adds a file. A null `level` stores it as it is.
+    /// A null `level` stores it uncompressed.
     [Parks] fn add(path: string, data: []const u8, level: ?CompressionLevel) BytesError!void;
 
-    /// Adds a file from `data`, which stays yours, a part at a time.
+    /// Adds a file from `data` in parts. Doesn't take ownership.
     [Parks] fn addFrom(path: string, data: ByteReader, level: ?CompressionLevel) BytesError!void;
 
     /// Call once, after every file.
@@ -61,21 +61,21 @@ trait Compression {
 
     fn decompressAll(format: CompressionFormat, data: []const u8) BytesError!Skry.Blob;
 
-    /// Its decompressed size, if it says. The first 18 bytes of `data` are enough.
+    /// Its decompressed size, if stored. The first 18 bytes of `data` are enough.
     fn sizeOf(format: CompressionFormat, data: []const u8) ?u64;
 
     /// `level` is ignored for LZ4.
     fn compress(format: CompressionFormat, data: []const u8, level: CompressionLevel) BytesError!Skry.Blob;
 
-    /// Reads `source` decompressed. Takes it.
+    /// Decompresses `source` as it's read. Takes ownership.
     fn reader(format: CompressionFormat, source: ByteReader) BytesError!ByteReader;
 
-    /// Compresses what's written into `to`. Takes it, and finishes it too.
+    /// Compresses what's written into `to`. Takes ownership, and finishes it too.
     fn writer(format: CompressionFormat, to: ByteWriter, level: CompressionLevel) BytesError!ByteWriter;
 
-    /// Reads only the list at its end. Takes `source`, whose size must be known.
+    /// Reads only the list at its end. Takes ownership of `source`, whose size must be known.
     [Parks] fn openZip(source: ByteReader) BytesError!Zip;
 
-    /// Writes a zip into `to`. Takes it, and finishes it too.
+    /// Writes a zip into `to`. Takes ownership, and finishes it too.
     fn makeZip(to: ByteWriter) BytesError!ZipWriter;
 }

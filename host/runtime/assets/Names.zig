@@ -1,4 +1,4 @@
-//! Learned asset names, for games whose archives don't have them. Saved per game, appended as they're learned. Any thread.
+//! Learned asset names, for games whose archives lack them. Appended to a file per game. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,18 +17,18 @@ lock: os.sync.Mutex = .{},
 /// By `keyOf` the asset.
 all: std.hash_map.Auto(u64, Known) = .empty,
 
-/// Names last as long as this does. Scopes repeat, so they're shared.
+/// For names, and scopes, which are shared.
 texts: std.heap.ArenaAllocator,
 
 scopes: StringPool,
 
-/// Lines that aren't saved.
+/// Lines not saved yet.
 pending: std.ArrayList(u8) = .empty,
 
-/// Some have been forgotten that the file still has.
+/// The file still has forgotten names.
 is_stale: bool = false,
 
-/// There once they've somewhere to be saved.
+/// Null until `open`.
 file: ?File = null,
 
 saver: Saver = .{ .after = .fromSeconds(2) },
@@ -36,10 +36,9 @@ saver: Saver = .{ .after = .fromSeconds(2) },
 pub const Known = struct {
     of: W.AssetId,
 
-    /// A path or a name.
     name: W.AssetId,
 
-    /// It's from an earlier run, and hasn't been learned in this one.
+    /// From an earlier run, and not learned again in this one.
     is_saved: bool,
 };
 
@@ -52,7 +51,7 @@ pub fn init(a: std.mem.Allocator) Names {
     return .{ .a = a, .texts = .init(a), .scopes = .init(a) };
 }
 
-/// After `close`, if it was opened.
+/// Call `close` first if opened.
 pub fn deinit(n: *Names) void {
     n.all.deinit(n.a);
     n.texts.deinit();
@@ -95,14 +94,14 @@ pub fn close(n: *Names) void {
     n.file = null;
 }
 
-/// The name of asset `of`, valid as long as this.
+/// Text lives as long as this.
 pub fn find(n: *Names, of: W.AssetId) ?Known {
     n.lock.lock();
     defer n.lock.unlock();
     return n.all.get(keyOf(of));
 }
 
-/// Saves its name. A path is never replaced by a plain name.
+/// A plain name never replaces a path.
 pub fn learn(n: *Names, of: W.AssetId, name: W.AssetId) error{OutOfMemory}!void {
     n.lock.lock();
     defer n.lock.unlock();
@@ -120,7 +119,7 @@ pub fn learn(n: *Names, of: W.AssetId, name: W.AssetId) error{OutOfMemory}!void 
     if (try write(n.a, &n.pending, of, name)) n.changed();
 }
 
-/// Forgets its name until it's learned again.
+/// Until it's learned again.
 pub fn forget(n: *Names, of: W.AssetId) void {
     n.lock.lock();
     defer n.lock.unlock();
@@ -137,7 +136,7 @@ pub fn forgetAll(n: *Names) void {
     n.changed();
 }
 
-/// Has it saved soon. Under the lock.
+/// Schedules a save. Under the lock.
 fn changed(n: *Names) void {
     const file = n.file orelse return;
     n.saver.changed(file.fibers, n, save);
@@ -169,7 +168,7 @@ pub fn hashId(h: *std.hash.Wyhash, id: W.AssetId) void {
     h.update(std.mem.asBytes(&id.kind));
 }
 
-/// Writes the ids, then the name, separated by tabs. False if it can't be written that way.
+/// Ids, then the name, separated by tabs. False if the text can't be written so.
 fn write(a: std.mem.Allocator, out: *std.ArrayList(u8), of: W.AssetId, name: W.AssetId) error{OutOfMemory}!bool {
     for ([_]W.AssetId{ of, name }) |id| for ([_][]const u8{ id.scope.slice(), id.text.slice() }) |text| if (std.mem.indexOfAny(u8, text, "\t\r\n") != null) return false;
     for ([_]W.AssetId{ of, name }, "\t\n") |id, end| switch (id.kind) {
@@ -210,7 +209,7 @@ fn save(n: *Names) void {
     } else |_| return log.warn("can't save {s}: out of memory", .{s.path});
     if (lines.items.len == 0) return;
     append(s.fibers.io(), s.path, lines.items) catch |err| {
-        // With the next, or as it closes
+        // Save with the next change, or on close
         n.lock.lock();
         defer n.lock.unlock();
         lines.appendSlice(n.a, n.pending.items) catch {};
@@ -219,7 +218,7 @@ fn save(n: *Names) void {
     };
 }
 
-/// Takes what needs saving, and says whether that's everything, for a file with forgotten names in it.
+/// Takes the lines to save. True if they replace the whole file.
 fn takeAll(n: *Names, lines: *std.ArrayList(u8)) error{OutOfMemory}!bool {
     n.lock.lock();
     defer n.lock.unlock();
@@ -234,7 +233,7 @@ fn takeAll(n: *Names, lines: *std.ArrayList(u8)) error{OutOfMemory}!bool {
     return true;
 }
 
-/// Whole or not at all.
+/// On failure the old file stays.
 fn replace(io: std.Io, path: []const u8, lines: []const u8) !void {
     var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true });
     defer file.deinit(io);
@@ -245,7 +244,7 @@ fn replace(io: std.Io, path: []const u8, lines: []const u8) !void {
 fn append(io: std.Io, path: []const u8, lines: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
-    // Read too, which asking how big it is needs
+    // Getting the size needs read access
     const file = try cwd.createFile(io, path, .{ .truncate = false, .read = true });
     defer file.close(io);
     try file.writePositionalAll(io, lines, (try file.stat(io)).size);
@@ -275,7 +274,6 @@ const tests = struct {
         {
             var n: Names = .init(testing.allocator);
             defer n.deinit();
-            // One from before there was a file
             try n.learn(hashOf(0xAB), called(.name, "a"));
             try n.open(&fibers, path);
             defer n.close();
@@ -291,7 +289,7 @@ const tests = struct {
         defer testing.allocator.free(text);
         try testing.expectEqualStrings("hash\tchara\tAB\tname\t\ta\nhash\tchara\tAB\tpath\t\tmodel/a.tex\n", text);
 
-        // Cut short by the game ending, and then added to
+        // A line cut short as the game ended, then appended to
         try append(testing.io, path, "nothing\nhash\tchara\tCD\tpath\t\tmodel/b");
         {
             var n: Names = .init(testing.allocator);
@@ -304,7 +302,7 @@ const tests = struct {
             try testing.expectEqual(null, n.find(hashOf(0xCD)));
             try n.learn(hashOf(0xEF), called(.path, "model/c.tex"));
         }
-        // Forgets one, then all except ones learned after
+        // Forgets one, then all but those learned after
         for (0..3) |i| {
             var n: Names = .init(testing.allocator);
             defer n.deinit();

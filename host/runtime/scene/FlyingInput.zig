@@ -10,7 +10,7 @@ const Skry = wraith.Skry;
 
 const FlyingInput = @This();
 
-/// Held to do something for as long, by the name of its key's setting.
+/// Actions that last while held, named after their key's setting.
 const Held = enum { forward, back, left, right, up, down, faster, slower, turnLeft, turnRight, lookUp, lookDown, rollLeft, rollRight, zoomIn, zoomOut };
 
 const Flag = os.atomic.Value(bool);
@@ -19,10 +19,10 @@ const everything: W.InputDevices = .{ .keyboard = true, .mouse = true, .pads = t
 api: W.Api = .none,
 flying: W.Setting(W.Flying) = .none,
 
-/// Whether the mode it takes the input by counts, as the bar's isn't open over it.
+/// Whether its input mode counts, with no bar open over it.
 has_input: Flag = .init(false),
 
-/// The mouse turns it, as its button's held.
+/// The mouse turns the camera, while its button is held.
 looking: Flag = .init(false),
 
 /// The button went down on the game, so it starts turning next frame.
@@ -33,20 +33,19 @@ over: Flag = .init(false),
 
 drawn: Flag = .init(false),
 
-/// It has the game's input.
 from_game: Flag = .init(false),
 
-/// For `look_mode`, which the render thread pushes. Null while it can't turn.
+/// For `look_mode`, pushed by the render thread. Null while the mouse can't turn.
 look_lock: os.sync.Mutex = .{},
 
 look_mode: ?W.PushedMode = null,
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
 feel: W.Flying = .{},
 
-/// How many of its keys are down.
+/// How many of each action's keys are down.
 held: std.enums.EnumArray(Held, u8) = .initFill(0),
 
 /// How far the mouse has moved since the last frame, in pixels, and the wheel in notches.
@@ -55,7 +54,7 @@ mouse: [2]f64 = .{ 0, 0 },
 wheel: f64 = 0,
 levels: bool = false,
 
-// The game's thread's
+// Only used on the game's thread
 
 from: ?W.FlyFrom = null,
 mode: W.PushedMode = .none,
@@ -69,7 +68,7 @@ frames: Skry.Owned = .none,
 follows: Skry.Owned = .none,
 game_keys: W.InputContext = .none,
 
-/// The same keys, in tool windows too.
+/// The same keys, for tool windows too.
 tool_keys: W.InputContext = .none,
 
 pub fn start(h: *FlyingInput, api: W.Api) !void {
@@ -99,7 +98,7 @@ pub fn stop(h: *FlyingInput) void {
     }
 }
 
-/// How long it takes to get to where it's told to be, in seconds.
+/// Seconds to reach where it's going.
 pub fn smoothing(h: *FlyingInput) f64 {
     h.lock.lock();
     defer h.lock.unlock();
@@ -112,7 +111,7 @@ fn follow(h: *FlyingInput, to: W.Flying) void {
     h.feel = to;
 }
 
-/// Takes input from there, or gives it back with null. On the game's thread.
+/// Null gives the input back. Game thread only.
 pub fn take(h: *FlyingInput, from: ?W.FlyFrom) void {
     if (h.from == from) return h.keepMode();
     if (h.from == .game) h.letGameGo();
@@ -178,7 +177,7 @@ fn inputChanged(h: *FlyingInput, has: bool) void {
     h.has_input.store(has, .release);
 }
 
-/// What it takes is heard by `hear` and its keys.
+/// `hear` and the keys already handle it.
 fn ignore(_: W.InputEvent) void {}
 
 fn unheard(_: bool) void {}
@@ -191,7 +190,7 @@ fn whileHeld(comptime what: Held) fn (*FlyingInput, W.InputEvent) void {
             const n = h.held.getPtr(what);
             switch (e.what.get() orelse return) {
                 .press => n.* +|= 1,
-                // One that was down as it started wasn't counted
+                // A key already down at the start wasn't counted
                 .release => n.* -|= 1,
                 else => {},
             }
@@ -206,7 +205,7 @@ fn level(h: *FlyingInput, e: W.InputEvent) void {
     h.levels = true;
 }
 
-/// From a tool's own picture.
+/// From a tool's picture.
 pub fn moveMouse(h: *FlyingInput, x: f64, y: f64, wheel: f64) void {
     h.lock.lock();
     defer h.lock.unlock();
@@ -278,7 +277,7 @@ fn frame(h: *FlyingInput) void {
     h.looking.store(true, .release);
 }
 
-/// Under `look_lock`.
+/// Call with `look_lock` held.
 fn stopLooking(h: *FlyingInput) void {
     h.looking.store(false, .release);
     const mode = h.look_mode orelse return;
@@ -293,7 +292,7 @@ fn draw(h: *FlyingInput, d: Ui.Draw) void {
 
 // On the game's thread
 
-/// The input since the last frame. The wheel changes the speed, or if it `orbits` goes closer.
+/// Input since the last frame. The wheel changes the speed, or the distance if it `orbits`.
 pub fn next(h: *FlyingInput, seconds: f64, orbits: bool) Flight.Input {
     const radians = std.math.pi / 180.0;
     const input = h.api.input();
@@ -331,12 +330,12 @@ pub fn next(h: *FlyingInput, seconds: f64, orbits: bool) Flight.Input {
     return out;
 }
 
-/// 1 while `one` is held, -1 while `other` is, and 0 for both. Under the lock.
+/// From -1 to 1, 0 if both are held. Call with the lock held.
 fn way(h: *const FlyingInput, one: Held, other: Held) f64 {
     return @as(f64, @floatFromInt(@intFromBool(h.held.get(one) > 0))) - @as(f64, @floatFromInt(@intFromBool(h.held.get(other) > 0)));
 }
 
-/// A stick's past where it rests, from 0 there to 1 at its end.
+/// How far a stick is past its dead zone, from 0 to 1.
 fn past(x: f64) f64 {
     const rest = 0.2;
     return std.math.sign(x) * @max(@abs(x) - rest, 0) / (1 - rest);

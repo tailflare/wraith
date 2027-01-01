@@ -84,7 +84,6 @@ fn list(p: *Threads, ui: Ui.View) void {
     p.grid.build(right, &cpu, null);
 }
 
-/// The selected one, or null. A running task has its thread's.
 fn whose(p: *const Threads) ?CallStack.Whose {
     if (p.shows == .threads) return .{ .thread = @intCast((p.running.rows.picked() orelse return null).key) };
     const one = p.tasks.rows.picked() orelse return null;

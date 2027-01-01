@@ -1,18 +1,16 @@
-//! Reads files a part at a time.
-
 const std = @import("std");
 
 pub const Error = error{
     OutOfMemory,
 
-    /// Another kind of file, or a damaged one.
+    /// Another kind of file, or damaged.
     Unreadable,
 
-    /// It couldn't be read. The task has why.
+    /// The task has the reason.
     Failed,
 };
 
-/// `size` bytes at `at` of `file`, a `W.ByteReader` or bytes. In `a`.
+/// `file` is a `W.ByteReader` or bytes. In `a`.
 pub fn read(a: std.mem.Allocator, file: anytype, at: u64, size: u64) Error![]u8 {
     if (at > sizeOf(file) or size > sizeOf(file) - at) return error.Unreadable;
     if (@TypeOf(file) == []const u8) return a.dupe(u8, file[@intCast(at)..][0..@intCast(size)]);
@@ -25,7 +23,7 @@ pub fn read(a: std.mem.Allocator, file: anytype, at: u64, size: u64) Error![]u8 
 pub fn sizeOf(file: anytype) u64 {
     if (@TypeOf(file) == []const u8) return file.len;
     if (file.size()) |size| return size;
-    // Wraith opens an asset by its first read
+    // An asset is opened, and its size known, at the first read
     if (file.read(0, 1)) |blob| blob.owner.drop() else |_| {}
     return file.size() orelse std.math.maxInt(u64);
 }

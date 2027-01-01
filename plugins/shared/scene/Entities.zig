@@ -1,4 +1,4 @@
-//! A copy of the scene, taken a few times a second at most, and edits to it, each with undo. Doesn't draw.
+//! A copy of the scene, taken a few times a second, and undoable edits to it.
 
 const std = @import("std");
 const units = @import("../units.zig");
@@ -15,7 +15,7 @@ const Entities = @This();
 common: *Common,
 api: W.Scene,
 
-/// The scene's contents, default state for new components, every component type, and when they were copied.
+/// Holds the scene's copy and every component type.
 arena: std.heap.ArenaAllocator,
 
 nodes: Nodes = .{},
@@ -25,10 +25,10 @@ copied_at: u64 = 0,
 
 selection: W.Selection,
 
-/// The game itself is picked while nothing else is, rather than nothing.
+/// With no picks, the game counts as picked.
 or_game: bool,
 
-/// Some of what's picked is a part, like a bone, rather than all of an entity.
+/// Some picks are parts, like a bone.
 has_parts: bool = false,
 
 /// This frame's selection in order. The last is the active one.
@@ -36,24 +36,22 @@ picks: std.ArrayList(W.EntityId) = .empty,
 
 picked: W.EntityId = W.game_entity,
 
-/// This frame's view, for what all of `picks` have. Live values are only read when needed, so it's opened each frame.
+/// For the components all of `picks` have. Opened each frame, as live values are only read when needed.
 now: W.SceneView = .none,
 
 components: []const W.ComponentInfo = &.{},
 
-/// Holds `components` when several are selected.
+/// For `components` when several are selected.
 in_all: std.ArrayList(W.ComponentInfo) = .empty,
 
-/// The version of the copy, which changes with its contents.
 copies: ?u64 = null,
 
-/// The name of the change in progress, until it's an undo step. Empty if there's none.
+/// Names the change in progress. Empty if there's none.
 doing: lib_view.Text = .{},
 
-/// Why the last change failed, or empty.
 problem: lib_view.Text = .{},
 
-/// The least time between reading it again as it changes.
+/// Least time between copies while the scene changes.
 const reread_ns = 250 * std.time.ns_per_ms;
 
 pub fn init(common: *Common, or_game: bool) Entities {
@@ -70,7 +68,7 @@ pub fn deinit(e: *Entities) void {
     e.problem.deinit();
 }
 
-/// Each frame, before anything's drawn. With something `held`, like a slider, it isn't done yet.
+/// Call each frame, before drawing. While `held`, like a slider, the change isn't finished.
 pub fn follow(e: *Entities, held: bool) void {
     if (!held) e.finish();
     e.letGo();
@@ -80,7 +78,7 @@ pub fn follow(e: *Entities, held: bool) void {
     defer e.look();
     const changes = e.now.changes();
     if (e.copies == changes) return;
-    // Games make and free things every frame, so it's copied a few times a second at most
+    // Games make and free things every frame, so limit the copies
     const at = units.nanos(e.common.api);
     if (e.copies != null and at -% e.copied_at < reread_ns) return;
     e.copied_at = at;
@@ -95,7 +93,7 @@ pub fn follow(e: *Entities, held: bool) void {
     e.copies = changes;
 }
 
-/// What's being changed is done.
+/// Makes the change an undo step.
 pub fn finish(e: *Entities) void {
     if (e.doing.get().len == 0) return;
     e.history().step(e.doing.get());
@@ -134,7 +132,7 @@ fn named(all: []const W.ComponentInfo, name: []const u8) ?*const W.ComponentInfo
     return null;
 }
 
-/// Picks these, the last the active one. With several, those picked by their parts stay that way.
+/// The last is active. With several, entities picked by their parts stay so.
 pub fn pick(e: *Entities, entities: []const W.EntityId) void {
     e.tryPick(entities) catch return;
     e.sync();
@@ -154,7 +152,6 @@ fn tryPick(e: *Entities, entities: []const W.EntityId) error{OutOfMemory}!void {
     e.selection.set(@as([]const W.Pick, picks.items));
 }
 
-/// Reads the current selection.
 fn sync(e: *Entities) void {
     e.picks.clearRetainingCapacity();
     e.has_parts = false;
@@ -166,7 +163,7 @@ fn sync(e: *Entities) void {
     e.picked = e.picks.getLastOrNull() orelse W.game_entity;
 }
 
-/// What's asked of details for the selection, in `a`.
+/// The selection for Details, in `a`.
 pub fn detailed(e: *const Entities, a: std.mem.Allocator) error{OutOfMemory}!W.Detailed {
     const all = e.selection.all();
     return .of(.{ .picks = .from(try a.dupe(W.Pick, if (all.len == 0 and e.or_game) &.{.{ .entity = W.game_entity }} else all)) });
@@ -180,7 +177,6 @@ pub fn of(e: *const Entities, entity: W.EntityId) ?*const W.EntityInfo {
     return e.nodes.of(entity);
 }
 
-/// Whether components called `name` are hidden in Details.
 pub fn isHidden(e: *const Entities, name: []const u8) bool {
     for (e.types) |*x| if (std.mem.eql(u8, x.name.slice(), name)) return x.hidden;
     return false;
@@ -191,45 +187,42 @@ pub fn canSet(e: *const Entities, name: []const u8) bool {
     return if (named(e.components, name)) |x| x.canSet else false;
 }
 
-/// Whether everything selected has `name`.
 pub fn has(e: *const Entities, name: []const u8) bool {
     return named(e.components, name) != null;
 }
 
-/// The first of the components in `names` that `entity` hasn't, by label. Valid as long as `view`.
+/// The first component in `names` that `entity` lacks. Valid as long as `view`.
 pub fn lacking(view: W.SceneView, entity: W.EntityId, names: []const skry.String) ?[]const u8 {
     for (names) |name| {
-        if (std.mem.findScalar(W.EntityId, view.havingNamed(name.slice()), entity) != null) continue;
+        if (view.hasNamed(entity, name.slice())) continue;
         for (view.types()) |*x| if (std.mem.eql(u8, x.name.slice(), name.slice())) return x.label.slice();
         return name.slice();
     }
     return null;
 }
 
-/// The label of the first component `x` needs that some of the selection is missing.
+/// The first component `x` needs that some of the selection lacks.
 pub fn missing(e: *const Entities, x: *const W.ComponentInfo) ?[]const u8 {
     if (e.now.table == null) return null;
     for (e.picks.items) |one| if (lacking(e.now, one, x.has.slice())) |what| return what;
     return null;
 }
 
-/// Adds it to each selected one that doesn't have it.
 pub fn add(e: *Entities, k: *const W.ComponentInfo) void {
     for (e.picks.items) |one| e.did("Add ", k.label.slice(), e.api.addNamed(one, k.name.slice()));
 }
 
-/// Removes it from everything selected.
 pub fn remove(e: *Entities, component: []const u8, label: []const u8) void {
     for (e.picks.items) |one| e.did("Remove ", label, e.api.removeNamed(one, component));
 }
 
-/// Pins the game's value of each, or goes back to what its plugin said.
+/// Pins each one's game value, or goes back to what its plugin said.
 pub fn pin(e: *Entities, component: []const u8, on: bool) void {
     for (e.picks.items) |one| e.api.holdNamed(one, component, if (on) .pinned else null) catch |err| return e.failed(e.common.why(err));
     e.problem.clear();
 }
 
-/// Each has the game's value from before its edits again.
+/// Gives each its game value from before edits.
 pub fn letGoOf(e: *Entities, component: []const u8, label: []const u8) void {
     for (e.picks.items) |one| e.did("Let go of ", label, e.api.letGoNamed(one, component));
 }
@@ -243,7 +236,7 @@ fn did(e: *Entities, what: []const u8, of_: []const u8, result: anyerror!void) v
     e.done(what, of_);
 }
 
-/// It's been changed, which is a step to undo once nothing's held.
+/// Notes a change, an undo step once nothing is held.
 pub fn done(e: *Entities, what: []const u8, of_: []const u8) void {
     e.problem.clear();
     const a = e.common.a;

@@ -1,4 +1,4 @@
-//! A sound being played, read ahead of what's heard. A plugin has it as its `Wraith.Playing`.
+//! A playing sound, decoded ahead of time. Plugins get it as `Wraith.Playing`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,10 +15,10 @@ const Voice = @This();
 
 const log = std.log.scoped(.audio);
 
-/// How many parts are read ahead, each an eighth of a second.
+/// Chunks read ahead, each an eighth of a second.
 const chunk_count = 10;
 
-/// Its holder's reference, then the list's and its reading task's. A system sound has no `things`.
+/// Referenced by its holder, the list and its reading task. No `things` for a system sound.
 thing: Things.Thing,
 
 of: *Audio,
@@ -28,41 +28,38 @@ source: Source,
 info: audio.Info = undefined,
 loop: Loop = undefined,
 
-/// Every chunk's, `chunk_frames` each.
+/// `chunk_frames` for each chunk.
 samples: []f32 = &.{},
 chunk_frames: usize = 0,
 
-/// A chunk's room to mix in, before it's fitted to two speakers.
+/// A chunk before it's made stereo.
 mixed: []f32 = &.{},
 
-/// Our thread's.
+/// Our thread only.
 stream: ?wasapi.Stream = null,
 
 // The rest is under the audio's lock
 
-/// In its list, so it's playing or paused.
+/// In the audio's list: playing or paused.
 is_listed: bool = false,
 
-/// For good.
 is_stopped: bool = false,
 
-/// Its `thing` has ended.
 is_over: bool = false,
 
-/// Its holder dropped it as it played, so it ends with the sound.
+/// Dropped while playing, so it ends with the sound.
 is_dropped: bool = false,
 
 is_paused: bool = false,
 loops: bool = false,
 volume: f32 = 1,
 
-/// Each layer's.
 layers: [Sound.most_channels]f32 = @splat(1),
 
-/// Each layer's as it was last written, with `volume` in it. Null before the first.
+/// `layers` times `volume`, as last written. Null before the first.
 was: ?[Sound.most_channels]f32 = null,
 
-/// What's read, oldest first from `first`. Each is kept until it's been heard.
+/// Oldest at `first`. Each stays until played.
 chunks: [chunk_count]Chunk = undefined,
 first: usize = 0,
 count: usize = 0,
@@ -70,30 +67,28 @@ count: usize = 0,
 /// The next frame to read.
 next: u64 = 0,
 
-/// Everything has been read.
 is_read: bool = false,
 
-/// A task is reading.
 is_reading: bool = false,
 
-/// Goes up when what's being read is no longer next.
+/// Goes up when a running read is no longer wanted.
 changes: u32 = 0,
 
-// Counted in frames since it started or was last moved
+// In frames since the start or the last seek
 read: u64 = 0,
 written: u64 = 0,
 heard: u64 = 0,
 
-/// When `heard` was that, in `os.time.nanos`.
+/// When `heard` changed, in `os.time.nanos`.
 heard_at: u64 = 0,
 
-/// Silence written after its end, as stopping cuts off what's still queued.
+/// Silence written after the end, as stopping cuts off queued sound.
 silence: u32 = 0,
 
-/// Moved since the stream was last emptied.
+/// Seeked since the stream was emptied.
 is_moved: bool = false,
 
-/// `heard` when its speakers last failed.
+/// `heard` when the speakers last failed.
 failed_at: ?u64 = null,
 
 const Source = union(enum) {
@@ -106,20 +101,19 @@ const Loop = struct {
     start: u64,
     end: u64,
 
-    /// The frame that a run from `at` goes back at.
+    /// Where playing from `at` loops or ends.
     fn edgeFrom(l: Loop, at: u64, length: u64) u64 {
         return if (at < l.end) l.end else length;
     }
 };
 
 const Chunk = struct {
-    /// Its first in the sound.
+    /// Its first frame in the sound.
     at: u64,
 
-    /// Set if it goes back at the loop's end.
     loop: ?Loop,
 
-    /// Its first as `read` counts.
+    /// Its first frame, counted like `read`.
     from: u64,
 
     len: usize,
@@ -161,7 +155,7 @@ pub fn create(things: *Things, sound: W.Sound, options: W.PlayOptions) !*Voice {
         v.next = @min(options.at, v.info.length);
         try things.add(&v.thing);
     }
-    // Ending it drops the sound
+    // This drops the sound too
     errdefer v.thing.drop();
     x.lock.lock();
     defer x.lock.unlock();
@@ -215,7 +209,7 @@ fn destroy(t: *Things.Thing) void {
 
 const Next = struct { chunk: usize, at: u64, loop: ?Loop, changes: u32 };
 
-/// Null once there's enough, which ends the task that reads.
+/// Null once enough is read, which ends the task.
 fn nextRead(v: *Voice) ?Next {
     v.of.lock.lock();
     defer v.of.lock.unlock();
@@ -230,7 +224,7 @@ fn wantsReading(v: *const Voice) bool {
     return !v.is_stopped and !v.is_read and v.count < chunk_count;
 }
 
-/// In a task of its plugin's, or on our thread for a system sound. One at a time.
+/// In its plugin's task, or our thread for a system sound. One at a time.
 fn readAhead(v: *Voice) void {
     while (v.nextRead()) |next| {
         const n = v.readChunk(next);
@@ -254,20 +248,19 @@ fn readTask(v: *Voice) void {
     v.readAhead();
 }
 
-/// How many frames there were, fewer than fit only at its end or if it can't be read.
+/// Frames read. Less than a chunk only at the end or on failure.
 fn readChunk(v: *Voice, next: Next) usize {
     const channels = v.info.channels;
     const out = v.samples[next.chunk * v.chunk_frames * channels ..][0 .. v.chunk_frames * channels];
     var done: usize = 0;
     var at = next.at;
     var edge = if (next.loop) |l| l.edgeFrom(at, v.info.length) else v.info.length;
-    // Where in the chunk it last went back
     var back: ?usize = null;
     while (done < v.chunk_frames) {
         if (at >= edge) {
             const l = next.loop orelse break;
             if (back) |from| {
-                // All of a short loop is here already
+                // The whole loop is here, so repeat it
                 const len = (done - from) * channels;
                 for (done * channels..out.len) |i| out[i] = out[i - len];
                 return v.chunk_frames;
@@ -304,7 +297,7 @@ fn readFrames(v: *Voice, at: u64, out: []f32) usize {
             return n;
         }
     }.work) catch |err| {
-        // It's no trouble if it's being stopped
+        // No error if it's being stopped
         if (!c.isOver()) log.warn("can't read a sound {s} plays: {t}", .{ v.thing.things.id, err });
         return 0;
     };
@@ -312,7 +305,7 @@ fn readFrames(v: *Voice, at: u64, out: []f32) usize {
 
 // On our thread
 
-/// False once it's over, and out of the list.
+/// False once it's over and unlisted.
 pub fn step(v: *Voice) bool {
     if (v.source == .system) v.load() catch return v.leave(true);
     if (v.source == .file) v.readAhead();
@@ -335,7 +328,7 @@ pub fn step(v: *Voice) bool {
     }
     const s = if (v.stream) |*s| s else return if (v.is_read and v.count == 0) v.leaveLocked(false) else true;
     const is_on = v.write(s) catch {
-        // The player may have changed speakers, so it goes on with the new ones
+        // The speakers may have changed
         s.close();
         v.stream = null;
         if (v.failed_at == v.heard) return v.leaveLocked(true);
@@ -354,7 +347,7 @@ fn isReady(v: *Voice) bool {
     return !v.is_stopped and !v.is_paused and v.count > 0;
 }
 
-/// Tops up its stream. False once it's all been heard.
+/// False once everything was heard.
 fn write(v: *Voice, s: *wasapi.Stream) wasapi.Error!bool {
     if (v.is_moved) try s.empty();
     v.is_moved = false;
@@ -377,7 +370,7 @@ fn write(v: *Voice, s: *wasapi.Stream) wasapi.Error!bool {
         const skip: usize = @intCast(v.written - c.from);
         const n: u32 = @intCast(@min(room, c.len - skip));
         const from = v.samples[(i * v.chunk_frames + skip) * channels ..][0 .. n * channels];
-        // Fading, as a jump clicks
+        // Sudden changes click
         var now = v.layers;
         for (&now) |*x| x.* *= v.volume;
         const count = v.info.layers;
@@ -407,7 +400,6 @@ fn write(v: *Voice, s: *wasapi.Stream) wasapi.Error!bool {
     return true;
 }
 
-/// Which chunk has the frame that's counted as `total`.
 fn chunkAt(v: *const Voice, total: u64) ?usize {
     for (0..v.count) |n| {
         const i = (v.first + n) % chunk_count;
@@ -423,23 +415,23 @@ fn leave(v: *Voice, for_good: bool) bool {
     return v.leaveLocked(for_good);
 }
 
-/// Takes it out of the list, which has our thread close its stream.
+/// Our thread then closes its stream.
 fn leaveLocked(v: *Voice, for_good: bool) bool {
     if (for_good) v.is_stopped = true;
     v.is_listed = false;
     const all = &v.of.voices;
     _ = all.orderedRemove(std.mem.findScalar(*Voice, all.items, v).?);
-    // If it's unloading, that ends it
+    // Unloading ends it otherwise
     if (v.is_dropped and !v.is_over) _ = v.thing.things.tasks.serve(v, dropTask);
     return false;
 }
 
-/// Drops its sound where its plugin's code can run.
+/// Drops the sound where its plugin can run.
 fn dropTask(v: *Voice) void {
     v.thing.things.tasks.runHere(&v.thing, Things.Thing.drop);
 }
 
-/// Reads a system sound. It fails if the player turned it off.
+/// For a system sound. Fails if the player turned it off.
 fn load(v: *Voice) !void {
     const a = v.of.a;
     const bytes = Audio.systemAlloc(a, v.source.system) orelse return error.NotFound;
@@ -476,7 +468,7 @@ pub fn position(v: *Voice) u64 {
     v.of.lock.lock();
     defer v.of.lock.unlock();
     var total = v.heard;
-    // Our thread only looks now and then
+    // Our thread updates it only at times
     if (v.plays()) total = @min(v.written, total + @as(u64, @intCast(@as(u128, os.time.nanos() -| v.heard_at) * v.info.rate / std.time.ns_per_s)));
     const c = v.chunks[v.chunkAt(total) orelse return v.next];
     return c.placeOf(total - c.from, v.info.length);
@@ -531,7 +523,7 @@ pub fn setLoops(v: *Voice, loops: bool) void {
     defer v.of.lock.unlock();
     if (v.loops == loops) return;
     v.loops = loops;
-    // What isn't written yet is read again, as it goes elsewhere now
+    // Read what isn't written again, as other frames come next
     v.changes +%= 1;
     if (v.chunkAt(v.written)) |i| {
         const c = &v.chunks[i];
@@ -555,7 +547,7 @@ pub fn stop(v: *Voice) void {
 pub const tests = struct {
     const testing = std.testing;
 
-    /// Each frame's sample is its number, and it counts how often it's dropped.
+    /// Each frame's sample is its number. Counts its drops.
     pub const Counting = struct {
         length: u64,
         loop: ?W.SoundLoop = null,
@@ -586,13 +578,13 @@ pub const tests = struct {
         try testing.expectEqualSlices(f32, wanted, v.samples[chunk * v.chunk_frames ..][0..wanted.len]);
     }
 
-    /// One nothing plays, whose chunks have 8 frames.
+    /// An unplayed voice with chunks of 8 frames.
     fn quiet(x: *Audio, decoder: audio.Decoder, loop: ?W.SoundLoop) !Voice {
         var v: Voice = .{ .thing = .{ .things = undefined, .end = end, .destroy = destroy }, .of = x, .source = .{ .file = .{ .bytes = &.{}, .decoder = decoder } } };
         var info = decoder.info();
         info.rate = 64;
         try v.prepare(info, loop);
-        // Or moving it has the audio's thread play it
+        // Or seeking has the audio's thread play it
         v.is_listed = true;
         return v;
     }
@@ -640,11 +632,11 @@ pub const tests = struct {
             try testing.expectEqual(chunk_count, v.count);
             try expectFrames(&v, 1, samplesOf(&.{ 8, 9, 4, 5, 6, 7, 8, 9 }));
             try testing.expectEqual(5, v.chunks[1].placeOf(3, 12));
-            // From past the loop it goes to the end first
+            // From past the loop it plays to the end
             v.seek(11);
             v.readAhead();
             try expectFrames(&v, 0, samplesOf(&.{ 11, 4, 5, 6, 7, 8, 9, 4 }));
-            // Its loop turned off after 3 were written, so it plays on from there
+            // Without the loop it plays on from there
             v.written = 3;
             v.setLoops(false);
             try testing.expectEqual(6, v.next);

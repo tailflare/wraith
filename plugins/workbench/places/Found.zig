@@ -15,7 +15,7 @@ const Found = @This();
 shared: *Shared,
 rows: listing.Rows(Row),
 
-/// Whose they are, by its key, and the one last gone to.
+/// The key of the watch shown, and the row last gone to.
 of: u64 = 0,
 at: ?u64 = null,
 
@@ -38,13 +38,13 @@ fn users(comptime did: []const u8) [3]Ui.Column {
 }
 
 const Row = struct {
-    /// Its instruction, or the address if that's what it's for.
+    /// The instruction's address, or the memory's if listing that.
     key: u64,
     shared: *Shared,
     use: W.WatchUse,
     name: []const u8,
 
-    /// Of an instruction.
+    /// The rows are memory an instruction uses.
     used: bool,
 
     const What = enum { name, does, times, value };
@@ -87,7 +87,7 @@ pub fn deinit(x: *Found) void {
     x.rows.deinit();
 }
 
-/// `key` is the same as long as `one` is.
+/// `key` must stay the same while `one` lives.
 pub fn build(x: *Found, ui: Ui.View, one: *Watching.One, key: u64) void {
     if (x.of != key) {
         x.of = key;
@@ -125,7 +125,7 @@ fn take(x: *Found, one: *Watching.One) !void {
             try x.rows.add(.{ .key = use.address, .shared = x.shared, .use = use, .used = true, .name = Uses.named(x.shared, a, use.address) });
             continue;
         }
-        // If its location isn't known, its next instruction is
+        // Without its address, use the next instruction's
         const at = use.instruction.get();
         const key = at orelse Uses.ipOf(&use.cpu);
         const name = Uses.named(x.shared, a, key);

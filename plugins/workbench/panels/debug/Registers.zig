@@ -1,4 +1,4 @@
-//! Registers: the ones of the selected stopped thread.
+//! The selected stopped thread's registers.
 
 const std = @import("std");
 const Grid = @import("Grid.zig");

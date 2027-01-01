@@ -1,4 +1,4 @@
-//! Ways to see an asset, added as plugins add theirs. The tool's thread.
+//! Ways to see an asset, added as plugins add theirs. On the tool's thread.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -17,16 +17,15 @@ const count = 6;
 
 pub const All = [count]Skry.Owned;
 
-/// What a view's of.
 pub const Of = struct {
     common: *Common,
     page: W.ToolPage,
     asset: W.Asset,
 
-    /// The item it's of, or null for all of the asset.
+    /// Null for the whole asset.
     item: ?W.AssetItem,
 
-    /// Those it holds, for all of an asset that can hold several.
+    /// The items, if all of an asset with several is shown.
     items: []const W.AssetItem,
 
     pub fn itemId(of: Of) u64 {
@@ -45,14 +44,14 @@ pub const Of = struct {
         return of.asset.hasAnimation and if (of.item) |x| x.hasAnimation else of.items.len == 0;
     }
 
-    /// The item whose bytes are read, or null for all of the asset's.
+    /// The item whose bytes are read, or null for the whole asset.
     pub fn file(of: Of) ?u64 {
         const x = of.item orelse return null;
         return if (x.fileSize.get() == null) null else x.id;
     }
 };
 
-/// Only in the tool called `key`, which `common` is of. Drop them once its thread has ended.
+/// Only in the tool `key`, which `common` is of. Drop them once its thread has ended.
 pub fn add(common: *Common, key: []const u8) All {
     return .{
         addOne(common, key, "Contents", -40, Contents),
@@ -64,7 +63,7 @@ pub fn add(common: *Common, key: []const u8) All {
     };
 }
 
-/// `View.open` says if it has anything for one, and has its page either way.
+/// `View.open` takes the page.
 fn addOne(common: *Common, key: []const u8, title: []const u8, order: i32, comptime View: type) Skry.Owned {
     return common.api.tools().addAssetView(&.{}, .{ .title = .from(title), .order = order, .tools = .from(&[_]skry.String{.from(key)}) }, .init(common, struct {
         fn open(s: *Common, page: W.ToolPage, part: W.ShownAsset) W.ToolView {
@@ -74,7 +73,6 @@ fn addOne(common: *Common, key: []const u8, title: []const u8, order: i32, compt
             };
         }
 
-        /// Null if it has nothing.
         fn tryOpen(s: *Common, page: W.ToolPage, part: W.ShownAsset) !?W.ToolView {
             const all = s.api.assets().get(&[_]u32{part.number});
             if (all.len == 0) return null;

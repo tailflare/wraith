@@ -1,4 +1,4 @@
-//! Undo steps for the address list: changes to entries, except folding, and values that are set.
+//! Undo steps for the address list: entries, except folding, and set values.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -15,13 +15,13 @@ const Listed = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// For what follows, and while the list's changed.
+/// Guards the fields below, and the list during changes.
 lock: std.Io.Mutex = .init,
 
-/// Undo handlers for those, starting with the first.
+/// Undo handlers, added at the first change.
 handling: [2]wraith.Skry.Owned = @splat(.none),
 
-/// How many changes there have been, to tell them apart in the history.
+/// Tells changes apart in the history.
 count: u64 = 0,
 
 /// The entry changed by the last undo or redo, until it's shown. 0 if it's gone.
@@ -33,7 +33,7 @@ pub fn deinit(x: *Listed) void {
     for (x.handling) |one| one.drop();
 }
 
-/// Does `run`, with `args`, to the entries, as a step called `title`.
+/// As a step called `title`.
 pub fn change(x: *Listed, title: []const u8, comptime run: anytype, args: anytype) anyerror!@typeInfo(@TypeOf(@call(.auto, run, args))).error_union.payload {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -55,7 +55,7 @@ fn note(x: *Listed, title: []const u8, before: []const Row, after: []const Row) 
     history.step(title);
 }
 
-/// Sets the entry to the typed text, as a step called `title`.
+/// `text` is as typed. A step called `title`.
 pub fn setValue(x: *Listed, title: []const u8, entry: *const W.ListEntry, typed: []const u8) !void {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -77,7 +77,7 @@ pub fn setValue(x: *Listed, title: []const u8, entry: *const W.ListEntry, typed:
     history.step(title);
 }
 
-/// Returns each undo or redo once.
+/// Each undo or redo, once.
 pub fn takeUndone(x: *Listed) ?u64 {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -94,7 +94,7 @@ fn handle(x: *Listed) void {
     };
 }
 
-/// Any thread.
+/// For undo and redo. Any thread.
 fn putRows(x: *Listed, _: Workbench.ListChange, from: ?Workbench.ListRows, to: ?Workbench.ListRows) void {
     const left = from.?.rows.slice();
     const rows = to.?.rows.slice();
@@ -113,7 +113,7 @@ fn rowsBack(x: *Listed, left: []const Row, to: []const Row) !void {
     const list = x.api.addressList();
     const now = list.rows();
     if (!same(now, left)) return error.NotAsLeft;
-    // Keeps what's folded
+    // Groups stay folded as they are now
     const rows = try arena.allocator().dupe(Row, to);
     for (rows) |*r| if (find(now, r.entry.id)) |is| {
         r.entry.expanded = is.entry.expanded;
@@ -121,7 +121,7 @@ fn rowsBack(x: *Listed, left: []const Row, to: []const Row) !void {
     try list.replace(rows);
 }
 
-/// Where it is now. Any thread.
+/// At the entry's current address. Any thread.
 fn putValue(x: *Listed, of: Workbench.ListedValue, from: ?Workbench.WrittenBytes, to: ?Workbench.WrittenBytes) void {
     x.lock.lockUncancelable(io);
     defer x.lock.unlock(io);
@@ -149,7 +149,7 @@ fn find(rows: []const Row, id: u64) ?*const Row {
     } else null;
 }
 
-/// Ignores what's folded.
+/// Ignores folding.
 fn same(x: []const Row, y: []const Row) bool {
     if (x.len != y.len) return false;
     return for (x, y) |*one, *other| {
