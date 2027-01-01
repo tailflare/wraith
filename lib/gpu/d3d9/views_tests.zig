@@ -1,4 +1,4 @@
-//! Tests what a D3D8 or D3D9 game's textures show, and that their bytes are right.
+//! Tests what D3D8 and D3D9 textures show, and that their bytes are right.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -41,7 +41,7 @@ fn Tests(comptime D: type) type {
             return out;
         }
 
-        /// One in `pool`, filled by way of memory if that's only the GPU's.
+        /// Filled through memory if the CPU can't reach `pool`.
         fn filled(d: *Device, comptime T: type, pool: Pool, format: D.D3DFORMAT, size: [3]u32, levels: u32, fill: anytype) !*T {
             const is_gpu = pool == .D3DPOOL_DEFAULT;
             const made = try make(d, T, if (is_gpu) .D3DPOOL_SYSTEMMEM else pool, 0, format, size, levels);
@@ -55,7 +55,7 @@ fn Tests(comptime D: type) type {
             return out;
         }
 
-        /// Values in halves, as `Viewing.pixels` has them, each of `block` pixels across and down.
+        /// Values in halves, like `Viewing.pixels`, each `block` pixels wide and high.
         const Halved = struct {
             values: [2][]const u8,
             block: usize = 1,
@@ -70,12 +70,12 @@ fn Tests(comptime D: type) type {
                     const size = h.values[0].len;
                     for (0..high) |y| for (0..wide) |x| {
                         @memcpy((@as([*]u8, @ptrCast(locked.pBits.?)) + y * @as(usize, @intCast(locked.Pitch)) + x * size)[0..size], h.values[@intFromBool((x >= wide / 2) != (y < high / 2))]);
-                    };
+                    }
                 }
             }
         };
 
-        /// Every pixel tells where it is.
+        /// Each pixel's value says where it is.
         const Numbered = struct {
             fn value(layer: usize, level: usize, x: usize, y: usize) u32 {
                 return @intCast(0xFF000000 + (layer << 16) + ((level * 32 + y) << 8) + x);
@@ -138,12 +138,12 @@ fn Tests(comptime D: type) type {
                 errdefer std.debug.print("{s}, {t}\n", .{ root.d3d9.format.nameOf(@fromBackingInt(@bitCast(@backingInt(c[0])))), pool });
                 const texture = try filled(d, Texture, pool, c[0], .{ 256, 128, 1 }, 1, c[1]);
                 defer com.release(texture);
-                // D3D8's are never drawn
+                // D3D8 copies these without drawing
                 const exact = if (is_8 and c[0] != .D3DFMT_X8R8G8B8) c[1].values[1] else c[3];
                 try view.check(.{ .source = @intFromPtr(texture), .want = c[2], .is_data = std.meta.eql(c[2], Viewing.ends), .exact = .{ exact, exact } });
-            };
+            }
 
-            // What's drawn on
+            // Render targets
             for ([_]D.D3DMULTISAMPLE_TYPE{ .D3DMULTISAMPLE_NONE, .D3DMULTISAMPLE_4_SAMPLES }) |samples| {
                 errdefer std.debug.print("{t}\n", .{samples});
                 const surface = try target(d, .D3DFMT_A8R8G8B8, samples);
@@ -157,7 +157,7 @@ fn Tests(comptime D: type) type {
                     try view.check(.{ .source = @intFromPtr(depth), .want = Viewing.ends, .is_data = true });
                 }
             }
-            // A reset works once they're let go of
+            // A reset works once these are freed
             view.letGo();
             try testing.expect(@field(game.on, @tagName(api)).reset(128, 96));
         }
@@ -174,7 +174,7 @@ fn Tests(comptime D: type) type {
             return out;
         }
 
-        /// `Viewing.colors` in the halves of `surface`, or 0.25 and 0.5 in a depth's.
+        /// `Viewing.colors`, or 0.25 and 0.5 in a depth.
         fn halve(d: *Device, surface: *Surface, is_depth: bool, samples: D.D3DMULTISAMPLE_TYPE) !void {
             const back = try backOf(d);
             defer com.release(back);
@@ -201,7 +201,7 @@ fn Tests(comptime D: type) type {
             try check(d.SetDepthStencilSurface(depth));
         }
 
-        /// Bytes that differ all over, and what's to be read of them.
+        /// Fills a texture with varied bytes, and `want` with what to read back.
         const Bytes = struct {
             want: *std.ArrayList(u8),
             of: *const Exact,
@@ -216,12 +216,12 @@ fn Tests(comptime D: type) type {
                     for (0..rows.count) |y| for (to[y * @as(usize, @intCast(locked.Pitch)) ..][0..rows.row], 0..) |*to_byte, x| {
                         to_byte.* = @truncate(x * 7 + y * 31 + l * 101);
                         try b.want.append(a, to_byte.* | if (b.of.unused.len == 0) 0 else b.of.unused[x % b.of.unused.len]);
-                    };
+                    }
                 }
             }
         };
 
-        /// What a format's read as, and which of its bits are left over.
+        /// The format it's read as, and its unused bits.
         const Exact = struct { made: D.D3DFORMAT, as: root.Format, unused: []const u8 = "", is_rare: bool = false };
 
         fn texturesRead() !void {
@@ -249,7 +249,7 @@ fn Tests(comptime D: type) type {
                 errdefer std.debug.print("{t}, {t}\n", .{ c.as, pool });
                 var all: std.ArrayList(u8) = .empty;
                 defer all.deinit(a);
-                // Any can be in scratch, but not every GPU has the rare ones
+                // Scratch takes any, but not every GPU has the rare ones
                 const texture = filled(d, Texture, pool, c.made, .{ 16, 8, 1 }, 0, Bytes{ .want = &all, .of = &c }) catch |err| if (c.is_rare and pool != .D3DPOOL_SCRATCH) continue else return err;
                 defer com.release(texture);
                 const small = try readShared(device, &reader, @intFromPtr(texture), .{ .level = .{ .within = 8 }, .is_exact = true });
@@ -270,16 +270,16 @@ fn Tests(comptime D: type) type {
                     } else try expectDrawn(c.as, size, its, &got);
                 }
                 try testing.expectEqual(0, want.len);
-            };
+            }
         }
 
-        /// That one D3D9 only has on the GPU, and can't draw on, is right in BGRA.
+        /// Checks the BGRA copy of a texture D3D9 had to draw.
         fn expectDrawn(format: root.Format, size: [2]u32, bytes: []const u8, got: *const root.Read) !void {
             try testing.expectEqual(.b8g8r8a8_unorm, got.format);
             const image = try texzel.decodeSurface(a, texzel.pixel_formats.BGRA8U, format, .{ .width = size[0], .height = size[1] }, bytes, .{});
             defer image.deinit();
             for (std.mem.sliceAsBytes(image.data), got.pixels, 0..) |want, is, i| {
-                // D3D9 has luminance in all three, and alpha after it
+                // D3D9 puts luminance in all three colors, then alpha
                 if ((format == .r8_unorm or format == .r8g8_unorm) and i % 4 != 2) continue;
                 try testing.expect(@abs(@as(i32, want) - is) <= 8);
             }
@@ -299,7 +299,7 @@ fn Tests(comptime D: type) type {
                 defer a.free(want);
                 for ([_]D.D3DMULTISAMPLE_TYPE{ .D3DMULTISAMPLE_NONE, .D3DMULTISAMPLE_4_SAMPLES }) |samples| {
                     errdefer std.debug.print("{t}, {t}\n", .{ as, samples });
-                    // Not every GPU draws on all of them
+                    // Not every GPU can draw on all of them
                     const surface = target(d, f, samples) catch continue;
                     defer com.release(surface);
                     try halve(d, surface, false, samples);
@@ -312,7 +312,7 @@ fn Tests(comptime D: type) type {
             }
         }
 
-        /// What Direct3D itself says is in a target.
+        /// What Direct3D itself reads from a target.
         fn bytesOf(d: *Device, surface: *Surface, format: D.D3DFORMAT, as: root.Format) ![]u8 {
             var plain: *Surface = undefined;
             try check(if (is_8) d.CreateImageSurface(256, 128, format, &plain) else d.CreateOffscreenPlainSurface(256, 128, format, .D3DPOOL_SYSTEMMEM, &plain, null));
@@ -326,11 +326,11 @@ fn Tests(comptime D: type) type {
             for (0..rows.count) |y| @memcpy(out[y * rows.row ..][0..rows.row], (@as([*]const u8, @ptrCast(locked.pBits.?)) + y * @as(usize, @intCast(locked.Pitch)))[0..rows.row]);
             if (format == .D3DFMT_X8R8G8B8) for (out, 0..) |*b, i| if (i % 4 == 3) {
                 b.* = 255;
-            };
+            }
             return out;
         }
 
-        /// What's in depths, and what the game had set after.
+        /// Also checks that the game's state is put back.
         fn depthsRead() !void {
             var game: Game = try .create(api);
             defer game.destroy();
@@ -348,7 +348,7 @@ fn Tests(comptime D: type) type {
                 const depth = try depthOn(d, format, .D3DMULTISAMPLE_NONE);
                 defer com.release(depth);
                 try drawOn(d, color, depth);
-                // D3D8 takes a new one at a freed one's address for the same
+                // D3D8 mistakes a new surface for a freed one at the same address
                 defer drawOn(d, back, null) catch {};
                 const depths = [_]u16{ 0, 1, 255, 256, 0x1234, 0x7FFF, 0x8000, 0xFF00, 0xFFFE, 0xFFFF };
                 try check(d.Clear(0, null, D.D3DCLEAR_ZBUFFER, 0, 0.25, 0));
@@ -363,7 +363,7 @@ fn Tests(comptime D: type) type {
                     try testing.expectEqual([2]u32{ 256, 128 }, [2]u32{ got.width, got.height });
                     try testing.expectEqual(.r32_sfloat, got.format);
                     const all = std.mem.bytesAsSlice(f32, got.pixels);
-                    // A float is a little off in 24 bits
+                    // A float is slightly off in 24 bits
                     const off: f32 = if (format == .D3DFMT_D16) 0.01 else 1.01;
                     for (depths, all[2 * 256 ..][0..depths.len]) |want, is| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), is * 65535, off);
                     try testing.expectApproxEqAbs(16384, all[0] * 65535, 1.01);
@@ -379,7 +379,7 @@ fn Tests(comptime D: type) type {
             }
         }
 
-        /// Every face and slice, at every level, and what the game had set after.
+        /// Every face, slice and level. Also checks that the game's state is put back.
         fn layersShow() !void {
             var game: Game = try .create(api);
             defer game.destroy();
@@ -404,7 +404,7 @@ fn Tests(comptime D: type) type {
                         const size = [2]u32{ @as(u32, 16) >> @intCast(level), @as(u32, if (T == Cube) 16 else 8) >> @intCast(level) };
                         try testing.expectEqual(size, [2]u32{ got.width, got.height });
                         for (0..size[1]) |y| for (0..size[0]) |x| try testing.expectEqual(Numbered.value(layer, level, x, y), std.mem.readInt(u32, got.pixels[(y * size[0] + x) * 4 ..][0..4], .little));
-                    };
+                    }
                 }
             }
             var now: u32 = 0;
@@ -503,10 +503,10 @@ test "a D3D9 game's depth that shaders read shows, and what's drawn on that can'
 
     for ([_]D9.D3DFORMAT{ .D3DFMT_A2R10G10B10, .D3DFMT_R5G6B5, .D3DFMT_A1R5G5B5 }) |format| for ([_]D9.D3DMULTISAMPLE_TYPE{ .D3DMULTISAMPLE_NONE, .D3DMULTISAMPLE_4_SAMPLES }) |samples| {
         errdefer std.debug.print("{t}, {t}\n", .{ format, samples });
-        // Not every GPU draws on all of them
+        // Not every GPU can draw on all of them
         const surface = On9.target(d, format, samples) catch continue;
         defer com.release(surface);
         try check(d.ColorFill(surface, null, 0xFFFF0000));
         try view.check(.{ .source = @intFromPtr(surface), .want = @splat(.{ 255, 0, 0, 255 }) });
-    };
+    }
 }

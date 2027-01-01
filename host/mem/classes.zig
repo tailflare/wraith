@@ -1,14 +1,13 @@
-//! Finds a C++ class's table by the class's name, from MSVC's type information. That survives updates better than bytes.
+//! From MSVC's type information, which survives updates better than bytes.
 
 const std = @import("std");
 const Mode = @import("host_asm").insn.Mode;
 const Data = @import("refs.zig").Data;
 
-/// An image's data sections, where it's loaded.
 pub const Image = struct {
     data: []const Data,
 
-    /// What x64's type information counts from.
+    /// x64's type information counts from this.
     base: usize,
 
     mode: Mode,
@@ -40,7 +39,7 @@ pub const Image = struct {
     }
 };
 
-/// A `RTTICompleteObjectLocator`'s start. x64's others are offsets from the image.
+/// The start of a `RTTICompleteObjectLocator`. x64 stores pointers as offsets from the image.
 const Locator = struct {
     const signature = 0;
     const offset = 4;
@@ -48,7 +47,7 @@ const Locator = struct {
     const self = 20;
 };
 
-/// The tables of class `name`, like `ed9::Application`, or as MSVC writes it, like `.?AVApplication@ed9@@`. Not those of bases past its first.
+/// `name` is like `ed9::Application` or `.?AVApplication@ed9@@`. Leaves out tables of second and later bases.
 pub fn find(arena: std.mem.Allocator, image: Image, name: []const u8) ![]const usize {
     var out: std.ArrayList(usize) = .empty;
     const kinds: []const []const u8 = if (std.mem.startsWith(u8, name, ".?A")) &.{name} else &.{ try mangled(arena, 'V', name), try mangled(arena, 'U', name) };
@@ -60,7 +59,7 @@ pub fn find(arena: std.mem.Allocator, image: Image, name: []const u8) ![]const u
             const descriptor = d.base + i - 2 * image.pointerSize();
             try tablesOf(arena, image, descriptor, &out);
         }
-    };
+    }
     std.mem.sort(usize, out.items, {}, std.sort.asc(usize));
     return out.items;
 }
@@ -75,17 +74,17 @@ fn tablesOf(arena: std.mem.Allocator, image: Image, descriptor: usize, out: *std
             .x64 => try pointersTo(arena, u64, image, locator, out),
             .x86 => try pointersTo(arena, u32, image, locator, out),
         }
-    };
+    }
 }
 
-/// The table follows a pointer to its locator.
+/// A table follows a pointer to its locator.
 fn pointersTo(arena: std.mem.Allocator, comptime Pointer: type, image: Image, locator: usize, out: *std.ArrayList(usize)) !void {
     for (image.data) |d| for (alignedIn(Pointer, d.bytes), 0..) |word, i| {
         if (std.mem.littleToNative(Pointer, word) == locator) try out.append(arena, d.base + (i + 1) * @sizeOf(Pointer));
-    };
+    }
 }
 
-/// Whether there's a locator there, for the start of its object.
+/// A valid locator for the start of its object.
 fn isMain(image: Image, locator: usize) bool {
     const signature = image.at(locator + Locator.signature, u32) orelse return false;
     if (image.at(locator + Locator.offset, u32) != 0) return false;
@@ -93,7 +92,7 @@ fn isMain(image: Image, locator: usize) bool {
     return signature == 1 and image.at(locator + Locator.self, u32) == @as(u32, @truncate(locator -% image.base));
 }
 
-/// The class whose table `address` is, as `find` takes it, or null.
+/// In the form `find` takes.
 pub fn nameOf(arena: std.mem.Allocator, image: Image, address: usize) !?[]const u8 {
     const locator = image.pointerAt(address -% image.pointerSize()) orelse return null;
     if (!isMain(image, locator)) return null;
@@ -106,7 +105,7 @@ pub fn nameOf(arena: std.mem.Allocator, image: Image, address: usize) !?[]const 
 
 pub const Slot = struct { class: []const u8, index: usize };
 
-/// Each class table that has `function`, and where.
+/// Gives its index in each table too.
 pub fn slotsOf(arena: std.mem.Allocator, image: Image, function: usize) ![]const Slot {
     var out: std.ArrayList(Slot) = .empty;
     const size = image.pointerSize();
@@ -132,7 +131,7 @@ pub fn slotsOf(arena: std.mem.Allocator, image: Image, function: usize) ![]const
     return out.items;
 }
 
-/// How far back a table's start is looked for. More than any class has.
+/// More than any class has.
 const max_slots = 4096;
 
 fn alignedIn(comptime T: type, bytes: []const u8) []align(1) const T {
@@ -177,7 +176,7 @@ const tests = struct {
         try testing.expectEqualStrings(".?AV?$List@H@@", try plain(a, ".?AV?$List@H@@"));
     }
 
-    /// An image with class `a::B`'s table of two functions at 0x100, and a second base's.
+    /// Class `a::B`'s table of two functions at 0x100, and its second base's.
     fn Fake(comptime mode: Mode) type {
         return struct {
             const Pointer = if (mode == .x64) u64 else u32;

@@ -18,7 +18,7 @@ pub fn paint(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "ed
     if (n.on) if (x.l.state(n.id)) |k| if (!k.asked) {
         code.focus = true;
         k.asked = code.active;
-    };
+    }
     const is_changed = code.draw(x.w, "editor", r);
     const colors = &x.w.theme.colors;
     x.w.p.outline(.rect(r), if (code.active) colors.accent else colors.line, 1);

@@ -1,4 +1,4 @@
-//! The clipboard: its text, and pictures. Another program holding it is waited for, 100 ms at most.
+//! The clipboard's text and pictures. Waits up to 100 ms for other programs.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -19,7 +19,7 @@ pub const Error = error{
     Failed,
 };
 
-/// Replaces the contents. Invalid UTF-8 is replaced with the replacement character.
+/// Invalid UTF-8 becomes the replacement character.
 pub fn setText(a: std.mem.Allocator, text: []const u8) Error!void {
     const wide = std.fmt.allocPrint(a, "{f}", .{std.unicode.fmtUtf8(text)}) catch return error.OutOfMemory;
     defer a.free(wide);
@@ -28,7 +28,7 @@ pub fn setText(a: std.mem.Allocator, text: []const u8) Error!void {
     return set(.CF_UNICODETEXT, &.{std.mem.sliceAsBytes(units[0 .. units.len + 1])});
 }
 
-/// Allocated with `a`, or null if there's no text. Unpaired surrogates become WTF-8.
+/// In `a`. Null without text. Unpaired surrogates become WTF-8.
 pub fn textAlloc(a: std.mem.Allocator) Error!?[]u8 {
     const bytes = try get(a, .CF_UNICODETEXT) orelse return null;
     defer a.free(bytes);
@@ -38,7 +38,7 @@ pub fn textAlloc(a: std.mem.Allocator) Error!?[]u8 {
     return try std.unicode.wtf16LeToWtf8Alloc(a, units[0 .. std.mem.findScalar(u16, units, 0) orelse units.len]);
 }
 
-/// Replaces the contents with a picture, BGRA in sRGB from the top left with no gaps.
+/// BGRA in sRGB, from the top left with no gaps.
 pub fn setPicture(width: u32, height: u32, pixels: []const u8) Error!void {
     std.debug.assert(pixels.len == @as(usize, width) * height * 4);
     return set(.CF_DIBV5, &.{ std.mem.asBytes(&headerOf(width, height, pixels.len)), pixels });
@@ -48,7 +48,7 @@ fn headerOf(width: u32, height: u32, size: usize) Gdi.BITMAPV5HEADER {
     return .{
         .bV5Size = @sizeOf(Gdi.BITMAPV5HEADER),
         .bV5Width = @intCast(width),
-        // From the top
+        // Top to bottom
         .bV5Height = -@as(i32, @intCast(height)),
         .bV5Planes = 1,
         .bV5BitCount = 32,
@@ -65,14 +65,13 @@ fn headerOf(width: u32, height: u32, size: usize) Gdi.BITMAPV5HEADER {
     };
 }
 
-/// The picture as a BMP file, allocated with `a`, or null if there's none.
+/// As a BMP file, in `a`. Null without one.
 pub fn pictureAlloc(a: std.mem.Allocator) Error!?[]u8 {
     const dib = try get(a, .CF_DIBV5) orelse return null;
     defer a.free(dib);
     return try bmpOf(a, dib);
 }
 
-/// `dib` with the file's own header, which says where its pixels are.
 fn bmpOf(a: std.mem.Allocator, dib: []const u8) Error![]u8 {
     const info = @sizeOf(Gdi.BITMAPINFOHEADER);
     if (dib.len < info) return error.Failed;
@@ -94,7 +93,6 @@ fn bmpOf(a: std.mem.Allocator, dib: []const u8) Error![]u8 {
     return out;
 }
 
-/// Replaces the contents with `parts`, joined.
 fn set(kind: Kind, parts: []const []const u8) Error!void {
     var size: usize = 0;
     for (parts) |p| size += p.len;
@@ -102,7 +100,7 @@ fn set(kind: Kind, parts: []const []const u8) Error!void {
     var given = false;
     defer if (!given) {
         _ = F.GlobalFree(memory);
-    };
+    }
     {
         const to: [*]u8 = @ptrCast(Memory.GlobalLock(memory) orelse return error.Failed);
         defer _ = Memory.GlobalUnlock(memory);
@@ -119,7 +117,7 @@ fn set(kind: Kind, parts: []const []const u8) Error!void {
     given = true;
 }
 
-/// The contents as `kind`, which Windows converts if it can, or null.
+/// Windows converts it if it can.
 fn get(a: std.mem.Allocator, kind: Kind) Error!?[]u8 {
     const opened: Opened = try .init();
     defer opened.deinit();
@@ -129,7 +127,7 @@ fn get(a: std.mem.Allocator, kind: Kind) Error!?[]u8 {
     return try a.dupe(u8, from[0..Memory.GlobalSize(memory)]);
 }
 
-/// The open clipboard, with our own window, which is needed to set it.
+/// Has a window, which setting it needs.
 const Opened = struct {
     owner: F.HWND,
 

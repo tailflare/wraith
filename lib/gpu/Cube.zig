@@ -1,4 +1,4 @@
-//! How a whole cube texture is looked at, and what's under each pixel of that, as `psAround` draws it.
+//! How a whole cube texture is looked at, and what's under each pixel. Must match `psAround`.
 const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 
 const Cube = @This();
@@ -9,24 +9,23 @@ shape: Shaders.CubeShape = .inside,
 yaw: f32 = 0,
 pitch: f32 = 0,
 
-/// How much is seen from inside, top to bottom, in radians.
+/// Vertical field of view from inside, in radians.
 field: f32 = 1.5,
 
-/// Where all of a ball or cross is, as parts of what's drawn.
+/// Where the whole ball or cross is, as fractions of what's drawn.
 at: Place = .{},
 
-/// Which way is up in it, along an axis. The other two are in the same turn, so it's never mirrored.
+/// Which axis is up. The other two turn with it, so it's never mirrored.
 up: [3]f32 = .{ 0, 1, 0 },
 
-/// Upside down.
 flip: bool = false,
 
 pub const Place = struct { from: [2]f32 = .{ 0, 0 }, whole: [2]f32 = .{ 1, 1 } };
 
-/// How many sides a cross is across and down.
+/// Sides across and down.
 pub const cross: [2]f32 = .{ 4, 3 };
 
-/// The biggest one in the middle of `size`.
+/// The biggest that fits in the middle of `size`.
 pub fn fitted(shape: Shaders.CubeShape, size: [2]f32) Place {
     const of: [2]f32 = if (shape == .unfolded) cross else .{ 1, 1 };
     const scale = @min(size[0] / of[0], size[1] / of[1]);
@@ -34,7 +33,7 @@ pub fn fitted(shape: Shaders.CubeShape, size: [2]f32) Place {
     return .{ .from = .{ (1 - whole[0]) / 2, (1 - whole[1]) / 2 }, .whole = whole };
 }
 
-/// What the shader's given to draw `size` pixels of one whose sides are `side` pixels.
+/// The shader's input, for `size` pixels and sides of `side` pixels.
 pub fn around(c: *const Cube, size: [2]f32, side: f32) Shaders.Around {
     const sin = .{ @sin(c.yaw), @sin(c.pitch) };
     const cos = .{ @cos(c.yaw), @cos(c.pitch) };
@@ -74,7 +73,7 @@ pub fn around(c: *const Cube, size: [2]f32, side: f32) Shaders.Around {
     return out;
 }
 
-/// `d`, with Y up and Z ahead, as it is in the cube.
+/// From Y up and Z ahead to the cube's own axes.
 fn turned(c: *const Cube, d: [3]f32) [4]f32 {
     const ahead: [3]f32 = .{ c.up[2], c.up[0], c.up[1] };
     const y = if (c.flip) -d[1] else d[1];
@@ -87,19 +86,19 @@ fn turned(c: *const Cube, d: [3]f32) [4]f32 {
     return out;
 }
 
-/// A place on a side: 0 to 5 for +X, -X, +Y, -Y, +Z and -Z, and how far from its top left, from 0 to 1.
+/// `side` is 0 to 5 for +X, -X, +Y, -Y, +Z and -Z. `at` is from its top left, 0 to 1.
 pub const Spot = struct {
     side: u32,
     at: [2]f32,
 
-    /// Which of a side's `size` pixels it's on.
+    /// `size` is the side's, in pixels.
     pub fn pixel(s: Spot, size: u32) [2]u32 {
         const wide: f32 = @floatFromInt(size);
         return .{ @min(@as(u32, @trunc(s.at[0] * wide)), size -| 1), @min(@as(u32, @trunc(s.at[1] * wide)), size -| 1) };
     }
 };
 
-/// What's drawn at `pos`, in pixels. Null for nothing.
+/// `pos` is in pixels. Null if nothing is drawn there.
 pub fn spotAt(a: *const Shaders.Around, pos: [2]f32) ?Spot {
     const q: [2]f32 = .{ a.first[0] + pos[0] * a.each[0], a.first[1] + pos[1] * a.each[1] };
     var d: [3]f32 = undefined;
@@ -118,7 +117,7 @@ pub fn spotAt(a: *const Shaders.Around, pos: [2]f32) ?Spot {
     return spotOf(way);
 }
 
-/// The way to a place on the cross, in sides.
+/// The direction to a place on the cross, in sides.
 fn unfolded(q: [2]f32) ?[3]f32 {
     if (q[0] < 0 or q[1] < 0 or q[0] >= cross[0] or q[1] >= cross[1]) return null;
     const column = @floor(q[0]);
@@ -168,13 +167,13 @@ const tests = struct {
             try expectSpot(side, .{ 0.5, 0.5 }, spotAt(&a, .{ 100, 50 }));
         }
         const ahead = (Cube{ .field = quarter }).around(size, 64);
-        // As far up as a side is, and past its right
+        // The top edge of a side, then past its right
         try expectSpot(4, .{ 0.5, 0.005 }, spotAt(&ahead, .{ 100, 0.5 }));
         try testing.expectEqual(0, spotAt(&ahead, .{ 199, 50 }).?.side);
 
         const ball: Cube = .{ .shape = .ball, .at = fitted(.ball, size) };
         const around_ball = ball.around(size, 64);
-        // Its middle has what's behind whoever looks
+        // The middle of the ball shows what's behind the viewer
         try expectSpot(5, .{ 0.5, 0.5 }, spotAt(&around_ball, .{ 100, 50 }));
         try testing.expectEqual(0, spotAt(&around_ball, .{ 100 + 50 * @sin(0.25 * std.math.pi), 50 }).?.side);
         try testing.expectEqual(2, spotAt(&around_ball, .{ 100, 50 - 50 * @sin(0.25 * std.math.pi) }).?.side);

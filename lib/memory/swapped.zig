@@ -1,9 +1,9 @@
-//! A list posted to from any thread and taken whole by one.
+//! A list any thread adds to and one empties.
 
 const std = @import("std");
 const SpinLock = @import("lib_atomic").SpinLock;
 
-/// Two lists that swap when taken, so both keep their memory. Past `most` waiting, the oldest are dropped.
+/// Two lists that swap, so both keep their memory. Past `most`, the oldest are dropped.
 pub fn Swapped(comptime T: type, comptime most: usize) type {
     return struct {
         const Self = @This();
@@ -12,7 +12,7 @@ pub fn Swapped(comptime T: type, comptime most: usize) type {
         lock: SpinLock = .{},
         waiting: std.ArrayList(T) = .empty,
 
-        /// Where the oldest waiting is, once there are `most`.
+        /// Index of the oldest, once full.
         oldest: usize = 0,
 
         taken: std.ArrayList(T) = .empty,
@@ -22,7 +22,7 @@ pub fn Swapped(comptime T: type, comptime most: usize) type {
             s.taken.deinit(s.a);
         }
 
-        /// Out of memory, it's dropped.
+        /// Dropped if out of memory.
         pub fn post(s: *Self, value: T) void {
             s.lock.lock();
             defer s.lock.unlock();

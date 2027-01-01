@@ -16,7 +16,7 @@ pub fn add(b: *std.Build) void {
     _ = files.addCopyFile(skry.path("lang/syntax/skry.tmLanguage.json"), "syntaxes/skry.tmLanguage.json");
 
     const name = b.fmt("wraith-tools-{s}.vsix", .{version});
-    // Its version is Wraith's, which package.json doesn't have
+    // package.json has no version
     const pack = b.addSystemCommand(&.{ "npx", "--yes", "@vscode/vsce", "package", version, "--no-git-tag-version", "--no-update-package-json", "--out" });
     pack.setCwd(files.getDirectory());
     const vsix = pack.addOutputFileArg(name);

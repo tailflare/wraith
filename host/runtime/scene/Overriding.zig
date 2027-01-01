@@ -130,7 +130,7 @@ pub fn putAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
         const x = try open(s, d, what, e) orelse continue;
         defer close(s, what, e, x);
         try put(s, d, g.arena.allocator(), what, e, x);
-    };
+    }
 }
 
 /// Takes off what `d` has on, for the entities of `g`.
@@ -144,7 +144,7 @@ pub fn takeAll(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!v
             try on.append(a, key);
             x.is_busy = true;
             x.is_on = false;
-        };
+        }
     }
     for (on.items) |key| {
         const what: What = if (key.kind == s.poses) .bones else .weights;
@@ -249,7 +249,7 @@ fn put(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x:
                     for (game, to, x.bones.game.items) |*g, world, *local| if (!std.meta.eql(g.*, world)) {
                         g.* = world;
                         local.* = world.mul(now.from_world);
-                    };
+                    }
                 }
                 const chains = p.override.chains.slice();
                 if (chains.len > 0) try s.keepUnposed(entity, game);
@@ -297,7 +297,7 @@ fn take(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x
             const to = try room(Mat4d, a, now.bones);
             for (to, 0..) |*m, i| if (x.bones.gamesOf(i, m.mul(now.from_world))) |g| {
                 m.* = g.mul(now.model);
-            };
+            }
             write(s, a, w, entity, .{ .bones = .{ .to = to, .model = now.model } }, .rollback, x);
             const after = try poseOf(s, a, w, entity) orelse return;
             if (after.bones.len != to.len) return;
@@ -342,7 +342,7 @@ pub fn takeOff(s: *Scene, entity: W.EntityId, model: Mat4d, bones: []Mat4d) void
     if (x.bones.game.items.len != bones.len) return;
     for (bones, 0..) |*m, i| if (x.bones.gamesOf(i, m.mul(from_world))) |g| {
         m.* = g.mul(model);
-    };
+    }
 }
 
 /// As it's read now, and what puts it in the space of its model.

@@ -1,4 +1,4 @@
-//! `Wraith.PictureCache`: a plugin's pictures by key, each loaded as it's first drawn.
+//! `Wraith.PictureCache`: a plugin's pictures by key, each loaded when first drawn.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,13 +12,13 @@ const PictureCache = @This();
 const Vec2f = math.Vec2f;
 const gpa = usage.heap.named("images");
 
-/// One that hasn't been drawn for this long goes.
+/// Pictures not drawn for this long are dropped.
 const unused_ns = 10 * std.time.ns_per_s;
 
-/// How often to look for those, while any are drawn.
+/// How often to look for unused pictures.
 const tidy_ns = std.time.ns_per_s;
 
-/// One that's waiting and hasn't been drawn for this long isn't loaded.
+/// A waiting picture not drawn for this long isn't loaded.
 const passed_ns = std.time.ns_per_s;
 
 pub const Load = @typeInfo(@TypeOf(W.Images.pictureCache)).@"fn".param_types[1].?;
@@ -30,14 +30,14 @@ lock: os.sync.Mutex = .{},
 
 all: std.hash_map.Auto(u64, Entry) = .empty,
 
-/// Keys to load, the newest last, which goes first.
+/// Newest last, and loaded first.
 waiting: std.ArrayList(u64) = .empty,
 
 is_loading: bool = false,
 is_over: bool = false,
 tidied_at: u64 = 0,
 
-/// Tells one that's forgotten as it loads from the same key's next.
+/// Tells a picture forgotten while loading from the next with its key.
 made: u64 = 0,
 
 const Entry = struct {
@@ -106,7 +106,7 @@ pub fn forget(c: *PictureCache, key: u64) void {
     was.value.picture.drop();
 }
 
-/// The one for `key`, if it's there yet. Under the lock.
+/// Under the lock.
 fn find(c: *PictureCache, key: u64, now: u64) Ui.Picture {
     if (c.is_over) return .none;
     if (now -| c.tidied_at >= tidy_ns) c.tidy(now);
@@ -127,7 +127,7 @@ fn find(c: *PictureCache, key: u64, now: u64) Ui.Picture {
 
 fn tidy(c: *PictureCache, now: u64) void {
     c.tidied_at = now;
-    // Removing may move others, so it starts again
+    // Removing may move others, so start again
     while (true) {
         var it = c.all.iterator();
         const key = while (it.next()) |x| {
@@ -152,7 +152,7 @@ fn next(c: *PictureCache, now: u64) ?Wanted {
     return null;
 }
 
-/// In the plugin's task, until none are waiting.
+/// Runs in the plugin's task.
 fn loadWaiting(c: *PictureCache) void {
     defer c.thing.unref();
     while (c.next(os.time.nanos())) |wanted| {
@@ -168,7 +168,7 @@ fn loadWaiting(c: *PictureCache) void {
     }
 }
 
-/// Drops `picture` if it isn't wanted any more.
+/// Drops `picture` if it's no longer wanted.
 fn put(c: *PictureCache, wanted: Wanted, picture: Ui.Picture) void {
     {
         c.lock.lock();
@@ -176,7 +176,7 @@ fn put(c: *PictureCache, wanted: Wanted, picture: Ui.Picture) void {
         if (c.all.getPtr(wanted.key)) |x| if (!c.is_over and x.made == wanted.made) {
             x.picture = picture;
             return;
-        };
+        }
     }
     picture.drop();
 }
@@ -188,18 +188,18 @@ const tests = struct {
     const Test = struct {
         h: Harness = undefined,
 
-        /// Loaded, by key, and pictures there are.
+        /// Loads of each key, and pictures alive.
         loaded: [4]os.atomic.Value(u32) = @splat(.init(0)),
         alive: os.atomic.Value(i32) = .init(0),
 
-        /// What `load` waits for.
+        /// `load` waits while this is false.
         goes: os.atomic.Value(bool) = .init(true),
 
         const Fake = struct {
             of: *Test,
 
             pub fn drop(x: *Fake) void {
-                // So one dropped too late is noticed
+                // So a late drop is noticed
                 os.thread.sleepMs(5);
                 _ = x.of.alive.fetchSub(1, .acq_rel);
                 testing.allocator.destroy(x);

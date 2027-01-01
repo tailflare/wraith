@@ -1,4 +1,4 @@
-//! Reports some DLLs once they're loaded and initialized, on its own thread.
+//! Reports some DLLs once initialized, on its own thread.
 
 const Loads = @This();
 
@@ -18,7 +18,7 @@ pub const Dll = struct {
     ready: *const fn (ctx: *anyopaque, base: usize) void,
 };
 
-/// A loaded DLL that another thread of ours has yet to hear of.
+/// A loaded DLL another of our threads hasn't heard of yet.
 pub const Telling = struct {
     slot: atomic.Value(?*atomic.Value(u32)) = .init(null),
 
@@ -28,49 +28,49 @@ pub const Telling = struct {
         for (&loaders) |*slot| if (slot.cmpxchgStrong(0, thread.currentId(), .acq_rel, .monotonic) == null) return t.slot.store(slot, .release);
     }
 
-    /// It has, or never will.
+    /// Once the other was told, or won't be.
     pub fn end(t: *Telling) void {
         const slot = t.slot.swap(null, .acq_rel) orelse return;
         slot.store(0, .release);
-        // Only its thread waits
+        // Only the loading thread waits
         Native.RtlWakeAddressSingle(&slot.raw);
     }
 };
 
-/// The thread that loaded each `Telling`, or 0. With no room left, it isn't waited for.
+/// The thread behind each `Telling`, or 0. Without room, it isn't waited for.
 var loaders: [64]atomic.Value(u32) = @splat(.init(0));
 
-/// Waits till all that this thread has loaded is told of. Never in the loader lock, or from `ready`.
+/// Waits until all this thread loaded is reported. Never in the loader lock or `ready`.
 pub fn settle() void {
     const id = thread.currentId();
     for (&loaders) |*slot| while (slot.load(.acquire) == id) {
         var was = id;
         _ = Native.RtlWaitOnAddress(&slot.raw, &was, @sizeOf(u32), null);
-    };
+    }
 }
 
 gpa: std.mem.Allocator,
 ctx: *anyopaque,
 
-/// The caller's, which outlive this.
+/// The caller's. Must outlive this.
 dlls: []const Dll,
 
 watch: module.Watch,
 worker: thread.Thread = undefined,
 wake: sync.Signal = .{},
 
-/// What was loaded already has been told of.
+/// DLLs loaded before have been reported.
 started: sync.Signal = .{},
 
-/// A bit for each of `dlls` that's loaded but not reported yet.
+/// Bits of `dlls` loaded but not reported yet.
 loaded: atomic.Value(u32) = .init(0),
 
-/// For each of `loaded`.
+/// One per bit of `loaded`.
 telling: [32]Telling = @splat(.{}),
 
 stopping: atomic.Value(bool) = .init(false),
 
-/// Reports the ones already loaded before returning. Up to 32.
+/// First reports any already loaded. Up to 32.
 pub fn create(gpa: std.mem.Allocator, ctx: *anyopaque, dlls: []const Dll) error{ OutOfMemory, Unexpected, SystemResources }!*Loads {
     std.debug.assert(dlls.len <= 32);
     const l = try gpa.create(Loads);
@@ -78,14 +78,14 @@ pub fn create(gpa: std.mem.Allocator, ctx: *anyopaque, dlls: []const Dll) error{
     l.* = .{ .gpa = gpa, .ctx = ctx, .dlls = dlls, .watch = .{ .ctx = l, .changed = changed } };
     try l.watch.start();
     errdefer l.watch.stop();
-    // After the watch, so none's missed between
+    // After the watch, so none is missed
     for (dlls, 0..) |dll, i| if (module.findBase(dll.name) != null) l.note(i);
     l.worker = try thread.spawn("Wraith DLL loads", l, run);
     _ = l.started.wait(null);
     return l;
 }
 
-/// Waits for one being told of, so never from `ready`.
+/// Waits for a report in progress, so never from `ready`.
 pub fn destroy(l: *Loads) void {
     l.watch.stop();
     l.stopping.store(true, .release);
@@ -107,7 +107,7 @@ fn changed(ctx: ?*anyopaque, change: module.Watch.Change) void {
         l.telling[i].begin();
         l.note(i);
         l.wake.set();
-    };
+    }
 }
 
 fn run(l: *Loads) void {
@@ -125,7 +125,7 @@ fn run(l: *Loads) void {
     }
 }
 
-/// False if it's gone again.
+/// False if unloaded again.
 fn tell(l: *Loads, dll: Dll) bool {
     const held = Library.ready(l.gpa, dll.name) orelse return false;
     defer held.close();

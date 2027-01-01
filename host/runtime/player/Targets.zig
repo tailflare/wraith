@@ -105,7 +105,7 @@ pub fn withdraw(t: *Targets, sets: []const games.Set) void {
         for (t.offered.items, 0..) |x, i| if (x.ptr == sets.ptr) {
             _ = t.offered.orderedRemove(i);
             break;
-        };
+        }
     }
     t.find();
 }
@@ -131,7 +131,7 @@ pub fn packedUntil(t: *Targets, a: Allocator) error{OutOfMemory}!?[]const u8 {
     var best: ?[]const u8 = null;
     for (t.now.sets) |set| if (set.packed_until) |until| {
         if (best == null or std.mem.eql(u8, best.?, "auto")) best = until;
-    };
+    }
     return if (best) |b| try a.dupe(u8, b) else null;
 }
 
@@ -200,7 +200,7 @@ fn of(t: *const Targets, a: Allocator, set: games.Set, picked: ?[]const u8, in_p
         last = tag;
         if (picked) |p| if (std.mem.eql(u8, p, tag.name)) {
             picked_tag = tag;
-        };
+        }
         const by = tag.match(t.here) orelse continue;
         if (found != null and @backingInt(by) > @backingInt(found_by)) continue;
         several = found != null and by == found_by;

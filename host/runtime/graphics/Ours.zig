@@ -1,4 +1,4 @@
-//! While one's entered, no recorder counts what this thread calls as the game's.
+//! Between `enter` and `leave`, this thread's calls aren't recorded as the game's.
 
 const host_gpu = @import("host_gpu");
 

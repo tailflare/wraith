@@ -1,4 +1,4 @@
-//! A file's version resource: its version numbers and strings.
+//! A file's version numbers and strings.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -23,7 +23,7 @@ pub const Version = struct {
 
 pub const Versions = struct { file: Version, product: Version };
 
-/// Null if there's no version resource, which is common for games.
+/// Null without a version resource, which is common for games.
 pub fn ofFile(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?Versions {
     const wide = try sys.wide(gpa, path) orelse return null;
     defer gpa.free(wide);
@@ -32,7 +32,7 @@ pub fn ofFile(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?Vers
     return fixedOf(data);
 }
 
-/// The numbers, and strings like `"DXVK"` that say what a DLL really is.
+/// Strings like `"DXVK"` say what a DLL really is.
 pub const FileInfo = struct {
     versions: ?Versions = null,
     description: []const u8 = "",
@@ -45,7 +45,6 @@ pub const FileInfo = struct {
     }
 };
 
-/// Null if there's no version resource.
 pub fn fileInfo(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?FileInfo {
     const wide = try sys.wide(gpa, path) orelse return null;
     defer gpa.free(wide);
@@ -58,7 +57,7 @@ pub fn fileInfo(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?Fi
     if (query(data, std.unicode.utf8ToUtf16LeStringLiteral("\\VarFileInfo\\Translation"))) |translation| if (translation.len >= 4) {
         const pair: *align(1) const [2]u16 = @ptrCast(translation.ptr);
         lang = (@as(u32, pair[0]) << 16) | pair[1];
-    };
+    }
     info.description = try stringOf(gpa, data, lang, "FileDescription");
     errdefer gpa.free(info.description);
     info.product_name = try stringOf(gpa, data, lang, "ProductName");
@@ -67,7 +66,6 @@ pub fn fileInfo(gpa: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?Fi
     return info;
 }
 
-/// The version resource of the file at `wide`, null if it has none.
 fn load(gpa: std.mem.Allocator, wide: [:0]const u16) error{OutOfMemory}!?[]align(4) u8 {
     const size = FileSystem.GetFileVersionInfoSizeW(wide, null);
     if (size == 0) return null;
@@ -79,7 +77,7 @@ fn load(gpa: std.mem.Allocator, wide: [:0]const u16) error{OutOfMemory}!?[]align
     return data;
 }
 
-/// The value at `path` in `data`, its length as the resource gives it.
+/// As long as the resource says.
 fn query(data: []align(4) u8, path: [:0]const u16) ?[]const u8 {
     var value: *anyopaque = undefined;
     var len: u32 = 0;

@@ -462,7 +462,7 @@ fn toggle(s: *Sound) void {
     if (player.isPlaying(s)) return player.pause();
     if (s.infoNow()) |info| if (s.at >= info.length) {
         s.at = 0;
-    };
+    }
     player.play(s);
 }
 

@@ -139,7 +139,7 @@ fn bind(p: *PlayerTweaks) void {
     if (p.context.table == null) return;
     for (p.tweaks.all) |*t| if (t.key.get()) |chord| {
         p.bindOne(t, chord) catch |err| log.err("can't set the key for {s}: {t}", .{ t.id.slice(), err });
-    };
+    }
     p.context.enable(true);
 }
 
@@ -159,7 +159,7 @@ fn hashOf(all: []const W.TweakInfo) u64 {
         }
         std.hash.autoHash(&h, chord.mods);
         std.hash.autoHash(&h, chord.control.get());
-    };
+    }
     return if (has) h.final() | 1 else 0;
 }
 
@@ -191,7 +191,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
         const key = if (t.key.get()) |k| d.measure(input.chordMark(k), small).x + 16 else 0;
         wide = @max(wide, d.measure(t.title.slice(), name).x + key);
         n += 1;
-    };
+    }
     if (n == 0) return;
     const size: Vec2f = .{ .x = @ceil(wide) + 2 * pad + mark_w, .y = n * row_h + 2 * pad };
     const opened = p.api.bar().isOpen();
@@ -220,7 +220,7 @@ fn draw(p: *PlayerTweaks, d: Ui.Draw) void {
             line(d, .{ .x = p.at.x + size.x - pad - d.measure(said, small).x, .y = y }, said, small);
         }
         y += row_h;
-    };
+    }
 }
 
 /// In the middle of a row from `at`.

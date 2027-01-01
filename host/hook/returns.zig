@@ -1,4 +1,4 @@
-//! Where calls in a hook's code return to, to tell if a thread will come back. Any address would also match old stack data.
+//! Return addresses in a hook's code, to tell if a thread will come back. Any other address could be old stack data.
 const asm_ = @import("host_asm");
 const CodeRange = @import("lib_os").freeze.CodeRange;
 
@@ -11,7 +11,7 @@ pub const Found = struct {
     }
 };
 
-/// Finds calls in `code`. Returns all of it if there are too many.
+/// All of `code` if there are too many calls.
 pub fn in(code: []const u8) Found {
     var f: Found = .{};
     const start = @intFromPtr(code.ptr);

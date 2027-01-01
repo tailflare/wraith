@@ -10,7 +10,6 @@ pub const CodeSource = @import("wraith").Wraith.CodeSource;
 /// Tried in this order.
 pub const order = [_]CodeSource{ .live, .snapshot, .disk };
 
-/// Which copies a lookup may use, tried live first, then the snapshot, then disk.
 pub const Sources = bitpack struct(u8) {
     live: bool = true,
     snapshot: bool = true,
@@ -48,7 +47,6 @@ pub const Sources = bitpack struct(u8) {
         return !self.live and !self.snapshot and !self.disk;
     }
 
-    /// Like `Sources(live, disk)`.
     pub fn format(self: Sources, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.writeAll("Sources(");
         var first = true;
@@ -56,12 +54,11 @@ pub const Sources = bitpack struct(u8) {
             if (!first) try w.writeAll(", ");
             first = false;
             try w.writeAll(label(s));
-        };
+        }
         try w.writeByte(')');
     }
 };
 
-/// Its name in sigs, like `disk`.
 pub fn label(source: CodeSource) []const u8 {
     return switch (source) {
         .live => "live",
@@ -71,7 +68,6 @@ pub fn label(source: CodeSource) []const u8 {
     };
 }
 
-/// From how it's written in sigs, like `disk`.
 pub fn parseLabel(text: []const u8) ?CodeSource {
     for (order) |s| if (std.mem.eql(u8, text, label(s))) return s;
     return null;
@@ -90,13 +86,13 @@ fn slot(source: CodeSource) ?*atomic.Value(?Provider) {
     };
 }
 
-/// Returns the old one. Thread-safe. Live memory has none.
+/// Returns the old one. Thread-safe.
 pub fn setProvider(source: CodeSource, new: ?Provider) ?Provider {
     const s = slot(source) orelse return null;
     return s.swap(new, .acq_rel);
 }
 
-/// `source`'s copy of `start..start+len`. Null for live memory, or if the copy doesn't cover all of it.
+/// Null for live memory, or if it isn't all copied.
 pub fn find(source: CodeSource, start: usize, len: usize) ?[]const u8 {
     const s = slot(source) orelse return null;
     const p = s.load(.acquire) orelse return null;
@@ -109,7 +105,7 @@ pub fn earliest(start: usize, len: usize) ?[]const u8 {
     return find(.snapshot, start, len) orelse find(.disk, start, len);
 }
 
-/// `source`'s copy as read-only memory, for views. Null for live memory.
+/// For views. Null for live memory.
 pub fn memory(source: CodeSource) ?Memory {
     return switch (source) {
         .snapshot => .{ .vtable = &CopyMemory(.snapshot).vtable },

@@ -387,7 +387,7 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
         const color = fade(mix(colors[i], 0xFFFFFFFF, 0.35 * e), dim);
         d.path(front, fade(color, 0.35), 6 + 6 * e, false);
         d.path(front, color, 2 + 1.5 * e, false);
-    };
+    }
     var outer: [65]Vec2f = undefined;
     for (&outer, 0..) |*p, j| {
         const t = @as(f32, @floatFromInt(j)) / 64 * std.math.tau;

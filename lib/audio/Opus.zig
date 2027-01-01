@@ -499,7 +499,7 @@ const tests = struct {
             };
             defer o.close();
             try testing.expect(o.info.length > 0);
-        };
+        }
         try testing.expectError(error.Unsupported, open(testing.allocator, "RIFF and so on"));
     }
 

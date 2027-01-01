@@ -464,7 +464,7 @@ pub fn mouseNow() W.MouseState {
     var down: u8 = 0;
     for (lib.members(Ui.MouseButton), vks) |b, vk| if (K.GetAsyncKeyState(vk) < 0) {
         down |= lib.bitOf(b);
-    };
+    }
     // A null or blank cursor's hidden too, as some games hide it that way
     var info: M.CURSORINFO = .{ .cbSize = @sizeOf(M.CURSORINFO) };
     const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor) and !isBlank(info.hCursor);

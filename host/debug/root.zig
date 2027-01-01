@@ -1,5 +1,3 @@
-//! Debugs the game: what uses memory, breakpoints and threads.
-
 pub const Watch = @import("Watch.zig");
 pub const registers = @import("registers.zig");
 pub const debugger = @import("debugger.zig");

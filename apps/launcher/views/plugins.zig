@@ -140,7 +140,7 @@ fn alsoInstalls(p: Page, m: *const W.PluginManifest) !?Str {
         if (l.installed.optional() != null) continue;
         try titles.append(p.a, l.manifest.plugin.title.slice());
         try addNeeds(p, &next, &l.manifest);
-    };
+    }
     if (titles.items.len == 0) return null;
     return .from(try p.print("Also installs {s}.", .{try listing.joined(p.a, titles.items)}));
 }
@@ -239,11 +239,11 @@ fn forWhat(p: Page, m: *const W.PluginManifest, yours: u32) !Str {
     for (games) |g| if (!forEngine(g)) {
         try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", g.name.slice() });
         named = true;
-    };
+    }
     for (games) |g| if (forEngine(g)) {
         try out.print(p.a, "{s}{s}", .{ if (out.items.len > 0) ", " else "", p.m.plugins.engineName(g.engine.optional().?) });
         engined = true;
-    };
+    }
     if (engined) try out.appendSlice(p.a, " games");
     if (out.items.len == 0) try out.appendSlice(p.a, "Any game");
     if (!named and yours > 0) try out.print(p.a, " · {d} of yours", .{yours});

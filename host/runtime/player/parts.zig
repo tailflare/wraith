@@ -88,11 +88,11 @@ fn place(t: *Text, items: []const Ast.Item, holder: ?*const Ast.Item, written: [
             const margin = layout.marginAt(t.source, x.at);
             const at = pastNote(t.source, x.end);
             return t.putting(.{ .start = at, .end = at }, try t.print("\n{s}{s}", .{ margin, try indented(t, written, margin) }));
-        };
+        }
         if (last == null) if (first) |x| if (layout.startsLine(t.source, x.at)) {
             const margin = layout.marginAt(t.source, x.at);
             return t.putting(.{ .start = x.at, .end = x.at }, try t.print("{s}\n\n{s}", .{ try indented(t, written, margin), margin }));
-        };
+        }
     }
     const close: u32 = if (holder) |x| x.end - 1 else @intCast(t.source.len);
     const end: u32 = @intCast(std.mem.trimEnd(u8, t.source[0..close], " \t\r\n").len);
@@ -177,7 +177,7 @@ fn scopeOf(t: *Text, items: []const Ast.Item, start: ?u32) Error!struct { Scope,
         var in = file;
         for (items, 1..) |*item, next| if (isRest(item)) {
             in = .{ .items = items[next..], .outer = try t.join("", item.kind.namespace.name) };
-        };
+        }
         return .{ in, null };
     };
     const found = try find(t, file, at) orelse return missing(t, "nothing starts there");

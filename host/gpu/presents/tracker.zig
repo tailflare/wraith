@@ -9,11 +9,11 @@ const presents = @import("root.zig");
 
 const log = std.log.scoped(.presents);
 
-/// How often the display's SDR white is read again, as the window can move and the setting change.
+/// How often to read the display's SDR white again, as the window or setting can change.
 const white_ns = 2 * std.time.ns_per_s;
 
 /// Tracks which swap chain is the game's.
-/// `Source` has `Key`, `noun`, `windowOf`, `attach` (holds references), `measure` (each frame), `describe` (once) and `release`.
+/// `Source` has `Key`, `noun`, `windowOf`, `attach` (takes references), `measure` (each frame), `describe` (once) and `release`.
 pub fn Tracker(comptime Source: type) type {
     const Key = Source.Key;
     return struct {
@@ -22,21 +22,19 @@ pub fn Tracker(comptime Source: type) type {
         listener: presents.Listener,
         source: Source,
 
-        /// Text for frames, which lasts as long as the path.
+        /// Strings for frames, valid as long as the path.
         names: StringPool,
 
         frame: ?presents.Frame = null,
 
-        /// What `frame`'s of.
         key: Key = undefined,
 
-        /// The last there was no attaching to, so it isn't tried every frame.
+        /// The last surface we couldn't attach to, so it isn't tried every frame.
         refused: ?Key = null,
 
         /// Hooks run right away, but nothing is reported until this is set.
         enabled: os.atomic.Value(bool) = .init(false),
 
-        /// When SDR white was last read, and for which color space.
         white_at: u64 = 0,
 
         white_for: presents.ColorSpace = .srgb,
@@ -45,32 +43,32 @@ pub fn Tracker(comptime Source: type) type {
             t.enabled.store(true, .release);
         }
 
-        /// True if it was reported, so the caller has to call `shown` after. Others can present meanwhile.
+        /// True if it was reported, and then the caller must call `shown`. Others can present in between.
         pub fn present(t: *Self, key: Key) bool {
             if (!t.enabled.load(.acquire)) return false;
             if (t.listener.presented) |p| p(t.listener.ctx);
             const f = t.track(key) orelse return false;
             t.measure(key, f);
-            // What's drawn on it isn't the game's
+            // So what's drawn on it isn't taken for the game's
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             t.listener.frame(t.listener.ctx, f);
             return true;
         }
 
-        /// Once what `present` reported has gone out.
+        /// Call once a frame `present` reported has been shown.
         pub fn shown(t: *Self) void {
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             t.listener.shown(t.listener.ctx, &(t.frame orelse return));
         }
 
-        /// Its buffers are about to be resized or reset.
+        /// Call before its buffers are resized or reset.
         pub fn resize(t: *Self, key: Key) void {
             if (t.current(key)) |f| t.listener.resize(t.listener.ctx, f);
         }
 
-        /// The frame for `key`, if it's the reported one.
+        /// Null if `key` isn't the one being reported.
         pub fn current(t: *Self, key: Key) ?*presents.Frame {
             const f = &(t.frame orelse return null);
             return if (t.key == key) f else null;
@@ -83,7 +81,7 @@ pub fn Tracker(comptime Source: type) type {
             t.names.deinit();
         }
 
-        /// Call when `key` is destroyed. Sends `detach` if it was reported, so the next one to present takes over.
+        /// Call when `key` is destroyed. Calls `detach` if it was reported, so the next to present takes over.
         pub fn remove(t: *Self, key: Key) void {
             if (t.refused == key) t.refused = null;
             if (t.current(key) != null) t.detach();
@@ -111,7 +109,7 @@ pub fn Tracker(comptime Source: type) type {
             const w = t.source.windowOf(key);
             if (w) |x| if (presents.our_windows.contains(x)) return null;
             if (t.frame) |*f| {
-                // Only followed if it took over from ours on the same window
+                // Only switch to it if it's on the same window
                 if (w != presents.windowOf(f)) return null;
                 t.detach();
             }

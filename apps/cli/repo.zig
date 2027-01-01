@@ -67,7 +67,7 @@ pub const Folder = struct {
         for (f.index.object.getPtr("plugins").?.array.items) |*p| if (p.* == .object) {
             const x = p.object.get("id") orelse continue;
             if (x == .string and std.mem.eql(u8, x.string, id)) return p;
-        };
+        }
         return null;
     }
 

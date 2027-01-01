@@ -211,7 +211,7 @@ fn plugins(p: Page, ui: Ui.View, g: *const W.Install) !void {
     for (rows) |r| if (r.fits and (r.kind != .builtin or !r.on)) {
         try row(p, ui, r);
         mine += 1;
-    };
+    }
     if (mine == 0) kit.parts.empty(ui, "No plugins installed for this game.", .part, .color).button("FIND PLUGINS", try p.press(Model.go, .{ p.m, Model.Screen.plugins, "" }));
 
     var more: std.ArrayList(*const W.PluginListing) = .empty;
@@ -284,7 +284,7 @@ fn row(p: Page, ui: Ui.View, r: Row) !void {
             try plugins_view.uninstallButton(p, foot, l);
             try plugins_view.uninstallWarning(p, c, l);
         }
-    };
+    }
     if (!warning) return;
 
     var said: std.ArrayList(u8) = .empty;
@@ -318,7 +318,7 @@ fn updates(p: Page, ui: Ui.View) !void {
         line.with(.{ .grow = 1 }).text(l.manifest.plugin.title.slice());
         const version = l.manifest.plugin.version.slice();
         line.with(.{ .size = .small, .tone = .main }).text(if (l.installed.optional()) |was| try p.print("{s} → {s}", .{ was, version }) else try p.print("Installs {s}", .{version}));
-    };
+    }
 }
 
 /// Like " · 1 to install, 2 updates when you play".
@@ -327,7 +327,7 @@ fn changesSaid(p: Page, out: *std.ArrayList(u8)) !void {
     var updated: usize = 0;
     for (p.m.game.listed.items) |*l| if (startsWith(l)) {
         if (l.installed.optional() == null) installs += 1 else updated += 1;
-    };
+    }
     if (installs + updated == 0) return;
     try out.appendSlice(p.a, " · ");
     if (installs > 0) try out.print(p.a, "{d} to install", .{installs});

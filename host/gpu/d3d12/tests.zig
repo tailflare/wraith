@@ -1,4 +1,4 @@
-//! What's recorded of our own devices, as if they were a game's.
+//! Tests recording on our own devices, as if they were a game's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,7 +24,7 @@ const Game = struct {
     observer: *Observer,
     device: *gpu.d3d12.Device,
 
-    /// What it draws on, if that isn't the queue it shows frames on.
+    /// The queue it draws on, if that isn't the one that shows frames.
     other: ?*D.ID3D12CommandQueue = null,
 
     fn drawElsewhere(g: *Game) !void {
@@ -50,7 +50,6 @@ const Game = struct {
         return on(try .create());
     }
 
-    /// One that's running before it's recorded.
     fn on(chain: devices.d3d12.SwapChain) !Game {
         const observer: *Observer = try .create(testing.allocator);
         observer.d3d12.step(chain.device, chain.queue);
@@ -102,7 +101,7 @@ const Game = struct {
     }
 };
 
-/// A list of the game's, recorded in when it likes and run when it likes.
+/// A game's list, recorded and run separately.
 const Work = struct {
     allocator: *D.ID3D12CommandAllocator,
     list: *D.ID3D12GraphicsCommandList,
@@ -153,7 +152,6 @@ test "a texture's state is what the last list run left it in, whichever was reco
     defer first.deinit();
     const second: Work = try .init(&g);
     defer second.deinit();
-    // Recorded the other way round
     second.move(t, 1, pixel, target);
     first.move(t, 0xFFFF_FFFF, target, pixel);
     try testing.expectEqual(access(target), try g.state(t, 1));
@@ -164,7 +162,6 @@ test "a texture's state is what the last list run left it in, whichever was reco
     try testing.expectEqual(access(pixel), try g.state(t, 0));
     try testing.expectEqual(access(target), try g.state(t, 1));
 
-    // It has nothing in it once it's reset
     try check(second.allocator.Reset());
     try check(second.list.Reset(second.allocator, null));
     second.move(t, 1, target, pixel);
@@ -194,7 +191,6 @@ test "a texture's read in whatever state each level's in, and is as it was after
     }
     w.move(t, 1, target, pixel);
     try w.run(&g);
-    // Twice, as the second uses the first's memory again
     for (0..2) |_| {
         const x = try g.read(t, .{});
         defer testing.allocator.free(x.pixels);
@@ -261,7 +257,7 @@ test "a descriptor's view is known, and goes with it as it's copied" {
     try testing.expectEqual(Views.View{}, v.at(b.ptr));
     g.chain.device.CopyDescriptorsSimple(1, .{ .ptr = b.ptr + step }, a, kind);
     try testing.expectEqual(want, v.at(b.ptr + step));
-    // Two of one, into one of each
+    // One range of two into two ranges of one
     var starts = [_]D.D3D12_CPU_DESCRIPTOR_HANDLE{ .{ .ptr = b.ptr }, .{ .ptr = b.ptr + 3 * step } };
     var source = a;
     var size: u32 = 2;
@@ -290,7 +286,6 @@ test "a texture's listed until it's freed, with how often it's been copied into"
     const w: Work = try .init(&g);
     defer w.deinit();
     w.list.CopyResource(to, from);
-    // It isn't until it's run
     try testing.expectEqual(0, before.writes);
     try testing.expectEqual(0, seen.describe(handle).?[1].writes);
     try w.run(&g);
@@ -315,7 +310,7 @@ test "a texture's replaced where it's shown already, and wherever its view goes"
     const state = try x.pipeline(&g);
     defer com.release(state);
 
-    // The first is only for copying from
+    // The first is only copied from
     const kind: D.D3D12_DESCRIPTOR_HEAP_TYPE = .D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     const from_heap = try g.heapOf(kind, 4, false);
     defer com.release(from_heap);
@@ -324,7 +319,6 @@ test "a texture's replaced where it's shown already, and wherever its view goes"
     const from: D.D3D12_CPU_DESCRIPTOR_HANDLE = .{ .ptr = from_heap.GetCPUDescriptorHandleForHeapStart().ptr + d.device.GetDescriptorHandleIncrementSize(kind) };
     var to = to_heap.GetCPUDescriptorHandleForHeapStart();
 
-    // Black, as it's never written
     const t = try g.texture(.DXGI_FORMAT_R8G8B8A8_TYPELESS, 1, .{}, pixel);
     const handle = @intFromPtr(t);
     var desc: D.D3D12_SHADER_RESOURCE_VIEW_DESC = .{ .Format = .DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = .D3D12_SRV_DIMENSION_TEXTURE2D, .Shader4ComponentMapping = 0x1688, .Anonymous = .{ .Texture2D = .{ .MipLevels = 1 } } };
@@ -359,11 +353,10 @@ test "a texture's replaced where it's shown already, and wherever its view goes"
         const shot = try d.read(testing.allocator);
         defer testing.allocator.free(shot);
         try testing.expectEqual(turn.wants, std.mem.readInt(u32, shot[4..8], .little));
-        // It's still the game's to who asks
+        // It's still reported as the game's texture
         try testing.expectEqual(handle, views.at(to.ptr).?.resource());
     }
 
-    // A view that's made of it shows ours, and one of something else isn't written over
     try replace(seen, &one, true, handle);
     g.observer.d3d12.step(d.device, d.queue);
     d.device.CreateShaderResourceView(t, &desc, to);
@@ -376,7 +369,6 @@ test "a texture's replaced where it's shown already, and wherever its view goes"
     d.device.CreateShaderResourceView(t, &desc, to);
     try testing.expect(heap.madeWith().?[0].look.is_ours);
 
-    // Theirs are back as recording stops
     Observer.setOn(false);
     try d.drawWith(state, x.root, to_heap);
     const shot = try d.read(testing.allocator);
@@ -391,7 +383,6 @@ test "a texture's replaced where it's shown already, and wherever its view goes"
 test "a texture's marked and replaced through heaps made before they're recorded" {
     const chain: devices.d3d12.SwapChain = try .create();
     const kind: D.D3D12_DESCRIPTOR_HEAP_TYPE = .D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    // Over more than one page
     const count = 300;
     const from_heap = try Game.heapOn(chain, kind, count, false);
     defer com.release(from_heap);
@@ -427,7 +418,7 @@ test "a texture's marked and replaced through heaps made before they're recorded
     var one: ?*Replaced.One = null;
     defer if (one) |y| seen.replaced.remove(y);
     for ([_]Turn{
-        // What's copied before the heap's first used is there once it is
+        // Descriptors copied before the heap's first use are there once it's used
         .{ .is_replaced = true, .wants = theirs },
         .{ .is_replaced = true, .copies = false, .wants = 0xFF605040 },
         .{ .copies = false, .wants = theirs },
@@ -449,11 +440,11 @@ test "a texture's marked and replaced through heaps made before they're recorded
         defer testing.allocator.free(shot);
         try testing.expectEqual(turn.wants, std.mem.readInt(u32, shot[4..8], .little));
         try testing.expectEqual(want, views.at(to.ptr + (count - 1) * step));
-        // What can be freed without a word is never written to
+        // Never write to a guessed heap, as it can be freed without us knowing
         for (views.heaps.items) |h| if (h.isGuess()) if (h.madeWith()) |all| for (all) |m| try testing.expect(!m.look.is_ours);
     }
 
-    // Ours isn't left in one, where it couldn't be taken out
+    // Ours mustn't be copied into a guessed heap, where we couldn't take it out
     try replace(seen, &one, true, handle);
     g.observer.d3d12.step(d.device, d.queue);
     d.waitIdle();
@@ -467,7 +458,6 @@ test "a texture's marked and replaced through heaps made before they're recorded
     try testing.expectEqual(want, views.at(from.ptr));
 }
 
-/// Has one pixel in place of the texture while `on`.
 fn replace(seen: *root.Textures, one: *?*Replaced.One, on: bool, handle: u64) !void {
     if (on == (one.* != null)) return;
     if (one.*) |x| seen.replaced.remove(x);
@@ -500,7 +490,6 @@ fn compile(code: []const u8, profile: [*:0]const u8) !*os.sys.Win32.Graphics.Dir
     return out;
 }
 
-/// Three vertices over all of what's drawn into, in blue.
 const Drawing = struct {
     vs: *os.sys.Win32.Graphics.Direct3D.ID3DBlob,
     ps: *os.sys.Win32.Graphics.Direct3D.ID3DBlob,
@@ -557,12 +546,11 @@ test "draws that read a marked texture are flat, or not done, and are counted fo
     const kind: D.D3D12_DESCRIPTOR_HEAP_TYPE = .D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     const heap = try g.heapOf(kind, 2, true);
     defer com.release(heap);
-    // Freed once nothing's drawn with it
     defer {
         d.waitIdle();
         com.release(state);
     }
-    // In the table, but only the second's read
+    // Both are in the table, but only the second is read
     const other = try g.texture(.DXGI_FORMAT_R8G8B8A8_UNORM, 1, .{}, pixel);
     defer com.release(other);
     const t = try g.texture(.DXGI_FORMAT_R8G8B8A8_UNORM, 1, .{}, pixel);
@@ -606,11 +594,10 @@ test "a marked pipeline is drawn flat, or not at all, and its draws are counted"
     var g: Game = try .init();
     defer g.deinit();
     var states: [3]?*D.ID3D12PipelineState = @splat(null);
-    // Freed once nothing's drawn with them
     defer for (states) |s| if (s) |x| {
         g.chain.waitIdle();
         com.release(x);
-    };
+    }
     defer root.mark(null);
     root.counting.store(true, .monotonic);
     defer root.counting.store(false, .monotonic);
@@ -620,7 +607,6 @@ test "a marked pipeline is drawn flat, or not at all, and its draws are counted"
     defer x.deinit();
     states[0] = try x.pipeline(&g);
 
-    // The same as a stream
     const T = D.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE;
     const Piece = struct {
         fn Of(comptime X: type) type {
@@ -644,12 +630,11 @@ test "a marked pipeline is drawn flat, or not at all, and its draws are counted"
         states[1] = @ptrCast(@alignCast(out));
     }
 
-    // DXIL's, which draws nothing by itself
+    // A DXIL shader, which draws nothing by itself
     const whole = gpu.shaders.dxil.vsWhole;
     x.desc.VS = .{ .pShaderBytecode = @constCast(whole.ptr), .BytecodeLength = whole.len };
     x.desc.PS = .{};
     states[2] = try x.pipeline(&g);
-    // What it's made again from is still there
     _ = x.root.Release();
 
     for (states, 0..) |state, i| {
@@ -682,7 +667,7 @@ test "all that's watched is let go of, with what the game has no reference to bu
     var state: ?*D.ID3D12PipelineState = null;
     defer if (state) |s| com.release(s);
     var g: Game = try .init();
-    // Fails if anything still has a notice
+    // Fails if any object still has a notice
     defer g.deinit();
     const d = &g.observer.d3d12;
     var x: Drawing = try .init(&g, "", blue);
@@ -764,7 +749,7 @@ test "a frame's commands, with what each draw reads and draws into, and how long
     const other = try g.texture(.DXGI_FORMAT_R8G8B8A8_UNORM, 1, .{}, pixel);
     defer com.release(other);
 
-    // Slot 1's in the table but not read, and its register's 5
+    // Slot 1 is in the table but isn't read. The register read is 5
     var x: Drawing = try .init(&g, "DescriptorTable(SRV(t0), SRV(t5))", "Texture2D t : register(t5); float4 main() : SV_Target { return t.Load(0); }");
     defer x.deinit();
     defer _ = x.root.Release();
@@ -789,7 +774,7 @@ test "a frame's commands, with what each draw reads and draws into, and how long
     const clock: *gpu.d3d12.Clock = try .create(g.device);
     _ = root.ours.leave();
     defer clock.destroy();
-    // Begun before it's asked for, so the first frame isn't whole
+    // Recorded before the capture starts, so the first frame is incomplete
     const early: Work = try .init(&g);
     defer early.deinit();
     try testing.expect(try d.uses.take(clock, null, .{}));
@@ -817,7 +802,6 @@ test "a frame's commands, with what each draw reads and draws into, and how long
     w.list.DrawInstanced(3, 1, 0, 0);
     w.list.DrawInstanced(3, 2, 0, 0);
     w.list.EndEvent();
-    // Filled after the draw's recorded
     const start = views.GetCPUDescriptorHandleForHeapStart();
     c.device.CreateShaderResourceView(other, null, .{ .ptr = start.ptr + size });
     c.device.CreateShaderResourceView(from, null, .{ .ptr = start.ptr + 2 * size });
@@ -893,7 +877,7 @@ fn tryDrawn(on_other: bool) !void {
         c.device.CreateRenderTargetView(into, &view, .{ .ptr = start + i * step });
     }
     const Draws = struct {
-        /// The second's cleared in its own pass, between the first's.
+        /// The second is cleared in its own pass, between the first's two.
         fn record(w: Work, t: *D.ID3D12Resource, first: usize, apart: usize) void {
             w.move(t, 1, pixel, target);
             w.move(t, 3, pixel, target);
@@ -918,13 +902,12 @@ fn tryDrawn(on_other: bool) !void {
     try testing.expectEqual(0, d.lent.watching.load(.monotonic));
     Draws.record(w, into, start, step);
     try check(w.list.Close());
-    // It may not be done as the frame ends
     g.submit(w.list);
     try testing.expectEqual(1, d.lent.watching.load(.monotonic));
     d.step(c.device, c.queue);
     const f = d.uses.taking.taken().?;
     defer f.destroy();
-    // Each pass's start and end, so copying isn't in its time
+    // Each pass's start and end, so copying isn't counted
     const marks = try f.marks(testing.allocator);
     defer testing.allocator.free(marks);
     try testing.expectEqual(6, marks.len);
@@ -938,9 +921,7 @@ fn tryDrawn(on_other: bool) !void {
         try testing.expectEqual(x, try left(g.device, &copies, f, pass, @intFromPtr(into)));
     }
 
-    // It can still be run
     g.submit(w.list);
-    // Till it's reset and done, no other copy goes over what it copies into
     try checkCopies(&g, 2);
     try check(w.allocator.Reset());
     try check(w.list.Reset(w.allocator, null));
@@ -1032,7 +1013,6 @@ fn tryRead(on_other: bool) !void {
     const w: Work = try .init(&g);
     defer w.deinit();
 
-    // Filled before the frame, read by two lists, then changed
     var red = [4]f32{ 1, 0, 0, 1 };
     w.list.ClearRenderTargetView(at, &red[0], 0, null);
     w.move(from, 0, target, read);
@@ -1108,7 +1088,6 @@ test "a depth that's only tested against is shown as it was, also from before th
         try check(w.allocator.Reset());
         try check(w.list.Reset(w.allocator, null));
         if (i == 1) {
-            // Its own pass, before the one of the second depth
             var black = [4]f32{ 0, 0, 0, 1 };
             w.list.ClearRenderTargetView(apart, &black[0], 0, null);
             w.move(depth, 0, reading, depth_write);
@@ -1137,7 +1116,7 @@ test "a depth that's only tested against is shown as it was, also from before th
     for ([_]usize{ 0, 2 }, [_]f32{ 0.5, 0.25 }) |pass, wanted| try testing.expectEqual(@as(u32, @bitCast(wanted)), try left(g.device, &copies, f, pass, @intFromPtr(depth)));
 }
 
-/// That each of a frame's three copies has so many holders, once the GPU's done.
+/// Checks that each of a frame's three copies has `holders`, once the GPU is done.
 fn checkCopies(g: *Game, holders: u32) !void {
     g.waitIdle();
     g.observer.d3d12.uses.taking.endFrame();
@@ -1155,7 +1134,6 @@ test "a D3D12 frame's draws are known for every pixel they wrote, and are drawn 
     }
 }
 
-/// Holds back the queue that shows frames for a while.
 const Late = struct {
     fence: *D.ID3D12Fence,
     thread: os.thread.Thread,
@@ -1195,7 +1173,7 @@ fn trySpots(on_other: bool) !void {
     defer com.release(second);
     const only_depth = try compile("void main(float4 p : SV_Position) { if (p.y > 2) discard; }", "ps_5_0");
     defer com.release(only_depth);
-    // It has a root of its own, which the game sets before it draws and uses after
+    // It has its own root signature, which the game sets before drawing and uses after
     const computes = try compile("cbuffer c : register(b0) { float a; float b; } RWTexture2D<float4> o : register(u0); [RootSignature(\"RootConstants(num32BitConstants = 2, b0), DescriptorTable(UAV(u0))\")] [numthreads(8, 8, 1)] void main(uint3 at : SV_DispatchThreadID) { o[at.xy] = float4(b, a, 0, 1); }", "cs_5_0");
     defer com.release(computes);
     var out: *anyopaque = undefined;
@@ -1273,7 +1251,7 @@ fn trySpots(on_other: bool) !void {
             states[count] = @ptrCast(@alignCast(out));
             count += 1;
         }
-        // From a stream that leaves out how it blends and tests
+        // From a stream without blend and depth states
         {
             const T = D.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE;
             const Piece = struct {
@@ -1307,7 +1285,6 @@ fn trySpots(on_other: bool) !void {
             count += 1;
         }
 
-        // What empties the lists runs late
         var late: Late = undefined;
         if (on_other) try late.start(&g);
         defer if (on_other) late.end();
@@ -1353,14 +1330,13 @@ fn trySpots(on_other: bool) !void {
                 l.ClearDepthStencilView(depth, .{ .D3D12_CLEAR_FLAG_DEPTH = true, .D3D12_CLEAR_FLAG_STENCIL = true }, 1, 7, 0, null);
                 l.OMSetRenderTargets(0, null, sys.of(false), &depth);
             }
-            // Only the depth of the top two rows. Then behind those, in front with no pixel shader, and as near.
             for (states, [_]f32{ 0.5, 0.75, 0.25, 0.25 }, 0..) |state, near, i| {
                 var port: D.D3D12_VIEWPORT = .{ .Width = 70, .Height = 6, .MinDepth = near, .MaxDepth = near };
                 l.RSSetViewports(1, &port);
                 if (i == 1 and !in_pass) {
                     var into = first;
                     l.OMSetRenderTargets(2, &into, sys.of(true), &depth);
-                    // The game can have another there from here
+                    // The game may reuse this descriptor from now on
                     c.device.CreateRenderTargetView(red, null, first);
                 }
                 l.SetPipelineState(state);
@@ -1381,7 +1357,6 @@ fn trySpots(on_other: bool) !void {
         const lists = d.uses.taking.takeLists().?;
         defer lists.release();
 
-        // The game's own came out as they would have
         const got = try g.read(computed, .{});
         defer testing.allocator.free(got.pixels);
         try testing.expectEqual([4]u8{ 102, 51, 0, 255 }, got.pixels[0..4].*);
@@ -1391,7 +1366,6 @@ fn trySpots(on_other: bool) !void {
             for ([_]struct { usize, [4]u8 }{ .{ 39, .{ 0, 0, 0, 255 } }, .{ 2 * 70 + 39, .{ 153, 204, 255, 255 } }, .{ 2 * 70 + 41, .{ 0, 0, 0, 255 } } }) |at| try testing.expectEqual(at[1], pixels.pixels[at[0] * 4 ..][0..4].*);
         }
 
-        // Blocks of the first two, and tiles of the third
         try expectSpots(g.device, lists, f, .{ 70, 6 }, &.{ .{ 0, 0 }, .{ 39, 1 }, .{ 39, 2 }, .{ 40, 5 }, .{ 69, 5 }, .{ 70, 0 }, .{ 0, 6 } }, &.{
             &.{ true, true, false, false, false, false, false },
             &.{ false, false, true, false, false, false, false },

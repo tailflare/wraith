@@ -262,7 +262,7 @@ const Finding = struct {
                 if (for (x.fields, path) |p, q| {
                     if (!std.mem.eql(u8, p, q)) break false;
                 } else true) return null;
-            };
+            }
             return .{ .decl = l.named.decl, .fields = path };
         }
     };
@@ -320,7 +320,7 @@ const Finding = struct {
             for (f.out.items) |*m| if (m.to == to and f.sayingAfter(m.of, to) == id) {
                 m.after = c;
                 any = true;
-            };
+            }
             if (!any) try f.say(d.name, "has an `after`, but nothing in it maps to {s}", .{u.decl(to).name});
         }
     }
@@ -367,7 +367,7 @@ const Finding = struct {
             made.write = if (f.functionIn(x, 2)) |d| try f.call(d, m.of) orelse return else null;
             if (x.arg(3, f.seen.variant)) |arg| if (arg == .name) {
                 made.when = try f.flag(arg.name, m.of) orelse return f.say(m.name, "has a `when` that isn't a bool of the same object", .{});
-            };
+            }
         }
         if (try f.problemWith(&made, to)) |why| return f.say(m.name, "{s}", .{why});
         try f.out.append(f.a, made);
@@ -515,7 +515,7 @@ const Finding = struct {
             if (had) continue;
             m.of = d;
             try f.out.append(f.a, m);
-        };
+        }
     }
 
     fn isEntity(f: *const Finding, t: Unit.TypeId) bool {
@@ -591,7 +591,7 @@ pub fn store(m: *const Mapping, on: *On, component: Value, was: Value) Error!boo
         const counts = try dyn.fill.make(on.a, u, on.seen.variant, w.type);
         counts.setBool(true) catch unreachable;
         try on.put(w, counts);
-    };
+    }
     return true;
 }
 

@@ -1,11 +1,10 @@
-//! What the game does with its graphics API, recorded from as early as Wraith is in.
+//! Records what the game does with its graphics API, from as early as Wraith attaches.
 
 const std = @import("std");
 const hook = @import("host_hook");
 const os = @import("lib_os");
 const W = @import("wraith").Wraith;
 
-/// Where games show their frames, hooked in each API.
 pub const presents = @import("presents/root.zig");
 
 pub const Observer = @import("Observer.zig");
@@ -23,21 +22,20 @@ pub const Vulkan = @import("vulkan/Vulkan.zig");
 pub const Textures = @import("Textures.zig");
 pub const Replaced = @import("Replaced.zig");
 
-/// How our hooks go in. They run straight on the game's threads, not as tasks.
+/// Our hooks run directly on the game's threads, not as tasks.
 pub const hooking: hook.Hook.Options = .{ .by = .{ .name = "Wraith" }, .direct = true };
 
-/// Whether uses and draws are counted. Followed at each frame.
+/// Takes effect at the next frame.
 pub var counting: os.atomic.Value(bool) = .init(false);
 
-/// A new number each time small pictures of its textures begin to be shown, 0 while there are none.
+/// A new number each time texture previews start being shown, 0 while none are.
 pub var previewed: os.atomic.Value(u32) = .init(0);
 
-/// What's marked in the game's drawing.
+/// What's highlighted or hidden in the game's drawing.
 pub const Marked = struct { what: enum { pipeline, texture } = .pipeline, handle: u64, how: W.Mark };
 
 var is_marked: os.atomic.Value(bool) = .init(false);
 
-/// For `marked`.
 var marked_lock: os.sync.RwLock = .{};
 
 var marked: ?Marked = null;
@@ -56,17 +54,17 @@ pub fn getMarked() ?Marked {
     return marked;
 }
 
-/// Calls on a thread that are Wraith's or a plugin's, though it's the game's thread.
+/// Calls by Wraith or a plugin on this thread, even if it's the game's thread.
 pub var ours: os.thread.Count = .{};
 
 pub fn isOurs() bool {
     return os.thread.isOurs() or ours.get() != 0;
 }
 
-/// Whether the call a detour is on is the graphics driver's, like its overlay's. Copying its textures can hang the card.
+/// The hooked call came from the graphics driver, like its overlay. Copying its textures can hang the GPU.
 pub fn isDrivers(a: std.mem.Allocator) bool {
     const base = os.module.containingBase(hook.getCaller()) orelse return false;
-    // On the stack unless it's long, as games make textures all the time
+    // On the stack unless it's long, as games make textures constantly
     var stack: [1024]u8 = undefined;
     var first: std.heap.BufferFirstAllocator = .init(&stack, a);
     const in = first.allocator();
@@ -79,7 +77,7 @@ const tests = struct {
     const gpu = @import("lib_gpu");
 
     test {
-        // First, as a test of a DLL that loads later needs it not to be yet
+        // First, as one test needs a DLL that isn't loaded yet
         _ = presents;
         _ = @import("States.zig");
         _ = @import("Shaders.zig");

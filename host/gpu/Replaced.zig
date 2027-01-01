@@ -1,4 +1,4 @@
-//! What's shown in place of the game's textures. Each API makes its own of them as they're first used.
+//! Textures shown in place of the game's. Each API makes its own when first used.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,19 +10,18 @@ const log = std.log.scoped(.render);
 
 a: std.mem.Allocator,
 
-/// For what follows. Never held while an API's called, as that can free the game's textures.
+/// Guards the fields below. Never hold it while calling an API, as that can free the game's textures.
 lock: os.sync.RwLock = .{},
 
-/// The newest for each texture of the game's.
 newest: std.hash_map.Auto(u64, *One) = .empty,
 
-/// Which of the game's each of ours is for.
+/// The game's texture that each of ours replaces.
 ours: std.hash_map.Auto(u64, u64) = .empty,
 
-/// Dropped, and not freed yet as only `sweep` can.
+/// Dropped replacements, which only `sweep` can free.
 retired: ?*One = null,
 
-/// To look at without the lock.
+/// Read without the lock.
 any: os.atomic.Value(bool) = .init(false),
 
 /// Goes up with each change to `newest`.
@@ -30,13 +29,12 @@ changes: os.atomic.Value(u32) = .init(0),
 
 pub const Picture = gpu.Picture;
 
-/// What one or more of the game's are replaced with.
 pub const Source = struct {
     a: std.mem.Allocator,
     picture: Picture,
     refs: os.atomic.Value(u32) = .init(1),
 
-    /// `picture`'s bytes are its own from here, gone if it fails.
+    /// Takes ownership of `picture`'s bytes, and frees them on failure.
     pub fn create(a: std.mem.Allocator, picture: Picture) error{OutOfMemory}!*Source {
         errdefer a.free(picture.bytes);
         const s = try a.create(Source);
@@ -51,12 +49,11 @@ pub const Source = struct {
     }
 };
 
-/// What an API has of one.
 pub const Object = struct {
     /// The texture, as the recorder would know it.
     handle: u64,
 
-    /// What's bound for it.
+    /// What to bind, like a view.
     bound: u64,
 
     free: *const fn (o: Object) void,
@@ -73,15 +70,15 @@ pub const One = struct {
 
     refs: os.atomic.Value(u32) = .init(1),
 
-    /// For what follows.
+    /// Guards the fields below.
     lock: os.sync.Mutex = .{},
 
-    /// As a plain format, then as an sRGB one.
+    /// In a plain format, then in sRGB.
     made: [2]?Object = @splat(null),
 
     tried: [2]bool = @splat(false),
 
-    /// Ours, made by `make(ctx, picture, srgb)` if it isn't yet. Valid until `release`.
+    /// Made with `make(ctx, picture, srgb)` the first time. Valid until `release`.
     pub fn object(one: *One, srgb: bool, ctx: anytype, comptime make: fn (@TypeOf(ctx), *const Picture, bool) ?Object) ?Object {
         one.lock.lock();
         defer one.lock.unlock();
@@ -98,7 +95,7 @@ pub const One = struct {
         return o;
     }
 
-    /// As `object`, without making it. For APIs that can only make it on one thread.
+    /// Like `object`, but never makes it. For APIs that can only do that on one thread.
     pub fn ready(one: *One, srgb: bool) ?Object {
         one.lock.lock();
         defer one.lock.unlock();
@@ -115,7 +112,7 @@ pub const One = struct {
         x.any.store(true, .release);
     }
 
-    /// Takes what's made of it, to be made again. `frees` is whether it can be freed.
+    /// Drops its textures, so they're made again when used. `frees` also frees them.
     fn letGo(one: *One, frees: bool) void {
         one.lock.lock();
         const made = one.made;
@@ -125,11 +122,11 @@ pub const One = struct {
         for (made) |m| if (m) |o| {
             one.of.forget(o.handle);
             if (frees) o.free(o);
-        };
+        }
     }
 };
 
-/// Nothing of it can be in use.
+/// No replacement may still be in use.
 pub fn deinit(x: *Replaced) void {
     x.sweep(false);
     std.debug.assert(x.newest.count() == 0);
@@ -137,7 +134,7 @@ pub fn deinit(x: *Replaced) void {
     x.ours.deinit(x.a);
 }
 
-/// Takes its own reference to `source`. End it with `remove`.
+/// Takes its own reference to `source`. Undo with `remove`.
 pub fn add(x: *Replaced, handle: u64, source: *Source) error{OutOfMemory}!*One {
     const one = try x.a.create(One);
     errdefer x.a.destroy(one);
@@ -153,7 +150,6 @@ pub fn add(x: *Replaced, handle: u64, source: *Source) error{OutOfMemory}!*One {
     return one;
 }
 
-/// The one it hides is back.
 pub fn remove(x: *Replaced, one: *One) void {
     {
         x.lock.lock();
@@ -165,7 +161,7 @@ pub fn remove(x: *Replaced, one: *One) void {
                 var at: ?*One = first.*;
                 while (at) |y| : (at = y.under) if (y.under == one) {
                     y.under = one.under;
-                };
+                }
             }
         }
         _ = x.changes.fetchAdd(1, .release);
@@ -173,7 +169,7 @@ pub fn remove(x: *Replaced, one: *One) void {
     one.release();
 }
 
-/// The game's freed `handle`, so another there isn't the same.
+/// The game freed `handle`, so a new texture there isn't replaced.
 pub fn gone(x: *Replaced, handle: u64) void {
     if (!x.isAny()) return;
     x.lock.lock();
@@ -185,12 +181,11 @@ pub fn gone(x: *Replaced, handle: u64) void {
     }
 }
 
-/// Whether anything is, or is still to be freed.
 pub fn isAny(x: *const Replaced) bool {
     return x.any.load(.acquire);
 }
 
-/// What's in place of `handle`. End it with `release`.
+/// Call `release` after.
 pub fn get(x: *Replaced, handle: u64) ?*One {
     if (handle == 0 or !x.isAny()) return null;
     x.lock.lockShared();
@@ -200,7 +195,6 @@ pub fn get(x: *Replaced, handle: u64) ?*One {
     return one;
 }
 
-/// Whether there's one in place of `handle`.
 pub fn has(x: *Replaced, handle: u64) bool {
     if (handle == 0 or !x.isAny()) return false;
     x.lock.lockShared();
@@ -208,7 +202,7 @@ pub fn has(x: *Replaced, handle: u64) bool {
     return x.newest.contains(handle);
 }
 
-/// The game's that `handle` is in place of, or itself.
+/// The game's texture that `handle` replaces, or `handle` itself.
 pub fn theirs(x: *Replaced, handle: u64) u64 {
     if (!x.isAny()) return handle;
     x.lock.lockShared();
@@ -228,7 +222,7 @@ fn forget(x: *Replaced, handle: u64) void {
     _ = x.ours.remove(handle);
 }
 
-/// Frees those that are done with. `frees` is whether what's made of them can be.
+/// Frees dropped replacements. `frees` also frees their textures.
 pub fn sweep(x: *Replaced, frees: bool) void {
     if (!x.isAny()) return;
     var next = blk: {
@@ -248,7 +242,7 @@ pub fn sweep(x: *Replaced, frees: bool) void {
     x.any.store(x.newest.count() != 0 or x.retired != null, .release);
 }
 
-/// Takes all that's made, as for another device. `frees` is as `sweep`'s.
+/// Drops every texture we made, like when the device changes. `frees` is as in `sweep`.
 pub fn letGo(x: *Replaced, frees: bool) void {
     if (!x.isAny()) return;
     while (x.nextMade()) |one| {
@@ -258,7 +252,7 @@ pub fn letGo(x: *Replaced, frees: bool) void {
     x.sweep(frees);
 }
 
-/// One of the newest not made as a plain format yet. End it with `release`.
+/// One of the newest without a plain texture yet. Call `release` after.
 pub fn nextUnmade(x: *Replaced) ?*One {
     if (!x.isAny()) return null;
     x.lock.lockShared();
@@ -273,10 +267,9 @@ pub fn nextUnmade(x: *Replaced) ?*One {
     return null;
 }
 
-/// The newest for one, made as a plain format.
 pub const Ready = struct { object: Object, format: gpu.Format };
 
-/// Adds each of the newest that's made to `out`. Good until `sweep` or `letGo`.
+/// Valid until `sweep` or `letGo`.
 pub fn listReady(x: *Replaced, a: std.mem.Allocator, out: *std.hash_map.Auto(u64, Ready)) error{OutOfMemory}!void {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -284,7 +277,7 @@ pub fn listReady(x: *Replaced, a: std.mem.Allocator, out: *std.hash_map.Auto(u64
     while (it.next()) |e| if (e.value_ptr.*.ready(false)) |o| try out.put(a, e.key_ptr.*, .{ .object = o, .format = e.value_ptr.*.source.picture.format });
 }
 
-/// One that has something made. End it with `release`.
+/// Call `release` after.
 fn nextMade(x: *Replaced) ?*One {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -339,7 +332,6 @@ const tests = struct {
         try testing.expectEqual(7, x.theirs(7));
         x.remove(all[1]);
         x.sweep(true);
-        // It's still in use
         try testing.expectEqual(0, Seen.freed);
         one.release();
         x.sweep(true);

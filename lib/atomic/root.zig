@@ -75,9 +75,9 @@ pub fn Value(comptime T: type) type {
 
 const atomic = @This();
 
-/// For short critical sections, even inside game hooks: no allocation and no OS waits. Not reentrant.
 pub const spinLoopHint = std.atomic.spinLoopHint;
 
+/// For short critical sections, even inside game hooks: no allocation and no OS waits. Not reentrant.
 pub const SpinLock = struct {
     locked: std.atomic.Value(bool) = .init(false),
 
@@ -108,12 +108,12 @@ pub fn RefCount(comptime T: type) type {
             return .{ .count = .init(n) };
         }
 
-        /// One more. Only by someone already holding it, or under the lock that keeps it alive.
+        /// Only call it while holding one, or under the lock that keeps it alive.
         pub fn retain(self: *Self) void {
             _ = self.count.fetchAdd(1, .monotonic);
         }
 
-        /// True for the last, who frees it.
+        /// True for the last one, who frees it.
         pub fn release(self: *Self) bool {
             return self.count.fetchSub(1, .acq_rel) == 1;
         }
@@ -136,7 +136,6 @@ pub fn store(comptime T: type, ptr: *T, value: T, comptime order: AtomicOrder) v
     _ = rmw(T, ptr, .Xchg, value, order);
 }
 
-/// Returns the previous value.
 pub fn rmw(comptime T: type, ptr: *T, comptime op: AtomicRmwOp, operand: T, comptime order: AtomicOrder) T {
     if (comptime !isWide(T)) return @atomicRmw(T, ptr, op, operand, order);
     const p: *Bits(T) = @ptrCast(ptr);

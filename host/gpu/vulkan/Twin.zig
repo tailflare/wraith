@@ -1,4 +1,4 @@
-//! What the game made a Vulkan pipeline from, copied to make others like it.
+//! What the game made a Vulkan pipeline from, to make changed copies.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -17,28 +17,26 @@ arena: std.heap.ArenaAllocator,
 device: Vk.VkDevice,
 info: Vk.VkGraphicsPipelineCreateInfo,
 
-/// Each stage's code, which the pipeline has, as modules are often gone by now.
+/// The pipeline holds these, as the modules are often gone by now.
 codes: []const *Shaders.Code = &.{},
 
-/// What's set as it's drawn with instead.
 dynamic: []const Vk.VkDynamicState = &.{},
 
-/// What it was made with is gone.
 has_no_pass: os.atomic.Value(bool) = .init(false),
 
 has_no_layout: os.atomic.Value(bool) = .init(false),
 
-/// Held as others are made.
+/// Held while copies are made.
 lock: os.sync.Mutex = .{},
 
 tried: bool = false,
 flat: ?Vk.VkPipeline = null,
 bind: Of("vkCmdBindPipeline") = undefined,
 
-/// Null for one that can't be made.
+/// A null pipeline couldn't be made.
 spots: std.ArrayList(struct { key: Key, it: ?Vk.VkPipeline }) = .empty,
 
-/// What it draws into, to tell where. Its layouts don't matter.
+/// What a spot pipeline draws into. Layouts don't matter.
 pub const Key = struct { place: ?u32, samples: Vk.VkSampleCountFlags, depth: Vk.VkFormat };
 
 const Stage = Vk.VkPipelineShaderStageCreateInfo;
@@ -55,7 +53,7 @@ fn call(p: *const Twin, comptime name: [:0]const u8) ?Of(name) {
     return @ptrCast(Vk.vkGetDeviceProcAddr(p.device, name));
 }
 
-/// Null for one that can't be made again. `codes` are of each of its stages. Free with `destroy`.
+/// Null if it can't be copied. `codes` has one for each stage. Free it with `destroy`.
 pub fn create(a: std.mem.Allocator, device: Vk.VkDevice, info: *const Vk.VkGraphicsPipelineCreateInfo, codes: []const *Shaders.Code) ?*Twin {
     const p = a.create(Twin) catch return null;
     p.* = .{ .arena = .init(a), .device = device, .info = info.* };
@@ -63,7 +61,7 @@ pub fn create(a: std.mem.Allocator, device: Vk.VkDevice, info: *const Vk.VkGraph
     return null;
 }
 
-/// Frees those like it, once the game's is done with, as when it's destroyed.
+/// Call once the game's pipeline isn't used any more, like when it's destroyed.
 pub fn end(p: *Twin) void {
     p.lock.lock();
     defer p.lock.unlock();
@@ -79,7 +77,7 @@ pub fn end(p: *Twin) void {
     }
 }
 
-/// Without `end`, the game can still be drawing with those, so they're left.
+/// Without `end`, the copies leak, as the game may still be drawing with them.
 pub fn destroy(p: *Twin, a: std.mem.Allocator) void {
     p.arena.deinit();
     a.destroy(p);
@@ -112,7 +110,7 @@ fn copy(p: *Twin, codes: []const *Shaders.Code) !void {
         s.pSpecializationInfo = special;
     }
 
-    // What says it's ignored can point anywhere, so it goes by what's dynamic
+    // A pointer Vulkan ignores can point anywhere, so check the dynamic states first
     var dynamic: []const Vk.VkDynamicState = &.{};
     if (try state(a, &i.pDynamicState)) |x| {
         x.pDynamicStates = try list(a, Vk.VkDynamicState, x.pDynamicStates, x.dynamicStateCount);
@@ -166,7 +164,7 @@ fn list(a: std.mem.Allocator, comptime E: type, first: ?*E, count: usize) !?*E {
     return &(try a.dupe(E, @as([*]const E, @ptrCast(p))[0..count]))[0];
 }
 
-/// A copy in place of one of a pipeline's states, with what follows it.
+/// Replaces one of a pipeline's state pointers with a copy, including its chained structs.
 fn state(a: std.mem.Allocator, at: anytype) !@typeInfo(@TypeOf(at)).pointer.child {
     const E = @typeInfo(@typeInfo(@typeInfo(@TypeOf(at)).pointer.child).optional.child).pointer.child;
     const theirs = at.* orelse return null;
@@ -180,7 +178,6 @@ fn state(a: std.mem.Allocator, at: anytype) !@typeInfo(@TypeOf(at)).pointer.chil
     return out;
 }
 
-/// What can follow a struct and has no pointers.
 const plain = .{
     Vk.VkPipelineCreateFlags2CreateInfo,
     Vk.VkPipelineRobustnessCreateInfo,
@@ -196,7 +193,7 @@ const plain = .{
     Vk.VkPipelineFragmentShadingRateStateCreateInfoKHR,
 };
 
-/// And what has a list, with how many and where.
+/// Chained structs with a list, and the names of its count and pointer.
 const listed = .{
     .{ Vk.VkPipelineRenderingCreateInfo, "colorAttachmentCount", "pColorAttachmentFormats" },
     .{ Vk.VkPipelineVertexInputDivisorStateCreateInfo, "vertexBindingDivisorCount", "pVertexBindingDivisors" },
@@ -204,11 +201,11 @@ const listed = .{
     .{ Vk.VkPipelineColorWriteCreateInfoEXT, "attachmentCount", "pColorWriteEnables" },
 };
 
-/// All that follows a struct, copied. Fails on what we don't know.
+/// Copies all chained structs. Fails on any we don't know.
 fn chain(a: std.mem.Allocator, first: ?*anyopaque) error{ OutOfMemory, Unknown }!?*anyopaque {
     const it: *Vk.VkBaseInStructure = @ptrCast(@alignCast(first orelse return null));
     const rest = try chain(a, @ptrCast(@constCast(it.pNext)));
-    // Its code is had already, and nothing's to be told of ours
+    // We have the code already, and our copies need no feedback
     if (it.sType == (Vk.VkShaderModuleCreateInfo{}).sType or it.sType == (Vk.VkPipelineCreationFeedbackCreateInfo{}).sType) return rest;
     inline for (plain) |E| if (it.sType == (E{}).sType) {
         const out = (try one(a, E, @ptrCast(@alignCast(it)))).?;
@@ -219,29 +216,29 @@ fn chain(a: std.mem.Allocator, first: ?*anyopaque) error{ OutOfMemory, Unknown }
             out.flags.VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT = false;
         }
         return out;
-    };
+    }
     inline for (listed) |l| if (it.sType == (l[0]{}).sType) {
         const out = (try one(a, l[0], @ptrCast(@alignCast(it)))).?;
         const E = @typeInfo(@typeInfo(@FieldType(l[0], l[2])).optional.child).pointer.child;
         @field(out, l[2]) = try list(a, E, @field(out, l[2]), @field(out, l[1]));
         out.pNext = rest;
         return out;
-    };
+    }
     return error.Unknown;
 }
 
-/// How many viewports it has, or null if that's set as it's drawn with.
+/// Null if set while drawing.
 pub fn viewCount(p: *const Twin) ?u32 {
     if (has(p.dynamic, .VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT)) return null;
     return (p.info.pViewportState orelse return null).viewportCount;
 }
 
-/// Its first viewport, or null if that's set as it's drawn with.
+/// The first. Null if set while drawing.
 pub fn viewport(p: *const Twin) ?Vk.VkViewport {
     return ((p.info.pViewportState orelse return null).pViewports orelse return null).*;
 }
 
-/// Null if some of it's only set as it's drawn with.
+/// Null if some of it is set while drawing.
 pub fn stateOf(p: *const Twin) ?W.DrawState {
     for ([_]Vk.VkDynamicState{
         .VK_DYNAMIC_STATE_CULL_MODE,
@@ -265,7 +262,7 @@ pub fn stateOf(p: *const Twin) ?W.DrawState {
     }
     if (p.info.pColorBlendState) |x| for (slice(Vk.VkPipelineColorBlendAttachmentState, x.pAttachments, x.attachmentCount)) |part| {
         if (part.blendEnable != 0) out.blends = true;
-    };
+    }
     return out;
 }
 
@@ -282,7 +279,7 @@ fn comparison(f: Vk.VkCompareOp) W.Comparison {
     };
 }
 
-/// One like it that's all magenta. Null if it can't be made.
+/// A copy that draws all magenta. Null on failure.
 pub fn flatOf(p: *Twin) ?Vk.VkPipeline {
     p.lock.lock();
     defer p.lock.unlock();
@@ -295,7 +292,7 @@ pub fn flatOf(p: *Twin) ?Vk.VkPipeline {
     return p.flat;
 }
 
-/// One like it for `pass` of ours, which `key` tells. It draws 0 and writes no depth, unless it only draws depth.
+/// A copy for our render pass `pass`, described by `key`. It draws 0 and writes no depth, unless it only draws depth.
 pub fn spotOf(p: *Twin, key: Key, pass: Vk.VkRenderPass) ?Vk.VkPipeline {
     p.lock.lock();
     defer p.lock.unlock();
@@ -343,13 +340,13 @@ fn spotFor(p: *Twin, key: Key, pass: Vk.VkRenderPass) !Vk.VkPipeline {
     for (p.dynamic) |x| if (std.mem.findScalar(Vk.VkDynamicState, &Bindings.replaced, x) == null) {
         left[n] = x;
         n += 1;
-    };
+    }
     var dynamic: Vk.VkPipelineDynamicStateCreateInfo = .{ .dynamicStateCount = n, .pDynamicStates = if (n != 0) &left[0] else null };
     info.pDynamicState = &dynamic;
     return p.with(info, null);
 }
 
-/// One of `given`, with `pixel` if there's one, whose entry is `main`. The caller's.
+/// Uses `pixel`, whose entry is `main`, in place of the game's pixel shader. The caller destroys it.
 fn with(p: *Twin, given: Vk.VkGraphicsPipelineCreateInfo, pixel: ?[]const u8) !Vk.VkPipeline {
     const make = p.call("vkCreateGraphicsPipelines") orelse return error.Missing;
     const makeModule = p.call("vkCreateShaderModule") orelse return error.Missing;
@@ -373,7 +370,7 @@ fn with(p: *Twin, given: Vk.VkGraphicsPipelineCreateInfo, pixel: ?[]const u8) !V
     if (pixel) |code| if (!has_pixel) {
         stages[n] = .{ .stage = .{ .VK_SHADER_STAGE_FRAGMENT_BIT = true }, .pName = "main", .module = try p.moduleOf(makeModule, code) };
         n += 1;
-    };
+    }
     var info = given;
     info.pStages = &stages[0];
     info.stageCount = @intCast(n);
@@ -384,7 +381,7 @@ fn with(p: *Twin, given: Vk.VkGraphicsPipelineCreateInfo, pixel: ?[]const u8) !V
 
 fn moduleOf(p: *Twin, make: Of("vkCreateShaderModule"), code: []const u8) !Vk.VkShaderModule {
     if (code.len == 0) return error.NoCode;
-    // It's read as words
+    // SPIR-V has to be aligned to 4 bytes
     const a = p.arena.child_allocator;
     const words = try a.alignedAlloc(u8, .of(u32), code.len);
     defer a.free(words);

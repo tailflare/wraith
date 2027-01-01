@@ -153,7 +153,7 @@ pub fn draw(x: *Completing, w: *Widgets, word: []const u8, word_at: Vec2f, line_
     if (x.follow) if (x.at) |at| {
         const y = @as(f32, @floatFromInt(at)) * row_h;
         if (y < now) c.ImGui_SetScrollY(y) else if (y + row_h > now + in.h) c.ImGui_SetScrollY(y + row_h - in.h);
-    };
+    }
     x.follow = false;
     var clicked: ?usize = null;
     const first: usize = @trunc(@max(now, 0) / row_h);

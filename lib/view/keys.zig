@@ -26,7 +26,7 @@ pub fn write(w: *std.Io.Writer, c: Ui.Chord) std.Io.Writer.Error!void {
     inline for (mods) |m| if (@field(c.mods, m)) {
         try name(w, m);
         try w.writeByte('+');
-    };
+    }
     try writeControl(w, c.control);
 }
 

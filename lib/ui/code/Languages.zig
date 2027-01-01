@@ -134,7 +134,7 @@ pub fn add(l: *Languages, json: []const u8) !*Language {
         _ = l.all.orderedRemove(i);
         l.all.appendAssumeCapacity(x);
         return x;
-    };
+    }
     const x = try a.create(Language);
     x.* = .{ .hash = hash, .is = try std.json.parseFromSliceLeaky(File, a, json, .{ .allocate = .alloc_always }) };
     for ([_][]const Text{ x.is.comments, x.is.strings }) |all| for (all) |t| if (!t.fits()) return error.BadLanguage;

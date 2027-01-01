@@ -116,7 +116,7 @@ pub fn update(self: *Pads, slot: u8, pad: ?Pad) void {
     const changed = was.buttons ^ is.buttons;
     if (changed != 0) for (input.members(Ui.PadButton)) |b| {
         if (changed & input.padBitOf(b) != 0) _ = self.router.press(origin, .padButton(slot, b), is.has(b), false);
-    };
+    }
     for (input.members(Ui.PadAxis)) |a| {
         if (was.axis(a) != is.axis(a)) _ = self.router.axis(origin, .padAxis(slot, a), is.axis(a));
     }
@@ -137,7 +137,7 @@ pub fn axes(self: *Pads, slot: ?u8) ?W.PadAxes {
             if (@abs(@field(p, name)) > @abs(@field(o, name))) @field(o, name) = @field(p, name);
         }
         out = o;
-    };
+    }
     return out;
 }
 

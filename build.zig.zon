@@ -2,19 +2,19 @@
     .name = .wraith,
     .version = "0.0.0",
     .fingerprint = 0xe8511a241b9143ac,
-    .minimum_zig_version = "0.18.0-dev.2038+a539e62dd",
+    .minimum_zig_version = "0.18.0-dev.2074+2d4270e79",
     .dependencies = .{
         .skry = .{
-            .url = "git+https://github.com/tailflare/skry#eaf5e6dfe0d7c71d85ba9967285c439f96f61891",
-            .hash = "skry-0.0.0-wA-IBfYtGwASt7SbLxmkzy6abEO713FODmWHujiZSDjJ",
+            .url = "git+https://github.com/tailflare/skry#6e2de89babce1e497aae140c3532008113e6fd3d",
+            .hash = "skry-0.0.0-wA-IBVYtGwCbG47Cz_KBmUJoKxR-9ONul82IPaoV2tbH",
         },
         .skry_libs = .{
-            .url = "git+https://github.com/tailflare/skry-libs#4aca34e441dfb8276421357777b5cc3811a9027b",
-            .hash = "skry_libs-0.0.0-Xb7XpynoqAAEbOnrVswqjy9O2wJqLMRzxhrX4iCSWh_u",
+            .url = "git+https://github.com/tailflare/skry-libs#ab81254635fb0ce5b1793259ca0a1dcb99631c9a",
+            .hash = "skry_libs-0.0.0-Xb7XpwPoqAD9aoTLnv4ucZ3yu8AWfltAr6WDMNP1Gm-B",
         },
         .texzel = .{
-            .url = "git+https://github.com/tailflare/texzel#5072a284eefbd2b3bc8f5c9427fa0ff626602515",
-            .hash = "texzel-0.0.0-3wtYWC9dYQHUqVuRrzTVe6f0zBuK81GJa8kmmJeA67I3",
+            .url = "git+https://github.com/tailflare/texzel#d3246368debec74031b8af9c7afbb5303ab5c3a8",
+            .hash = "texzel-0.0.0-3wtYWPdcYQGyRCTBNX9J1Zb9F87wD9JSSErH8-v4pvvC",
         },
         .zydis = .{
             .url = "git+https://github.com/zyantific/zydis#4dccded0896c210b605fad30e14548870aa27ff3",
@@ -41,16 +41,16 @@
             .hash = "N-V-__8AABQZSADDSuzJhFsMAviJVqSe7kvl1KVyxa5DtheA",
         },
         .translate_c = .{
-            .url = "git+https://codeberg.org/ziglang/translate-c#5868eacbbe906c0e52c1d57426d88f16d5294160",
-            .hash = "translate_c-3.0.0-dev.5-Q_BUWv1rBwBBlrQeVM0mzZH6zv7XJYSu2DY0tFcHKkg8",
+            .url = "git+https://codeberg.org/ziglang/translate-c#126a4b3c96c4657cbb877ed0425c2d2190c06827",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWt6oBwCRoMpKmusPDPUAY9lyMykScprByh3xK_wU",
         },
         .rc = .{
             .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
             .hash = "rc-2.0.0-dev.4-rMftL4KFAADVd8T9Rkg0bf-Q6VwJ2L4vyBUMscWFl2ae",
         },
         .vgmstream = .{
-            .url = "git+https://github.com/vgmstream/vgmstream#cd98dc3337de202a7bf641a3e6e718546f1ecb99",
-            .hash = "N-V-__8AAF6IvAGEOUnnBKL4Q-zHG2PEl3zjJc-7tbIN_Lyg",
+            .url = "git+https://github.com/vgmstream/vgmstream#489b134cb2d349d5be976e678e8c827f492a3b75",
+            .hash = "N-V-__8AAISLvAGwIUKxNFkhyJCgIgagzBYIr9Sn0KQ6Izsj",
         },
         .libvorbis = .{
             .url = "git+https://github.com/xiph/vorbis#0657aee69dec8508a0011f47f3b69d7538e9d262",

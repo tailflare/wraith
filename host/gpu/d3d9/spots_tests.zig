@@ -1,4 +1,4 @@
-//! Which draws of D3D8 and D3D9 games write a pixel.
+//! Tests which draws of D3D8 and D3D9 games write a pixel.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -29,7 +29,6 @@ test "which pixels each D3D8 draw writes" {
 
 const Corner = extern struct { x: f32, y: f32, z: f32, w: f32 = 1, color: u32 = 0xFFFFFFFF };
 
-/// Only the depth, then what's behind that, then two in front that are as near.
 const draws = [_]struct { right: f32, bottom: f32, z: f32, mask: u32 }{
     .{ .right = 70, .bottom = 2, .z = 0.5, .mask = 0 },
     .{ .right = 40, .bottom = 6, .z = 0.75, .mask = 0xF },
@@ -54,7 +53,7 @@ fn testAll(comptime D: type, comptime api: []const u8) !void {
     try check(if (is_8) c.GetRenderTarget(&back) else c.GetRenderTarget(0, &back));
     defer com.release(back);
 
-    // The game has these set once, past four that aren't drawn
+    // Set once, after four vertices that aren't drawn
     var vertices: *@field(D, if (is_8) "IDirect3DVertexBuffer8" else "IDirect3DVertexBuffer9") = undefined;
     const vertices_size = 5 * 4 * @sizeOf(Corner);
     try check(@call(.auto, @TypeOf(c.*).CreateVertexBuffer, .{ c, vertices_size, 0, 0, .D3DPOOL_MANAGED, &vertices } ++ (if (is_8) .{} else .{null})));
@@ -76,14 +75,14 @@ fn testAll(comptime D: type, comptime api: []const u8) !void {
         };
         try check(indices.Lock(0, 0, @ptrCast(&at), 0));
         defer _ = indices.Unlock();
-        // The second half skips the first 4 corners itself
+        // The second half's indices skip the first 4 vertices themselves
         for (@as(*[32]u16, @ptrCast(@alignCast(at))), 0..) |*i, k| i.* = @intCast(if (k < 16) k else k - 16 + 4);
     }
 
     // 70 across takes two tiles
     for ([_]D.D3DMULTISAMPLE_TYPE{ .D3DMULTISAMPLE_NONE, .D3DMULTISAMPLE_4_SAMPLES }) |samples| {
         errdefer std.debug.print("{t}\n", .{samples});
-        // The second frame's is 0, which a state block made in the first doesn't notice
+        // 0 in the second run, which a state block made in the first wouldn't notice
         const skipped: u32 = if (samples == .D3DMULTISAMPLE_NONE) 4 else 0;
         const no = sys.of(false);
         var into: *Surface = undefined;

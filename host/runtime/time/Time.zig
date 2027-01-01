@@ -12,22 +12,22 @@ const Time = @This();
 
 scene: *Scene,
 
-/// What the game reads the time from. Null when nothing's hooked, as in tests.
+/// The game's hooked time functions. Null when nothing is hooked, like in tests.
 clocks: ?*Clocks = null,
 
 // Under the scene's lock
 
-/// How long each world's run, in seconds. The game's is always there.
+/// Seconds each world has run. The game's is always there.
 worlds: std.array_hash_map.Auto(W.EntityId, f64) = .empty,
 
-/// When the last update was, or 0 before the first.
+/// When the last update was. 0 before the first.
 last: u64 = 0,
 
 pub fn deinit(t: *Time) void {
     t.worlds.deinit(t.scene.a);
 }
 
-/// Advances every world's time after a game update at `now`, in nanoseconds.
+/// Call after a game update. `now` is in nanoseconds.
 pub fn tick(t: *Time, now: u64) void {
     const s = t.scene;
     s.lock.lock();
@@ -51,7 +51,7 @@ fn add(t: *Time, world: W.EntityId, passed: f64) void {
     if (at.found_existing) at.value_ptr.* += passed * t.speedOf(world) else at.value_ptr.* = 0;
 }
 
-/// Under the scene's lock.
+/// Call with the scene's lock held.
 fn speedOf(t: *const Time, entity: W.EntityId) f64 {
     const s = t.scene;
     var all: f64 = 1;
@@ -62,7 +62,7 @@ fn speedOf(t: *const Time, entity: W.EntityId) f64 {
     }
 }
 
-/// What `entity`'s own is, whatever it's under.
+/// Without its parents' speeds.
 fn speedAlone(t: *const Time, entity: W.EntityId) f64 {
     const s = t.scene;
     const range = valueOf(W.SpeedRange, s, s.speed_ranges, s.speed_range, entity) orelse return 1;
@@ -74,7 +74,7 @@ fn speedAlone(t: *const Time, entity: W.EntityId) f64 {
 fn valueOf(comptime T: type, s: *Scene, k: *const Scene.Kind, c: *const Component, entity: W.EntityId) ?T {
     const x = k.values.get(entity) orelse return null;
     if (x.isOf(c)) return @as(*const T, @ptrCast(@alignCast(x.value.ptr))).*;
-    // Another version of its type
+    // A different version of its type
     const room = s.scratch.take() catch return null;
     defer s.scratch.give(room);
     const v = (x.as(room.arena.allocator(), c) catch return null) orelse return null;

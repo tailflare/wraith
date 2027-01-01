@@ -193,13 +193,13 @@ const Layout = struct {
 
     labels: std.hash_map.String(usize) = .empty,
 
-    /// So we only ask once per name
+    /// Each is looked up once.
     resolved: std.hash_map.String(usize) = .empty,
 
     options: root.Options,
     diagnostic: ?*Diagnostic,
 
-    /// Lays out and encodes. True if a size changed and we need another pass.
+    /// True if a size changed, so another pass is needed.
     fn pass(self: *Layout, gpa: std.mem.Allocator, a: std.mem.Allocator, out: *std.ArrayList(u8), number: usize) Error!bool {
         var at = self.options.address;
         for (self.items, self.sizes, self.addresses) |item, size, *address| {
@@ -273,7 +273,7 @@ const Layout = struct {
             .value => |v| {
                 const n = try self.resolve(a, v, line);
                 const bits: u7 = @intCast(d.unit * 8);
-                // Has to fit as signed or unsigned
+                // Signed or unsigned
                 if (bits < 64 and (n >= @as(i64, 1) << @intCast(bits) or n < -(@as(i64, 1) << @intCast(bits - 1)))) {
                     Diagnostic.set(self.diagnostic, line, "{d} doesn't fit in {d} bytes", .{ n, d.unit });
                     return error.ValueOutOfRange;

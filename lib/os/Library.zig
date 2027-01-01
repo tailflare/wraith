@@ -1,5 +1,3 @@
-//! A loaded library, and its exports.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 
@@ -10,7 +8,7 @@ module: sys.Win32.Foundation.HMODULE,
 
 pub const Error = error{ OutOfMemory, InvalidPath, NotLoaded };
 
-/// Loads `path`, its own dependencies found beside it first.
+/// Finds its dependencies beside it first.
 pub fn open(a: std.mem.Allocator, path: []const u8) Error!Library {
     const wide = try sys.wide(a, path) orelse return error.InvalidPath;
     defer a.free(wide);
@@ -19,7 +17,7 @@ pub fn open(a: std.mem.Allocator, path: []const u8) Error!Library {
     return .{ .module = module };
 }
 
-/// `path` if it's loaded already, without loading it again.
+/// Only if it's already loaded.
 pub fn loaded(a: std.mem.Allocator, path: []const u8) Error!?Library {
     const wide = try sys.wide(a, path) orelse return error.InvalidPath;
     defer a.free(wide);
@@ -27,7 +25,7 @@ pub fn loaded(a: std.mem.Allocator, path: []const u8) Error!?Library {
     return if (sys.isNull(module)) null else .{ .module = module };
 }
 
-/// `name` if it's loaded already, held until this is closed, once it's initialized.
+/// Only if it's already loaded. Waits until it's initialized, and holds it until closed.
 pub fn ready(a: std.mem.Allocator, name: []const u8) ?Library {
     const modules = @import("module.zig");
     const path = (modules.pathOf(a, modules.findBase(name) orelse return null) catch return null) orelse return null;
@@ -36,7 +34,7 @@ pub fn ready(a: std.mem.Allocator, name: []const u8) ?Library {
     return open(a, path) catch null;
 }
 
-/// Export `name` as `T`, a function pointer type.
+/// `T` is a function pointer type.
 pub fn find(l: Library, comptime T: type, name: [*:0]const u8) ?T {
     const address = L.GetProcAddress(l.module, name) orelse return null;
     return @ptrCast(address);
@@ -50,36 +48,36 @@ pub fn close(l: Library) void {
     _ = sys.Win32.Foundation.FreeLibrary(l.module);
 }
 
-/// The one holding `address`, like this code's DLL, without holding it loaded.
+/// The library containing `address`, without holding it.
 pub fn containing(address: *const anyopaque) ?Library {
     return at(@intFromPtr(address), L.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT);
 }
 
-/// The one containing `address`, which stays loaded until this is closed.
+/// Holds it until closed.
 pub fn hold(address: usize) ?Library {
     return at(address, 0);
 }
 
 fn at(address: usize, flags: u32) ?Library {
     var module: sys.Win32.Foundation.HMODULE = undefined;
-    // It's passed as UTF-16, so even, which is in the same page
+    // Passed as a UTF-16 pointer, so made even, in the same page
     if (!sys.ok(L.GetModuleHandleExW(L.GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | flags, @ptrFromInt(address & ~@as(usize, 1)), &module))) return null;
     return .{ .module = module };
 }
 
-/// Keeps the one containing `address` loaded until the process ends.
+/// Until the process ends.
 pub fn pin(address: *const anyopaque) void {
     var module: sys.Win32.Foundation.HMODULE = undefined;
     const flags = L.GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | L.GET_MODULE_HANDLE_EX_FLAG_PIN;
     _ = L.GetModuleHandleExW(flags, @ptrCast(@alignCast(address)), &module);
 }
 
-/// Its path, or the exe's for null.
+/// The exe's if null.
 pub fn pathAlloc(l: ?Library, a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     return try @import("module.zig").pathOf(a, if (l) |x| x.base() else 0) orelse return error.Unexpected;
 }
 
-/// Unloads it and ends this thread, so its own code can unload it.
+/// Lets a library unload itself.
 pub fn closeAndExitThread(l: Library, code: u32) noreturn {
     L.FreeLibraryAndExitThread(l.module, code);
     unreachable;

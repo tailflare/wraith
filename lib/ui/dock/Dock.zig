@@ -418,7 +418,7 @@ pub fn restore(d: *Dock, saved: *const Saved, plan: ?*const Plan, pages: []const
     if (plan) |planned_| if (planned_.hasDocuments() and (root == null or forDocuments(root.?) == null)) {
         if (root) |n| d.free(n);
         return d.set(planned_, pages);
-    };
+    }
     try d.become(plan, root);
     for (saved.outs) |*one| {
         const n = try d.remake(&one.root, pages) orelse continue;
@@ -427,7 +427,7 @@ pub fn restore(d: *Dock, saved: *const Saved, plan: ?*const Plan, pages: []const
     }
     for (pages) |p| if (d.find(p) == null and !saved.closes(p.id)) {
         if (plan == null) try d.settle(p) else try d.add(p);
-    };
+    }
 }
 
 /// Null if none of it's there.
@@ -439,9 +439,9 @@ fn remake(d: *Dock, part: *const Saved.Part, pages: []const *Page) error{OutOfMe
             for (of.ids) |id| for (pages) |p| if (std.mem.eql(u8, p.id, id)) {
                 if (of.shown) |shown| if (std.mem.eql(u8, shown, id)) {
                     tabs.picked = tabs.pages.items.len;
-                };
+                }
                 try tabs.pages.append(d.a, p);
-            };
+            }
             if (tabs.pages.items.len == 0 and !tabs.documents) return null;
             return try d.node(.{ .what = .{ .tabs = tabs } });
         },
@@ -474,7 +474,7 @@ fn sign(h: *std.hash.Wyhash, n: *const Node) void {
             for (t.pages.items) |p| if (p.document == null) {
                 h.update(p.id);
                 h.update(&.{@intFromBool(p == shown)});
-            };
+            }
         },
         .split => |*s| {
             h.update(&.{ 1, @intFromBool(s.axis == .across) });
@@ -572,11 +572,11 @@ pub fn handOver(d: *Dock, to: *Dock) error{OutOfMemory}!void {
     if (d.used) |p| if (d.outOf(p) != null) {
         to.used = p;
         d.used = null;
-    };
+    }
     if (d.document) |p| if (d.outOf(p) != null) {
         to.document = p;
         d.document = null;
-    };
+    }
     to.outs.appendSliceAssumeCapacity(d.outs.items);
     d.outs.clearRetainingCapacity();
 }
@@ -621,7 +621,7 @@ fn settle(d: *Dock, p: *Page) !void {
     if (p.document == null) {
         if (d.plan) |plan| if (plan.nameOf(p)) |name| {
             if (try d.planned(root, plan, p, name) == .there) return;
-        };
+        }
     }
     const last = if (d.document) |x| within(root, x) else null;
     const n = (if (p.document != null) last orelse forDocuments(root) else null) orelse widestPanels(root) orelse widest(root);
@@ -771,7 +771,7 @@ pub fn setAway(d: *Dock, n: *Node, away: bool) void {
     t.away = away and n.over != null and !t.documents;
     if (!away) d.use(t.page() orelse return) else if (d.used) |p| if (within(n, p) != null) {
         d.used = null;
-    };
+    }
 }
 
 fn take(d: *Dock, n: *Node, p: *Page) void {
@@ -796,7 +796,7 @@ fn drop(d: *Dock, n: *Node) void {
         _ = d.outs.orderedRemove(i);
         d.a.destroy(o);
         break;
-    };
+    }
     n.what.tabs.pages.deinit(d.a);
     d.a.destroy(n);
 }
@@ -807,12 +807,12 @@ fn put(d: *Dock, was: *Node, n: *Node) void {
     const over = was.over orelse {
         if (d.root == was) d.root = n else for (d.outs.items) |o| if (o.root == was) {
             o.root = n;
-        };
+        }
         return;
     };
     for (&over.what.split.kids) |*k| if (k.* == was) {
         k.* = n;
-    };
+    }
 }
 
 // Where they are
@@ -981,7 +981,7 @@ fn beside(d: *const Dock, p: *Page, root: *Node, mouse: Vec2f) ?Drag.To {
         var best = all[0];
         for (all[1..]) |one| if (one[1] < best[1]) {
             best = one;
-        };
+        }
         break :near if (best[1] < 0.25) best[0] else .middle;
     };
     if (isAlone(n, p) or (side == .middle and d.find(p) == n)) return null;
@@ -1062,7 +1062,7 @@ fn move(d: *Dock, p: *Page, to: Drag.To) !void {
             if (d.outOf(p)) |o| if (isAlone(o.root, p)) {
                 o.at = r;
                 return;
-            };
+            }
             try d.newOut(p, r);
         },
     }
@@ -1510,7 +1510,7 @@ const tests = struct {
             try testing.expectEqual(out, t.d.outOf(gone) != null);
             // Its order among its tabs may have changed
             if (out) try testing.expectEqual(was, t.d.signature());
-        };
+        }
     }
 
     test "documents stay open as a layout's restored, and have their place in it" {

@@ -25,10 +25,10 @@ d3d12: D3D12,
 opengl: OpenGL,
 vulkan: Vulkan,
 
-/// Null if they can't be watched. What's made is then only known from its first frame.
+/// Null if DLL loads can't be watched. Objects are then only known from the first frame on.
 loads: ?*os.Loads,
 
-/// For what follows, and held as recording goes on or off.
+/// Guards the globals below. Held while recording is switched on or off.
 var lock: os.sync.Mutex = .{};
 
 var is_on = true;
@@ -61,7 +61,7 @@ pub fn create(a: std.mem.Allocator) error{OutOfMemory}!*Observer {
     return o;
 }
 
-/// False if a call never left a hook, and then it's left as it is.
+/// False if a call is stuck, with nothing freed.
 pub fn destroy(o: *Observer) bool {
     if (o.loads) |l| l.destroy();
     o.loads = null;
@@ -73,13 +73,13 @@ pub fn destroy(o: *Observer) bool {
     var is_clear = true;
     inline for (apis) |api| if (!@field(o, api).close()) {
         is_clear = false;
-    };
+    }
     if (!is_clear) return false;
     o.a.destroy(o);
     return true;
 }
 
-/// What's made while it's off isn't known after. Any thread.
+/// Objects made while it's off stay unknown. Any thread.
 pub fn setOn(on: bool) void {
     lock.lock();
     defer lock.unlock();

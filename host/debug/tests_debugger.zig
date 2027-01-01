@@ -1,5 +1,3 @@
-//! Tests the debugger on its own threads.
-
 const std = @import("std");
 const os = @import("lib_os");
 const hook = @import("host_hook");
@@ -19,13 +17,11 @@ const by_b: debugger.By = .{ .owner = "b", .plugin = "b" };
 
 var calls: atomic.Value(u32) = .init(0);
 
-/// A few instructions to step through.
 noinline fn target(x: u32) u32 {
     _ = calls.fetchAdd(1, .monotonic);
     return x *% 3 +% 1;
 }
 
-/// Calls `target`, so there's a call to step over.
 noinline fn outer(x: u32) u32 {
     return target(x) +% 1;
 }
@@ -54,11 +50,10 @@ fn callIn(from: usize) !Call {
     return error.NoCall;
 }
 
-/// Turned on for a test, with this thread asking. `end` it.
+/// Debugs with this thread asking. Call `end` after.
 const Session = struct {
     arena: std.heap.ArenaAllocator = .init(testing.allocator),
 
-    /// The last stop seen.
     seen: u32 = 0,
 
     fn start(s: *Session) !void {
@@ -76,19 +71,17 @@ const Session = struct {
         return debugger.stopped(s.arena.allocator());
     }
 
-    /// The next to stop.
     fn next(s: *Session) !W.StoppedThread {
         for (0..2000) |_| {
             for (try s.stopped()) |t| if (t.id != s.seen) {
                 s.seen = t.id;
                 return t;
-            };
+            }
             os.thread.sleepMs(1);
         }
         return error.TimedOut;
     }
 
-    /// For `ms`, asking as a panel would.
     fn watch(s: *Session, ms: u32) !void {
         for (0..ms / 2) |_| {
             _ = try s.stopped();
@@ -114,7 +107,7 @@ const Caller = struct {
         c.result.store(c.function(4), .release);
     }
 
-    /// Starts it with the debug registers set, which a new thread gets soon after.
+    /// Starts it with the debug registers set, which new threads get soon after.
     fn start(c: *Caller) !os.thread.Thread {
         const t = try os.thread.spawn("test", c, run);
         while (c.id.load(.acquire) == 0) os.thread.sleepMs(1);
@@ -143,7 +136,6 @@ test "breakpoints count, and never stop whoever asks" {
         for (0..3) |_| try testing.expectEqual(4, target(1));
         try testing.expectEqual(3, (try s.breakpoint(targetAt())).hits);
 
-        // Stopping, but not this thread
         try debugger.set(targetAt(), .{ .kind = kind }, by_a);
         try testing.expectEqual(4, target(1));
         try testing.expectEqual(4, (try s.breakpoint(targetAt())).hits);
@@ -186,7 +178,6 @@ test "one stops a thread, which then steps" {
     }
 }
 
-/// The length of the original instruction.
 fn lengthAt(address: usize) usize {
     var bytes: [asm_.insn.max_len]u8 = undefined;
     _ = mem.probe.read(address, &bytes);
@@ -201,7 +192,6 @@ test "stopping all holds the others, through a step too" {
         spinner.stop.store(true, .release);
         spinning.join();
     }
-    // Last, so they're released before joining it
     var s: Session = .{};
     defer s.end();
     try s.start();
@@ -218,7 +208,6 @@ test "stopping all holds the others, through a step too" {
     try s.watch(20);
     try testing.expectEqual(held, spinner.ticks.load(.monotonic));
 
-    // One more while they're held
     try debugger.set(outerAt(), .{}, by_a);
     debugger.remove(outerAt());
     debugger.resumeAll();
@@ -230,7 +219,6 @@ test "stopping all holds the others, through a step too" {
     try testing.expect(spinner.ticks.load(.monotonic) != held);
 }
 
-/// Where the spinner is once it's still.
 fn heldAt(s: *Session, spinner: *const Spinner) !u32 {
     for (0..400) |_| {
         const before = spinner.ticks.load(.monotonic);
@@ -302,7 +290,6 @@ test "over a call, then out" {
         try testing.expectEqual(call.after, context.ipOf(&over.cpu));
         try testing.expectEqual(called + 1, calls.load(.monotonic));
 
-        // Not a call, so one instruction
         try debugger.@"resume"(over.id, .over, 0);
         const next = try s.next();
         try testing.expectEqual(call.after + lengthAt(call.after), context.ipOf(&next.cpu));
@@ -336,7 +323,6 @@ test "to an address, and on from another" {
     try debugger.setCpu(there.id, &cpu);
     try testing.expectEqual(call.after, context.ipOf(&(try s.stopped())[0].cpu));
 
-    // Past the call, so `target` never runs
     const called = calls.load(.monotonic);
     try debugger.@"resume"(there.id, .run, 0);
     t.join();
@@ -389,7 +375,6 @@ test "they come and go while threads run through them" {
 const Crash = struct {
     ctx: context.CONTEXT align(16),
 
-    /// It went on.
     went: ?bool = null,
 
     fn init(address: usize) Crash {
@@ -406,7 +391,6 @@ const Crash = struct {
 };
 
 test "a crash stops till it's told what to do" {
-    // Nobody's asking
     var early: Crash = .init(targetAt());
     early.run();
     try testing.expectEqual(false, early.went);

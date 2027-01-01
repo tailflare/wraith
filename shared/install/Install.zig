@@ -168,7 +168,7 @@ pub fn clean(i: Install, a: std.mem.Allocator, io: std.Io) error{OutOfMemory}!vo
         const prefix = try std.fmt.allocPrint(a, "{s}.old", .{std.fs.path.basename(path)});
         for (try listed(a, io, folder, .file)) |name| if (std.mem.startsWith(u8, name, prefix)) {
             std.Io.Dir.cwd().deleteFile(io, try std.fs.path.join(a, &.{ folder, name })) catch {};
-        };
+        }
     }
 }
 

@@ -40,7 +40,7 @@ pub fn get(cpu: *const W.Cpu, i: usize) Value {
     inline for (names, 0..) |name, n| if (n == i) {
         const x = @field(cpu, name);
         return if (@TypeOf(x) == W.Xmm) .{ .xmm = x } else .{ .whole = @intCast(x) };
-    };
+    }
     unreachable;
 }
 
@@ -67,7 +67,7 @@ pub fn read(cpu: *W.Cpu, i: usize, text: []const u8) error{NotOne}!void {
         if (@TypeOf(to.*) == W.Xmm) return lanes.read(text, lanes.formOf(to), to);
         to.* = @intCast(hex(text) orelse return error.NotOne);
         return;
-    };
+    }
     unreachable;
 }
 

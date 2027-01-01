@@ -851,7 +851,7 @@ fn gamesOf(r: *Running, a: std.mem.Allocator, folder: []const u8, games: [2]?[]c
     for (games, &copies) |at, *copy| if (at) |from| {
         copy.* = try std.fs.path.join(a, &.{ r.home, folder, std.fs.path.basename(from) });
         try std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), copy.*.?, testing.io, .{ .make_path = true });
-    };
+    }
     return copies;
 }
 
@@ -908,7 +908,7 @@ test "into a game and out again, at each bitness built" {
         while (modules.next()) |name| for ([_][]const u8{ "d3d", "dxgi", "opengl32", "vulkan" }) |drawing| if (std.ascii.startsWithIgnoreCase(name, drawing)) {
             std.debug.print("{s} loaded\n", .{name});
             return error.TestUnexpectedResult;
-        };
+        }
 
         // In already, so it reloads
         try testing.expect((try rt.await(cli.io(), daemon.inject(pid, false, null))).reloaded);
@@ -946,7 +946,7 @@ test "a plugin draws on a game's frames, which go on once Wraith's out" {
     var native: [2][]const u8 = .{ "", "" };
     for ([_]?[]const u8{ fakeAt("x64"), fakeAt("x86") }, &native) |at, *path| if (at) |p| {
         path.* = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, p, a);
-    };
+    }
     try r.write("fake", "plugin.skry",
         \\namespace Example;
         \\const plugin: Wraith.Plugin = {{ title: "Example", version: "1.0.0", id: "example.fake", native: {{ x64: {f}, x86: {f} }} }};
@@ -1196,7 +1196,7 @@ test "games started with Wraith in, or waited for" {
     for (games, &copies) |at, *copy| if (at) |from| {
         copy.* = try std.fs.path.join(a, &.{ folder, try std.fmt.allocPrint(a, "waited_{s}", .{std.fs.path.basename(from)}) });
         try std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), copy.*.?, testing.io, .{ .make_path = true });
-    };
+    }
     const exe = (copies[0] orelse copies[1]).?;
     // By name, `.exe` left off
     const name = std.fs.path.stem(exe);

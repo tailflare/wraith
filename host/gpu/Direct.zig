@@ -1,4 +1,4 @@
-//! Writes down what a game's context does as it's called. Under the taking's lock.
+//! Records a game's context as it's called. Call with the capture's lock held.
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
@@ -7,35 +7,32 @@ const W = @import("wraith").Wraith;
 
 const none = Frame.none;
 
-/// A level of a texture that's read or written.
 pub const Place = struct { handle: u64, level: u32 = 0, layer: u32 = 0 };
 
-/// `Uses` has `taking`, `a` and `copyOf`, and can have `markOn` for a clock on another context and `submit`, which runs what's been called.
+/// `Uses` has `taking`, `a` and `copyOf`. It can have `markOn`, for a clock on another context, and `submit`, which runs the calls so far.
 pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type) type {
     return struct {
         const Self = @This();
 
         frame: ?*Frame = null,
 
-        /// The game's names for what it's in, the innermost last.
+        /// The game's group names, innermost last.
         names: std.ArrayList([]const u8) = .empty,
 
-        /// The first command of those like the last, whose time's being told, or `none`.
+        /// The first of a run of alike commands being timed, or `none`.
         run: u32 = none,
 
-        /// Leaves `frame`.
         pub fn clear(l: *Self, a: std.mem.Allocator) void {
             for (l.names.items) |n| a.free(n);
             l.names.deinit(a);
             l.* = .{};
         }
 
-        /// Not all of it's known.
         pub fn lose(l: *Self) void {
             l.frame.?.missed += 1;
         }
 
-        /// Its textures are the frame's from `first` on. `time` it once the rest is filled in.
+        /// Its textures are the frame's from `first` on. Fill in the rest, then call `time`.
         pub fn note(l: *Self, u: *Uses, context: Context, it: W.DrawnCommand, targets: []const W.DrawnTarget, first: usize) !*Frame.Command {
             const f = l.frame.?;
             const c = try f.commands.addOne(f.arena.allocator());
@@ -48,12 +45,12 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
                 .rate = std.time.ns_per_s,
             };
             l.copyAfter(u, context, 1);
-            // Another's are copied as it's run
+            // Another frame's reads are copied when it's run
             if (f == u.taking.frame) l.copyReads(u, context, f.commands.items.len - 1);
             return c;
         }
 
-        /// Copies what its commands from `first` on read, before they're done.
+        /// Copies what the commands from `first` on read, before they run.
         pub fn copyReads(l: *Self, u: *Uses, context: Context, first: usize) void {
             const s = if (u.taking.saving) |*x| x else return;
             s.copyReads(u.a, l.frame.?, first, &u.of().seen, Reads{ .l = l, .u = u, .context = context }) catch l.lose();
@@ -65,7 +62,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             context: Context,
 
             pub fn copy(r: Reads, s: *Taking.Saving, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
-                // So copying isn't in its time
+                // Not counting the copying
                 if (r.l.run != none) {
                     r.l.endRun(r.u, r.context);
                     r.l.submit(r.u, r.context);
@@ -74,7 +71,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             }
         };
 
-        /// One that isn't a draw.
+        /// Adds a command that isn't a draw.
         pub fn noteMove(l: *Self, u: *Uses, context: Context, it: W.DrawnCommand, targets: []const W.DrawnTarget, read: ?Place, written: ?Place) !void {
             const f = l.frame.?;
             const first = f.textures.items.len;
@@ -84,7 +81,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             l.time(u, context);
         }
 
-        /// Copies what a pass left, if it ended before the last `after` commands.
+        /// Copies what a pass wrote, if it ended before the last `after` commands.
         pub fn copyAfter(l: *Self, u: *Uses, context: Context, after: usize) void {
             const s = if (u.taking.saving) |*x| x else return;
             if (!s.pictures) return;
@@ -92,7 +89,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             const had = f.ended(after) catch return;
             if (had.len == 0) return;
             const all = f.arena.allocator().alloc(Frame.Copy, had.len) catch return;
-            // So copying isn't in its time
+            // Not counting the copying
             l.endRun(u, context);
             l.submit(u, context);
             for (all, had) |*to, *t| {
@@ -103,7 +100,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             f.commands.items[f.commands.items.len - after - 1].copies = all;
         }
 
-        /// Copied, unless the last command has it too.
+        /// Copied, unless the last command has the same.
         fn name(l: *const Self) ![]const u8 {
             const its = l.names.getLastOrNull() orelse return "";
             const all = l.frame.?.commands.items;
@@ -111,7 +108,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             return l.frame.?.arena.allocator().dupe(u8, its);
         }
 
-        /// Has the last command timed, together with those like it right before.
+        /// Times the last command together with the alike ones right before it.
         pub fn time(l: *Self, u: *Uses, context: Context) void {
             const clock = u.taking.clock orelse return;
             const all = l.frame.?.commands.items;
@@ -135,7 +132,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
             return (if (@hasDecl(Uses, "markOn")) Uses.markOn(clock, context) else clock.mark(context)) orelse none;
         }
 
-        /// Around a run, or the GPU can get its first mark early and count its wait.
+        /// Around a run, or the GPU can write its first mark early and count its wait.
         fn submit(l: *const Self, u: *Uses, context: Context) void {
             if (@hasDecl(Uses, "submit")) u.submit(l, context);
         }
@@ -156,7 +153,7 @@ pub fn Direct(comptime Uses: type, comptime Taking: type, comptime Context: type
         }
 
         pub fn pop(l: *Self, a: std.mem.Allocator) void {
-            // It can have begun before the frame did
+            // The group may have begun before the frame
             a.free(l.names.pop() orelse return);
         }
     };

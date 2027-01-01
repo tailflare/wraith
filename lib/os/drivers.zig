@@ -1,11 +1,9 @@
-//! Kernel drivers.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 const F = sys.Win32.Foundation;
 const Services = sys.Win32.System.Services;
 
-/// Names of the drivers running now. `freeNames` them.
+/// Free with `freeNames`.
 pub fn runningAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]const []const u8 {
     return list(gpa, 64 * 1024);
 }
@@ -25,7 +23,7 @@ fn list(gpa: std.mem.Allocator, first_size: usize) error{ OutOfMemory, Unexpecte
         for (names.items) |n| gpa.free(n);
         names.deinit(gpa);
     }
-    // Read in chunks, as the reported size can be too small and retrying could loop forever
+    // In chunks, as the reported size can be too small and retrying could loop forever
     var resume_at: u32 = 0;
     for (0..4096) |_| {
         var needed: u32 = 0;
@@ -67,7 +65,7 @@ const tests = struct {
         const gpa = std.testing.allocator;
         const all = try runningAlloc(gpa);
         defer freeNames(gpa, all);
-        // Smaller than one entry, so it grows too
+        // Smaller than an entry, so it must grow
         const bit = try list(gpa, 16);
         defer freeNames(gpa, bit);
         // Drivers can start or stop between the two

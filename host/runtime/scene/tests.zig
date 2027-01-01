@@ -876,7 +876,7 @@ test "an entity in a component is edited as one, with what it's to have" {
         for (t.held.kinds()) |*k| if (std.mem.eql(u8, k.name.slice(), "Example.Follow")) {
             try testing.expectEqual(1, k.has.len);
             try testing.expectEqualStrings("Example.Health", k.has.slice()[0].slice());
-        };
+        }
         try testing.expectEqual(3, v.len);
         for (v) |*x| try testing.expect(x.value.get().?.entity.get() == null and x.isDefault);
         try testing.expect(!v[0].optional and v[1].optional and v[2].optional);
@@ -1112,7 +1112,7 @@ test "entities are listed on another thread as they come and go, without the sce
                 if (all.len == 0 or all[0].entity != game) l.wrong += 1;
                 for (all[1..]) |x| if (x.parent != game or !std.mem.eql(u8, x.plugin.slice(), l.id)) {
                     l.wrong += 1;
-                };
+                }
                 _ = l.lists.fetchAdd(1, .release);
             }
         }
@@ -3730,7 +3730,7 @@ const Puppet = struct {
         for (want, p.arrays[p.at]) |x, y| if (!x.approxEql(y, 1e-4)) {
             std.debug.print("{any}\nnot\n{any}\n", .{ p.arrays[p.at], want });
             return error.TestExpectedEqual;
-        };
+        }
     }
 
     fn override(p: *const Puppet, mode: W.Held, y: f64) W.BoneOverride {

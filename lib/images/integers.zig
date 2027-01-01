@@ -1,4 +1,4 @@
-//! Integer formats as floats, which texzel doesn't decode.
+//! Integer formats as floats, which texzel lacks.
 
 const std = @import("std");
 const texzel = @import("texzel");
@@ -7,7 +7,7 @@ const core = texzel.core;
 const Float = texzel.pixel_formats.RGBA32F;
 const Raw = core.RawImageData(Float);
 
-/// Each value as it is, grey if there's one channel. Unsupported for packed ones.
+/// Unscaled, with one channel as grey. Unsupported for packed formats.
 pub fn decode(a: std.mem.Allocator, format: core.Format, size: core.Dimensions, bytes: []const u8) error{ OutOfMemory, Unsupported }!*Raw {
     const info = format.info() orelse return error.Unsupported;
     const layout = switch (info.layout) {

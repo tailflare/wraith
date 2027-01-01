@@ -66,7 +66,7 @@ pub fn gone(d: *Details, ctx: *const anyopaque) void {
     for (d.all.items, 0..) |one, i| if (one.ctx == ctx) {
         _ = d.all.orderedRemove(i);
         return;
-    };
+    }
 }
 
 /// Call each frame it's visible. Whether it has to be built again.

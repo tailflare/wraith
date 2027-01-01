@@ -1,4 +1,4 @@
-//! OpenGL. Blocks display mode changes and makes the window borderless instead.
+//! Hooks OpenGL's presents. Blocks display mode changes and makes the window borderless instead.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -22,7 +22,7 @@ const F = sys.Win32.Foundation;
 const Result = Gdi.DISP_CHANGE;
 const Flags = Gdi.CDS_TYPE;
 
-/// Nested calls on a thread, so one wrapped by another is only reported once.
+/// Nested calls on a thread, so a wrapped swap is only reported once.
 var swaps: os.thread.Count = .{};
 
 var changes: os.thread.Count = .{};
@@ -38,7 +38,7 @@ const ChangeA = hook.Method(Path.onChangeA);
 
 const methods = .{ .SwapBuffers = SwapBuffers, .CreateContext = CreateContext, .ChangeExW = ChangeExW, .ChangeExA = ChangeExA, .ChangeW = ChangeW, .ChangeA = ChangeA };
 
-/// One at a time, as what `hook.Method` keeps is static.
+/// Only one can exist, as `hook.Method` has static state.
 pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
@@ -49,7 +49,7 @@ pub const Path = struct {
     /// A mode is being faked, until the game restores the desktop's.
     faking: os.atomic.Value(bool) = .init(false),
 
-    /// The game's window when it last swapped, to see when that's moved.
+    /// The game's window at its last swap, to notice when it moves.
     was: struct { window: ?window.Handle = null, rect: math.Rect = .{} } = .{},
 
     /// SDL has been told not to minimize the game.
@@ -62,7 +62,7 @@ pub const Path = struct {
         return make(gpa, listener, false);
     }
 
-    /// Like `create`, knowing from the previous runtime whether a fullscreen mode was blocked.
+    /// Like `create`, with the previous runtime's state: whether a fullscreen mode was blocked.
     pub fn createFrom(gpa: std.mem.Allocator, listener: presents.Listener, from: Reader) !*Path {
         return make(gpa, listener, from.one(bool, "opengl.faking") orelse false);
     }
@@ -80,7 +80,7 @@ pub const Path = struct {
         p.tellSdl();
         _ = try SwapBuffers.add(p, swap, root.hooking);
         if (os.module.findExport(dll, "wglCreateContext")) |at| _ = CreateContext.add(p, at, root.hooking) catch |err| log.warn("can't hook wglCreateContext: {t}", .{err});
-        // Without one, fullscreen through it changes the display mode, as it did before
+        // If a hook fails, that function still changes the display mode
         inline for (.{ ChangeExW, ChangeExA, ChangeW, ChangeA }, .{ "ChangeDisplaySettingsExW", "ChangeDisplaySettingsExA", "ChangeDisplaySettingsW", "ChangeDisplaySettingsA" }) |M, name| {
             _ = M.add(p, @intFromPtr(@field(Gdi, name)), root.hooking) catch |err| log.warn("can't hook " ++ name ++ ": {t}", .{err});
         }
@@ -91,7 +91,7 @@ pub const Path = struct {
         p.tracker.enable();
     }
 
-    /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+    /// Waits for calls in flight. False if one is stuck, with nothing freed.
     pub fn destroy(p: *Path) bool {
         if (!handed.remove(methods)) return false;
         p.tracker.deinit();
@@ -99,7 +99,7 @@ pub const Path = struct {
         return true;
     }
 
-    /// Any it makes another way needs one of these first.
+    /// Every other way to make a context needs one of these first.
     fn onCreateContext(p: *Path, original: Gl.wglCreateContext_fn, dc: Gdi.HDC) Gl.HGLRC {
         if (!root.isOurs()) {
             p.tellSdl();
@@ -111,16 +111,16 @@ pub const Path = struct {
     fn onSwapBuffers(p: *Path, original: Gl.wglSwapBuffers_fn, dc: Gdi.HDC) F.BOOL {
         const outer = swaps.enter() == 1;
         defer _ = swaps.leave();
-        // Ours, like a window's of the UI, is never the game's frame
+        // Our own windows, like the UI's, are never the game's frame
         const w = sys.opt(Gdi.WindowFromDC(dc));
         if (!outer or (w != null and presents.our_windows.contains(w.?))) return original(dc);
         // The swapping thread has its context current. Without one we can't draw
         const context = sys.opt(devices.wgl("wglGetCurrentContext").?()) orelse return original(dc);
-        // After the game's own placing of its window, which follows the mode change
+        // Games place their window after the mode change
         const pending: Pending = @bitCast(p.pending.swap(@bitCast(Pending{}), .acq_rel));
         if (pending.set) if (w) |x| {
             _ = window.makeBorderless(x, pending.width, pending.height, .{ .overhang = true });
-        };
+        }
         if (w) |x| {
             const rect = window.outerRect(x);
             if (p.was.window != x or !std.meta.eql(p.was.rect, rect)) {
@@ -136,7 +136,7 @@ pub const Path = struct {
         return original(dc);
     }
 
-    /// NVIDIA's driver makes a window that covers its monitor exactly fullscreen, unasked.
+    /// NVIDIA's driver turns a window that exactly covers its monitor into fullscreen by itself.
     fn keepWindowed(w: ?window.Handle) void {
         const x = w orelse return;
         if (!presents.fullscreen.get().borderless or presents.our_windows.contains(x)) return;
@@ -156,13 +156,13 @@ pub const Path = struct {
     fn refused(p: *Path, mode: anytype, flags: Flags) ?Result {
         if (changes.get() != 1 or flags.CDS_TEST or !presents.fullscreen.get().borderless) return null;
         const m = mode orelse {
-            // Back to the desktop's, which it never left. Its window's its own to put back
+            // Back to the desktop's mode, which never changed. The game restores its own window
             if (!p.faking.swap(false, .acq_rel)) return null;
             p.pending.store(@bitCast(Pending{}), .release);
             return .DISP_CHANGE_SUCCESSFUL;
         };
         if (!flags.CDS_FULLSCREEN) return null;
-        // Older ones are shorter
+        // Older versions of the struct are shorter
         if (m.dmSize < @offsetOf(@TypeOf(m.*), "dmPelsHeight") + @sizeOf(u32)) return null;
         const size: Pending = .{
             .width = if (m.dmFields.DM_PELSWIDTH) m.dmPelsWidth else 0,
@@ -206,7 +206,6 @@ pub const Path = struct {
 
         pub const noun = "context";
 
-        /// The one being swapped.
         dc: Gdi.HDC = sys.none(Gdi.HDC),
 
         pub fn windowOf(source: Source, _: Key) ?window.Handle {
@@ -237,19 +236,18 @@ pub const Path = struct {
         const pixel_type_arb = 0x2013;
         const type_float_arb = 0x21A0;
 
-        /// What Windows' own description leaves out, if the driver says.
+        /// A pixel format attribute Windows' own description leaves out. Null if the driver doesn't say.
         fn attribute(dc: Gdi.HDC, index: i32, which: i32) ?i32 {
             const get: *const fn (Gdi.HDC, i32, i32, u32, *const i32, *i32) callconv(.winapi) F.BOOL = @ptrCast(extension("wglGetPixelFormatAttribivARB") orelse return null);
             var value: i32 = 0;
             return if (sys.ok(get(dc, index, 0, 1, &which, &value))) value else null;
         }
 
-        /// The current context's.
+        /// A function of the current context's.
         fn extension(name: [*:0]const u8) ?*const anyopaque {
             return @ptrCast(devices.wgl("wglGetProcAddress").?(name));
         }
 
-        /// Its back buffer is its window's size.
         pub fn measure(_: Source, _: Key, f: *presents.Frame) void {
             // Negative also waits, except for late frames
             if (extension("wglGetSwapIntervalEXT")) |get| f.interval = .from(@abs(@as(*const fn () callconv(.winapi) i32, @ptrCast(get))()));
@@ -257,7 +255,7 @@ pub const Path = struct {
             f.size = size;
         }
 
-        /// Its handles aren't counted.
+        /// OpenGL's handles have no references to release.
         pub fn release(_: *const presents.Frame) void {}
     };
 };
@@ -358,18 +356,16 @@ const tests = struct {
         try h.init();
         defer h.deinit();
 
-        // One no display has, which Windows would refuse
         var mode: Gdi.DEVMODEW = .{ .dmSize = @sizeOf(Gdi.DEVMODEW), .dmFields = .{ .DM_PELSWIDTH = true, .DM_PELSHEIGHT = true }, .dmPelsWidth = 323, .dmPelsHeight = 77 };
         const go: Flags = .{ .CDS_FULLSCREEN = true };
         const none = sys.none(F.HWND);
         try testing.expectEqual(.DISP_CHANGE_SUCCESSFUL, Gdi.ChangeDisplaySettingsExW(null, &mode, none, go, null));
         _ = c.swap();
         try testing.expectEqual(math.Size{ .width = 323, .height = 77 }, try settled(c.window, 323));
-        // Put back, which never changed
         try testing.expectEqual(.DISP_CHANGE_SUCCESSFUL, Gdi.ChangeDisplaySettingsA(null, .{}));
         try testing.expect(!h.path.faking.load(.acquire));
 
-        // No size, so over the monitor, hanging a pixel off its top
+        // No size, so it covers the monitor, one pixel over its top
         var info: Gdi.MONITORINFO = .{ .cbSize = @sizeOf(Gdi.MONITORINFO) };
         try testing.expect(sys.ok(Gdi.GetMonitorInfoW(Gdi.MonitorFromWindow(c.window, .MONITOR_DEFAULTTONEAREST), &info)));
         const monitor = info.rcMonitor;
@@ -383,7 +379,6 @@ const tests = struct {
 
         // A remote session's display takes any size
         if (os.sys.Win32.UI.WindowsAndMessaging.GetSystemMetrics(.SM_REMOTESESSION) != 0) return;
-        // Not if it should stay fullscreen, so Windows refuses it
         mode.dmFields = .{ .DM_PELSWIDTH = true, .DM_PELSHEIGHT = true };
         presents.fullscreen.set(.{ .borderless = false });
         defer presents.fullscreen.set(.{});
@@ -403,12 +398,11 @@ const tests = struct {
         try testing.expectEqual(over, window.outerRect(w));
         _ = c.swap();
         try testing.expectEqual(over, window.outerRect(w));
-        // The game puts it back
         _ = cover(w);
         _ = c.swap();
         try testing.expectEqual(over, window.outerRect(w));
 
-        // Smaller ones, and any if it's to stay fullscreen, are left be
+        // Smaller windows are left alone, and so is any window with borderless off
         _ = window.setSize(w, .{ .width = 300, .height = 200 });
         const small = window.outerRect(w);
         _ = c.swap();
@@ -437,13 +431,11 @@ const tests = struct {
         return sys.Win32.System.Environment.GetEnvironmentVariableW(sdl_minimizes, &value[0], value.len) == 1 and value[0] == '0';
     }
 
-    /// Makes `w` cover its monitor exactly, as games do.
     fn cover(w: window.Handle) math.Rect {
         _ = window.makeBorderless(w, 0, 0, .{});
         return window.outerRect(w);
     }
 
-    /// Its size once it's `width` wide, as it isn't waited for.
     fn settled(w: window.Handle, width: u32) !math.Size {
         for (0..100) |_| {
             const size = window.clientSize(w);

@@ -1,4 +1,4 @@
-//! Copies a 32-bit exe and its PDB, set to take 4 GB of addresses, which Zig has no option for.
+//! Copies a 32-bit exe and its PDB, letting it use 4 GB. Zig has no option for it.
 
 const std = @import("std");
 

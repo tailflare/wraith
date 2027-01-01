@@ -1,4 +1,4 @@
-//! What an OpenGL draw is given in place of the game's textures and colors.
+//! Replaces the game's textures and colors for a draw.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -12,12 +12,10 @@ const integer = calls.integer;
 const isOn = calls.isOn;
 const turn = calls.turn;
 
-/// One magenta pixel, which what's marked is drawn with.
+/// One magenta pixel, for marked draws.
 pub const Flat = struct {
-    /// 0 until it's needed.
     name: u32 = 0,
 
-    /// 0 if it can't be made.
     pub fn take(f: *Flat, b: *const Bindings) u32 {
         if (f.name != 0) return f.name;
         gl("glGenTextures")(1, &f.name);
@@ -28,14 +26,14 @@ pub const Flat = struct {
         return f.name;
     }
 
-    /// With the context current.
+    /// Its context must be current.
     pub fn drop(f: *Flat) void {
         if (f.name != 0) gl("glDeleteTextures")(1, &f.name);
         f.name = 0;
     }
 };
 
-/// Puts what's in place of the game's where those are. False if nothing is.
+/// Binds replacements where the game's textures are. False if there are none.
 pub fn replace(b: *const Bindings, replaced: *Replaced) bool {
     if (!replaced.isAny()) return false;
     var any = false;
@@ -65,7 +63,7 @@ fn isSrgb(b: *const Bindings, texture: u64) bool {
 
 const Making = struct { b: *const Bindings, theirs: u32 };
 
-/// Read as the game's is, as that's part of a texture here.
+/// Copies the game's sampling settings, as OpenGL keeps them in the texture.
 fn makeTexture(m: Making, pixels: *const Replaced.Picture, srgb: bool) ?Replaced.Object {
     const b = m.b;
     const as: struct { i32, u32 } = switch (pixels.format) {
@@ -101,7 +99,7 @@ fn freeTexture(o: Replaced.Object) void {
     gl("glDeleteTextures")(1, &name);
 }
 
-/// What the game had for filling a texture, with ours set.
+/// The game's state while we fill a texture.
 const Room = struct {
     texture: u32,
     buffer: u32,
@@ -128,7 +126,6 @@ const Room = struct {
     }
 };
 
-/// What the game had for what a draw writes.
 pub const Output = struct {
     masks: [most][4]u8 = @splat(@splat(0)),
     count: usize = 1,
@@ -167,24 +164,23 @@ pub const Output = struct {
         b.does.glStencilMaskSeparate.?(Gl.GL_BACK, o.stencil[1]);
     }
 
-    /// Those of theirs that are in `which`.
+    /// Sets the game's color masks, limited to the channels in `which`.
     fn colors(o: *const Output, b: *const Bindings, which: [4]bool) void {
         for (o.masks[0..o.count], 0..) |theirs, i| {
             var mask: [4]u8 = undefined;
             for (&mask, theirs, which) |*to, x, on| to.* = if (on) x else 0;
-            // All at once first, as some drivers then answer wrongly with one at a time
+            // `glColorMask` first, as some drivers report wrong values after only `glColorMaski`
             if (i == 0) gl("glColorMask")(mask[0], mask[1], mask[2], mask[3]) else if (!std.meta.eql(theirs, o.masks[0])) b.does.glColorMaski.?(@intCast(i), mask[0], mask[1], mask[2], mask[3]);
         }
     }
 
-    /// Nothing's written.
     pub fn hide(_: *const Output) void {
         gl("glColorMask")(0, 0, 0, 0);
         gl("glDepthMask")(0);
         gl("glStencilMask")(0);
     }
 
-    /// For a draw that only takes the green out. False if it can't be drawn twice.
+    /// Makes a draw only clear green. False if the draw can't run twice.
     pub fn clearGreen(o: *const Output, b: *const Bindings) bool {
         if (b.version >= 40 and integer(Gl.GL_TRANSFORM_FEEDBACK_ACTIVE) != 0) return false;
         if (isFloat(b)) return false;
@@ -195,14 +191,14 @@ pub const Output = struct {
         return true;
     }
 
-    /// For one that fills the rest. A float target takes the game's own instead.
+    /// Makes a draw fill the other channels. A float target gets the game's own colors.
     pub fn setOthers(o: *const Output, b: *const Bindings) void {
         o.fill(Gl.GL_SET);
         o.depths(b);
         o.colors(b, .{ true, false, true, true });
     }
 
-    /// sRGB would have it do nothing.
+    /// Turns sRGB off, as logic ops do nothing with it on.
     fn fill(o: *const Output, op: u32) void {
         if (o.srgb) turn(Gl.GL_FRAMEBUFFER_SRGB, false);
         turn(Gl.GL_COLOR_LOGIC_OP, true);
@@ -210,7 +206,7 @@ pub const Output = struct {
     }
 };
 
-/// Whether what's drawn to first has float colors, which a logic op leaves alone.
+/// The first target has float colors, which logic ops don't affect.
 fn isFloat(b: *const Bindings) bool {
     if (!b.hasTargets() or integer(Gl.GL_DRAW_FRAMEBUFFER_BINDING) == 0) return false;
     const about = b.does.glGetFramebufferAttachmentParameteriv.?;

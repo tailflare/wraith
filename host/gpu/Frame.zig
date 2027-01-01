@@ -1,4 +1,4 @@
-//! What a game drew in one frame, as its lists were given to the graphics card.
+//! What a game drew in one frame, in the order the GPU got it.
 
 const std = @import("std");
 const Point = @import("Point.zig");
@@ -10,26 +10,23 @@ const Frame = @This();
 arena: std.heap.ArenaAllocator,
 commands: std.ArrayList(Command) = .empty,
 
-/// Of every command.
 textures: std.ArrayList(W.DrawnTexture) = .empty,
 
-/// What was drawn into, each once.
 targets: std.ArrayList([]const W.DrawnTarget) = .empty,
 
 programs: std.ArrayList(Drawer) = .empty,
 
-/// Their places by handle.
+/// Indices into `programs`, by a hash of the handles.
 known: std.hash_map.Auto(u64, u32) = .empty,
 
-/// Lists begun before it was taken.
+/// Command lists begun before the capture, or that couldn't be recorded.
 missed: u32 = 0,
 
-/// Once it's `finish`ed.
+/// Set by `finish`.
 passes: []W.DrawnPass = &.{},
 
 given: []W.DrawnCommand = &.{},
 
-/// Whatever there's none of.
 pub const none = std.math.maxInt(u32);
 
 pub const Span = struct { first: u32 = 0, count: u32 = 0 };
@@ -37,66 +34,58 @@ pub const Span = struct { first: u32 = 0, count: u32 = 0 };
 pub const Command = struct {
     it: W.DrawnCommand,
 
-    /// Its place in `targets`, or `none`.
+    /// Index into `targets`, or `none`.
     targets: u32 = none,
 
-    /// In `textures`.
     textures: Span = .{},
 
-    /// Its place in `programs`, or `none`.
+    /// Index into `programs`, or `none`.
     program: u32 = none,
 
-    /// Null for what doesn't draw, or if it isn't known.
     state: ?W.DrawState = null,
 
-    /// The game's name for what it's part of.
     name: []const u8 = "",
 
-    /// Marks of the clock around it and those like it after it, or `none`.
+    /// Clock marks around it and the alike commands after it, or `none`.
     begin: u32 = none,
 
     end: u32 = none,
 
-    /// How many of its queue's ticks are a second.
+    /// Clock ticks per second.
     rate: u64 = 0,
 
-    /// Made right after it.
     copies: []const Copy = &.{},
 
-    /// Of what it reads, made right before it. Only what's changed since the last.
+    /// Copies of what it reads, made right before it if changed since the last.
     before: []const Copy = &.{},
 
     spots: Spots = .{},
 
-    /// A depth it's only tested against.
+    /// A depth target it tests against but doesn't write.
     tests: ?Tested = null,
 };
 
 pub const Tested = struct { handle: u64, layer: u32 };
 
-/// Which pixels it wrote.
 pub const Spots = struct {
-    /// Its number in their lists, or `none`.
+    /// The draw's number in the pixel lists, or `none`.
     draw: u32 = none,
 
-    /// Of what it was drawn into.
     size: [2]u32 = .{ 0, 0 },
 
-    /// Where it was drawn to.
     view: Point.Viewport = undefined,
 
-    /// Its rows start at the bottom.
+    /// Rows start at the bottom.
     is_up: bool = false,
 };
 
-/// Of what's in a target, and its number.
 pub const Copy = struct {
     handle: u64,
     level: u32,
     layer: u32,
     number: u32,
 
-    /// How often it had been written, for one that's only read, if every write's told of.
+    /// How often it had been written, if it's only read and every write is known.
     writes: ?u32 = null,
 
     pub fn isOf(c: *const Copy, target: anytype) bool {
@@ -104,7 +93,6 @@ pub const Copy = struct {
     }
 };
 
-/// What something's drawn with, whose shaders can each be by themselves.
 pub const Drawer = struct { handle: u64, shaders: []const W.SeenShader };
 
 pub fn create(a: std.mem.Allocator) error{OutOfMemory}!*Frame {
@@ -119,13 +107,12 @@ pub fn destroy(f: *Frame) void {
     a.destroy(f);
 }
 
-/// Empty again, to take the next.
 pub fn clear(f: *Frame) void {
     _ = f.arena.reset(.retain_capacity);
     f.* = .{ .arena = f.arena };
 }
 
-/// The place of `parts` in `programs`, or `none` for none.
+/// Added if new. `none` if empty.
 pub fn programOf(f: *Frame, parts: []const *const Program) error{OutOfMemory}!u32 {
     if (parts.len == 0) return none;
     var key = parts[0].handle;
@@ -140,7 +127,6 @@ pub fn programOf(f: *Frame, parts: []const *const Program) error{OutOfMemory}!u3
     return entry.value_ptr.*;
 }
 
-/// Adds all of `o`'s commands after its own.
 pub fn append(f: *Frame, o: *const Frame) error{OutOfMemory}!void {
     const a = f.arena.allocator();
     try f.commands.ensureUnusedCapacity(a, o.commands.items.len);
@@ -172,7 +158,7 @@ pub fn append(f: *Frame, o: *const Frame) error{OutOfMemory}!void {
     f.missed += o.missed;
 }
 
-/// The place of `targets`, copied if they're new.
+/// Copied in if new.
 pub fn intoOf(f: *Frame, targets: []const W.DrawnTarget) error{OutOfMemory}!u32 {
     if (targets.len == 0) return none;
     var i = f.targets.items.len;
@@ -201,7 +187,7 @@ fn has(f: *const Frame, targets: u32, one: *const W.DrawnTarget) bool {
     return false;
 }
 
-/// What a command does decides which pass it's in, if that isn't what it draws into.
+/// What decides a command's pass if its targets don't.
 const Apart = enum {
     into,
     compute,
@@ -219,13 +205,13 @@ const Apart = enum {
     }
 };
 
-/// Whether what draws into `had` is in the same pass as `next`, which draws into `into`.
+/// `next`, drawing into `into`, continues the pass of a `kind` that drew into `had`.
 pub fn goesOn(kind: W.DrawnKind, had: anytype, next: W.DrawnKind, into: @TypeOf(had)) bool {
     const was: Apart = .of(kind, had.len != 0);
     const is: Apart = .of(next, into.len != 0);
     if (was != .into or is != .into) return was == is and is != .unknown;
     if (had.len == 0 or had.len > into.len) return false;
-    // It may have been cleared for that, or have been a pass of its own
+    // The clear may be for this draw, or a pass of its own
     if (next != .draw and !(next == .clear and kind == .clear)) return false;
     if (!(next == .draw and kind == .clear) and had.len != into.len) return false;
     for (had) |*x| for (into) |*y| {
@@ -239,13 +225,12 @@ fn intoAt(f: *const Frame, i: usize) []const W.DrawnTarget {
     return if (c.targets == none) &.{} else f.targets.items[c.targets];
 }
 
-/// Whether the command after `i` is in its pass.
 fn goesOnAfter(f: *const Frame, i: usize) bool {
     const all = f.commands.items;
     return goesOn(all[i].it.kind, f.intoAt(i), all[i + 1].it.kind, f.intoAt(i + 1));
 }
 
-/// What the pass that ended before the last `after` commands wrote. Empty if it hasn't ended, or that's been copied.
+/// Empty if the pass hasn't ended, or was already copied.
 pub fn ended(f: *Frame, after: usize) error{OutOfMemory}![]const W.DrawnTarget {
     const all = f.commands.items;
     if (all.len <= after) return &.{};
@@ -261,17 +246,17 @@ pub fn ended(f: *Frame, after: usize) error{OutOfMemory}![]const W.DrawnTarget {
             for (out.items) |*o| {
                 if (o.handle == t.handle) break;
             } else try out.append(a, .{ .handle = t.handle, .size = .{ .width = 0, .height = 0 }, .format = .from("") });
-        };
+        }
         if (i == 0 or all[i - 1].copies.len != 0 or !f.goesOnAfter(i - 1)) return out.items;
     }
 }
 
-/// Whether there's a copy of it as its pass ends. Only the biggest level's shown.
+/// Copied when its pass ends. Only the largest level is shown.
 pub fn isLeft(t: *const W.DrawnTexture) bool {
     return t.written and t.level == 0;
 }
 
-/// The last copy of what's in `handle` in `count` commands from `first` on.
+/// The last copy of `handle` in the `count` commands from `first` on.
 pub fn copyOf(f: *const Frame, first: u32, count: u32, handle: u64) ?u32 {
     var i = first + count;
     while (i > first) {
@@ -282,12 +267,12 @@ pub fn copyOf(f: *const Frame, first: u32, count: u32, handle: u64) ?u32 {
     return null;
 }
 
-/// The copy of what `handle` had as pass `pass` ended. Null if it isn't known.
+/// `handle` as it was when `pass` ended.
 pub fn copyAfter(f: *const Frame, pass: u32, handle: u64) ?u32 {
     if (pass >= f.passes.len) return null;
     const end = f.passes[pass].first + f.passes[pass].count;
     if (f.copyOf(0, end, handle)) |n| return n;
-    // It's still as the first to use it finds it, unless that writes it
+    // Otherwise it's unchanged until its next use, unless that writes it
     for (f.commands.items[end..]) |*c| {
         for (c.before) |*x| if (x.handle == handle) return x.number;
         for (c.copies) |*x| if (x.handle == handle) return null;
@@ -295,15 +280,14 @@ pub fn copyAfter(f: *const Frame, pass: u32, handle: u64) ?u32 {
     return null;
 }
 
-/// The numbers `copyAfter` can give, in `a`.
+/// What `copyAfter` can return, allocated with `a`.
 pub fn shown(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}!std.hash_map.Auto(u32, void) {
     var out: std.hash_map.Auto(u32, void) = .empty;
     errdefer out.deinit(a);
     var parts = f.eachPass();
     while (parts.next()) |p| for (f.commands.items[p.first..][0..p.count]) |*one| for ([_][]const Copy{ one.before, one.copies }) |all| for (all) |x| {
         if (f.copyOf(p.first, p.count, x.handle)) |n| try out.put(a, n, {});
-    };
-    // What passes before the first use show
+    }
     var used: std.hash_map.Auto(u64, void) = .empty;
     defer used.deinit(a);
     for (f.commands.items) |*c| {
@@ -313,7 +297,7 @@ pub fn shown(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}!std.hash_
     return out;
 }
 
-/// Every mark the clock has to tell, in order. In `a`.
+/// Every clock mark to read, in order, allocated with `a`.
 pub fn marks(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}![]u32 {
     var out: std.ArrayList(u32) = .empty;
     errdefer out.deinit(a);
@@ -326,12 +310,11 @@ pub fn marks(f: *const Frame, a: std.mem.Allocator) error{OutOfMemory}![]u32 {
     for (out.items) |x| if (n == 0 or out.items[n - 1] != x) {
         out.items[n] = x;
         n += 1;
-    };
+    }
     out.items.len = n;
     return out.toOwnedSlice(a);
 }
 
-/// What it does decides which pass it's in.
 const Group = union(enum) { into: u32, compute, copies, unknown };
 
 fn groupOf(f: *const Frame, i: usize) Group {
@@ -340,7 +323,6 @@ fn groupOf(f: *const Frame, i: usize) Group {
         .draw => .{ .into = c.targets },
         .clear => clear: {
             if (c.targets == none) break :clear .compute;
-            // With what it's cleared for, if that's next
             const cleared = &f.targets.items[c.targets][0];
             const next = for (f.commands.items[i + 1 ..]) |*x| {
                 if (x.it.kind != .clear or x.targets == none) break x;
@@ -355,10 +337,9 @@ fn groupOf(f: *const Frame, i: usize) Group {
     };
 }
 
-/// The commands of one pass, and its place in `targets` or `none`.
+/// The commands of one pass, and its index in `targets` or `none`.
 pub const Part = struct { first: u32, count: u32, into: u32 };
 
-/// Its passes in order.
 pub const Parts = struct {
     f: *const Frame,
     at: u32 = 0,
@@ -371,7 +352,6 @@ pub const Parts = struct {
         p.at += 1;
         while (p.at < all.len) : (p.at += 1) {
             const c = &all[p.at];
-            // What's cleared as it's drawn into
             const is_cleared = c.it.kind == .clear and c.targets != none and group == .into and p.f.has(group.into, &p.f.targets.items[c.targets][0]);
             if (!is_cleared and !std.meta.eql(p.f.groupOf(p.at), group)) break;
         }
@@ -383,7 +363,7 @@ pub fn eachPass(f: *const Frame) Parts {
     return .{ .f = f };
 }
 
-/// Splits it into passes, with what `times` says of each mark. Nothing's added after.
+/// Splits it into passes. Add nothing after this.
 pub fn finish(f: *Frame, times: []const u64) error{OutOfMemory}!void {
     const a = f.arena.allocator();
     var out: std.ArrayList(W.DrawnPass) = .empty;
@@ -403,12 +383,12 @@ pub fn finish(f: *Frame, times: []const u64) error{OutOfMemory}!void {
     for (f.given, f.commands.items) |*to, *c| to.* = c.it;
 }
 
-/// Null if it wasn't told, or can't be right.
+/// Null if the time can't be right.
 fn nanosOf(c: *const Command, times: []const u64) ?u64 {
     if (c.begin >= times.len or c.end >= times.len or c.rate == 0) return null;
     const ticks = std.math.sub(u64, times[c.end], times[c.begin]) catch return null;
     const nanos = @as(u128, ticks) * std.time.ns_per_s / c.rate;
-    // It was never marked, as nothing takes this long
+    // The mark was never written, as nothing takes this long
     if (nanos > 10 * std.time.ns_per_s) return null;
     return @intCast(nanos);
 }
@@ -422,7 +402,6 @@ const tests = struct {
         const a = f.arena.allocator();
         const color = [_]W.DrawnTarget{.{ .handle = 1, .size = .{ .width = 8, .height = 8 }, .format = .from("") }};
         const into = try f.intoOf(&color);
-        // One pass reads 5, writes it, then reads it again
         try f.commands.append(a, .{ .it = .{ .kind = .draw, .name = .from("") }, .targets = into, .copies = &.{.{ .handle = 1, .level = 0, .layer = 0, .number = 0 }} });
         try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 1 }} });
         try f.commands.append(a, .{ .it = .{ .kind = .dispatch, .name = .from("") }, .before = &.{.{ .handle = 5, .level = 0, .layer = 0, .number = 2 }} });
@@ -469,7 +448,7 @@ const tests = struct {
         f.commands.items[4].begin = 1;
         f.commands.items[4].end = 3;
         f.commands.items[4].rate = 1_000_000;
-        // Its queue never got there
+        // The queue never got to this mark
         f.commands.items[5].begin = 3;
         f.commands.items[5].end = 2;
         f.commands.items[5].rate = 1_000_000;
@@ -492,7 +471,6 @@ const tests = struct {
         const both = color ++ depth;
         const Step = struct { W.DrawnKind, []const W.DrawnTarget, ?usize };
 
-        // How many are copied of the one before it
         const steps = [_]Step{
             .{ .clear, &depth, null },
             .{ .draw, &both, null },
@@ -509,7 +487,6 @@ const tests = struct {
         for (steps, 0..) |s, i| {
             const arena = f.arena.allocator();
             const first: u32 = @intCast(f.textures.items.len);
-            // The smaller level isn't what's shown
             if (s[0] == .copy or s[0] == .resolve) try f.textures.appendSlice(arena, &.{ .{ .handle = 1 }, .{ .handle = 3, .written = true }, .{ .handle = 4, .level = 1, .written = true } });
             try f.commands.append(arena, .{ .it = .{ .kind = s[0], .name = .from("") }, .targets = try f.intoOf(s[1]), .textures = .{ .first = first, .count = @intCast(f.textures.items.len - first) } });
             const had = try f.ended(1);
@@ -525,7 +502,6 @@ const tests = struct {
         try f.finish(&.{});
         try testing.expectEqual(6, f.passes.len);
 
-        // The first's depth is cleared again as it ends
         for ([_]struct { usize, u64, ?u32 }{ .{ 0, 1, 0 }, .{ 0, 2, 2 }, .{ 1, 1, 3 }, .{ 1, 2, null }, .{ 3, 1, 4 }, .{ 3, 2, 5 }, .{ 4, 3, 6 }, .{ 4, 1, null } }) |x| {
             const pass, const handle, const wanted = x;
             try testing.expectEqual(wanted, f.copyOf(f.passes[pass].first, f.passes[pass].count, handle));

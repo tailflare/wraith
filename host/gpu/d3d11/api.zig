@@ -1,4 +1,4 @@
-//! What D3D10 and D3D11 name and call differently.
+//! Hides the differences between D3D10 and D3D11.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,7 @@ pub fn Api(comptime of: Which) type {
 
         pub const IDevice = I("Device");
 
-        /// D3D10's device is its own.
+        /// In D3D10 the device is also the context.
         pub const IContext = if (is_10) IDevice else I("DeviceContext");
 
         pub const IObject = I("DeviceChild");
@@ -32,7 +32,6 @@ pub fn Api(comptime of: Which) type {
         pub const IDepth = I("DepthStencilView");
         pub const IPixelShader = I("PixelShader");
 
-        /// The most a stage has.
         pub const slots = 128;
 
         pub const stages = if (is_10)
@@ -40,31 +39,30 @@ pub fn Api(comptime of: Which) type {
         else
             [_]Stage{ .{ .vertex, "VS" }, .{ .hull, "HS" }, .{ .domain, "DS" }, .{ .geometry, "GS" }, .{ .pixel, "PS" }, .{ .compute, "CS" } };
 
-        /// Its place in `stages`.
         pub const pixel = if (is_10) 2 else 4;
 
-        // Of `BIND_FLAG` and `RESOURCE_MISC_FLAG`, which are the same in both
+        // From `BIND_FLAG` and `RESOURCE_MISC_FLAG`, which are the same in both
         pub const binds_shader = 0x8;
         pub const binds_target = 0x20 | 0x40;
         pub const binds_storage = 0x80;
         pub const is_cube = 0x4;
 
-        /// `ID3D11` and `name`.
+        /// The interface `ID3D11` + `name`, or D3D10's.
         pub fn I(comptime name: []const u8) type {
             return @field(D, "I" ++ label ++ name);
         }
 
-        /// `D3D11_` and `name`.
+        /// The type `D3D11_` + `name`, or D3D10's.
         pub fn S(comptime name: []const u8) type {
             return @field(D, label ++ "_" ++ name);
         }
 
-        /// Whether `value` is the one named `D3D11_` and `name`.
+        /// `value` is `D3D11_` + `name`, or D3D10's.
         pub fn is(value: anytype, comptime name: []const u8) bool {
             return value == @field(@TypeOf(value), label ++ "_" ++ name);
         }
 
-        /// The caller's.
+        /// The caller releases it.
         pub fn deviceOf(it: anytype) *IDevice {
             if (@TypeOf(it) == *IDevice) {
                 _ = it.AddRef();
@@ -75,16 +73,16 @@ pub fn Api(comptime of: Which) type {
             return out;
         }
 
-        /// Good for as long as `view` is.
+        /// Valid while `view` is.
         pub fn resourceOf(view: anytype) *IResource {
             var it: *IResource = undefined;
             view.GetResource(&it);
-            // The view has one too
+            // The view holds a reference too
             _ = it.Release();
             return it;
         }
 
-        /// The caller's.
+        /// The caller releases it.
         pub fn getShader(context: *IContext, comptime stage: []const u8) ?*IObject {
             var out: ?*IObject = null;
             const get = @field(IContext, stage ++ "GetShader");
@@ -99,7 +97,7 @@ pub fn Api(comptime of: Which) type {
             return if (com.ok(hr)) out else null;
         }
 
-        /// A view of a texture of `pixels`. The caller's.
+        /// The caller releases it.
         pub fn makeView(device: *IDevice, pixels: *const gpu.Picture, srgb: bool) ?*IView {
             const format = gpu.toDxgi(gpu.withSrgb(pixels.format, srgb)) orelse return null;
             var desc: S("TEXTURE2D_DESC") = .{ .Width = pixels.width, .Height = pixels.height, .MipLevels = pixels.levels, .ArraySize = 1, .Format = format, .SampleDesc = .{ .Count = 1 }, .BindFlags = @bitCast(@as(u32, binds_shader)) };
@@ -125,19 +123,19 @@ pub fn Api(comptime of: Which) type {
     };
 }
 
-/// Finds `names` of `I`'s in `group`, whose context is `ctx`, if `object` is one.
+/// `ctx` is passed to the hooks.
 pub fn findIn(ctx: anytype, group: anytype, comptime I: type, object: *anyopaque, comptime names: anytype) void {
     const it = com.query(I, object) orelse return;
     defer _ = it.Release();
     inline for (names) |name| group.find(ctx, name, @intFromPtr(@field(it.vtbl, name)));
 }
 
-/// Finds a context's functions as they're swapped for others, which happens within a frame too.
+/// Hooks a context's functions again when D3D11 swaps them, which happens within a frame too.
 pub fn Table(comptime I: type, comptime names: anytype) type {
     return struct {
         last: [names.len]os.atomic.Value(usize) = @splat(.init(0)),
 
-        /// After each call that's heard. Any thread.
+        /// Call after each hooked call. Any thread.
         pub fn look(t: *@This(), ctx: anytype, group: anytype, object: *anyopaque) void {
             const context: *I = @ptrCast(@alignCast(object));
             inline for (names, &t.last) |name, *last| {

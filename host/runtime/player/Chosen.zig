@@ -183,7 +183,7 @@ pub fn forget(c: *Chosen, first: []const u8) void {
         if (rest.len == 0 or rest[0] != 0) continue;
         if (e.text) |t| c.a.free(t);
         e.* = .{ .unsaved = true };
-    };
+    }
     if (c.roots != null) c.saver.changed(c.fibers, c, save);
 }
 
@@ -234,7 +234,7 @@ fn take(c: *Chosen, a: std.mem.Allocator, in: For) error{OutOfMemory}![]const Ch
     const entries = c.files.getPtr(in);
     for (entries.keys(), entries.values()) |k, e| if (e.unsaved) {
         try out.append(a, .{ .key = k, .text = if (e.text) |t| try a.dupe(u8, t) else null });
-    };
+    }
     for (entries.values()) |*e| e.unsaved = false;
     return out.items;
 }

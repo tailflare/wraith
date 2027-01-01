@@ -1,4 +1,4 @@
-//! What every part of the build uses: a target to make modules for, tests, and where things install.
+//! Shared by every part of the build.
 
 const std = @import("std");
 const rc = @import("rc");
@@ -25,17 +25,17 @@ pub const T = struct {
         return t.b.createModule(.{ .root_source_file = root, .target = t.target, .optimize = t.optimize, .imports = importsOf(t.b, imports) });
     }
 
-    /// Of C alone, with libc.
+    /// C only, with libc.
     pub fn cModule(t: T) *Module {
         return t.b.createModule(.{ .target = t.target, .optimize = t.optimize, .link_libc = true });
     }
 
-    /// Whether C++ needs Zig's library. MSVC's comes with its C one.
+    /// C++ needs Zig's library. MSVC has its own.
     pub fn libCpp(t: T) bool {
         return t.target.result.abi != .msvc;
     }
 
-    /// `x64` or `x86`, as DLLs are suffixed.
+    /// As in DLL names.
     pub fn arch(t: T) []const u8 {
         return if (t.target.result.cpu.arch == .x86) "x86" else "x64";
     }
@@ -51,11 +51,10 @@ pub const T = struct {
     }
 };
 
-/// A struct's fields as imports, each named as its field.
+/// Each import is named after its field.
 pub fn importsOf(b: *std.Build, imports: anytype) []const Module.Import {
     const I = @TypeOf(imports);
     switch (@typeInfo(I)) {
-        // A list of them already
         .pointer => return imports,
         .@"struct" => |s| {
             const out = b.allocator.alloc(Module.Import, s.field_names.len) catch @panic("out of memory");
@@ -66,19 +65,19 @@ pub fn importsOf(b: *std.Build, imports: anytype) []const Module.Import {
     }
 }
 
-/// `test` runs what changed since it last passed, `test-full` runs everything.
+/// `test` runs what changed. `test-full` runs everything.
 pub const Tests = struct {
     b: *std.Build,
     cached: *std.Build.Step,
     full: *std.Build.Step,
 
-    /// `-Dtests`: only of modules with one of these in their paths, like `host/runtime`.
+    /// `-Dtests`: only modules with one of these in their path, like `host/runtime`.
     of: []const []const u8,
 
     /// `-Dfilter`: only run tests with one of these in their names, like `tests_managed`.
     filters: []const []const u8,
 
-    /// `-Dparts`: how many programs a slow module's tests are run as at once.
+    /// `-Dparts`: processes to split a slow module's tests into.
     parts: u32,
 
     pub fn init(b: *std.Build) Tests {
@@ -90,12 +89,11 @@ pub const Tests = struct {
             .filters = b.option([]const []const u8, "filter", "Only run tests with this in their names, like tests_managed") orelse &.{},
             .parts = b.option(u32, "parts", "How many programs to run slow tests as at once") orelse @intCast(@max(2, (std.Thread.getCpuCount() catch 4) -| 2)),
         };
-        // Everything installed builds too, so code no test reaches still compiles
+        // Code no test reaches must still compile
         t.dependOn(b.getInstallStep());
         return t;
     }
 
-    /// Each module's own tests.
     pub fn add(t: Tests, modules: []const *Module) void {
         for (modules) |m| t.addAs(m, .{});
     }
@@ -106,10 +104,10 @@ pub const Tests = struct {
         /// Instead of `-Dfilter`'s.
         filters: ?[]const []const u8 = null,
 
-        /// Runs `Tests.parts` programs at once, each with some of the tests.
+        /// Over `Tests.parts` processes at once.
         split: bool = false,
 
-        /// Runs while no other tests do, for those that need the mouse, the focus or window order.
+        /// No other tests meanwhile, for mouse, focus or window order.
         alone: bool = false,
     };
 
@@ -125,7 +123,7 @@ pub const Tests = struct {
             if (how.alone) run.addArg("--alone");
             if (step == t.full) run.has_side_effects = true;
             step.dependOn(&run.step);
-        };
+        }
     }
 
     pub fn covers(t: Tests, path: []const u8) bool {
@@ -135,7 +133,7 @@ pub const Tests = struct {
         return false;
     }
 
-    /// 32-bit ones get 4 GB of addresses, as graphics drivers take most of 2.
+    /// Gives 32-bit tests 4 GB, as graphics drivers take most of 2 GB.
     fn exeOf(b: *std.Build, compile: *std.Build.Step.Compile) ?std.Build.LazyPath {
         if (compile.rootModuleTarget().cpu.arch != .x86) return null;
         const tool = b.addRunArtifact(b.addExecutable(.{ .name = "large", .root_module = b.createModule(.{ .root_source_file = b.path("build/large.zig"), .target = b.graph.host }) }));
@@ -152,7 +150,7 @@ pub const Tests = struct {
     }
 };
 
-/// Into `zig-out/<dir>`, and for `dist` into `zig-out/dist/framework/<dir>` with its PDB in `zig-out/dist/symbols/<dir>`, without an import library.
+/// Into `zig-out/<dir>`, and `dist/framework/<dir>` with PDBs in `dist/symbols/<dir>`. No import library.
 pub fn ship(b: *std.Build, artifact: *std.Build.Step.Compile, dir: []const u8) void {
     installed(b, &b.addInstallArtifact(artifact, .{ .dest_dir = .{ .override = .{ .custom = dir } }, .implib_dir = .disabled }).step);
     distStep(b).dependOn(&b.addInstallArtifact(artifact, .{
@@ -162,25 +160,25 @@ pub fn ship(b: *std.Build, artifact: *std.Build.Step.Compile, dir: []const u8) v
     }).step);
 }
 
-/// Where `dist` puts what's shipped in `dir`: the framework's folder, which releases zip.
+/// In the framework folder that releases zip.
 fn distDir(b: *std.Build, dir: []const u8) []const u8 {
     return b.fmt("dist/framework/{s}", .{dir});
 }
 
-/// A file into `dir`, as `ship` puts artifacts.
+/// In the same places as `ship`.
 pub fn shipFile(b: *std.Build, file: std.Build.LazyPath, dir: []const u8) void {
     const name = std.fs.path.basename(file.getDisplayName());
     installed(b, &b.addInstallFileWithDir(file, .{ .custom = dir }, name).step);
     distStep(b).dependOn(&b.addInstallFileWithDir(file, .{ .custom = distDir(b, dir) }, name).step);
 }
 
-/// A folder's files into `dir`, as `ship` puts artifacts.
+/// In the same places as `ship`.
 pub fn shipFolder(b: *std.Build, folder: std.Build.LazyPath, dir: []const u8) void {
     installed(b, &b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = dir }, .install_subdir = "" }).step);
     distStep(b).dependOn(&b.addInstallDirectory(.{ .source_dir = folder, .install_dir = .{ .custom = distDir(b, dir) }, .install_subdir = "" }).step);
 }
 
-/// Deletes every `.skry` in `dir` but `files`, as a leftover one would still be read.
+/// Deletes other `.skry` files in `dir`, as they'd still be read.
 pub fn onlySkry(b: *std.Build, dir: []const u8, files: []const []const u8) void {
     const tool = b.addExecutable(.{ .name = "stale", .root_module = b.createModule(.{ .root_source_file = b.path("build/stale.zig"), .target = b.graph.host }) });
     for ([_][]const u8{ dir, distDir(b, dir) }, 0..) |at, i| {
@@ -192,13 +190,13 @@ pub fn onlySkry(b: *std.Build, dir: []const u8, files: []const []const u8) void 
     }
 }
 
-/// Installs to `zig-out` after `zig build stop`, as running programs lock the files.
+/// After `zig build stop`, as running programs lock the files.
 fn installed(b: *std.Build, step: *std.Build.Step) void {
     step.dependOn(stopStep(b));
     b.getInstallStep().dependOn(step);
 }
 
-/// `licenses/` embedded, as `shared_licenses`: each file's name without its number, in the numbers' order.
+/// Embeds `licenses/`, ordered by the number in each name.
 pub fn licensesModule(b: *std.Build) *std.Build.Module {
     if (licenses_made) |m| return m;
     const Named = struct {
@@ -233,7 +231,7 @@ pub fn licensesModule(b: *std.Build) *std.Build.Module {
 /// Made once, for every target.
 var licenses_made: ?*std.Build.Module = null;
 
-/// The buttons in `lib/ui/draw/prompts`, as a font and a list of names.
+/// Button icons, as a font and a list of names.
 pub fn promptsModule(b: *std.Build) *std.Build.Module {
     if (prompts_made) |m| return m;
     const dir = "lib/ui/draw/prompts";
@@ -248,17 +246,17 @@ pub fn promptsModule(b: *std.Build) *std.Build.Module {
 /// Made once, for every target.
 var prompts_made: ?*std.Build.Module = null;
 
-/// `zig build stop`, which `build` makes first.
+/// `build` makes it first.
 pub fn stopStep(b: *std.Build) *std.Build.Step {
     return &b.package.top_level_steps.get("stop").?.step;
 }
 
-/// `zig build dist`, which `build` makes first.
+/// `build` makes it first.
 pub fn distStep(b: *std.Build) *std.Build.Step {
     return &b.package.top_level_steps.get("dist").?.step;
 }
 
-/// `-Dversion`, and where releases are. The same for every module, as `build` sets it first.
+/// `-Dversion` and release URLs. `build` sets it first.
 pub var info: Info = .{};
 
 pub const Info = struct {
@@ -267,16 +265,15 @@ pub const Info = struct {
     /// Where Wraith updates from.
     releases: []const u8 = "https://repo.wraith.io/wraith",
 
-    /// What signs them, its public half. GitHub has the secret one, as `WRAITH_RELEASE_KEY`.
+    /// Public. GitHub has the secret, as `WRAITH_RELEASE_KEY`.
     releases_key: []const u8 = "8208417a2058d3de1745e78efd5fd6793b0231c1f1c22a72a76698ad769c5a7d",
 
-    /// Where plugins and the games index come from: the site's catalog.
+    /// The site's plugins and games.
     catalog: []const u8 = "https://repo.wraith.io/catalog",
 
-    /// What signs it, the hub index key's public half. The site has the secret one, as `INDEX_KEY`.
+    /// Public, signs the catalog. The site has the secret, as `INDEX_KEY`.
     catalog_key: []const u8 = "9e0facce6333fdb24317161e61026a8cbc7b3b3286c125783ee3d64157ca977c",
 
-    /// The site, for links to its pages.
     site: []const u8 = "https://wraith.io",
 
     pub fn read(b: *std.Build) Info {
@@ -304,7 +301,7 @@ pub fn buildInfo(t: T) *Module {
     return options.createModule();
 }
 
-/// Windows' version info and icon, from `shared/resources/version.rc`, and an exe's manifest.
+/// Version info, icon, and an exe's manifest.
 pub fn addResources(b: *std.Build, artifact: *std.Build.Step.Compile, description: []const u8, manifest: ?LazyPath) void {
     const ver = std.SemanticVersion.parse(info.version) catch std.debug.panic("{s} isn't a version", .{info.version});
     const m = artifact.root_module;
@@ -324,7 +321,7 @@ pub fn addResources(b: *std.Build, artifact: *std.Build.Step.Compile, descriptio
     m.addObjectFile(compiled.getObjectFile());
 }
 
-/// Every file under `dir` ending in `ext`, relative to it. The build's set up again when one's added.
+/// Relative paths. Adding a file configures the build again.
 pub fn filesIn(b: *std.Build, dir: []const u8, ext: []const u8) []const []const u8 {
     b.dependOnDirectoryMetadata(b.path(dir));
     const files = filesUnder(b, b.package.root, dir, ext);
@@ -332,7 +329,7 @@ pub fn filesIn(b: *std.Build, dir: []const u8, ext: []const u8) []const []const 
     return files;
 }
 
-/// The same, under a package's `root`.
+/// Under a package's `root`.
 pub fn filesUnder(b: *std.Build, root: std.Build.Cache.Path, dir: []const u8, ext: []const u8) []const []const u8 {
     const io = b.graph.io;
     var d = root.openDir(io, dir, .{ .iterate = true }) catch std.debug.panic("can't read {s}", .{dir});

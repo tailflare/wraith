@@ -297,7 +297,7 @@ fn make(p: *Timings) !void {
     for (p.rows.all.items) |*row| if (row.by_second) {
         const whole = total.get(if (row.under == Other.heaps.key()) .heaps else .background) orelse continue;
         if (whole.time > 0) row.share = row.time / whole.time;
-    };
+    }
     var it = total.iterator();
     while (it.next()) |one| try p.rows.add(one.value.*);
 }
@@ -308,7 +308,7 @@ fn resumed(p: *Timings, now: f64) !void {
         if (was.ran) |*ran| ran.* += now - p.at;
         was.calls = t.calls;
         was.total = t.total;
-    };
+    }
     p.at = now;
 }
 

@@ -1,4 +1,4 @@
-//! Skry's generator, run on the machine building, and what it makes of skry-libs.
+//! Runs Skry's generator, and holds its output.
 
 const std = @import("std");
 const skry_build = @import("skry");
@@ -9,7 +9,7 @@ const T = common.T;
 const Module = std.Build.Module;
 const LazyPath = std.Build.LazyPath;
 
-/// In every process with a window, or in none's way.
+/// In every process with a window, or harmless.
 const system_dlls = [_][]const u8{ "kernel32.dll", "ntdll.dll", "user32.dll", "gdi32.dll", "advapi32.dll", "version.dll", "api-ms-win-core-memory-l1-1-6.dll" };
 
 pub const Skry = struct {
@@ -19,61 +19,58 @@ pub const Skry = struct {
     /// Skry's built-in types as Zig, which every generated module imports as `skry`.
     types: LazyPath,
 
-    /// skry-libs' `Win32`. System DLLs are linked, and the rest load on first use so the game doesn't get extra DLLs.
+    /// System DLLs are linked. The rest load on first use, to not add any to the game.
     win32: LazyPath,
 
-    /// skry-libs' `Vulkan`, its loader found on first use, as few games load it.
+    /// Found on first use, as few games load it.
     vulkan: LazyPath,
 
     /// skry-libs' `OpenGL`, asked of its DLL or the driver on first use.
     opengl: LazyPath,
 
-    /// skry-libs' `Slang`, its DLL loaded by `shared/shaders`.
+    /// `shared/shaders` loads its DLL.
     slang: LazyPath,
 
-    /// What `Slang` loads, on the machine building and where shaders are compiled for plugins.
+    /// For the build machine and plugins' shaders.
     slang_dlls: skry_libs.SlangDlls,
 
-    /// What `lib/gpu` and its shaders share, as Zig and as Slang.
+    /// For `lib/gpu` and its shaders, as Zig and Slang.
     shaders: LazyPath,
     shaders_slang: LazyPath,
 
-    /// Null until `compileShaders` is called.
     shaders_compiled: ?LazyPath = null,
 
-    /// Vectors, matrices and places on the screen, for the API, `lib` and the UI.
+    /// For the API, `lib` and the UI.
     math: LazyPath,
 
     /// `lib/math/skry` with `lib_math`'s types, reflected.
     math_folder: LazyPath,
 
-    /// What pixels are, for the API: `lib/gpu/skry` with the formats texzel has, reflected.
+    /// `lib/gpu/skry`, with texzel's formats.
     gpu_folder: LazyPath,
     gpu: LazyPath,
 
-    /// What plugins and programs draw and build a UI with, over `lib/ui`.
+    /// For plugins and programs, on `lib/ui`.
     ui: LazyPath,
 
-    /// Wraith's API, `api/`, as Zig.
     api: LazyPath,
 
-    /// And as Skry's JSON, with the libraries it uses, for the site's reference.
+    /// For the site's reference.
     api_json: LazyPath,
 
     /// What a built-in plugin's `.skry` uses.
     with_api: []const skry_build.Library,
 
-    /// `SkryRt`'s folder, with its `.skry`.
     rt: LazyPath,
 
-    /// The `.skb` of the API, `Wraith.Link`, `Wraith.Commands` and what they use, embedded as Zig.
+    /// The `.skb` of the API, link and commands, embedded in Zig.
     sources: LazyPath,
 
     /// `Wraith.Link` and `Wraith.Commands`, from `shared/link` and `shared/commands`, as Zig.
     link: LazyPath,
     commands: LazyPath,
 
-    /// The API in the other languages, with Skry's types where they're apart, for plugins in them.
+    /// For plugins in other languages.
     api_c: LazyPath,
     api_cpp: LazyPath,
     skry_cpp: LazyPath,
@@ -82,39 +79,35 @@ pub const Skry = struct {
     api_cs: LazyPath,
     skry_cs: LazyPath,
 
-    /// The shell's settings, Studio's and the workbench's.
+    /// For the shell, Studio and the workbench.
     shell: LazyPath,
     studio: LazyPath,
     workbench: LazyPath,
 
-    /// What `plugins/managed` asks of its helper in a game's .NET, for both ends.
+    /// Between `plugins/managed` and its helper in a game's .NET.
     clr: struct { zig: LazyPath, cs: LazyPath },
 
-    /// What the runtime's tests' plugins find in the game, in each language.
+    /// For the test plugins, in each language.
     example: struct { zig: LazyPath, c: LazyPath, cpp: LazyPath, rust: LazyPath, cs: LazyPath, skb: LazyPath },
 
-    /// skry_rt's `SkryRt` for each language except Zig, which has it built in.
+    /// `SkryRt` for each language but Zig, which has it built in.
     rt_c: LazyPath,
     rt_cpp: LazyPath,
     rt_rust: LazyPath,
     rt_cs: LazyPath,
 
-    /// What awaits a promise in C#.
     await_cs: LazyPath,
 
-    /// `Wraith.Math`, which the API uses too.
     math_c: LazyPath,
     math_cpp: LazyPath,
     math_rust: LazyPath,
     math_cs: LazyPath,
 
-    /// `Wraith.Gpu`, which it uses too.
     gpu_c: LazyPath,
     gpu_cpp: LazyPath,
     gpu_rust: LazyPath,
     gpu_cs: LazyPath,
 
-    /// `Wraith.Ui`, which it uses too.
     ui_c: LazyPath,
     ui_cpp: LazyPath,
     ui_rust: LazyPath,
@@ -203,7 +196,7 @@ pub const Skry = struct {
         };
     }
 
-    /// A module with the `.skb` of each library in `skbs`, a folder with `Wraith.Commands.skb` and those it uses.
+    /// Embeds each `.skb` in `skbs`.
     fn sourcesOf(b: *std.Build, skbs: LazyPath) LazyPath {
         const out = b.addWriteFiles();
         var text: std.ArrayList(u8) = .empty;
@@ -224,7 +217,7 @@ pub const Skry = struct {
         return .{ skry_build.generate(b, v.tool, .{ .as = .skb, .name = std.fs.path.basename(folder), .library = library, .libraries = v.with_api }), name };
     }
 
-    /// A built-in plugin's folder as a library, with its name. Its `skry.json` is made from its `plugin.skry`.
+    /// Makes its `skry.json` from its `plugin.skry`.
     pub fn builtin(b: *std.Build, folder: []const u8) struct { LazyPath, []const u8 } {
         const manifest = b.fmt("{s}/plugin.skry", .{folder});
         b.dependOnFileContents(b.path(manifest));
@@ -236,12 +229,12 @@ pub const Skry = struct {
         const out = b.addWriteFiles();
         for (common.filesIn(b, folder, ".skry")) |file| if (std.fs.path.dirname(file) == null) {
             _ = out.addCopyFile(b.path(b.fmt("{s}/{s}", .{ folder, file })), file);
-        };
+        }
         _ = out.add("skry.json", b.fmt("{{ \"name\": \"{s}\", \"libraries\": {{ \"SkryRt\": {{}}, \"Wraith.Math\": {{}}, \"Wraith.Gpu\": {{}}, \"Wraith.Ui\": {{}}, \"Wraith\": {{}} }} }}\n", .{name}));
         return .{ out.getDirectory(), name };
     }
 
-    /// The namespace of the `Wraith.Plugin` in `items`, which are in `around`.
+    /// With the `Wraith.Plugin`. `around` is its namespace.
     fn pluginIn(b: *std.Build, items: []const skry_build.syntax.Ast.Item, around: []const u8) ?[]const u8 {
         var at = around;
         for (items) |item| switch (item.kind) {
@@ -267,13 +260,13 @@ pub const Skry = struct {
         return .{ .lang = d.module("skry_lang"), .dyn = d.module("skry_dyn") };
     }
 
-    /// skry_rt for `t` on its `types`: promises, its Zig library and RPC. Once for each binary.
+    /// Uses `types`. One per binary.
     pub fn runtime(v: Skry, t: T, types: *Module) skry_build.Runtime {
         const d = t.b.createNamespace().dependency("skry", .{ .target = t.target, .optimize = t.optimize });
         return skry_build.runtime(t.b, d, v.tool, types);
     }
 
-    /// A folder of the DLLs `shared/shaders` loads, for what ships and the tests.
+    /// For shipping and tests.
     pub fn shaderDlls(v: Skry) LazyPath {
         const out = v.b.addWriteFiles();
         for ([_][]const u8{ "slang.dll", "slang-compiler.dll", "slang-glslang.dll" }) |name| _ = out.addCopyFile(v.slang_dlls.slang.path(v.b, name), name);
@@ -303,7 +296,7 @@ pub const Skry = struct {
         .{ "Wraith.Math.Mat4d", "lib_math.Mat4d" },
     };
 
-    /// A library's folder: `folder`'s `.skry`, and the types `r` reflects as `r.name`.
+    /// `folder`'s `.skry`, and a `r.name` file of reflected types.
     fn withReflected(b: *std.Build, tool: *std.Build.Step.Compile, folder: []const u8, r: skry_build.Reflect) LazyPath {
         return skry_build.withReflected(b, tool, b.path(folder), r);
     }
@@ -328,7 +321,7 @@ pub const Skry = struct {
     /// Compiles `lib/gpu`'s shaders with `build/shaders.zig` into a Zig file that embeds them. Checks Slang's offsets against Skry's.
     pub fn compileShaders(v: Skry, tool: *std.Build.Step.Compile) LazyPath {
         const b = v.b;
-        // It includes generated headers
+        // They include generated headers
         const sources = b.addWriteFiles();
         for ([_][]const u8{ "draw.slang", "look.slang", "picture.slang", "shared.slang", "spots.slang" }) |name| _ = sources.addCopyFile(b.path(b.fmt("{s}/{s}", .{ shaders_dir, name })), name);
         _ = sources.addCopyFile(v.shaders_slang, "shaders.gen.slang");
@@ -345,14 +338,14 @@ pub const Skry = struct {
             if (i >= 3 and !std.mem.eql(u8, target, "dxbc")) continue;
             checked.addArg("--reflection");
             checked.addFileArg(out.path(b, b.fmt("{s}/{s}.json", .{ target, entry })));
-        };
+        }
         checked.addDirectoryArg2(b.path(shaders_dir), .{});
         const good = b.addWriteFiles();
         good.step.dependOn(&checked.step);
         return good.addCopyDirectory(out, "shaders", .{}).path(b, "compiled.zig");
     }
 
-    /// Skry's types as a module for `t`, which every generated module there shares.
+    /// Shared by every generated module.
     pub fn typesFor(v: Skry, t: T) *Module {
         return t.moduleAt(v.types, .{});
     }

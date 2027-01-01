@@ -1,4 +1,4 @@
-//! Every hook by target, newest first, and every patch. Removing a target's last hook unpatches it.
+//! Every hook by target, newest first, and every patch. Removing the last hook restores the code.
 
 const std = @import("std");
 const asm_ = @import("host_asm");
@@ -16,27 +16,26 @@ const log = std.log.scoped(.hook);
 
 pub const gpa = usage.heap.named("hooks");
 
-/// Guards everything here. Never held while waiting for calls, as those take it.
+/// Never held while waiting for calls, as they take it.
 var lock: os.sync.Mutex = .{};
 
 var targets: std.ArrayList(*Target) = .empty;
 var patches: std.ArrayList(*Patch) = .empty;
 var next_id: atomic.Value(u64) = .init(1);
 
-/// Removed hooks that couldn't be freed, as calls in them never finished.
+/// Removed hooks with calls that never finished.
 var left: std.ArrayList(Left) = .empty;
 
-/// How long a hook being taken out waits for its calls.
 pub var destroy_timeout_ms: u32 = 2000;
 
 const Left = struct {
     hook: *Hook,
 
-    /// A copy, as whoever owned it may be gone.
+    /// A copy, as the owner may be gone.
     owner: []const u8,
 };
 
-/// Destroys every hook and patch, newest first, once threads have left. False if one is stuck, so this binary can't unload.
+/// Destroys every hook and patch, newest first. False if one is stuck, so this binary can't unload.
 pub fn deinit() bool {
     var clear = true;
     while (true) {
@@ -59,13 +58,12 @@ pub fn deinit() bool {
         } orelse break;
         if (!remove(hook)) clear = false;
     }
-    // What others were hooked through may be free of them now
+    // Hooks others had hooked through may be free now
     var before: u64 = std.math.maxInt(u64);
     while (stayingBefore(before)) |s| {
         before = s.id;
         if (!remove(s.hook)) clear = false;
     }
-    // Ones other threads are taking out
     while (isLeaving()) os.thread.sleepMs(1);
     lock.lock();
     defer lock.unlock();
@@ -85,19 +83,19 @@ pub fn deinit() bool {
     return clear;
 }
 
-/// The newest hook older than `id` that others' code goes through.
+/// The newest hook before `id` that other programs go through.
 fn stayingBefore(id: u64) ?struct { hook: *Hook, id: u64 } {
     lock.lock();
     defer lock.unlock();
     var newest: ?*Hook = null;
     for (targets.items) |t| for (t.hooks.items) |h| {
         if (h.stays and h.id < id and (newest == null or h.id > newest.?.id)) newest = h;
-    };
+    }
     const h = newest orelse return null;
     return .{ .hook = h, .id = h.id };
 }
 
-/// Whether calls through it may still reach this binary, not only what's placed.
+/// Calls through the target may still reach this binary.
 fn needsUs(t: *const Target) bool {
     for (t.hooks.items) |h| if (!h.stays) return true;
     return leftAt(t) != null;
@@ -111,7 +109,6 @@ fn isLeaving() bool {
     } else false;
 }
 
-/// What `add` hooks, and with what.
 pub const Spec = struct {
     kind: Hook.Kind,
     address: usize,
@@ -121,13 +118,12 @@ pub const Spec = struct {
     /// Bytes a mid hook or inject replaces.
     replace: u8 = 0,
 
-    /// An inject's code.
     code: ?Hook.InjectBuild = null,
 
     /// Data an inject's code reads.
     reach: []const usize = &.{},
 
-    /// Where an inject's code was placed. We own it even if `add` fails.
+    /// `add` owns it, even on failure.
     place: ?mem.Placement = null,
 
     options: Hook.Options = .{},
@@ -136,14 +132,14 @@ pub const Spec = struct {
 pub fn add(spec: Spec) !*Hook {
     var given = spec.place;
     errdefer if (given) |*g| g.free();
-    // Outside the lock, as the loader can run code of anyone's
+    // Outside the lock, as the loader can run anyone's code
     const library = os.Library.hold(spec.address);
     errdefer if (library) |l| l.close();
     lock.lock();
     defer lock.unlock();
     const address = spec.address;
     const kind: Target.Kind = if (spec.kind == .slot) .slot else .code;
-    // Goes on past the original code, so nothing can be under it
+    // It skips the original code, so no hook can be under it
     const first = spec.kind == .inject or spec.replace > 0;
 
     var created = false;
@@ -154,7 +150,7 @@ pub fn add(spec: Spec) !*Hook {
             .code => try Target.createCode(gpa, address, spec.replace, spec.options.by.name),
             .slot => try Target.createSlot(gpa, address),
         };
-        // Overlapping patches would relocate each other and put back stale bytes
+        // Overlapping patches would relocate each other and restore stale bytes
         const range = t.patchedRange();
         t.claimed = mem.claims.add(.hook, range.start, range.len, spec.options.by.who()) catch |err| {
             t.discard(gpa);
@@ -176,7 +172,7 @@ pub fn add(spec: Spec) !*Hook {
     if (first and !created) return error.AlreadyHooked;
 
     try t.hooks.ensureUnusedCapacity(gpa, 1);
-    // So taking them all out can't fail
+    // So removing them all can't fail
     try t.leaving.ensureTotalCapacity(gpa, t.leaving.items.len + t.hooks.items.len + 1);
     const hook = try gpa.create(Hook);
     errdefer gpa.destroy(hook);
@@ -218,7 +214,7 @@ pub fn add(spec: Spec) !*Hook {
     return hook;
 }
 
-/// Builds an inject's code into `code`, then a jump to the original code or past the part it replaces.
+/// Builds an inject's code, then a jump to the original or past the replaced part.
 fn buildInject(t: *const Target, spec: Spec, code: []u8) !void {
     if (code.len < asm_.max_jmp_len) return error.TooLong;
     const build = spec.code.?;
@@ -229,10 +225,10 @@ fn buildInject(t: *const Target, spec: Spec, code: []u8) !void {
     @memcpy(code[len..][0..back.len], back.slice());
 }
 
-/// Where one that never says it fits is given up on.
+/// The size where an inject that never fits is given up on.
 const most_inject = 16 << 20;
 
-/// Room for an inject's code, from a trial build near its data or target, or half a page if that fails.
+/// An inject's size from a trial build, or half a page if that fails.
 pub fn injectRoom(address: usize, build: Hook.InjectBuild, replace: u8, reach: []const usize) usize {
     const at = if (reach.len > 0) reach[0] else address;
     const site: Hook.InjectSite = .{ .code = at, .original = at, .resume_at = address + replace, .trial = true };
@@ -247,9 +243,9 @@ pub fn injectRoom(address: usize, build: Hook.InjectBuild, replace: u8, reach: [
     return mem.pages.size / 2;
 }
 
-/// Removes `hook`, waits for its calls, then frees it. False if its detour may still run. Fine to call twice.
+/// Waits for its calls, then frees it. False if its detour may still run. Fine to call twice.
 pub fn remove(hook: *Hook) bool {
-    // Released last, with none of our code left in it
+    // Closed last, with none of our code left in it
     var library: ?os.Library = null;
     defer if (library) |l| l.close();
     const t = switch (takeOut(hook)) {
@@ -280,7 +276,7 @@ pub fn remove(hook: *Hook) bool {
 const Taken = union(enum) {
     gone,
 
-    /// Others' code goes through its stub.
+    /// Other programs go through its stub.
     stays,
 
     /// Its target, which stays while it's in `leaving`.
@@ -290,11 +286,11 @@ const Taken = union(enum) {
 fn takeOut(hook: *Hook) Taken {
     lock.lock();
     defer lock.unlock();
-    // Found before it's touched, as it may be gone
+    // Found before it's read, as it may be gone
     const t, const i = for (targets.items) |t| {
         if (std.mem.indexOfScalar(*Hook, t.hooks.items, hook)) |i| break .{ t, i };
     } else return .gone;
-    // An inject's code could be any, so there's no telling
+    // An inject's code could be anything
     if (hook.kind != .inject and !gate.isIntact(hook.place.code, &hook.gate)) return stay(hook);
     const next = hook.next().load(.acquire);
     if (i == t.hooks.items.len - 1) {
@@ -302,26 +298,26 @@ fn takeOut(hook: *Hook) Taken {
         t.setHead(hook.entry(), next) catch return stay(hook);
     } else {
         const newer = t.hooks.items[i + 1].next();
-        // The same, with a hook of ours made over theirs since
+        // The same, with a newer hook of ours over theirs
         if (newer.load(.acquire) != hook.entry()) return stay(hook);
         newer.store(next, .release);
     }
     _ = t.hooks.orderedRemove(i);
     hook.closing.store(true, .seq_cst);
     t.leaving.appendAssumeCapacity(hook);
-    // Calls in ones that went before it still go on to it
+    // Calls still in removed hooks go on to this one
     for (t.leaving.items) |h| pass(h, hook.entry(), next);
     for (left.items) |one| if (one.hook.target == t) pass(one.hook, hook.entry(), next);
     return .{ .from = t };
 }
 
-/// Keeps its place in the chain with its stub only passing calls on, which needs nothing of this binary.
+/// Leaves the hook chained, with a stub that only passes calls on and needs nothing here.
 fn stay(hook: *Hook) Taken {
     if (hook.stays) return .stays;
     log.info("Something else hooks through hook {d} on 0x{x}, so its stub stays", .{ hook.id, hook.address() });
     hook.closing.store(true, .seq_cst);
     gate.passOn(hook.place.code);
-    // Whoever owned it may go
+    // The owner may go away
     hook.by = .{ .name = gpa.dupe(u8, hook.by.name) catch "" };
     hook.stays = true;
     return .stays;
@@ -336,7 +332,6 @@ fn pass(h: *Hook, from: usize, to: usize) void {
     if (h.next().load(.acquire) == from) h.next().store(to, .release);
 }
 
-/// Whether no call can still reach its code through a hook.
 fn isUnused(t: *const Target) bool {
     return t.hooks.items.len == 0 and t.leaving.items.len == 0 and leftAt(t) == null;
 }
@@ -346,7 +341,6 @@ fn leave(hook: *Hook) void {
     left.append(gpa, .{ .hook = hook, .owner = owner }) catch gpa.free(owner);
 }
 
-/// The newest leftover that was on `t`.
 fn leftAt(t: *const Target) ?Left {
     var i = left.items.len;
     while (i > 0) : (i -= 1) {
@@ -356,7 +350,7 @@ fn leftAt(t: *const Target) ?Left {
     return null;
 }
 
-/// Frees leftovers whose calls have finished, and targets only they used.
+/// Frees leftover hooks whose calls finished, and their unused targets.
 fn freeLeft() void {
     var i = left.items.len;
     while (i > 0) {
@@ -377,7 +371,7 @@ fn freeLeft() void {
     }
 }
 
-/// Writes `bytes` at `address`, unless it's claimed by something that can't share it.
+/// Fails if something that can't share the address claimed it.
 pub fn addPatch(address: usize, bytes: []const u8, by: Hook.By) !*Patch {
     const library = os.Library.hold(address);
     errdefer if (library) |l| l.close();
@@ -397,7 +391,7 @@ pub fn addPatch(address: usize, bytes: []const u8, by: Hook.By) !*Patch {
     return p;
 }
 
-/// Puts back what `p` wrote, then frees it. One already gone is left be.
+/// Restores the original bytes and frees `p`. Does nothing if it's gone.
 pub fn removePatch(p: *Patch) void {
     var library: ?os.Library = null;
     defer if (library) |l| l.close();
@@ -413,37 +407,34 @@ pub fn removePatch(p: *Patch) void {
     gpa.destroy(p);
 }
 
-/// What changed some bytes, for tools: a hook or patch, or code placed for one.
+/// A hook, a patch, or its placed code. For tools.
 pub const Found = struct {
     start: usize,
     len: usize,
 
-    /// Code put there, not written over the game's.
+    /// Placed beside the game's code, not over it.
     placed: bool,
 
-    /// Null for a patch, or a target's own code shared by its hooks.
+    /// Null for a patch or a target's shared code.
     hook: ?Hook.Kind,
 
-    /// The hooked address, for a hook or its code.
     of: usize = 0,
 
-    /// 0 is the newest hook on its target, which runs first.
+    /// 0 is the newest on its target, which runs first.
     depth: u32 = 0,
 
-    /// Empty is the host, or shared.
+    /// Empty for the host's, or shared.
     owner: []const u8 = "",
 
-    /// A hook's calls.
     time: usage.timing.Figures = .{},
 
-    /// Calls in a hook now.
     running: u32 = 0,
 
-    /// Its hook's been taken out, but couldn't be freed.
+    /// Removed, but couldn't be freed.
     left: bool = false,
 };
 
-/// The hooks, stubs, caves and patches that overlap `start..start+len`. Allocated with `a`.
+/// Everything overlapping `start..start+len`, allocated with `a`.
 pub fn found(a: std.mem.Allocator, start: usize, len: usize) error{OutOfMemory}![]Found {
     lock.lock();
     defer lock.unlock();
@@ -463,7 +454,7 @@ pub fn found(a: std.mem.Allocator, start: usize, len: usize) error{OutOfMemory}!
         if (t.kind == .code and t.hooks.items.len == 0) if (leftAt(t)) |one| {
             const r = t.patchedRange();
             if (overlap(r, want)) try out.append(a, .{ .start = r.start, .len = r.len, .placed = false, .hook = one.hook.kind, .of = t.address, .owner = try a.dupe(u8, one.owner), .left = true });
-        };
+        }
         // Its relay is in the claim table
         const r = t.placedRanges()[0];
         if (r.len != 0 and overlap(r, want)) try out.append(a, .{ .start = r.start, .len = r.len, .placed = true, .hook = null, .of = t.address });
@@ -479,7 +470,6 @@ pub fn found(a: std.mem.Allocator, start: usize, len: usize) error{OutOfMemory}!
     return out.items;
 }
 
-/// Starts every hook's calls and time over.
 pub fn resetTimes() void {
     lock.lock();
     defer lock.unlock();
@@ -495,22 +485,22 @@ fn overlap(a: os.freeze.CodeRange, b: os.freeze.CodeRange) bool {
     return a.start < b.start + b.len and b.start < a.start + a.len;
 }
 
-/// Unless it has to stay patched. Then it's used again by the next hook there.
+/// A target that stays patched is reused by the next hook there.
 fn dropTarget(t: *Target) void {
     if (!t.destroy(gpa)) return;
     if (std.mem.indexOfScalar(*Target, targets.items, t)) |i| _ = targets.swapRemove(i);
     if (targets.items.len == 0) targets.clearAndFree(gpa);
 }
 
-/// Frees its stub if no thread is in it or about to be. False if that can't be confirmed.
+/// Frees its stub once no thread can be in it. False if that's unsure.
 fn freeStub(hook: *Hook) bool {
     const r = hook.range();
-    // An inject's code may call the game's
+    // An inject's code may call the game
     const back: returns.Found = if (hook.kind == .inject) returns.in(hook.place.code) else .{};
     var guard = os.freeze.threads(std.heap.page_allocator, .{
         .executing = &.{ r, gate.range() },
         .referenced = &.{r},
-        // The game may hold the pointer it was hooked through. Otherwise only our code goes to a stub
+        // The game may hold a pointer read from the slot
         .referenced_asleep = hook.kind == .slot,
         .returning = back.slice(),
     }) catch |err| {

@@ -123,7 +123,7 @@ fn newestOf(all: []const W.StoppedThread) ?*const W.StoppedThread {
     var out: ?*const W.StoppedThread = null;
     for (all) |*t| if (out == null or t.id > out.?.id) {
         out = t;
-    };
+    }
     return out;
 }
 

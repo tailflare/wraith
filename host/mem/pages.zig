@@ -5,14 +5,13 @@ const os = @import("lib_os");
 pub const size = os.memory.page_size;
 pub const Slice = os.memory.PageSlice;
 
-/// Allocates within `near_range` of `target`, or null if there's no space.
 pub const allocNear = os.memory.allocNear;
 
 pub const allocNearSpan = os.memory.allocNearSpan;
 pub const allocAny = os.memory.allocAny;
 pub const free = os.memory.free;
 
-/// For when nothing near `target` is free. A module's far pages share a zone, so they can reach each other.
+/// A module's far pages share a zone, so they can reach each other.
 pub fn allocFar(target: usize, len: usize) !Slice {
     if (asm_.near_reaches_all) return allocAny(len);
     const key = zoneKey(target);
@@ -24,7 +23,7 @@ pub fn allocFar(target: usize, len: usize) !Slice {
     return page;
 }
 
-/// The far zone for `target`: its module, or the 2GB around it.
+/// The module's base or the address, rounded down to 2 GB.
 pub fn zoneKey(target: usize) usize {
     return (os.module.containingBase(target) orelse target) & ~@as(usize, 0x7FFF_FFFF);
 }

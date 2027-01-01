@@ -21,7 +21,7 @@ const Guid = @TypeOf(D.ID3D12PipelineState.IID);
 const Counter = os.atomic.Value(u32);
 const Pipelines = @This();
 
-/// The game's pipeline holds the root signature and ours by these.
+/// Private data keys, for the root signature and our pipelines held by the game's pipeline.
 const root_key: Guid = .{ .data1 = 0x5b0de3a1, .data2 = 0x92c7, .data3 = 0x4f0e, .data4 = .{ 0xa6, 0x3d, 0x18, 0xe9, 0x70, 0xcb, 0x25, 0x4f } };
 const flat_key: Guid = .{ .data1 = 0x5b0de3a2, .data2 = 0x92c7, .data3 = 0x4f0e, .data4 = .{ 0xa6, 0x3d, 0x18, 0xe9, 0x70, 0xcb, 0x25, 0x4f } };
 const spot_key: Guid = .{ .data1 = 0x5b0de3a3, .data2 = 0x92c7, .data3 = 0x4f0e, .data4 = .{ 0xa6, 0x3d, 0x18, 0xe9, 0x70, 0xcb, 0x25, 0x4f } };
@@ -30,13 +30,12 @@ a: std.mem.Allocator,
 shaders: Shaders,
 makes: Makes = .{},
 
-/// For `all` and `roots`.
 lock: os.sync.RwLock = .{},
 
 all: std.hash_map.Auto(usize, *Pipeline) = .empty,
 roots: std.hash_map.Auto(usize, *RootSignature) = .empty,
 
-/// How many of both there are.
+/// For both pipelines and root signatures.
 watching: Counter = .init(0),
 
 clearing: notices.Clearing = .{},
@@ -67,7 +66,7 @@ pub const Pipeline = struct {
     notice: Notice,
     of: *Pipelines,
 
-    /// The notice's, and any that hold it.
+    /// References: the notice's, and any holder's.
     has: Counter = .init(1),
 
     arena: std.heap.ArenaAllocator,
@@ -87,12 +86,12 @@ pub const Pipeline = struct {
         _ = of.watching.fetchSub(1, .acq_rel);
     }
 
-    /// A list has it from here.
+    /// Counts it as set by a list.
     pub fn used(p: *Pipeline) void {
         p.it.used(p.of.frame.load(.monotonic));
     }
 
-    /// How it draws, and what makes another like it.
+    /// Reads how it draws, and copies what's needed to make a similar one.
     fn describe(p: *Pipeline, desc: anytype, object: *D.ID3D12Object) void {
         if (@TypeOf(desc) == *D.D3D12_COMPUTE_PIPELINE_STATE_DESC) return;
         if (!p.it.hasStage(.vertex) and !p.it.hasStage(.mesh)) return;
@@ -102,7 +101,7 @@ pub const Pipeline = struct {
         if (!is_whole) p.copy = null;
     }
 
-    /// False if it isn't all known.
+    /// False if it has parts we don't know.
     fn copyDesc(p: *Pipeline, desc: anytype, c: *Describing) !bool {
         errdefer p.copy = null;
         if (@TypeOf(desc) == *D.D3D12_GRAPHICS_PIPELINE_STATE_DESC) {
@@ -116,18 +115,18 @@ pub const Pipeline = struct {
         return Desc.walkStream(@intFromPtr(bytes.ptr), bytes.len, c, Describing.piece);
     }
 
-    /// One like it that's all magenta, for as long as the game's.
+    /// A copy that draws all magenta. Lives as long as the game's.
     pub fn flatOn(p: *Pipeline, device: *IDevice) ?*D.ID3D12PipelineState {
         return p.flat.on(p, device, &flat_key, .{ .pixel = p.flatCode() orelse return null });
     }
 
-    /// One like it that only draws 0 into the first target its pixel shader writes, of `Spots.format`, and writes no depth.
+    /// A copy that only draws 0 into the first target its pixel shader writes, of `Spots.format`, and writes no depth.
     pub fn spotOn(p: *Pipeline, device: *IDevice) ?*D.ID3D12PipelineState {
         const pixel = if (p.it.hasStage(.pixel)) null else p.flatCode() orelse return null;
         return p.spot.on(p, device, &spot_key, .{ .pixel = pixel, .place = p.firstOutput() });
     }
 
-    /// A bit for each target its pixel shader writes. Null if that isn't known, or there's none.
+    /// A bit for each target its pixel shader writes. Null if unknown, or there's no pixel shader.
     pub fn outputs(p: *const Pipeline) ?u8 {
         for (p.it.stages) |s| if (s.stage == .pixel) return (s.code orelse return null).outputs;
         return null;
@@ -146,7 +145,7 @@ pub const Pipeline = struct {
         return .{ .pShaderBytecode = @constCast(code.ptr), .BytecodeLength = code.len };
     }
 
-    /// One like it, made as it's first needed and freed with the game's.
+    /// A changed copy, made when first needed and freed with the game's.
     const Like = struct {
         lock: os.sync.Mutex = .{},
         tried: bool = false,
@@ -165,7 +164,7 @@ pub const Pipeline = struct {
         }
     };
 
-    /// One like it with `change`. The caller's.
+    /// A copy with `change` applied. The caller releases it.
     fn with(p: *Pipeline, device: *IDevice, change: Change) error{OutOfMemory}!?*D.ID3D12PipelineState {
         _ = root.ours.enter();
         defer _ = root.ours.leave();
@@ -193,7 +192,7 @@ pub const Pipeline = struct {
         if (!p.of.clearing.isHere()) {
             p.of.lock.lock();
             defer p.of.lock.unlock();
-            // Another can be at its address by now
+            // A new pipeline may have its address by now
             if (p.of.all.get(n.handle) == p) _ = p.of.all.remove(n.handle);
         }
         p.drop();
@@ -204,13 +203,13 @@ pub fn enter(p: *Pipelines) void {
     p.makes.enter(p);
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(p: *Pipelines) void {
     _ = p.makes.leave();
     p.forget();
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(p: *Pipelines) bool {
     if (!p.makes.close()) return false;
     p.forget();
@@ -221,7 +220,7 @@ pub fn close(p: *Pipelines) bool {
     return true;
 }
 
-/// Takes the notices off, which frees each one's here.
+/// Takes the notices off, which frees the entries here.
 fn forget(p: *Pipelines) void {
     p.lock.lock();
     defer p.lock.unlock();
@@ -247,7 +246,7 @@ fn findIn(p: *Pipelines, comptime I: type, object: *anyopaque, comptime names: a
     inline for (names) |name| p.makes.find(p, name, @intFromPtr(@field(newer.vtbl, name)));
 }
 
-/// Where pipelines are loaded from a library, which an empty one of ours tells.
+/// Hooks loading from a library. Makes an empty one to find the functions.
 fn findLibrary(p: *Pipelines, device: *IDevice) void {
     const newer = com.query(D.ID3D12Device1, device) orelse return;
     defer _ = newer.Release();
@@ -259,7 +258,7 @@ fn findLibrary(p: *Pipelines, device: *IDevice) void {
     p.findIn(D.ID3D12PipelineLibrary1, out, .{"LoadPipeline"});
 }
 
-/// The caller's to drop.
+/// The caller drops it.
 pub fn find(p: *Pipelines, handle: usize) ?*Pipeline {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -268,14 +267,14 @@ pub fn find(p: *Pipelines, handle: usize) ?*Pipeline {
     return x;
 }
 
-/// As `find`, noting one that was made before Wraith came.
+/// Like `find`, but adds one from before Wraith attached.
 pub fn findOld(p: *Pipelines, object: anytype) ?*Pipeline {
     if (p.find(@intFromPtr(object))) |x| return x;
     p.add(@ptrCast(object), &.{.{ .stage = null, .code = null }}, no_desc) catch return null;
     return p.find(@intFromPtr(object));
 }
 
-/// The caller's to drop.
+/// The caller drops it.
 pub fn findRoot(p: *Pipelines, handle: usize) ?*RootSignature {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -284,7 +283,6 @@ pub fn findRoot(p: *Pipelines, handle: usize) ?*RootSignature {
     return x;
 }
 
-/// The game's frame is over.
 pub fn endFrame(p: *Pipelines) void {
     _ = p.frame.fetchAdd(1, .monotonic);
     if (!root.counting.load(.monotonic)) return;
@@ -293,14 +291,14 @@ pub fn endFrame(p: *Pipelines) void {
     Program.endFrames(&p.all);
 }
 
-/// Each stage of each, in `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn list(p: *Pipelines, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     p.lock.lockShared();
     defer p.lock.unlockShared();
     return Program.listAll(&p.all, a, p.frame.load(.monotonic));
 }
 
-/// Records `object`. The stages' code is its own from here, and dropped if it fails.
+/// Takes ownership of the stages' code, and drops it on failure.
 fn add(p: *Pipelines, object: *D.ID3D12Object, stages: []const Stage, desc: anytype) error{OutOfMemory}!void {
     const x = p.make(object, stages) catch |err| {
         for (stages) |s| if (s.code) |c| c.drop();
@@ -312,11 +310,10 @@ fn add(p: *Pipelines, object: *D.ID3D12Object, stages: []const Stage, desc: anyt
         p.lock.lock();
         defer p.lock.unlock();
         const entry = try p.all.getOrPut(p.a, @intFromPtr(object));
-        // The same as another is that one
         if (entry.found_existing and entry.value_ptr.*.it.isKnown()) return;
         entry.value_ptr.* = x;
     }
-    // It isn't known if it can't be told when it's freed
+    // Forgotten on failure, as we couldn't tell when it's freed
     _ = x.notice.put(object);
 }
 
@@ -329,7 +326,7 @@ fn make(p: *Pipelines, object: *D.ID3D12Object, stages: []const Stage) error{Out
     return x;
 }
 
-// What it's made from
+// Descriptions
 
 /// Every stage a pipeline can have, with its code.
 const Parts = struct {
@@ -346,12 +343,10 @@ const Parts = struct {
     }
 };
 
-/// How one of ours differs from the game's.
 const Change = struct {
-    /// Null for its own.
     pixel: ?D.D3D12_SHADER_BYTECODE = null,
 
-    /// The only target it draws into, as `spotOn` says. Null for all of them.
+    /// The only target it draws into, for `spotOn`. Null for all.
     place: ?u3 = null,
 
     fn pieces(c: Change, d: *D.D3D12_GRAPHICS_PIPELINE_STATE_DESC) void {
@@ -364,14 +359,14 @@ const Change = struct {
         d.NumRenderTargets = all.NumRenderTargets;
     }
 
-    /// A stream with it, whose rest is only room.
+    /// A copy of the stream with the change. Only the first `len` bytes are used.
     fn streamOf(c: Change, a: std.mem.Allocator, theirs: []const u8) error{OutOfMemory}!struct { bytes: []align(@alignOf(*anyopaque)) u8, len: usize } {
         const most = Desc.room(D.D3D12_SHADER_BYTECODE) + Desc.room(D.D3D12_BLEND_DESC) + Desc.room(D.D3D12_DEPTH_STENCIL_DESC) + Desc.room(D.D3D12_RT_FORMAT_ARRAY);
         const bytes = try a.alignedAlloc(u8, .of(*anyopaque), theirs.len + most);
         @memcpy(bytes[0..theirs.len], theirs);
         var x: Changing = .{ .change = c };
         _ = Desc.walkStream(@intFromPtr(bytes.ptr), theirs.len, &x, Changing.piece) catch |err| switch (err) {};
-        // What it left out is as D3D12 has it
+        // Add what the game's stream left out
         var len = theirs.len;
         if (c.pixel) |pixel| if (!x.has_pixel) Desc.add(bytes, &len, .D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, pixel);
         if (c.place) |place| {
@@ -390,7 +385,7 @@ const Change = struct {
         return all;
     }
 
-    /// Whatever's written is 0, where the shader's alpha says as in `theirs`.
+    /// Writes 0 everywhere, keeping alpha to coverage from `theirs`.
     fn blend(c: Change, theirs: *const D.D3D12_BLEND_DESC) D.D3D12_BLEND_DESC {
         var desc: D.D3D12_BLEND_DESC = .{ .AlphaToCoverageEnable = if (c.pixel == null) theirs.AlphaToCoverageEnable else os.sys.of(false) };
         desc.RenderTarget = @splat(.{
@@ -407,7 +402,6 @@ const Change = struct {
         return desc;
     }
 
-    /// Has a depth and stencil only tested against.
     fn testsOnly(it: anytype) void {
         it.DepthWriteMask = .D3D12_DEPTH_WRITE_MASK_ZERO;
         if (@hasField(@TypeOf(it.*), "StencilWriteMask")) it.StencilWriteMask = 0 else {
@@ -452,7 +446,7 @@ const Describing = struct {
     x: *Pipeline,
     object: *D.ID3D12Object,
 
-    /// As D3D12 has it for a stream that doesn't say.
+    /// D3D12's defaults for what a stream leaves out.
     state: W.DrawState = .{ .cull = .back, .depth = .from(.less), .writesDepth = true },
 
     fn piece(c: *Describing, comptime kind: Desc.Piece, it: anytype) error{ OutOfMemory, NotHeld }!void {
@@ -474,14 +468,14 @@ const Describing = struct {
             .serialized => if (it.pSerializedBlob) |blob| {
                 it.pSerializedBlob = (try a.dupe(u8, @as([*]const u8, @ptrCast(blob))[0..it.SerializedBlobSizeInBytes])).ptr;
             },
-            // It's of the game's own shaders
+            // The cache is for the game's own shaders
             .cached => it.* = .{},
             .blend => {
-                // Only the first says for all of them, unless they're apart
+                // The first applies to all targets, unless they blend independently
                 const targets: usize = if (os.sys.ok(it.IndependentBlendEnable)) it.RenderTarget.len else 1;
                 for (it.RenderTarget[0..targets]) |t| if (os.sys.ok(t.BlendEnable)) {
                     c.state.blends = true;
-                };
+                }
             },
             .raster => {
                 c.state.cull = switch (it.CullMode) {
@@ -502,14 +496,13 @@ const Describing = struct {
     }
 };
 
-/// With the names in them.
 fn copied(a: std.mem.Allocator, comptime E: type, first: ?*E, count: u32) error{OutOfMemory}!?*E {
     const p = first orelse return null;
     if (count == 0) return null;
     const out = try a.dupe(E, @as([*]const E, @ptrCast(p))[0..count]);
     if (comptime E != u32 and @hasField(E, "SemanticName")) for (out) |*one| {
         if (one.SemanticName) |name| one.SemanticName = (try a.dupeSentinel(u8, std.mem.span(name), 0)).ptr;
-    };
+    }
     return &out[0];
 }
 
@@ -524,7 +517,6 @@ fn madeRoot(p: *Pipelines, a: anytype, hr: HRESULT) void {
 }
 
 fn addRoot(p: *Pipelines, it: *D.ID3D12RootSignature, bytes: []const u8) error{OutOfMemory}!void {
-    // The same as another is that one
     if (p.findRoot(@intFromPtr(it))) |x| return x.drop();
     const x = try RootSignature.create(p, @intFromPtr(it), bytes) orelse return;
     defer x.notice.drop();
@@ -538,7 +530,6 @@ fn addRoot(p: *Pipelines, it: *D.ID3D12RootSignature, bytes: []const u8) error{O
     _ = x.notice.put(it);
 }
 
-/// The pipeline at `out`, whichever of its interfaces was asked for.
 fn madePipeline(p: *Pipelines, desc: anytype, out: **anyopaque) void {
     if (root.isOurs()) return;
     const it = com.query(D.ID3D12PipelineState, out.*) orelse return;
@@ -578,7 +569,7 @@ fn addStateObject(p: *Pipelines, it: *D.ID3D12StateObject, desc: *const D.D3D12_
         const library: *const D.D3D12_DXIL_LIBRARY_DESC = @ptrCast(@alignCast(one.pDesc orelse continue));
         const start = library.DXILLibrary.pShaderBytecode orelse continue;
         try bytes.appendSlice(p.a, @as([*]const u8, @ptrCast(start))[0..library.DXILLibrary.BytecodeLength]);
-    };
+    }
     const code = if (bytes.items.len != 0) try p.shaders.take(bytes.items) else null;
     try p.add(@ptrCast(it), &.{.{ .stage = null, .code = code }}, no_desc);
 }

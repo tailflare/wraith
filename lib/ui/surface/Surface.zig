@@ -391,7 +391,7 @@ const tests = struct {
         var lit: [3]u64 = @splat(0);
         for (seen, &lit) |p, *sum| for (0..p.len / 4) |i| {
             sum.* += p[i * 4];
-        };
+        }
         try testing.expect(lit[0] > 1000);
         try testing.expectEqualSlices(u8, seen[0], seen[1]);
         // Four times the pixels

@@ -220,7 +220,7 @@ const Conn = struct {
             for (d.proxied.items) |p| if (os.path.same(p.exe, session.exe.slice())) {
                 console = p.with.console;
                 plugins_from = p.with.plugins;
-            };
+            }
             // Its loader couldn't say
             @as(*L.Session, @ptrCast(@alignCast(c.session.?.value.ptr))).pluginsFrom = plugins_from;
         }
@@ -743,7 +743,7 @@ fn reloaded(d: *Daemon, conn: u64, regiven: u32, asked: Skry.Done, folders: []co
             d.takeBack(c);
             for (folders) |f| d.give(c, f) catch {};
             break;
-        };
+        }
     }
     d.sweep();
 }
@@ -804,7 +804,7 @@ pub fn devBuilds(d: *Daemon, a: std.mem.Allocator, folders: []const []const u8) 
     for (found.items, in.items, out) |f, i, *o| o.* = .{ .found = f, .id = if (f.read == .ok) f.read.ok.id else null, .in = i };
     for (out, 0..) |*b, i| if (b.id) |id| for (out, 0..) |other, j| {
         if (i != j and other.id != null and std.mem.eql(u8, other.id.?, id)) b.twin = j;
-    };
+    }
     return out;
 }
 
@@ -984,7 +984,7 @@ fn end(d: *Daemon, why: C.Ending) void {
             if (c.stopper) |r| if (told.append(d.gpa, r)) {
                 c.stopper = null;
                 c.told = true;
-            } else |_| {};
+            } else |_| {}
             if (c.sessionOf()) |s| d.moving.append(d.gpa, .{ .pid = s.pid, .with = d.withIn(s.pid) }) catch {};
         }
     }
@@ -1104,7 +1104,7 @@ fn linkOf(d: *Daemon, a: std.mem.Allocator, id: []const u8) error{OutOfMemory}!?
     defer arena.deinit();
     for (try d.knownGames(arena.allocator())) |i| if (i.added and std.mem.eql(u8, i.id.slice(), id)) {
         return if (i.game.optional()) |game| try a.dupe(u8, game) else null;
-    };
+    }
     return null;
 }
 
@@ -1450,7 +1450,7 @@ fn startProxied(d: *Daemon, a: std.mem.Allocator, w: *Watch, exe: []const u8, st
         for (d.proxied.items, 0..) |x, i| if (x.exe.ptr == exe.ptr) {
             _ = d.proxied.swapRemove(i);
             break;
-        };
+        }
     }
     d.extendToStart();
     try d.loader().startPlain(start, args, with.steam_app);
@@ -1731,7 +1731,7 @@ const Served = struct {
         for (d.conns.items) |c| if (c.sessionOf()) |session| {
             const copy = d.unit.copyOf("Wraith.Link.Session", session, a) catch return failed(pair);
             out.append(a, @as(*const L.Session, @ptrCast(@alignCast(copy.value.ptr))).*) catch return failed(pair);
-        };
+        }
         rt.resolve(pair.resolver, skry.Slice(L.Session).from(out.items));
         return pair.promise;
     }
@@ -1927,7 +1927,7 @@ const Served = struct {
             defer d.lock.unlock();
             for (d.conns.items) |c| if (c.sessionOf()) |x| if (std.mem.eql(u8, x.install.id.slice(), game)) {
                 asked.append(d.gpa, c.plugins.set(id, on)) catch return .failed(d.runtime, error.internal);
-            };
+            }
         }
         // Not running, so only saved
         if (asked.items.len == 0) {

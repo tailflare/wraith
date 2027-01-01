@@ -19,7 +19,6 @@ pub const Record = struct {
     start: usize,
     len: usize,
 
-    /// Which copy was scanned.
     source: CodeSource = .live,
 
     /// Took the first of several matches.
@@ -34,7 +33,7 @@ pub const Recorder = *const fn (record: *const Record) void;
 
 var recorder: atomic.Value(?Recorder) = .init(null);
 
-/// Returns the old recorder. Thread-safe.
+/// Thread-safe.
 pub fn setRecorder(new: ?Recorder) ?Recorder {
     return recorder.swap(new, .acq_rel);
 }
@@ -43,13 +42,12 @@ pub fn report(record: *const Record) void {
     if (recorder.load(.acquire)) |r| r(record);
 }
 
-/// Where a scan matched before, and in which copy.
 pub const Hit = struct {
     at: usize,
     source: CodeSource = .live,
 };
 
-/// Remembers where scans matched, so the next run checks that spot before scanning. Local memory only.
+/// The next run checks these before scanning. Local memory only.
 pub const Cache = struct {
     context: *anyopaque,
 
@@ -62,7 +60,7 @@ pub const Cache = struct {
 
 var cache: atomic.Value(?*const Cache) = .init(null);
 
-/// Returns the old cache. Thread-safe.
+/// Thread-safe.
 pub fn setCache(new: ?*const Cache) ?*const Cache {
     return cache.swap(new, .acq_rel);
 }

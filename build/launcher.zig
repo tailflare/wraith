@@ -4,17 +4,16 @@ const std = @import("std");
 const common = @import("common.zig");
 const Layers = @import("layers.zig").Layers;
 
-/// The launcher into `bin`, and its tests.
 pub fn add(l: Layers, tests: common.Tests) void {
     const b = l.t.b;
     const exe = b.addExecutable(.{ .name = "wraith-launcher", .root_module = module(l) });
     exe.subsystem = .windows;
-    // MSVC's C library looks for `WinMain` otherwise
+    // MSVC would look for `WinMain`
     if (!l.t.libCpp()) exe.entry = .{ .symbol_name = "mainCRTStartup" };
     common.addResources(b, exe, "Wraith launcher", b.path("shared/resources/wraith.manifest"));
     common.ship(b, exe, "bin");
 
-    // The installed one, as it starts the daemon from beside it
+    // It starts the daemon next to it
     const run = std.Build.Step.Run.create(b, "run wraith-launcher");
     run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "wraith-launcher.exe" } });
     run.step.dependOn(b.getInstallStep());
@@ -25,7 +24,7 @@ pub fn add(l: Layers, tests: common.Tests) void {
     tests.add(&.{module(l)});
 }
 
-/// Of the apps, it alone has our UI and pictures.
+/// The only app with our images.
 fn module(l: Layers) *std.Build.Module {
     const m = l.app("apps/launcher/main.zig");
     m.addImport("lib_ui", l.lib.ui);

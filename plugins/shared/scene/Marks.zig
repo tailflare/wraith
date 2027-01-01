@@ -401,7 +401,7 @@ fn gather(m: *Marks, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) v
     if (picks.len > 0) for (view.having(W.Skeleton)) |one| {
         const top = pose.topOf(scene, view, one);
         for (picks) |x| if (pose.topOf(scene, view, x.entity) == top) break m.models.append(m.a, one) catch return;
-    };
+    }
     m.models_of = now;
 }
 
@@ -442,8 +442,8 @@ fn point(m: *Marks, scene: W.Scene, view: W.SceneView, ray: W.Ray, mouse: Vec2f,
         for (skeleton.bones.slice()) |b| if (b.entity.get()) |bone| {
             for (m.dots.items) |*x| if (x.spot.pick.entity == bone) {
                 x.spot.pick.entity = owner;
-            };
-        };
+            }
+        }
     }
     var n: usize = 0;
     for (m.dots.items) |x| {
@@ -497,7 +497,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     if (m.lit) |one| if (one.part.get()) |id| if (boneOf(scene, view, one.entity, id)) |at| {
         world.point(at, 6, colors.text);
         if (world.project(at)) |to| m.names(d, world, scene, view, to, &.{.{ .spot = .{ .pick = one }, .at = to, .away = 0 }}, &.{0}, 0);
-    };
+    }
     if (!mouse.hovered and !mouse.held and !mouse.released) {
         // Each view draws in turn, and only one of them has the mouse. The wheel's the camera's over a handle too
         m.without +|= 1;
@@ -609,7 +609,7 @@ fn choose(m: *Marks, mouse: Vec2f, scrolls: bool) ?usize {
     var at: usize = 0;
     if (m.stepped) |x| if (x.among == among or (x.at.x == mouse.x and x.at.y == mouse.y)) for (near, 0..) |i, n| {
         if (m.dots.items[i].spot.isSame(x.to)) at = n;
-    };
+    }
     if (@abs(m.wheel) >= 1) {
         const by: isize = @trunc(m.wheel);
         m.wheel -= @floatFromInt(by);
@@ -630,7 +630,7 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
     if (!picking) {
         for (m.dots.items) |*x| if (!x.spot.pole and isInside(x.at, at, size)) {
             if (done) m.asked_for.append(m.a, x.spot.pick) catch return else d.circle(x.at, 4, colors.accent, 0);
-        };
+        }
     } else for (view.having(W.Character)) |entity| {
         const middle = if (scene.components(W.Bounds).read(view, entity)) |box| box.min.add(box.max).scale(0.5) else if (scene.components(W.Transform).read(view, entity)) |x| x.position else continue;
         const to = world.project(middle) orelse continue;

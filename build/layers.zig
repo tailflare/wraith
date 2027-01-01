@@ -10,9 +10,9 @@ const Runtime = @import("skry").Runtime;
 const T = common.T;
 const Module = std.Build.Module;
 
-/// `lib`: generic, each importing only others in `lib` and skry-libs.
+/// Generic code. Only imports `lib` and skry-libs.
 pub const Lib = struct {
-    /// Atomics of any width, std alone.
+    /// Any width. Only uses std.
     atomic: *Module,
 
     os: *Module,
@@ -21,72 +21,67 @@ pub const Lib = struct {
     vulkan: *Module,
     opengl: *Module,
 
-    /// Memory and time, counted by who uses it.
+    /// Memory and time, by who uses it.
     usage: *Module,
 
-    /// .NET's CoreCLR: joining or starting one.
+    /// .NET's CoreCLR.
     clr: *Module,
 
-    /// What a DLL leaves the next one loaded in its process.
+    /// State for the next copy of a DLL in the process.
     handover: *Module,
 
-    /// Windows of our own, tray icons, the folder picker, one instance at a time.
+    /// Windows, tray icons, the folder picker and single instances.
     window: *Module,
 
-    /// Dear ImGui.
     imgui: *Module,
 
-    /// A folder's files or a zip's, all at once.
+    /// All of a folder or zip at once.
     files: *Module,
 
     /// HTTP through WinHTTP.
     http: *Module,
 
-    /// Data in memory, compressed and decompressed.
     compression: *Module,
 
-    /// Sound files decoded.
     audio: *Module,
 
     /// Vectors, rotations and matrices.
     math: *Module,
 
-    /// Reusable memory.
     memory: *Module,
 
-    /// `Wraith.Math`, generated, as `wraith_math`, with `math`'s types.
+    /// Generated, with `math`'s types.
     math_types: *Module,
 
-    /// `Wraith.Gpu`, generated, as `wraith_gpu`: texzel's formats.
+    /// Generated, with texzel's formats.
     gpu_types: *Module,
 
-    /// A test device and swap chain for each graphics API.
+    /// For each graphics API, for tests.
     devices: *Module,
 
-    /// Triangles and textures, on any graphics API, and reading a game's frame back.
+    /// Draws on any graphics API, and reads back frames.
     gpu: *Module,
 
-    /// Pictures read, written and converted, over texzel.
+    /// With texzel.
     images: *Module,
 
-    /// How a UI is drawn over ImGui: painting, fonts, a theme, widgets.
+    /// UI on ImGui.
     ui: *Module,
 
-    /// What helps describe a panel through `Wraith.Ui`.
+    /// For panels with `Wraith.Ui`.
     view: *Module,
 
     /// Picks files and folders, over `Wraith.Ui`.
     picker: *Module,
 
-    /// `Wraith.Ui`, generated, as `wraith_ui`.
+    /// `Wraith.Ui`, generated as `wraith_ui`.
     ui_types: *Module,
 
-    /// skry-libs' `Slang`, generated.
     slang: *Module,
 
     pub fn init(t: T, v: Skry, types: *Module) Lib {
         const atomic = t.module("lib/atomic/root.zig", .{});
-        // One Win32 for all of them, so its types are the same everywhere
+        // One Win32 module, so types match
         const win32 = Skry.module(t, types, v.win32);
         const os = t.module("lib/os/root.zig", .{ .lib_atomic = atomic, .win32 = win32 });
         const compression = t.module("lib/compression/root.zig", .{});
@@ -94,7 +89,7 @@ pub const Lib = struct {
         const audio = t.module("lib/audio/root.zig", .{ .lib_os = os, .audio_c = native.audio(t) });
         const math = t.module("lib/math/root.zig", .{});
         const window = t.module("lib/window/root.zig", .{ .lib_os = os, .lib_math = math });
-        // A namespace for each target's, as a package is built one way in each
+        // A package only builds one way per namespace
         const texzel = t.b.createNamespace().dependency("texzel", .{ .target = t.target, .optimize = .fast }).module("texzel");
         const imgui = t.module("lib/imgui/root.zig", .{ .imgui_c = native.imgui(t) });
         const vulkan = Skry.module(t, types, v.vulkan);
@@ -102,7 +97,7 @@ pub const Lib = struct {
         const opengl = Skry.module(t, types, v.opengl);
         const shader_types = Skry.module(t, types, v.shaders);
         const rendering = t.module("lib/gpu/root.zig", .{ .lib_os = os, .lib_window = window, .lib_math = math, .lib_devices = devices, .opengl = opengl, .vulkan = vulkan, .texzel = texzel, .wraith_gpu_shaders = shader_types });
-        // None for the layers that compile them
+        // Null for the layers that compile them
         if (v.shaders_compiled) |file| {
             rendering.addImport("compiled_shaders", t.moduleAt(file, .{}));
         }
@@ -147,86 +142,80 @@ pub const Lib = struct {
     }
 };
 
-/// `shared`: Wraith's own code more than one binary needs, over `lib`, the API and Skry.
+/// Wraith code several binaries need. Uses `lib`, the API and Skry.
 pub const Shared = struct {
-    /// The logo, the version resource and the exes' manifest.
     resources: *Module,
 
-    /// Skry units read at run time: the API's, `Wraith.Link`'s and `Wraith.Commands`'s.
+    /// Read at runtime: the API, `Wraith.Link` and `Wraith.Commands`.
     units: *Module,
 
-    /// Games on disk: what their files say, and which install an exe is.
+    /// What games' files show, and whose an exe is.
     games: *Module,
 
-    /// Plugins' folders and manifests.
     plugins: *Module,
 
-    /// What the runtime and the helper say to each other as a game crashes, and our panics.
+    /// How the runtime and helper talk in a crash, and our panics.
     crash: *Module,
 
-    /// What compiles shaders, with Slang.
+    /// Compiles shaders with Slang.
     shaders: *Module,
 
-    /// The log that the runtime and the daemon each have.
+    /// For the runtime and the daemon.
     log: *Module,
 
-    /// That log, as the lines a panel shows.
+    /// The log as lines for a panel.
     log_lines: *Module,
 
     plugin_names: *Module,
 
-    /// How plugins are listed, in the overlay and the launcher.
+    /// As in the overlay and launcher.
     plugin_listing: *Module,
 
-    /// Where screenshots go and what they're called.
+    /// Folders and file names.
     screenshots: *Module,
 
-    /// What the built-in plugins have in common.
+    /// For the built-in plugins.
     builtin: *Module,
 
-    /// `sdk/zig`, what Zig plugins get besides generated code.
+    /// `sdk/zig`, for Zig plugins.
     sdk: *Module,
 
-    /// A copy of the game's tweaks.
+    /// The game's tweaks, copied.
     tweaks: *Module,
 
-    /// Plugins' settings, as a panel describes them.
     settings: *Module,
 
     /// Every theme, read for `lib/ui`.
     themes: *Module,
 
-    /// Wraith's install: its versions, its releases, and what Windows knows of it.
+    /// Versions, releases and Windows registration.
     install: *Module,
 
-    /// The site's catalog: the plugins Wraith gets from it, and every game's ids.
+    /// Plugins to install, and games' ids.
     catalog: *Module,
 
-    /// Which of its versions is in use, on std alone.
+    /// Finds the version in use. Only uses std.
     install_current: *Module,
 
-    /// How installing and updating look, for setup and the launcher.
+    /// For setup and the launcher.
     updating: *Module,
 
-    /// `licenses/`, embedded.
     licenses: *Module,
 
-    /// The launcher's and setup's windows about Wraith.
     about: *Module,
 
-    /// What the overlay and the launcher show about Wraith in a page.
     about_page: *Module,
 
-    /// What every program and the runtime have in common: Wraith's files, the daemon, RPC over its pipe.
+    /// For every program: Wraith's files, the daemon connection and RPC.
     core: *Module,
 
-    /// What the daemon and the runtime say to each other.
+    /// Between the daemon and the runtime.
     link: *Module,
 
     /// Its types alone.
     link_types: *Module,
 
-    /// What the CLI and the launcher ask of the daemon.
+    /// For the CLI and launcher.
     commands: *Module,
 
     pub fn init(t: T, v: Skry, types: *Module, api: *Module, rt: Runtime, lib: Lib, build_info: *Module) Shared {
@@ -290,13 +279,12 @@ pub const Layers = struct {
     shared: Shared,
     build_info: *Module,
 
-    /// Skry's built-in types.
     types: *Module,
 
     /// `api`, generated, as `wraith`.
     api: *Module,
 
-    /// skry_rt: promises, its Zig library and RPC, one of each in a binary.
+    /// skry_rt. Each binary has one.
     rt: Runtime,
 
     v: Skry,
@@ -305,7 +293,7 @@ pub const Layers = struct {
         const types = v.typesFor(t);
         const rt = v.runtime(t, types);
         const lib: Lib = .init(t, v, types);
-        // With skry_rt's types as `SkryRt`, so a plugin's `Runtime` is the host's
+        // Makes a plugin's `Runtime` the host's type
         const api = t.moduleAt(v.api, .{ .skry = types, .skryrt = rt.api, .wraith_math = lib.math_types, .wraith_gpu = lib.gpu_types, .wraith_ui = lib.ui_types });
         const build_info = common.buildInfo(t);
         return .{ .t = t, .v = v, .types = types, .lib = lib, .shared = .init(t, v, types, api, rt, lib, build_info), .build_info = build_info, .api = api, .rt = rt };
@@ -327,7 +315,7 @@ pub const Layers = struct {
         return .{ .@"asm" = asm_, .mem = mem, .hook = hook, .debug = debug };
     }
 
-    /// `host/gpu`: what the game does with its graphics API and where it presents, over its `hook`.
+    /// The game's graphics API calls, through `hook`.
     pub fn gpu(l: Layers, hook: *Module) *Module {
         return l.t.module("host/gpu/root.zig", .{ .host_hook = hook, .lib_gpu = l.lib.gpu, .lib_handover = l.lib.handover, .lib_math = l.lib.math, .lib_window = l.lib.window, .lib_memory = l.lib.memory, .lib_os = l.lib.os, .lib_devices = l.lib.devices, .opengl = l.lib.opengl, .vulkan = l.lib.vulkan, .wraith = l.api });
     }
@@ -392,12 +380,12 @@ pub const Layers = struct {
         });
     }
 
-    /// A plugin: its generated code alone, the API's and that of the libraries it uses.
+    /// Only gets generated code.
     pub fn plugin(l: Layers, path: []const u8) *Module {
         return l.t.module(path, .{ .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_gpu = l.lib.gpu_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
     }
 
-    /// `shared/script`: what script languages share, over the API a plugin has.
+    /// For the script languages, on the API plugins get.
     pub fn script(l: Layers) *Module {
         const skry = l.v.dyn(l.t);
         return l.t.module("shared/script/root.zig", .{ .shared_builtin = l.shared.builtin, .lib_atomic = l.lib.atomic, .lib_memory = l.lib.memory, .wraith = l.api, .skry_lang = skry.lang, .skry_dyn = skry.dyn, .skry_rt_zig = l.rt.zig });
@@ -406,12 +394,12 @@ pub const Layers = struct {
     /// Fails the build if plugin `id` imports `lib/ui` or ImGui. Plugins have to use `Wraith.Ui`.
     fn undrawn(l: Layers, id: []const u8, m: *Module) *Module {
         for (m.getGraph().modules) |one| if (one == l.lib.ui or one == l.lib.imgui) std.debug.panic("plugin {s} imports lib/ui or ImGui. Use Wraith.Ui instead", .{id});
-        // It's shared, so more may be added to it
+        // Shared, so more may be added to it
         m.cached_graph = .{ .modules = &.{}, .names = &.{} };
         return m;
     }
 
-    /// `plugins/shared`: what more than one of our tools has.
+    /// `plugins/shared`, for our tools.
     pub fn tools(l: Layers) *Module {
         return l.t.module("plugins/shared/root.zig", .{
             .lib_atomic = l.lib.atomic,
@@ -500,7 +488,6 @@ pub const Layers = struct {
         return l.t.moduleAt(zig, .{ .skry = l.types, .wraith = l.api, .wraith_math = l.lib.math_types, .wraith_gpu = l.lib.gpu_types, .wraith_ui = l.lib.ui_types, .skryrt = l.rt.api });
     }
 
-    /// `apps/helper`.
     pub fn helper(l: Layers) *Module {
         return l.t.module("apps/helper/main.zig", .{
             .build_info = l.build_info,

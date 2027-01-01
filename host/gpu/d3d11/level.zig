@@ -1,4 +1,4 @@
-//! Makes a game's D3D10.0 device a 10.1 one, as only that can copy a multisampled depth.
+//! Turns a game's D3D10.0 device into a 10.1 one, as only that can copy a multisampled depth.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,10 +6,10 @@ const os = @import("lib_os");
 const D = os.sys.Win32.Graphics.Direct3D10;
 const HRESULT = os.sys.Win32.Foundation.HRESULT;
 
-/// What `d3d10_1.h` has as `D3D10_1_SDK_VERSION`.
+/// `D3D10_1_SDK_VERSION` in `d3d10_1.h`.
 const version = 0x20;
 
-/// Runs `name`, which makes a D3D10 device, with the game's `a`.
+/// Runs `name`, which makes a D3D10 device, with the game's arguments.
 pub fn make(comptime name: []const u8, original: anytype, a: anytype) HRESULT {
     if (comptime std.mem.endsWith(u8, name, "1")) {
         var with = a;

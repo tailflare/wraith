@@ -15,7 +15,6 @@ pub const Why = struct {
     mode: W.StopMode,
     breakpoint: u32 = 0,
 
-    /// For a crash.
     code: u32 = 0,
 
     fault: ?usize = null,
@@ -41,13 +40,12 @@ const Stop = struct {
 
 pub const Error = error{NotStopped};
 
-/// How long one waits for someone to ask about it.
+/// How long a thread stays stopped with nobody asking.
 const patience_ms = 2000;
 
-/// Ours can stop too, for tests.
 pub var stops_ours = false;
 
-// Under `lock`, and inside `reading`, so nothing's frozen with it
+// Taken inside `reading`, so no thread is frozen holding it
 var lock: os.sync.Mutex = .{};
 var first: ?*Stop = null;
 var last_id: u32 = 0;
@@ -58,7 +56,7 @@ var stepping: atomic.Value(u32) = .init(0);
 /// When someone last asked, in `ticks`, or 0.
 var asked: atomic.Value(u64) = .init(0);
 
-/// Threads that ask, which can't be stopped or held.
+/// Threads that called `ask`, which are never stopped or held.
 var askers: [16]atomic.Value(u32) = @splat(.init(0));
 
 var askers_next: atomic.Value(u32) = .init(0);
@@ -73,7 +71,7 @@ fn leave() void {
     reading.leave();
 }
 
-// Whoever asks
+// Asking
 
 /// Marks this thread as watching for stops, which lets threads stop.
 pub fn ask() void {
@@ -92,11 +90,11 @@ fn isAsked() bool {
     return at != 0 and os.time.ticks() -| at < patience_ms;
 }
 
-/// Oldest first, allocated with `a`, without names.
+/// Oldest first, without names.
 pub fn list(a: std.mem.Allocator) error{OutOfMemory}![]W.StoppedThread {
     var out: std.ArrayList(W.StoppedThread) = .empty;
     while (true) {
-        // Nothing's allocated under the lock
+        // Don't allocate under the lock
         try out.ensureTotalCapacity(a, count());
         out.clearRetainingCapacity();
         enter();
@@ -131,7 +129,6 @@ fn count() usize {
     return n;
 }
 
-/// The one that `thread` is in, if it's stopped.
 pub fn of(thread: u32) ?u32 {
     enter();
     defer leave();
@@ -161,7 +158,7 @@ pub fn let(id: u32, how: Go) Error!void {
     enter();
     defer leave();
     const s = try find(id);
-    // Counted here, so the rest isn't released in between
+    // Counted here, so the others aren't released in between
     if (how == .into and s.why.mode == .all) _ = stepping.fetchAdd(1, .seq_cst);
     s.go = how;
     s.signal.set();
@@ -174,7 +171,7 @@ pub fn letAll() void {
     while (it) |s| : (it = s.next) if (s.go == null) {
         s.go = .run;
         s.signal.set();
-    };
+    }
 }
 
 fn find(id: u32) Error!*Stop {
@@ -185,7 +182,7 @@ fn find(id: u32) Error!*Stop {
 
 // Stopping
 
-/// Waits in the exception, with the registers in `ctx`, until told how to continue. Null if nobody is asking.
+/// Waits in the exception, with the registers in `ctx`, until told how to continue. Null if nobody asks.
 pub fn pause(ctx: *context.CONTEXT, why: Why, from: ?W.StopMode) ?Go {
     const was_stepping = from == .all;
     const me = os.thread.currentId();
@@ -202,7 +199,7 @@ pub fn pause(ctx: *context.CONTEXT, why: Why, from: ?W.StopMode) ?Go {
         var at = &first;
         while (at.*) |x| at = &x.next;
         at.* = &s;
-        // Last, so the rest isn't released in between
+        // Last, so the others aren't released in between
         if (was_stepping) _ = stepping.fetchSub(1, .seq_cst);
     }
     holding.wake.set();
@@ -219,12 +216,10 @@ pub fn pause(ctx: *context.CONTEXT, why: Why, from: ?W.StopMode) ?Go {
     return s.go;
 }
 
-/// This thread's the game's, so it's counted and stopped. Wraith's own never are.
 pub fn isGames() bool {
     return stops_ours or !isOurs(os.thread.startOf(null));
 }
 
-/// Started in our module.
 pub fn isOurs(start: usize) bool {
     const base = os.module.selfBase();
     return start >= base and start - base < (os.module.imageSize(base) catch 0);
@@ -237,7 +232,7 @@ pub const holding = struct {
     var wake: os.sync.Signal = .{};
     var closing: atomic.Value(bool) = .init(false);
 
-    /// How long a step may take with the rest held, as it could be waiting for one of them.
+    /// How long a step may hold the other threads, as it could be waiting for one of them.
     const step_ms = 1000;
 
     pub fn start() error{SystemResources}!void {
@@ -248,7 +243,7 @@ pub const holding = struct {
         thread = try os.thread.spawn("Wraith debugger", {}, run);
     }
 
-    /// Once everything's gone on.
+    /// Call once every thread has continued.
     pub fn end() void {
         changing.lock();
         defer changing.unlock();
@@ -277,7 +272,7 @@ pub const holding = struct {
                 if (frozen) |*f| f.deinit();
                 frozen = null;
                 tries = 0;
-                // A held thread can have the lock of what these use, so only now
+                // A held thread can have a lock these need, so only now
                 points.sweep(!isAsked());
             } else if (frozen == null) {
                 tries +|= 1;
@@ -287,7 +282,7 @@ pub const holding = struct {
         }
     }
 
-    /// Read together, or a step that ends in between looks like neither and the rest is released.
+    /// Read together, or the others could be released as a step ends.
     fn holders() enum { none, stopped, stepping } {
         enter();
         defer leave();
@@ -296,7 +291,7 @@ pub const holding = struct {
         return if (stepping.load(.seq_cst) == 0) .none else .stepping;
     }
 
-    /// Null to try again, if a thread is in something we use, or just past an `int3`.
+    /// Null to try again: a thread is in something we use, or just past an `int3`.
     fn freeze(tries: u32) ?os.freeze.Frozen {
         var f = os.freeze.threads(std.heap.page_allocator, .{ .except = .{ .func = except }, .loader_lock = true }) catch return null;
         if (!reading.isAny() and (tries > 20 or !points.isPassing())) return f;

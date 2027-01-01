@@ -1,4 +1,4 @@
-//! What's recorded of OpenGL contexts of our own, as if they were a game's.
+//! Tests recording on our own OpenGL contexts, as if they were a game's.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -23,12 +23,11 @@ const other = [4]u8{ 0x40, 0x50, 0x60, 255 };
 const magenta = [3]u8{ 255, 0, 255 };
 const cleared = [3]u8{ 0, 255, 0 };
 
-/// The driver's.
 fn gl(comptime name: [:0]const u8) gpu.opengl.calls.FnOf(name) {
     return gpu.opengl.calls.procOf(name).?;
 }
 
-/// A triangle over all of the frame, whose pixels are its texture's.
+/// Draws a triangle over the whole frame with a texture.
 const Game = struct {
     c: devices.opengl.Context,
     observer: *Observer,
@@ -56,7 +55,7 @@ const Game = struct {
     fn deinit(g: *Game) void {
         root.mark(null);
         root.counting.store(false, .monotonic);
-        // None of it was an error of the game's
+        // We caused no errors the game would see
         testing.expectEqual(0, O.glGetError()) catch @panic("the game would see an error");
         if (!g.observer.destroy() or !hook.deinit()) @panic("a call never left a hook");
         g.c.destroy();
@@ -89,13 +88,11 @@ const Game = struct {
         O.glEnd();
     }
 
-    /// A pixel of a frame of it alone.
     fn drawn(g: *Game, listed: bool) ![3]u8 {
         try g.c.paint(.{ 0, 1, 0, 1 });
         draw(listed);
         const shot = try g.c.read(testing.allocator);
         defer testing.allocator.free(shot);
-        // What it needed is back
         try testing.expectEqual(0, O.glIsEnabled(O.GL_COLOR_LOGIC_OP));
         var mask: [4]u8 = undefined;
         O.glGetBooleanv(O.GL_COLOR_WRITEMASK, &mask[0]);
@@ -118,7 +115,6 @@ const Game = struct {
         one.* = try replaced.add(g.texture, source);
     }
 
-    /// Of `vertex` and `pixel`.
     fn program(vertex: [*:0]const u8, pixel: [*:0]const u8) u32 {
         const p = gl("glCreateProgram")();
         for ([_]u32{ O.GL_VERTEX_SHADER, O.GL_FRAGMENT_SHADER }, [_][*:0]const u8{ vertex, pixel }) |kind, source| {
@@ -137,7 +133,6 @@ const Game = struct {
 const plain_vertex = "void main() { gl_Position = gl_Vertex; }";
 const blue_pixel = "void main() { gl_FragColor = vec4(0.0, 0.0, 1.0, 1.0); }";
 
-/// Reads unit 1's.
 const sampled_pixel = "uniform sampler2D one; void main() { gl_FragColor = texture2D(one, vec2(0.5)); }";
 
 test "OpenGL's textures are listed until they're deleted, with how often draws have them" {
@@ -148,7 +143,6 @@ test "OpenGL's textures are listed until they're deleted, with how often draws h
     O.glGenTextures(1, &t);
     O.glBindTexture(O.GL_TEXTURE_2D, t);
     const pixels: [16 * 8 * 4]u8 = @splat(255);
-    // The smaller first
     O.glTexImage2D(O.GL_TEXTURE_2D, 1, O.GL_RGBA8, 8, 4, 0, O.GL_RGBA, O.GL_UNSIGNED_BYTE, @constCast(&pixels));
     O.glTexImage2D(O.GL_TEXTURE_2D, 0, O.GL_RGBA8, 16, 8, 0, O.GL_RGBA, O.GL_UNSIGNED_BYTE, @constCast(&pixels));
     const made = try g.seen(t);
@@ -167,7 +161,6 @@ test "OpenGL's textures are listed until they're deleted, with how often draws h
     try testing.expectEqual(0, (try g.seen(t)).uses);
     const used = try g.seen(g.texture);
     try testing.expectEqual([2]u32{ 2, 2 }, [2]u32{ used.uses, used.draws.get().? });
-    // It's bound, but not read
     O.glDisable(O.GL_TEXTURE_2D);
     Game.draw(false);
     g.step();
@@ -175,7 +168,7 @@ test "OpenGL's textures are listed until they're deleted, with how often draws h
     O.glDeleteTextures(1, &t);
     try testing.expectError(error.NotSeen, g.seen(t));
 
-    // Nor are they counted once they needn't be
+    // Nothing is counted once counting is off
     O.glEnable(O.GL_TEXTURE_2D);
     root.counting.store(false, .monotonic);
     g.step();
@@ -192,7 +185,7 @@ test "OpenGL programs are listed by their stages, count the textures they sample
     var hash: u64 = 0;
     for (try r.listShaders(g.arena.allocator())) |s| if (s.handle == p and s.stage.get() == .pixel) {
         hash = s.hash;
-    };
+    }
     const code = r.findCode(hash).?;
     try testing.expectEqualStrings(sampled_pixel, code.bytes);
     code.drop();
@@ -297,7 +290,7 @@ test "a marked OpenGL texture or program is drawn flat, or not at all, and a rep
         try g.replace(&one, x[2]);
         g.step();
         try testing.expectEqual(x[1], try g.drawn(listed));
-    };
+    }
 
     if (!g.c.hasDriver()) return;
     const p = Game.program(plain_vertex, blue_pixel);
@@ -312,7 +305,6 @@ test "a marked OpenGL texture or program is drawn flat, or not at all, and a rep
         .{ .{ .handle = p, .how = .highlight }, magenta, false },
         .{ .{ .handle = p, .how = .hide }, cleared, false },
         .{ .{ .handle = p, .how = .hide }, cleared, true },
-        // Which it doesn't read
         .{ texture, blue, false },
         .{ null, blue, true },
     }) |x| {
@@ -322,7 +314,6 @@ test "a marked OpenGL texture or program is drawn flat, or not at all, and a rep
         try testing.expectEqual(x[1], try g.drawn(x[2]));
     }
 
-    // Compute can only be hidden
     const compute = gl("glCreateShaderProgramv")(O.GL_COMPUTE_SHADER, 1, @constCast(&@as(?[*:0]const u8, "#version 430\nlayout(local_size_x = 1) in; layout(std430, binding = 0) buffer B { uint n; }; void main() { n = n + 1u; }")));
     defer gl("glDeleteProgram")(compute);
     var buffer: u32 = 0;
@@ -443,7 +434,7 @@ test "an OpenGL frame's commands" {
     const command = &f.commands.items[1];
     try testing.expectEqual(3, f.given[1].count);
     try testing.expectEqual(p, f.given[1].pipeline);
-    // What's between `glBegin` and `glEnd` can't be drawn in parts
+    // Draws between `glBegin` and `glEnd` can't be split
     try testing.expectEqual(0, O.glIsEnabled(O.GL_SCISSOR_TEST));
     try testing.expectEqual(2, f.programs.items[command.program].shaders.len);
     try testing.expectEqual(1, command.textures.count);
@@ -478,7 +469,6 @@ test "what a OpenGL texture has as each pass that draws into it ends" {
     gl("glFramebufferTexture2D")(O.GL_FRAMEBUFFER, O.GL_COLOR_ATTACHMENT0, O.GL_TEXTURE_2D, into, 0);
     try testing.expect((try g.seen(into)).target);
 
-    // One it draws on that isn't a texture, and a depth that is
     var drawn: u32 = 0;
     gl("glGenRenderbuffers")(1, &drawn);
     defer gl("glDeleteRenderbuffers")(1, &drawn);
@@ -504,7 +494,6 @@ test "what a OpenGL texture has as each pass that draws into it ends" {
             O.glClearColor(with[0], with[1], with[2], 1);
             O.glClear(O.GL_COLOR_BUFFER_BIT);
         }
-        // Its bottom half is another color
         O.glEnable(O.GL_SCISSOR_TEST);
         O.glScissor(0, 0, 64, 16);
         O.glClearColor(1, 1, 1, 1);
@@ -559,7 +548,6 @@ test "what an OpenGL frame reads is copied as each draw finds it" {
         for ([_][4]u8{ .{ 255, 0, 0, 255 }, .{ 0, 255, 0, 255 } }, [_]u32{ frame, 0 }) |pixel, to| {
             O.glTexSubImage2D(O.GL_TEXTURE_2D, 0, 0, 0, 1, 1, O.GL_RGBA, O.GL_UNSIGNED_BYTE, @constCast(&pixel));
             gl("glBindFramebuffer")(O.GL_FRAMEBUFFER, to);
-            // The second finds it as it was
             for (0..2) |_| Game.draw(false);
         }
         g.step();
@@ -574,7 +562,6 @@ test "what an OpenGL frame reads is copied as each draw finds it" {
     for ([_]u32{ 0xFF0000FF, 0xFF00FF00 }, 0..) |x, pass| try testing.expectEqual(x, try left(made.opengl, &copies, f, pass, g.texture));
 }
 
-/// Of a frame that's just been taken: whether each of its draws wrote each of `at`.
 fn expectDrawn(g: *Game, device: *gpu.opengl.Device, size: [2]u32, at: []const [2]u32, wanted: []const []const bool) !void {
     const uses = &g.observer.opengl.uses;
     const f = uses.taking.taken().?;
@@ -645,7 +632,6 @@ test "which pixels each OpenGL draw writes" {
             O.glDepthFunc(O.GL_LESS);
             gl("glBindBufferRange")(O.GL_SHADER_STORAGE_BUFFER, 3, buffer, 256, 512);
             gl("glBindSampler")(1, sampler);
-            // The depth of the top two rows, behind those, only the depth in front, then as near
             for ([_]u32{ programs[2], programs[1], programs[3], programs[0] }, [_]f64{ 0.5, 0.75, 0.25, 0.25 }) |program, depth| {
                 O.glDepthRange(depth, depth);
                 gl("glUseProgram")(program);
@@ -679,7 +665,7 @@ test "which pixels each OpenGL draw writes" {
         });
     }
 
-    // On the window with OpenGL's own, whose depth can't be drawn with elsewhere
+    // Fixed-function drawing on the window, whose depth can't be used with other targets
     const size = @import("lib_window").clientSize(g.c.window);
     const wide: i32 = @intCast(size.width);
     const high: i32 = @intCast(size.height);

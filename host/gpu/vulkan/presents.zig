@@ -1,4 +1,4 @@
-//! Vulkan. A swapchain made before our hooks is unknown, so the game is told it's out of date and makes a new one.
+//! Hooks Vulkan's presents. A swapchain from before our hooks is unknown, so we say it's out of date to get a new one.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -22,7 +22,7 @@ const F = sys.Win32.Foundation;
 /// How often to tell the game a swapchain is out of date before giving up.
 const max_requests = 3;
 
-/// Calls nested on a thread, so a layer's going into the driver is reported once.
+/// Nested calls on a thread, so a layer calling the driver is reported once.
 var presenting: os.thread.Count = .{};
 
 const CreateDevice = hook.Method(Path.onCreateDevice);
@@ -51,13 +51,13 @@ const Probe = struct {
         device: u32,
         family: u32,
 
-        /// Where its driver's functions are, which a device of the game's is known by.
+        /// Addresses of its driver's functions, to match the game's devices with.
         signature: [signed.len]usize,
 
         hooked: [hooked.len]usize,
     };
 
-    /// Layers rarely take these, so they're the driver's.
+    /// Layers rarely hook these, so the addresses are the driver's.
     const signed = [_][:0]const u8{ "vkCreateSampler", "vkCreateImageView", "vkCreateBuffer", "vkCmdDraw" };
 
     const hooked = [_][:0]const u8{ "vkQueuePresentKHR", "vkCreateSwapchainKHR", "vkDestroySwapchainKHR" };
@@ -99,7 +99,6 @@ const Probe = struct {
         return g;
     }
 
-    /// 0 for missing ones.
     fn addressesOf(device: Vk.VkDevice, names: anytype) [names.len]usize {
         var out: [names.len]usize = undefined;
         for (names, &out) |name, *at| at.* = @intFromPtr(Vk.vkGetDeviceProcAddr(device, name));
@@ -125,7 +124,7 @@ const Probe = struct {
     }
 };
 
-/// What the loader keeps at a handle, from its loader_common.h.
+/// What the loader has at a handle, from its loader_common.h.
 const loader = struct {
     const instance_magic = 0x10ADED010110ADED;
     const gpu_magic = 0x10ADED020210ADED;
@@ -145,11 +144,11 @@ const loader = struct {
     }
 };
 
-/// The semaphores a present waits on, passed through whatever draws on its frame.
+/// The semaphores a present waits on, passed between everything that draws on its frame.
 const Chain = struct {
     waits: []const u64,
 
-    /// What was given last, and the one before, which its taker's still reading.
+    /// The last semaphore given, and the one before, which its taker may still be reading.
     given: [2]u64 = undefined,
 
     next: u1 = 0,
@@ -167,14 +166,12 @@ const Chain = struct {
     }
 };
 
-/// One of the game's.
 const Swapchain = struct {
     handle: Vk.VkSwapchainKHR,
 
-    /// Made while hooked, so the rest is filled in.
+    /// Made while we were hooked, so the other fields are filled in.
     known: bool = false,
 
-    /// Times the game's been told it's out of date.
     requests: u8 = 0,
 
     device: Vk.VkDevice = sys.none(Vk.VkDevice),
@@ -185,24 +182,23 @@ const Swapchain = struct {
     mode: Vk.VkPresentModeKHR = .VK_PRESENT_MODE_FIFO_KHR,
     window: ?window.Handle = null,
 
-    /// The game's instance, or ours if unknown. None until its first present.
+    /// The game's, or ours if unknown. Not set until its first present.
     instance: Vk.VkInstance = sys.none(Vk.VkInstance),
 
     gpu: Vk.VkPhysicalDevice = sys.none(Vk.VkPhysicalDevice),
     family: u32 = 0,
     copyable: bool = false,
 
-    /// The image being presented.
     image: u32 = 0,
 };
 
-/// One at a time, as what `hook.Method` keeps is static.
+/// Only one can exist, as `hook.Method` has static state.
 pub const Path = struct {
     gpa: std.mem.Allocator,
     probe: Probe,
     tracker: Tracker(Source),
 
-    /// For all that follows but `chain`, as games make and ask about these on several threads.
+    /// Guards the fields below except `chain`, as games use these on several threads.
     lock: os.sync.RwLock = .{},
 
     swapchains: std.hash_map.Auto(Vk.VkSwapchainKHR, *Swapchain) = .empty,
@@ -213,15 +209,14 @@ pub const Path = struct {
     gpus: [devices.max_gpus]Vk.VkPhysicalDevice = undefined,
     gpu_count: usize = 0,
 
-    /// The loader's, for which extensions a GPU has.
+    /// The loader's function that lists a GPU's extensions.
     enumerate: ?Of(Vk.Instance, "vkEnumerateDeviceExtensionProperties") = null,
 
-    /// What the last surfaces asked about let their images be used for.
+    /// The image usage allowed by the last surfaces the game asked about.
     surfaces: [8]Surface = @splat(.{}),
 
     next_surface: usize = 0,
 
-    /// The present under way's, while its frame is drawn on.
     chain: ?*Chain = null,
 
     const Surface = struct {
@@ -229,7 +224,6 @@ pub const Path = struct {
         usage: Vk.VkImageUsageFlags = .{},
     };
 
-    /// The game's instance and its GPUs, for the next runtime.
     const Learnt = struct { instance: Vk.VkInstance, gpus: [devices.max_gpus]Vk.VkPhysicalDevice, count: usize };
 
     /// Reports nothing until `enable`. `error.NotInUse` if the game hasn't loaded Vulkan.
@@ -237,12 +231,12 @@ pub const Path = struct {
         return make(gpa, listener, null);
     }
 
-    /// As `create`, knowing the swapchains the runtime before us did, so the game keeps them.
+    /// Like `create`, with the swapchains the previous runtime knew, so the game keeps them.
     pub fn createFrom(gpa: std.mem.Allocator, listener: presents.Listener, from: Reader) !*Path {
         return make(gpa, listener, from);
     }
 
-    /// Leaves the next runtime the swapchains we know, and what the game asked about.
+    /// Passes the swapchains, and what the game asked about, to the next runtime.
     pub fn handOver(p: *Path, out: *Writer) error{OutOfMemory}!void {
         p.lock.lockShared();
         defer p.lock.unlockShared();
@@ -257,7 +251,7 @@ pub const Path = struct {
         try out.put(Learnt, "vulkan.learnt", &.{learnt});
     }
 
-    /// Before any hook's in.
+    /// Call before any hook is in.
     fn take(p: *Path, from: Reader) void {
         if (from.one(Learnt, "vulkan.learnt")) |l| {
             p.instance = l.instance;
@@ -270,7 +264,7 @@ pub const Path = struct {
         for (from.get(Swapchain, "vulkan.swapchains") orelse &.{}) |was| {
             const s = p.record(was.handle) orelse continue;
             s.* = was;
-            // Our objects from then are gone
+            // The previous runtime's own objects are gone
             s.instance = sys.none(Vk.VkInstance);
             s.gpu = sys.none(Vk.VkPhysicalDevice);
         }
@@ -290,20 +284,20 @@ pub const Path = struct {
         {
             errdefer if (unhook()) p.free();
             if (from) |f| p.take(f);
-            // Before the probe, which is slow enough for the game to make its device first
+            // Before the probe, which is so slow that the game may make its device first
             if (os.module.findExport(dll, "vkEnumerateDeviceExtensionProperties")) |at| p.enumerate = @ptrFromInt(at);
             if (os.module.findExport(dll, "vkCreateDevice")) |at| _ = try CreateDevice.add(p, at, root.hooking);
-            // Its devices aren't the game's
+            // So its devices aren't taken for the game's
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             p.probe = try .create();
         }
         errdefer _ = p.destroy();
-        // Hooks presents last, so any new swapchain is known by its first one
+        // Hooks presents last, so a new swapchain is known before its first one
         inline for (.{ DestroySwapchain, CreateSwapchain, QueuePresent }, .{ 2, 1, 0 }) |M, i| {
             for (p.probe.gpus[0..p.probe.len]) |gpu| _ = try M.add(p, gpu.hooked[i], root.hooking);
         }
-        // The loader's own, as the GPU the game passes it is the loader's
+        // The loader's functions, as the game passes them the loader's GPU handle
         inline for (.{ SurfaceCaps, SurfaceCaps2 }, .{ "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", "vkGetPhysicalDeviceSurfaceCapabilities2KHR" }) |M, name| {
             if (os.module.findExport(dll, name)) |at| _ = try M.add(p, at, root.hooking);
         }
@@ -314,7 +308,7 @@ pub const Path = struct {
         p.tracker.enable();
     }
 
-    /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+    /// Waits for calls in flight. False if one is stuck, with nothing freed.
     pub fn destroy(p: *Path) bool {
         if (!unhook()) return false;
         p.probe.destroy();
@@ -326,7 +320,6 @@ pub const Path = struct {
         return handed.remove(methods);
     }
 
-    /// All but the probe.
     fn free(p: *Path) void {
         p.tracker.deinit();
         var it = p.swapchains.valueIterator();
@@ -335,7 +328,7 @@ pub const Path = struct {
         p.gpa.destroy(p);
     }
 
-    /// Adds our work to the current frame. Returns what to wait on before signaling `signal`. 0 only asks. Null outside a frame.
+    /// Adds our work to the current frame, or nothing if `signal` is 0. Returns what to wait on before signaling it. Null outside a frame.
     pub fn chainOn(p: *Path, signal: u64) ?[]const u64 {
         return (p.chain orelse return null).pass(signal);
     }
@@ -394,7 +387,7 @@ pub const Path = struct {
                 if (std.mem.eql(u8, std.mem.sliceTo(&one.extensionName, 0), std.mem.span(name.?))) break true;
             } else false;
             if (!there) {
-                // The last is the one that does it
+                // The last extension does the sharing, so it's required
                 if (i == devices.sharing.len) return null;
                 continue;
             }
@@ -408,7 +401,7 @@ pub const Path = struct {
     fn onCreateSwapchain(p: *Path, original: Of(Vk.Device, "vkCreateSwapchainKHR"), device: Vk.VkDevice, info: ?*Vk.VkSwapchainCreateInfoKHR, allocator: ?*Vk.VkAllocationCallbacks, out: ?*Vk.VkSwapchainKHR) Vk.VkResult {
         const given = info orelse return original(device, info, allocator, out);
         var asked = given.*;
-        // For captures, which copy out of them
+        // For captures, which copy from the images
         if (p.usageOf(asked.surface).VK_IMAGE_USAGE_TRANSFER_SRC_BIT) asked.imageUsage.VK_IMAGE_USAGE_TRANSFER_SRC_BIT = true;
         const result = original(device, &asked, allocator, out);
         const size = asked.imageExtent;
@@ -437,7 +430,7 @@ pub const Path = struct {
         const gone = p.swapchains.fetchRemove(handle);
         p.lock.unlock();
         if (gone) |entry| {
-            // Before its images are freed, so our objects using them are freed first
+            // Before its images are freed, so our objects that use them go first
             p.tracker.remove(entry.value);
             p.gpa.destroy(entry.value);
         }
@@ -476,7 +469,7 @@ pub const Path = struct {
         }
         const result = original(queue, &asked);
         if (reported) p.tracker.shown();
-        // It did go out, which the game needn't know
+        // The frame was shown, but we report out of date anyway
         return if (remake and @backingInt(result) >= 0) .VK_ERROR_OUT_OF_DATE_KHR else result;
     }
 
@@ -524,7 +517,7 @@ pub const Path = struct {
         p.gpu_count += 1;
     }
 
-    /// Nothing if the game never asked.
+    /// Empty if the game never asked.
     fn usageOf(p: *Path, surface: Vk.VkSurfaceKHR) Vk.VkImageUsageFlags {
         p.lock.lockShared();
         defer p.lock.unlockShared();
@@ -533,7 +526,6 @@ pub const Path = struct {
         } else .{};
     }
 
-    /// The game's own handles for `ours`.
     fn gameGpu(p: *Path, ours: *const Probe.Gpu) ?struct { Vk.VkInstance, Vk.VkPhysicalDevice } {
         p.lock.lockShared();
         defer p.lock.unlockShared();
@@ -551,7 +543,6 @@ pub const Path = struct {
         pub const Key = *Swapchain;
         pub const noun = "swapchain";
 
-        /// The one being presented on.
         queue: Vk.VkQueue = sys.none(Vk.VkQueue),
 
         pub fn windowOf(_: Source, s: Key) ?window.Handle {
@@ -599,12 +590,12 @@ pub const Path = struct {
             v.imageIndex = s.image;
         }
 
-        /// Its handles aren't counted.
+        /// Vulkan's handles have no references to release.
         pub fn release(_: *const presents.Frame) void {}
     };
 };
 
-/// The game's window with a client area of `size`, preferring visible ones, as a surface doesn't name its window.
+/// The game's window with a client area of `size`, preferring visible ones, as Vulkan can't be asked.
 fn windowOfSize(size: Vk.VkExtent2D) ?window.Handle {
     const W = sys.Win32.UI.WindowsAndMessaging;
     const Search = struct {
@@ -630,14 +621,12 @@ fn windowOfSize(size: Vk.VkExtent2D) ?window.Handle {
 const tests = struct {
     const testing = std.testing;
 
-    /// Counts reports, and draws on frames like two renderers would.
     const Drawing = struct {
         counts: presents.Recorder = .{},
         path: *Path = undefined,
         game: ?*devices.Game = null,
         semaphores: [2]Vk.VkSemaphore = undefined,
 
-        /// What each waited on.
         waits: [2]usize = @splat(0),
 
         second_after_first: bool = false,
@@ -686,7 +675,6 @@ const tests = struct {
     const Harness = struct {
         drawing: Drawing,
 
-        /// Vulkan loaded first, as a game's would be.
         fn init(h: *Harness) !void {
             const instance = devices.Instance.create(.{}) catch return error.SkipZigTest;
             defer instance.destroy();
@@ -757,7 +745,6 @@ const tests = struct {
         try testing.expect(f.gpu.len > 0 and f.format.len > 0 and f.presents.len > 0 and f.buffers > 0);
         try testing.expectEqual(@backingInt(game.swapchain), v.swapchain);
         try testing.expectEqual(@as(u32, @bitCast(@backingInt(game.format))), v.format);
-        // Found when it remade its swapchain
         try testing.expectEqual(@backingInt(game.instance.handle), v.instance);
         try testing.expectEqual(@backingInt(game.gpu), v.physicalDevice);
     }

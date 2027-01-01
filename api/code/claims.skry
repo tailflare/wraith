@@ -1,6 +1,5 @@
 namespace Wraith;
 
-/// What a claim is.
 enum ClaimKind {
     /// A hook's jump in the game's code, or a hooked function pointer.
     hook,
@@ -11,29 +10,28 @@ enum ClaimKind {
     /// Code put there for a hook or an inject.
     code,
 
-    /// Memory a plugin has from `Code`.
+    /// Memory a plugin got from `Code`.
     memory,
 
     /// A breakpoint on an instruction.
     breakpoint,
 
-    /// Changed since Wraith started, not by it: by the game, another mod or an anti-cheat.
+    /// Changed after Wraith started, by the game, another mod or an anti-cheat.
     changed,
 
-    /// Already unlike the exe on disk as Wraith started.
+    /// Already differed from the exe on disk when Wraith started.
     changedBefore,
 
-    /// A small jump to code that's far away, or the pointer it goes through.
+    /// A small jump to far-away code, or its pointer.
     relay,
 
-    /// Padding of the game's that Wraith put something in.
+    /// Padding in the game that Wraith used.
     cave,
 
-    /// Somewhere a plugin's about to write, from `Code.reserve`.
+    /// Somewhere a plugin is about to write, from `Code.reserve`.
     reserved,
 }
 
-/// The kind of hook.
 enum HookKind { function, pointer, mid, inject }
 
 /// Something placed or changed in the game's memory.
@@ -48,10 +46,10 @@ struct Claim {
     /// For a hook, or its code.
     hook: ?HookKind,
 
-    /// The address hooked, for a hook or code put there for one.
+    /// The address hooked.
     hooked: ?usize,
 
-    /// Where the hook is on its address: 0 is the newest, which runs first.
+    /// The hook's position on its address. 0 is the newest, which runs first.
     depth: u32,
 
     /// Calls and their time in nanoseconds, including the original. Only with `Usage.timeCalls`.
@@ -59,7 +57,7 @@ struct Claim {
 
     total: u64,
 
-    /// Calls running in the hook now. Injects don't count theirs.
+    /// Calls running in the hook now. Not counted for injects.
     running: u32,
 
     /// The hook was removed, but its code stays because calls may still be in it.

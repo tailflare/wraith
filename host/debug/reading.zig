@@ -1,4 +1,4 @@
-//! Guards what exceptions read and change. Wait until nobody is inside before freeing it or pausing the game for long.
+//! Guards what exceptions read and change. Before freeing it or a long pause, wait until nobody is inside.
 
 const os = @import("lib_os");
 
@@ -16,7 +16,6 @@ pub fn isAny() bool {
     return readers.load(.seq_cst) != 0;
 }
 
-/// Waits until everyone reading now is done.
 pub fn settle() void {
     while (isAny()) os.thread.yield();
 }

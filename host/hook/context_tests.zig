@@ -1,5 +1,3 @@
-//! Tests detours that take a context first.
-
 const std = @import("std");
 const builtin = @import("builtin");
 const Hook = @import("Hook.zig");
@@ -25,7 +23,7 @@ inline fn opaqueOf(v: anytype) @TypeOf(v) {
     return x;
 }
 
-// Six, so some are on the stack on x64 too
+// Six, so x64 passes some on the stack
 noinline fn mixed(a: u32, b: f64, c: u64, d: f32, e: u32, f: f64) callconv(.c) f64 {
     return @as(f64, @floatFromInt(opaqueOf(a))) + b * 10 + @as(f64, @floatFromInt(c)) * 100 + d * 1000 + @as(f64, @floatFromInt(e)) * 10000 + f * 100000;
 }
@@ -50,7 +48,6 @@ noinline fn fast(a: u32, b: f64, c: u32, d: u32) callconv(fast_cc) u32 {
     return opaqueOf(a) + @as(u32, @intFromFloat(b)) * 10 + c * 100 + d * 1000;
 }
 
-/// Adds its own to what the original gives.
 const Seen = struct {
     add: u32,
     var original: usize = 0;

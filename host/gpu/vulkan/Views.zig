@@ -1,4 +1,4 @@
-//! The game's Vulkan image views, and which each descriptor shows.
+//! The game's Vulkan image views, and which one each descriptor shows.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -18,7 +18,7 @@ const slice = Vulkan.slice;
 
 const log = std.log.scoped(.render);
 
-/// Frames until the GPU can't be using what's been taken out.
+/// After this many frames, the GPU no longer uses what we took out.
 const frames_in_flight = 8;
 
 /// The longest wait for the game's queue, in milliseconds.
@@ -27,50 +27,48 @@ const patience = 1000;
 a: std.mem.Allocator,
 makes: Makes = .{},
 
-/// For the sets and pools. Shared for each write of the game's, so none is halfway while theirs are changed.
+/// Guards the sets and pools. The game's writes hold it shared, so none is halfway while we change sets.
 lock: os.sync.RwLock = .{},
 
 sets: std.hash_map.Auto(u64, Set) = .empty,
 
-/// The sets of each pool.
 pools: std.hash_map.Auto(u64, std.ArrayList(u64)) = .empty,
 
-/// Emptied, for the next sets.
+/// Emptied slots, reused for new sets.
 spare: std.ArrayList(*Slots) = .empty,
 
-/// For what follows. Taken after `lock`.
+/// Guards the fields below. Take it after `lock`.
 made_lock: os.sync.RwLock = .{},
 
 views: std.hash_map.Auto(u64, View) = .empty,
 
-/// Of the last view that was made.
 last_id: u64 = 0,
 
 templates: std.hash_map.Auto(u64, Template) = .empty,
 
-/// What had one of these can't be written again.
+/// Destroyed samplers. Descriptors that used one can't be written again.
 gone_samplers: std.hash_map.Auto(u64, void) = .empty,
 
 is_off: os.atomic.Value(bool) = .init(false),
 
-/// The one the game shows frames with.
+/// The device the game shows frames with.
 device: os.atomic.Value(usize) = .init(0),
 
-/// Its functions. Under `lock`.
+/// The device's functions. Guarded by `lock`.
 fns: Vk.Device = undefined,
 
-/// Held in `step` and by what ends it, for what follows.
+/// Guards the fields below. Held in `step` and while shutting down.
 turn: os.sync.Mutex = .{},
 
-/// Ours, once something's been replaced.
+/// Our device. Set once something is replaced.
 on: ?*Device = null,
 
-/// `Replaced.changes`, as of what's shown.
+/// `Replaced.changes` when the descriptors were last updated.
 applied: u32 = 0,
 
 frame: os.atomic.Value(u32) = .init(0),
 
-/// Ours that aren't shown any more.
+/// Our textures that aren't shown any more.
 leaving: std.ArrayList(*Ours) = .empty,
 
 leaving_lock: os.sync.Mutex = .{},
@@ -102,53 +100,48 @@ fn Around(comptime name: []const u8, comptime around: anytype) type {
     return hook.Around("views " ++ name, *Views, Vulkan.Of(name), around);
 }
 
-/// What the game sees a texture through.
 pub const View = struct {
     device: usize,
     image: u64,
     range: Vk.VkImageSubresourceRange,
     format: Vk.VkFormat,
 
-    /// The texture's `Textures.numberOf`, as another can be made with its handle.
+    /// The texture's `Textures.numberOf`, as handles are reused.
     number: u64,
 
-    /// Another view with its handle has another.
+    /// Unique, as handles are reused.
     id: u64,
 
-    /// Null for one of a texture that can't be replaced.
     look: ?Look,
 };
 
-/// How a texture's read.
 const Look = struct {
     is_array: bool,
     srgb: bool,
     channels: Vk.VkComponentMapping,
 };
 
-/// Where a descriptor is in its set.
 pub const Place = struct { binding: u32, element: u32 };
 
-/// What one descriptor shows, small as games have many. A `handle` of 0 for anything but a view.
+/// Small, as games have many. `handle` is 0 if it isn't a view.
 const Slot = struct {
     handle: u64 = 0,
 
-    /// The view's.
     id: u64 = 0,
 
     sampler: Vk.VkSampler = undefined,
     layout: Vk.VkImageLayout = undefined,
     kind: Vk.VkDescriptorType = undefined,
 
-    /// Our view, or 0 while it's theirs.
+    /// Our view, or 0 while it's the game's.
     shown: u64 = 0,
 };
 
 const Slots = struct {
-    /// Room for more than this isn't used again, as emptying it takes too long.
+    /// Larger slot maps aren't reused, as emptying them takes too long.
     const most_spare = 256;
 
-    /// The game can write several parts of a set at once.
+    /// The game can write parts of a set on several threads.
     lock: os.sync.Mutex = .{},
 
     all: std.hash_map.Auto(Place, Slot) = .empty,
@@ -158,7 +151,6 @@ const Set = struct {
     device: usize,
     pool: u64,
 
-    /// Where it is in its pool's.
     at: usize,
 
     slots: *Slots,
@@ -167,11 +159,10 @@ const Set = struct {
 const Template = struct {
     entries: []const Vk.VkDescriptorUpdateTemplateEntry,
 
-    /// Only for one that's pushed.
+    /// Only for push templates.
     point: Vk.VkPipelineBindPoint,
 };
 
-/// A texture in place of the game's.
 const Ours = struct {
     of: *Views,
     device: usize,
@@ -179,16 +170,15 @@ const Ours = struct {
     format: gpu.Format,
     levels: u32,
 
-    /// For its views.
     lock: os.sync.Mutex = .{},
 
-    /// 0 for one that can't be made.
+    /// A `view` of 0 couldn't be made.
     views: std.ArrayList(struct { look: Look, view: u64 }) = .empty,
 
-    /// When it was taken out.
+    /// The frame it was taken out in.
     frame: u32 = 0,
 
-    /// 0 if there can't be one. Under `Views.lock`.
+    /// 0 on failure. Call with `Views.lock` held.
     fn viewOf(o: *Ours, look: Look) u64 {
         o.lock.lock();
         defer o.lock.unlock();
@@ -209,7 +199,7 @@ const Ours = struct {
         return view;
     }
 
-    /// Only while its device is there. Under `turn`.
+    /// Does nothing if its device is gone. Needs `turn`.
     fn free(o: *Ours) void {
         const on = o.of.on orelse return;
         for (o.views.items) |v| on.fns.vkDestroyImageView(on.device, @fromBackingInt(@intCast(v.view)), null);
@@ -261,28 +251,28 @@ pub fn step(d: *Views, handles: W.VulkanDevice) void {
     if (d.leaving.items.len == 0) d.letGo();
 }
 
-/// Makes what isn't yet, and shows what's newest. Under `turn`.
+/// Makes missing textures, and shows the newest. Needs `turn`.
 fn change(d: *Views, handles: W.VulkanDevice) void {
     const replaced = &d.seen().replaced;
     if (d.on == null and !replaced.isAny()) return;
     if (d.on == null) d.on = Device.create(d.a, handles) catch |err| return log.warn("can't replace the game's textures: {t}", .{err});
-    // Only here, as it takes the queue
+    // Only made here, as it uses the queue
     while (replaced.nextUnmade()) |one| {
         defer one.release();
         _ = one.object(false, d, make);
     }
-    // Before the lock, as the queue can be waiting for something the game's yet to do
+    // Before locking, as the queue may be waiting for something the game hasn't done yet
     d.on.?.finish(patience) catch |err| log.debug("the game's queue is still busy as its textures change: {t}", .{err});
     d.apply();
 }
 
-/// Under `turn`.
+/// Needs `turn`.
 fn letGo(d: *Views) void {
     if (d.on) |on| on.release();
     d.on = null;
 }
 
-/// Another device shows frames now. Under `turn`.
+/// Another device shows frames now. Needs `turn`.
 fn meet(d: *Views, device: usize) void {
     {
         d.lock.lock();
@@ -291,14 +281,14 @@ fn meet(d: *Views, device: usize) void {
         d.device.store(device, .release);
     }
     const replaced = &d.seen().replaced;
-    // The last one's can still be in use
+    // The last device's textures may still be in use
     replaced.letGo(true);
     d.drop();
     d.letGo();
     d.applied = replaced.changes.load(.acquire) -% 1;
 }
 
-/// Those of `device`, or all.
+/// Forgets the sets of `device`, or all if null.
 fn forgetSets(d: *Views, device: ?usize) void {
     d.lock.lock();
     defer d.lock.unlock();
@@ -310,7 +300,6 @@ fn forgetSets(d: *Views, device: ?usize) void {
     }
 }
 
-/// Has each show what's newest.
 fn apply(d: *Views) void {
     d.lock.lock();
     defer d.lock.unlock();
@@ -322,7 +311,7 @@ fn apply(d: *Views) void {
     }
 }
 
-/// Frees those of ours unused for long enough, or all at `null`. Under `turn`.
+/// Frees those unused for long enough, or all if `frame` is null. Needs `turn`.
 fn free(d: *Views, frame: ?u32) void {
     d.leaving_lock.lock();
     defer d.leaving_lock.unlock();
@@ -332,14 +321,14 @@ fn free(d: *Views, frame: ?u32) void {
         if (frame) |now| if (now -% one.frame < frames_in_flight) {
             i += 1;
             continue;
-        };
+        }
         one.free();
         one.destroy();
         _ = d.leaving.swapRemove(i);
     }
 }
 
-/// Leaves what's ours to go with its device.
+/// Forgets our textures, which go with their device.
 fn drop(d: *Views) void {
     d.leaving_lock.lock();
     defer d.leaving_lock.unlock();
@@ -347,7 +336,7 @@ fn drop(d: *Views) void {
     d.leaving.clearRetainingCapacity();
 }
 
-/// Puts the game's back until `enter`, and forgets what it knows.
+/// Puts the game's textures back until `enter`, and forgets what it knows.
 pub fn leave(d: *Views) void {
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -357,7 +346,7 @@ pub fn leave(d: *Views) void {
     if (d.device.load(.acquire) != 0) d.apply();
     _ = d.makes.leave();
     d.forgetSets(null);
-    // The game can still be drawing with them
+    // The game may still be drawing with them
     d.seen().replaced.letGo(true);
     d.drop();
     d.letGo();
@@ -371,7 +360,6 @@ pub fn leave(d: *Views) void {
     d.gone_samplers.clearRetainingCapacity();
 }
 
-/// False if a call never left, and then nothing's freed.
 pub fn close(d: *Views) bool {
     const a = d.a;
     d.leave();
@@ -398,7 +386,7 @@ pub fn viewAt(d: *Views, view: u64) ?View {
     return d.views.get(view);
 }
 
-/// Hooks in what it calls take it for ours, and don't wait for a lock again.
+/// Marks the call as ours, so nested hooks skip it and don't take a lock again.
 fn call(original: anytype, a: anytype) void {
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -427,20 +415,20 @@ fn madeView(d: *Views, a: anytype, result: Vk.VkResult) void {
     }) catch log.warn("out of memory to follow a view", .{});
 }
 
-/// Null for one that ours can't be read as.
+/// Null if our texture can't be read that way.
 fn lookOf(info: *const Vk.VkImageViewCreateInfo) ?Look {
     const is_array = switch (info.viewType) {
         .VK_IMAGE_VIEW_TYPE_2D => false,
         .VK_IMAGE_VIEW_TYPE_2D_ARRAY => true,
         else => return null,
     };
-    // A video's, whose sampler would convert ours too
+    // A video view, whose sampler would convert ours too
     if (Vulkan.chained(Vk.VkSamplerYcbcrConversionInfo, info.pNext) != null) return null;
     const format = gpu.Format.fromVulkan(@intCast(@backingInt(info.format)));
     return .{ .is_array = is_array, .srgb = if (format) |f| f.isSrgb() else false, .channels = info.components };
 }
 
-/// Known as gone first, as another can have its handle right after.
+/// Forgotten before the call, as a new one can get its handle right after.
 fn goneView(d: *Views, original: anytype, a: anytype) void {
     if (!root.isOurs()) {
         d.made_lock.lock();
@@ -491,7 +479,7 @@ fn goneTemplate(d: *Views, original: anytype, a: anytype) void {
     @call(.auto, original, a);
 }
 
-/// The game's done with `device`, so ours go before it does.
+/// The game is destroying `device`, so ours go first.
 pub fn goneDevice(d: *Views, device: usize) void {
     d.forgetSets(device);
     if (d.device.load(.acquire) == device) {
@@ -522,7 +510,7 @@ fn madeSets(d: *Views, a: anytype, result: Vk.VkResult) void {
     }
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn add(d: *Views, device: usize, pool: u64, set: u64) error{OutOfMemory}!void {
     const a = d.a;
     d.remove(set);
@@ -530,7 +518,7 @@ fn add(d: *Views, device: usize, pool: u64, set: u64) error{OutOfMemory}!void {
     if (!entry.found_existing) entry.value_ptr.* = .empty;
     try entry.value_ptr.ensureUnusedCapacity(a, 1);
     try d.sets.ensureUnusedCapacity(a, 1);
-    // Room for all of them to come back, which can't fail
+    // Reserve room for all of them, as returning one can't fail
     try d.spare.ensureTotalCapacity(a, d.sets.count() + d.spare.items.len + 1);
     const slots = d.spare.pop() orelse blk: {
         const new = try a.create(Slots);
@@ -541,7 +529,7 @@ fn add(d: *Views, device: usize, pool: u64, set: u64) error{OutOfMemory}!void {
     entry.value_ptr.appendAssumeCapacity(set);
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn remove(d: *Views, set: u64) void {
     const old = (d.sets.fetchRemove(set) orelse return).value;
     d.giveBack(old.slots);
@@ -550,7 +538,7 @@ fn remove(d: *Views, set: u64) void {
     if (old.at < all.items.len) d.sets.getPtr(all.items[old.at]).?.at = old.at;
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn empty(d: *Views, pool: *std.ArrayList(u64)) void {
     for (pool.items) |set| d.giveBack(d.sets.fetchRemove(set).?.value.slots);
     pool.clearRetainingCapacity();
@@ -561,7 +549,7 @@ fn giveBack(d: *Views, slots: *Slots) void {
     d.spare.appendAssumeCapacity(slots);
 }
 
-/// Known as gone first, as others can have their handles right after.
+/// Forgotten before the call, as new ones can get their handles right after.
 fn goneSets(d: *Views, original: anytype, a: anytype) Vk.VkResult {
     if (!root.isOurs()) {
         d.lock.lock();
@@ -595,13 +583,12 @@ fn gonePool(d: *Views, original: anytype, a: anytype) void {
 
 // The game's writes
 
-/// Descriptors written in a row.
 const Write = struct {
     at: Place,
     count: u32,
     kind: Vk.VkDescriptorType,
 
-    /// A `VkDescriptorImageInfo` every `stride`, if it's of images.
+    /// Each `VkDescriptorImageInfo` is `stride` bytes apart. Null if these aren't images.
     infos: ?[*]const u8,
 
     stride: usize,
@@ -623,7 +610,6 @@ const Write = struct {
         return .{ .binding = w.at.binding, .element = w.at.element + i };
     }
 
-    /// Nothing for what isn't one of the game's views.
     fn slotOf(w: *const Write, d: *Views, i: u32) Slot {
         const infos = w.infos orelse return .{};
         if (!w.hasImages()) return .{};
@@ -636,7 +622,6 @@ const Write = struct {
     }
 };
 
-/// Ours can be in place of one of these.
 fn isRead(kind: Vk.VkDescriptorType) bool {
     return kind == .VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER or kind == .VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 }
@@ -660,7 +645,7 @@ fn updatedByTemplate(d: *Views, original: anytype, a: anytype) void {
         for (t.entries) |*e| d.record(handleOf(a[1]), set.slots, .ofEntry(e, a[3]));
         return;
     }
-    // One from before Wraith came, so what it wrote isn't known
+    // The template is from before Wraith attached, so we don't know what it wrote
     set.slots.lock.lock();
     defer set.slots.lock.unlock();
     set.slots.all.clearRetainingCapacity();
@@ -673,9 +658,9 @@ fn templateOf(d: *Views, template: Vk.VkDescriptorUpdateTemplate) ?Template {
     return d.templates.get(handleOf(template));
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn record(d: *Views, set: u64, slots: *Slots, w: Write) void {
-    // Its count is of bytes
+    // Its count is in bytes
     if (w.kind == .VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) return;
     slots.lock.lock();
     defer slots.lock.unlock();
@@ -683,7 +668,7 @@ fn record(d: *Views, set: u64, slots: *Slots, w: Write) void {
     for (0..w.count) |i| d.put(set, slots, w.placeOf(@intCast(i)), w.slotOf(d, @intCast(i)));
 }
 
-/// Under `lock` and the slots'.
+/// Call with `lock` and the slots' lock held.
 fn put(d: *Views, set: u64, slots: *Slots, place: Place, now: Slot) void {
     if (now.handle == 0) {
         if (slots.all.getPtr(place)) |slot| slot.* = .{};
@@ -694,7 +679,7 @@ fn put(d: *Views, set: u64, slots: *Slots, place: Place, now: Slot) void {
     d.show(set, place, entry.value_ptr);
 }
 
-/// What's shown goes with the rest, as the game has copied that. Under `lock`.
+/// Also copies whether ours is shown, as the game copied that too. Needs `lock`.
 fn move(d: *Views, c: *const Vk.VkCopyDescriptorSet) void {
     const to = d.sets.get(handleOf(c.dstSet)) orelse return;
     const from = d.sets.get(handleOf(c.srcSet));
@@ -711,9 +696,8 @@ fn move(d: *Views, c: *const Vk.VkCopyDescriptorSet) void {
     }
 }
 
-// What a command buffer is given with no set
+// Pushed descriptors
 
-/// Where it goes.
 const To = struct {
     commands: Vk.VkCommandBuffer,
     point: Vk.VkPipelineBindPoint,
@@ -779,7 +763,7 @@ fn pushEntries(d: *Views, commands: Vk.VkCommandBuffer, template: Vk.VkDescripto
     for (t.entries) |*e| d.pushOurs(.{ .commands = commands, .point = t.point, .layout = layout, .set = set }, .ofEntry(e, data));
 }
 
-/// Pushes ours over each that's replaced, once what's pushed is noted.
+/// Records what was pushed, then pushes ours over each replaced one.
 fn pushOurs(d: *Views, to: To, w: Write) void {
     if (!w.hasImages()) return;
     const uses = &d.of().uses;
@@ -799,7 +783,7 @@ fn pushOurs(d: *Views, to: To, w: Write) void {
         var info: Vk.VkDescriptorImageInfo = undefined;
         var write = writeOf(&slot, view, w.placeOf(i), &info);
         d.of().uses.gave(to.commands, to.point, to.layout, to.set, &.{write});
-        // The older one's there with the extension it was in
+        // Older Vulkan only has the extension's function
         if (d.fns.has(.vkCmdPushDescriptorSet)) {
             d.fns.vkCmdPushDescriptorSet(to.commands, to.point, to.layout, to.set, 1, &write);
         } else if (d.fns.has(.vkCmdPushDescriptorSetKHR)) d.fns.vkCmdPushDescriptorSetKHR(to.commands, to.point, to.layout, to.set, 1, &write);
@@ -808,14 +792,13 @@ fn pushOurs(d: *Views, to: To, w: Write) void {
 
 // Showing
 
-/// The view it was filled with. Null if that's gone.
+/// The view the slot was filled with. Null if that's gone.
 fn viewOf(d: *Views, slot: *const Slot) ?View {
     if (slot.handle == 0) return null;
     const view = d.viewAt(slot.handle) orelse return null;
     return if (view.id == slot.id) view else null;
 }
 
-/// What the game has in one place of a set. Null if it isn't known.
 pub fn viewIn(d: *Views, set: u64, place: Place) ?View {
     const slot = found: {
         d.lock.lockShared();
@@ -828,7 +811,7 @@ pub fn viewIn(d: *Views, set: u64, place: Place) ?View {
     return d.viewOf(&slot);
 }
 
-/// Our view in place of `view`, or 0 for none. Under `lock`.
+/// 0 if `view` isn't replaced. Needs `lock`.
 fn oursFor(d: *Views, view: *const View) u64 {
     if (d.is_off.load(.acquire) or view.look == null) return 0;
     const one = d.seen().replaced.get(view.image) orelse return 0;
@@ -838,7 +821,7 @@ fn oursFor(d: *Views, view: *const View) u64 {
     return ours.viewOf(view.look.?);
 }
 
-/// One descriptor, with `view` or theirs at 0. `info` is what it points to.
+/// `view` is ours, or 0 for the game's. The result points to `info`.
 fn writeOf(slot: *const Slot, view: u64, place: Place, info: *Vk.VkDescriptorImageInfo) Vk.VkWriteDescriptorSet {
     info.* = if (view != 0)
         .{ .sampler = slot.sampler, .imageView = @fromBackingInt(@intCast(view)), .imageLayout = .VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }
@@ -847,11 +830,11 @@ fn writeOf(slot: *const Slot, view: u64, place: Place, info: *Vk.VkDescriptorIma
     return .{ .dstBinding = place.binding, .dstArrayElement = place.element, .descriptorCount = 1, .descriptorType = slot.kind, .pImageInfo = info };
 }
 
-/// Under `lock`, by whoever writes to the slot.
+/// Call with `lock` held, from whoever writes the slot.
 fn show(d: *Views, set: u64, place: Place, slot: *Slot) void {
     if (slot.handle == 0 or !isRead(slot.kind)) return;
     if (slot.shown == 0 and !d.seen().replaced.isAny()) return;
-    // The game can't draw with it any more
+    // The view is gone, so the game can't draw with this any more
     const view = d.viewOf(slot) orelse {
         slot.* = .{};
         return;
@@ -873,7 +856,6 @@ fn show(d: *Views, set: u64, place: Place, slot: *Slot) void {
     slot.shown = now;
 }
 
-/// Whether what the game wrote is all still there.
 fn isThere(d: *Views, slot: *const Slot, view: *const View) bool {
     if (d.seen().numberOf(view.image) != view.number) return false;
     if (slot.kind != .VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) return true;
@@ -882,7 +864,7 @@ fn isThere(d: *Views, slot: *const Slot, view: *const View) bool {
     return !d.gone_samplers.contains(handleOf(slot.sampler));
 }
 
-/// Under `turn`.
+/// Needs `turn`.
 fn make(d: *Views, picture: *const Replaced.Picture, _: bool) ?Replaced.Object {
     const ours = d.a.create(Ours) catch return null;
     const image = d.on.?.make(picture) catch |err| {
@@ -894,13 +876,13 @@ fn make(d: *Views, picture: *const Replaced.Picture, _: bool) ?Replaced.Object {
     return .{ .handle = handleOf(image.image), .bound = handleOf(image.image), .free = retire, .ctx = ours };
 }
 
-/// It goes once no frame can be using it.
+/// Frees it once no frame can be using it.
 fn retire(o: Replaced.Object) void {
     const ours: *Ours = @ptrCast(@alignCast(o.ctx.?));
     const d = ours.of;
     d.leaving_lock.lock();
     defer d.leaving_lock.unlock();
     ours.frame = d.frame.load(.monotonic);
-    // Out of memory, it stays
+    // If out of memory, it leaks
     d.leaving.append(d.a, ours) catch {};
 }

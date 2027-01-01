@@ -149,7 +149,7 @@ const Read = struct {
         for (x.of, x.had, 0..) |e, *had, i| if (x.enter(i)) {
             defer x.leave();
             had.* = r.function.table.?.call(r.function.self, e, @ptrCast(x.at(i)));
-        };
+        }
     }
 
     pub fn drop(r: Read) void {
@@ -438,7 +438,7 @@ pub fn ask(x: *Reader) error{OutOfMemory}!void {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => .none,
         };
-    };
+    }
     s.lock.lock();
     defer s.lock.unlock();
     // Over since
@@ -484,7 +484,7 @@ pub fn take(x: *Reader, taking: Taking) error{OutOfMemory}!void {
                 x.carried.appendAssumeCapacity(.{ .entity = e, .slot = at.slot });
                 continue;
             }
-        };
+        }
         x.of.appendAssumeCapacity(e);
         x.slots.appendAssumeCapacity(at.slot);
     }

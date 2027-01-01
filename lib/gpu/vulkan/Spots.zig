@@ -1,4 +1,4 @@
-//! Adds which pixels each Vulkan draw writes to its lists, in the game's own commands, by drawing it again outside its pass into a target of ours, or a copy of the depth if it writes no color.
+//! Adds which pixels each Vulkan draw writes to `Lists`, by drawing it again in the game's own commands, outside its pass, into our target or a copy of the depth.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -19,12 +19,12 @@ const check = vulkan.check;
 const none = vulkan.none;
 const Spots = @This();
 
-/// Where the shaders have each. Every one of `csSpots`' variants is alike.
+/// The bindings are the same for every `csSpots` variant.
 const At = root.shaders.spirv.csSpotsDepthAt;
 
 const computing: Vk.VkShaderStageFlags = .{ .VK_SHADER_STAGE_COMPUTE_BIT = true };
 
-/// Of what's drawn into, which starts at 1.
+/// Our targets start at 1.
 const format: Vk.VkFormat = .VK_FORMAT_R8_UNORM;
 
 const words: Vk.VkFormat = .VK_FORMAT_R32_UINT;
@@ -32,53 +32,53 @@ const drawn_into: Layout = .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 const tested: Layout = .VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 const shown: Layout = .VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-/// As many as any GPU has.
+/// No GPU has more.
 pub const most_targets = 8;
 
 a: std.mem.Allocator,
 refs: os.atomic.RefCount(u32) = .init(1),
 
-/// One reference is its own.
+/// Holds a reference.
 device: *Device,
 
 lists: *Lists,
 
-/// The device's mark once they're empty.
+/// The device's mark after clearing the lists.
 cleared: u64 = 0,
 
-/// Their texture, always in the general layout.
+/// The lists' texture, always in the general layout.
 into: Image,
 
 set_layout: Vk.VkDescriptorSetLayout = none(Vk.VkDescriptorSetLayout),
 layout: Vk.VkPipelineLayout = none(Vk.VkPipelineLayout),
 
-/// What the shaders are given, written before each.
+/// The shaders' input, written before each run.
 how: vulkan.Storage = .{},
 
-/// For one sample a pixel and for more, of what's drawn, then the same of depths.
+/// Colors with one sample and with more, then the same for depths.
 packs: [4]Vk.VkPipeline = @splat(none(Vk.VkPipeline)),
 
-/// The game's commands that use it can still run, but aren't followed any more.
+/// The game's commands that use it can still run, but aren't tracked.
 is_lost: os.atomic.Value(bool) = .init(false),
 
-/// For what follows, as a game records on any thread.
+/// Guards the fields below, as games record on any thread.
 lock: os.sync.Mutex = .{},
 
 passes: std.array_hash_map.Auto(Key, Vk.VkRenderPass) = .empty,
 
-/// What's drawn into, one of each shape. Command buffers run one after another, and each draws it anew.
+/// One of each shape. Command buffers run one after another, and each draw starts it anew.
 canvases: std.ArrayList(Canvas) = .empty,
 
 depths: std.ArrayList(Depths) = .empty,
 
-/// Those with a depth of the game's.
+/// The ones with a depth of the game's.
 frames: std.array_hash_map.Auto(FrameKey, Vk.VkFramebuffer) = .empty,
 
 pub const Shape = struct { width: u32, height: u32, samples: Vk.VkSampleCountFlags, layers: u32 };
 
-/// What a pass of ours has, which a pipeline's made for.
+/// What a render pass of ours has. Pipelines are made for one.
 pub const Key = struct {
-    /// Which of a shader's outputs is drawn, null for none.
+    /// The shader output to draw.
     place: ?u32,
 
     samples: Vk.VkSampleCountFlags,
@@ -86,19 +86,19 @@ pub const Key = struct {
     /// `VK_FORMAT_UNDEFINED` for none.
     depth: Vk.VkFormat,
 
-    /// What the depth and stencil are in all along.
+    /// Layouts of the depth and stencil, which never change.
     layouts: [2]Layout,
 };
 
 /// `depth` is a `Depth.id`, 0 for none.
 const FrameKey = struct { pass: Vk.VkRenderPass, target: Vk.VkImageView, depth: u64 };
 
-/// A depth of the game's. `layouts` are its depth's and stencil's outside its pass, undefined for an unused stencil.
+/// A depth of the game's. `layouts` are for its depth and stencil outside its pass, undefined for an unused stencil.
 pub const Depth = struct {
     image: Vk.VkImage,
     view: Vk.VkImageView,
 
-    /// Another view has another, even with the same handle.
+    /// Unique to the view, even if its handle is reused.
     id: u64,
 
     format: Vk.VkFormat,
@@ -106,7 +106,7 @@ pub const Depth = struct {
     layouts: [2]Layout,
 };
 
-/// A descriptor set, in a pool of its own.
+/// A descriptor set, in its own pool.
 pub const Set = struct {
     pool: Vk.VkDescriptorPool = none(Vk.VkDescriptorPool),
     set: Vk.VkDescriptorSet = none(Vk.VkDescriptorSet),
@@ -120,7 +120,7 @@ const Canvas = struct {
     shape: Shape,
     image: Image,
 
-    /// As it's drawn into, with all its layers.
+    /// For drawing into, with every layer.
     target: Vk.VkImageView,
 
     view: Vk.VkImageView,
@@ -138,7 +138,7 @@ const Depths = struct {
     shape: Shape,
     format: Vk.VkFormat,
 
-    /// One that's drawn into, and one as it was before.
+    /// The one to draw into, and a copy from before the draw.
     images: [2]Image,
 
     target: Vk.VkImageView,
@@ -155,21 +155,19 @@ const Depths = struct {
     }
 };
 
-/// All one draws with, which lasts as long as the `Spots`.
+/// Everything a draw needs, valid as long as the `Spots`.
 pub const Place = struct {
     shape: Shape,
     pass: Vk.VkRenderPass,
     frame: Vk.VkFramebuffer,
     set: Vk.VkDescriptorSet,
 
-    /// The game's.
     depth: ?Depth,
 
-    /// What's copied from it, where that's what is drawn into.
+    /// Copies of it, if the draw writes only depth.
     copies: ?[2]Vk.VkImage = null,
 };
 
-/// With its lists empty.
 pub fn create(a: std.mem.Allocator, d: *Device, room: Lists.Room) root.Error!*Spots {
     const code = root.shaders.spirv;
     const lists = try Lists.create(a, room);
@@ -204,20 +202,20 @@ pub fn hold(s: *Spots) *Spots {
     return s;
 }
 
-/// Lets go of a reference, which the game's commands that use it have too. Any thread.
+/// The game's commands that use it also hold a reference. Any thread.
 pub fn drop(s: *Spots) void {
     if (!s.refs.release()) return;
     const d = s.device;
     d.open.lockShared();
-    // It went with the device otherwise
+    // Otherwise it went with the device
     const is_there = !d.is_closed and !s.is_lost.load(.monotonic);
     if (is_there) d.retire(.{ .spots = s });
     d.open.unlockShared();
-    // The lists of one that's lost can still be written, so they're never freed
+    // A lost one's lists can still be written, so it leaks
     if (!is_there and d.is_closed) s.forget();
 }
 
-/// Once the GPU's done with it. Under its device's lock.
+/// Call once the GPU is done with it, under the device's lock.
 pub fn free(s: *Spots) void {
     const d = s.device;
     for (s.frames.values()) |f| d.fns.vkDestroyFramebuffer(d.device, f, null);
@@ -242,7 +240,7 @@ fn forget(s: *Spots) void {
     s.a.destroy(s);
 }
 
-/// Empties its lists, for what's submitted from here. On the thread the game presents on.
+/// For everything submitted from here on. On the thread the game presents on.
 pub fn clear(s: *Spots) Failure!void {
     const d = s.device;
     s.lists.clear();
@@ -255,12 +253,12 @@ pub fn clear(s: *Spots) Failure!void {
     s.cleared = try d.submit(c, &.{});
 }
 
-/// Waits till its lists are empty, for what runs on another queue. False if they aren't in time.
+/// Waits until the lists are empty, for work on another queue.
 pub fn settle(s: *Spots) bool {
     return s.device.waitFor(s.cleared, Device.patience);
 }
 
-/// Has a copy of what's been added in the lists, in what the device sends next.
+/// Copies what was added into the lists, with the device's next `send`.
 pub fn finish(s: *Spots) root.Error!void {
     const size = try s.lists.room.size();
     const what: root.Texture.What = .{ .format = @bitCast(@backingInt(words)), .width = size[0], .height = size[1], .levels = 1 };
@@ -278,7 +276,7 @@ fn pipelineOf(s: *const Spots, comptime code: []const u8) Failure!Vk.VkPipeline 
     return out;
 }
 
-/// To add from one or two `textures`.
+/// For adding from one or two textures.
 pub fn setOf(s: *const Spots, textures: []const Vk.VkImageView) Failure!Set {
     const d = s.device;
     var out: Set = .{};
@@ -312,7 +310,7 @@ pub fn setOf(s: *const Spots, textures: []const Vk.VkImageView) Failure!Set {
 fn passOf(s: *Spots, key: Key) Failure!Vk.VkRenderPass {
     if (s.passes.get(key)) |p| return p;
     try s.passes.ensureUnusedCapacity(s.a, 1);
-    // Only the newer kind has a stencil's layout apart, on devices that have that kind
+    // Separate stencil layouts need the newer kind of pass
     const is_apart = key.layouts[0] != key.layouts[1] and vulkan.hasStencilToo(key.depth);
     const out = try if (is_apart) makePass(s.device, key, true) else makePass(s.device, key, false);
     s.passes.putAssumeCapacity(key, out);
@@ -420,11 +418,11 @@ fn depthsOf(s: *Spots, shape: Shape, as: Vk.VkFormat, pass: Vk.VkRenderPass) Fai
     return x;
 }
 
-/// What adds draws into a target of `shape`. `place` is which of their shader's outputs is seen, null for their depth.
+/// For draws into a target of `shape`. `place` is the shader output to look at, null for the depth.
 pub fn placeOf(s: *Spots, shape: Shape, place: ?u32, depth: ?Depth) root.Error!Place {
     const d = s.device;
     const pass_key: Key = .{ .place = place, .samples = shape.samples, .depth = if (depth) |x| x.format else .VK_FORMAT_UNDEFINED, .layouts = if (place == null or depth == null) @splat(tested) else depth.?.layouts };
-    // No pass can have a stencil in a layout that isn't known
+    // A pass needs to know the stencil's layout
     if (depth) |x| if (place != null and x.layouts[1] == .VK_IMAGE_LAYOUT_UNDEFINED and vulkan.hasStencilToo(x.format)) return error.Unsupported;
     s.lock.lock();
     defer s.lock.unlock();
@@ -445,10 +443,10 @@ pub fn placeOf(s: *Spots, shape: Shape, place: ?u32, depth: ?Depth) root.Error!P
     return .{ .shape = shape, .pass = pass, .frame = frame, .set = c.set.set, .depth = depth };
 }
 
-/// Adds what the draw that `again.run()` does would write, outside a render pass. `pipeline` is the game's, but for `p`'s pass, and draws 0.
-/// What's bound to draw with is put back but for the pipeline. What computing has isn't.
+/// Adds what the draw in `again.run()` would write, outside a render pass. `pipeline` is the game's, but for `p`'s pass, and writes 0.
+/// The graphics state is put back except for the pipeline. The compute state isn't.
 pub fn add(s: *Spots, c: Commands, p: *const Place, pipeline: Vk.VkPipeline, again: anytype) root.Error!Added {
-    // Before anything's drawn, as there may be no room
+    // Before drawing, as the lists can be full
     var it = try s.lists.add(p.shape.width, p.shape.height, @bitCast(p.shape.samples));
     const d = s.device;
     const f = &d.fns;
@@ -470,7 +468,7 @@ pub fn add(s: *Spots, c: Commands, p: *const Place, pipeline: Vk.VkPipeline, aga
     return it.added;
 }
 
-/// Runs `pipeline`, after all before it and before all after. Outside a render pass.
+/// Runs between everything before it and after it. Outside a render pass.
 fn run(s: *const Spots, c: Commands, pipeline: Vk.VkPipeline, set: Vk.VkDescriptorSet, it: *Lists.Adding) void {
     const d = s.device;
     const f = &d.fns;
@@ -484,11 +482,11 @@ fn run(s: *const Spots, c: Commands, pipeline: Vk.VkPipeline, set: Vk.VkDescript
     d.settleIn(c);
 }
 
-/// To where it's copied from, or back to the game's.
+/// To the layout for copying, or back to the game's.
 fn moveParts(d: *const Device, c: Commands, x: *const Depth, to: Layout, there: bool) void {
     var at = x.at;
     at.aspectMask = vulkan.allAspectsOf(x.format);
-    // Both at once, as few devices take them apart
+    // Together if possible, as few devices can separate them
     if (!at.aspectMask.VK_IMAGE_ASPECT_STENCIL_BIT or x.layouts[0] == x.layouts[1]) return moveOne(d, c, x.image, at, x.layouts[0], to, there);
     at.aspectMask = .{ .VK_IMAGE_ASPECT_DEPTH_BIT = true };
     moveOne(d, c, x.image, at, x.layouts[0], to, there);
@@ -501,7 +499,7 @@ fn moveOne(d: *const Device, c: Commands, image: Vk.VkImage, at: Range, theirs: 
     if (theirs != ours) if (there) d.moveOf(c, image, at, theirs, ours) else d.moveOf(c, image, at, ours, theirs);
 }
 
-/// Has both of ours as the game's is, the first to be drawn into.
+/// Fills both copies from the game's depth. The first is then drawn into.
 fn copy(d: *const Device, c: Commands, x: *const Depth, copies: [2]Vk.VkImage, shape: Shape) void {
     const from: Layout = .VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     const into: Layout = .VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;

@@ -40,13 +40,12 @@ fn start() error{CantInstall}!void {
     started = true;
 }
 
-/// `owner`'s gone, with its breakpoints, and what holds threads.
+/// Also resumes the threads it holds.
 pub fn leave(owner: *const anyopaque) void {
     threads.letAll(owner);
     points.removeAll(owner);
 }
 
-/// Lets every thread go, and takes every breakpoint out.
 pub fn deinit() void {
     threads.letAll(null);
     starting.lock();
@@ -60,7 +59,7 @@ pub fn deinit() void {
     started = false;
 }
 
-/// Puts one at `address`, or changes the one there.
+/// Also changes an existing one.
 pub fn set(address: usize, options: W.BreakpointOptions, by: By) Error!void {
     try start();
     try points.set(address, options, by);
@@ -73,7 +72,6 @@ pub fn stopped(a: std.mem.Allocator) Error![]W.StoppedThread {
     return stops.list(a);
 }
 
-/// `to` is for `.to`.
 pub fn @"resume"(id: u32, how: W.ResumeHow, to: usize) Error!void {
     const s = try stops.get(id);
     const at = context.ipOf(&s.cpu);
@@ -123,7 +121,7 @@ pub fn callStack(a: std.mem.Allocator, thread: u32) error{OutOfMemory}![]usize {
     return out.items;
 }
 
-/// Null if it's gone, or this one.
+/// Null if it exited, or is this thread.
 pub fn registersOf(thread: u32) ?asm_.Cpu {
     if (stops.of(thread)) |id| return (stops.get(id) catch return null).cpu;
     return threads.registers(thread);
@@ -133,7 +131,7 @@ pub fn registersOf(thread: u32) ?asm_.Cpu {
 pub fn crashed(info: *os.sys.Win32.System.Diagnostics.Debug.EXCEPTION_POINTERS) bool {
     const record = info.ExceptionRecord.?;
     const code: u32 = @bitCast(record.ExceptionCode);
-    // An access violation and a failed page read say what memory it was
+    // Their parameters have the memory address
     const has_fault = (code == 0xC0000005 or code == 0xC0000006) and record.NumberParameters >= 2;
     return points.crashed(info.ContextRecord.?, .{
         .reason = .crash,
@@ -143,7 +141,7 @@ pub fn crashed(info: *os.sys.Win32.System.Diagnostics.Debug.EXCEPTION_POINTERS) 
     });
 }
 
-/// The original instruction at `address`: its length, and whether stepping over it takes more than one step.
+/// Its length, and if stepping over takes more than one step.
 fn instructionAt(address: usize) ?struct { len: usize, over: bool } {
     var buf: [insn.max_len]u8 = undefined;
     var bytes: []u8 = &buf;

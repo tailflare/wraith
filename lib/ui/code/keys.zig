@@ -30,7 +30,7 @@ pub fn hear(e: *CodeEditor) Error!bool {
     for ([_]struct { c.ImGuiKey, i32 }{ .{ c.ImGuiKey_UpArrow, -1 }, .{ c.ImGuiKey_DownArrow, 1 } }) |key| if (pressed(key[0])) {
         const edge: usize = if (key[1] < 0) 0 else b.lines.items.len - 1;
         if (x.shown() and !ctrl and !shift) x.step(key[1]) else if (e.steps and !ctrl and !shift and b.lineOf(b.cursor) == edge) e.stepped = key[1] else b.vertical(key[1], shift);
-    };
+    }
     const page: i32 = @intCast(e.page);
     if (pressed(c.ImGuiKey_PageUp)) b.vertical(-page, shift);
     if (pressed(c.ImGuiKey_PageDown)) b.vertical(page, shift);
@@ -63,7 +63,7 @@ pub fn hear(e: *CodeEditor) Error!bool {
             var buf: [4]u8 = undefined;
             const n = std.unicode.utf8Encode(@intCast(letter), &buf) catch continue;
             try b.typed(buf[0..n]);
-        };
+        }
         // Typing opens the list, and so does deleting while it's open. Anything else closes it
         if (b.changes != typing or (x.open and b.changes != changes and pressed(c.ImGuiKey_Backspace))) x.typed(e.word()) else if (b.changes != changes) x.close();
     }

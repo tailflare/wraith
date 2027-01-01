@@ -1,4 +1,4 @@
-//! `Device` for D3D11, on the game's own context, so on the thread the game presents on.
+//! `Device` for D3D11, on the game's own context and the thread it presents on.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,7 @@ pub const Painter = @import("Painter.zig");
 pub const State = @import("State.zig");
 pub const Viewer = @import("Viewer.zig");
 
-/// The frame about to be shown, which the caller releases.
+/// The frame about to be shown. The caller releases it.
 pub fn backOf(chain: *Dxgi.IDXGISwapChain) Failure!*D.ID3D11Texture2D {
     var out: *anyopaque = undefined;
     try check(chain.GetBuffer(0, @constCast(&D.ID3D11Texture2D.IID), &out));
@@ -41,22 +41,21 @@ pub fn queryOn(device: *D.ID3D11Device, what: D.D3D11_QUERY) Failure!*D.ID3D11Qu
     return out;
 }
 
-/// False if the GPU isn't there yet. Doesn't send the game's work off early.
+/// False if the GPU isn't there yet. Doesn't flush the game's commands.
 pub fn isTold(context: *D.ID3D11DeviceContext, query: *D.ID3D11Query, out: anytype) Failure!bool {
     const no_flush: u32 = @intCast(@backingInt(D.D3D11_ASYNC_GETDATA_FLAG.D3D11_ASYNC_GETDATA_DONOTFLUSH));
     const is_empty = @TypeOf(out) == @TypeOf(null);
     const hr = context.GetData(@ptrCast(query), out, if (is_empty) 0 else @sizeOf(@typeInfo(@TypeOf(out)).pointer.child), no_flush);
     try check(hr);
-    // Not yet isn't a failure either
+    // Not being there yet isn't a failure
     return @backingInt(hr) == 0;
 }
 
-/// Which API a game's device is.
 pub const Of = enum {
     d3d10,
     d3d11,
 
-    /// Only D3D10's needs one to copy.
+    /// Only D3D10 needs one to copy.
     pub fn state(of: Of, device: *D.ID3D11Device, context: *D.ID3D11DeviceContext) Failure!?State {
         return if (of == .d3d10) try .init(device, context) else null;
     }
@@ -64,23 +63,22 @@ pub const Of = enum {
 
 pub const Spots = @import("Spots.zig");
 
-/// Everything's on the thread the game presents on.
+/// Only on the thread the game presents on.
 pub const Device = struct {
     a: std.mem.Allocator,
     device: *D.ID3D11Device,
     context: *D.ID3D11DeviceContext,
 
-    /// What it copies in on a D3D10 device. Null on others.
+    /// Null unless it's a D3D10 device.
     state: ?State,
 
-    /// Those that aren't dropped.
     readings: std.ArrayList(*Reading) = .empty,
 
     timings: std.ArrayList(*Times) = .empty,
     shares: Shared.Shares(Device) = .{},
     fence: Fence,
 
-    /// With references of its own to both.
+    /// Holds references to both.
     pub fn create(a: std.mem.Allocator, device: *D.ID3D11Device, context: *D.ID3D11DeviceContext, of: Of) Failure!*Device {
         const d = try a.create(Device);
         errdefer a.destroy(d);
@@ -107,7 +105,7 @@ pub const Device = struct {
         return d.device == device and d.context == context;
     }
 
-    /// Lets what the GPU's done with be got, and frees what was dropped.
+    /// Finishes reads the GPU is done with, and frees dropped ones.
     pub fn step(d: *Device) Failure!void {
         pending.step(&d.readings);
         pending.step(&d.timings);
@@ -118,7 +116,6 @@ pub const Device = struct {
         d.context.Flush();
     }
 
-    /// A `Shared` one there.
     pub const Held = *D.ID3D11Texture2D;
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
@@ -145,7 +142,7 @@ pub const Device = struct {
     }
 
     pub fn reached(d: *Device) Failure!u64 {
-        // The fence says all's done then too
+        // A lost device's fence says this too
         try check(d.device.GetDeviceRemovedReason());
         return d.fence.reached();
     }
@@ -154,15 +151,15 @@ pub const Device = struct {
         return .{ .d3d11 = d.fence.fence };
     }
 
-    /// The mark after all that's been shared, which it has the GPU start on.
+    /// Flushes, so the GPU starts on the copies.
     pub fn send(d: *Device) Failure!u64 {
         const at = try d.mark();
-        // Ours can't have it before it's all been sent
+        // Our device can't use them until they're flushed
         d.context.Flush();
         return at;
     }
 
-    /// Copies `part` of a texture with `context`, which can be a deferred one. Any thread.
+    /// `context` can be a deferred one. Any thread.
     pub fn share(d: *Device, context: *D.ID3D11DeviceContext, texture: root.Texture, part: Shared.Part, why: *root.Unsupported) Error!*Shared {
         const object: *anyopaque = @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Failed);
         if (texture.handle == 0) return error.Failed;
@@ -180,7 +177,7 @@ pub const Device = struct {
         return d.copyPart(context, @ptrCast(source), desc.Format, .{ desc.Width, desc.Height }, desc.MipLevels, desc.SampleDesc.Count, null, its, why);
     }
 
-    /// `depth` is null for one that isn't 3D.
+    /// `depth` is null if it isn't 3D.
     fn copyPart(d: *Device, context: *D.ID3D11DeviceContext, source: *D.ID3D11Resource, format: root.Dxgi, full: [2]u32, levels: u32, samples: u32, depth: ?u32, part: Shared.Part, why: *root.Unsupported) Error!*Shared {
         const level = part.levelOf(full, levels);
         const of: Shared.Of = Shared.Of.init(format, full, levels, level) catch return root.unsupported(why, .{ .dxgi = format });
@@ -190,19 +187,18 @@ pub const Device = struct {
         const index = level + if (depth == null) part.layer * levels else 0;
         const at = if (depth) |all| @min(part.layer, @max(all >> @intCast(level), 1) - 1) else 0;
         var box: D.D3D11_BOX = .{ .left = 0, .top = 0, .front = at, .right = to.it.shape.size[0], .bottom = to.it.shape.size[1], .back = at + 1 };
-        // Only all of one with samples can be, and blocks end where it does
+        // Multisampled textures only copy whole, and blocks end at their edge
         context.CopySubresourceRegion(@ptrCast(to.held), 0, 0, 0, 0, source, index, if (depth == null) null else &box);
         return to.it;
     }
 
-    /// The frame about to be shown.
     pub fn shareFrame(d: *Device, chain: *Dxgi.IDXGISwapChain, why: *root.Unsupported) Error!*Shared {
         const back = try backOf(chain);
         defer com.release(back);
         return d.share(d.context, .{ .handle = @intFromPtr(back), .states = .{ .all = .{ .access = 0 } } }, .{}, why);
     }
 
-    /// All of `texture`, a single level whose bytes are `form` and `size` pixels.
+    /// `texture` is a single level of `size` pixels, with bytes as in `form`.
     pub fn readAll(d: *Device, texture: *D.ID3D11Texture2D, form: Form, size: [2]u32) Error!*Reading {
         const desc = describe(texture);
         const staging = try (drawing.On{ .device = d.device, .context = d.context }).texture(desc.Width, desc.Height, 1, desc.Format, .D3D11_USAGE_STAGING, .{}, .{ .D3D11_CPU_ACCESS_READ = true });
@@ -216,13 +212,13 @@ pub const Device = struct {
     }
 };
 
-/// The game's, which the caller releases.
+/// The caller releases it.
 fn textureOf(texture: root.Texture, why: *root.Unsupported) Error!*D.ID3D11Texture2D {
     if (texture.handle == 0) return error.Failed;
     return com.query(D.ID3D11Texture2D, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Failed)) orelse root.unsupported(why, .not_2d);
 }
 
-/// Numbers what the GPU's given, on the context's thread.
+/// Numbers the GPU's work, on the context's thread.
 pub const Fence = struct {
     fence: *D.ID3D11Fence,
     context: *D.ID3D11DeviceContext4,
@@ -242,13 +238,13 @@ pub const Fence = struct {
         com.release(f.fence);
     }
 
-    /// What it comes to once the GPU's done with all it's been given.
+    /// The value the fence reaches after everything so far.
     pub fn mark(f: *Fence) Failure!u64 {
         try f.signal(f.last + 1);
         return f.last;
     }
 
-    /// Has it come to `at` then.
+    /// Makes the fence reach `at` here.
     pub fn signal(f: *Fence, at: u64) Failure!void {
         try check(f.context.Signal(f.fence, at));
         f.last = at;
@@ -259,13 +255,13 @@ pub const Fence = struct {
     }
 };
 
-/// A copy that's on its way. It gets there in the device's `step`.
+/// A copy being read back, finished by the device's `step`.
 pub const Reading = struct {
-    /// The device's reference, and whoever asked for it.
+    /// One for the device, and one for whoever asked.
     refs: os.atomic.RefCount(u32) = .init(2),
     a: std.mem.Allocator,
 
-    /// Good until it's done, on `thread`, which is the device's.
+    /// Valid until it's done, on `thread`, the device's.
     device: *Device,
     thread: u32,
 
@@ -277,18 +273,18 @@ pub const Reading = struct {
     done: os.sync.Signal = .{},
     is_dropped: os.atomic.Value(bool) = .init(false),
 
-    /// The device's until it's done.
+    /// Only for the device until it's done.
     mapped: D.D3D11_MAPPED_SUBRESOURCE = .{},
 
-    /// Held while it's copied from. For what follows.
+    /// Held while copying from it. Guards the fields below.
     lock: os.sync.Mutex = .{},
 
-    /// What it's copied into, until it's closed.
+    /// The copy, until it's closed.
     texture: ?*D.ID3D11Texture2D = null,
 
     failure: ?Failure = null,
 
-    /// Maps what's been copied by now.
+    /// Maps the copy if it's finished.
     pub fn look(r: *Reading) void {
         if (r.is_done.load(.monotonic)) return;
         const context = r.device.context;
@@ -304,7 +300,7 @@ pub const Reading = struct {
         r.done.set();
     }
 
-    /// Lets go of its texture. Gives `failure` from then on.
+    /// Releases its texture. `get` returns `failure` from then on.
     pub fn close(r: *Reading, failure: Failure) void {
         {
             r.lock.lock();
@@ -327,12 +323,11 @@ pub const Reading = struct {
         return r.is_done.load(.acquire);
     }
 
-    /// See `pending.wait`.
     pub fn wait(r: *Reading, ms: u32) bool {
         return pending.wait(r, ms);
     }
 
-    /// What was read, allocated with `a`. Only once it's done.
+    /// Allocated with `a`. Call once it's done.
     pub fn get(r: *Reading, a: std.mem.Allocator) Error!root.Read {
         r.lock.lock();
         defer r.lock.unlock();
@@ -352,7 +347,7 @@ pub const Reading = struct {
         return .{ .width = r.size[0], .height = r.size[1], .levels = 1, .format = format, .pixels = pixels };
     }
 
-    /// Its texture goes at the device's next `step`.
+    /// The device's next `step` releases its texture.
     pub fn drop(r: *Reading) void {
         r.is_dropped.store(true, .release);
         r.release();
@@ -373,7 +368,7 @@ const timed = @import("../timing.zig").Timing(Device, struct {
 
     pub fn told(q: Query, d: *Device) Failure!?u64 {
         var ticks: u64 = 0;
-        // One whose list wasn't run never is
+        // If its list never ran, it never gets there
         _ = try isTold(d.context, q, &ticks);
         return ticks;
     }

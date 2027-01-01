@@ -23,7 +23,6 @@ pub fn create(device: *D.IDirect3DDevice9, width: u32, height: u32, format: D.D3
 
 fn shareAsIs(device: *D.IDirect3DDevice9, width: u32, height: u32, format: D.D3DFORMAT, handle: *usize) Failure!*D.IDirect3DTexture9 {
     var out: sys.Win32.Foundation.HANDLE = @fromBackingInt(0);
-    // If one exists already, share that
     var made: ?*D.IDirect3DTexture9 = null;
     try check(device.CreateTexture(width, height, 1, d3d9.n(D.D3DUSAGE_RENDERTARGET), format, .D3DPOOL_DEFAULT, @ptrCast(&made), &out));
     const texture = made orelse return error.Failed;
@@ -48,10 +47,10 @@ const ExCheck = struct {
         &.{ 0x83, 0xBE, any, any, any, any, 0x00, 0x7D, 0x0F, 0x8B, 0x86, any, any, any, any, 0x83, 0xB8, any, any, any, any, 0x00, 0x75, 0x0C, 0x6A, 0x30 };
     const offset = if (is64) 14 else 22;
 
-    /// Never taken after a compare with 0 as `jo`, or always as `jmp`.
+    /// `jo` is never taken after a compare with 0, and `jmp` always is.
     const off: u8 = if (is64) 0x80 else 0xEB;
 
-    /// Null if it isn't found exactly once.
+    /// Null unless it's found exactly once.
     fn find(dll: usize) ?ExCheck {
         const text = (os.module.section(dll, ".text") catch return null) orelse return null;
         const code = @as([*]const u8, @ptrFromInt(text.start))[0..text.len];

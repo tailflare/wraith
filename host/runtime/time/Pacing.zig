@@ -1,4 +1,4 @@
-//! Limits the game's frame rate: each frame waits before its present, or where a plugin says.
+//! Limits the game's frame rate. Each frame waits before its present, or where a plugin says.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,29 +11,28 @@ const skry = wraith.skry;
 
 const Pacing = @This();
 
-/// How soon a waiting frame notices the limit's changed.
+/// The longest a waiting frame takes to notice a new limit.
 const longest_wait = 50 * std.time.ns_per_ms;
 
-/// What waiting takes, for the timings.
+/// Times the waiting.
 time: ?*usage.timing.Record,
 
 limits: Things.Newest(f64, unheard),
 
-/// Where plugins have frames wait. Each has its `Pacing`.
+/// Where plugins have frames wait. Each points to its `Pacing`.
 points: Points,
 
-/// Whether frames start late.
 lates: Things.Newest(bool, unheardLate),
 
 /// How many frames can wait for the graphics card.
 queues: Things.Newest(u32, unheardQueue),
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 beat: Beat = .{},
 work: Work = .{},
 
-/// When the last frame was let start, or 0.
+/// When the last frame could start, or 0.
 started: u64 = 0,
 
 const Points = Things.Newest(*Pacing, unheardPoint);
@@ -57,7 +56,7 @@ fn unheardLate(_: ?bool) void {}
 
 fn unheardQueue(_: ?u32) void {}
 
-/// The fewest.
+/// The lowest from any plugin.
 pub fn queued(p: *Pacing) ?u32 {
     return p.queues.best(struct {
         fn isFewer(a: u32, b: u32) bool {
@@ -66,7 +65,7 @@ pub fn queued(p: *Pacing) ?u32 {
     }.isFewer);
 }
 
-/// The lowest.
+/// The lowest from any plugin.
 pub fn limit(p: *Pacing) ?f64 {
     return p.limits.best(isLower);
 }
@@ -75,7 +74,7 @@ fn isLower(a: f64, b: f64) bool {
     return a < b;
 }
 
-/// The game's about to present. Its render thread, with no lock held.
+/// Call before the game presents, on its render thread, with no lock held.
 pub fn beforePresent(p: *Pacing) void {
     if (p.points.get() != null) return;
     {
@@ -87,7 +86,7 @@ pub fn beforePresent(p: *Pacing) void {
     p.wait();
 }
 
-/// It's been presented. Holds the next frame's start, if they start late.
+/// Call after the present. Delays the next frame's start, if frames start late.
 pub fn afterPresent(p: *Pacing) void {
     if (p.lates.get() == null or p.points.get() != null) return;
     const fps = p.limit() orelse return;
@@ -116,7 +115,7 @@ fn wait(p: *Pacing) void {
     p.sleepTill(due, fps);
 }
 
-/// Unless the limit's no longer `fps`.
+/// Stops early if the limit is no longer `fps`.
 fn sleepTill(p: *Pacing, due: u64, fps: f64) void {
     const span = usage.timing.begin(p.time);
     defer _ = span.end();
@@ -128,11 +127,11 @@ fn sleepTill(p: *Pacing, due: u64, fps: f64) void {
     }
 }
 
-/// When frames are due, each a step after the last was, however late that one came.
+/// When frames are due, one step apart however late the last one was.
 const Beat = struct {
     due: u64 = 0,
 
-    /// Now, if the last was more than a step away.
+    /// Now, if the last was more than a step ago.
     fn next(b: *Beat, now: u64, step: u64) u64 {
         b.due +|= step;
         if (@max(b.due, now) - @min(b.due, now) > step) b.due = now;
@@ -140,7 +139,7 @@ const Beat = struct {
     }
 };
 
-/// How long the last frames took from their start to their present.
+/// How long recent frames took from start to present.
 const Work = struct {
     all: [32]u64 = @splat(0),
     count: usize = 0,
@@ -150,7 +149,7 @@ const Work = struct {
         w.count += 1;
     }
 
-    /// What the next is given: the longest of them and some room. All there is till there are enough.
+    /// The time to leave for the next frame: the longest, with some room. Unlimited until enough were measured.
     fn needs(w: *const Work) u64 {
         if (w.count < w.all.len) return std.math.maxInt(u64);
         const longest = std.mem.max(u64, &w.all);
@@ -158,7 +157,7 @@ const Work = struct {
     }
 };
 
-/// A plugin's `Things`, as its `Wraith.Pacing`.
+/// Points to the plugin's `Things`.
 pub const PluginPacing = opaque {
     fn things(p: *PluginPacing) *Things {
         return @ptrCast(@alignCast(p));
@@ -169,7 +168,7 @@ pub const PluginPacing = opaque {
     }
 
     pub fn limit(p: *PluginPacing, fps: f64) Skry.Owned {
-        // False for one that isn't a number too
+        // Also false for NaN
         if (!(fps > 0)) return .none;
         return .from(p.of().limits.say(p.things(), fps) catch return .none);
     }
@@ -193,7 +192,7 @@ pub const PluginPacing = opaque {
     }
 };
 
-/// One of `points`, as a `Wraith.PacePoint`.
+/// One of `points`. Behind a `Wraith.PacePoint`.
 const Point = opaque {
     fn of(p: *Point) *Points.Said {
         return @ptrCast(@alignCast(p));
@@ -231,7 +230,7 @@ const tests = struct {
         try testing.expectEqual(std.math.maxInt(u64), w.needs());
         w.add(8000);
         try testing.expectEqual(9000 + std.time.ns_per_ms, w.needs());
-        // It's forgotten in time
+        // The long frame is forgotten in time
         for (0..32) |_| w.add(800);
         try testing.expectEqual(900 + std.time.ns_per_ms, w.needs());
     }

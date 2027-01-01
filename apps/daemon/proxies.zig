@@ -51,7 +51,7 @@ pub const Folder = struct {
         // Only one, so it loads once
         for (all) |other| if (other != pick and try f.presence(other) == .ours) {
             cwd.deleteFile(f.io, try f.dllPath(other)) catch |err| return denied(err);
-        };
+        }
         return .{ .dll = pick, .arch = of };
     }
 

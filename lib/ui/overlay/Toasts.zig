@@ -191,7 +191,7 @@ pub fn draw(t: *Toasts, w: *Widgets, all: Rect, place: Ui.ToastPlace, bar: ?Rect
         if (b.w < b.h) {
             x = if (b.x < all.x + all.w / 2) b.right() + gap else b.x - gap - wide;
         } else if (!down) at = b.y - gap;
-    };
+    }
     var i = t.live;
     while (i > 0) {
         i -= 1;

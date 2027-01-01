@@ -70,7 +70,7 @@ pub fn click(p: *Picks, shown: []const u64, i: usize, more: bool, range: bool) v
         for (shown[@min(start, i) .. @max(start, i) + 1]) |k| p.add(k);
         p.at = key;
         return;
-    };
+    }
     if (!more) return p.one(key);
     if (p.keys.remove(key)) p.version +%= 1 else p.add(key);
     p.from = key;

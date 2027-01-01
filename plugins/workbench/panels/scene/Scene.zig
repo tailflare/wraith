@@ -326,7 +326,7 @@ fn fingerprint(p: *Scene) u64 {
     for (e.components) |*x| if (x.kind == .state) {
         h.update(x.name.slice());
         h.update(&.{0});
-    };
+    }
     std.hash.autoHash(&h, p.shared.undoable());
     return h.final();
 }
@@ -580,7 +580,7 @@ fn offers(p: *Scene, a: std.mem.Allocator) ![]const O.Offer {
     for (p.entities.components) |*x| if (x.kind == .state) {
         const label = try a.dupe(u8, x.label.slice());
         try out.append(a, .{ .does = .{ .remove = .{ .name = try a.dupe(u8, x.name.slice()), .label = label } }, .label = try std.mem.concat(a, u8, &.{ "Remove ", label }), .danger = true });
-    };
+    }
     try out.append(a, .line);
     inline for (.{ .undo, .redo }) |way| {
         const one = p.shared.undoing(a, way);

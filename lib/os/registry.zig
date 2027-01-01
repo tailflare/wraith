@@ -1,4 +1,4 @@
-//! Reads the registry, and writes under the current user. Only what's needed so far.
+//! Only writes under the current user.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -6,12 +6,12 @@ const Registry = sys.Win32.System.Registry;
 
 pub const Root = enum { machine, user };
 
-/// `x86` is the 32-bit view, where 32-bit installers write.
+/// `x86` is where 32-bit installers write.
 pub const View = enum { native, x86 };
 
 pub const Error = error{ OutOfMemory, Unexpected };
 
-/// A string value, expanded. Null if it doesn't exist.
+/// With `%VARS%` expanded.
 pub fn stringAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const u8, value: []const u8) Error!?[]u8 {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -27,14 +27,13 @@ pub fn stringAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const 
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
 }
 
-/// A number. Null if it doesn't exist.
 pub fn dword(root: Root, key: [*:0]const u16, value: [*:0]const u16) ?u32 {
     var out: u32 = 0;
     var len: u32 = @sizeOf(u32);
     return if (Registry.RegGetValueW(handleOf(root), key, value, .{ .RRF_RT_REG_DWORD = true }, null, &out, &len) == .NO_ERROR) out else null;
 }
 
-/// A string value without expanding `%VARS%`, like for `PATH`. Null if it doesn't exist.
+/// With `%VARS%` unexpanded, for `PATH`.
 pub fn rawStringAlloc(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8) Error!?[]u8 {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -50,10 +49,10 @@ pub fn rawStringAlloc(gpa: std.mem.Allocator, root: Root, key: []const u8, value
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.sliceTo(buf[0 .. len / 2], 0));
 }
 
-/// Plain, or `expand` for one holding `%VARS%`.
+/// `expand` for one with `%VARS%`.
 pub const StringKind = enum { plain, expand };
 
-/// Sets a string value, creating `key` if needed.
+/// Creates `key` if needed.
 pub fn setString(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8, data: []const u8, kind: StringKind) Error!void {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -66,7 +65,7 @@ pub fn setString(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []c
     if (Registry.RegSetKeyValueW(handleOf(root), key_w, value_w, @backingInt(reg_kind), @ptrCast(data_w.ptr), len) != .NO_ERROR) return error.Unexpected;
 }
 
-/// Sets a number, creating `key` if needed.
+/// Creates `key` if needed.
 pub fn setDword(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8, data: u32) Error!void {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -76,7 +75,7 @@ pub fn setDword(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []co
     if (Registry.RegSetKeyValueW(handleOf(root), key_w, value_w, @backingInt(Registry.REG_VALUE_TYPE.REG_DWORD), @ptrCast(&copy), @sizeOf(u32)) != .NO_ERROR) return error.Unexpected;
 }
 
-/// Deletes a key and everything in it, if it exists.
+/// And everything in it, if it exists.
 pub fn deleteKey(gpa: std.mem.Allocator, root: Root, key: []const u8) Error!void {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -84,7 +83,7 @@ pub fn deleteKey(gpa: std.mem.Allocator, root: Root, key: []const u8) Error!void
     if (got != .NO_ERROR and got != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
 }
 
-/// Deletes a value, if it exists.
+/// If it exists.
 pub fn deleteValue(gpa: std.mem.Allocator, root: Root, key: []const u8, value: []const u8) Error!void {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -94,7 +93,7 @@ pub fn deleteValue(gpa: std.mem.Allocator, root: Root, key: []const u8, value: [
     if (got != .NO_ERROR and got != .ERROR_FILE_NOT_FOUND) return error.Unexpected;
 }
 
-/// The subkeys of `key`, or none if it's missing. Free with `freeNames`.
+/// Free with `freeNames`.
 pub fn subkeysAlloc(gpa: std.mem.Allocator, root: Root, view: View, key: []const u8) Error![]const []const u8 {
     const key_w = try sys.wide(gpa, key) orelse return error.Unexpected;
     defer gpa.free(key_w);
@@ -136,7 +135,7 @@ fn handleOf(root: Root) Registry.HKEY {
 const tests = struct {
     const testing = std.testing;
 
-    /// Each architecture's tests have their own, as they run at once.
+    /// Per architecture, as their tests run at once.
     const test_key = "Software\\Wraith\\Tests\\" ++ @tagName(@import("builtin").cpu.arch);
 
     test "Windows' own folder" {

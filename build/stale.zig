@@ -1,4 +1,4 @@
-//! Deletes every `.skry` in the first argument's folder except the ones in the rest, to clean up old installs.
+//! Deletes leftover `.skry` files in a folder, except those listed.
 
 const std = @import("std");
 

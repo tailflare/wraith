@@ -329,7 +329,7 @@ const Painting = struct {
                 left -= x.wide(p);
             } else {
                 n += 1;
-            };
+            }
             if (n == 0) return room;
             const next = left / n;
             if (next <= most) break;

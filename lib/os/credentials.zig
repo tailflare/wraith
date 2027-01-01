@@ -1,4 +1,4 @@
-//! Secrets in Windows' Credential Manager, the current user's, as generic credentials.
+//! The current user's generic credentials, in Windows' Credential Manager.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -6,10 +6,9 @@ const Cred = sys.Win32.Security.Credentials;
 
 pub const Error = error{ OutOfMemory, Unexpected };
 
-/// What's saved as one `target`. The caller frees both.
+/// The caller frees both.
 pub const Saved = struct { user: []u8, secret: []u8 };
 
-/// What's saved as `target`, in `gpa`, or null if there's nothing.
 pub fn read(gpa: std.mem.Allocator, target: []const u8) Error!?Saved {
     const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);
@@ -22,7 +21,7 @@ pub fn read(gpa: std.mem.Allocator, target: []const u8) Error!?Saved {
     return .{ .user = user, .secret = try gpa.dupe(u8, blob[0..got.CredentialBlobSize]) };
 }
 
-/// Saves `secret` as `target`, named `user`, on this PC only.
+/// On this PC only.
 pub fn write(gpa: std.mem.Allocator, target: []const u8, user: []const u8, secret: []const u8) Error!void {
     const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);
@@ -38,7 +37,6 @@ pub fn write(gpa: std.mem.Allocator, target: []const u8, user: []const u8, secre
     if (!sys.ok(Cred.CredWriteW(&c, 0))) return error.Unexpected;
 }
 
-/// Deletes what's saved as `target`, if anything is.
 pub fn delete(gpa: std.mem.Allocator, target: []const u8) Error!void {
     const target_w = try sys.wide(gpa, target) orelse return error.Unexpected;
     defer gpa.free(target_w);

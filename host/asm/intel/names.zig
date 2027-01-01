@@ -30,7 +30,7 @@ pub fn find(entries: []const Entry, name: []const u8) ?u32 {
     return null;
 }
 
-/// Any case. Takes other assemblers' names too, like `je` for `jz`.
+/// Ignores case. Takes other assemblers' names, like `je` for `jz`.
 pub fn findMnemonic(name: []const u8) ?u32 {
     var buf: [max_name]u8 = undefined;
     return find(mnemonics, canonical(name, &buf) orelse return null);

@@ -4,10 +4,10 @@ const std = @import("std");
 const os = @import("lib_os");
 const Hook = @import("Hook.zig");
 
-/// Addresses one callback can be on.
+/// How many addresses one callback can hook.
 pub const max = 16;
 
-/// How often to try hooking one, as something else may be writing there.
+/// How often to try hooking an address, as something else may be writing there.
 const tries = 3;
 
 /// `callback` is `fn (ctx: *C, original: *const F, args of F...)`, and gets `F`'s calls.
@@ -23,8 +23,8 @@ pub fn Method(comptime callback: anytype) type {
     }.call, max, "");
 }
 
-/// As `Method`, for only hearing of `F`'s calls. `heard` is `fn (ctx: Context, args: anytype, result: anytype) void`, after each.
-/// `name` keeps ones apart that are otherwise the same.
+/// Like `Method`, but only observes `F`'s calls. `heard` is `fn (ctx: Context, args: anytype, result: anytype) void`, run after each.
+/// `name` separates hooks that are otherwise the same.
 pub fn Heard(comptime name: []const u8, comptime Context: type, comptime F: type, comptime heard: anytype) type {
     return Detours(Context, F, struct {
         fn call(ctx: Context, original: *const F, args: ArgsTuple(F)) Returned(F) {
@@ -35,7 +35,7 @@ pub fn Heard(comptime name: []const u8, comptime Context: type, comptime F: type
     }.call, max_heard, name);
 }
 
-/// As `Heard`, for what decides if and how `F` runs. `call` is `fn (ctx: Context, original: anytype, args: anytype)`, giving what `F` does.
+/// Like `Heard`, but decides if and how `F` runs. `call` is `fn (ctx: Context, original: anytype, args: anytype)` and returns what `F` does.
 pub fn Around(comptime name: []const u8, comptime Context: type, comptime F: type, comptime call: anytype) type {
     return Detours(Context, F, struct {
         fn run(ctx: Context, original: *const F, args: ArgsTuple(F)) Returned(F) {
@@ -46,7 +46,7 @@ pub fn Around(comptime name: []const u8, comptime Context: type, comptime F: typ
 
 const ArgsTuple = std.meta.ArgsTuple;
 
-/// Fewer, as there are many of these.
+/// Less than `max`, as there are many of these.
 const max_heard = 8;
 
 fn Returned(comptime F: type) type {
@@ -63,7 +63,7 @@ fn Detours(comptime Context: type, comptime F: type, comptime call: fn (Context,
     return struct {
         pub const Fn = Original;
 
-        /// Used, or two alike would be one type and share what follows.
+        /// Without this, two alike detours would be one type and share the state below.
         pub const called = name;
 
         var ctx: Context = undefined;
@@ -97,7 +97,6 @@ fn Detours(comptime Context: type, comptime F: type, comptime call: fn (Context,
             return std.mem.indexOfScalar(usize, addresses[0..len], address) != null;
         }
 
-        /// Where it's hooked.
         pub fn hooked() []const usize {
             return addresses[0..len];
         }
@@ -106,7 +105,7 @@ fn Detours(comptime Context: type, comptime F: type, comptime call: fn (Context,
             return len;
         }
 
-        /// Takes them out, waiting for their calls. False if one never finished, so `ctx` has to stay.
+        /// Waits for their calls. False if one never finished, so `ctx` has to stay.
         pub fn remove() bool {
             var clear = true;
             for (hooks[0..len]) |h| {

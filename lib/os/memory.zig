@@ -1,5 +1,3 @@
-//! This process's memory: pages, protection, safe reads, and code writes.
-
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -24,7 +22,7 @@ pub const near_range: usize = if (is64) 0x7FFF_0000 else std.math.maxInt(usize);
 
 const alloc_granularity: usize = 0x10000;
 
-/// Out of `rel32` reach of where modules load, below and above.
+/// Out of `rel32` reach of loaded modules.
 const far_from: usize = 0x40_0000_0000;
 
 const committed: Memory.VIRTUAL_ALLOCATION_TYPE = .{ .MEM_COMMIT = true, .MEM_RESERVE = true };
@@ -46,12 +44,12 @@ fn statusNow() ?Information.MEMORYSTATUSEX {
     return if (sys.ok(Information.GlobalMemoryStatusEx(&status))) status else null;
 }
 
-/// How many bytes of addresses the process has. 2 GB for a 32-bit one that isn't large address aware.
+/// In bytes. 2 GB if 32-bit and not large address aware.
 pub fn addressSpace() error{Unexpected}!u64 {
     return (statusNow() orelse return error.Unexpected).ullTotalVirtual;
 }
 
-/// Less than a quarter of the process's addresses is free, or an eighth of the PC's memory.
+/// Under a quarter of addresses free, or an eighth of the PC's memory.
 pub fn isShort() bool {
     const status = statusNow() orelse return false;
     return status.ullAvailVirtual < status.ullTotalVirtual / 4 or status.ullAvailPhys < status.ullTotalPhys / 8;
@@ -62,7 +60,7 @@ pub fn allocNear(target: usize, size: usize) error{ InvalidSize, Unexpected }!?P
     return allocNearSpan(target, target +| 1, size);
 }
 
-/// In range of everything from `start` to `end`, like a whole module. Null if there's no space.
+/// Near all of `start` to `end`, like a module. Null if there's no space.
 pub fn allocNearSpan(start: usize, end: usize, size: usize) error{ InvalidSize, Unexpected }!?PageSlice {
     if (size == 0) return error.InvalidSize;
     if (near_reaches_all) return try allocAny(size);
@@ -73,7 +71,7 @@ pub fn allocNearSpan(start: usize, end: usize, size: usize) error{ InvalidSize, 
     const lowest = @max(@intFromPtr(info.lpMinimumApplicationAddress), alloc_granularity);
     const highest_end = @intFromPtr(info.lpMaximumApplicationAddress) +| 1;
     const last = @max(end, start +| 1) - 1;
-    // Two near the same place can reach each other too, if there's space
+    // Half the range first, so neighbours can reach each other
     for ([_]usize{ near_range / 2, near_range }) |range| {
         if (try allocBetween(@max(last -| range, lowest), @min(start +| range, highest_end), aligned)) |pages| return pages;
     }
@@ -104,7 +102,7 @@ fn allocWhere(where: Memory.MEM_ADDRESS_REQUIREMENTS, aligned: usize, flags: Fla
     return bytes[0..aligned];
 }
 
-/// Pages for data, out of reach of modules' code. Null on x86, where nothing is.
+/// For data, out of reach of modules' code. Null on x86.
 pub fn allocFar(size: usize, alignment: usize) ?[*]align(page_size) u8 {
     if (!is64 or size == 0 or size > std.math.maxInt(usize) - page_size) return null;
     const where: Memory.MEM_ADDRESS_REQUIREMENTS = .{ .LowestStartingAddress = @ptrFromInt(far_from), .Alignment = if (alignment > alloc_granularity) alignment else 0 };
@@ -112,7 +110,7 @@ pub fn allocFar(size: usize, alignment: usize) ?[*]align(page_size) u8 {
     return bytes.ptr;
 }
 
-/// RWX pages anywhere, for when `allocNear` finds no space.
+/// RWX, for when `allocNear` finds no space.
 pub fn allocAny(size: usize) error{ InvalidSize, Unexpected }!PageSlice {
     if (size == 0) return error.InvalidSize;
     const aligned = std.mem.alignForward(usize, size, page_size);
@@ -121,11 +119,11 @@ pub fn allocAny(size: usize) error{ InvalidSize, Unexpected }!PageSlice {
     return bytes[0..aligned];
 }
 
-/// RWX pages from `at`, rounded down to where one can start, for `size` bytes after it. Null if some are in use.
+/// RWX, from `at` rounded down to where one can start. Null if any are in use.
 pub fn allocAt(at: usize, size: usize) error{InvalidSize}!?PageSlice {
     const start = std.mem.alignBackward(usize, at, alloc_granularity);
     const end = std.math.add(usize, at, size) catch return error.InvalidSize;
-    // 0 would be anywhere
+    // 0 would mean anywhere
     if (size == 0 or start == 0 or end > std.math.maxInt(usize) - page_size) return error.InvalidSize;
     const len = std.mem.alignForward(usize, end - start, page_size);
     const p = Memory.VirtualAlloc(@ptrFromInt(start), len, committed, runnable) orelse return null;
@@ -156,19 +154,18 @@ fn protectionOf(f: Flags) Protection {
     return .no_access;
 }
 
-/// Returns the first page's old protection. `InvalidAddress` if it isn't all mapped.
+/// Returns the first page's old protection. `InvalidAddress` if not all mapped.
 pub fn protect(at: usize, len: usize, protection: Protection) error{ InvalidAddress, Unexpected }!Protection {
     return protectionOf(try change(at, len, flagsOf(protection)));
 }
 
-/// Makes the page at `at` a guard page too, and keeps its protection.
+/// Keeps the page's protection.
 pub fn guard(at: usize) error{ InvalidAddress, Unexpected }!void {
     var f = (query(at) orelse return error.InvalidAddress).Protect;
     f.PAGE_GUARD = true;
     _ = try change(at, 1, f);
 }
 
-/// Whether the page at `at` is one.
 pub fn isGuard(at: usize) bool {
     return (query(at) orelse return false).Protect.PAGE_GUARD;
 }
@@ -197,7 +194,7 @@ pub const Unlocked = struct {
     len: usize,
     old: Flags,
 
-    /// Inside what was unlocked. No calls but the cache flush, so fine with other threads frozen.
+    /// Must be inside. Only calls the cache flush, so it's safe with threads frozen.
     pub fn write(u: Unlocked, at: usize, bytes: []const u8) void {
         std.debug.assert(at >= u.at and at + bytes.len <= u.at + u.len);
         const to: [*]u8 = @ptrFromInt(at);
@@ -205,13 +202,12 @@ pub const Unlocked = struct {
         _ = Debug.FlushInstructionCache(process(), to, bytes.len);
     }
 
-    /// Puts the protection back.
     pub fn lock(u: Unlocked) void {
         _ = change(u.at, u.len, u.old) catch {};
     }
 };
 
-/// `ProtectFailed` if it can't be made writable, like when a game's anti-tamper refuses.
+/// Fails if it can't be made writable, like when a game's anti-tamper refuses.
 pub fn unlockCode(at: usize, len: usize) error{ProtectFailed}!Unlocked {
     return .{ .at = at, .len = len, .old = change(at, len, runnable) catch return error.ProtectFailed };
 }
@@ -226,7 +222,7 @@ pub fn swapPointer(at: usize, expected: usize, new: usize) error{ MisalignedPoin
     return @cmpxchgStrong(usize, slot, expected, new, .seq_cst, .seq_cst) == null;
 }
 
-/// Whether it's all committed and readable, so pointer chains fail instead of crashing.
+/// All committed and readable, so pointer chains fail instead of crashing.
 pub fn isReadable(at: usize, len: usize) bool {
     if (len == 0) return true;
     const end = std.math.add(usize, at, len) catch return false;
@@ -245,7 +241,7 @@ pub const Region = struct {
     writable: bool,
     executable: bool,
 
-    /// Only `committedFrom` gives unreadable ones.
+    /// False only from `committedFrom`.
     readable: bool = true,
 
     kind: Kind = .private,
@@ -256,19 +252,19 @@ pub const Region = struct {
     pub const Kind = enum { private, mapped, image };
 };
 
-/// The first readable region at or after `at`. Skips guard pages, as touching a stack's is trouble.
+/// Skips guard pages, as touching a stack's is trouble.
 pub fn regionFrom(at: usize) ?Region {
     return walkFrom(at, true);
 }
 
-/// The first committed region at or after `at`, readable or not.
+/// Readable or not.
 pub fn committedFrom(at: usize) ?Region {
     return walkFrom(at, false);
 }
 
 pub const Free = struct { start: usize, len: usize };
 
-/// The first range at or after `at` that's neither committed nor reserved.
+/// Neither committed nor reserved.
 pub fn freeFrom(at: usize) ?Free {
     var cur = at;
     while (true) {
@@ -280,11 +276,11 @@ pub fn freeFrom(at: usize) ?Free {
     }
 }
 
-/// The whole committed region that `at` is in.
+/// All of it, not only from `at`.
 pub fn regionAt(at: usize) ?Region {
     const info = query(at) orelse return null;
     if (!info.State.MEM_COMMIT) return null;
-    // A query starts at the page it's asked of, so its neighbours before are found from the first
+    // Queries only look forward, so start at the allocation's base
     var cur = @intFromPtr(info.AllocationBase);
     while (walkFrom(cur, false)) |r| : (cur = r.start + r.len) {
         if (r.start > at) return null;
@@ -320,7 +316,6 @@ fn walkFrom(at: usize, readable_only: bool) ?Region {
     }
 }
 
-/// Whether `at` is executable, so code rather than data.
 pub fn isExecutable(at: usize) bool {
     const r = regionAt(at) orelse return false;
     return r.executable;
@@ -333,7 +328,7 @@ pub fn readSafe(at: usize, out: []u8) bool {
     return at != 0 and sys.ok(Debug.ReadProcessMemory(process(), @ptrFromInt(at), out.ptr, out.len, &n)) and n == out.len;
 }
 
-/// Safe like `readSafe`. False if it couldn't, with nothing or part written.
+/// If false, some may have been written.
 pub fn writeSafe(at: usize, bytes: []const u8) bool {
     if (bytes.len == 0) return true;
     var n: usize = 0;

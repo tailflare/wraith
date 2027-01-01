@@ -1,4 +1,4 @@
-//! What's recorded of devices of our own, as if they were a game's.
+//! Tests recording on our own devices, as if they were a game's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -99,7 +99,7 @@ const Game = struct {
         return error.NotSeen;
     }
 
-    /// Draws one triangle over all of the frame, and gives a pixel of it.
+    /// Returns one pixel of the frame.
     fn drawn(g: *Game) !u32 {
         const c = &g.chain;
         try c.paint(.{ 0, 1, 0, 1 });
@@ -143,7 +143,6 @@ test "textures and shaders are listed until they're freed, with how often draws 
     try testing.expectEqual(6, made.layers);
     try testing.expectEqualStrings("R8G8B8A8_UNORM", made.format.slice());
     try testing.expect(made.target and made.writes == 0);
-    // It's there for as long as it's held
     const held = d.seen.hold(@intFromPtr(cube)).?;
     com.release(cube);
     _ = try g.seen(cube);
@@ -157,7 +156,6 @@ test "textures and shaders are listed until they're freed, with how often draws 
     const idle = try g.texture(plain, &color);
     defer com.release(idle);
     try testing.expectEqual(1, (try g.seen(read)).writes);
-    // Only the second's register is in the shader
     var views = [_]?*D.ID3D11ShaderResourceView{ try g.view(idle), try g.view(read) };
     defer for (views) |v| com.release(v.?);
     const vs = try g.vertexShader(whole);
@@ -171,7 +169,6 @@ test "textures and shaders are listed until they're freed, with how often draws 
     root.counting.store(true, .monotonic);
     g.step();
     c.UpdateSubresource(@ptrCast(read), 0, null, @constCast(&color), 4, 0);
-    // What's recorded on a deferred context counts too
     var deferred: *D.ID3D11DeviceContext = undefined;
     try check(g.chain.device.CreateDeferredContext(0, &deferred));
     for ([_]*D.ID3D11DeviceContext{ c, deferred }) |x| {
@@ -196,7 +193,7 @@ test "textures and shaders are listed until they're freed, with how often draws 
     for ([_]W.SeenShader{ try g.shader(vs), try g.shader(ps) }) |s| try testing.expectEqual([2]u32{ 2, 2 }, [2]u32{ s.uses, s.draws.get().? });
     c.ClearState();
     try testing.expectEqual(0, ps.Release());
-    // What was bound goes once that's been sent
+    // D3D11 lets go of what was bound once this is flushed
     c.Flush();
     try testing.expectError(error.NotSeen, g.shader(ps));
 }
@@ -209,7 +206,7 @@ test "D3D11 textures freed on another thread as notices come off are told once" 
         for (&all) |*t| t.* = try g.texture(plain, null);
         const thread = try std.Thread.spawn(.{}, struct {
             fn run(these: []const *D.ID3D11Texture2D) void {
-                // From both ends, so some are reached together
+                // From both ends, so the threads meet on some
                 for (0..these.len / 2) |i| {
                     com.release(these[i]);
                     com.release(these[these.len - 1 - i]);
@@ -258,7 +255,6 @@ test "a marked texture or shader is drawn flat, or not at all, and a replaced on
     defer com.release(vs);
     const ps = try g.pixelShader("Texture2D t; float4 main() : SV_Target { return t.Load(0); }");
     defer com.release(ps);
-    // Never again after this
     c.VSSetShader(vs, null, 0);
     c.PSSetShader(ps, null, 0);
     c.PSSetShaderResources(0, 1, @ptrCast(&view));
@@ -300,7 +296,6 @@ test "a marked texture or shader is drawn flat, or not at all, and a replaced on
         defer com.release(now.?);
         try testing.expectEqual(ps, now.?);
     }
-    // As it's bound again
     const source: *Replaced.Source = try .create(testing.allocator, .{ .format = .r8g8b8a8_unorm, .width = 1, .height = 1, .levels = 1, .bytes = try testing.allocator.dupe(u8, &.{ 0x40, 0x50, 0x60, 0xFF }) });
     defer source.release();
     one = try replaced.add(@intFromPtr(t), source);
@@ -333,11 +328,10 @@ test "a device is known as it's made, and nothing's recorded while it's off" {
         try testing.expectEqual(i != 1, what != null);
         if (what) |x| try testing.expectEqual(.line, x[0].shape);
     }
-    // Forgotten as it went off
     try testing.expect(!seen.knows(@intFromPtr(all[0])));
     com.release(all[0]);
     com.release(all[1]);
-    // The last is let go of with the game still having it
+    // The last notice is taken off while the game still has the texture
     _ = all[2].AddRef();
     com.release(all[2]);
 }
@@ -395,7 +389,6 @@ test "a frame's commands, with those of deferred contexts where they're run, and
     var deferred: *D.ID3D11DeviceContext = undefined;
     try check(g.chain.device.CreateDeferredContext(0, &deferred));
     defer com.release(deferred);
-    // Begun before it's asked for, so the first frame isn't whole
     Work.draw(deferred, target, vs, ps, &views, 1);
     try testing.expect(try d.uses.take(clock, null, .{}));
     try testing.expect(!try d.uses.take(clock, null, .{}));
@@ -468,10 +461,8 @@ test "a frame's commands, with those of deferred contexts where they're run, and
         try testing.expectEqual(1, read.register);
         try testing.expectEqual(.pixel, read.stage.get());
         try testing.expectEqual(2, f.programs.items[command.program].shaders.len);
-        // The deferred context has its own state
         try testing.expectEqual(W.DrawState{ .cull = .back, .depth = .from(.less), .writesDepth = true, .blends = instances != 5 }, command.state.?);
     }
-    // The second's told with the first
     try testing.expect(f.given[1].nanos.get() != null and f.given[2].nanos.get() == null and f.given[3].nanos.get() != null);
     const copied = f.textures.items[f.commands.items[4].textures.first..][0..2];
     try testing.expectEqual(@intFromPtr(from), copied[0].handle);
@@ -529,7 +520,7 @@ test "what a D3D11 texture has as each pass that draws into it ends" {
         }
         const f = d.uses.taking.taken().?;
         defer f.destroy();
-        // Each pass's start and end, so copying isn't in its time
+        // Each pass's start and end, so copying isn't counted
         const marks = try f.marks(testing.allocator);
         defer testing.allocator.free(marks);
         try testing.expectEqual(6, marks.len);
@@ -612,7 +603,6 @@ test "what a D3D11 frame reads is copied as each pass finds it, on a deferred co
     defer com.release(deferred);
     try testing.expect(try d.uses.take(null, device, .{}));
     while (d.uses.taking.isOn()) {
-        // The game fills it again between them
         for ([_]u32{ 0xFF0000FF, 0xFF00FF00, 0xFFFF0000 }, [_]*D.ID3D11DeviceContext{ c, c, deferred }) |pixel, on| {
             var black = [4]f32{ 0, 0, 0, 1 };
             on.ClearRenderTargetView(target, &black[0]);
@@ -620,7 +610,7 @@ test "what a D3D11 frame reads is copied as each pass finds it, on a deferred co
             try check(on.Map(@ptrCast(from), 0, .D3D11_MAP_WRITE_DISCARD, 0, &mapped));
             for (0..8) |y| for (0..8) |x| {
                 @as(*align(1) u32, @ptrCast(@as([*]u8, @ptrCast(mapped.pData.?)) + y * mapped.RowPitch + x * 4)).* = pixel;
-            };
+            }
             on.Unmap(@ptrCast(from), 0);
             on.CopyResource(@ptrCast(into), @ptrCast(from));
         }
@@ -696,24 +686,20 @@ test "which pixels each D3D11 draw writes" {
             on.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             on.VSSetShader(vs, null, 0);
             on.OMSetDepthStencilState(state, 0);
-            // Only the depth, its top two rows
             on.OMSetRenderTargets(0, null, depth);
             on.PSSetShader(shaders[2], null, 0);
             on.Draw(3, 0);
-            // Behind those
             on.OMSetRenderTargets(2, @ptrCast(&targets), depth);
             port.MinDepth = 0.75;
             port.MaxDepth = 0.75;
             on.RSSetViewports(1, @ptrCast(&port));
             on.PSSetShader(shaders[1], null, 0);
             on.Draw(3, 0);
-            // With no pixel shader, in front of all
             port.MinDepth = 0.25;
             port.MaxDepth = 0.25;
             on.RSSetViewports(1, @ptrCast(&port));
             on.PSSetShader(null, null, 0);
             on.Draw(3, 0);
-            // Which is as near
             on.PSSetShader(shaders[0], null, 0);
             on.Draw(3, 0);
             var now: ?*D.ID3D11PixelShader = null;
@@ -737,7 +723,7 @@ test "which pixels each D3D11 draw writes" {
         try f.finish(&.{});
         const lists = d.uses.taking.takeLists().?;
         defer lists.release();
-        // Blocks of the first two, and tiles of the third
+        // Blocks for the first two, and tiles for the third
         try left.expectSpots(device, lists, f, .{ 70, 6 }, &left.spots, &left.wrote, 9 + 10 + 2);
         c.ClearState();
         deferred.ClearState();

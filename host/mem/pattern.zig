@@ -2,7 +2,6 @@
 
 const std = @import("std");
 
-/// `null` matches anything.
 pub const Pattern = []const ?u8;
 
 /// Bad signatures are compile errors.
@@ -16,7 +15,7 @@ pub fn parse(comptime signature: []const u8) Pattern {
     };
 }
 
-/// One entry per character is always enough.
+/// One entry per character is enough.
 pub fn parseInto(signature: []const u8, buf: []?u8) ![]?u8 {
     var i: usize = 0;
     var n: usize = 0;
@@ -43,7 +42,7 @@ pub fn parseInto(signature: []const u8, buf: []?u8) ![]?u8 {
     return buf[0..n];
 }
 
-/// As long as it needs, freed with `gpa.free`.
+/// Free it with `gpa.free`.
 pub fn parseAlloc(gpa: std.mem.Allocator, signature: []const u8) ![]?u8 {
     const buf = try gpa.alloc(?u8, signature.len);
     errdefer gpa.free(buf);
@@ -57,7 +56,7 @@ pub fn parseAlloc(gpa: std.mem.Allocator, signature: []const u8) ![]?u8 {
 pub fn find(hay: []const u8, p: Pattern, from: usize) ?usize {
     if (p.len == 0 or from > hay.len or p.len > hay.len - from) return null;
 
-    // Jump between hits of a rare fixed byte, 00 and FF are everywhere
+    // Jump between hits of a rare byte, as 00 and FF are everywhere
     var anchor: ?usize = null;
     for (p, 0..) |b, i| {
         const v = b orelse continue;
@@ -81,7 +80,7 @@ pub fn find(hay: []const u8, p: Pattern, from: usize) ?usize {
     return null;
 }
 
-/// `bytes` has to be as long as `p`.
+/// `bytes` must be as long as `p`.
 pub fn matches(bytes: []const u8, p: Pattern) bool {
     for (p, bytes) |want, have| {
         if (want) |w| if (w != have) return false;

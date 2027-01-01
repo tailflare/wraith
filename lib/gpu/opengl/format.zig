@@ -1,4 +1,4 @@
-//! What OpenGL's internal formats are read as.
+//! How OpenGL's internal formats are read.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -11,7 +11,6 @@ pub fn isDepth(internal: u32) bool {
     };
 }
 
-/// What a color's channels are.
 pub const Color = struct {
     /// Like `GL_UNSIGNED_NORMALIZED`.
     type: u32,
@@ -21,10 +20,10 @@ pub const Color = struct {
 
     is_srgb: bool = false,
 
-    /// What holds all of it exactly. Null for one that isn't a color.
+    /// The smallest format that holds it exactly. Null if it isn't a color.
     pub fn carrier(c: Color) ?*const Carrier {
         if (std.mem.eql(u32, &c.bits, &.{ 0, 0, 0, 0 })) return null;
-        // Only halves have what shares an exponent
+        // A shared exponent needs half floats
         const all: [4]u32 = if (c.type == Gl.GL_FLOAT and c.bits[0] == 9) @splat(16) else c.bits;
         for (&carriers) |*x| {
             const fits = for (all, x.bits) |bits, its| {
@@ -41,14 +40,14 @@ pub const Color = struct {
     }
 };
 
-/// A format that OpenGL and D3D11 both have.
+/// A format OpenGL and D3D11 both have.
 pub const Carrier = struct {
     dxgi: root.Dxgi,
     internal: u32,
     color: u32,
     bits: [4]u32,
 
-    /// How its pixels are put in memory, and how many bytes each is.
+    /// The pixels' layout in memory, and their size in bytes.
     channels: u32,
 
     type: u32,
@@ -60,7 +59,7 @@ pub const Carrier = struct {
     }
 };
 
-/// The smallest first.
+/// Smallest first.
 const carriers = all: {
     @setEvalBranchQuota(100_000);
     var out: []const Carrier = &.{
@@ -75,7 +74,7 @@ const carriers = all: {
         .{ Gl.GL_INT, "SINT", "I", .{ Gl.GL_BYTE, Gl.GL_SHORT, Gl.GL_INT } },
     };
     const names = .{ .{ "R", "R{0d}", Gl.GL_RED, Gl.GL_RED_INTEGER, 1 }, .{ "RG", "R{0d}G{0d}", Gl.GL_RG, Gl.GL_RG_INTEGER, 2 }, .{ "RGBA", "R{0d}G{0d}B{0d}A{0d}", Gl.GL_RGBA, Gl.GL_RGBA_INTEGER, 4 } };
-    // Eights go before what's above
+    // 8 bit ones go before the ones above
     for (.{ 8, 16, 32 }, 0..) |size, i| {
         var these: []const Carrier = &.{};
         for (names) |n| for (colors) |c| {
@@ -92,13 +91,13 @@ const carriers = all: {
                 .type = c[3][i],
                 .bytes = size / 8 * n[4],
             }};
-        };
+        }
         out = if (size == 8) these ++ out else out ++ these;
     }
     break :all out[0..out.len].*;
 };
 
-/// Null for what isn't compressed, or as the driver picks.
+/// Null if it isn't compressed, or the driver picks how.
 pub fn compressedOf(internal: u32) ?root.Format {
     return switch (internal) {
         Gl.GL_COMPRESSED_RGB_S3TC_DXT1_EXT, Gl.GL_COMPRESSED_RGBA_S3TC_DXT1_EXT => .bc1_rgba_unorm,

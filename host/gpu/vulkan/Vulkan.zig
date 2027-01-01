@@ -1,4 +1,4 @@
-//! What a game's Vulkan devices make, and the layouts its images are in. A command buffer's barriers count once it's submitted.
+//! Records what a game's devices make, and image layouts. Barriers count once submitted.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -21,7 +21,7 @@ pub const Layout = Vk.VkImageLayout;
 
 const log = std.log.scoped(.render);
 
-/// The longest an image's end waits for our copies of it, in milliseconds.
+/// The longest destroying an image waits for our copies of it, in milliseconds.
 const patience = 2000;
 
 a: std.mem.Allocator,
@@ -33,33 +33,32 @@ pipelines: Pipelines,
 
 uses: Uses,
 
-/// Its images, as they're listed and replaced.
+/// For listing and replacing.
 seen: Textures,
 
-/// The device last looked at.
+/// The last device hooked.
 known: os.atomic.Value(usize) = .init(0),
 
-/// Shared as the game submits or destroys, so nothing of its is while we have it.
+/// Held shared while the game submits or destroys. Hold it exclusively to stop both.
 submitting: os.sync.RwLock = .{},
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
 textures: std.hash_map.Auto(u64, Texture) = .empty,
 
-/// How many images are in each memory.
+/// How many images each allocation holds.
 memories: std.hash_map.Auto(u64, u32) = .empty,
 
-/// The swap chain that's shown, whose images aren't in `textures`.
+/// The swap chain being shown. Its images aren't in `textures`.
 shown: ?Shown = null,
 
 passes: std.hash_map.Auto(u64, Pass) = .empty,
 framebuffers: std.hash_map.Auto(u64, Framebuffer) = .empty,
 
-/// The queue family each command pool is for.
 pools: std.hash_map.Auto(u64, Pool) = .empty,
 
-/// By a part of a command buffer's address, so threads rarely wait for each other.
+/// Picked by a command buffer's address, so threads rarely wait for each other.
 shards: [shard_count]Shard = @splat(.{}),
 
 const shard_count = 64;
@@ -77,16 +76,15 @@ const Shown = struct {
     images: []Vk.VkImage,
     what: gpu.Texture.What,
 
-    /// Whether its images can be copied from.
     is_copyable: bool,
 };
 
-/// What one command buffer changes as it runs. On one thread at once.
+/// What a command buffer changes when it runs. Used by one thread at a time.
 pub const List = struct {
-    /// 0 for one from before Wraith came.
+    /// 0 if it was made before Wraith attached.
     pool: u64 = 0,
 
-    /// What it can be submitted to. Null as `pool` is 0.
+    /// The queue family it can be submitted to. Null if `pool` is 0.
     family: ?u32 = null,
 
     is_secondary: bool = false,
@@ -95,10 +93,9 @@ pub const List = struct {
 
     changes: std.ArrayList(Change) = .empty,
 
-    /// What the render pass it's in changes as it ends.
+    /// Changes the current render pass makes when it ends.
     ending: std.ArrayList(Change) = .empty,
 
-    /// The images that are copied into.
     writes: std.ArrayList(u64) = .empty,
 
     fn clear(l: *List) void {
@@ -121,7 +118,7 @@ const Change = struct {
     at: Range,
     to: Layout,
 
-    /// The queue family that has it from here on, null for no change.
+    /// The queue family that owns it from here on, null for no change.
     family: ?u32 = null,
 };
 
@@ -130,15 +127,15 @@ const Texture = struct {
     states: States,
     what: gpu.Texture.What,
 
-    /// 0 until it's bound to one, or once that's freed.
+    /// 0 until memory is bound, or after it's freed.
     memory: u64 = 0,
 
     is_volume: bool,
 
-    /// Any queue can use it at any time.
+    /// Any queue family can use it at any time.
     is_concurrent: bool,
 
-    /// Our copies of it that may not be done.
+    /// Our copies of it that may not be done yet.
     reads: std.ArrayList(gpu.vulkan.Sent) = .empty,
 
     fn deinit(t: *Texture, a: std.mem.Allocator) void {
@@ -151,19 +148,18 @@ const Texture = struct {
 const Pass = struct {
     device: usize,
 
-    /// What each attachment is left in.
+    /// Each attachment's final layout.
     ends: []const End,
 
-    /// What's drawn or resolved into, by each part of it.
     targets: []const Target,
 
-    /// Null for one that can't be stopped partway.
+    /// Null if it can't be stopped partway.
     made: ?*Passing.Made,
 
     const End = struct { all: Layout, stencil: Layout };
     const Target = struct { part: u32, attachment: u32, is_depth: bool, is_resolved: bool = false };
 
-    /// The game's done with it.
+    /// Call when the game destroys it.
     fn end(p: Pass, a: std.mem.Allocator) void {
         if (p.made) |m| m.end();
         p.deinit(a);
@@ -176,7 +172,7 @@ const Pass = struct {
     }
 };
 
-/// One with no attachments of its own has none.
+/// `parts` is empty for an imageless framebuffer.
 const Framebuffer = struct { device: usize, parts: []const Part };
 
 pub const Part = struct {
@@ -255,7 +251,7 @@ pub fn slice(comptime T: type, first: ?*T, count: u32) []const T {
     return if (first) |p| @as([*]const T, @ptrCast(p))[0..count] else &.{};
 }
 
-/// The one of `T`'s type in what follows a struct.
+/// The struct of type `T` in a `pNext` chain.
 pub fn chained(comptime T: type, first: ?*anyopaque) ?*const T {
     const kind = (T{}).sType;
     var next: ?*const Vk.VkBaseInStructure = @ptrCast(@alignCast(first));
@@ -263,7 +259,7 @@ pub fn chained(comptime T: type, first: ?*anyopaque) ?*const T {
     return null;
 }
 
-/// Finds all of `group`'s that `device` has, by their names from before they were in Vulkan itself too.
+/// By their core or extension names.
 pub fn findOn(device: Vk.VkDevice, group: anytype, ctx: anytype) void {
     inline for (@TypeOf(group.*).names) |name| {
         inline for (.{ "", "KHR", "EXT", "AMD" }) |suffix| {
@@ -272,7 +268,6 @@ pub fn findOn(device: Vk.VkDevice, group: anytype, ctx: anytype) void {
     }
 }
 
-/// Takes out those of `device`.
 pub fn forgetOf(map: anytype, device: usize) void {
     var it = map.iterator();
     while (it.next()) |e| if (e.value_ptr.device == device) map.removeByPtr(e.key_ptr);
@@ -285,7 +280,7 @@ pub fn init(a: std.mem.Allocator) Vulkan {
     return .{ .a = a, .seen = seen, .views = .{ .a = a }, .pipelines = .{ .a = a, .shaders = .{ .a = a } }, .uses = .{ .a = a, .taking = .{ .a = a } } };
 }
 
-/// Where `vulkan-1.dll`, at `base`, makes devices.
+/// Hooks the functions that make devices in `vulkan-1.dll`, at `base`.
 pub fn find(v: *Vulkan, base: usize) void {
     if (os.module.findExport(base, "vkCreateDevice")) |at| v.devices.find(v, "vkCreateDevice", at);
 }
@@ -298,7 +293,7 @@ pub fn enter(v: *Vulkan) void {
     v.pipelines.enter();
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(v: *Vulkan) void {
     _ = v.devices.leave();
     v.uses.dropClock();
@@ -309,7 +304,7 @@ pub fn leave(v: *Vulkan) void {
     v.pipelines.leave();
 }
 
-/// False if a call never left, and then nothing's freed.
+/// False if a call is stuck, with nothing freed.
 pub fn close(v: *Vulkan) bool {
     var is_clear = v.devices.close();
     if (!v.uses.close()) is_clear = false;
@@ -377,7 +372,7 @@ pub fn step(v: *Vulkan, handles: W.VulkanDevice) void {
     v.seen.endFrame();
 }
 
-/// Knows the images of the swap chain that's about to be shown, `size` big. On the thread that shows it.
+/// For the swap chain about to be shown. Only on the thread that shows it.
 pub fn showing(v: *Vulkan, handles: W.VulkanDevice, size: [2]u32) void {
     if (v.shown) |*s| if (s.device == handles.device and s.swapchain == handles.swapchain) return;
     const images = imagesOf(v.a, handles) catch |err| return log.warn("can't tell the images of the game's Vulkan swapchain: {t}", .{err});
@@ -405,13 +400,13 @@ fn imagesOf(a: std.mem.Allocator, handles: W.VulkanDevice) ![]Vk.VkImage {
     return out;
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn hide(v: *Vulkan) void {
     if (v.shown) |s| v.a.free(s.images);
     v.shown = null;
 }
 
-/// What an image is. Null if it isn't known. Under `lock`.
+/// Null if unknown. Needs `lock`.
 pub fn knownAs(v: *Vulkan, handle: u64) ?*const gpu.Texture.What {
     if (v.textures.getPtr(handle)) |t| return &t.what;
     const s = if (v.shown) |*x| x else return null;
@@ -420,17 +415,17 @@ pub fn knownAs(v: *Vulkan, handle: u64) ?*const gpu.Texture.What {
     } else null;
 }
 
-/// Every stage it's seen, in `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn listShaders(v: *Vulkan, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     return v.pipelines.list(a);
 }
 
-/// A shader's, by its hash, for the caller to drop. Null if it wasn't recorded.
+/// The caller drops it.
 pub fn findCode(v: *Vulkan, hash: u64) ?*Shaders.Code {
     return v.pipelines.shaders.find(hash);
 }
 
-/// Nothing of the game's is submitted or destroyed until `carryOn`. Not in a call that does.
+/// Stops the game submitting and destroying until `carryOn`. Don't call it inside such a call.
 pub fn hold(v: *Vulkan) void {
     v.submitting.lock();
 }
@@ -439,7 +434,7 @@ pub fn carryOn(v: *Vulkan) void {
     v.submitting.unlock();
 }
 
-/// One of the game's images as it is after what's been submitted. While it's held.
+/// As of the last submit. Call between `hold` and `carryOn`.
 pub fn borrow(v: *Vulkan, a: std.mem.Allocator, device: usize, handle: u64) error{OutOfMemory}!?Borrowed {
     v.lock.lock();
     defer v.lock.unlock();
@@ -459,7 +454,7 @@ pub const Borrowed = struct {
     }
 };
 
-/// `sent` reads image `handle`, which is only freed once that's done. While it's held.
+/// Keeps the image until `sent` is done. Call between `hold` and `carryOn`.
 pub fn readBy(v: *Vulkan, handle: u64, sent: gpu.vulkan.Sent) void {
     v.lock.lock();
     defer v.lock.unlock();
@@ -469,13 +464,13 @@ pub fn readBy(v: *Vulkan, handle: u64, sent: gpu.vulkan.Sent) void {
         if (t.reads.items[i].wait(0)) t.reads.swapRemove(i).drop() else i += 1;
     }
     t.reads.append(v.a, sent) catch {
-        // It can't be waited for later, so it's waited for now
+        // We can't wait for it later, so wait now
         _ = sent.wait(patience);
         sent.drop();
     };
 }
 
-/// Null for one that isn't known, or can't be copied from.
+/// Null if it can't be copied from.
 pub fn whatOf(v: *Vulkan, handle: u64) ?gpu.Texture.What {
     v.lock.lock();
     defer v.lock.unlock();
@@ -483,7 +478,7 @@ pub fn whatOf(v: *Vulkan, handle: u64) ?gpu.Texture.What {
     return if (v.shown != null and what == &v.shown.?.what and !v.shown.?.is_copyable) null else what.*;
 }
 
-/// The layout of one part of an image, for tests. Null if it isn't known.
+/// For tests.
 pub fn layoutOf(v: *Vulkan, handle: u64, index: u32) ?Layout {
     v.lock.lock();
     defer v.lock.unlock();
@@ -501,7 +496,7 @@ fn madeDevice(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
     v.watch(a[3].?.*);
 }
 
-/// All that's its is known as gone first, as others can have their handles right after.
+/// Forgotten before the call, as new objects can get the handles right after.
 fn goneDevice(v: *Vulkan, original: anytype, a: anytype) void {
     if (!root.isOurs()) v.forgetDevice(@backingInt(a[0]));
     @call(.auto, original, a);
@@ -522,7 +517,7 @@ fn forgetDevice(v: *Vulkan, device: usize) void {
         v.unbind(e.value_ptr);
         e.value_ptr.deinit(v.a);
         v.textures.removeByPtr(e.key_ptr);
-    };
+    }
     if (v.shown) |s| if (s.device == device) v.hide();
     var passes = v.passes.valueIterator();
     while (passes.next()) |p| if (p.device == device) p.end(v.a);
@@ -603,10 +598,10 @@ fn goneImage(v: *Vulkan, original: anytype, a: anytype) void {
     @call(.auto, original, a);
 }
 
-/// Known as gone, and with none of our copies using it.
+/// Waits for our copies that use it.
 fn goneFor(v: *Vulkan, handle: u64) void {
     var t = taken: {
-        // Not while one's being started
+        // Wait for any copy being started
         v.submitting.lockShared();
         defer v.submitting.unlockShared();
         v.lock.lock();
@@ -624,7 +619,7 @@ fn finish(handle: u64, reads: []const gpu.vulkan.Sent) void {
     for (reads) |r| if (!r.wait(patience)) return log.warn("texture 0x{x} is freed by the game while it's still being read", .{handle});
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn unbind(v: *Vulkan, t: *Texture) void {
     if (t.memory == 0) return;
     const count = v.memories.getPtr(t.memory).?;
@@ -642,13 +637,13 @@ fn bound2(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
     for (slice(Vk.VkBindImageMemoryInfo, a[2], a[1])) |*b| v.bind(handleOf(b.image), handleOf(b.memory));
 }
 
-/// One of a swap chain's has no memory here, and isn't read.
+/// A swap chain's image has no memory here, and isn't read.
 fn bind(v: *Vulkan, image: u64, memory: u64) void {
     if (memory == 0) return;
     v.lock.lock();
     defer v.lock.unlock();
     const t = v.textures.getPtr(image) orelse return;
-    // Each half of a video's is bound apart
+    // Each plane of a video image is bound separately
     if (t.memory != 0) return;
     const count = v.memories.getOrPut(v.a, memory) catch return log.warn("out of memory to follow an image's", .{});
     if (!count.found_existing) count.value_ptr.* = 0;
@@ -656,7 +651,7 @@ fn bind(v: *Vulkan, image: u64, memory: u64) void {
     t.memory = memory;
 }
 
-/// What's in it can't be read any more, though its images can still be there.
+/// Images in this memory can't be read any more, though they may still exist.
 fn goneMemory(v: *Vulkan, original: anytype, a: anytype) void {
     if (!root.isOurs()) v.freed(handleOf(a[1]));
     @call(.auto, original, a);
@@ -677,7 +672,7 @@ fn freed(v: *Vulkan, memory: u64) void {
             if (t.memory != memory) continue;
             t.memory = 0;
             reads.appendSlice(v.a, t.reads.items) catch {
-                // Rarely, so it's no harm to wait here
+                // Rare, so waiting here is fine
                 finish(e.key_ptr.*, t.reads.items);
                 for (t.reads.items) |r| r.drop();
             };
@@ -690,7 +685,7 @@ fn freed(v: *Vulkan, memory: u64) void {
 
 // Render passes
 
-/// Either kind, whose attachments say the same.
+/// Takes either version, as their attachments have the same fields.
 fn madePass(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
     if (result != .VK_SUCCESS or root.isOurs()) return;
     const info = a[1].?;
@@ -766,14 +761,14 @@ fn beganPass(v: *Vulkan, a: anytype, _: void) void {
     if (!root.isOurs()) v.begins(a[0], a[1].?);
 }
 
-/// What the game's render pass leaves is known from here, however it's begun.
+/// Records the layouts the game's render pass ends in, however it's begun.
 pub fn begins(v: *Vulkan, commands: Vk.VkCommandBuffer, info: *const Vk.VkRenderPassBeginInfo) void {
     const l = v.listOf(@backingInt(commands)) orelse return;
     l.ending.clearRetainingCapacity();
     v.noteEnds(l, info) catch log.warn("out of memory for a render pass, so what it draws on may be read wrong", .{});
 }
 
-/// What a render pass is begun with. Under `lock`.
+/// Needs `lock`.
 pub const Attached = struct {
     v: *Vulkan,
     given: []const Vk.VkImageView,
@@ -787,7 +782,6 @@ pub const Attached = struct {
         };
     }
 
-    /// An image of 0 for none.
     pub fn at(x: *const Attached, i: usize) Part {
         if (x.given.len != 0) return if (i < x.given.len) x.v.partOf(x.given[i]) else .{};
         return if (i < x.parts.len) x.parts[i] else .{};
@@ -803,7 +797,7 @@ fn noteEnds(v: *Vulkan, l: *List, info: *const Vk.VkRenderPassBeginInfo) error{O
     for (pass.ends, 0..) |end, i| {
         const part = attached.at(i);
         if (part.image == 0) continue;
-        // Both of them, whichever the view's of
+        // Both depth and stencil, whichever the view shows
         var at = part.at;
         const is_depth = at.aspectMask.VK_IMAGE_ASPECT_DEPTH_BIT or at.aspectMask.VK_IMAGE_ASPECT_STENCIL_BIT;
         if (is_depth) at.aspectMask = .{ .VK_IMAGE_ASPECT_DEPTH_BIT = true };
@@ -823,7 +817,7 @@ fn endedPass(v: *Vulkan, a: anytype, _: void) void {
 
 // Command buffers
 
-/// It's empty from here.
+/// The command buffer is empty from now on.
 fn began(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
     if (result != .VK_SUCCESS or root.isOurs()) return;
     const l = v.listOf(@backingInt(a[0])) orelse v.addList(a[0], .{ .uses = .init(v.a) }) orelse return;
@@ -845,7 +839,7 @@ fn addList(v: *Vulkan, commands: Vk.VkCommandBuffer, given: List) ?*List {
         if (was) |w| Uses.gone(w.value);
         break :put was;
     };
-    // One whose end was missed
+    // We missed the end of the old one
     if (old) |o| o.value.destroy(v.a);
     return l;
 }
@@ -857,7 +851,7 @@ fn madePool(v: *Vulkan, a: anytype, result: Vk.VkResult) void {
     v.pools.put(v.a, handleOf(a[3].?.*), .{ .device = @backingInt(a[0]), .family = a[1].?.queueFamilyIndex }) catch log.warn("out of memory to follow a command pool", .{});
 }
 
-/// Its command buffers go with it.
+/// The pool's command buffers go with it.
 fn gonePool(v: *Vulkan, original: anytype, a: anytype) void {
     if (!root.isOurs() and handleOf(a[1]) != 0) v.forgetPool(handleOf(a[1]));
     @call(.auto, original, a);
@@ -879,11 +873,11 @@ fn forgetPool(v: *Vulkan, pool: u64) void {
                 Uses.gone(l);
                 s.lists.removeByPtr(e.key_ptr);
                 break :taken l;
-            };
+            }
             break;
         };
         l.destroy(v.a);
-    };
+    }
 }
 
 fn forgetPools(v: *Vulkan, device: usize) void {
@@ -924,7 +918,7 @@ fn goneLists(v: *Vulkan, original: anytype, a: anytype) void {
             break :taken was.value;
         };
         old.destroy(v.a);
-    };
+    }
     @call(.auto, original, a);
 }
 
@@ -932,7 +926,7 @@ fn shardOf(v: *Vulkan, list: usize) *Shard {
     return &v.shards[@as(usize, @truncate(std.hash.int(@as(u64, list)))) % shard_count];
 }
 
-/// Null for ours, and those last begun before Wraith came.
+/// Null for ours, and for ones last begun before Wraith attached.
 pub fn listOf(v: *Vulkan, list: usize) ?*List {
     const s = v.shardOf(list);
     s.lock.lock();
@@ -944,13 +938,13 @@ fn note(v: *Vulkan, l: *List, change: Change) void {
     l.changes.append(v.a, change) catch log.warn("out of memory for a barrier, so texture 0x{x} may be read wrong", .{change.image});
 }
 
-/// Either kind of barrier.
+/// Takes either version of a barrier.
 fn noteAll(v: *Vulkan, commands: Vk.VkCommandBuffer, barriers: anytype) void {
     if (barriers.len == 0) return;
     const l = v.listOf(@backingInt(commands)) orelse return;
     for (barriers) |*b| {
         const is_given = b.srcQueueFamilyIndex != b.dstQueueFamilyIndex;
-        // It stays as it is
+        // The layout doesn't change
         if (b.newLayout == .VK_IMAGE_LAYOUT_UNDEFINED or (b.oldLayout == b.newLayout and !is_given)) continue;
         v.note(l, .{ .image = handleOf(b.image), .at = b.subresourceRange, .to = b.newLayout, .family = if (is_given) b.dstQueueFamilyIndex else null });
     }
@@ -972,7 +966,6 @@ fn movedAfter2(v: *Vulkan, a: anytype, _: void) void {
     for (slice(Vk.VkDependencyInfo, a[3], a[1])) |*info| v.noteAll(a[0], slice(Vk.VkImageMemoryBarrier2, info.pImageMemoryBarriers, info.imageMemoryBarrierCount));
 }
 
-/// What others do is as if it was done here.
 fn executed(v: *Vulkan, a: anytype, _: void) void {
     const l = v.listOf(@backingInt(a[0])) orelse return;
     for (slice(Vk.VkCommandBuffer, a[2], a[1])) |one| {
@@ -982,7 +975,7 @@ fn executed(v: *Vulkan, a: anytype, _: void) void {
     }
 }
 
-/// `vkCmdCopyBufferToImage`'s third is where it goes.
+/// The third argument of `vkCmdCopyBufferToImage` is the image.
 fn copiedToThird(v: *Vulkan, a: anytype, _: void) void {
     v.noteWrite(v.listOf(@backingInt(a[0])) orelse return, handleOf(a[2]));
 }
@@ -999,7 +992,7 @@ fn noteWrite(v: *Vulkan, l: *List, image: u64) void {
     l.writes.append(v.a, image) catch log.warn("out of memory for a copy, so texture 0x{x} may be taken for what it was", .{image});
 }
 
-/// Either kind of submit.
+/// Takes either version of a submit.
 fn submitted(v: *Vulkan, original: anytype, a: anytype) Vk.VkResult {
     if (root.isOurs()) return @call(.auto, original, a);
     v.submitting.lockShared();
@@ -1037,17 +1030,17 @@ fn ran(v: *Vulkan, _: Vk.VkQueue, commands: Vk.VkCommandBuffer) void {
     }
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn apply(v: *Vulkan, c: *const Change) void {
     const t = v.textures.getPtr(c.image) orelse return;
     if (c.family) |f| if (!t.is_concurrent) {
         t.what.family = f;
-    };
+    }
     const s = &t.states;
     var at: States.Range = .{
         .first = c.at.baseMipLevel,
         .levels = @min(c.at.levelCount, s.levels -| c.at.baseMipLevel),
-        // A 3D one's are its depth, which moves together
+        // A 3D image's layers are its depth slices, which change together
         .layer = if (t.is_volume) 0 else c.at.baseArrayLayer,
         .layers = if (t.is_volume) 1 else @min(c.at.layerCount, s.layers -| c.at.baseArrayLayer),
     };
@@ -1061,7 +1054,7 @@ fn apply(v: *Vulkan, c: *const Change) void {
     s.set(v.a, at, .{ .layout = @backingInt(c.to) });
 }
 
-/// A pass's end says a stencil's too, for one that has none.
+/// A render pass's end gives a stencil layout even without one.
 fn hasNoStencil(t: *const Texture) bool {
     return t.what.format != @as(u32, @bitCast(@backingInt(Vk.VkFormat.VK_FORMAT_S8_UINT)));
 }

@@ -246,6 +246,6 @@ pub fn those(s: *Details, a: Allocator) error{OutOfMemory}![]const *Section {
     for (s.all.items) |x| if (x.draws.enter()) {
         x.thing.ref();
         out.appendAssumeCapacity(x);
-    };
+    }
     return out.items;
 }

@@ -1,4 +1,4 @@
-//! Tells which pixels each D3D10 draw writes, by drawing it again into a channel of a canvas of ours. Without color, the depth's compared before and after.
+//! Finds the pixels each D3D10 draw writes, by drawing it again into a channel of our canvas. Without color, compares the depth before and after.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -28,7 +28,7 @@ lists: *Lists,
 /// The game's own.
 device: *D.ID3D10Device,
 
-/// For what has no pixel shader.
+/// For draws with no pixel shader.
 flat: *D.ID3D10PixelShader,
 
 /// For each channel, without the shader's alpha to coverage and then with it.
@@ -69,7 +69,7 @@ const Target = struct {
     }
 };
 
-/// D3D11's `x` as D3D10 has it, or the other way. The caller's.
+/// From D3D11 to D3D10 or back. The caller releases it.
 fn as(comptime T: type, x: anytype) Failure!*T {
     return com.query(T, x) orelse error.Failed;
 }
@@ -106,7 +106,6 @@ pub fn drop(s: *Spots) void {
     a.destroy(s);
 }
 
-/// Empties its lists, for another frame.
 pub fn clear(s: *Spots) Failure!void {
     try s.canvases.clear();
 }
@@ -115,7 +114,7 @@ pub fn finish(s: *Spots) root.Error!void {
     try s.canvases.finish();
 }
 
-/// What the game has set where ours goes. With references.
+/// The game's state that ours replaces. Holds references.
 const Theirs = struct {
     targets: [most_targets]?*D.ID3D10RenderTargetView = @splat(null),
     depth: ?*D.ID3D10DepthStencilView = null,
@@ -151,7 +150,7 @@ const Theirs = struct {
     }
 };
 
-/// Adds what the draw that `again.run()` does would write, or `again.instead()` as the game's own. `outputs` are its pixel shader's, if known. Puts the game's state back.
+/// Adds what the draw in `again.run()` would write, or `again.instead()`, the game's own draw. `outputs` are its pixel shader's, if known. Puts the game's state back.
 pub fn add(s: *Spots, cx: *D.ID3D10Device, outputs: ?u8, again: anytype) root.Error!Lists.Added {
     var theirs: Theirs = .of(cx);
     defer theirs.putBack(cx);
@@ -162,7 +161,7 @@ pub fn add(s: *Spots, cx: *D.ID3D10Device, outputs: ?u8, again: anytype) root.Er
             const view = try as(D11.ID3D11RenderTargetView, x);
             defer com.release(view);
             break :shape its.shapeOf(view);
-        };
+        }
         break :shape its.shapeOf(depth orelse return error.Unsupported);
     } orelse return error.Unsupported;
     if (theirs.pixel != null and (outputs orelse @intFromBool(theirs.hasTarget())) == 0) return s.addDepth(cx, depth orelse return s.lists.next(shape.width, shape.height), shape, again);
@@ -195,7 +194,7 @@ pub fn add(s: *Spots, cx: *D.ID3D10Device, outputs: ?u8, again: anytype) root.Er
     return s.canvases.drew(c);
 }
 
-/// What the game's own draw changes, as D3D10.0 can't copy into a depth.
+/// Uses the game's own draw, as D3D10.0 can't copy into a depth.
 fn addDepth(s: *Spots, cx: *D.ID3D10Device, view: *D11.ID3D11DepthStencilView, shape: canvas.Shape, again: anytype) root.Error!Lists.Added {
     const level = s.canvases.device.device.GetFeatureLevel();
     if (shape.samples > 1 and @backingInt(level) < @backingInt(@as(@TypeOf(level), .D3D_FEATURE_LEVEL_10_1))) {
@@ -213,7 +212,7 @@ fn addDepth(s: *Spots, cx: *D.ID3D10Device, view: *D11.ID3D11DepthStencilView, s
     return s.canvases.compare(shape, after, before);
 }
 
-/// Its first layer.
+/// Only its first layer.
 fn shareDepth(s: *Spots, cx: *D.ID3D10Device, from: *const its.DepthPart) root.Error!*Shared {
     const d = s.canvases.device;
     const of: Shared.Of = try .init(from.as.copy, .{ from.shape.width, from.shape.height }, 1, 0);

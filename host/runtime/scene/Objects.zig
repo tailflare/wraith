@@ -102,7 +102,7 @@ fn finderOf(p: *PluginScene, d: Unit.DeclId) ?*Finder {
     for (p.finders.items) |f| if (f.type == d) {
         f.thing.ref();
         return f;
-    };
+    }
     return null;
 }
 
@@ -218,7 +218,7 @@ const Each = struct {
                         const gave = m.load(&on, d.handle.at(to)) catch false;
                         if (gave) if (r.given) |all| {
                             all[i * words + n / 32] |= @as(u32, 1) << @intCast(n % 32);
-                        };
+                        }
                         _ = room.arena.reset(.retain_capacity);
                     }
                 }

@@ -95,7 +95,7 @@ const tests = struct {
                 top.* = items(surface.ui.p.list.VtxBuffer)[from.vertex].pos.y;
             }
             try std.testing.expectEqual(is_reduced, tops[0] == tops[1]);
-        };
+        }
     }
 };
 

@@ -231,7 +231,7 @@ fn takeKinds(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
         if (to.group.len > 0) for (kinds[0..i]) |*before| if (std.mem.eql(u8, before.group, to.group)) {
             to.first = before.first;
             break;
-        };
+        }
     }
     c.kinds = kinds;
     for (kinds, 0..) |*k, i| {
@@ -265,7 +265,7 @@ fn put(c: *Cast) !void {
         if (g) |x| if (c.kinds[x].group.len == 0) {
             for (all, 0..) |*one, i| if (one.entity != W.game_entity and c.groupOf(one.entity) == g) try c.entity(i, 0);
             continue;
-        };
+        }
         const first = c.rows.len();
         const key = keyOf(c.nameOfGroup(g));
         const is_open = c.isSearching() or c.opened.contains(key);
@@ -277,7 +277,7 @@ fn put(c: *Cast) !void {
             while (top.next()) |i| if (c.groupOf(all[i].entity) == null) {
                 any = true;
                 if (is_open) try c.entity(i, 1);
-            };
+            }
         } else {
             // The game's camera and the shown one come first
             const second = if (c.seen.shown == c.seen.game) null else c.seen.shown;
@@ -285,7 +285,7 @@ fn put(c: *Cast) !void {
             for (firsts) |f| if (c.placeOf(f, g)) |i| {
                 any = true;
                 if (is_open) try c.entity(i, 1);
-            };
+            }
             for (c.kinds, 0..) |*k, kind| if (k.first == g) for (all, 0..) |*one, i| {
                 if (one.entity == W.game_entity or c.listed.get(one.entity) != kind or c.isNested(one.entity) or firsts[0] == one.entity or firsts[1] == one.entity) continue;
                 any = true;
@@ -294,7 +294,7 @@ fn put(c: *Cast) !void {
                     continue;
                 }
                 if (is_open) try c.entity(i, 1);
-            };
+            }
         }
         if (!any or (c.isSearching() and c.rows.len() == first + 1)) c.rows.cut(first);
     }
@@ -606,7 +606,7 @@ fn setPicks(c: *Cast, keys: []const u64) void {
     defer picks.deinit(c.a);
     if (keys.len > 1) for (c.selection.all()) |pick| {
         if (std.mem.findScalar(u64, keys, @backingInt(pick.entity)) != null) picks.append(c.a, pick) catch return;
-    };
+    }
     const had = picks.items.len;
     for (keys) |key| {
         const at = c.rows.find(key) orelse continue;

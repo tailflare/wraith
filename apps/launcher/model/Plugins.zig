@@ -262,7 +262,7 @@ const Busy = struct {
         const p = b.p;
         for (p.busy.items) |*w| if (w.id.ptr == b.id.ptr) {
             w.until = p.asks + 1;
-        };
+        }
         p.asking = false;
         p.ask();
         p.m.game.askListed();

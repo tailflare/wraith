@@ -116,7 +116,7 @@ const Writer = struct {
         for (all.items) |f| if (f.shown) {
             const name = try unique(w.a, &names, try identifier(w.a, f.name));
             try out.print(w.a, "    [Offset({d})] {s}: {s},\n", .{ f.offset, name, f.type });
-        };
+        }
         return out.items;
     }
 

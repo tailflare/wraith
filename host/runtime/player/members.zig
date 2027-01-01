@@ -147,7 +147,7 @@ fn add(t: *Text, item: *const Ast.Item, f: W.SyntaxField) Error!W.SyntaxEdit {
         if ((offsetOf(m) orelse continue) <= offset) continue;
         const between = if (startsLine(t.source, m.at)) try t.print(",\n{s}", .{marginAt(t.source, m.at)}) else ", ";
         return t.putting(.{ .start = m.at, .end = m.at }, try t.print("{s}{s}", .{ written, between }));
-    };
+    }
     return append(t, item, x.members, written);
 }
 

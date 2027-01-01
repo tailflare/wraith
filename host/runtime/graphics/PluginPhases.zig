@@ -14,21 +14,20 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 
-/// A plugin's hold on phases, in its `Things`.
 pub const State = struct {
-    /// Its declarations, until it's freed.
+    /// The plugin's declarations.
     seen: ?Checked.Seen = null,
 
     named: ByType.ByType(Things, Named) = .{},
 
-    /// Has what its Skry, `checked`, declares there for everyone.
+    /// Declares the phases in `checked`, the plugin's Skry, for everyone.
     pub fn see(s: *State, things: *Things, checked: ?Checked.Seen) error{OutOfMemory}!void {
         const x = checked orelse return;
         try things.display.graphics.phases.declare(x.unit, x.variant, false);
         s.seen = x;
     }
 
-    /// Once nothing of its plugin's runs.
+    /// Call once none of the plugin's code is running.
     pub fn deinit(s: *State, things: *Things) void {
         const p = &things.display.graphics.phases;
         if (s.seen) |x| p.undeclare(x.unit, x.variant, false);
@@ -36,12 +35,12 @@ pub const State = struct {
     }
 };
 
-/// A `Phase` or `Pipeline` its code names.
+/// A `Phase` or `Pipeline` the plugin's code names.
 pub const Named = struct {
     things: *Things,
     is: union(enum) { phase: *Phases.Phase, pipeline: *Phases.Pipeline },
 
-    /// Its type, for a `Pipeline` with fields.
+    /// For a `Pipeline` with fields.
     type: ?Stored.Type = null,
 
     pub fn make(things: *Things, T: Skry.TypeId, why: *[]const u8) ByType.Error!Named {
@@ -57,26 +56,26 @@ pub const Named = struct {
     }
 };
 
-/// A `Skry.Queue` or `Wraith.AskedWork`, tracking its posts, so dropping it ends them and waits out a running one.
+/// A `Skry.Queue` or `Wraith.AskedWork`. Dropping it ends its posts and waits for a running one.
 const Posts = struct {
     thing: Things.Thing,
     phase: *Phases.Phase,
     when: W.When,
 
-    /// Guards the fields below.
+    /// For the fields below.
     lock: os.sync.Mutex = .{},
 
-    /// Each with a reference, till it's run or ended.
+    /// Each has a reference until it's run or ended.
     pending: std.ArrayList(*Phases.Call) = .empty,
 
     over: bool = false,
 
-    /// An `AskedWork`'s.
+    /// For an `AskedWork`.
     work: ?Things.Callback(Tasks.Work) = null,
 
     asked: os.atomic.Value(bool) = .init(false),
 
-    /// `work` is still the caller's on an error.
+    /// On an error the caller still owns `work`.
     fn create(things: *Things, phase: *Phases.Phase, when: W.When, work: ?Tasks.Work) error{ OutOfMemory, Closing }!*Posts {
         const a = things.display.graphics.phases.a;
         const x = try a.create(Posts);
@@ -87,7 +86,7 @@ const Posts = struct {
         return x;
     }
 
-    /// False leaves `work` the caller's.
+    /// On false the caller still owns `work`.
     pub fn post(x: *Posts, work: Tasks.Work) bool {
         const things = x.thing.things;
         const a = things.display.graphics.phases.a;
@@ -117,10 +116,10 @@ const Posts = struct {
     }
 
     fn run(x: *Posts) void {
-        // It can be dropped from inside
+        // The work can drop it
         x.thing.ref();
         defer x.thing.unref();
-        // First, so asking from here on is for the next round
+        // Cleared first, so asking from here on is for the next round
         x.asked.store(false, .release);
         const w = &x.work.?;
         if (!w.enter()) return;
@@ -160,7 +159,7 @@ const Posts = struct {
     }
 };
 
-/// A plugin's `Things`, as its `Wraith.Phases`.
+/// A plugin's `Things`, for its `Wraith.Phases`.
 pub const PluginPhases = opaque {
     fn things(t: *PluginPhases) *Things {
         return @ptrCast(@alignCast(t));
@@ -171,7 +170,7 @@ pub const PluginPhases = opaque {
         return s.phases.named.get(s.display.graphics.phases.a, s, T);
     }
 
-    /// Null, and logged, if it isn't a phase.
+    /// Logs if it isn't a phase.
     pub fn phase(t: *PluginPhases, T: Skry.TypeId) ?*Phases.Phase {
         const n = t.named(T) orelse return null;
         if (n.is == .phase) return n.is.phase;

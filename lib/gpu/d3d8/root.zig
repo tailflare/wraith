@@ -18,10 +18,10 @@ const Source = d3d9.sources.Source(D);
 
 pub const Painter = @import("Painter.zig");
 
-/// How many frames until the GPU's done with a copy, as D3D8 can't tell. Reading one sooner waits.
+/// Frames until a copy is done, as D3D8 can't tell. Reading it sooner waits.
 const frames_late = 2;
 
-/// The frame about to be shown, which the caller releases.
+/// The frame about to be shown. The caller releases it.
 pub fn backOf(device: *D.IDirect3DDevice8) Failure!*D.IDirect3DSurface8 {
     var out: *D.IDirect3DSurface8 = undefined;
     try check(device.GetBackBuffer(0, .D3DBACKBUFFER_TYPE_MONO, &out));
@@ -30,24 +30,23 @@ pub fn backOf(device: *D.IDirect3DDevice8) Failure!*D.IDirect3DSurface8 {
 
 pub const Spots = @import("../d3d9/Spots.zig").Spots(D, Device, Painter.Targets);
 
-/// Before a reset, it's released.
+/// Release it before a reset.
 pub const Device = struct {
-    /// Nothing tells how far the GPU is.
+    /// D3D8 can't tell how far the GPU is.
     pub const can_only_wait = {};
 
     a: std.mem.Allocator,
     shares: Shared.Shares(Device) = .{},
     device: *D.IDirect3DDevice8,
 
-    /// How many there have been.
     frame: u64 = 0,
 
-    /// For what's to be drawn that shaders can't read, and what it's drawn on.
+    /// For copying what shaders can't read, and the target to draw on.
     between: Source.Between = .{},
 
     drawn: Source.Between = .{},
 
-    /// With a reference of its own.
+    /// Holds a reference.
     pub fn create(a: std.mem.Allocator, device: *D.IDirect3DDevice8) Failure!*Device {
         const d = try a.create(Device);
         d.* = .{ .a = a, .device = device };
@@ -67,12 +66,12 @@ pub const Device = struct {
         return d.device == device;
     }
 
-    /// A `Shared` one there, in memory.
+    /// In memory.
     pub const Held = *D.IDirect3DSurface8;
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, _: *Shared) Failure!Held {
         var out: Held = undefined;
-        // Software rendering copies no part of a block to an image surface, so it's a texture's
+        // Software rendering can't copy part of a block to an image surface, only to a texture's level
         if (shape.part) |size| {
             const w, const h = size;
             var level: u5 = 1;
@@ -111,7 +110,7 @@ pub const Device = struct {
         return d.mark();
     }
 
-    /// Copies `part` of a texture as it is, or draws it where it can't be.
+    /// Copies it as it is, or draws it if that fails.
     pub fn share(d: *Device, texture: root.Texture, part: Shared.Part, why: *root.Unsupported) Error!*Shared {
         try check(d.device.TestCooperativeLevel());
         var s: Source = try .of(texture, part, why);
@@ -125,10 +124,10 @@ pub const Device = struct {
         return to.it;
     }
 
-    /// With its own bytes. Fails if it can't be.
+    /// Copies its exact bytes, or fails.
     fn shareAsIs(d: *Device, s: *Source, is_exact: bool) Failure!*Shared {
         const x = s.asIs(is_exact) orelse return error.Failed;
-        // Copied to memory, it'd have no alpha
+        // Copied straight to memory, it loses its alpha
         if (s.desc.MultiSampleType != .D3DMULTISAMPLE_NONE) try d.toTexture(s);
         var shape = x.shape;
         const size = [2]u32{ s.desc.Width, s.desc.Height };
@@ -139,7 +138,7 @@ pub const Device = struct {
         return to.it;
     }
 
-    /// Copies one the GPU has to a target that's a texture, which resolves it.
+    /// Copies it into a target texture, which also resolves it.
     fn toTexture(d: *Device, s: *Source) Failure!void {
         const between = try d.between.get(d.device, &s.desc, s.desc.Format);
         errdefer com.release(between);
@@ -149,14 +148,13 @@ pub const Device = struct {
         s.become(between, into);
     }
 
-    /// As `share`, of the frame about to be shown.
     pub fn shareFrame(d: *Device, why: *root.Unsupported) Error!*Shared {
         const back = try backOf(d.device);
         defer com.release(back);
         return d.share(.{ .handle = @intFromPtr(back), .states = .{ .all = .{ .access = 0 } } }, .{}, why);
     }
 
-    /// `to` is as big, and is BGRA.
+    /// `to` is BGRA and the same size.
     fn drawTo(d: *Device, s: *Source, to: *D.IDirect3DSurface8) Failure!void {
         const cx = d.device;
         const is_depth = s.isDepth();
@@ -171,7 +169,7 @@ pub const Device = struct {
         try check(cx.CopyRects(target, null, 0, to, null));
     }
 
-    /// The mean of a multisampled one's samples.
+    /// Averages the samples if it's multisampled.
     fn copyDepth(d: *Device, from: *D.IDirect3DSurface8, to: *D.IDirect3DSurface8, desc: *const D.D3DSURFACE_DESC) Failure!void {
         if (desc.MultiSampleType == .D3DMULTISAMPLE_NONE) return d.drawDepth(from, to, desc);
         var sampled: *D.IDirect3DSurface8 = undefined;
@@ -188,11 +186,11 @@ pub const Device = struct {
         rhw: f32 = 1,
         at: [3]f32,
 
-        /// Size 3.
+        /// Texture coordinates of size 3.
         const format = D.D3DFVF_XYZRHW | D.D3DFVF_TEX1 | (1 << 16);
     };
 
-    /// Fills `target` with a level of the same size, whatever its format.
+    /// `target` has the same size, in any format.
     fn draw(d: *Device, s: *const Source, target: *D.IDirect3DSurface8) Failure!void {
         const cx = d.device;
         const theirs: Theirs = try .of(cx);
@@ -210,13 +208,13 @@ pub const Device = struct {
             .{ .D3DTSS_ADDRESSW, n(D.D3DTEXTUREADDRESS.D3DTADDRESS_CLAMP) },
             .{ .D3DTSS_MINFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
             .{ .D3DTSS_MAGFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
-            // It's always the level asked for, as no smaller one is wanted
+            // It only reads the level asked for
             .{ .D3DTSS_MIPFILTER, n(D.D3DTEXTUREFILTERTYPE.D3DTEXF_POINT) },
             .{ .D3DTSS_MIPMAPLODBIAS, @bitCast(@as(f32, -16)) },
             .{ .D3DTSS_MAXMIPLEVEL, s.level },
         }) |x| _ = cx.SetTextureStageState(0, x[0], x[1]);
         try check(cx.SetTexture(0, s.texture));
-        // Pixels are at whole numbers
+        // Pixel centers are at whole numbers
         const right = @as(f32, @floatFromInt(s.desc.Width)) - 0.5;
         const bottom = @as(f32, @floatFromInt(s.desc.Height)) - 0.5;
         var corners: [4]Vertex = undefined;
@@ -224,11 +222,10 @@ pub const Device = struct {
         const began = com.ok(cx.BeginScene());
         defer if (began) {
             _ = cx.EndScene();
-        };
+        }
         try check(cx.DrawPrimitiveUP(.D3DPT_TRIANGLESTRIP, 2, &corners, @sizeOf(Vertex)));
     }
 
-    /// Once a frame.
     pub fn step(d: *Device) Failure!void {
         d.frame += 1;
         d.between.tidy();
@@ -243,7 +240,6 @@ pub const Device = struct {
     }
 };
 
-/// What the game has set, to be put back.
 const Theirs = struct {
     state: u32,
     targets: Painter.Targets,
@@ -256,7 +252,7 @@ const Theirs = struct {
 
     fn restore(t: *const Theirs, d: *D.IDirect3DDevice8) void {
         t.targets.restore(d);
-        // Last, as the viewport changes with the target
+        // Last, as setting the target changes the viewport
         _ = d.ApplyStateBlock(t.state);
         _ = d.DeleteStateBlock(t.state);
     }

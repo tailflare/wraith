@@ -18,19 +18,18 @@ pub const VTable = struct {
     /// In `a`. Null if nothing named contains it.
     describe: ?*const fn (context: ?*anyopaque, a: std.mem.Allocator, address: usize) error{OutOfMemory}!?[]u8 = null,
 
-    /// A module, or `module:section`.
+    /// `name` can be `module:section`.
     extent: ?*const fn (context: ?*anyopaque, name: []const u8) ?Extent = null,
 
-    /// Finds `sig`, maybe from an earlier scan. `name` is what a new scan is logged as.
+    /// May use an earlier scan. New scans are logged as `name`.
     scan: ?*const fn (context: ?*anyopaque, sig: Sig, name: []const u8) Address = null,
 
-    /// Why a name it knows didn't resolve. Null if it doesn't know it.
+    /// Null for an unknown name.
     why: ?*const fn (context: ?*anyopaque, name: []const u8) ?Miss = null,
 };
 
-/// Why a known name isn't anywhere right now.
 pub const Miss = struct {
-    /// NotFound, Unreadable for a bad pointer on the way, or InvalidAddress for bad text.
+    /// `Unreadable` for a bad pointer on the way, `InvalidAddress` for bad text.
     err: error{ NotFound, Unreadable, InvalidAddress },
 
     /// Valid until the next `resolve`.
@@ -49,7 +48,6 @@ pub fn resolve(self: Symbols, name: []const u8) ?usize {
     return f(self.context, name);
 }
 
-/// In `a`.
 pub fn describe(self: Symbols, a: std.mem.Allocator, address: usize) error{OutOfMemory}!?[]u8 {
     const f = self.vtable.describe orelse return null;
     return f(self.context, a, address);
@@ -60,7 +58,6 @@ pub fn extent(self: Symbols, name: []const u8) ?Extent {
     return f(self.context, name);
 }
 
-/// Asked after `resolve` gives null.
 pub fn why(self: Symbols, name: []const u8) ?Miss {
     const f = self.vtable.why orelse return null;
     return f(self.context, name);

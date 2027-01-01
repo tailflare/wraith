@@ -7,12 +7,12 @@ const Kernel = sys.Win32.System.Kernel;
 
 const float_switch = sys.Win32.System.WindowsProgramming.FIBER_FLAG_FLOAT_SWITCH;
 
-/// Whether this thread is a fiber now: inside one, under a `Home`, or converted by the game.
+/// Inside one, under a `Home`, or converted by the game.
 pub fn inFiber() bool {
     return sys.ok(Threading.IsThreadAFiber());
 }
 
-/// The running fiber, from the TIB at the TEB's start. Only when `inFiber`.
+/// From the TIB at the TEB's start. Only if `inFiber`.
 fn current() *anyopaque {
     const tib: *Kernel.NT_TIB = @ptrCast(@alignCast(std.os.windows.teb()));
     return tib.Anonymous.FiberData.?;
@@ -26,7 +26,7 @@ pub const Fiber = struct {
 
     entry: *const fn (fiber: *Fiber) void,
 
-    /// Its entry has returned. `reuse` gives it another.
+    /// Its entry returned. `reuse` gives it another.
     finished: bool = false,
 
     pub const Options = struct {
@@ -43,20 +43,20 @@ pub const Fiber = struct {
         self.handle = Threading.CreateFiberEx(options.commit, options.reserve, float_switch, start, self) orelse return error.FiberFailed;
     }
 
-    /// Not while it's running. One that never finished has its stack dropped, with no `defer`s run.
+    /// Not while running. An unfinished one's stack is dropped without its `defer`s.
     pub fn deinit(self: *Fiber) void {
         if (self.handle) |h| Threading.DeleteFiber(h);
         self.handle = null;
     }
 
-    /// Once finished: `entry` runs on the same stack at the next `resumeHere`.
+    /// Once finished. The next `resumeHere` runs `entry` on the same stack.
     pub fn reuse(self: *Fiber, entry: *const fn (fiber: *Fiber) void) void {
         std.debug.assert(self.finished);
         self.entry = entry;
         self.finished = false;
     }
 
-    /// Runs it on this thread until it yields or finishes. Makes the thread a fiber while it runs, if needed.
+    /// Until it yields or finishes. Makes the thread a fiber meanwhile.
     pub fn resumeHere(self: *Fiber) void {
         std.debug.assert(!self.finished);
         const home = Home.enter() catch return;
@@ -65,7 +65,7 @@ pub const Fiber = struct {
         Threading.SwitchToFiber(self.handle.?);
     }
 
-    /// Call from inside it. Returns to whoever resumed it, until it's resumed again, maybe on another thread.
+    /// From inside it. Returns to its resumer, and may continue on another thread.
     pub fn yield(self: *Fiber) void {
         Threading.SwitchToFiber(self.caller.?);
     }
@@ -81,9 +81,9 @@ pub const Fiber = struct {
     }
 };
 
-/// Makes this thread a fiber until `leave`, so resuming fibers on it doesn't convert it each time.
+/// Makes this thread a fiber until `leave`, so resuming doesn't convert it each time.
 pub const Home = struct {
-    /// False when it already was one, so `leave` leaves it be.
+    /// False if it already was one.
     converted: bool,
 
     pub fn enter() error{FiberFailed}!Home {
@@ -201,7 +201,7 @@ const tests = struct {
         defer c.fiber.deinit();
         c.fiber.resumeHere();
         try testing.expect(inFiber());
-        // Already one, so this one leaves it be
+        // Already a fiber
         const inner = try Home.enter();
         try testing.expect(!inner.converted);
         inner.leave();
@@ -251,7 +251,7 @@ const tests = struct {
         fiber: Fiber = undefined,
         sum: u64 = 0,
 
-        // Past the first committed pages, so stack probes have to grow it
+        // Past the committed pages, so the stack has to grow
         noinline fn use(self: *Deep) void {
             var big: [256 * 1024]u8 = undefined;
             for (&big, 0..) |*b, i| b.* = @truncate(i);

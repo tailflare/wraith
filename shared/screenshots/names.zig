@@ -15,7 +15,7 @@ pub fn nameOf(a: std.mem.Allocator, what: []const u8, at: W.Date, n: u32) error{
     // What Windows won't have in one
     for (name) |*c| if (c.* < ' ' or std.mem.findScalar(u8, "<>:\"/\\|?*", c.*) != null) {
         c.* = '_';
-    };
+    }
     if (n < 2) return name;
     defer a.free(name);
     return std.fmt.allocPrint(a, "{s} ({d})", .{ name, n });

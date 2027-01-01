@@ -1,4 +1,4 @@
-//! `Device` for OpenGL. It reads and times in the game's context, and copies in one of ours. On the thread the game presents on.
+//! `Device` for OpenGL. Reads and times in the game's context, and copies in ours. On the thread the game presents on.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,7 +17,7 @@ pub const calls = @import("calls.zig");
 pub const format = @import("format.zig");
 pub const Painter = @import("Painter.zig");
 
-/// The driver's, null without.
+/// Null if the driver lacks them.
 const Calls = struct {
     glBeginQuery: ?calls.FnOf("glBeginQuery") = null,
     glBindBuffer: ?calls.FnOf("glBindBuffer") = null,
@@ -38,7 +38,7 @@ const Calls = struct {
     glQueryCounter: ?calls.FnOf("glQueryCounter") = null,
 };
 
-/// Whether the current context's driver can do what `Sharing` needs. Windows' own OpenGL can't.
+/// Windows' own OpenGL can't.
 pub const canShare = Sharing.isAvailable;
 
 pub const Spots = @import("Spots.zig");
@@ -47,24 +47,21 @@ pub const Device = struct {
     a: std.mem.Allocator,
     shares: Sharing.Shares = .{},
 
-    /// Made for the first that's shared.
     sharing: ?Sharing = null,
 
-    /// Tests share through memory without it.
+    /// Tests turn it off to go through memory.
     is_direct: bool = true,
 
-    /// The game's.
     context: usize,
 
     calls: Calls,
 
-    /// Major times 10 and minor, like 45.
+    /// Major times 10 plus minor, like 45.
     version: u32,
 
-    /// Those that aren't dropped.
     timings: std.ArrayList(*Times) = .empty,
 
-    /// With the game's context current.
+    /// The game's context must be current.
     pub fn create(a: std.mem.Allocator, context: usize) Failure!*Device {
         if (context == 0 or calls.current() != context) return error.Failed;
         const d = try a.create(Device);
@@ -72,7 +69,7 @@ pub const Device = struct {
         return d;
     }
 
-    /// Fine once the game's context is gone, as what's in it went too.
+    /// Fine after the game's context is gone, which frees everything in it.
     pub fn release(d: *Device) void {
         pending.closeAll(d.a, &d.timings);
         if (d.sharing) |*s| s.deinit(&d.shares);
@@ -83,7 +80,7 @@ pub const Device = struct {
         return d.context == context;
     }
 
-    /// Frees queries, which are gone already with the game's context.
+    /// Queries are only freed while it is, as they go with the context.
     pub fn isCurrent(d: *const Device) bool {
         return calls.current() == d.context;
     }
@@ -98,18 +95,17 @@ pub const Device = struct {
         return (try d.sharer()).send();
     }
 
-    /// Copies `part` of a texture, whose first row is taken for its top one.
+    /// Takes the texture's first row as the top one.
     pub fn share(d: *Device, texture: root.Texture, part: Shared.Part, why: *root.Unsupported) Error!*Shared {
         const name = std.math.cast(u32, texture.handle) orelse return error.Failed;
         return (try d.sharer()).copyTexture(&d.shares, name, part, false, why);
     }
 
-    /// As `share`, of what the game draws on, whose rows go up.
+    /// From what the game draws on, whose rows go up.
     pub fn shareTarget(d: *Device, from: Target, why: *root.Unsupported) Error!*Shared {
         return (try d.sharer()).copyTarget(&d.shares, from, why);
     }
 
-    /// See `Sharing`.
     pub fn markDiffering(d: *Device, into: u32, channel: usize, depths: [2]u32, size: [2]u32, samples: u32) Failure!void {
         return (try d.sharer()).markDiffering(into, channel, depths, size, samples);
     }
@@ -118,7 +114,7 @@ pub const Device = struct {
         return d.shareTarget(.{ .back = .{ .size = size, .is_depth = false } }, why);
     }
 
-    /// Lets what the GPU's done with be got, and frees what was dropped.
+    /// Finishes what the GPU is done with, and frees what was dropped.
     pub fn step(d: *Device) Failure!void {
         if (!d.isCurrent()) return;
         pending.step(&d.timings);
@@ -129,29 +125,28 @@ pub const Device = struct {
         try d.shares.step(s);
     }
 
-    /// Asking whether one's done does.
+    /// Asking if one is done already flushes.
     pub fn sendOff(_: *Device) void {}
 };
 
 /// What a game draws on.
 pub const Target = union(enum) {
-    /// The window's.
+    /// The window.
     back: struct { size: [2]u32, is_depth: bool },
 
-    /// A renderbuffer.
     buffer: struct { name: u32, size: [2]u32, format: u32 },
 
     texture: struct { name: u32, level: u32, layer: u32 = 0 },
 };
 
-/// Of level `l` of what's bound to `target`, 0 if it has none.
+/// Of level `l` of the bound texture, 0 if it has none.
 pub fn levelOf(target: u32, l: u32, name: u32) u32 {
     var out: i32 = 0;
     gl("glGetTexLevelParameteriv")(target, @intCast(l), name, &out);
     return @bitCast(out);
 }
 
-/// How many what's bound to `target` has, each half the last.
+/// Levels of the bound texture, each half the last.
 pub fn countLevels(target: u32, width: u32, height: u32) u32 {
     var count: u32 = 1;
     while (count < 32 and @max(width, height) >> @intCast(count) != 0 and levelOf(target, count, Gl.GL_TEXTURE_WIDTH) == @max(width >> @intCast(count), 1)) count += 1;
@@ -193,7 +188,7 @@ const timed = @import("../timing.zig").Timing(Device, struct {
         if (queries.len != 0 and d.isCurrent()) d.calls.glDeleteQueries.?(@intCast(queries.len), @constCast(&queries[0]));
     }
 
-    /// They're in nanoseconds.
+    /// Always nanoseconds.
     pub const Speed = struct {
         pub fn begin(_: *Device) Failure!Speed {
             return .{};

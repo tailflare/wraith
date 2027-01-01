@@ -303,7 +303,7 @@ fn retire(t: *Texture, mode: Mode) void {
     if ((mode == .one) != (t.mode == .one)) if (t.last) |x| {
         x.view.drop();
         t.last = null;
-    };
+    }
     t.mode = mode;
     t.is_seen = false;
     t.is_ranged = false;
@@ -486,7 +486,7 @@ fn saveAll(t: *Texture, x: *const Export, image: W.Image) !void {
         t.lock.lockUncancelable(io);
         defer t.lock.unlock(io);
         return t.told.set(t.common.a, try std.fmt.allocPrint(a, "Nothing was saved. {s} already exists.", .{path}));
-    };
+    }
     for (paths, 0..) |path, i| {
         const one = try image.side(@intCast(i));
         defer one.drop();
@@ -662,7 +662,7 @@ pub fn draw(t: *Texture, a: std.mem.Allocator, given: Ui.Draw, all: Vec2f) ?Draw
         t.down = null;
         // It moved the picture if not
         if (@abs(area.at.x - from.x) + @abs(area.at.y - from.y) < 4) released = area.at;
-    };
+    }
     const middle = room.scale(0.5);
     if (area.over and area.wheel != 0) {
         const to = std.math.clamp(scale * std.math.pow(f32, 1.25, -area.wheel), min_zoom, max_zoom);
@@ -767,7 +767,7 @@ fn viewed(t: *Texture, d: Ui.Draw) ?On {
             // All of it would be invisible
             if (t.is_new and range.most.w == 0) t.look.alpha = false;
             t.is_new = false;
-        };
+        }
         return onOf(t.view, info, t.lookOf());
     }
     // Drawing it is what asks for it

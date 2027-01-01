@@ -14,7 +14,6 @@ const x64 = switch (builtin.cpu.arch) {
     else => @compileError("Unsupported architecture"),
 };
 
-/// What `CONTEXT.ContextFlags` has for the debug registers.
 pub const debug_flags: Debug.CONTEXT_FLAGS = if (x64) .CONTEXT_DEBUG_REGISTERS_AMD64 else .CONTEXT_DEBUG_REGISTERS_X86;
 
 pub const xmm_flags: Debug.CONTEXT_FLAGS = if (x64) .CONTEXT_FLOATING_POINT_AMD64 else .CONTEXT_EXTENDED_REGISTERS_X86;
@@ -62,7 +61,7 @@ pub fn setIpOf(cpu: *Cpu, to: usize) void {
     if (x64) cpu.rip = to else cpu.eip = @intCast(to);
 }
 
-/// Whether it stops after its next instruction.
+/// If `on`, stops after the next instruction.
 pub fn trap(ctx: *CONTEXT, on: bool) void {
     const flag: u32 = 1 << 8;
     if (on) ctx.EFlags |= flag else ctx.EFlags &= ~flag;
@@ -78,7 +77,7 @@ pub fn read(ctx: *const CONTEXT) Cpu {
     inline for (names) |n| @field(cpu, n[0]) = @field(ctx, n[1]);
     if (has(ctx, xmm_flags)) inline for (0..xmm_count) |i| {
         @memcpy(std.mem.asBytes(&@field(cpu, std.fmt.comptimePrint("xmm{d}", .{i}))), xmmBytes(ctx, i));
-    };
+    }
     return cpu;
 }
 
@@ -86,7 +85,7 @@ pub fn write(ctx: *CONTEXT, cpu: *const Cpu) void {
     inline for (names) |n| @field(ctx, n[1]) = @intCast(@field(cpu, n[0]));
     if (has(ctx, xmm_flags)) inline for (0..xmm_count) |i| {
         @memcpy(@constCast(xmmBytes(ctx, i)), std.mem.asBytes(&@field(cpu, std.fmt.comptimePrint("xmm{d}", .{i}))));
-    };
+    }
 }
 
 /// In the FXSAVE area, which on x86 is `ExtendedRegisters`, 160 in.

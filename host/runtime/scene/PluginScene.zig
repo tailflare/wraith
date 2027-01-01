@@ -594,7 +594,7 @@ pub const Handle = struct {
         for (s.readers.items) |x| if (x.handle == h) {
             if (x.how == .given) continue;
             if (!x.is_told) made = x else if (x.how.mapped.read != null and (any or x.by.span == null)) return x;
-        };
+        }
         return made;
     }
 
@@ -1281,7 +1281,7 @@ fn madeType(p: *PluginScene, name: []const u8, source: []const u8, type_: []cons
         if (m.unit) |u| p.scene.bridges.forget(u);
         m.arena.deinit();
         gpa.destroy(m);
-    };
+    }
     const a = m.arena.allocator();
     var why: Problem = .init(a);
     const top = types.outline(a, source, type_, &why) catch |err| return rt.explain(runtime, if (err == error.NotFound) error.NotFound else error.Failed, "can't find {s} in {s}: {s}", .{ type_, source, why.message() });

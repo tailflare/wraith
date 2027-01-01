@@ -1,4 +1,4 @@
-//! Named pipes, `\\.\pipe\<name>`, for this user on this machine only. Overlapped, so one thread can read while another writes.
+//! Named pipes, `\\.\pipe\<name>`, for this user and machine only. One thread can read while another writes.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -17,7 +17,7 @@ const Allocator = std.mem.Allocator;
 
 pub const Error = error{ Closed, Unexpected };
 
-/// Each way's buffer. Larger messages still go, a buffer at a time.
+/// Per direction. Larger messages go a buffer at a time.
 const buffer_size = 64 * 1024;
 
 const prefix = "\\\\.\\pipe\\";
@@ -34,13 +34,12 @@ fn closed(e: F.WIN32_ERROR) bool {
     };
 }
 
-/// One end of a connection.
 pub const Connection = struct {
     handle: F.HANDLE,
     read_event: F.HANDLE,
     write_event: F.HANDLE,
 
-    /// Set by `shutdown`, waking whatever's waiting.
+    /// Wakes waiting reads and writes.
     shut_event: F.HANDLE,
 
     fn init(handle: F.HANDLE) error{Unexpected}!Connection {
@@ -51,7 +50,7 @@ pub const Connection = struct {
         return .{ .handle = handle, .read_event = r, .write_event = w, .shut_event = try event() };
     }
 
-    /// This process's stdin and stdout, when started by `process.spawn` with an `End`. Detaches them from the process, so prints don't end up in the pipe.
+    /// From `process.spawn` with an `End`. Detached from the process, so prints don't end up in it.
     pub fn ofStdio() error{ NotAPipe, Unexpected }!Connection {
         const h = Console.GetStdHandle(.STD_INPUT_HANDLE);
         if (sys.isNull(h) or h != Console.GetStdHandle(.STD_OUTPUT_HANDLE) or FileSystem.GetFileType(h) != .FILE_TYPE_PIPE) return error.NotAPipe;
@@ -59,7 +58,7 @@ pub const Connection = struct {
         return .init(h);
     }
 
-    /// Some bytes, at most `buf.len`. Closed once the other end's gone or it's shut down.
+    /// At most `buf.len` bytes. `Closed` once the other end is gone.
     pub fn read(c: *Connection, buf: []u8) Error!usize {
         var ov: IO.OVERLAPPED = .{ .hEvent = c.read_event };
         const started = sys.ok(FileSystem.ReadFile(c.handle, @ptrCast(buf.ptr), @intCast(@min(buf.len, buffer_size)), null, &ov));
@@ -79,7 +78,6 @@ pub const Connection = struct {
         }
     }
 
-    /// Waits for an operation, or gives up on it once shut down.
     fn finish(c: *Connection, ov: *IO.OVERLAPPED, started: bool) Error!usize {
         if (!started) {
             const e = F.GetLastError();
@@ -97,12 +95,12 @@ pub const Connection = struct {
         return n;
     }
 
-    /// Cancels a read or write on another thread. It and later ones fail with `Closed`. Any thread.
+    /// Current and later reads and writes fail with `Closed`. Any thread.
     pub fn shutdown(c: *Connection) void {
         _ = Threading.SetEvent(c.shut_event);
     }
 
-    /// Once nothing's using it.
+    /// Once nothing uses it.
     pub fn deinit(c: *Connection) void {
         _ = F.CloseHandle(c.handle);
         _ = F.CloseHandle(c.read_event);
@@ -110,21 +108,19 @@ pub const Connection = struct {
         _ = F.CloseHandle(c.shut_event);
     }
 
-    /// The process serving it.
     pub fn serverPid(c: *Connection) ?u32 {
         var pid: u32 = 0;
         return if (sys.ok(Pipes.GetNamedPipeServerProcessId(c.handle, &pid))) pid else null;
     }
 };
 
-/// `name` in full, as UTF-16.
 fn fullName(gpa: Allocator, name: []const u8) error{ OutOfMemory, Unexpected }![:0]u16 {
     const full = try std.mem.concat(gpa, u8, &.{ prefix, name });
     defer gpa.free(full);
     return try sys.wide(gpa, full) orelse return error.Unexpected;
 }
 
-/// What a process can be started with as its stdin and stdout. Closed once it has been.
+/// Stdin and stdout for a new process. Close it once that's started.
 pub const End = struct {
     handle: F.HANDLE,
 
@@ -137,7 +133,7 @@ pub const Pair = struct { ours: Connection, theirs: End };
 
 var pairs: lib_atomic.Value(u32) = .init(0);
 
-/// Both ends of a new pipe, one of them for another process.
+/// One end is for another process.
 pub fn pair(gpa: Allocator) error{ OutOfMemory, Unexpected }!Pair {
     var buf: [64]u8 = undefined;
     const name = std.fmt.bufPrint(&buf, "pair-{d}-{d}", .{ Threading.GetCurrentProcessId(), pairs.fetchAdd(1, .monotonic) }) catch unreachable;
@@ -150,7 +146,7 @@ pub fn pair(gpa: Allocator) error{ OutOfMemory, Unexpected }!Pair {
 
 const ConnectError = error{ OutOfMemory, NotFound, TimedOut, AccessDenied, Unexpected };
 
-/// Connects to `name`, waiting up to `timeout_ms` if every instance is busy.
+/// Waits up to `timeout_ms` if every instance is busy.
 pub fn connect(gpa: Allocator, name: []const u8, timeout_ms: u32) ConnectError!Connection {
     const h = try opened(gpa, name, timeout_ms);
     errdefer _ = F.CloseHandle(h);
@@ -178,7 +174,7 @@ fn opened(gpa: Allocator, name: []const u8, timeout_ms: u32) ConnectError!F.HAND
     }
 }
 
-/// The names of pipes served now that start with `start`, without `\\.\pipe\`. Freed by the caller.
+/// Without `\\.\pipe\`. The caller frees them.
 pub fn list(gpa: Allocator, start: []const u8) error{ OutOfMemory, Unexpected }![][]u8 {
     var found: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -198,11 +194,11 @@ pub fn list(gpa: Allocator, start: []const u8) error{ OutOfMemory, Unexpected }!
 }
 
 pub const ServerOptions = struct {
-    /// Fails with `Taken` if anyone serves the name already, making it a lock.
+    /// `Taken` if the name is already served, making it a lock.
     first: bool = false,
 };
 
-/// Accepts any number of clients, one `accept` at a time. Don't move it after calling `accept`.
+/// One `accept` at a time. Don't move it after the first.
 pub const Server = struct {
     gpa: Allocator,
     name_w: [:0]u16,
@@ -210,14 +206,12 @@ pub const Server = struct {
     /// This user only.
     descriptor: Security.PSECURITY_DESCRIPTOR,
 
-    /// The instance waiting for the next client.
     instance: ?F.HANDLE,
 
     ov: IO.OVERLAPPED = .{},
     connect_event: F.HANDLE,
     stop_event: F.HANDLE,
 
-    /// A connect is under way on `instance`.
     waiting: bool = false,
 
     pub fn init(gpa: Allocator, name: []const u8, options: ServerOptions) error{ Taken, OutOfMemory, Unexpected }!Server {
@@ -244,14 +238,14 @@ pub const Server = struct {
         return if (F.GetLastError() == .ERROR_ACCESS_DENIED) error.Taken else error.Unexpected;
     }
 
-    /// The next client, waiting up to `timeout_ms`, or forever if null.
+    /// Null waits forever.
     pub fn accept(s: *Server, timeout_ms: ?u32) error{ Stopped, TimedOut, Unexpected }!Connection {
         const inst = s.instance orelse return error.Unexpected;
         if (!s.waiting) {
             s.ov = .{ .hEvent = s.connect_event };
             if (!sys.ok(Pipes.ConnectNamedPipe(inst, &s.ov))) switch (F.GetLastError()) {
                 .ERROR_IO_PENDING => s.waiting = true,
-                // Came before we asked, or came and went, which reads as closed
+                // Connected before we asked. If it left, reads say closed
                 .ERROR_PIPE_CONNECTED, .ERROR_NO_DATA => {},
                 else => return error.Unexpected,
             };
@@ -277,12 +271,12 @@ pub const Server = struct {
         };
     }
 
-    /// Cancels `accept`. It and later ones fail with `Stopped`. Any thread.
+    /// Current and later `accept`s fail with `Stopped`. Any thread.
     pub fn stop(s: *Server) void {
         _ = Threading.SetEvent(s.stop_event);
     }
 
-    /// Frees the name for the next server.
+    /// Frees the name.
     pub fn deinit(s: *Server) void {
         if (s.instance) |inst| {
             if (s.waiting) {
@@ -299,7 +293,7 @@ pub const Server = struct {
     }
 };
 
-/// A descriptor that only gives this user access. Free it with `LocalFree`.
+/// Free with `LocalFree`.
 fn userOnly(gpa: Allocator) error{ OutOfMemory, Unexpected }!Security.PSECURITY_DESCRIPTOR {
     const sid = try user.sidAlloc(gpa);
     defer gpa.free(sid);
@@ -315,7 +309,7 @@ fn userOnly(gpa: Allocator) error{ OutOfMemory, Unexpected }!Security.PSECURITY_
 const tests = struct {
     const testing = std.testing;
 
-    /// A name no other test or process uses.
+    /// No other test or process uses it.
     fn testName(buf: []u8, comptime what: []const u8) []const u8 {
         return std.fmt.bufPrint(buf, "lib-os-test-{d}-" ++ what, .{Threading.GetCurrentProcessId()}) catch unreachable;
     }
@@ -422,7 +416,7 @@ const tests = struct {
         };
         var result: ?Error!usize = null;
         const t = try std.Thread.spawn(.{}, Reader.run, .{ &client, &result });
-        // Writing while it reads, which a pipe without overlapped I/O would block
+        // Writes during a read, which would block without overlapped I/O
         try client.writeAll("x");
         var got: [8]u8 = undefined;
         _ = try conn.read(&got);

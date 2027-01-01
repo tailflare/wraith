@@ -21,7 +21,7 @@ const Skry = wraith.Skry;
 
 const testing = std.testing;
 
-/// Draws on fake D3D11 and Vulkan devices, pressing F8 on each. With `drawTillHopped` after, each logs `drawn_lines`.
+/// Draws on fake D3D11 and Vulkan devices, pressing F8 on each. After `drawTillHopped`, each logs `drawn_lines`.
 pub fn drawFrames(g: *Graphics) void {
     const router = g.input.?.router();
     const frames = [_]presents.Frame{
@@ -38,7 +38,7 @@ pub fn drawFrames(g: *Graphics) void {
     }
 }
 
-/// Presents frames without a device, each hopping to the next, until it's logged.
+/// Presents frames without a device, each hopping to the next, until that's logged.
 pub fn drawTillHopped(g: *Graphics, log: *Log, scope: []const u8) !void {
     for (0..5000) |_| {
         g.phases.beforePresent();
@@ -73,13 +73,13 @@ const Trace = struct {
         t.len += 1;
     }
 
-    /// Since it was last asked.
+    /// What ran since the last call.
     fn got(t: *Trace) []const u8 {
         defer t.len = 0;
         return t.buf[0..t.len];
     }
 
-    /// Adds `c` each time it's called, and `.` as it's dropped.
+    /// Adds `c` when called, and `.` when dropped.
     fn work(t: *Trace, comptime c: u8) Tasks.Work {
         return .owned(t, struct {
             fn run(x: *Trace) void {
@@ -93,7 +93,7 @@ const Trace = struct {
     }
 };
 
-/// Each of Wraith's phases in order, with its letters, at all three points.
+/// Listens to `phases` at all three points, with three letters each.
 fn listen(t: W.Phases, x: *Trace, comptime phases: []const type, comptime letters: []const u8) void {
     inline for (phases, 0..) |T, i| {
         _ = t.before(T, x.work(letters[3 * i]));
@@ -114,7 +114,7 @@ test "the game's update is between two frames if no plugin provides it, and what
         listen(t, &x, &.{ W.Update, Bones, Read }, "uvwbcdstr");
         listen(t, &x, &.{ W.DrawUi, W.Present }, "DEFPQR");
         try testing.expect(!t.isOn(W.Render) and !t.isOn(W.Game));
-        // There's been no update yet
+        // No update yet
         h.frame();
         try testing.expectEqualStrings("DEFPQ", x.got());
         h.shown();
@@ -128,7 +128,7 @@ test "the game's update is between two frames if no plugin provides it, and what
         try testing.expectEqualStrings("wbcdstrDEFPQRuv", x.got());
         const timed = try usage.timing.find("example.first", .phase, "after DrawUi");
         try testing.expect(timed.get().calls >= 3);
-        // On the game's thread, so in its frames
+        // On the game's thread, so timed in its frames
         try testing.expectEqual(&usage.timing.game, timed.nodes.load(.acquire).?.within.?);
         h.plugins[0].unload();
         try testing.expectEqualStrings(&@as([15]u8, @splat('.')), x.got());
@@ -184,7 +184,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     h.present();
     try testing.expectEqualStrings("uv-wbcdstr", x.got());
 
-    // Its bones are ready later, and are late the one time it doesn't say
+    // Bones come later, and late the one time the plugin doesn't say
     const bones = h.plugins[1].phases().provide(Bones);
     update.begin();
     update.end();
@@ -198,7 +198,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     update.begin();
     try testing.expectEqualStrings("uvw-bcdstruv", x.got());
 
-    // What it began it ends, though a newer one counts now
+    // A provider ends what it began, even if a newer one counts now
     const second = h.plugins[1].phases().provide(W.Update);
     try testing.expect(second.held() and !update.held());
     update.end();
@@ -208,7 +208,7 @@ test "the newest to provide a phase says when it is, with what's placed by it, a
     second.begin();
     try testing.expectEqualStrings("bcdstruv", x.got());
 
-    // If nobody says it ended, the next one starting ends it
+    // If nobody ends a round, the next one starting does
     h.plugins[1].unload();
     try testing.expect(update.held());
     update.begin();
@@ -292,7 +292,7 @@ test "a phase inside another can run again, and the other's still over when it s
         try testing.expectEqualStrings("uvbcdbcdwrst", x.got());
         try testing.expectEqual(i + 1, t.rounds(W.Game));
     }
-    // One that comes again outside starts a round, and the next update still runs once
+    // A phase run again outside starts a round, and the next update still runs once
     camera.begin();
     camera.end();
     try testing.expectEqualStrings("bcd", x.got());
@@ -302,7 +302,7 @@ test "a phase inside another can run again, and the other's still over when it s
     try testing.expectEqualStrings("wrst", x.got());
 }
 
-/// Phases of an engine's own, in the game's pipeline.
+/// An engine's phases, in the game's pipeline.
 const engine =
     \\namespace Example;
     \\use Wraith;
@@ -333,7 +333,7 @@ fn declare(one: *Harness.Plugin, text: []const u8) !@typeInfo(@typeInfo(@TypeOf(
     return checked;
 }
 
-/// What a plugin's own library says of when its work is.
+/// A plugin's library, declaring when its work runs.
 const physics =
     \\namespace Example;
     \\use Wraith;
@@ -392,7 +392,7 @@ test "a plugin has pipelines and phases of its own, placed by anyone's, till it'
     try testing.expectEqual(2, h.plugins[1].phases().pipelines().len);
 }
 
-/// One whose rounds are each for something.
+/// A pipeline whose rounds have a context.
 const skinning =
     \\namespace Example;
     \\use Wraith;
@@ -402,7 +402,7 @@ const skinning =
     \\[Phase(Skinning)] struct Draw {}
 ;
 
-/// As the plugin's code has it.
+/// As the plugin's code declares it.
 const Skinning = extern struct {
     entity: W.EntityId,
     bones: u32,
@@ -464,7 +464,7 @@ test "a pipeline with fields runs several rounds at once, each with its own cont
         }
     }.of;
 
-    // Two threads are in one of their own until both are
+    // Two threads wait in their own rounds until both are in one
     const Both = struct {
         provided: @TypeOf(provided),
         seen: *Seen,
@@ -499,7 +499,7 @@ test "a pipeline with fields runs several rounds at once, each with its own cont
     } else return error.Missing;
     try testing.expectEqual(2, info.atOnce);
     try testing.expectEqual(100, info.rounds);
-    // Nothing goes to "the next" of them
+    // Nothing can queue for the "next" of these
     try testing.expect(t.queue(named("Pose"), .on).table == null);
 }
 
@@ -519,7 +519,7 @@ test "a round runs its phases in order, one that's provided when it says, and wh
     }
     const provided = t.table.?.providePipeline(t.self, typed(checked));
     const draw = t.provide(named("Draw"));
-    // Outside of a round it's for nothing
+    // Outside a round there's no context
     draw.begin();
     draw.end();
     try testing.expectEqualStrings("", x.got());
@@ -534,7 +534,7 @@ test "a round runs its phases in order, one that's provided when it says, and wh
         provided.table.?.end(provided.self);
         try testing.expectEqualStrings("", x.got());
     }
-    // One in another, which ends what's open in it
+    // A round inside another ends what's open in it
     provided.table.?.begin(provided.self, @ptrCast(&of));
     provided.table.?.begin(provided.self, @ptrCast(&of));
     draw.begin();
@@ -543,13 +543,13 @@ test "a round runs its phases in order, one that's provided when it says, and wh
     try testing.expectEqualStrings("w", x.got());
     provided.table.?.end(provided.self);
     try testing.expectEqualStrings("", x.got());
-    // One that's never ended is over as its provider goes
+    // An open round ends with its provider
     provided.table.?.begin(provided.self, @ptrCast(&of));
     provided.drop();
     try testing.expect(!t.table.?.isOn(t.self, typed(checked)));
 }
 
-/// A callback that drops itself the first time it runs.
+/// Drops itself the first time it runs.
 const Once = struct {
     trace: *Trace,
     self: Skry.Owned = .none,
@@ -583,7 +583,7 @@ test "a callback dropped from inside itself goes as it returns" {
     try testing.expectEqualStrings("", x.got());
 }
 
-/// A plugin's task that has work run in two phases, then waits for one that never comes.
+/// A task that runs work in two phases, then waits for one that never comes.
 const Hopper = struct {
     tasks: W.Tasks,
     on: [4]u32 = @splat(0),
@@ -603,7 +603,7 @@ const Hopper = struct {
         try h.tasks.within(W.Present, .after, .init(&h.on[2], note));
         h.worker = h.tasks.isOnWorker();
         @atomicStore(u32, &h.on[3], os.thread.currentId(), .release);
-        // Nothing presents from here, so this waits until it's cancelled
+        // Nothing presents, so this waits until it's cancelled
         try h.tasks.within(W.DrawUi, .before, .init(&h.late, note));
     }
 
@@ -616,7 +616,7 @@ const Hopper = struct {
     }
 };
 
-/// A callback that waits for the phase it's in.
+/// Waits for the phase it's in.
 const Stayer = struct {
     tasks: W.Tasks,
     result: W.PhaseError.Error!void = error.Cancelled,
@@ -640,7 +640,7 @@ test "a task has work run in phases and comes back, and is cancelled waiting for
     try testing.expect(tasks.spawn(.init(&x, Hopper.run)));
     x.wait();
     try testing.expectError(error.NoFrames, x.result);
-    // This thread's told why
+    // The reason is on this thread
     defer Tasks.letGo();
 
     var s: Stayer = .{ .tasks = tasks };
@@ -674,7 +674,7 @@ test "a task waiting for a phase that doesn't come gives up in time" {
     try testing.expectError(error.TimedOut, tasks.timeout(.init(&x, Entering.run), 10));
     try testing.expectError(error.Cancelled, x.result);
     try testing.expectEqual(0, x.times);
-    // The current one isn't the next
+    // The current phase isn't the next
     x = .{ .tasks = tasks };
     const g = tasks.group();
     defer g.drop();
@@ -706,7 +706,6 @@ const Entering = struct {
     fn nothing(_: *Entering) void {}
 };
 
-/// A task that runs work within a phase.
 const Within = struct {
     tasks: W.Tasks,
     thread: u32 = 0,
@@ -779,7 +778,6 @@ test "a call into a plugin, which can't move, posts work within a phase and wait
     try testing.expectEqual(os.thread.currentId(), x.thread);
 }
 
-/// A callback that waits until its plugin unloads.
 const Waiting = struct {
     tasks: W.Tasks,
     began: os.atomic.Value(bool) = .init(false),
@@ -807,7 +805,7 @@ test "unloading cancels a callback under way and waits it out" {
     game.join();
 }
 
-/// A callback that runs till it's let go.
+/// Runs until released.
 const Holding = struct {
     began: os.atomic.Value(bool) = .init(false),
     let_go: os.atomic.Value(bool) = .init(false),
@@ -850,7 +848,7 @@ test "dropping a callback waits out its running call, and dropping a queue ends 
     try testing.expectEqualStrings("", trace.got());
 }
 
-/// Asks again from its first run.
+/// Asks again in its first run.
 const Asking = struct {
     work: W.AskedWork = .none,
     runs: u32 = 0,
@@ -912,10 +910,10 @@ fn capturedOn(api: devices.Game.Api) !void {
     try h.init(true);
     defer h.deinit();
     const g = h.plugins[0].drawing();
-    // Loaded first, as a game's would be
+    // Loaded first, like a real game
     var game: devices.Game = try .createOrSkip(api);
     defer game.destroy();
-    // Windows' own OpenGL can't
+    // Windows' software OpenGL can't share
     if (api == .opengl and !lib_gpu.opengl.canShare()) return error.SkipZigTest;
     try h.display.graphics.start(false, null);
     const Step = struct {
@@ -963,7 +961,7 @@ fn capturedOn(api: devices.Game.Api) !void {
             try testing.expect(os.time.nanos() < until);
             try Step.go(&game);
         }
-        // It can be read whole after
+        // It can still be read whole
         const left = drawn.readAfter(0, target);
         while (!left.settled()) {
             try testing.expect(os.time.nanos() < until);
@@ -1010,16 +1008,16 @@ fn capturedOn(api: devices.Game.Api) !void {
         defer half.drop();
         const all = g.frame().?.size;
         try testing.expectEqual(@max(all.width, all.height) / 2, @max(half.info().size.width, half.info().size.height));
-        // Its format's its own by now
+        // It has its own format by now
         try testing.expect(half.info().format == .r8g8b8a8_unorm or half.info().format == .r8g8b8a8_srgb);
         try testing.expectEqual([4]u8{ 0, 0, 255, 255 }, half.pixels()[0..4].*);
     }
-    // It only clears
+    // This frame only clears
     try testing.expect(!drawn.hasSpots());
 
-    // Vulkan's command pool was there first, so its queue isn't known, and D3D8 can't tell
+    // Vulkan's command pool came first, so its queue is unknown, and D3D8 can't tell
     var is_timed = api == .vulkan or api == .d3d8 or drawn.passes()[0].nanos.get() != null;
-    // The card says so where its clock changed meanwhile, which another isn't likely to see
+    // Try again if the card's clock changed meanwhile
     while (!is_timed) {
         const again = g.takeFrame(.{});
         while (!again.settled()) {
@@ -1098,7 +1096,7 @@ const Halves = union(enum) {
             d.game.fns.vkDestroyRenderPass(d.game.device, d.pass, null);
         }
 
-        /// As far as `right`.
+        /// Draws up to `right`.
         const Cut = struct {
             game: *V.Game,
             right: u32,
@@ -1192,7 +1190,7 @@ const Halves = union(enum) {
                 gl("glEnableClientState").?(Gl.GL_VERTEX_ARRAY);
                 gl("glVertexPointer").?(2, Gl.GL_FLOAT, 0, @constCast(&corners));
                 gl("glEnable").?(Gl.GL_SCISSOR_TEST);
-                // Not its bottom quarter, as its rows go up
+                // Skips the bottom quarter, as OpenGL's rows go up
                 gl("glScissor").?(0, @intCast(size.height / 4), @intCast(size.width / 2), @intCast(size.height));
                 gl("glDrawArrays").?(Gl.GL_TRIANGLES, 0, 3);
                 gl("glDisable").?(Gl.GL_SCISSOR_TEST);
@@ -1215,7 +1213,7 @@ fn spottedOn(api: devices.Game.Api) !void {
     if (api == .opengl and !lib_gpu.opengl.canShare()) return error.SkipZigTest;
     try h.display.graphics.start(false, null);
     const until = os.time.nanos() + 60 * std.time.ns_per_s;
-    // Its device was there first, and is only known from a frame
+    // Its device came first, so it's only known from a frame
     while (g.frame() == null) {
         try testing.expect(os.time.nanos() < until);
         try game.paint(.{ 0, 0, 1, 1 });
@@ -1234,7 +1232,7 @@ fn spottedOn(api: devices.Game.Api) !void {
         }
     };
     const step: Step = .{ .game = &game, .g = g, .halves = halves };
-    // The rest have too little, so they're taken again
+    // The others are too small, so the frame is taken again
     for ([_]?lib_gpu.Lists.Room{ null, .{ .entries = 1 }, .{ .heads = 1 } }) |room| {
         errdefer std.debug.print("room for {any}\n", .{room});
         if (room) |x| h.display.graphics.reads.spots_room = x;
@@ -1316,7 +1314,7 @@ test "draws are told of in a picture that's stretched to the screen" {
         from: *D.ID3D11ShaderResourceView,
         stretch: *D.ID3D11PixelShader,
 
-        /// Its left third, all of it, then that on the screen.
+        /// Draws the left third, then all of it, then that on the screen.
         fn go(x: *const @This()) !void {
             const c = x.game.on.d3d11.context;
             const its = &x.halves.d3d11;
@@ -1417,14 +1415,14 @@ fn previewedOn(comptime api: devices.Game.Api) !void {
         const into = if (api == .d3d10) device else game.on.d3d11.context;
         into.UpdateSubresource(@ptrCast(texture), 0, null, @constCast(&pixels), 64 * 4, 0);
     }
-    // One the game's freed stays as it last was
+    // A freed texture stays as it last was
     os.com.release(texture);
     is_freed = true;
     try game.present();
     const last = x.take();
     try testing.expect(last != null);
     last.?.release();
-    // Its plugin drops it as it unloads
+    // Unloading drops it
     h.plugins[0].unload();
     try game.present();
     try testing.expectEqual(0, h.display.graphics.views.load(.acquire).?.all.items.len);
@@ -1470,7 +1468,7 @@ test "what a taken frame only reads is the game's own, whole, till that's writte
     while (!taking.settled()) try step.go();
     const drawn = try rt.await(testing.io, taking);
     defer drawn.drop();
-    // What it copies into is written, so that's never the game's
+    // The copy's target is written, so that's never the game's
     for ([_]bool{ true, false }) |is_live| {
         for (both, [_]u32{ if (is_live) 256 else 32, 32 }) |texture, wide| {
             const reading = drawn.readAfter(0, @intFromPtr(texture));
@@ -1496,7 +1494,7 @@ test "what a taken frame only reads is the game's own, whole, till that's writte
     }
 }
 
-/// A renderer that keeps the game's back buffer, and records its calls as letters.
+/// Holds the game's back buffer, and records its calls as letters.
 const Painter = struct {
     trace: Trace = .{},
     frame: W.Frame = .{},
@@ -1531,7 +1529,7 @@ const Painter = struct {
         p.buffer = null;
     }
 
-    /// Before `DrawUi`, where it's still the frame's.
+    /// Runs before `DrawUi`, while the buffer is still the frame's.
     fn draw(p: *Painter) void {
         if (p.buffer != null) return;
         const s: *Dxgi.IDXGISwapChain = @ptrFromInt(p.frame.device.get().?.d3d11.swapChain);
@@ -1563,7 +1561,7 @@ test "a renderer's told of the device, lets go before a resize, and is detached 
         try testing.expectEqual(@intFromPtr(game.swap_chain), g.frame().?.device.get().?.d3d11.swapChain);
         try testing.expectEqual(@intFromPtr(game.device), p.frame.device.get().?.d3d11.device);
         try testing.expectEqual(null, g.chain(1));
-        // Which fails while its buffer's held
+        // Fails while its buffer is held
         try testing.expect(game.resize(128, 96));
         try testing.expectEqualStrings("r", p.trace.got());
         game.present();
@@ -1571,7 +1569,7 @@ test "a renderer's told of the device, lets go before a resize, and is detached 
         try testing.expectEqual(128, g.frame().?.size.width);
         try testing.expectEqual(1, h.plugins[0].frames().stats().totalFrames);
 
-        // Nothing else presents, so do it here
+        // Nothing else presents
         h.plugins[0].unload();
         try testing.expectEqualStrings("d.", p.trace.got());
         game.present();
@@ -1616,7 +1614,7 @@ test "the newest said of the output counts, and the one before comes back as it 
     _ = second.hint(.srgb);
     h.plugins[0].unload();
     try testing.expectEqual(.srgb, presents.color_space_hint.get().?);
-    // Refused once it's unloading
+    // Refused while unloading
     try testing.expectEqual(null, first.hint(.hdr10).table);
 
     _ = second.fullscreen(.{ .borderless = false });
@@ -1680,7 +1678,7 @@ test "frames that start late are held after the present, and still on time" {
     fewer.drop();
     try testing.expectEqual(3, p.queued().?);
     const late = pacing.startLate();
-    // Not till it knows how long they take
+    // Not until it knows how long frames take
     for (0..33) |_| {
         p.beforePresent();
         p.afterPresent();
@@ -1696,7 +1694,7 @@ test "frames that start late are held after the present, and still on time" {
     try testing.expectEqual(0, p.started);
 }
 
-/// What `read` gives once the game's shown a frame.
+/// Reads once the game has shown a frame.
 fn readSeen(g: W.Graphics, game: devices.d3d11.SwapChain, handle: u64) W.CaptureError.Error!W.Image {
     const reading = g.read(.{ .handle = handle, .seen = true, .largest = 16 });
     while (!reading.settled()) {
@@ -1757,7 +1755,7 @@ test "a texture is read until the game frees it, and what's marked and saved end
     rows.drop();
     flips.drop();
     try testing.expect(!host_gpu.Textures.flipped.load(.monotonic));
-    // Its plugin has this one till it ends
+    // Replaced until the texture is released
     _ = try rt.await(testing.io, g.replaceTexture(handle, image));
     _ = texture.Release();
     try testing.expectEqual(null, replaced.get(handle));
@@ -1786,7 +1784,7 @@ test "a texture is read until the game frees it, and what's marked and saved end
 test "it's known if the game's device was made before Wraith came, on each API" {
     for (std.enums.values(devices.Game.Api)) |api| for ([_]bool{ true, false }) |is_late| {
         errdefer std.debug.print("{t}, late: {}\n", .{ api, is_late });
-        // Or it's hooked on another thread as it loads
+        // Load it first, or it's hooked on another thread meanwhile
         const dll: []const u8 = switch (api) {
             .opengl => "opengl32.dll",
             .vulkan => "vulkan-1.dll",
@@ -1810,13 +1808,13 @@ test "it's known if the game's device was made before Wraith came, on each API" 
             os.thread.sleepMs(5);
         } else return error.TestTimedOut;
         try testing.expectEqual(is_late, g.isLate());
-    };
+    }
 }
 
 test "a Vulkan texture is read and told apart by what's in it" {
     var game = try devices.vulkan.gameOrSkip(devices.vulkan.Game.srgb);
     defer game.destroy();
-    // From before Wraith came
+    // Made before Wraith came
     const older = try game.makeImage(.VK_FORMAT_R8G8B8A8_UNORM, 16, 16, 1, .{});
     defer game.freeImage(older);
     try game.fillImage(older, 1, .{ 1, 0, 0, 1 }, .VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1831,7 +1829,7 @@ test "a Vulkan texture is read and told apart by what's in it" {
     } else return error.TestTimedOut;
     const image = try game.makeImage(.VK_FORMAT_R8G8B8A8_UNORM, 64, 32, 2, .{});
     defer game.freeImage(image);
-    // It has nothing in it yet
+    // Still empty
     const handle: u64 = @intCast(@backingInt(image.image));
     const wait = struct {
         fn wait(on: *devices.vulkan.Game, asked: anytype) !void {
@@ -1845,7 +1843,7 @@ test "a Vulkan texture is read and told apart by what's in it" {
     const empty = g.read(.{ .handle = handle, .seen = true });
     try wait(&game, empty);
     try testing.expectError(error.Unsupported, rt.await(testing.io, empty));
-    // Only by what whoever asks says of it
+    // Read only by what the caller says of it
     const guessed = g.read(.{ .handle = @intCast(@backingInt(older.image)), .format = 37, .size = .{ .width = 16, .height = 16 } });
     try wait(&game, guessed);
     (try rt.await(testing.io, guessed)).drop();
@@ -1912,12 +1910,12 @@ test "a D3D12 texture and frame are read, unless recording's off" {
     const g = h.plugins[0].drawing();
     try h.display.graphics.start(false, null);
     try testing.expect(!g.isLate());
-    // Its queue is only known from the first
+    // Its queue is known from the first present
     for (0..100) |_| {
         game.present();
         if (g.frame() != null) break;
     } else return error.TestTimedOut;
-    // Its device was there first
+    // Its device came first
     try testing.expect(g.isLate());
     const Game = struct {
         fn make(on: devices.d3d12.SwapChain) !*D.ID3D12Resource {
@@ -1937,7 +1935,7 @@ test "a D3D12 texture and frame are read, unless recording's off" {
             }
         }
 
-        /// Its list begins again each frame, as a game's do.
+        /// Resets its list each frame, like a game.
         fn draw(on: devices.d3d12.SwapChain, asked: anytype) !void {
             const until = os.time.nanos() + 60 * std.time.ns_per_s;
             while (!asked.settled()) {
@@ -2020,7 +2018,7 @@ test "a D3D12 texture and frame are read, unless recording's off" {
     const finished = try rt.await(testing.io, finishing);
     try testing.expectEqual(255, finished.pixels()[1]);
     finished.drop();
-    // It's as it was after
+    // It's unchanged after
     const again = try Game.read(game, g, texture);
     again.drop();
     try testing.expectError(error.Failed, rt.await(testing.io, missing));
@@ -2030,12 +2028,12 @@ test "a D3D12 texture and frame are read, unless recording's off" {
     try Game.draw(game, spotting);
     const spotted = try rt.await(testing.io, spotting);
     defer spotted.drop();
-    // It was taken without
+    // Taken without pictures
     try testing.expectError(error.Failed, rt.await(testing.io, spotted.readAfter(0, spotted.passes()[0].targets.slice()[0].handle)));
-    // A clear isn't a draw, so nothing's known of it
+    // A clear isn't a draw, so it has no pixel count
     try testing.expectEqual(null, spotted.commands()[0].pixels.get());
 
-    // It's forgotten, and known no more after
+    // Forgotten, so it's unknown from here
     g.record(false).drop();
     try testing.expectError(error.Failed, Game.read(game, g, texture));
     const later = try Game.make(game);
@@ -2063,7 +2061,7 @@ test "every texture that's the same is replaced as it's filled, till it's writte
             return texture;
         }
 
-        /// Shows frames until `texture` is replaced or isn't.
+        /// Shows frames until whether `texture` is replaced matches `is`.
         fn expect(on: devices.d3d11.SwapChain, replaced: *host_gpu.Replaced, texture: *D.ID3D11Texture2D, is: bool) !void {
             const until = os.time.nanos() + 60 * std.time.ns_per_s;
             while (replaced.has(@intFromPtr(texture)) != is) {
@@ -2096,7 +2094,7 @@ test "every texture that's the same is replaced as it's filled, till it's writte
     try Game.expect(game, replaced, later, true);
     try testing.expect(!replaced.has(@intFromPtr(other)));
 
-    // Written with something else, then with the same again
+    // Written with other pixels, then the same again
     var pixels: [64]u8 = @splat(9);
     game.context.UpdateSubresource(@ptrCast(later), 0, null, &pixels, 16, 0);
     try Game.expect(game, replaced, later, false);
@@ -2107,7 +2105,7 @@ test "every texture that's the same is replaced as it's filled, till it's writte
     try testing.expect(!replaced.has(@intFromPtr(first)) and !replaced.has(@intFromPtr(later)));
     try testing.expect(!host_gpu.Textures.matching.load(.monotonic));
 
-    // Its plugin has this one till it ends
+    // Replaced until the plugin unloads
     _ = try rt.await(testing.io, g.replaceTextures(id, image));
     image.drop();
     try Game.expect(game, replaced, first, true);
@@ -2135,7 +2133,7 @@ test "what the game makes is listed, and its draws are counted while a plugin as
     } else return error.NotListed;
     try testing.expectEqual(48, found.size.width);
 
-    // A draw with no shaders can hang the card, which Windows then resets
+    // Drawing without shaders can hang the card, and Windows then resets it
     const dxbc = lib_gpu.shaders.dxbc;
     var vs: *D.ID3D11VertexShader = undefined;
     try testing.expect(os.com.ok(game.device.CreateVertexShader(@constCast(dxbc.vsWhole.ptr), dxbc.vsWhole.len, null, &vs)));

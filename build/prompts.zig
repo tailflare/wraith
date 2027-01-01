@@ -1,15 +1,15 @@
-//! Makes one icon font of SVGs, and a list of their names in the order of their letters, which start at `first`.
+//! Makes an icon font from SVGs, and a list of names from `first`.
 
 const std = @import("std");
 
 /// Past Lucide's icons, and before the brands'.
 const first = 0xF200;
 
-/// Units across each SVG's 64.
+/// For an SVG's width of 64.
 const em = 1024;
 const scale = em / 64;
 
-/// Left empty on both sides of each.
+/// On both sides of each icon.
 const side = 2 * scale;
 
 const Point = struct { x: i16, y: i16, on: bool };
@@ -58,10 +58,10 @@ fn read(a: std.mem.Allocator, svg: []const u8) ![]const Contour {
     var left: i16 = std.math.maxInt(i16);
     for (all.items) |c| for (c) |p| {
         left = @min(left, p.x);
-    };
+    }
     for (all.items) |c| for (@constCast(c)) |*p| {
         p.x += side - left;
-    };
+    }
     return all.items;
 }
 
@@ -138,7 +138,7 @@ const Bounds = struct {
     fn add(b: *Bounds, glyph: []const Contour) void {
         for (glyph) |c| for (c) |p| {
             b.* = .{ .left = @min(b.left, p.x), .bottom = @min(b.bottom, p.y), .right = @max(b.right, p.x), .top = @max(b.top, p.y) };
-        };
+        }
     }
 };
 
@@ -149,7 +149,7 @@ fn font(a: std.mem.Allocator, glyphs: []const []const Contour) ![]const u8 {
     var loca: Bytes = .init(a);
     var hmtx: Bytes = .init(a);
     var all: Bounds = .{};
-    // The first is what a missing letter gets, which is empty
+    // Missing characters get an empty glyph
     try loca.put(.{ @as(u32, 0), @as(u32, 0) });
     try hmtx.put(.{ @as(u16, em), @as(i16, 0) });
     for (glyphs) |glyph| {
@@ -162,7 +162,7 @@ fn font(a: std.mem.Allocator, glyphs: []const []const Contour) ![]const u8 {
     }
 
     var head: Bytes = .init(a);
-    // Its magic number, no flags, no dates, regular, 8 pixels at least, and `loca` in whole bytes
+    // Magic, no flags or dates, regular style, 8 pixels minimum, short `loca` offsets
     try head.put(.{ @as(u32, 0x10000), @as(u32, 0x10000), @as(u32, 0), @as(u32, 0x5F0F3CF5), @as(u16, 0), @as(u16, em), @as(u64, 0), @as(u64, 0) });
     try head.put(.{ all.left, all.bottom, all.right, all.top, @as(u16, 0), @as(u16, 8), @as(i16, 2), @as(i16, 1), @as(i16, 0) });
     var hhea: Bytes = .init(a);
@@ -172,7 +172,7 @@ fn font(a: std.mem.Allocator, glyphs: []const []const Contour) ![]const u8 {
     var maxp: Bytes = .init(a);
     try maxp.put(.{ @as(u32, 0x5000), count });
 
-    // One run of letters from `first`, then the one that ends the list
+    // One range from `first`, then the end marker
     var cmap: Bytes = .init(a);
     try cmap.put(.{ @as(u16, 0), @as(u16, 1), @as(u16, 3), @as(u16, 1), @as(u32, 12) });
     try cmap.put(.{ @as(u16, 4), @as(u16, 32), @as(u16, 0), @as(u16, 4), @as(u16, 4), @as(u16, 1), @as(u16, 0) });
@@ -219,7 +219,7 @@ fn outline(out: *Bytes, glyph: []const Contour, b: Bounds) !void {
             const now = @field(p, along);
             try out.put(.{now - was});
             was = now;
-        };
+        }
     }
     try out.pad();
 }

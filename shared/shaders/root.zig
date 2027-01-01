@@ -120,7 +120,7 @@ pub const Compiler = struct {
         if (program.?.getLayout(0, null)) |layout| if (S.spReflection_ToJson(layout, null, &reflection) >= 0) {
             defer _ = reflection.?.release();
             made.reflection = try a.dupe(u8, textOf(reflection.?));
-        };
+        }
         return a.dupe(u8, textOf(bytecode.?));
     }
 };
@@ -260,7 +260,7 @@ fn messagesOf(a: Allocator, text: []const u8, failed: bool) error{OutOfMemory}![
                 l.text = .from(try std.fmt.allocPrint(a, "{s}\n{s}", .{ before, m.text.slice() }));
             } else l.text = .from(try std.fmt.allocPrint(a, "{s}\n{s}({d},{d}): {s}", .{ before, m.file.slice(), m.line, m.column, m.text.slice() }));
             continue;
-        };
+        }
         // FXC says some over and over
         for (out.items) |o| if (o.line == m.line and o.column == m.column and o.warning == m.warning and std.mem.eql(u8, o.file.slice(), m.file.slice()) and std.mem.eql(u8, o.text.slice(), m.text.slice())) continue :next;
         try out.append(a, m);
@@ -307,7 +307,7 @@ fn prefixed(line: []const u8) ?Read {
         // After the compiler's name, like `fxc 47.0: `
         const start = if (std.mem.indexOf(u8, line[0..open], ": ")) |i| i + 2 else 0;
         return .{ .{ .warning = warning, .file = .from(line[start..open]), .line = at, .column = column, .text = .from(line[end + mark.len ..]) }, .whole };
-    };
+    }
     return null;
 }
 

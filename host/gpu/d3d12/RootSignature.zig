@@ -14,36 +14,33 @@ const RootSignature = @This();
 notice: Notice,
 of: *Pipelines,
 
-/// The notice's, and any that hold it.
+/// References: the notice's, and any holder's.
 has: os.atomic.Value(u32) = .init(1),
 
-/// Of every table.
 ranges: []const Range,
 
-/// Its shaders can pick from the whole heap.
+/// Its shaders can index the whole heap directly.
 is_direct: bool,
 
 const open = std.math.maxInt(u32);
 
-/// Descriptors in a table.
 pub const Range = struct {
     parameter: u32,
 
-    /// Null for all of them.
+    /// Null for all stages.
     stage: ?W.ShaderStage,
 
     kind: Kind,
     space: u32,
     first: u32,
 
-    /// Or `open`.
+    /// `open` if unbounded.
     count: u32,
 
-    /// From the table's start, in descriptors.
+    /// In descriptors from the table's start.
     offset: u32,
 };
 
-/// Null if it can't be read.
 pub fn create(of: *Pipelines, handle: usize, bytes: []const u8) error{OutOfMemory}!?*RootSignature {
     var is_direct = false;
     const ranges = try read(of.a, bytes, &is_direct) orelse return null;
@@ -67,13 +64,12 @@ fn gone(n: *Notice) void {
     if (!r.of.clearing.isHere()) {
         r.of.lock.lock();
         defer r.of.lock.unlock();
-        // Another can be at its address by now
+        // A new one may have its address by now
         if (r.of.roots.get(n.handle) == r) _ = r.of.roots.remove(n.handle);
     }
     r.drop();
 }
 
-/// The range that has a shader's `register`. Null if it isn't in a table.
 pub fn find(r: *const RootSignature, stage: W.ShaderStage, kind: Kind, space: u32, register: u32) ?*const Range {
     for (r.ranges) |*x| {
         if (x.kind != kind or x.space != space or register < x.first) continue;

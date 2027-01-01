@@ -19,13 +19,13 @@ const usage = @import("lib_usage");
 const log = std.log.scoped(.mem);
 const addr_digits = std.fmt.comptimePrint("{d}", .{@sizeOf(usize) * 2});
 
-/// Has to match exactly once, unless `first_match`, then `resolve` runs from the match.
+/// Must match once, unless `first_match`. `resolve` runs from the match.
 pattern: []const u8 = "",
 
-/// Instead of `pattern`: finds the instruction that points at this text, which must be a full string in the module.
+/// Finds the instruction that points at this text, a full string in the module. Replaces `pattern`.
 refers: ?[]const u8 = null,
 
-/// Instead of `pattern`: finds the table of the C++ class of this name, by MSVC's type information.
+/// Finds this C++ class's table, from MSVC's type information. Replaces `pattern`.
 class: ?[]const u8 = null,
 
 resolve: []const Step = &.{},
@@ -36,45 +36,45 @@ module: ?[]const u8 = null,
 /// Empty is the whole image.
 section: []const u8 = ".text",
 
-/// Takes the first match even if there are more, `FirstMatch` in text.
+/// `FirstMatch` in text.
 first_match: bool = false,
 
-/// Which copies it may be found in, `Sources(live, disk)` in text. Null leaves it to whoever looks.
+/// `Sources(live, disk)` in text. Null leaves it to the caller.
 sources: ?Sources = null,
 
-/// Steps location text gathers on the stack before it needs the heap.
+/// Fits on the stack. More need the heap.
 pub const usual_steps = 16;
 
 /// In ZON it's `.rip`, `.follow`, `.rel32`, `.function`, `.abs` or `.{ .offset = n }`.
 pub const Step = union(enum) {
     offset: isize,
 
-    /// Where the instruction here points, see `host_mem.Address.rip`.
+    /// See `host_mem.Address.rip`.
     rip,
 
-    /// Through a jmp or call here, for thunks.
+    /// For jmp and call thunks.
     follow,
 
-    /// Where the 32-bit relative offset here points, see `host_mem.Address.rel32`.
+    /// See `host_mem.Address.rel32`.
     rel32,
 
-    /// The start of the function this is in, see `host_mem.Address.function`.
+    /// See `host_mem.Address.function`.
     function,
 
-    /// The address the instruction uses outright, see `host_mem.Address.abs`.
+    /// See `host_mem.Address.abs`.
     abs,
 };
 
-/// `name` is what the scan gets logged as. Scans every time, so keep the result.
+/// Logged as `name`. Scans on every call, so save the result.
 pub fn locate(self: Sig, name: []const u8) Address {
     return self.locateWith(name, .all);
 }
 
-/// Searches live memory first, then each allowed copy. Also fails on several matches, as the sig is too loose.
+/// Live memory first, then each allowed copy. Several matches are an error.
 pub fn locateWith(self: Sig, name: []const u8, allowed: Sources) Address {
     if (self.class) |class| return logged(name, self.findClass(name, class));
     const use = self.sources orelse allowed;
-    // The copy it was found in last time first, so a hooked sig doesn't rescan live memory every run
+    // Where it was last found goes first, so hooked sigs don't rescan live memory
     if (self.cachedSource(use)) |source| {
         const match = self.findIn(name, source);
         if (match.unwrap()) |at| return logged(name, self.fromIn(name, at, source)) else |_| {}
@@ -85,7 +85,7 @@ pub fn locateWith(self: Sig, name: []const u8, allowed: Sources) Address {
         const match = self.findIn(name, source);
         const at = match.unwrap() catch |err| switch (err) {
             error.PatternNotUnique => return match,
-            // A missing copy matters less than a miss somewhere else
+            // A failed search is a better error than a missing copy
             error.NoOriginalCopy => {
                 if (last == null) last = match;
                 continue;
@@ -100,13 +100,13 @@ pub fn locateWith(self: Sig, name: []const u8, allowed: Sources) Address {
     return last orelse .fail(error.PatternNotFound);
 }
 
-/// Where it leads, once its steps are done, like a `Rip` call's target rather than the call.
+/// Logs the address after the steps.
 fn logged(name: []const u8, out: Address) Address {
     if (out.unwrap()) |at| log.debug("{s}: 0x{x:0>" ++ addr_digits ++ "}", .{ name, at }) else |_| {}
     return out;
 }
 
-/// A copy past live that the scan cache says it was found in, if `use` allows it.
+/// From the scan cache, if it isn't live and `use` allows it.
 fn cachedSource(self: Sig, use: Sources) ?CodeSource {
     var stack: [1024]u8 = undefined;
     var first: std.heap.BufferFirstAllocator = .init(&stack, usage.heap.named("memory"));
@@ -114,7 +114,7 @@ fn cachedSource(self: Sig, use: Sources) ?CodeSource {
     const k = self.key(gpa) catch return null;
     defer gpa.free(k);
     if (self.section.len > 0) return cachedIn(self.range() catch return null, k, self.first_match, use);
-    // Copies scan each section that runs for whole-image sigs
+    // Whole-image sigs scan each executable section of a copy
     var it = (self.moduleOf() catch return null).sections() catch return null;
     while (it.next()) |s| if (s.executable) if (cachedIn(.{ .start = s.start, .len = s.len }, k, self.first_match, use)) |source| return source;
     return null;
@@ -125,7 +125,7 @@ fn cachedIn(r: root.Range, k: []const u8, first_match: bool, use: Sources) ?Code
     return if (hit.source != .live and use.has(hit.source)) hit.source else null;
 }
 
-/// Its key in scans and the cache: the formatted pattern, or its text in quotes.
+/// The formatted pattern, or its text in quotes.
 pub fn key(self: Sig, gpa: std.mem.Allocator) ![]u8 {
     if (self.refers) |text| return std.fmt.allocPrint(gpa, "\"{s}\"", .{text});
     const p = try root.pattern.parseAlloc(gpa, self.pattern);
@@ -133,13 +133,13 @@ pub fn key(self: Sig, gpa: std.mem.Allocator) ![]u8 {
     return root.scans.formatAlloc(gpa, p);
 }
 
-/// A string anchor's text, from its `key`. Null for a pattern.
+/// Null for a pattern.
 pub fn textOfKey(k: []const u8) ?[]const u8 {
     if (k.len < 2 or k[0] != '"' or k[k.len - 1] != '"') return null;
     return k[1 .. k.len - 1];
 }
 
-/// The pattern in a sig's location text, or null if it's a `Str`.
+/// Null for a `Str`.
 pub fn patternIn(text: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, text, "Sig")) return null;
     const start = std.mem.indexOfAny(u8, text, "\"'") orelse return null;
@@ -147,19 +147,19 @@ pub fn patternIn(text: []const u8) ?[]const u8 {
     return text[start + 1 .. end];
 }
 
-/// Just the match, before `resolve`, in live memory.
+/// In live memory, before `resolve`.
 pub fn find(self: Sig, name: []const u8) Address {
     return self.findIn(name, .live);
 }
 
-/// The match before `resolve`, in one copy.
+/// In one copy, before `resolve`.
 pub fn findIn(self: Sig, name: []const u8, source: CodeSource) Address {
     // Copies only have code, and only code uses text
     if (self.section.len == 0 and (source != .live or self.refers != null)) return self.findInCode(name, source, self.moduleOf() catch |err| return failed(name, err));
     return self.findInRange(name, source, self.range() catch |err| return failed(name, err));
 }
 
-/// In every section that runs, as packers can split the code.
+/// Every executable section, as packers can split the code.
 fn findInCode(self: Sig, name: []const u8, source: CodeSource, module: Module) Address {
     var it = module.sections() catch |err| return failed(name, err);
     var found: ?Address = null;
@@ -169,7 +169,7 @@ fn findInCode(self: Sig, name: []const u8, source: CodeSource, module: Module) A
         const one = self.findInRange(name, source, .{ .start = s.start, .len = s.len });
         _ = one.unwrap() catch |err| switch (err) {
             error.PatternNotUnique => return one,
-            // A missing copy matters less than a miss somewhere else
+            // A failed search is a better error than a missing copy
             error.NoOriginalCopy => {
                 if (missed == null) missed = one;
                 continue;
@@ -193,12 +193,12 @@ fn findInRange(self: Sig, name: []const u8, source: CodeSource, r: root.Range) A
     const gpa = first.allocator();
     const p = root.pattern.parseAlloc(gpa, self.pattern) catch |err| return failed(name, err);
     defer gpa.free(p);
-    // Only logged as debug, as another copy may have it and callers report failures
+    // Only debug, as another copy may have it and callers report failures
     const copy = r.from(source);
     return if (self.first_match) copy.scanPatternFirst(name, p) else copy.scanPattern(name, p);
 }
 
-/// The class's table, then its steps. It's data, so only live memory has it.
+/// After the sig's steps. Only live memory has tables.
 fn findClass(self: Sig, name: []const u8, class: []const u8) Address {
     const module = self.moduleOf() catch |err| return failed(name, err);
     const code = module.code() catch |err| return failed(name, err);
@@ -226,7 +226,7 @@ fn findClass(self: Sig, name: []const u8, class: []const u8) Address {
     };
 }
 
-/// The instruction pointing at `text`, checked where it was last time first. Reported like a scan.
+/// Checks the cached match first. Reported like a scan.
 fn findRef(self: Sig, name: []const u8, text: []const u8, source: CodeSource, r: root.Range) Address {
     const started = sys.time.nanos();
     var arena: std.heap.ArenaAllocator = .init(usage.heap.named("memory"));
@@ -275,7 +275,7 @@ fn findRef(self: Sig, name: []const u8, text: []const u8, source: CodeSource, r:
     };
 }
 
-/// Whether every match is in the same function, as one can use its text more than once.
+/// One function can use its text more than once.
 fn oneFunction(self: Sig, all: []const usize) bool {
     if (self.resolve.len == 0 or self.resolve[0] != .function) return false;
     const base = sys.module.containingBase(all[0]) orelse return false;
@@ -286,10 +286,9 @@ fn oneFunction(self: Sig, all: []const usize) bool {
     return true;
 }
 
-/// References looked for before giving up on one being the only one.
+/// Enough to check that a reference is unique.
 const max_refs = 64;
 
-/// Where it's scanned.
 pub fn range(self: Sig) !root.Range {
     const module = try self.moduleOf();
     return if (self.section.len == 0) module.range() else module.section(self.section);
@@ -304,7 +303,7 @@ pub fn from(self: Sig, name: []const u8, match: usize) Address {
     return self.fromIn(name, match, .live);
 }
 
-/// Runs `resolve` from a match, reading code from the copy it was found in.
+/// Runs `resolve` from `match`, in the copy it was found in.
 pub fn fromIn(self: Sig, name: []const u8, match: usize, source: CodeSource) Address {
     var a: Address = Address.at(match).withSource(source);
     for (self.resolve) |step| a = switch (step) {
@@ -355,7 +354,7 @@ const tests = struct {
 
     test "falls through the copies" {
         const text = try Module.main().code();
-        // A pattern from live code, put in a fake disk copy somewhere else in .text
+        // A pattern from live code in a fake disk copy, elsewhere in .text
         const Copies = struct {
             var buf: []u8 = &.{};
             var start: usize = 0;
@@ -383,7 +382,7 @@ const tests = struct {
         const live_only: Sig = .{ .pattern = sig.pattern, .sources = .live_only };
         try std.testing.expectError(error.PatternNotFound, live_only.locate("marker").unwrap());
 
-        // More than once stops there, unless it takes the first
+        // An error in a copy, unless it takes the first
         @memcpy(copy[at + 64 ..][0..marker.len], &marker);
         try std.testing.expectError(error.PatternNotUnique, sig.locate("marker").unwrap());
         const first: Sig = .{ .pattern = sig.pattern, .first_match = true };
@@ -416,7 +415,7 @@ const tests = struct {
         try std.testing.expectError(error.PatternNotUnique, sig.findInCode("marker", .snapshot, module).unwrap());
     }
 
-    /// Points at a string no other code has, for finding it by.
+    /// Uses a string no other code has.
     noinline fn anchored() usize {
         const text: [*:0]const u8 = "tuft str anchor 7f3a";
         std.mem.doNotOptimizeAway(text);
@@ -429,14 +428,14 @@ const tests = struct {
         const module = Module.containing(@intFromPtr(&anchored)) catch return error.SkipZigTest;
         const name = (try module.name(std.testing.allocator)).?;
         defer std.testing.allocator.free(name);
-        // Made here, since the literal itself would be a second reference to it
+        // Reversed, as the literal would be a second reference to it
         var text = "a3f7 rohcna rts tfut".*;
         std.mem.reverse(u8, &text);
         const s: Sig = .{ .refers = &text, .module = name, .section = "", .resolve = &.{.function} };
         if (@sizeOf(usize) == 8) {
             try std.testing.expectEqual(@intFromPtr(&anchored), try s.locate("anchored").unwrap());
         } else {
-            // x86 has no unwind table, so going back to the start is only a guess. The use itself is exact
+            // x86 has no unwind table, so the function's start is a guess. The use is exact
             const use: Sig = .{ .refers = &text, .module = s.module, .section = "", .first_match = true };
             const at = try use.locate("anchored").unwrap();
             try std.testing.expect(at > @intFromPtr(&anchored) and at - @intFromPtr(&anchored) < 256);

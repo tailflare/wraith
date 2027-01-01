@@ -612,7 +612,7 @@ pub const Output = struct {
         for (data, 1..) |x, i| for (0..if (i == data.len) splat else 1) |_| {
             try o.send(x);
             n += x.len;
-        };
+        }
         return n;
     }
 

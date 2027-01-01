@@ -33,7 +33,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, Broken 
         const names = @typeInfo(Entry).@"struct".field_names;
         inline for (names) |name| if (try read(@FieldType(Entry, name), v, name)) |x| {
             @field(row.entry, name) = x;
-        };
+        }
         if (try read(u32, v, "depth")) |depth| row.depth = depth;
         t.rows.appendAssumeCapacity(row);
     }
@@ -53,7 +53,7 @@ fn number(t: *Tree) error{OutOfMemory}!void {
     for (t.rows.items) |*r| if (r.entry.id == 0) {
         r.entry.id = next;
         next += 1;
-    };
+    }
 }
 
 pub fn replace(t: *Tree, rows: []const Row) Error!void {

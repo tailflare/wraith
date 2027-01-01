@@ -1,13 +1,13 @@
-//! Text in Windows' code pages, to and from UTF-8.
+//! Converts between Windows' code pages and UTF-8.
 
 const std = @import("std");
 const sys = @import("sys.zig");
 const G = sys.Win32.Globalization;
 
-/// `bytes` as UTF-8 in `a`. What isn't valid becomes the page's replacement. Null if there's no such page.
+/// In `a`. Invalid bytes become the page's replacement. Null if there's no such page.
 pub fn decode(a: std.mem.Allocator, bytes: []const u8, page: u32) error{OutOfMemory}!?[]u8 {
     if (bytes.len == 0) return try a.alloc(u8, 0);
-    // A character is never more units than bytes
+    // Never more units than bytes
     const wide = try a.alloc(u16, bytes.len);
     defer a.free(wide);
     const n = G.MultiByteToWideChar(page, @bitCast(@as(u32, 0)), @ptrCast(bytes.ptr), @intCast(bytes.len), @ptrCast(wide.ptr), @intCast(wide.len));
@@ -15,7 +15,7 @@ pub fn decode(a: std.mem.Allocator, bytes: []const u8, page: u32) error{OutOfMem
     return try std.unicode.wtf16LeToWtf8Alloc(a, wide[0..@intCast(n)]);
 }
 
-/// `text` in `page`, in `a`. Null if it can't write one of its characters.
+/// In `a`. Null if the page lacks a character.
 pub fn encode(a: std.mem.Allocator, text: []const u8, page: u32) error{OutOfMemory}!?[]u8 {
     if (text.len == 0) return try a.alloc(u8, 0);
     const wide = try sys.wide(a, text) orelse return null;

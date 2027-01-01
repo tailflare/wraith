@@ -1,4 +1,4 @@
-//! What `Views` show of an OpenGL game's textures, and what's shared of what it draws on.
+//! What `Views` show of an OpenGL game's textures and targets.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -62,7 +62,7 @@ fn copiedWhileBusy(by: enum { fence, step }) !void {
         defer a.free(read.pixels);
         try testing.expectEqual(red, @max(read.pixels[0], read.pixels[2]));
     }
-    // How often depends on the card
+    // How often depends on the GPU
     try testing.expect(waited > 0);
 }
 
@@ -77,7 +77,7 @@ fn gameOf() !Game {
     return error.SkipZigTest;
 }
 
-/// A new texture that's bound to `target`.
+/// Leaves it bound to `target`.
 fn bound(target: u32) u32 {
     var name: u32 = 0;
     gl("glGenTextures")(1, &name);
@@ -94,16 +94,16 @@ fn fill(comptime T: type, internal: u32, channels: u32, kind: u32, values: [2]T)
     const all = try Viewing.pixels(T, values);
     defer a.free(all);
     const name = bound(Gl.GL_TEXTURE_2D);
-    // One the game can't draw with yet, as it's to have more levels
+    // Incomplete, as its other levels are missing
     gl("glTexImage2D")(Gl.GL_TEXTURE_2D, 0, @intCast(internal), 256, 128, 0, channels, kind, all.ptr);
     try calls.check();
     return name;
 }
 
-/// As `fill`, in blocks.
+/// `fill`, for blocks.
 fn fillBlocks(comptime size: usize, internal: u32, values: [2][size]u8) !u32 {
     const name = bound(Gl.GL_TEXTURE_2D);
-    // The first is one that isn't looked at
+    // The first is skipped when reading
     for (0..7) |l| {
         const wide = @max(@as(usize, 64) >> @intCast(l), 1);
         const high = @max(@as(usize, 32) >> @intCast(l), 1);
@@ -133,7 +133,7 @@ fn checkAll(is_direct: bool) !void {
     const signed = [2][4]i32{ .{ -100, -100, -100, 1 }, .{ 100, 100, 100, 1 } };
     const red = [8]u8{ 0, 0xF8, 0, 0xF8, 0, 0, 0, 0 };
     const green = [8]u8{ 8, 4, 8, 4, 0, 0, 0, 0 };
-    // As close as 5 and 6 bits come
+    // As close as 5 and 6 bits get
     const fewer: Halves = .{ colors[0], .{ 0, 130, 66, 255 } };
     const cases = [_]struct { []const u8, u32, Halves, ?[2][]const u8 }{
         .{ "RGBA8", try fill(u32, Gl.GL_RGBA8, rgba, byte, plain), colors, exact },
@@ -198,7 +198,7 @@ test "an OpenGL game's textures through memory, where the driver shares none" {
     try checkAll(false);
 }
 
-/// The bytes of what `s` has, once it's there.
+/// Waits for the copy.
 fn bytesOf(device: root.Device, s: *Shared) ![]u8 {
     device.sent(s, try device.send(&.{}));
     const until = os.time.nanos() + 60 * std.time.ns_per_s;
@@ -208,7 +208,7 @@ fn bytesOf(device: root.Device, s: *Shared) ![]u8 {
     return (try reader.read(a, a, s)).pixels;
 }
 
-/// That a part of a texture has `want` first and last.
+/// Checks the first and last pixel of a part.
 fn expectPart(device: root.Device, name: u32, part: Shared.Part, want: [2]u32) !void {
     var why: root.Unsupported = .empty;
     const s = device.share(.{ .handle = name, .states = .{ .all = .{ .access = 0 } } }, part, &why) catch |err| {
@@ -243,7 +243,7 @@ test "a layer, a face or a slice of an OpenGL game's textures, of any level" {
     defer game.destroy();
     const device: root.Device = try .create(a, game.handles());
     defer device.release();
-    // Level 0 is 8 across, each layer has its level and number, and each row its own number
+    // Level 0 is 8 wide. Each pixel has its layer, level and row
     for ([_]u32{ Gl.GL_TEXTURE_2D_ARRAY, Gl.GL_TEXTURE_3D, Gl.GL_TEXTURE_CUBE_MAP, Gl.GL_TEXTURE_CUBE_MAP_ARRAY }) |target| for ([_]u32{ Gl.GL_RGBA8, Gl.GL_LUMINANCE8_ALPHA8 }) |internal| {
         errdefer std.debug.print("target 0x{x}, format 0x{x}\n", .{ target, internal });
         const name = bound(target);
@@ -256,7 +256,7 @@ test "a layer, a face or a slice of an OpenGL game's textures, of any level" {
             var all: [12 * 64][4]u8 = undefined;
             for (0..deep) |z| for (0..side) |y| for (0..side) |x| {
                 all[(z * side + y) * side + x] = .{ @intCast(z), @intCast(z), @intCast(z), @intCast(l * 16 + y) };
-            };
+            }
             if (target == Gl.GL_TEXTURE_CUBE_MAP) {
                 for (0..6) |z| gl("glTexImage2D")(Gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + @as(u32, @intCast(z)), @intCast(l), @intCast(internal), @intCast(side), @intCast(side), 0, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, &all[z * side * side]);
             } else proc("glTexImage3D")(target, @intCast(l), @intCast(internal), @intCast(side), @intCast(side), @intCast(deep), 0, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, &all);
@@ -267,10 +267,10 @@ test "a layer, a face or a slice of an OpenGL game's textures, of any level" {
             const first = std.mem.readInt(u32, &.{ @intCast(at[1]), @intCast(at[1]), @intCast(at[1]), @intCast(at[0] * 16) }, .little);
             try expectPart(device, name, .{ .level = .{ .at = at[0] }, .layer = at[1] }, .{ first, first + (((@as(u32, 8) >> @intCast(at[0])) - 1) << 24) });
         }
-        // Its last is as far as it goes
+        // A layer past the end is the last one
         if (is_plain) try expectPart(device, name, .{ .layer = 100 }, .{ (layers - 1) * 0x10101, (layers - 1) * 0x10101 + (7 << 24) });
         try testing.expectEqual(0, gl("glGetError")());
-    };
+    }
     const name = bound(Gl.GL_TEXTURE_RECTANGLE);
     defer drop(name);
     var two = [2]u32{ 0x11223344, 0x55667788 };
@@ -312,7 +312,7 @@ const top = [4]f32{ 0, 0, 1, 1 };
 const upright = [2]u32{ 0xFFFF0000, 0xFF0000FF };
 const depths = [2]u32{ @bitCast(@as(f32, 0.5)), @bitCast(@as(f32, 0.25)) };
 
-/// What's drawn on is 64 by 32 at least, and its bottom half gets another color and depth.
+/// At least 64 by 32, with another color and depth in the bottom half.
 fn drawHalves() void {
     const what = Gl.GL_COLOR_BUFFER_BIT | Gl.GL_DEPTH_BUFFER_BIT;
     gl("glClearColor")(top[0], top[1], top[2], top[3]);
@@ -371,12 +371,12 @@ test "what an OpenGL game draws on, upright, with and without samples" {
         try calls.check();
         for (textures, [_][2]u32{ upright, depths }) |texture, want| {
             try expectTarget(device, .{ .texture = .{ .name = texture, .level = 0, .layer = 2 } }, want);
-            // As a texture its first row's its top one
+            // Textures start at the bottom row
             try expectPart(device, texture, .{ .layer = 2 }, .{ want[1], want[0] });
         }
         try testing.expectEqual(frame, integer(Gl.GL_READ_FRAMEBUFFER_BINDING));
         try testing.expectEqual(0, gl("glGetError")());
-    };
+    }
 }
 
 test "an OpenGL game's multisampled textures of any format" {
@@ -428,7 +428,7 @@ test "an OpenGL texture that isn't one, and a device let go of after its game or
         const s = try its.shareFrame(other.handles(), other.shown(root.Shown), &why);
         defer s.release();
         try testing.expect(game.on.opengl.makeCurrent());
-        // It isn't the current one
+        // That context isn't current
         try testing.expectError(error.Failed, its.shareFrame(other.handles(), other.shown(root.Shown), &why));
         try its.step();
         its.release();

@@ -306,7 +306,7 @@ pub fn after(v: *Viewports) void {
         if (d.presented) if (d.appearing) |as| {
             d.window.show(as.activate);
             d.appearing = null;
-        };
+        }
         if (vp.*.Flags & c.ImGuiViewportFlags_IsMinimized != 0 or vp.*.DrawData == null) continue;
         p.queue.ensureUnusedCapacity(v.a, 1) catch continue;
         if (v.draw(d, vp.*.DrawData) catch |err| return v.fail(err)) p.queue.appendAssumeCapacity(d);
@@ -336,7 +336,7 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !bool {
     if (d.screen) |*s| if (s.on.device != with.device.device) {
         s.deinit();
         d.screen = null;
-    };
+    }
     if (d.screen == null) d.screen = try .init(with.device, @fromBackingInt(@bitCast(d.window.handle())), .{ .width = size.width, .height = size.height, .clear = d.shape.clear });
     const screen = &d.screen.?;
     if (!screen.ready(0)) return false;

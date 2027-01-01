@@ -1,4 +1,4 @@
-//! What draws are drawn into again to tell which pixels they write, without compute shaders. Each has a draw per channel, 1 where it wrote nothing. On the thread that shows frames.
+//! Targets to draw draws into again, which tells the pixels they write without compute shaders. Each has a draw per channel, 1 where it wrote nothing. On the thread that shows frames.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,18 +10,18 @@ const Lists = root.Lists;
 const log = std.log.scoped(.render);
 const Failure = root.Failure;
 
-/// How many can be on their way before the game waits for one.
+/// In flight before the game waits for one.
 const most_sent = 16;
 
-/// Of depths, as each draw has its own.
+/// The same for depths, as each draw has its own.
 const most_depths = 4;
 
-/// How many draws one has.
+/// Draws per canvas.
 pub const channels = Adder.channels;
 
 pub const Shape = @import("d3d11/Spots.zig").Shape;
 
-/// `Target` is what one's drawn into. Its `share(device)` gives a copy.
+/// `Target` is what a canvas draws into. Its `share(device)` gives a copy.
 pub fn Canvases(comptime Device: type, comptime Target: type) type {
     return struct {
         const Self = @This();
@@ -29,10 +29,10 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
         device: *Device,
         adder: *Adder,
 
-        /// One of each shape there's been.
+        /// One for each shape so far.
         all: std.ArrayList(*Canvas) = .empty,
 
-        /// Whether it's been logged that a device is lost.
+        /// A lost device was already logged.
         is_told: bool = false,
 
         pub const Canvas = struct {
@@ -62,13 +62,12 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             return s.adder.spots.lists;
         }
 
-        /// Empties the lists, for another frame.
         pub fn clear(s: *Self) Failure!void {
             for (s.all.items) |c| c.count = 0;
             try s.adder.clear();
         }
 
-        /// Where the next draw into a target of this shape goes, in channel `count`. Clear it to 1 if that's the first.
+        /// For the next draw into a target of this shape, in channel `count`. Clear it to 1 if that's 0.
         pub fn next(s: *Self, shape: Shape) root.Error!*Canvas {
             const c = for (s.all.items) |c| {
                 if (std.meta.eql(c.shape, shape)) break c;
@@ -85,7 +84,7 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             return c;
         }
 
-        /// The draw is in it now.
+        /// Call once the draw is in it.
         pub fn drew(s: *Self, c: *Canvas) root.Error!Lists.Added {
             const added = c.adding[c.count].added;
             c.count += 1;
@@ -93,7 +92,7 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             return added;
         }
 
-        /// Adds what a draw wrote of a depth, from that after it and `before`, which it owns from here.
+        /// Adds what a draw wrote to a depth, from copies of it. Takes over both.
         pub fn compare(s: *Self, shape: Shape, after: *Shared, before: *Shared) root.Error!Lists.Added {
             const adding = gives: {
                 errdefer for ([_]*Shared{ after, before }) |x| x.release();
@@ -119,7 +118,7 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             try s.settle(most_sent);
         }
 
-        /// Waits until there are fewer than `most` on their way.
+        /// Waits until fewer than `most` are in flight.
         fn settle(s: *Self, most: usize) root.Error!void {
             const d = s.device;
             const waiting = &s.adder.canvases;
@@ -133,7 +132,7 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             }
         }
 
-        /// Gives `err`, logging whose device is lost if one is.
+        /// Returns `err`. Logs the first lost device.
         fn failed(s: *Self, err: root.Error) root.Error {
             if (err != error.DeviceLost or s.is_told) return err;
             s.is_told = true;
@@ -143,7 +142,6 @@ pub fn Canvases(comptime Device: type, comptime Target: type) type {
             return err;
         }
 
-        /// The frame's over, so all of it's added and read.
         pub fn finish(s: *Self) root.Error!void {
             s.finishAll() catch |err| return s.failed(err);
         }

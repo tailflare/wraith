@@ -1,10 +1,9 @@
 namespace Wraith;
 
-/// A day and a time on it.
 struct Date {
     year: u16,
 
-    /// From 1, as is the day.
+    /// From 1, like the day.
     month: u8,
 
     day: u8,
@@ -22,19 +21,16 @@ trait Time {
     /// Seconds since midnight, local time.
     fn ofDay() f64;
 
-    /// The local date and time.
     fn date() Date;
 
-    /// How long the entity's world has run, in game time. Stops while it's paused.
+    /// How long the entity's world has run, in game time. Stops while paused.
     fn simulation(entity: EntityId) f64;
 
     /// How fast `entity` runs, where 1 is normal. Includes its parents, and is 0 if any is paused.
     fn speed(entity: EntityId) f64;
 
-    /// The game's frames.
     fn frames() Frames;
 
-    /// Limits the game's frame rate.
     fn pacing() Pacing;
 
     /// The game, then every tool with its own frames.
@@ -43,7 +39,7 @@ trait Time {
     /// The functions the game reads the time from.
     fn clocks() []const ClockInfo;
 
-    /// Seconds by `source`, `simulation`'s for the entity's world.
+    /// In seconds. `simulation` is the entity's world's.
     fn now(entity: EntityId, source: TimeSource) f64;
 }
 
@@ -94,7 +90,6 @@ trait Frames {
     /// Each frame's time in milliseconds, for the same period as `stats`, oldest first.
     fn times() []const f64;
 
-    /// Resets the totals and the period.
     fn reset() void;
 
     /// Sets the `stats` window (0.5 to 60 seconds) and the hitch limit (1.2 to 10 times the median). Shared by everyone.
@@ -118,7 +113,7 @@ struct FrameLoop {
     /// Whether it showed a frame in the last second.
     isDrawing: bool,
 
-    /// How many messages its windows have taken. They only go up.
+    /// Messages its windows have taken. Only goes up.
     messages: u64,
 }
 
@@ -148,7 +143,6 @@ struct ClockInfo {
     reads: u64,
 }
 
-/// Which of `Time`'s clocks a time is by.
 enum TimeSource {
     /// The entity's game time, so it follows its speed and stops while it's paused.
     simulation,

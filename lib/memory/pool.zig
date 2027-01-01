@@ -1,14 +1,14 @@
-//! Reuses objects of one type. The last user says when one is free. Any thread.
+//! Reuses objects of one type, once given back. Any thread.
 
 const std = @import("std");
 const SpinLock = @import("lib_atomic").SpinLock;
 
 const Arena = std.heap.ArenaAllocator;
 
-/// Memory for anything, for a `Pool` of them.
+/// An arena for anything, for a `Pool`.
 pub const Room = struct { arena: Arena };
 
-/// A `T` with an `arena` gets it empty, but keeps its memory.
+/// A `T`'s `arena` is emptied between uses, but keeps its memory.
 pub fn Pool(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -16,7 +16,7 @@ pub fn Pool(comptime T: type) type {
 
         a: std.mem.Allocator,
 
-        /// The most memory an arena keeps for reuse. Null for all of it.
+        /// Most memory an arena keeps. Null for all.
         limit: ?usize = null,
 
         lock: SpinLock = .{},
@@ -27,7 +27,7 @@ pub fn Pool(comptime T: type) type {
             return .{ .a = a };
         }
 
-        /// Ones in use are freed when they're given back, so this must stay in place until then.
+        /// Objects in use are freed when given back, so stay in place until then.
         pub fn deinit(p: *Self) void {
             p.lock.lock();
             defer p.lock.unlock();
@@ -44,7 +44,7 @@ pub fn Pool(comptime T: type) type {
             p.spare.clearRetainingCapacity();
         }
 
-        /// One to `give` back, with nothing set but its arena.
+        /// `give` it back. Only its arena is set.
         pub fn take(p: *Self) error{OutOfMemory}!*T {
             return p.takeLike({}, struct {
                 fn any(_: void, _: *const T) bool {
@@ -53,7 +53,7 @@ pub fn Pool(comptime T: type) type {
             }.any);
         }
 
-        /// Takes one that's `like` it if possible, as it's probably a similar size. Unchanged since it was returned, except its arena.
+        /// Prefers one that `like` matches, for its size. Has its old values, except the arena.
         pub fn takeLike(p: *Self, context: anytype, comptime like: fn (@TypeOf(context), *const T) bool) error{OutOfMemory}!*T {
             if (p.spareLike(context, like)) |x| return x;
             const x = try p.a.create(T);

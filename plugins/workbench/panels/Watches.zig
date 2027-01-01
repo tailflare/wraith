@@ -226,7 +226,7 @@ fn turn(x: *Watches, on: bool) void {
                 options.on = on;
                 s.debugging.set(row.address, options);
                 break;
-            };
+            }
             continue;
         };
         if (on) {

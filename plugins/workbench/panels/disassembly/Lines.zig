@@ -193,7 +193,7 @@ fn nameAll(l: *Lines, source: W.CodeSource) !void {
     for (all) |*one| {
         if (one.target) |to| if (l.shared.api.addresses().nameOf(to)) |found| {
             one.name = try a.dupe(u8, found);
-        };
+        }
         const claim = l.marks.on(one.address, one.size) orelse continue;
         one.claim = claim.kind;
         one.whose = try std.fmt.allocPrint(a, "; {s}", .{Marks.say(a, claim)});

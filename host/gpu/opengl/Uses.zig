@@ -1,4 +1,4 @@
-//! What an OpenGL game does, while it's counted, marked or taken.
+//! Follows an OpenGL game to count, mark or capture draws.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -33,7 +33,7 @@ pub const names = Calls.names;
 a: std.mem.Allocator,
 calls_in: Calls = .{},
 
-/// Of the context the game shows frames with.
+/// For the context the game shows frames with.
 bindings: Bindings,
 
 /// This frame's, then the last one's.
@@ -43,30 +43,28 @@ dispatches: Counter = .init(0),
 last_draws: Counter = .init(0),
 last_dispatches: Counter = .init(0),
 
-/// What's marked is drawn with this.
+/// Marked draws use this.
 flat: Marks.Flat = .{},
 
-/// The draw it's at, by its place in the frame, if its pixels are told.
+/// The current draw's index in the frame, if its pixels are recorded.
 spotting: ?usize = null,
 
 /// What to put back at `glEnd`.
 open: ?union(enum) { texture: u64, output: Marks.Output } = null,
 
-/// Something's in place of the game's until `glEnd`.
 is_replaced: bool = false,
 
-/// What a draw has, for as long as it's looked at.
+/// Reused for each draw.
 textures: std.ArrayList(W.DrawnTexture) = .empty,
 
 handles: std.ArrayList(u64) = .empty,
 
-/// The window's own, as the frame that's being taken has it.
+/// The window's own buffers, for the frame being captured.
 back: struct { size: @FieldType(W.DrawnTarget, "size") = .{ .width = 0, .height = 0 }, color: Name = .empty, depth: Name = .empty } = .{},
 
-/// Its lock is for what follows too.
+/// Its lock also guards the fields below.
 taking: Taking,
 
-/// Its context's.
 direct: Direct = .{},
 
 const Direct = @import("../Direct.zig").Direct(Uses, Taking, void);
@@ -168,7 +166,7 @@ pub fn has(comptime name: []const u8) bool {
     return Calls.has(name);
 }
 
-/// Hears of the game's calls, after each.
+/// Runs `heard` after each call.
 fn Heard(comptime name: []const u8, comptime heard: anytype) type {
     return hook.Heard("uses " ++ name, *Uses, @typeInfo(FnOf(name)).pointer.child, struct {
         fn call(u: *Uses, a: anytype, _: void) void {
@@ -180,7 +178,7 @@ fn Heard(comptime name: []const u8, comptime heard: anytype) type {
     }.call);
 }
 
-/// As `Heard`, before each.
+/// Like `Heard`, with `heard` run before the call.
 fn Before(comptime name: []const u8, comptime heard: anytype) type {
     return Around(name, struct {
         fn call(u: *Uses, original: anytype, a: anytype) void {
@@ -194,7 +192,7 @@ fn Before(comptime name: []const u8, comptime heard: anytype) type {
     }.call);
 }
 
-/// `call` decides whether the game's happens.
+/// Like `Heard`, but `call` decides whether the game's call happens.
 fn Around(comptime name: []const u8, comptime call: anytype) type {
     return hook.Around("uses " ++ name, *Uses, @typeInfo(FnOf(name)).pointer.child, struct {
         fn around(u: *Uses, original: anytype, a: anytype) void {
@@ -223,7 +221,7 @@ pub fn find(u: *Uses, comptime name: []const u8, at: usize) void {
     u.calls_in.find(u, name, at);
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(u: *Uses) bool {
     if (!u.calls_in.close()) return false;
     u.taking.stop();
@@ -235,7 +233,7 @@ pub fn close(u: *Uses) bool {
     return true;
 }
 
-/// The game shows frames with `context` now, current here. Ours went with the last one.
+/// The game now shows frames with `context`, current here. Our objects went with the last one.
 pub fn moved(u: *Uses, context: usize) void {
     u.taking.stop();
     u.flat = .{};
@@ -245,7 +243,7 @@ pub fn moved(u: *Uses, context: usize) void {
     if (u.calls_in.in) u.bindings.look();
 }
 
-/// Each frame, on the thread that shows it, as ours.
+/// Called each frame on the thread that shows it, marked as ours.
 pub fn step(u: *Uses) void {
     u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     u.last_dispatches.store(u.dispatches.swap(0, .monotonic), .monotonic);
@@ -273,9 +271,8 @@ fn follow(u: *Uses) void {
     u.calls_in.enter(u);
 }
 
-// Taking a frame
+// Capturing a frame
 
-/// As `Taking.start`.
 pub fn take(u: *Uses, clock: ?*Clock, device: ?*gpu.opengl.Device, with: With) gpu.Failure!bool {
     if (u.taking.isAny()) return false;
     u.forget();
@@ -283,7 +280,6 @@ pub fn take(u: *Uses, clock: ?*Clock, device: ?*gpu.opengl.Device, with: With) g
     var wanted = with;
     if (!u.bindings.isCurrent()) wanted.spots = false;
     if (!try u.taking.start(its, device, wanted)) return false;
-    // Not on the last one's context, if it's gone since
     if (!u.bindings.isCurrent()) return true;
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -292,7 +288,6 @@ pub fn take(u: *Uses, clock: ?*Clock, device: ?*gpu.opengl.Device, with: With) g
     return true;
 }
 
-/// How the window's own is.
 fn look(u: *Uses) void {
     const dc = (calls.wgl("wglGetCurrentDC") orelse return)();
     var format: sys.Graphics.OpenGL.PIXELFORMATDESCRIPTOR = .{};
@@ -308,34 +303,34 @@ fn look(u: *Uses) void {
     if (format.cDepthBits != 0) u.back.depth = r.intern(std.fmt.bufPrint(&buf, "D{d}S{d}", .{ format.cDepthBits, format.cStencilBits }) catch unreachable);
 }
 
-/// Nothing uses the clock or the device it's given from here.
+/// Stops all use of the clock and device it was given.
 pub fn dropClock(u: *Uses) void {
     u.taking.stop();
     _ = u.calls_in.leave();
     u.forget();
 }
 
-/// What's been noted for a frame that isn't taken now.
+/// Drops what was recorded for a frame no longer being captured.
 fn forget(u: *Uses) void {
     u.taking.lock.lock();
     defer u.taking.lock.unlock();
     u.direct.clear(u.a);
 }
 
-/// The frame that's being taken, if it's of this thread's context. Under `taking.lock`.
+/// Null if the frame being captured isn't from this thread's context. Needs `taking.lock`.
 fn directOf(u: *Uses) ?*Direct {
     if (!u.taking.isOn() or !u.follows()) return null;
     u.direct.frame = u.taking.frame orelse return null;
     return &u.direct;
 }
 
-/// Whether it's a call of the context we know, that's done now.
+/// The call is from our context, and isn't recorded in a display list.
 fn follows(u: *const Uses) bool {
     return u.bindings.isCurrent() and !u.bindings.in_list;
 }
 
 pub fn copyOf(u: *const Uses, s: *Taking.Saving, _: void, t: *const W.DrawnTarget, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
-    // It's only for that one
+    // The context can only be used on that thread
     if (os.thread.currentId() != s.thread) return error.Failed;
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -349,7 +344,7 @@ pub fn copyOf(u: *const Uses, s: *Taking.Saving, _: void, t: *const W.DrawnTarge
 
 // The game's names
 
-/// With its text at `at`, as long as what's at `len` says, unless that's nothing.
+/// The text is at argument `at` and its length at `len`. With no length, it ends at a zero.
 fn pushes(comptime at: usize, comptime len: usize) fn (*Uses, anytype, comptime []const u8) void {
     return struct {
         fn heard(u: *Uses, a: anytype, comptime _: []const u8) void {
@@ -389,7 +384,6 @@ fn boundUnit(u: *Uses, a: anytype) void {
     if (u.follows()) u.bindings.bindUnit(a[0], a[1]);
 }
 
-/// No list unbinds them all.
 fn boundSeveral(u: *Uses, a: anytype) void {
     if (!u.follows()) return;
     const its = sliceOf(a[2], a[1]);
@@ -419,7 +413,7 @@ fn endedList(u: *Uses, _: anytype) void {
     u.bindings.is_stale = true;
 }
 
-/// What's in it isn't known, and it can have bound others.
+/// We don't know what's in the list, and it may have changed the bindings.
 fn calledList(comptime name: []const u8) fn (*Uses, anytype) void {
     return struct {
         fn heard(u: *Uses, a: anytype) void {
@@ -433,7 +427,7 @@ fn changed(u: *Uses, _: anytype) void {
     if (u.bindings.isCurrent()) u.bindings.is_stale = true;
 }
 
-// What's drawn into
+// Targets
 
 const Targets = [Bindings.most_colors + 1]W.DrawnTarget;
 
@@ -457,7 +451,6 @@ fn targetAt(u: *Uses, at: Place, is_depth: bool) ?W.DrawnTarget {
     };
 }
 
-/// What's drawn into now, in `out`: its colors, only one of them, its depth, or both.
 fn intoNow(u: *Uses, out: *Targets, colors: union(enum) { all, none, one: u32 }, depth: bool) []const W.DrawnTarget {
     const b = &u.bindings;
     var count: usize = 0;
@@ -479,17 +472,17 @@ fn intoNow(u: *Uses, out: *Targets, colors: union(enum) { all, none, one: u32 },
         const at = b.attachedAt(Gl.GL_DRAW_FRAMEBUFFER, attachment) orelse continue;
         out[count] = u.targetAt(.{ .handle = at.handle, .level = at.level, .layer = at.layer }, false) orelse continue;
         count += 1;
-    };
+    }
     if (depth) if (b.attachedAt(Gl.GL_DRAW_FRAMEBUFFER, Gl.GL_DEPTH_ATTACHMENT) orelse b.attachedAt(Gl.GL_DRAW_FRAMEBUFFER, Gl.GL_STENCIL_ATTACHMENT)) |at| {
         if (u.targetAt(.{ .handle = at.handle, .level = at.level, .layer = at.layer }, true)) |t| {
             out[count] = t;
             count += 1;
         }
-    };
+    }
     return out[0..count];
 }
 
-/// What copies from a framebuffer read, or for `writes` what a blit writes first.
+/// Where a framebuffer copy reads, or with `writes` the first target a blit writes.
 fn placeOf(u: *Uses, writes: bool, is_depth: bool) ?Place {
     const b = &u.bindings;
     const target: u32 = if (writes) Gl.GL_DRAW_FRAMEBUFFER else Gl.GL_READ_FRAMEBUFFER;
@@ -501,9 +494,8 @@ fn placeOf(u: *Uses, writes: bool, is_depth: bool) ?Place {
     return .{ .handle = at.handle, .level = at.level, .layer = at.layer };
 }
 
-// What's done besides drawing
+// Commands other than draws
 
-/// A command that isn't a draw.
 fn moves(u: *Uses, it: W.DrawnCommand, into: []const W.DrawnTarget, read: ?Place, written: ?Place) void {
     u.taking.lock.lock();
     defer u.taking.lock.unlock();
@@ -533,7 +525,7 @@ fn clearsOne(u: *Uses, buffer: u32, number: i32, comptime name: []const u8) void
     u.moves(.{ .kind = .clear, .name = .from(name) }, into, null, null);
 }
 
-/// Of a framebuffer that needn't be bound.
+/// The framebuffer may not be bound.
 fn clearsNamed(u: *Uses, a: anytype, comptime name: []const u8) void {
     if (!u.isTaken() or !u.bindings.hasTargets()) return;
     const at: Framebuffers = .bind(&u.bindings, null, a[0]);
@@ -548,12 +540,11 @@ fn clearsTexture(u: *Uses, a: anytype, comptime name: []const u8) void {
     u.moves(.{ .kind = .clear, .name = .from(name) }, &.{into}, null, null);
 }
 
-/// The game's, with others bound in place of them.
 const Framebuffers = struct {
     read: u32,
     drawn: u32,
 
-    /// Null leaves it.
+    /// Null keeps the game's.
     fn bind(b: *const Bindings, read: ?u32, drawn: ?u32) Framebuffers {
         const f: Framebuffers = .{ .read = integer(Gl.GL_READ_FRAMEBUFFER_BINDING), .drawn = integer(Gl.GL_DRAW_FRAMEBUFFER_BINDING) };
         const go = b.does.glBindFramebuffer.?;
@@ -630,7 +621,7 @@ fn blitsNow(u: *Uses, mask: u32, comptime name: []const u8) void {
     if (!u.taking.isOn()) return;
     const drawn = integer(Gl.GL_SAMPLES);
     const read = blk: {
-        // Only what's drawn into tells
+        // OpenGL only gives this for the draw framebuffer
         const at: Framebuffers = .bind(&u.bindings, null, integer(Gl.GL_READ_FRAMEBUFFER_BINDING));
         defer at.restore(&u.bindings);
         break :blk integer(Gl.GL_SAMPLES);
@@ -640,7 +631,7 @@ fn blitsNow(u: *Uses, mask: u32, comptime name: []const u8) void {
 
 // Drawing
 
-/// Fills `textures` with what `set` reads, and answers whether it picks others itself.
+/// True if the program also picks textures itself.
 fn lookAt(u: *Uses, set: *const Bindings.Set) !bool {
     const r = u.of();
     u.textures.clearRetainingCapacity();
@@ -660,7 +651,7 @@ const Adding = struct {
     }
 };
 
-/// Counts and notes a draw or dispatch, and shows marks on it. As ours.
+/// Returns the mark to show. Call marked as ours.
 fn have(u: *Uses, it: W.DrawnCommand) ?root.Marked {
     const b = &u.bindings;
     if (!u.follows()) return null;
@@ -687,7 +678,7 @@ fn have(u: *Uses, it: W.DrawnCommand) ?root.Marked {
 fn haveAll(u: *Uses, set: *const Bindings.Set, given: W.DrawnCommand, is_counted: bool, is_taken: bool) !void {
     const r = u.of();
     u.handles.clearRetainingCapacity();
-    // Assembly ones are in this order
+    // Assembly programs come in this order
     for (set, 0..) |h, i| try r.seeProgram(h, if (i == 0) Gl.GL_VERTEX_PROGRAM_ARB else Gl.GL_FRAGMENT_PROGRAM_ARB);
     if (is_counted) r.programs.drew(set);
     var it = given;
@@ -714,7 +705,7 @@ fn haveAll(u: *Uses, set: *const Bindings.Set, given: W.DrawnCommand, is_counted
     if (it.kind == .draw) c.state = u.bindings.state();
     const is_whole = it.kind == .draw and !std.mem.eql(u8, given.name.slice(), "glBegin");
     if (is_whole and u.taking.spots != null) {
-        // It's timed once it's been drawn an extra time
+        // Timed after the extra draw that records its pixels
         l.endRun(u, {});
         c.spots.size = if (into.len != 0) .{ into[0].size.width, into[0].size.height } else .{ 0, 0 };
         u.spotting = f.commands.items.len - 1;
@@ -727,7 +718,6 @@ fn viewNow() Point.Viewport {
     return .{ .x = @floatFromInt(view[0]), .y = @floatFromInt(view[1]), .width = @floatFromInt(view[2]), .height = @floatFromInt(view[3]) };
 }
 
-/// None for what can't be told.
 fn spotsOf(u: *Uses, s: *Spots, size: [2]u32, original: anytype, a: anytype) Frame.Spots {
     if (size[0] == 0 or size[1] == 0) return .{};
     const Again = struct {
@@ -745,16 +735,16 @@ fn spotsOf(u: *Uses, s: *Spots, size: [2]u32, original: anytype, a: anytype) Fra
     return .{ .draw = it.draw, .size = .{ it.width, it.height }, .view = viewNow(), .is_up = true };
 }
 
-/// The program with the next draw's pixel shader, 0 for OpenGL's own, or null for none.
+/// The program with the next draw's pixel shader, 0 for fixed-function, null for none.
 fn pixelProgram(u: *Uses) ?u32 {
     const set = u.bindings.programs();
     if (u.of().programs.isFixed(&set)) return if (u.bindings.has_fixed) 0 else null;
-    // A program for all of its stages is the first
+    // A single program for all stages comes first
     const program = if (set[set.len - 1] != 0) set[set.len - 1] else set[0];
     return std.math.cast(u32, program) orelse 0;
 }
 
-/// Draws it, and once more before if its pixels are to be told.
+/// Runs the draw, once more before that if its pixels are recorded.
 fn drawIt(u: *Uses, original: anytype, a: anytype) void {
     const i = u.spotting orelse return @call(.auto, original, a);
     u.spotting = null;
@@ -779,7 +769,7 @@ fn drawIt(u: *Uses, original: anytype, a: anytype) void {
     l.frame.?.commands.items[i].spots = spots;
 }
 
-/// With what's in place of the game's textures. False if none are, else undo it with `putBack`.
+/// Binds replacements for the game's textures. False if there are none, else undo it with `putBack`.
 fn replace(u: *Uses) bool {
     const replaced = &u.of().seen.replaced;
     if (!replaced.isAny() or !u.follows()) return false;
@@ -794,7 +784,7 @@ fn putBack(u: *Uses) void {
     u.bindings.putBack();
 }
 
-/// `have`, for one the game's just asked for.
+/// `have`, for a call the game just made.
 fn counted(u: *Uses, it: W.DrawnCommand) ?root.Marked {
     _ = (if (it.kind == .dispatch) &u.dispatches else &u.draws).fetchAdd(1, .monotonic);
     _ = root.ours.enter();
@@ -820,7 +810,7 @@ fn draw(u: *Uses, original: anytype, a: anytype, it: W.DrawnCommand) void {
         .pipeline => {
             const saved: Marks.Output = .take(b);
             defer saved.restore(b);
-            // Magenta takes two, as every channel's set or cleared alike
+            // Magenta takes two draws, as a logic op sets or clears every channel alike
             if (saved.clearGreen(b)) u.drawIt(original, a);
             saved.setOthers(b);
             u.drawIt(original, a);
@@ -828,7 +818,7 @@ fn draw(u: *Uses, original: anytype, a: anytype, it: W.DrawnCommand) void {
     }
 }
 
-/// What's changed for it is put back at its `glEnd`, as nothing can be between them.
+/// State changed here is put back at `glEnd`, as no calls for that are allowed in between.
 fn begin(u: *Uses, original: anytype, a: anytype) void {
     const marked = u.counted(.{ .kind = .draw, .name = .from("glBegin"), .instances = 1 });
     if (u.replace()) u.is_replaced = true;
@@ -854,7 +844,7 @@ fn end(u: *Uses, original: anytype, a: anytype) void {
     defer if (u.is_replaced) {
         u.is_replaced = false;
         u.putBack();
-    };
+    }
     const open = u.open orelse return;
     u.open = null;
     _ = root.ours.enter();
@@ -876,7 +866,7 @@ fn dispatch(comptime name: []const u8) fn (*Uses, anytype, anytype) void {
     }.call;
 }
 
-/// How much a draw draws, by its name. 0 is what only the graphics card knows.
+/// 0 if only the GPU knows.
 fn countOf(a: anytype, comptime name: []const u8) W.DrawnCommand {
     var it: W.DrawnCommand = .{ .kind = .draw, .name = .from(name), .instances = 1 };
     const is = struct {

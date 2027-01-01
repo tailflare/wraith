@@ -1,4 +1,4 @@
-//! Has D3D12's descriptors show ours in place of the game's textures, from when a frame's shown until it's over.
+//! Points D3D12's descriptors at our textures in place of the game's, each frame.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,39 +15,38 @@ const Swaps = @This();
 
 const log = std.log.scoped(.render);
 
-/// Frames until no queue of the game's can be using what's been taken out.
+/// After this many frames, no queue of the game's still uses what we took out.
 const frames_in_flight = 8;
 
-/// The longest waits for the game's queue in milliseconds, before its submits are held and after.
+/// The longest waits for the game's queue, in milliseconds: before its submits are held, and while they are.
 const patience = 1000;
 
 const patience_held = 100;
 
-/// The one whose descriptors show ours, 0 for none.
+/// 0 for none.
 shown_on: os.atomic.Value(usize) = .init(0),
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// Once something's been replaced.
+/// Set once something is replaced.
 device: ?*gpu.d3d12.Device = null,
 
-/// A heap's been found that can have what's replaced.
+/// We found another heap that may show replaced textures.
 is_late: os.atomic.Value(bool) = .init(false),
 
-/// `Replaced.changes`, as of what's shown.
+/// `Replaced.changes`, as of the last update.
 applied: u32 = 0,
 
 frame: u32 = 0,
 
-/// Ours that aren't shown any more.
 leaving: std.ArrayList(Leaving) = .empty,
 
 const Leaving = struct { texture: *D.ID3D12Resource, frame: u32 };
 
-/// What a descriptor that shows a 2D texture was made with, to put theirs back.
+/// How a descriptor of a 2D texture was made, to put the game's back.
 pub const Made = extern struct {
-    /// The low half of `Textures.numberOf`, as another can be made at its address. 0 for anything else.
+    /// The low half of `Textures.numberOf`, as addresses are reused. 0 if it isn't a 2D texture.
     number: u32 = 0,
 
     least_level: f32 = 0,
@@ -59,17 +58,16 @@ pub const Made = extern struct {
 
         first: u4 = 0,
 
-        /// `all` for all from `first` on.
+        /// `all` means every level from `first` on.
         levels: u4 = 0,
 
         channels: u12 = 0,
         is_array: bool = false,
         plane: u1 = 0,
 
-        /// False for one made with none, which is all of it.
+        /// False if it was made without a description, which shows the whole texture.
         has_desc: bool = false,
 
-        /// Ours is there.
         is_ours: bool = false,
     };
 
@@ -97,7 +95,6 @@ pub const Made = extern struct {
         } };
     }
 
-    /// As it was made. Null if that was with none.
     fn theirs(m: *const Made) ?Desc {
         const l = m.look;
         if (!l.has_desc) return null;
@@ -105,7 +102,7 @@ pub const Made = extern struct {
         return m.with(@fromBackingInt(l.format), l.first, levels, l.plane, m.least_level);
     }
 
-    /// Of `format`, the kind the game's shader takes and with its channels.
+    /// With the view type and channels the game's shader expects.
     fn ours(m: *const Made, resource: *D.ID3D12Resource, format: gpu.Format) ?Desc {
         const used: gpu.Dxgi = if (m.look.format == 0) resource.GetDesc().Format else @fromBackingInt(m.look.format);
         const srgb = if (gpu.fromDxgi(used)) |f| f.isSrgb() else false;
@@ -113,7 +110,7 @@ pub const Made = extern struct {
     }
 
     fn with(m: *const Made, format: gpu.Dxgi, first: u32, levels: u32, plane: u32, least: f32) Desc {
-        // Each channel in its place
+        // Each channel to itself
         const plain = 0x688;
         var desc: Desc = .{
             .Format = format,
@@ -150,7 +147,7 @@ pub fn step(s: *Swaps, device: *IDevice, queue: *D.ID3D12CommandQueue) void {
     s.device = null;
 }
 
-/// Puts the game's back, and frees ours. Until `step`.
+/// Puts the game's descriptors back and frees our textures, until `step`.
 pub fn close(s: *Swaps) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -158,7 +155,7 @@ pub fn close(s: *Swaps) void {
     s.leaving.clearAndFree(s.owner().a);
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn letGo(s: *Swaps) void {
     const on = s.device orelse return;
     const d = s.owner();
@@ -172,15 +169,15 @@ fn letGo(s: *Swaps) void {
     s.applied = d.seen.replaced.changes.load(.acquire) -% 1;
 }
 
-/// Ours, by the game's texture each is for.
+/// Our textures, by the game's texture each replaces.
 const Ready = std.hash_map.Auto(u64, Replaced.Ready);
 
-/// Makes what isn't yet, and has each descriptor show what's newest. Under `lock`.
+/// Makes missing textures, and shows the newest. Needs `lock`.
 fn apply(s: *Swaps, device: *IDevice, queue: *D.ID3D12CommandQueue, changes: u32) void {
     const d = s.owner();
     const replaced = &d.seen.replaced;
     if (s.device == null) s.device = gpu.d3d12.Device.create(d.a, device, queue) catch |err| {
-        // Said once for each change
+        // So a failure is logged once per change
         s.applied = changes;
         return log.warn("can't replace the game's textures: {t}", .{err});
     };
@@ -201,10 +198,10 @@ fn apply(s: *Swaps, device: *IDevice, queue: *D.ID3D12CommandQueue, changes: u32
     s.show(on, &ready);
 }
 
-/// Has each descriptor show the one that's `ready` for its texture, or the texture.
+/// Shows each texture's replacement in `ready`, or the texture itself.
 fn show(s: *Swaps, on: *gpu.d3d12.Device, ready: *const Ready) void {
     const d = s.owner();
-    // Before they're held, as the queue can be waiting for one
+    // Before holding submits, as the queue may be waiting for one
     wait(on, patience);
     d.hold();
     defer d.carryOn();
@@ -229,17 +226,17 @@ fn wait(on: *gpu.d3d12.Device, ms: u32) void {
     on.finish(ms);
 }
 
-/// One that's just been written. Any thread, with `Views.lock` shared.
+/// Replaces a descriptor the game just wrote. Any thread, with `Views.lock` held shared.
 pub fn follow(s: *Swaps, device: usize, descriptor: usize, view: Views.View, m: *Made) void {
     if (s.shown_on.load(.acquire) != device) return;
     const one = s.owner().seen.replaced.get(view.resource()) orelse return;
     defer one.release();
-    // One that isn't made yet is seen to at the next frame
+    // If ours isn't made yet, the next frame does this
     const object = one.ready(false) orelse return;
     s.put(@ptrFromInt(device), descriptor, view, m, .{ .object = object, .format = one.source.picture.format });
 }
 
-/// The game's texture, where ours has just been copied. As `follow`.
+/// Puts the game's texture back where ours was just copied. Call it like `follow`.
 pub fn putBack(s: *Swaps, device: usize, descriptor: usize, view: Views.View, m: *Made) void {
     s.put(@ptrFromInt(device), descriptor, view, m, null);
 }
@@ -247,7 +244,7 @@ pub fn putBack(s: *Swaps, device: usize, descriptor: usize, view: Views.View, m:
 fn put(s: *Swaps, device: *IDevice, descriptor: usize, view: Views.View, m: *Made, mine: ?Replaced.Ready) void {
     const seen = &s.owner().seen;
     const to: D.D3D12_CPU_DESCRIPTOR_HANDLE = .{ .ptr = descriptor };
-    // One that's gone isn't the game's to use, whatever's there now
+    // If the game's texture was freed, don't use whatever is at its address now
     const is_same = @as(u32, @truncate(seen.numberOf(view.resource()))) == m.number;
     const held = (if (is_same) seen.hold(view.resource()) else null) orelse {
         m.* = .{};
@@ -275,14 +272,14 @@ fn make(s: *Swaps, picture: *const gpu.Picture, _: bool) ?Replaced.Object {
     return .{ .handle = @intFromPtr(texture), .bound = @intFromPtr(texture), .free = retire, .ctx = s };
 }
 
-/// Under `lock`, as only what's here frees them.
+/// Call with `lock` held, as only the code here frees them.
 fn retire(o: Replaced.Object) void {
     const s: *Swaps = @ptrCast(@alignCast(o.ctx.?));
-    // Out of memory, it stays
+    // If out of memory, it leaks
     s.leaving.append(s.owner().a, .{ .texture = @ptrFromInt(@as(usize, @intCast(o.handle))), .frame = s.frame }) catch {};
 }
 
-/// Those that can't be in use by now, or `all`.
+/// Frees textures that can't be in use any more, or `all`.
 fn free(s: *Swaps, all: bool) void {
     var i: usize = 0;
     while (i < s.leaving.items.len) {

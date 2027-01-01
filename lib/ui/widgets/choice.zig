@@ -51,7 +51,7 @@ pub fn choice(w: *Widgets, id: [*:0]const u8, r: Rect, o: Choice) ?Chosen {
         if (o.typed) |from| if (Widgets.typesInstead()) {
             w.typeOver(me, from);
             return null;
-        };
+        }
         List.open(w, "list");
         return .opened;
     }

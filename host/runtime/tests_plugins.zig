@@ -252,7 +252,7 @@ test "plugins start after what they depend on and stop before it, and those that
     for (expect[2..]) |line| if (std.mem.indexOf(u8, said.items, line) == null) {
         std.debug.print("not in the log: {s}\n{s}", .{ line, said.items });
         return error.TestExpectedEqual;
-    };
+    }
 }
 
 test "the shell, as it ships: its `.skry` and its code beside it" {

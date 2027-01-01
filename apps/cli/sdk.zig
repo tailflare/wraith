@@ -278,7 +278,7 @@ fn writeAll(s: Sdk, dir: std.Io.Dir, given: []const lang.library.Given, all: []c
         for (all[i..], i..) |other, j| if (sameRoot(m.root, other.root)) {
             try outputs.append(s.a, .{ .path = other.path, .as = other.as });
             done.items[j] = true;
-        };
+        }
         if (std.fs.path.dirname(m.path)) |sub| try dir.createDirPath(s.io, sub);
         for (outputs.items) |o| if (std.fs.path.dirname(o.path)) |sub| try dir.createDirPath(s.io, sub);
         var problems: std.ArrayList(lang.Problem) = .empty;
@@ -423,14 +423,14 @@ fn checkFeatures(s: Sdk, project: []const u8, d: plugins.Definition, deps: []con
     for (d.games) |g| for (g.tags) |t| {
         try names.appendSlice(s.a, t.features);
         try names.appendSlice(s.a, t.without);
-    };
+    }
     var good = true;
     for (names.items) |name| {
         // The longest id it starts with, as a feature of wraith.unity's isn't Wraith's
         var owner: ?plugins.Definition = null;
         for (known.items) |k| if (plugins.featureIn(k.id, name) != null and (owner == null or k.id.len > owner.?.id.len)) {
             owner = k;
-        };
+        }
         const k = owner orelse continue;
         const feature = plugins.featureIn(k.id, name).?;
         if (std.mem.eql(u8, k.id, "wraith") and isOther(k, feature)) continue;
@@ -615,7 +615,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         // Its symbols, for crash reports. `wraith pack` puts them in `extra/`
         const pdb = try std.fmt.allocPrint(s.a, "{s}.pdb", .{std.mem.cutSuffix(u8, dll, ".dll") orelse dll});
         if (cwd.readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ bin, pdb }), s.a, .unlimited)) |data| try files.append(s.a, .{ .path = pdb, .data = data }) else |_| {}
-    };
+    }
     // A .NET assembly's dependencies go next to it
     if (d.plugin.dotnet.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }, [_][]const u8{ "x64", "x86" }) |named, arch| {
         const dll = named orelse continue;
@@ -626,7 +626,7 @@ fn build(s: Sdk, folder: []const u8, d: plugins.Definition, debug: bool) !bool {
         };
         const at = std.fs.path.dirname(dll) orelse "";
         for (made) |f| try files.append(s.a, .{ .path = if (at.len > 0) try std.fmt.allocPrint(s.a, "{s}/{s}", .{ at, f.path }) else f.path, .data = f.data });
-    };
+    }
     if (!try s.others(folder, d, &files)) return false;
     const dist = try std.fs.path.join(s.a, &.{ folder, "dist" });
     lib_files.write(s.a, s.io, dist, files.items) catch |err| {
@@ -725,12 +725,12 @@ fn dotnetBuild(s: Sdk, folder: []const u8, out: []const u8, d: plugins.Definitio
         try cwd.copyFile(try std.fmt.allocPrint(s.a, "{s}/{s}.dll", .{ to, name }), cwd, try std.fs.path.join(s.a, &.{ bin, dll }), s.io, .{});
         // Its symbols, for crash reports
         cwd.copyFile(try std.fmt.allocPrint(s.a, "{s}/{s}.pdb", .{ to, name }), cwd, try std.fs.path.join(s.a, &.{ bin, try std.fmt.allocPrint(s.a, "{s}.pdb", .{name}) }), s.io, .{}) catch {};
-    };
+    }
     if (d.plugin.dotnet.get()) |n| for ([_]?[]const u8{ n.x64.optional(), n.x86.optional() }, archs) |named, arch| {
         const dll = named orelse continue;
         const to = try std.fs.path.join(s.a, &.{ out, "dotnet", arch });
         if (!try s.dotnet(folder, &.{ "build", try std.fmt.allocPrint(s.a, "-p:PlatformTarget={s}", .{arch}) }, arch, std.fs.path.stem(dll), config, to)) return false;
-    };
+    }
     return true;
 }
 
@@ -766,8 +766,8 @@ fn cdylibOf(a: std.mem.Allocator, messages: []const u8) !?[]const u8 {
         for (target.kind) |k| if (std.mem.eql(u8, k, "cdylib")) {
             for (m.filenames) |f| if (std.ascii.endsWithIgnoreCase(f, ".dll")) {
                 made = f;
-            };
-        };
+            }
+        }
     }
     return made;
 }
@@ -835,7 +835,7 @@ fn others(s: Sdk, folder: []const u8, d: plugins.Definition, files: *std.ArrayLi
     } else {
         try s.wrong.print("{s}: {s}, named in " ++ plugins.file_name ++ ", isn't there\n", .{ folder, path });
         return false;
-    };
+    }
     for (given.items) |f| try files.append(s.a, .{ .path = f.path, .data = dir.readFileAlloc(s.io, f.from, s.a, .unlimited) catch |err| {
         try s.wrong.print("{s}: can't read {s}: {t}\n", .{ folder, f.from, err });
         return false;
@@ -889,7 +889,7 @@ fn pack(s: Sdk, folder: []const u8, d: plugins.Definition, to: []const u8) !?Pac
     } else {
         try s.wrong.print("{s}: {s}, named in " ++ plugins.file_name ++ ", isn't there\n", .{ folder, name });
         return null;
-    };
+    }
 
     var extras: std.ArrayList(lib_files.File) = .empty;
     var rest: std.ArrayList(lib_files.File) = .empty;
@@ -1052,7 +1052,7 @@ fn copyFolder(s: Sdk, sdk: []const u8, to: std.Io.Dir, name: []const u8) !bool {
     var it = from.iterate();
     while (try it.next(s.io)) |e| if (e.kind == .file) {
         try write(s.io, into, e.name, try from.readFileAlloc(s.io, e.name, s.a, .unlimited));
-    };
+    }
     return true;
 }
 

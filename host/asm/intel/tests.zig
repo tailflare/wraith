@@ -1,5 +1,3 @@
-//! Assembler and disassembler tests.
-
 const std = @import("std");
 const testing = std.testing;
 
@@ -351,7 +349,7 @@ fn roundTrip(code: []const u8, mode: disasm.Addresses) !void {
 
 fn isJunkBranch(bytes: []const u8, text: []const u8) bool {
     const branch = text[0] == 'j' or std.mem.startsWith(u8, text, "loop") or std.mem.startsWith(u8, text, "call");
-    // Only a rel8, so a prefix can put the target out of reach once it's encoded without it
+    // Only a rel8, so the target can be out of reach without the prefix
     const short_only = std.mem.startsWith(u8, text, "loop") or std.mem.startsWith(u8, text, "jecxz") or std.mem.startsWith(u8, text, "jcxz") or std.mem.startsWith(u8, text, "jrcxz");
     for (bytes) |b| switch (b) {
         0x67 => return true,
@@ -363,7 +361,7 @@ fn isJunkBranch(bytes: []const u8, text: []const u8) bool {
 }
 
 test isJunkBranch {
-    // From an ntdll's data: a rep prefix on a jecxz to the end of its reach
+    // From ntdll's data
     try testing.expect(isJunkBranch(&.{ 0xF3, 0xE3, 0x7F }, "jecxz 0x777fea46"));
     try testing.expect(isJunkBranch(&.{ 0x3E, 0xE2, 0x7F }, "loop 0x1000"));
     // A branch hint on a jcc is real code

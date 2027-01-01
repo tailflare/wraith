@@ -189,7 +189,7 @@ pub fn parse(a: std.mem.Allocator, temp: std.mem.Allocator, api: *const Api, tex
         found = d.kind.constant.value;
         full = d.name;
         count += 1;
-    };
+    }
     if (count != 1) return .{ .bad = .{ .count = count } };
     const value = try dyn.fill.make(a, &unit, variant, kind);
     dyn.fill.fill(a, value, found.?) catch |err| switch (err) {
@@ -278,7 +278,7 @@ fn check(d: Definition) ?Problem {
     for (p.preludes.slice()) |s| if (isSkry(s.slice()) or languageOf(s.slice()).len == 0) return .{ .no_language = s.slice() };
     for ([_]?[]const u8{ p.lua.optional(), p.js.optional() }, [_][]const u8{ lua, js }) |path, language| if (path) |x| {
         if (!std.ascii.eqlIgnoreCase(languageOf(x), language)) return .{ .wrong_language = .{ .path = x, .language = language } };
-    };
+    }
     for (p.supersedes.slice()) |x| {
         if (!isId(x.slice())) return .{ .bad_id = x.slice() };
         if (std.mem.eql(u8, x.slice(), d.id) or dependsOn(d, x.slice())) return .{ .supersedes_needed = x.slice() };
@@ -426,7 +426,7 @@ fn readIgnored(a: std.mem.Allocator, io: std.Io, dir: []const u8, ignored: *std.
         var parts = std.mem.tokenizeAny(u8, line, "/\\");
         while (parts.next()) |name| if (!std.mem.eql(u8, name, ".")) {
             folder = try std.fs.path.join(a, &.{ folder, name });
-        };
+        }
         try ignored.append(a, folder);
     }
 }
@@ -460,7 +460,7 @@ fn isMade(a: std.mem.Allocator, io: std.Io, dir: []const u8, plugin: *const W.Pl
         const path = try std.fs.path.resolve(a, &.{ dir, named orelse continue });
         if (std.Io.Dir.cwd().access(io, path, .{})) |_| return true else |_| {}
         names_any = true;
-    };
+    }
     return !names_any;
 }
 

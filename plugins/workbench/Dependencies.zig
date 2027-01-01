@@ -104,7 +104,7 @@ pub fn draw(x: *Dependencies, ui: Ui.View, value: W.Shown(W.Dependency)) void {
         for (x.plugins, 0..) |p, i| if (std.mem.eql(u8, p.id, id)) {
             at = @intCast(i);
             break :blk one.arena.allocator().dupe(u8, p.title) catch return;
-        };
+        }
         break :blk if (id.len > 0) id else "Pick a plugin";
     };
     if (!value.canSet()) {

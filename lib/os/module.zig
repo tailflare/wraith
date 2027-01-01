@@ -1,4 +1,4 @@
-//! Loaded exes and DLLs in this process, read from their PE headers.
+//! Loaded modules, from their PE headers.
 
 const std = @import("std");
 
@@ -19,17 +19,15 @@ fn handleOf(base: usize) F.HMODULE {
 const memory = @import("memory.zig");
 const atomic = @import("lib_atomic");
 
-/// The exe.
 pub fn mainBase() usize {
     return baseOf(L.GetModuleHandleW(null)).?;
 }
 
-/// The module this code's linked into.
 pub fn selfBase() usize {
     return containingBase(@intFromPtr(&selfBase)).?;
 }
 
-/// A loaded module by file name, like `kernel32.dll`. Doesn't allocate.
+/// By file name, like `kernel32.dll`. Doesn't allocate.
 pub fn findBase(name: []const u8) ?usize {
     var buf: [max_path:0]u16 = undefined;
     if (name.len >= buf.len) return null;
@@ -44,14 +42,14 @@ pub fn containingBase(at: usize) ?usize {
     return @intFromPtr(sys.Win32.System.Diagnostics.Debug.RtlPcToFileHeader(@ptrFromInt(at), &base) orelse return null);
 }
 
-/// Its file name, like `game.exe`, in `a`.
+/// The file name, like `game.exe`, in `a`.
 pub fn nameOf(a: std.mem.Allocator, base: usize) error{OutOfMemory}!?[]u8 {
     const path = try pathOf(a, base) orelse return null;
     defer a.free(path);
     return try a.dupe(u8, std.fs.path.basenameWindows(path));
 }
 
-/// In `a`. The exe's for a `base` of 0.
+/// In `a`. 0 is the exe.
 pub fn pathOf(a: std.mem.Allocator, base: usize) error{OutOfMemory}!?[]u8 {
     var usual: [max_path]u16 = undefined;
     const len = L.GetModuleFileNameW(handleOf(base), &usual[0], usual.len);
@@ -67,7 +65,7 @@ pub fn pathOf(a: std.mem.Allocator, base: usize) error{OutOfMemory}!?[]u8 {
 
 pub const Loaded = struct { base: usize, size: usize, path: []const u8 };
 
-/// Every one this process has, the exe first, in `a`, each path too.
+/// The exe first. All in `a`, paths too.
 pub fn list(a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]Loaded {
     const ToolHelp = sys.Win32.System.Diagnostics.ToolHelp;
     var it: @import("process.zig").Modules = try .init(std.os.windows.GetCurrentProcessId());
@@ -88,7 +86,7 @@ pub fn list(a: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]Loaded {
     return out.toOwnedSlice(a);
 }
 
-/// Whether `path` is in System32, or SysWOW64, like Windows' own DLLs.
+/// In System32 or SysWOW64, like Windows' own DLLs.
 pub fn inSystemTree(path: []const u8) bool {
     var buf: [max_path]u16 = undefined;
     const Information = sys.Win32.System.SystemInformation;
@@ -103,12 +101,12 @@ pub fn inSystemTree(path: []const u8) bool {
     return false;
 }
 
-/// Whether `path` came with a device's driver, like its overlay's DLLs.
+/// Came with a driver, like a GPU overlay's DLLs.
 pub fn isDrivers(path: []const u8) bool {
     return std.ascii.findIgnoreCase(path, "\\DriverStore\\FileRepository\\") != null;
 }
 
-/// Its optional header and section headers.
+/// Addresses of the optional and section headers.
 const Headers = struct {
     optional: usize,
     optional_len: u16,
@@ -144,7 +142,6 @@ pub fn imageSize(base: usize) error{InvalidImage}!usize {
     return try optionalU32(try headersOf(base), 56);
 }
 
-/// Null if it has none.
 pub fn entryPoint(base: usize) error{InvalidImage}!?usize {
     const rva = try optionalU32(try headersOf(base), 16);
     return if (rva == 0) null else base + rva;
@@ -200,27 +197,27 @@ pub fn section(base: usize, name: []const u8) error{InvalidImage}!?Section {
     return null;
 }
 
-/// The game's code: `.text`, or the first section that runs, as packers rename them.
+/// `.text`, or the first executable section, as packers rename them.
 pub fn code(base: usize) error{InvalidImage}!?Section {
     var it = try sections(base);
     var first: ?Section = null;
     while (it.next()) |s| if (s.executable) {
         if (std.mem.eql(u8, s.name(), ".text")) return s;
         if (first == null) first = s;
-    };
+    }
     return first;
 }
 
-/// The section that runs with `address` in it, as packers can split the code, or `code`.
+/// The executable section with `address`, as packers can split the code, or `code`.
 pub fn codeAt(base: usize, address: usize) error{InvalidImage}!?Section {
     var it = try sections(base);
     while (it.next()) |s| if (s.executable and address >= s.start and address - s.start < s.len) return s;
     return code(base);
 }
 
-/// The loader follows forwarders.
+/// Follows forwarders.
 pub fn findExport(base: usize, name: []const u8) ?usize {
-    // MSVC's decorated names are at most this
+    // MSVC's longest decorated name
     var buf: [4096:0]u8 = undefined;
     if (name.len > buf.len) return null;
     @memcpy(buf[0..name.len], name);
@@ -228,10 +225,10 @@ pub fn findExport(base: usize, name: []const u8) ?usize {
     return @intFromPtr(L.GetProcAddress(handleOf(base), buf[0..name.len :0].ptr) orelse return null);
 }
 
-/// The name of the export at `address`, from the module's memory. Null if it's only exported by number.
+/// From the module's memory. Null if only exported by number.
 pub fn exportAt(base: usize, address: usize) ?[]const u8 {
     const h = headersOf(base) catch return null;
-    // The export directory's the first there is, after more fields in PE32+
+    // The first directory. PE32+ has more fields before it
     const magic: *align(1) const u16 = @ptrFromInt(h.optional);
     const at = optionalU32(h, if (magic.* == 0x20B) 112 else 96) catch return null;
     if (at == 0 or !memory.isReadable(base + at, 40)) return null;
@@ -246,32 +243,32 @@ pub fn exportAt(base: usize, address: usize) ?[]const u8 {
     return std.mem.span(@as([*:0]const u8, @ptrFromInt(base + names[n])));
 }
 
-/// Null if it isn't all there.
+/// Null if not all readable.
 fn table(T: type, at: usize, len: usize) ?[]const T {
     if (at % @alignOf(T) != 0 or !memory.isReadable(at, len * @sizeOf(T))) return null;
     return @as([*]const T, @ptrFromInt(at))[0..len];
 }
 
-/// An export by number, for ones without a name.
+/// For exports without a name.
 pub fn findOrdinal(base: usize, ordinal: u16) ?usize {
     const f: *const fn (module: F.HMODULE, ordinal: usize) callconv(.winapi) ?*const anyopaque = @ptrCast(L.GetProcAddress);
     return @intFromPtr(f(handleOf(base), ordinal) orelse return null);
 }
 
-/// `name` in System32, loaded if it isn't, and left loaded.
+/// From System32. Stays loaded.
 pub fn systemBase(name: []const u8) error{ NameTooLong, LoadFailed }!usize {
     var buf: [max_path:0]u16 = undefined;
     const path = systemPath(&buf, name) orelse return error.NameTooLong;
     return baseOf(L.GetModuleHandleW(path)) orelse baseOf(L.LoadLibraryW(path)) orelse error.LoadFailed;
 }
 
-/// `name` from System32, if it's loaded, whatever else is loaded by that name.
+/// Only System32's, if it's loaded.
 pub fn systemLoaded(name: []const u8) ?usize {
     var buf: [max_path:0]u16 = undefined;
     return baseOf(L.GetModuleHandleW(systemPath(&buf, name) orelse return null));
 }
 
-/// Whole, so it's that exact file.
+/// In full, so it's that exact file.
 fn systemPath(buf: *[max_path:0]u16, name: []const u8) ?[*:0]const u16 {
     const dir = sys.Win32.System.SystemInformation.GetSystemDirectoryW(&buf[0], buf.len);
     if (dir == 0 or dir + 1 + name.len >= buf.len) return null;
@@ -281,10 +278,10 @@ fn systemPath(buf: *[max_path:0]u16, name: []const u8) ?[*:0]const u16 {
     return buf[0 .. dir + 1 + n :0].ptr;
 }
 
-/// `name` from `dll` as function pointer `T`, found on first use so the DLL isn't loaded early. Loads `dll` from System32 if needed.
+/// From System32, found on first use so the DLL isn't loaded early.
 pub fn lazy(comptime dll: []const u8, comptime name: []const u8, comptime T: type) ?T {
     const Found = struct {
-        // Named by all three, so each has its own address
+        // All three, so each has its own variable
         const key = .{ dll, name, T };
         var address: atomic.Value(usize) = .init(0);
     };
@@ -297,7 +294,7 @@ pub fn lazy(comptime dll: []const u8, comptime name: []const u8, comptime T: typ
     return @ptrFromInt(address);
 }
 
-/// Reports DLLs loading and unloading. Called inside the loader lock, so only take notes there. Doesn't report ones already loaded.
+/// Called in the loader lock, so only take notes there. Skips DLLs already loaded.
 pub const Watch = struct {
     ctx: ?*anyopaque,
     changed: *const fn (ctx: ?*anyopaque, change: Change) void,
@@ -308,12 +305,12 @@ pub const Watch = struct {
         base: usize,
         size: usize,
 
-        /// Like `dinput8.dll`, good only during the call.
+        /// Like `dinput8.dll`. Valid during the call.
         name: []const u16 = &.{},
 
         path: []const u16 = &.{},
 
-        /// Whether it's `dll`, in lower case, like `dinput8.dll`.
+        /// `dll` is in lower case, like `dinput8.dll`.
         pub fn is(c: *const Change, dll: []const u8) bool {
             if (c.name.len != dll.len) return false;
             for (c.name, dll) |a, b| if (a > 127 or std.ascii.toLower(@intCast(a)) != b) return false;
@@ -328,7 +325,7 @@ pub const Watch = struct {
         w.cookie = cookie;
     }
 
-    /// Once it returns, nothing's being told.
+    /// No call is in progress after.
     pub fn stop(w: *Watch) void {
         // Takes the loader lock, so it waits out a notification
         if (w.cookie) |c| _ = Native.LdrUnregisterDllNotification(c);
@@ -351,7 +348,7 @@ pub const Watch = struct {
 };
 
 pub const tests = struct {
-    /// The headers of an image with `all`, for tests.
+    /// Headers with the sections in `all`, for tests.
     pub fn fake(image: []align(8) u8, all: []const struct { name: []const u8, at: u32, len: u32, flags: u32 }) void {
         std.mem.writeInt(u16, image[0..2], 0x5A4D, .little);
         std.mem.writeInt(i32, image[0x3c..0x40], 0x40, .little);
@@ -405,12 +402,12 @@ pub const tests = struct {
     test "code is found by whether it runs, when a packer's renamed it" {
         var image: [0x200]u8 align(8) = @splat(0);
         const base = @intFromPtr(&image);
-        // Named as in Tales of Berseria, whose code is in both that run
+        // As in Tales of Berseria, with code in both executable sections
         fake(&image, &.{ .{ .name = ".tls", .at = 0x1000, .len = 0x100, .flags = 0x4000_0000 }, .{ .name = ".rdata", .at = 0x2000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".xdata", .at = 0x3000, .len = 0x100, .flags = 0x6000_0060 } });
         try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
         try testing.expectEqual(base + 0x3000, (try codeAt(base, base + 0x3010)).?.start);
         try testing.expectEqual(base + 0x2000, (try codeAt(base, base + 0x1010)).?.start);
-        // One that's named as usual is it, wherever it is
+        // `.text` wins, even if not first
         fake(&image, &.{ .{ .name = ".rdata", .at = 0x1000, .len = 0x100, .flags = 0x6000_0080 }, .{ .name = ".text", .at = 0x2000, .len = 0x100, .flags = 0x6000_0020 } });
         try testing.expectEqual(base + 0x2000, (try code(base)).?.start);
         fake(&image, &.{.{ .name = ".data", .at = 0x1000, .len = 0x100, .flags = 0x4000_0040 }});
@@ -451,7 +448,7 @@ pub const tests = struct {
 
     test "DLLs loading and unloading are told" {
         const Seen = struct {
-            /// It brings others with it.
+            /// It loads others too.
             loaded: [32]usize = @splat(0),
 
             unloaded: [32]usize = @splat(0),

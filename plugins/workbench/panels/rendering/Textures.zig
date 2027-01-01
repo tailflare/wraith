@@ -102,7 +102,7 @@ fn copy(p: *Textures) !void {
     for (p.all.items) |x| if (p.lets(&x)) {
         p.all.items[n] = x;
         n += 1;
-    };
+    }
     p.all.shrinkRetainingCapacity(n);
 }
 
@@ -157,7 +157,7 @@ fn draw(p: *Textures, d: Ui.Draw, all: Vec2f) void {
     p.top += area.wheel * high / 2;
     if (whole > all.y) if (d.scrollbar(1, .{ .x = all.x - Span.wide, .y = 0 }, .{ .x = Span.wide, .y = all.y }, p.top, all.y, whole)) |to| {
         p.top = @floatCast(to);
-    };
+    }
     p.top = std.math.clamp(p.top, 0, @max(whole - all.y, 0));
 
     const first: usize = @trunc(p.top / high);

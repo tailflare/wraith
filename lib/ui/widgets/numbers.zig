@@ -43,7 +43,7 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64)
     if (w.isTyping(me)) {
         if (w.typingBox(line)) |typing| if (read(typing, unit)) |typed| {
             to = allowed(range, typed);
-        };
+        }
         w.typed = true;
         return if (to != value) to else null;
     }
@@ -144,7 +144,7 @@ pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: 
     if (w.isTyping(me)) {
         if (w.typingBox(middle)) |typing| if (read(typing, unit)) |typed| {
             to = if (bounded) allowed(range, typed) else typed;
-        };
+        }
     } else {
         w.p.fill(middle, t.well);
         const s = w.item("value", middle, false);
@@ -160,7 +160,7 @@ pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: 
             w.grip.at = from + steps * step_drag;
             to = value + steps * by;
             w.typed = false;
-        };
+        }
         w.p.textIn(w.mono(12).in(t.text), middle, .center, figure(w, middle.w - 8, value, unit, by));
     }
     c.ImGui_PushItemFlag(c.ImGuiItemFlags_ButtonRepeat, true);

@@ -7,20 +7,19 @@ const arch = @import("host_asm");
 const Module = @import("Module.zig");
 const pages = @import("pages.zig");
 
-/// Turns down caves someone else is about to use, or ones out of reach of something.
 pub const Filter = struct {
     context: ?*const anyopaque = null,
     accept: *const fn (context: ?*const anyopaque, at: usize, len: usize) bool,
 };
 
-/// `min_len` free bytes within `arch.near_range` of `near` that `filter` doesn't turn down, or null.
+/// At least `min_len` bytes, within `arch.near_range` of `near`.
 pub fn findCodeCave(near: usize, min_len: usize, filter: ?Filter) ?usize {
     if (min_len == 0) return null;
 
     const module = Module.containing(near) catch return null;
     var it = module.sections() catch return null;
 
-    // Pad up front, real instructions can end in 0xCC bytes
+    // Real instructions before it can end in 0xCC bytes
     const required_run = min_len + 8;
 
     var current = it.next();
@@ -31,7 +30,7 @@ pub fn findCodeCave(near: usize, min_len: usize, filter: ?Filter) ?usize {
 
         const bytes: [*]const u8 = @ptrFromInt(sec.start);
 
-        // Skip NOP runs, compilers pad inside functions with them too
+        // No NOP runs, as compilers use them inside functions too
         var run_len: usize = 0;
         for (0..sec.len) |i| {
             run_len = if (bytes[i] == 0xCC) run_len + 1 else 0;
@@ -39,7 +38,6 @@ pub fn findCodeCave(near: usize, min_len: usize, filter: ?Filter) ?usize {
                 const cave = sec.start + i + 1 - min_len;
                 if (!isNear(cave, near)) continue;
                 if (usable(cave, min_len, filter)) return cave;
-                // Taken, so look for a whole new run after it
                 run_len = 0;
             }
         }
@@ -48,7 +46,7 @@ pub fn findCodeCave(near: usize, min_len: usize, filter: ?Filter) ?usize {
         const slack_start = sec.start + sec.len;
         var slack_end = std.mem.alignForward(usize, slack_start, pages.size);
         if (following) |next| slack_end = @min(slack_end, next.start);
-        // Slack can hold a few, so step past ones that are taken
+        // Slack can hold several caves
         var at = slack_start;
         while (at + min_len <= slack_end) : (at += 16) {
             if (isNear(at, near) and usable(at, min_len, filter)) return at;

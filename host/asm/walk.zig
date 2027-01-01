@@ -1,4 +1,4 @@
-//! Follows calls and jumps, nearest first, for an instruction touching an offset.
+//! Finds an access to an offset through calls and jumps, nearest first.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -7,14 +7,14 @@ const insn = @import("insn.zig");
 /// Instructions read of one function before it's given up on.
 const most_instructions = 4096;
 
-/// Further than one function's read. A branch past it goes to a part the compiler put elsewhere.
+/// Further branches go to a part the compiler put elsewhere.
 const far = most_instructions * 16;
 
 pub const Found = W.FoundAccess;
 
 /// `source.read(at, buf)` gives what's readable at `at`, up to `buf.len`.
 pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W.AccessSearch, mode: insn.Mode) error{OutOfMemory}!?Found {
-    // `function` is where the one it's part of starts, and `end` where that ends, if it was put elsewhere
+    // `function` is its function's start, and `end` that function's end, for a part placed elsewhere
     const Next = struct { at: usize, depth: u32, function: usize, end: usize = 0 };
     var queue: std.ArrayList(Next) = .empty;
     defer queue.deinit(a);
@@ -46,7 +46,7 @@ pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W
                         try queue.append(a, .{ .at = t, .depth = function.depth, .function = function.function });
                 },
                 .jump => {
-                    // Outside what's seen of this function, it's a tail call
+                    // A target outside the function is a tail call
                     if (target) |t| if ((t < function.at or t > @max(furthest, at)) and !(t >= function.function and t < function.end)) try follow(a, &queue, &seen, t, function.depth);
                     if (at >= furthest) break;
                 },
@@ -57,7 +57,7 @@ pub fn findAccess(a: std.mem.Allocator, source: anytype, start: usize, search: W
         }
         for (queue.items[parts..]) |*x| if (x.function == function.function and x.at != x.function) {
             x.end = at;
-        };
+        }
     }
     return null;
 }
@@ -68,7 +68,7 @@ const Chunk = struct {
     start: usize = 0,
     len: usize = 0,
 
-    /// What's readable at `address`, up to an instruction's most.
+    /// Up to the longest instruction.
     fn at(c: *Chunk, source: anytype, address: usize) []const u8 {
         if (address < c.start or address + 16 > c.start + c.len) {
             c.start = address;
@@ -80,7 +80,6 @@ const Chunk = struct {
     }
 };
 
-/// What a vtable's slot points to, if there's a vtable.
 fn slotIn(source: anytype, vtable: usize, slot: u32, mode: insn.Mode) ?usize {
     if (vtable == 0) return null;
     var buf: [8]u8 = undefined;
@@ -99,7 +98,6 @@ fn follow(a: std.mem.Allocator, queue: anytype, seen: *std.AutoHashMapUnmanaged(
 const tests = struct {
     const testing = std.testing;
 
-    /// Code at `base`, as the tests lay it out.
     const Bytes = struct {
         base: usize,
         code: []const u8,
@@ -126,7 +124,6 @@ const tests = struct {
         try testing.expectEqual(0x1020, found.address);
         try testing.expectEqual(0x1020, found.function);
         try testing.expectEqual(2, found.depth);
-        // A read of it isn't a write, and another offset isn't it
         try testing.expect(try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10 }, .x64) == null);
         try testing.expectEqual(0x1010, (try findAccess(testing.allocator, b, 0x1000, .{ .offset = 0x10, .reads = true, .writes = false }, .x64)).?.address);
     }

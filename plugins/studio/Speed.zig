@@ -116,7 +116,7 @@ const Row = struct {
         for (drivers) |d| for (d.fields.slice()) |f| if (std.mem.eql(u8, f.slice(), field)) {
             if (out.items.len > 0) try out.appendSlice(a, ", ");
             try out.appendSlice(a, d.title.slice());
-        };
+        }
         return out.items;
     }
 

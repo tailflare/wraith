@@ -142,7 +142,7 @@ fn spot(p: *Steps, a: std.mem.Allocator, ui: Ui.View) !void {
         var is_picked = t.draw == h.command;
         while (i + n < t.hits.len and isAlike(t, h, &t.hits[i + n])) : (n += 1) if (t.draw == t.hits[i + n].command) {
             is_picked = true;
-        };
+        }
         i += n;
         const step = &t.steps[h.pass];
         const is_depth = if (step.target) |x| x.depth else false;

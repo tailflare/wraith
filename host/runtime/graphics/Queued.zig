@@ -1,4 +1,4 @@
-//! Limits how many of the game's frames wait for the graphics card, on D3D9, D3D10 and D3D11. The render thread's, but for `letGo`.
+//! Limits how many of the game's frames wait for the graphics card, on D3D9, D3D10 and D3D11. Render thread, except `letGo`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,17 +12,16 @@ const D9 = os.sys.Win32.Graphics.Direct3D9;
 const Dxgi = os.sys.Win32.Graphics.Dxgi;
 const IUnknown = os.sys.Win32.System.Com.IUnknown;
 
-/// The most that can be asked for.
 pub const most = 3;
 
-/// How long a frame waits at most, as a lost device never finishes.
+/// The longest a frame waits, as a lost device never finishes.
 const longest = 100 * std.time.ns_per_ms;
 const nap = 300 * std.time.ns_per_us;
 
-/// What waiting takes, for the timings.
+/// Times the waits.
 time: ?*usage.timing.Record = null,
 
-/// A reset can come on another thread.
+/// A reset can be on another thread.
 lock: os.sync.Mutex = .{},
 on: On = .none,
 
@@ -33,7 +32,7 @@ const On = union(enum) {
     marks: Marks,
 };
 
-/// After each present, while the game has `device`. Null `frames` leaves it to the game.
+/// Call after each present. Null `frames` leaves it to the game.
 pub fn shown(q: *Queued, device: *const W.Device, frames: ?u32) void {
     q.lock.lock();
     defer q.lock.unlock();
@@ -50,7 +49,7 @@ pub fn shown(q: *Queued, device: *const W.Device, frames: ?u32) void {
     }
 }
 
-/// Before the device is reset, or gone.
+/// Call before the device is reset or destroyed.
 pub fn letGo(q: *Queued) void {
     q.lock.lock();
     defer q.lock.unlock();
@@ -81,14 +80,14 @@ fn begin(device: *const W.Device) ?On {
     }
 }
 
-/// Windows' own limit, for devices that have it.
+/// Uses Windows' own limit, on devices that have it.
 fn Set(comptime Device: type) type {
     return struct {
         const Self = @This();
 
         device: *Device,
 
-        /// The game's.
+        /// The game's limit.
         was: u32,
 
         /// Takes the reference to `device`.
@@ -112,11 +111,10 @@ fn Set(comptime Device: type) type {
     };
 }
 
-/// For a D3D9 device without it: a mark after each frame, which the graphics card reaches as it finishes that one.
+/// For D3D9 devices without a limit: a query after each frame, done once the card finishes it.
 const Marks = struct {
     all: [most + 1]*D9.IDirect3DQuery9,
 
-    /// How many frames were marked.
     count: u64 = 0,
 
     fn begin(device: *D9.IDirect3DDevice9) ?Marks {
@@ -124,11 +122,11 @@ const Marks = struct {
         for (&m.all, 0..) |*to, i| if (!com.ok(device.CreateQuery(.D3DQUERYTYPE_EVENT, to))) {
             for (m.all[0..i]) |x| _ = x.Release();
             return null;
-        };
+        }
         return m;
     }
 
-    /// Marks this frame, and waits for the one `n` before it. False if the device is lost.
+    /// Marks this frame and waits for the one `n` before. False if the device is lost.
     fn wait(m: *Marks, n: u32) bool {
         if (!com.ok(m.all[@intCast(m.count % m.all.len)].Issue(D9.D3DISSUE_END))) return false;
         m.count += 1;
@@ -179,7 +177,7 @@ const tests = struct {
         try testing.expect(com.ok(one.GetMaximumFrameLatency(&was)));
         var q: Queued = .{};
         q.shown(&device, 1);
-        // The game's
+        // The game sets its own
         _ = one.SetMaximumFrameLatency(5);
         q.shown(&device, 1);
         var now: u32 = 0;

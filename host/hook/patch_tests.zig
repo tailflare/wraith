@@ -1,4 +1,4 @@
-//! Code written over the game's, in place or out beside it.
+//! Tests patches in place and beside the code.
 
 const std = @import("std");
 const asm_ = @import("host_asm");
@@ -13,7 +13,6 @@ const finish = tests.finish;
 const gone = tests.gone;
 const subTarget = tests.subTarget;
 
-/// `mov eax, 1` and `ret` in a page of its own, so the bytes are known.
 fn returnsOne() !os.memory.PageSlice {
     const page = try os.memory.allocAny(64);
     @memset(page, 0xCC);
@@ -95,7 +94,7 @@ test "a replacing mid hook can't go under others" {
     try testing.expectError(error.AlreadyHooked, Hook.createMid(@intFromPtr(&subTarget), quiet, 5, .{}));
 }
 
-/// `mov eax, 1`, `add eax, 100`, `add eax, 1` three times, `ret`: returns 104, from 5, 3, 3, 3 and 3 byte instructions.
+/// `mov eax, 1`, `add eax, 100`, `add eax, 1` three times, `ret`: returns 104. Instructions are 5, 3, 3, 3 and 3 bytes.
 /// Near the exe if possible, for caves.
 fn sums() !os.memory.PageSlice {
     const page = try os.memory.allocNear(@intFromPtr(&subTarget), 64) orelse try os.memory.allocAny(64);
@@ -108,7 +107,6 @@ fn sums() !os.memory.PageSlice {
 const Code = struct {
     bytes: []const u8,
 
-    /// Asks for a cave when built in place.
     cave: bool = false,
 
     fn build(context: ?*anyopaque, site: Hook.InjectSite, out: []u8) anyerror!usize {
@@ -190,7 +188,7 @@ test "replace goes in place, or as an inject, and only over whole instructions" 
     // mov eax, 2 fits over mov eax, 1
     var fits: Code = .{ .bytes = &.{ 0xB8, 0x02, 0x00, 0x00, 0x00 } };
     try expectReplaced(try Patch.replace(at, fits.of(), .{}, .{}), .patch, 105, f);
-    // Plus add eax, 2 doesn't, so the add 100 after still runs
+    // Adding add eax, 2 doesn't fit, so the add 100 still runs
     var longer: Code = .{ .bytes = &.{ 0xB8, 0x02, 0x00, 0x00, 0x00, 0x83, 0xC0, 0x02 } };
     try expectReplaced(try Patch.replace(at, longer.of(), .{ .expect = "B8 01 00 00 00" }, .{}), .hook, 107, f);
     // xor eax, eax over the first two, by size
@@ -224,7 +222,7 @@ test "expect takes asm, and covers what it matched" {
     try testing.expect(problem.diagnostic.message().len > 0);
 }
 
-/// `mov eax, [rip+data]`, if it reaches from there.
+/// `mov eax, [rip+data]`, if the data is in reach.
 const ReadData = struct {
     data: usize,
 
@@ -301,7 +299,7 @@ const GroupRead = struct {
     data: []const mem.Placement,
     offset: usize = 0,
 
-    /// NOPs after it, to make it too big for a cave.
+    /// NOPs that make it too big for a cave.
     pad: usize = 0,
 
     broken: bool = false,
@@ -403,7 +401,7 @@ test "replaceAll moves code out of place to data that can only go far" {
         mem.Placement.tiers = if (near) .initOne(.near) else .initMany(&.{ .far, .anywhere });
         var data: [1]mem.Placement = undefined;
         var read: GroupRead = .{ .data = &data };
-        // 8 bytes, room for it in place
+        // 8 bytes, so it fits in place
         const code = [_]Patch.Code{.{ .address = at, .build = read.of(), .replace = .{ .size = 8 } }};
         var made: [1]Patch.Replacement = undefined;
         var failure: Patch.Failure = .{};
@@ -439,7 +437,7 @@ test "replaceAll leaves nothing when one fails" {
     try testing.expectEqual(1, failure.index);
     try testing.expectEqual(0, (try registry.found(testing.allocator, 0, std.math.maxInt(usize))).len);
     try testing.expectEqual(104, @as(*const NoArgs, @ptrCast(page_a.ptr))());
-    // Its inject is gone, so the code there is free again
+    // Its inject is gone, so the code is free again
     var again: [1]Patch.Replacement = undefined;
     try Patch.replaceAll(&.{.{ .len = 8 }}, code[0..1], .{}, .{}, &data, &again, &failure);
     destroyAll(&again, &data);
@@ -450,7 +448,7 @@ test "an inject frees the spot it was given when it can't go in" {
     const page = try sums();
     defer os.memory.free(page);
     const target = @intFromPtr(page.ptr);
-    // A patch takes the address and places nothing, so the spot has its arena to itself
+    // The patch places no code, so the placement has its arena to itself
     const p = try Patch.create(target, &.{ 0xB8, 0x2A, 0x00, 0x00, 0x00 }, .{}, .{});
     defer p.destroy();
     const spot = try mem.Placement.place(.{ .target = target, .code = 64, .jump = false });

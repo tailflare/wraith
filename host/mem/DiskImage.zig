@@ -1,4 +1,4 @@
-//! A module's code from its file, laid out as if loaded, for code hooked before our snapshot. The caller reads the file.
+//! A module's code from its file, as if loaded. For code hooked before our snapshot.
 
 const DiskImage = @This();
 
@@ -27,7 +27,7 @@ const reloc_dir = 5;
 const rel_highlow = 3;
 const rel_dir64 = 10;
 
-/// `file` is the module's file, loaded at `base`. Keeps the same code sections `CodeSnapshot` copies.
+/// `file` is the contents of the module loaded at `base`.
 pub fn fromFile(allocator: std.mem.Allocator, file: []const u8, base: usize) Error!DiskImage {
     var self: DiskImage = .{ .allocator = allocator };
     errdefer self.deinit();
@@ -72,7 +72,7 @@ pub fn find(self: *const DiskImage, start: usize, len: usize) ?[*]const u8 {
     return null;
 }
 
-/// Don't move it until `uninstall`.
+/// Must not move until `uninstall`.
 pub fn install(self: *DiskImage) void {
     if (self.installed) return;
     current.store(self, .release);
@@ -92,7 +92,7 @@ fn provide(start: usize, len: usize) ?[*]const u8 {
     return image.find(start, len);
 }
 
-/// Moves absolute addresses from the preferred base to where it loaded.
+/// From the preferred base to the loaded one.
 fn relocate(self: *DiskImage, file: []const u8, pe: Headers, base: usize) void {
     const delta = base -% pe.image_base;
     if (delta == 0) return;
@@ -193,7 +193,6 @@ const Headers = struct {
         return if (rva == 0 or len == 0) null else .{ .rva = rva, .size = len };
     }
 
-    /// Where an RVA's bytes are in the file.
     fn fileOffset(self: Headers, file: []const u8, rva: u32) ?usize {
         for (0..self.section_count) |i| {
             const h = self.section(file, i) catch return null;
@@ -222,7 +221,7 @@ const tests = struct {
         defer image.deinit();
         const text = try main.code();
         const copy = image.find(text.start, text.len).?[0..text.len];
-        // Nothing in a test hooks its own code, so with relocations done it's the same as live
+        // Tests don't hook their own code, so this matches the live code
         const live = @as([*]const u8, @ptrFromInt(text.start))[0..text.len];
         var differ: usize = 0;
         for (copy, live) |a, b| differ += @intFromBool(a != b);

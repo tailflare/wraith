@@ -1,4 +1,4 @@
-//! The game's shaders for an API that sets each by itself, until they're freed.
+//! The game's shaders for an API that sets each separately, until they're freed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -7,7 +7,7 @@ const Program = @import("Program.zig");
 const Shaders = @import("Shaders.zig");
 const W = @import("wraith").Wraith;
 
-/// Each is an `Of`, a COM interface or a `u64` handle. `Holder` is `Noticed` or `Released`.
+/// `Of` is a COM interface or a `u64` handle. `Holder` is `Noticed` or `Released`.
 pub fn Programs(comptime Of: type, comptime Holder: fn (type, type) type) type {
     return struct {
         const Self = @This();
@@ -16,7 +16,6 @@ pub fn Programs(comptime Of: type, comptime Holder: fn (type, type) type) type {
         shaders: Shaders,
         made: Made,
 
-        /// Frames shown.
         frame: os.atomic.Value(u32) = .init(1),
 
         const Made = Holder(Of, Shader);
@@ -55,23 +54,22 @@ pub fn Programs(comptime Of: type, comptime Holder: fn (type, type) type) type {
             try p.made.add(object, .{ .it = .{ .handle = handleOf(object) }, .stage = .{ .stage = stage, .code = its } });
         }
 
-        /// `object`'s, noting one made before Wraith came. Good for as long as the caller has it.
+        /// Adds one from before Wraith attached. Valid while the caller has `object`.
         pub fn see(p: *Self, object: Object, stage: W.ShaderStage) ?*Program {
             if (p.made.find(handleOf(object))) |s| return &s.it;
             p.add(object, stage, null) catch return null;
             return &(p.made.find(handleOf(object)) orelse return null).it;
         }
 
-        /// One draw had these.
+        /// Counts a draw for each.
         pub fn drew(p: *Self, all: []const ?*Program) void {
             const frame = p.frame.load(.monotonic);
             for (all) |one| if (one) |x| {
                 x.used(frame);
                 _ = x.draws.fetchAdd(1, .monotonic);
-            };
+            }
         }
 
-        /// The game's frame is over.
         pub fn endFrame(p: *Self) void {
             _ = p.frame.fetchAdd(1, .monotonic);
             if (!root.counting.load(.monotonic)) return;
@@ -80,7 +78,7 @@ pub fn Programs(comptime Of: type, comptime Holder: fn (type, type) type) type {
             Program.endFrames(&p.made.all);
         }
 
-        /// In `a`. Any thread.
+        /// Any thread.
         pub fn list(p: *Self, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
             p.made.lock.lockShared();
             defer p.made.lock.unlockShared();

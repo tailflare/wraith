@@ -1,4 +1,4 @@
-//! Adds which pixels each D3D11 draw writes to `Lists`, by drawing it again into a target of ours, or a copy of the depth if it writes no color.
+//! Adds which pixels each D3D11 draw writes to `Lists`, by drawing it again into our target or a copy of the depth.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,7 +15,7 @@ const Lists = root.Lists;
 const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 const Spots = @This();
 
-/// Where `csSpots` has what it's given, `before` right after `drawn`.
+/// `csSpots`' bindings. `before` comes right after `drawn`.
 const At = root.shaders.dxbc.csSpotsDepthAt;
 
 comptime {
@@ -37,27 +37,27 @@ context: *D.ID3D11DeviceContext,
 shares: *d3d11.Device,
 lists: *Lists,
 
-/// Their texture.
+/// Has `lists`.
 texture: *D.ID3D11Texture2D,
 
 into: *Uav,
 
-/// Which draw, for `packs`.
+/// The draw to add, for `packs`.
 adding: *D.ID3D11Buffer,
 
-/// For one sample a pixel and for more, of what's drawn, then the same of depths.
+/// Colors with one sample and with more, then the same for depths.
 packs: [4]*D.ID3D11ComputeShader,
 
-/// For what has no pixel shader.
+/// For draws with no pixel shader.
 flat: *D.ID3D11PixelShader,
 
-/// Makes whatever's written 0, without the shader's alpha to coverage and with it.
+/// Make draws write 0, without the shader's alpha to coverage and with it.
 blends: [2]*D.ID3D11BlendState,
 
-/// For `canvases`, as a game can record on any thread.
+/// Guards `canvases`, as games record on any thread.
 lock: os.sync.Mutex = .{},
 
-/// What's drawn into, one of each shape.
+/// One of each shape.
 canvases: std.ArrayList(Canvas) = .empty,
 
 pub const Shape = struct {
@@ -102,13 +102,12 @@ pub const Canvas = struct {
     }
 };
 
-/// Whether it can have the compute shaders.
 fn isSupported(device: *D.ID3D11Device) bool {
     const level = device.GetFeatureLevel();
     return @backingInt(level) >= @backingInt(@as(@TypeOf(level), .D3D_FEATURE_LEVEL_11_0));
 }
 
-/// With its lists empty. Unsupported on an older card.
+/// Unsupported on older cards.
 pub fn create(a: std.mem.Allocator, d: *d3d11.Device, room: Lists.Room) root.Error!*Spots {
     const device = d.device;
     if (!isSupported(device)) return error.Unsupported;
@@ -147,7 +146,6 @@ pub fn hold(s: *Spots) *Spots {
     return s;
 }
 
-/// Lets go of a reference.
 pub fn drop(s: *Spots) void {
     if (!s.refs.release()) return;
     s.lists.release();
@@ -163,20 +161,19 @@ pub fn drop(s: *Spots) void {
     s.a.destroy(s);
 }
 
-/// Empties its lists, for another frame.
 pub fn clear(s: *Spots) Failure!void {
     var zeros: [4]u32 = @splat(0);
     s.context.ClearUnorderedAccessViewUint(s.into, &zeros[0]);
     s.lists.clear();
 }
 
-/// Has a copy of what's been added in the lists.
+/// Gives the lists a copy of what was added.
 pub fn finish(s: *Spots) root.Error!void {
     var why: root.Unsupported = undefined;
     s.lists.it = try s.shares.share(s.context, .{ .handle = @intFromPtr(s.texture), .states = .{ .all = .{ .access = 0 } } }, .{}, &why);
 }
 
-/// Makes what's written 0, only in the channels of `mask`.
+/// Makes draws write 0, only in the channels of `mask`.
 pub fn makeBlend(device: *D.ID3D11Device, covers: bool, mask: u8) Failure!*D.ID3D11BlendState {
     var desc: D.D3D11_BLEND_DESC = .{ .AlphaToCoverageEnable = sys.of(covers) };
     desc.RenderTarget[0] = .{
@@ -194,7 +191,7 @@ pub fn makeBlend(device: *D.ID3D11Device, covers: bool, mask: u8) Failure!*D.ID3
     return out;
 }
 
-/// What the game has set where ours goes. With references.
+/// The game's state that ours replaces. Holds references.
 const Theirs = struct {
     targets: [most_targets]?*Target = @splat(null),
     depth: ?*Depth = null,
@@ -210,12 +207,12 @@ const Theirs = struct {
     written: ?*Uav = null,
     constants: ?*D.ID3D11Buffer = null,
 
-    /// How many of `targets`, which `unordered` come after.
+    /// The slots of `targets`. `unordered` come after them.
     fn count(t: *const Theirs) u32 {
         var n: u32 = 0;
         for (t.targets, 1..) |x, i| if (x != null) {
             n = @intCast(i);
-        };
+        }
         return n;
     }
 
@@ -241,7 +238,7 @@ const Theirs = struct {
     }
 
     fn putBack(t: *Theirs, cx: *D.ID3D11DeviceContext) void {
-        // Their counts go on from where they are
+        // Leave the views' counters as they are
         const goes_on: [most_targets]u32 = @splat(std.math.maxInt(u32));
         cx.CSSetShader(t.compute, null, 0);
         cx.CSSetConstantBuffers(At.lists, 1, @ptrCast(&t.constants));
@@ -257,7 +254,6 @@ const Theirs = struct {
     }
 };
 
-/// Of what `view` shows. Null for what isn't a 2D texture.
 pub fn shapeOf(view: anytype) ?Shape {
     const is_depth = @TypeOf(view) == *Depth;
     var it: *D.ID3D11Resource = undefined;
@@ -295,9 +291,9 @@ fn canvasOf(s: *Spots, shape: Shape) Failure!Canvas {
     return c;
 }
 
-/// As `theirs`, but nothing's written.
+/// Like `theirs`, but writes nothing.
 pub fn onlyTests(device: *D.ID3D11Device, theirs: ?*D.ID3D11DepthStencilState) Failure!*D.ID3D11DepthStencilState {
-    // As D3D11 has it if it isn't set
+    // D3D11's default
     var desc: D.D3D11_DEPTH_STENCIL_DESC = .{ .DepthEnable = sys.of(true), .DepthFunc = .D3D11_COMPARISON_LESS };
     if (theirs) |x| x.GetDesc(&desc);
     desc.DepthWriteMask = .D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -309,7 +305,7 @@ pub fn onlyTests(device: *D.ID3D11Device, theirs: ?*D.ID3D11DepthStencilState) F
 
 const Added = Lists.Added;
 
-/// Adds what the draw that `again.run()` does would write. `outputs` are its pixel shader's, if known. Puts the game's state back.
+/// Adds what the draw in `again.run()` would write. `outputs` are its pixel shader's, if known. Puts the game's state back.
 pub fn add(s: *Spots, cx: *D.ID3D11DeviceContext, outputs: ?u8, again: anytype) root.Error!Added {
     var theirs: Theirs = .of(cx);
     defer theirs.putBack(cx);
@@ -345,7 +341,7 @@ pub fn add(s: *Spots, cx: *D.ID3D11DeviceContext, outputs: ?u8, again: anytype) 
     return s.pack(cx, shape, &.{canvas.view});
 }
 
-/// What `again` leaves in a copy of the depth `view` shows, and what that had. The caller's.
+/// The depth after `again`, drawn on a copy, and the one before. The caller releases them.
 fn drawDepth(s: *Spots, cx: *D.ID3D11DeviceContext, view: *Depth, shape: Shape, again: anytype) root.Error![2]*D.ID3D11ShaderResourceView {
     const from: DepthPart = try .of(view, shape);
     defer from.drop();
@@ -368,9 +364,8 @@ fn drawDepth(s: *Spots, cx: *D.ID3D11DeviceContext, view: *Depth, shape: Shape, 
     return out;
 }
 
-/// What a depth's view shows.
 pub const DepthPart = struct {
-    /// With a reference.
+    /// Has a reference.
     texture: *D.ID3D11Resource,
 
     as: dxgi.Seen,
@@ -410,12 +405,11 @@ pub const DepthPart = struct {
         com.release(p.texture);
     }
 
-    /// The subresource its layer `l` is.
+    /// The subresource of layer `l`.
     pub fn layer(p: *const DepthPart, l: usize) u32 {
         return p.level + (p.first + @as(u32, @intCast(l))) * p.levels;
     }
 
-    /// One just like it.
     fn make(p: *const DepthPart, device: *D.ID3D11Device) Failure!*D.ID3D11Texture2D {
         var desc = p.shape.desc(p.as.copy, .{ .D3D11_BIND_SHADER_RESOURCE = true, .D3D11_BIND_DEPTH_STENCIL = true });
         var out: *D.ID3D11Texture2D = undefined;
@@ -423,7 +417,7 @@ pub const DepthPart = struct {
         return out;
     }
 
-    /// To draw into what `make` gave.
+    /// For drawing into a texture from `make`.
     fn target(p: *const DepthPart, device: *D.ID3D11Device, texture: *D.ID3D11Texture2D) Failure!*Depth {
         var desc: D.D3D11_DEPTH_STENCIL_VIEW_DESC = .{ .Format = p.format };
         if (p.shape.samples > 1) {
@@ -454,7 +448,7 @@ pub fn firstLayer(device: *D.ID3D11Device, texture: *D.ID3D11Texture2D, format: 
     return out;
 }
 
-/// Adds what `views` show: what was drawn, or a depth as it was drawn and before.
+/// `views` are what was drawn, or a depth after the draw and before it.
 fn pack(s: *Spots, cx: *D.ID3D11DeviceContext, shape: Shape, views: []const *D.ID3D11ShaderResourceView) root.Error!Added {
     const it = try s.lists.add(shape.width, shape.height, shape.samples);
     s.run(cx, s.packFor(views.len, shape.samples), &it, views);
@@ -465,7 +459,7 @@ pub fn packFor(s: *const Spots, views: usize, samples: u32) *D.ID3D11ComputeShad
     return s.packs[(views - 1) * 2 + @intFromBool(samples > 1)];
 }
 
-/// Adds `it` with a `csSpots`. What the context had for one is gone.
+/// `by` is a `csSpots` shader. Overwrites the context's compute state.
 pub fn run(s: *Spots, cx: *D.ID3D11DeviceContext, by: *D.ID3D11ComputeShader, it: *const Lists.Adding, views: []const *D.ID3D11ShaderResourceView) void {
     cx.UpdateSubresource(@ptrCast(s.adding), 0, null, @ptrCast(@constCast(&it.how)), 0, 0);
     cx.CSSetShader(by, null, 0);

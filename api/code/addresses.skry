@@ -1,18 +1,18 @@
 namespace Wraith;
 
-/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, where its one instance is. On a `[Virtual]` trait, where its table is.
+/// Where a function or static is, like `At(x86: game.exe + 0x10, x64: Sig("48 8B ?? ??", Rip))`. On a struct, its one instance. On a `[Virtual]` trait, its table.
 [Locates, On(fn, static, struct, trait)]
 attribute At { location: expr }
 
-/// Code that matches these bytes, `??` for any, then each step from there in turn.
+/// Code matching these bytes, `??` for any, then each step in turn.
 [On(At, Patch, Inject)]
 attribute Sig { pattern: string, steps: []attribute }
 
-/// Code that points at this text, in UTF-8 or UTF-16, then each step from there in turn.
+/// Code that points at this UTF-8 or UTF-16 text, then each step in turn.
 [On(At, Patch, Inject)]
 attribute Str { text: string, steps: []attribute }
 
-/// The table of this C++ class, like `ed9::Application`. Its functions are pointers in it, one after another.
+/// This C++ class's vtable, like `ed9::Application`. Its functions are pointers in a row.
 [On(At, Patch, Inject)]
 attribute Class { name: string, steps: []attribute }
 
@@ -20,11 +20,11 @@ attribute Class { name: string, steps: []attribute }
 [On(Sig, Str)]
 attribute Rip {}
 
-/// Through a jmp or call there, for thunks.
+/// Follows a jmp or call there, for thunks.
 [On(Sig, Str)]
 attribute Follow {}
 
-/// Where the 32-bit relative offset there points.
+/// Follows the 32-bit relative offset there.
 [On(Sig, Str)]
 attribute Rel32 {}
 
@@ -32,15 +32,15 @@ attribute Rel32 {}
 [On(Sig, Str)]
 attribute Function {}
 
-/// The address the instruction there uses outright.
+/// The absolute address in the instruction there.
 [On(Sig, Str)]
 attribute Abs {}
 
-/// So many bytes on.
+/// Adds this many bytes.
 [On(Sig, Str, Class)]
 attribute Add { bytes: expr }
 
-/// It may match more than once, and the first is meant.
+/// Uses the first of several matches.
 [On(Sig, Str, Class)]
 attribute FirstMatch {}
 
@@ -48,11 +48,11 @@ attribute FirstMatch {}
 [On(Sig, Str, Class)]
 attribute Module { name: string }
 
-/// In this section, like `.text`, and not any.
+/// Searches only this section, like `.text`.
 [On(Sig, Str)]
 attribute Section { name: string }
 
-/// In these copies of the code only.
+/// Searches only these copies of the code.
 [On(Sig, Str)]
 attribute Sources { from: []CodeSource }
 
@@ -71,7 +71,7 @@ error AddressError {
     Unreadable,
 }
 
-/// A name for one call, before every other.
+/// A name for one call, used before any other.
 struct AddressName {
     name: string,
     address: usize,
@@ -79,7 +79,6 @@ struct AddressName {
 
 enum AddressKind { function, data }
 
-/// A name and its current address.
 struct NamedAddress {
     name: string,
     location: string,
@@ -89,22 +88,21 @@ struct NamedAddress {
 
     address: ?usize,
 
-    /// Whether it's code or data. Null if it wasn't found.
     kind: ?AddressKind,
 
-    /// Why it isn't anywhere, else empty.
+    /// Why it has no address, or empty.
     problem: string,
 
-    /// Another plugin already uses the name, so only its own plugin sees this one.
+    /// Another plugin already uses the name, so this one only works for its own.
     hidden: bool,
 }
 
 /// Names for places in the game, usable in location text and asm. This plugin's names win, then the player's, then others'.
 trait Addresses {
-    /// Where `name` is, like `Example.Camera.zoom`.
+    /// Like `Example.Camera.zoom`.
     fn get(name: string) AddressError!usize;
 
-    /// Where `location` is now.
+    /// The current address of `location`.
     fn find(location: string, names: []const AddressName) AddressError!usize;
 
     /// Names `location`, replacing this plugin's earlier one, until removed.
@@ -116,9 +114,9 @@ trait Addresses {
     /// The name of `address`, or text like `game.exe+0x1234`. Null if it has neither.
     fn nameOf(address: usize) ?string;
 
-    /// Every name containing `part`, case ignored, in order, each looked for now.
+    /// Names containing `part`, ignoring case, in order. Looks each up now.
     fn list(part: string) []const NamedAddress;
 
-    /// Changes when an answer may have changed, like when a DLL loads. Not for text that reads memory.
+    /// Changes when an address may have, like when a DLL loads. Not for text that reads memory.
     fn changes() u32;
 }

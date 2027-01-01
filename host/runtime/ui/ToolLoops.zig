@@ -38,7 +38,7 @@ pub fn open(s: *ToolLoops, id: []const u8, owner: []const u8, title: []const u8)
     for (s.all.items) |x| if (std.mem.eql(u8, x.id, id)) {
         x.open += 1;
         return x;
-    };
+    }
     try s.all.ensureUnusedCapacity(s.a, 1);
     const record = try usage.timing.find(owner, .frame, title);
     const node = try record.top();

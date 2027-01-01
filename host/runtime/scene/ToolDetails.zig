@@ -142,7 +142,7 @@ fn describe(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) error
     var on_tab: usize = 0;
     for (all) |one| if (std.mem.eql(u8, one.tab, tab) and subject.fits(p, one)) {
         on_tab += 1;
-    };
+    }
     for (all) |one| {
         defer one.leave();
         if (!std.mem.eql(u8, one.tab, tab) or !subject.fits(p, one)) continue;
@@ -153,7 +153,7 @@ fn describe(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) error
                 for (picks) |pick| if (subject.fitsPick(p, one, pick)) {
                     its[n] = pick;
                     n += 1;
-                };
+                }
                 break :picks .{ .picks = its[0..n] };
             },
         };

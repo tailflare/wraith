@@ -42,7 +42,7 @@ test "awaited futures are reused, so nothing's allocated once it's warm" {
     try f.init(counting.allocator(), .{ .workers = 2 });
     defer f.deinit();
     const io = f.io();
-    // So a task's spare while the last finishes
+    // Repeated, so there's a spare task as the last finishes
     for (0..3) |_| {
         var all: [4]Io.Future(u32) = undefined;
         for (&all, 0..) |*a, i| a.* = io.async(double, .{@as(u32, @intCast(i))});
@@ -59,7 +59,7 @@ test "awaited futures are reused, so nothing's allocated once it's warm" {
 const Counting = struct {
     mutex: Io.Mutex = .init,
     count: u32 = 0,
-    // Read and written under the mutex, with a sleep between, so losing the lock would lose counts
+    // Sleeps between reading and writing, so a broken lock would lose counts
     fn add(c: *Counting, io: Io, times: u32) Io.Cancelable!void {
         for (0..times) |_| {
             try c.mutex.lock(io);
@@ -129,7 +129,6 @@ const Spinning = struct {
     io: Io,
     stopped: Atomic(bool) = .init(false),
 
-    // Till its task's cancelled
     fn spin(s: *Spinning) void {
         while (true) {
             s.io.checkCancel() catch break;
@@ -172,7 +171,6 @@ const Outer = struct {
     inner: Forever = .{},
     fn run(o: *Outer, io: Io) Io.Cancelable!void {
         var fut = io.async(Forever.run, .{ &o.inner, io });
-        // Cancelling this await passes it on to the future
         return fut.await(io);
     }
 };
@@ -337,7 +335,7 @@ fn writePipe(io: Io, file: Io.File) !void {
     try file.writeStreamingAll(io, "hello");
 }
 
-/// Unblocks the pipe if the test's stuck, so it fails rather than hangs.
+/// Unblocks the pipe if the test is stuck, so it fails instead of hanging.
 fn watchdog(write: F.HANDLE, done: *Atomic(bool)) void {
     for (0..500) |_| {
         if (done.load(.acquire)) return;
@@ -429,14 +427,14 @@ test "thousands of tasks, reusing fibers" {
     }
     try testing.expectEqual(5000, n.load(.acquire));
 
-    // First enough at once to go past the number it keeps, then one at a time, each on the last one's stack
+    // First enough at once to exceed `max_idle`, then one at a time, each on the last one's stack
     var gate: Io.Event = .unset;
     var held: Io.Group = .init;
     for (0..20) |_| held.async(io, waitFor, .{ io, &gate, &n });
     while (n.load(.acquire) < 5020) atomic.spinLoopHint();
     gate.set(io);
     try held.await(io);
-    // Any can be going back still, and the last to is on top
+    // Tasks may still be going back to the idle list
     while (!areAllBack(&f)) atomic.spinLoopHint();
     try testing.expectEqual(8, f.idle_count);
     const fiber = f.idle.?.fiber.handle;
@@ -452,7 +450,6 @@ fn waitFor(io: Io, gate: *Io.Event, n: *Atomic(u32)) void {
     gate.waitUncancelable(io);
 }
 
-/// Every task there is has gone back.
 fn areAllBack(f: *Fibers) bool {
     f.pool_lock.lock();
     defer f.pool_lock.unlock();
@@ -516,7 +513,7 @@ test "one task's calls that block, one after another, don't make a thread each" 
     var made: u32 = 0;
     var at = f.blocking.slots;
     while (at) |s| : (at = s.next) made += 1;
-    // One can still be going back to wait as the next call comes, with another starting
+    // One can still be going idle as the next call comes, so another starts
     try testing.expect(made <= 4);
 }
 
@@ -562,7 +559,7 @@ const OffFiber = struct {
 
     fn run(o: *OffFiber) void {
         o.task = threadId();
-        // Each comes back without the home stack growing
+        // The home stack doesn't grow
         for (0..1000) |_| o.f.runOffFiber(o, note);
     }
 };
@@ -577,7 +574,7 @@ test "off-fiber work runs on the task's own thread, outside any task" {
     try testing.expectEqual(1000, o.runs);
     try testing.expect(!o.in_task);
     try testing.expect(!o.other_thread);
-    // A thread runs it itself, and isn't a worker
+    // A normal thread runs it directly, and isn't a worker
     try testing.expect(!f.onWorker());
     o.task = threadId();
     o.in_task = false;
@@ -595,10 +592,9 @@ const Here = struct {
     fn run(h: *Here) void {
         h.in_task = h.f.inTask();
         h.threads[0] = threadId();
-        // Sleeping parks it, and it comes back to this thread
+        // Sleeping parks the task, and it comes back to this thread
         h.f.io().sleep(.fromMilliseconds(2), .awake) catch {};
         h.threads[1] = threadId();
-        // Blocking work moves to another thread, then this comes back
         h.f.runBlocking(h, mark);
         h.f.runHere(h, inner);
     }
@@ -607,7 +603,6 @@ const Here = struct {
         h.threads[2] = threadId();
     }
 
-    // Already a task, so straight away
     fn inner(h: *Here) void {
         h.nested = h.f.inTask() and threadId() == h.threads[0];
     }
@@ -631,19 +626,17 @@ test "runHere runs a task on this thread, which waits through its parks" {
 const Metered = struct {
     runs: Atomic(u32) = .init(0),
 
-    /// Slow, so one that's told of after its task is done is missed.
+    /// Slow, so a run reported after its task is done gets missed.
     fn add(ctx: *anyopaque, _: u64) void {
         const m: *Metered = @ptrCast(@alignCast(ctx));
         os.thread.sleepMs(5);
         _ = m.runs.fetchAdd(1, .monotonic);
     }
 
-    /// Four runs at least, either side of three sleeps.
     fn child(io: Io) void {
         for (0..3) |_| io.sleep(.fromMilliseconds(1), .awake) catch {};
     }
 
-    /// Two runs at least, as it waits for the child.
     fn parent(f: *Fibers, m: *Metered) void {
         f.setMeter(.{ .ctx = m, .add = add });
         const io = f.io();
@@ -681,12 +674,12 @@ const Listed = struct {
         return error.TimedOut;
     }
 
-    /// Its stack is still valid, and so is its timing.
+    /// The task's stack and timing are still valid.
     fn look(l: *Listed, at: *const Fibers.Context) void {
         const sp: usize = @intCast(if (@hasField(Fibers.Context, "Rsp")) at.Rsp else at.Esp);
         const ip: usize = @intCast(if (@hasField(Fibers.Context, "Rip")) at.Rip else at.Eip);
         const here = @intFromPtr(at);
-        // On x86 it's the stack of `park`'s caller, so just above it
+        // On x86 this is the stack of `park`'s caller, so just above it
         l.looked = os.memory.isExecutable(ip) and @max(here, sp) - @min(here, sp) < 0x10000;
     }
 };
@@ -773,7 +766,6 @@ test "a group of our own is waited for by several, cancelled, and used again" {
     try testing.expectEqual(5, o.cancelled.load(.acquire));
     try testing.expectEqual(53, o.ran.load(.acquire));
 
-    // Not cancelled now
     try o.group.start(&f, &o, Grouped.one);
     o.group.wait(&f);
     try testing.expectEqual(54, o.ran.load(.acquire));
@@ -828,7 +820,6 @@ test "a task a thread runs stays on it, cancelled just as it's woken" {
         const thread = try os.thread.spawn("test", &x, Woken.run);
         while (!x.waiting.load(.acquire)) os.thread.sleepMs(1);
         os.thread.sleepMs(1);
-        // Queued for its thread, which is likely still to get to it
         x.go.set();
         x.group.cancel(&f);
         thread.join();
@@ -876,7 +867,6 @@ const Threaded = struct {
     fn run(t: *Threaded) void {
         t.threads[0] = threadId();
         t.f.runOnThread(t, body);
-        // Still cancelled only once
         t.f.io().checkCancel() catch return;
         t.threads[2] = threadId();
     }
@@ -891,7 +881,6 @@ const Threaded = struct {
         io.sleep(.fromSeconds(1000), .awake) catch {
             t.cancelled = true;
         };
-        // Only cancelled once, so it can still wait while ending
         io.sleep(.fromMilliseconds(1), .awake) catch return;
         t.runs += 1;
     }
@@ -936,7 +925,7 @@ test "alarms ring in turn, and not once taken back" {
     var count: Atomic(u32) = .init(0);
     var ringers: [8]Ringer = undefined;
     for (&ringers, 0..) |*r, i| r.* = .{ .at = i, .rung = &rung, .count = &count };
-    // Out of order, the fourth and last taken back
+    // Out of order. The fourth and last are cancelled
     for ([_]u64{ 60, 20, 80, 1000, 40, 120, 100, 5000 }, &ringers) |ms, *r| try f.setAlarm(&r.alarm, ms * std.time.ns_per_ms);
     try testing.expect(f.takeAlarm(&ringers[3].alarm));
     try testing.expect(f.takeAlarm(&ringers[7].alarm));
@@ -957,7 +946,6 @@ const Crowd = struct {
         c.f.runBlocking(c, meet);
     }
 
-    /// Holds its thread until all of them arrive.
     fn meet(c: *Crowd) void {
         _ = c.inside.fetchAdd(1, .acq_rel);
         for (0..500) |_| {
@@ -1011,7 +999,6 @@ test "one task's asked to stop, before it starts or as it goes" {
         }
         group.wait(&f);
         try testing.expect(s.cancelled.load(.acquire) == 1 and s.stop.isAsked());
-        // With nothing to stop
         s.stop.ask(&f);
     }
 }

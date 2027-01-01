@@ -356,7 +356,7 @@ pub fn info(c: *const Component, a: Allocator, now: ?dyn.Value, applied: W.Appli
         const value = l.as.shown(x) orelse continue;
         const is_default = if (l.in(first)) |was| dyn.equal(x, was) catch false else false;
         try values.append(a, try l.as.info(a, value, is_default, .game));
-    };
+    }
     return .{
         .name = try Field.copied(a, c.name),
         .label = try Field.copied(a, c.label),

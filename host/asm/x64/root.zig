@@ -1,5 +1,3 @@
-//! x64 backend.
-
 const std = @import("std");
 
 pub const bits = 64;

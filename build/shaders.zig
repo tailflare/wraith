@@ -1,4 +1,4 @@
-//! Compiles `lib/gpu`'s shaders for each API, with reflection as JSON, and makes `compiled.zig` to embed them. Warnings are errors.
+//! Compiles `lib/gpu`'s shaders for each API, and embeds them in `compiled.zig`. Warnings are errors.
 //! `shaders <Slang's DLLs> <DXC's DLLs> <folder of .slang> <out>`
 
 const std = @import("std");
@@ -8,7 +8,7 @@ const W = @import("wraith").Wraith;
 const Target = struct { as: W.ShaderTarget, profile: []const u8 };
 
 const targets = [_]Target{
-    // Which has no way to ask a texture's size, so D3D10 and 11 change the sampler instead
+    // Can't query a texture's size, so D3D10 and 11 change the sampler
     .{ .as = .dxbc, .profile = "sm_4_0" },
     .{ .as = .dxil, .profile = "sm_6_0" },
     .{ .as = .spirv, .profile = "sm_6_0" },
@@ -28,7 +28,7 @@ fn in(comptime kind: []const u8) W.ShaderDefine {
     return .{ .name = .from("FROM"), .value = .from(kind) };
 }
 
-/// `entry` in `file`, and its name with `defines`. `spots` are for where compute is, `ours` for our own device.
+/// `spots` is for targets with compute, `ours` for our own device.
 const Shader = struct { file: []const u8 = "draw.slang", entry: []const u8, name: ?[]const u8 = null, defines: []const W.ShaderDefine = &.{}, on: enum { most, spots, d3d9, ours } = .most };
 
 const shaders = [_]Shader{
@@ -110,14 +110,14 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// The register or binding of all `reflection` says a file has. SPIR-V's constants are pushed, so they have none.
+/// Registers or bindings. SPIR-V's constants are push constants, so they have none.
 fn writePlaces(a: std.mem.Allocator, w: *std.Io.Writer, reflection: []const u8) !void {
     const Said = struct { parameters: []const struct { name: []const u8, binding: ?struct { index: u32 = 0 } = null } };
     const said = try std.json.parseFromSliceLeaky(Said, a, reflection, .{ .ignore_unknown_fields = true });
     for (said.parameters) |p| if (p.binding) |b| try w.print("        pub const @\"{s}\" = {d};\n", .{ p.name, b.index });
 }
 
-/// What `reflection` says a vertex shader reads from its vertex, if it has one.
+/// A vertex shader's, if any.
 fn writeInputs(a: std.mem.Allocator, w: *std.Io.Writer, name: []const u8, reflection: []const u8) !void {
     const Of = struct { scalarType: []const u8 = "" };
     const Field = struct { name: []const u8, semanticName: []const u8 = "", semanticIndex: u32 = 0, binding: ?struct { index: u32 = 0 } = null, type: struct { scalarType: []const u8 = "", elementType: ?Of = null } };

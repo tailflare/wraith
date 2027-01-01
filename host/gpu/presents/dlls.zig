@@ -1,10 +1,9 @@
-//! Loaded graphics DLLs, and the wrappers among them, like DXVK and ReShade.
+//! Lists loaded graphics DLLs and the wrappers among them, like DXVK and ReShade.
 
 const std = @import("std");
 
 const os = @import("lib_os");
 
-/// Graphics APIs' DLLs, and names wrappers load under.
 const names = [_][]const u8{
     "ddraw.dll",      "d3d8.dll",      "d3d9.dll",      "d3d10.dll",      "d3d10_1.dll",
     "d3d10core.dll",  "d3d11.dll",     "d3d12.dll",     "dxgi.dll",       "opengl32.dll",
@@ -21,7 +20,7 @@ pub const Known = enum {
     wine,
     enb,
 
-    /// In the description or product name, whatever the case.
+    /// Text in the description or product name, ignoring case.
     const markers = [_]struct { Known, []const u8 }{
         .{ .dxvk, "dxvk" },
         .{ .d3d8to9, "d3d8to9" },
@@ -67,7 +66,7 @@ pub const Dll = struct {
         return !d.system or d.known != null;
     }
 
-    /// What it is, like `dxvk, "DXVK", version 2.4.0.0`.
+    /// Like `dxvk, "DXVK", version 2.4.0.0`.
     pub fn format(d: *const Dll, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (d.known) |k| try w.print("{t}", .{k}) else try w.writeAll(if (d.system) "Windows'" else "not from Windows");
         const info = d.info orelse return w.writeAll(", no version resource");
@@ -88,7 +87,7 @@ pub const Report = struct {
         r.* = undefined;
     }
 
-    /// Like `"d3d8.dll"`.
+    /// `name` is like `"d3d8.dll"`.
     pub fn find(r: *const Report, name: []const u8) ?*const Dll {
         for (r.dlls) |*d| if (std.ascii.eqlIgnoreCase(d.name, name)) return d;
         return null;

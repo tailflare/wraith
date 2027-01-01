@@ -1,4 +1,4 @@
-//! Every place in the game's memory that Wraith or a plugin uses, and whose. What looks for space asks here first.
+//! What Wraith and plugins use in the game's memory. Check here before taking space.
 
 const std = @import("std");
 const sys = @import("lib_os");
@@ -8,28 +8,24 @@ pub const Kind = enum {
     /// Code a hook replaced, or a hooked pointer.
     hook,
 
-    /// Bytes written over the game's.
     patch,
 
-    /// Code we put somewhere.
     code,
 
-    /// A plugin's memory.
     memory,
 
     /// A small jump to code that's far away, or its pointer.
     relay,
 
-    /// Padding of the game's that we keep things in.
+    /// Padding in the game, filled by us.
     cave,
 
-    /// Somewhere a plugin's about to write.
+    /// About to be written by a plugin.
     reserved,
 };
 
-/// Who's asking.
 pub const Who = struct {
-    /// The plugin's id, or a script's of the project.
+    /// A plugin's id, or a project script's.
     id: []const u8,
 
     /// Whose memory it can write in. All the project's scripts share theirs.
@@ -45,7 +41,7 @@ pub const Claim = struct {
     len: usize,
     kind: Kind,
 
-    /// Its `Who.id`, or for memory its `Who.plugin`. Empty for Wraith's own.
+    /// `Who.id`, or `Who.plugin` for memory. Empty for Wraith.
     owner: []const u8,
 
     fn overlaps(c: *const Claim, start: usize, len: usize) bool {
@@ -59,12 +55,12 @@ pub const Claim = struct {
 
 const gpa = usage.heap.named("claims");
 
-/// Taken last, after any other.
+/// Taken after any other lock.
 var lock: sys.sync.Mutex = .{};
 
 var claims: std.ArrayList(*Claim) = .empty;
 
-/// Claims a place, or `error.Claimed` if it can't be shared with what's there.
+/// `error.Claimed` if the range can't be shared.
 pub fn add(kind: Kind, start: usize, len: usize, who: Who) error{ OutOfMemory, Claimed }!*Claim {
     const c = try gpa.create(Claim);
     errdefer gpa.destroy(c);
@@ -88,7 +84,6 @@ pub fn drop(c: *Claim) void {
     gpa.destroy(c);
 }
 
-/// Whether nothing's claimed there.
 pub fn isFree(start: usize, len: usize) bool {
     lock.lock();
     defer lock.unlock();
@@ -110,7 +105,7 @@ pub fn blocker(a: std.mem.Allocator, kind: Kind, start: usize, len: usize, who: 
     return try copy(a, blocking(kind, start, len, who) orelse return null);
 }
 
-/// Those that overlap, allocated with `a`.
+/// Gives the claims that overlap, allocated with `a`.
 pub fn found(a: std.mem.Allocator, start: usize, len: usize) error{OutOfMemory}![]Claim {
     lock.lock();
     defer lock.unlock();
@@ -130,7 +125,6 @@ fn blocking(kind: Kind, start: usize, len: usize, who: Who) ?*const Claim {
     return null;
 }
 
-/// Whether a new claim can go over `c`.
 fn shares(kind: Kind, start: usize, len: usize, who: Who, c: *const Claim) bool {
     const mine = std.mem.eql(u8, c.owner, if (c.kind == .memory) who.plugin else who.id);
     return switch (kind) {
@@ -157,7 +151,7 @@ const tests = struct {
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        // Nothing reads what's there
+        // Nothing reads it
         const at = 0x1000;
         const reserved = try add(.reserved, at, 5, .of("a"));
         try testing.expect(!isFree(at + 4, 8));

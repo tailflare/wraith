@@ -261,7 +261,7 @@ fn look(gpa: Allocator, path: []const u8, why: Why) error{OutOfMemory}!*Found {
                 f.is = .missing;
                 if (std.fs.path.dirname(path)) |up| if (cwd().statFile(io, up, .{})) |stat| {
                     f.has_parent = stat.kind == .directory;
-                } else |_| {};
+                } else |_| {}
             },
             else => f.problem = try a.dupe(u8, said(err)),
         }

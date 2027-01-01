@@ -1,5 +1,5 @@
-//! Runs a program's tests, or every eighth from the first with `--part=0/8`.
-//! With `--alone` no other program runs any meanwhile.
+//! Runs all tests, or every eighth with `--part=0/8`.
+//! With `--alone`, no other test program runs meanwhile.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (listen) try serve(init) else runAll(init);
 }
 
-/// What tests start ends with this process, even when it crashes. Zig waits for those to say what happened.
+/// Ends processes tests started, even in a crash. Zig would wait on them.
 fn endWithUs() void {
     if (builtin.os.tag != .windows) return;
     const win = struct {
@@ -72,7 +72,6 @@ fn endWithUs() void {
     _ = win.AssignProcessToJobObject(job, win.GetCurrentProcess());
 }
 
-/// How many of the program's tests are in this part.
 fn count() usize {
     const all = builtin.test_functions.len;
     return if (all <= part) 0 else (all - part - 1) / parts + 1;
@@ -82,7 +81,7 @@ fn testAt(i: usize) std.builtin.TestFn {
     return builtin.test_functions[part + i * parts];
 }
 
-/// Runs what the build asks for, by its place in this part.
+/// By index in this part.
 fn serve(init: std.process.Init.Minimal) !void {
     var in_room: [4096]u8 = undefined;
     var out_room: [4096]u8 = undefined;
@@ -127,8 +126,8 @@ fn serve(init: std.process.Init.Minimal) !void {
     };
 }
 
-/// Waits till this can run beside what's running. Its turn ends with the process.
-/// Each `test_started` starts `--test-timeout` over, so the wait isn't counted.
+/// Waits for its turn, which lasts until the process ends.
+/// Resends `test_started`, so waiting doesn't count as a timeout.
 fn takeTurn(server: *std.zig.Server) !Io.File {
     var room: [Io.Dir.max_path_bytes]u8 = undefined;
     const path = try std.fmt.bufPrint(&room, "{s}/tests.lock", .{cache_dir orelse return error.NoCacheDir});

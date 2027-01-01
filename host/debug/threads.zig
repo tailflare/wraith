@@ -1,5 +1,3 @@
-//! Lists, inspects and freezes the process's threads.
-
 const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
@@ -11,12 +9,10 @@ const stops = @import("stops.zig");
 
 const gpa = usage.heap.named("debugger");
 
-/// Whose doing something is.
 pub const By = struct {
-    /// What `leave` is told once it's gone.
+    /// Passed to `leave` when the owner goes.
     owner: *const anyopaque,
 
-    /// Its plugin's id.
     plugin: []const u8,
 };
 
@@ -31,7 +27,7 @@ var held: std.ArrayList(Held) = .empty;
 
 pub const Error = error{ OutOfMemory, InvalidThread, Busy };
 
-/// Oldest first, allocated with `a`.
+/// Oldest first.
 pub fn list(a: std.mem.Allocator) error{OutOfMemory}![]W.ThreadInfo {
     var out: std.ArrayList(W.ThreadInfo) = .empty;
     var each: os.thread.Each = .{};
@@ -82,7 +78,7 @@ pub fn hold(thread: u32, by: By) Error!void {
         };
         errdefer one.let();
         if (!stops.stops_ours and stops.isOurs(os.thread.startOf(one.handle))) return error.InvalidThread;
-        // Whoever waits for what exceptions read would wait for it
+        // Otherwise whoever waits on `reading` waits for it too
         if (!reading.isAny()) return held.appendAssumeCapacity(.{ .thread = thread, .by = by.owner, .one = one });
         one.let();
         os.thread.sleepMs(1);
@@ -96,7 +92,7 @@ pub fn let(thread: u32) void {
     drop(find(thread) orelse return);
 }
 
-/// Every one of `owner`'s, or all there are.
+/// All if null.
 pub fn letAll(owner: ?*const anyopaque) void {
     lock.lock();
     defer lock.unlock();
@@ -125,7 +121,6 @@ pub fn callStack(a: std.mem.Allocator, thread: u32) error{OutOfMemory}![]usize {
     }
 }
 
-/// Null if it's gone, busy or this one.
 pub fn registers(thread: u32) ?W.Cpu {
     const one = os.freeze.one(thread) catch return null;
     defer one.let();
@@ -180,7 +175,7 @@ const tests = struct {
             c.stop.store(true, .release);
             t.join();
         }
-        // Or it's never joined, if this fails
+        // Otherwise it's never joined if this fails
         defer letAll(null);
         while (c.id.load(.acquire) == 0) os.thread.yield();
         const id = c.id.load(.acquire);

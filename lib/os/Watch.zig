@@ -1,4 +1,4 @@
-//! Changes in any number of folders and below them, told through one completion port. One thread waits, any adds and removes.
+//! Watches folders and all below them through one completion port. One thread waits, any adds and removes.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -15,7 +15,7 @@ const Watch = @This();
 gpa: Allocator,
 port: F.HANDLE,
 
-/// Over `folders` and `next`.
+/// Guards `folders` and `next`.
 lock: sync.Mutex = .{},
 folders: std.ArrayList(*Folder) = .empty,
 next: u64 = 1,
@@ -33,20 +33,19 @@ const Folder = struct {
 
 pub const Error = error{ OutOfMemory, Unwatchable };
 
-/// Whether changes at `path`, from the watched folder, don't count.
+/// Changes to ignore. `path` is from the watched folder.
 pub const Skips = fn (path: []const u8) bool;
 
 pub const Event = union(enum) {
-    /// Something in the folder with this key changed.
+    /// The changed folder's key.
     changed: u64,
 
-    /// Only what it `Skips` did.
+    /// Only ignored changes.
     skipped,
 
-    /// The folder with this key can't be watched, like when it's deleted. It's removed.
+    /// Can't be watched any more, like when deleted, so it's removed.
     lost: u64,
 
-    /// `stop` was called.
     stopped,
 
     timeout,
@@ -66,7 +65,7 @@ pub fn deinit(w: *Watch) void {
         f.gone = true;
         pending += 1;
     }
-    // Each cancelled read still completes, after which its buffer is free
+    // Cancelled reads still complete, and use their buffers until then
     while (pending > 0) : (pending -= 1) {
         var bytes: u32 = 0;
         var key: usize = 0;
@@ -82,7 +81,7 @@ pub fn deinit(w: *Watch) void {
     _ = F.CloseHandle(w.port);
 }
 
-/// Watches `path` and below it. Returns its key.
+/// And all below it. Returns its key.
 pub fn add(w: *Watch, path: []const u8, skips: ?*const Skips) Error!u64 {
     const wide = try sys.wide(w.gpa, path) orelse return error.Unwatchable;
     defer w.gpa.free(wide);
@@ -112,14 +111,13 @@ pub fn add(w: *Watch, path: []const u8, skips: ?*const Skips) Error!u64 {
     return f.key;
 }
 
-/// Stops watching the folder with `key`.
 pub fn remove(w: *Watch, key: u64) void {
     w.lock.lock();
     defer w.lock.unlock();
     for (w.folders.items) |f| if (f.key == key and !f.gone) {
         f.gone = true;
         _ = IO.CancelIoEx(f.handle, &f.ov);
-    };
+    }
 }
 
 /// Wakes `wait`. Any thread.
@@ -127,7 +125,7 @@ pub fn stop(w: *Watch) void {
     _ = IO.PostQueuedCompletionStatus(w.port, 0, 0, null);
 }
 
-/// Waits up to `ms`, or until something happens with null.
+/// Null waits forever.
 pub fn wait(w: *Watch, ms: ?u32) Event {
     while (true) {
         var bytes: u32 = 0;
@@ -146,13 +144,13 @@ pub fn wait(w: *Watch, ms: ?u32) Event {
         if (got and arm(f)) return if (counts) .{ .changed = f.key } else .skipped;
         const lost = f.key;
         f.gone = true;
-        // A read still pending completes later, else it's freed now
+        // A pending read completes later, else free it now
         if (!got or !sys.ok(IO.CancelIoEx(f.handle, &f.ov))) w.drop(f);
         return .{ .lost = lost };
     }
 }
 
-/// Whether any of what's in its buffer isn't skipped. An empty one means too much changed to list.
+/// An empty buffer means too many changes to list.
 fn isCounted(f: *const Folder, bytes: u32) bool {
     const skips = f.skips orelse return true;
     if (bytes == 0) return true;
@@ -160,7 +158,7 @@ fn isCounted(f: *const Folder, bytes: u32) bool {
     while (true) {
         const one: *const FileSystem.FILE_NOTIFY_INFORMATION = @ptrCast(@alignCast(&f.buffer[at]));
         const wide = @as([*]const u16, @ptrCast(&one.FileName))[0 .. one.FileNameLength / 2];
-        // A path Windows allows, as UTF-8
+        // The longest path, as UTF-8
         var path: [32767 * 3]u8 = undefined;
         if (wide.len > 32767 or !skips(path[0..std.unicode.wtf16LeToWtf8(&path, wide)])) return true;
         if (one.NextEntryOffset == 0) return false;
@@ -174,12 +172,12 @@ fn arm(f: *Folder) bool {
     return sys.ok(FileSystem.ReadDirectoryChangesW(f.handle, &f.buffer, f.buffer.len, sys.of(true), what, null, &f.ov, null));
 }
 
-/// Takes it out of `folders` and frees it. Under the lock.
+/// Also frees it. Call with the lock.
 fn drop(w: *Watch, f: *Folder) void {
     for (w.folders.items, 0..) |x, i| if (x == f) {
         _ = w.folders.swapRemove(i);
         break;
-    };
+    }
     w.free(f);
 }
 

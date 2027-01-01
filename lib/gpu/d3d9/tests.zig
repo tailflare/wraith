@@ -1,4 +1,4 @@
-//! Tests a D3D9 game that resets, and how its draws are timed.
+//! Tests a D3D9 game's resets and draw timings.
 
 const std = @import("std");
 const os = @import("lib_os");

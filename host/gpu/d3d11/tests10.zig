@@ -1,4 +1,4 @@
-//! What's recorded of D3D10 devices of our own, as if they were a game's.
+//! Tests recording on our own D3D10 devices, as if they were a game's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,7 +22,7 @@ const color: u32 = 0xFF302010;
 const magenta: u32 = 0xFFFF00FF;
 const cleared: u32 = 0xFF00FF00;
 
-/// A triangle over all of the frame, whose pixels are its texture's.
+/// Draws a triangle over the whole frame with a texture.
 const Game = struct {
     chain: devices.d3d10.SwapChain,
     observer: *Observer,
@@ -38,9 +38,8 @@ const Game = struct {
         return of(chain, observer);
     }
 
-    /// With Wraith there before its device, which makes that a 10.1 one.
+    /// Starts Wraith before the device is made, so it becomes a 10.1 one.
     fn initEarly() !Game {
-        // Loads D3D10
         const first: devices.d3d10.SwapChain = try .create();
         defer first.destroy();
         const observer: *Observer = try .create(testing.allocator);
@@ -103,7 +102,6 @@ const Game = struct {
         d.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     }
 
-    /// Into the frame, and gives a pixel of it.
     fn drawn(g: *Game) !u32 {
         const c = &g.chain;
         try c.paint(.{ 0, 1, 0, 1 });
@@ -149,7 +147,7 @@ test "D3D10's textures and shaders are listed until they're freed, with how ofte
 
     root.counting.store(true, .monotonic);
     g.bind();
-    // D3D10 has other functions once it's drawn, which are found at the next frame
+    // D3D10 swaps its functions after a draw, and we find them at the next frame
     _ = try g.drawn();
     g.step();
     g.chain.device.UpdateSubresource(@ptrCast(g.texture), 0, null, @constCast(&color), 4, 0);
@@ -164,7 +162,6 @@ test "D3D10's textures and shaders are listed until they're freed, with how ofte
 test "a marked D3D10 texture or shader is drawn flat, or not at all, and a replaced one as ours, though it was bound before" {
     var g: Game = try .init();
     defer g.deinit();
-    // Never again after this
     g.bind();
     const replaced = &g.observer.d3d10.seen.replaced;
     var one: ?*Replaced.One = null;
@@ -198,7 +195,6 @@ test "a marked D3D10 texture or shader is drawn flat, or not at all, and a repla
         defer com.release(now.?);
         try testing.expectEqual(g.ps, now.?);
     }
-    // Ours is let go of once the game binds its own again
     const again = &g.observer.d3d10.swaps.again;
     try testing.expectEqual(1, again.items.len);
     g.bind();
@@ -309,7 +305,7 @@ test "what a D3D10 texture has as each pass that draws into it ends" {
     var targets: [2]?*D.ID3D10RenderTargetView = @splat(null);
     for (&targets, [_]*D.ID3D10Texture2D{ into, other }) |*to, t| try check(g.chain.device.CreateRenderTargetView(@ptrCast(t), null, @ptrCast(to)));
     defer for (targets) |t| com.release(t.?);
-    // It has other functions once it's drawn
+    // D3D10 swaps its functions after a draw
     g.bind();
     _ = try g.drawn();
     g.step();
@@ -400,7 +396,6 @@ fn expectWrites(g: *Game, is_10_1: bool) !void {
     var state: *D.ID3D10DepthStencilState = undefined;
     try check(c.CreateDepthStencilState(&tests, &state));
     defer com.release(state);
-    // It has other functions once it's drawn
     g.bind();
     _ = try g.drawn();
     g.step();
@@ -431,7 +426,7 @@ fn expectWrites(g: *Game, is_10_1: bool) !void {
             c.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             c.VSSetShader(g.vs);
             c.OMSetDepthStencilState(state, 0);
-            // Only the depth, then behind that, then in front with no pixel shader, then as near
+            // Only the depth, then behind it, then in front with no pixel shader, then at the same depth
             for ([_]struct { f32, usize, u32 }{ .{ 0.5, 2, 0 }, .{ 0.75, 1, 2 }, .{ 0.25, 3, 2 }, .{ 0.25, 0, 2 } }) |x| {
                 const at, const shader, const count = x;
                 var port: D.D3D10_VIEWPORT = .{ .Width = 70, .Height = 6, .MinDepth = at, .MaxDepth = at };
@@ -455,7 +450,7 @@ fn expectWrites(g: *Game, is_10_1: bool) !void {
         try f.finish(&.{});
         const lists = uses.taking.takeLists() orelse return error.NoLists;
         defer lists.release();
-        // D3D10.0 can't copy a multisampled depth, so its first can't be told
+        // D3D10.0 can't copy a multisampled depth, so what its first draw writes isn't known
         const is_told = samples == 1 or is_10_1;
         const wanted = [_][]const bool{if (is_told) left.wrote[0] else &.{}} ++ left.wrote[1..].*;
         try left.expectSpots(device, lists, f, .{ 70, 6 }, &left.spots, &wanted, if (is_told) 9 + 10 + 2 else 10 + 2);

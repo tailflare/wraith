@@ -1,4 +1,4 @@
-//! What a game's D3D9 device has set, put back once we've drawn with its fixed functions.
+//! Saves a game's D3D9 state while we draw with fixed functions.
 
 const os = @import("lib_os");
 const root = @import("../root.zig");
@@ -24,10 +24,10 @@ pub const Vertex = extern struct {
     pub const format = D.D3DFVF_XYZRHW | D.D3DFVF_DIFFUSE | D.D3DFVF_TEX1;
 };
 
-/// Null until it's entered. It holds what the game has set, so free it before a reset.
+/// Null until the first `enter`. Holds what the game has set, so free it before a reset.
 block: ?Block = null,
 
-/// A state block, and the offsets of vertex buffers, which one keeps from when it's made.
+/// Blocks don't capture vertex buffer offsets again, so they're saved here.
 pub const Block = struct {
     it: *D.IDirect3DStateBlock9,
     offsets: [16]u32 = @splat(0),
@@ -87,14 +87,14 @@ pub fn letGo(s: *State) void {
     s.block = null;
 }
 
-/// Has the device draw all over `target`, `width` by `height`. Give what it gives to `leave`.
+/// Sets up drawing on all of `target`. Pass the result to `leave`.
 pub fn enter(s: *State, d: *D.IDirect3DDevice9, target: *D.IDirect3DSurface9, width: u32, height: u32) Failure!Targets {
     if (s.block) |*b| try b.capture(d) else s.block = try .create(d);
     const theirs: Targets = .of(d);
     _ = d.SetRenderTarget(0, target);
     for (1..4) |i| if (theirs.color[i] != null) {
         _ = d.SetRenderTarget(@intCast(i), null);
-    };
+    }
     _ = d.SetDepthStencilSurface(null);
     var view: D.D3DVIEWPORT9 = .{ .Width = width, .Height = height, .MaxZ = 1 };
     _ = d.SetViewport(&view);
@@ -104,11 +104,11 @@ pub fn enter(s: *State, d: *D.IDirect3DDevice9, target: *D.IDirect3DSurface9, wi
 
 pub fn leave(s: *State, d: *D.IDirect3DDevice9, theirs: *const Targets) void {
     theirs.restore(d);
-    // Last, as the viewport changes with the target
+    // Last, as setting the target changes the viewport
     s.block.?.apply(d);
 }
 
-/// What the game draws on, which a state block doesn't hold.
+/// The game's targets, which a state block doesn't hold.
 pub const Targets = struct {
     color: [4]?*D.IDirect3DSurface9 = @splat(null),
     depth: ?*D.IDirect3DSurface9 = null,
@@ -125,22 +125,22 @@ pub const Targets = struct {
     }
 
     pub fn restore(t: *const Targets, d: *D.IDirect3DDevice9) void {
-        // The first can't be none
+        // The first can't be null
         for (t.color, 0..) |c, i| if (c != null or i != 0) {
             _ = d.SetRenderTarget(@intCast(i), c);
-        };
+        }
         _ = d.SetDepthStencilSurface(t.depth);
         for (t.color) |c| if (c) |s| com.release(s);
         if (t.depth) |s| com.release(s);
     }
 };
 
-/// Straight alpha over, textures by their vertices' colors, and nothing else.
+/// Straight alpha blending, with textures multiplied by the vertex color.
 pub fn setPipeline(d: *D.IDirect3DDevice9) void {
     _ = d.SetPixelShader(null);
     _ = d.SetVertexShader(null);
     _ = d.SetFVF(Vertex.format);
-    // Not drawn many times over
+    // No instancing
     _ = d.SetStreamSourceFreq(0, 1);
     d3d9.setFixed(D, d);
     for ([_]struct { D.D3DRENDERSTATETYPE, u32 }{

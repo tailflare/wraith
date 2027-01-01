@@ -1060,7 +1060,7 @@ pub fn addPart(s: *Scene, things: *const Things, e: W.EntityId, kind: *const Kin
     errdefer if (in.value_ptr.count() == 0) {
         in.value_ptr.deinit(s.a);
         _ = s.parts_in.remove(e);
-    };
+    }
     try in.value_ptr.put(s.a, id, {});
     s.last += 1;
     s.parts.putAssumeCapacity(id, .{ .entity = e, .kind = kind, .key = copy, .by = by });
@@ -1174,7 +1174,7 @@ fn removeData(s: *Scene, things: ?*const Things, e: W.EntityId) void {
             for (s.data.items) |x| if ((!is_there or x.thing.things == things) and x.has(e)) {
                 x.thing.ref();
                 break :x x;
-            };
+            }
             return;
         };
         defer x.thing.unref();
@@ -1189,7 +1189,7 @@ fn lostData(s: *Scene) ?struct { *EntityData, W.EntityId } {
     for (s.data.items) |x| if (x.lost(&s.tree)) |e| {
         x.thing.ref();
         return .{ x, e };
-    };
+    }
     return null;
 }
 
@@ -1340,7 +1340,7 @@ pub fn leave(s: *Scene, things: *const Things) void {
     defer while (s.lostData()) |x| {
         x[0].remove(x[1]);
         x[0].thing.unref();
-    };
+    }
     s.lock.lock();
     defer s.lock.unlock();
     for (s.kinds.values()) |k| {
@@ -1376,7 +1376,7 @@ pub fn drop(s: *Scene, e: W.EntityId) void {
         // Freed by what made it
         if (s.takeKey(e)) |key| made.by.gone.appendAssumeCapacity(.{ .entity = e, .key = key });
         x.forgetMade();
-    };
+    }
     if (s.tree.has(e)) {
         for (s.kinds.values()) |k| {
             if (k.driven.getPtr(e)) |x| {
@@ -1392,7 +1392,7 @@ pub fn drop(s: *Scene, e: W.EntityId) void {
             for ([_]*std.array_hash_map.Auto(W.EntityId, Set){ &k.sets, &k.written }) |sets| if (sets.fetchSwapRemove(e)) |was| {
                 var x = was.value;
                 x.deinit(s.a);
-            };
+            }
             if (k.edits.fetchSwapRemove(e)) |was| was.value.unref();
             if (k.starts.fetchSwapRemove(e)) |was| was.value.set.unref();
             // One that comes back is held as it was
@@ -1416,7 +1416,7 @@ pub fn drop(s: *Scene, e: W.EntityId) void {
 fn refer(s: *Scene, x: *const Stored) void {
     for (x.entities) |e| if (s.known.getPtr(e)) |one| {
         one.refs += 1;
-    };
+    }
 }
 
 /// Call when it stops naming them.
@@ -1424,7 +1424,7 @@ fn unrefer(s: *Scene, x: *const Stored) void {
     for (x.entities) |e| if (s.known.getPtr(e)) |one| {
         one.refs -|= 1;
         if (one.refs == 0 and !s.tree.has(e)) s.forgetOne(e);
-    };
+    }
 }
 
 /// What `e`'s `Parent` names, there or not. Under the lock.
@@ -1519,7 +1519,7 @@ fn writeFrames(s: *Scene, now: u64) void {
             s.taking.append(s.a, x) catch break;
             x.thing.ref();
             x.thing.things.begin();
-        };
+        }
         for (s.kinds.values()) |k| {
             k.next = null;
             var stride: usize = 0;
@@ -1527,7 +1527,7 @@ fn writeFrames(s: *Scene, now: u64) void {
             for (s.taking.items) |x| if (x.handle.kind == k) {
                 stride = @max(stride, x.size());
                 lists = x.handle.component.lists;
-            };
+            }
             if (stride == 0) continue;
             k.next = k.live.begin(s.a, stride, lists) catch {
                 s.log.print(.err, "wraith.scene", "out of memory to read {s}", .{k.name});
@@ -1657,7 +1657,7 @@ fn edited(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.Enti
     const at = try k.edits.getOrPut(s.a, entity);
     errdefer if (!at.found_existing) {
         _ = k.edits.swapRemove(entity);
-    };
+    }
     const start = if (at.found_existing) try k.without(a, c, now, at.value_ptr.*) else blk: {
         now.ref();
         break :blk now;
@@ -1689,7 +1689,7 @@ pub fn setGames(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId, va
     // Nothing's read it lately, but it's still edited
     if (was == null) if (k.edits.get(entity)) |x| {
         was = try x.to.as(a, c);
-    };
+    }
     return s.queue(a, k, c, entity, was, value, by);
 }
 
@@ -1853,7 +1853,7 @@ pub fn holdFromNow(s: *Scene, k: *Kind, c: *const Component, entity: W.EntityId,
             // From where it would jump to
             if (raw) |now| try s.edited(a, k, c, entity, try x.on(a, c, now), x.to, by);
         }
-    };
+    }
     try s.holdAs(k, entity, held);
 }
 
@@ -1997,7 +1997,7 @@ pub fn gather(s: *Scene, d: *Applying, g: *Applying.Going) error{OutOfMemory}!vo
             try out.ensureUnusedCapacity(s.a, 1);
             const x = s.holdingOf(k, e) orelse continue;
             out.appendAssumeCapacity(.{ .kind = k, .entity = e, .what = .{ .holding = x } });
-        };
+        }
     }
     const held = out.items.len;
     for (s.kinds.values()) |k| {
@@ -2078,7 +2078,7 @@ fn nextToAsk(s: *Scene) ?*Reader {
         x.thing.ref();
         x.thing.things.begin();
         return x;
-    };
+    }
     return null;
 }
 
@@ -2179,7 +2179,7 @@ pub fn moveCameras(s: *Scene, by: Vec3d) Error!void {
         try movePlace(a, places, c, &x.was, by);
         try movePlace(a, places, c, &x.with, by);
         if (x.left) |*at| try movePlace(a, places, c, at, by);
-    };
+    }
 }
 
 /// Under the lock.
@@ -2521,7 +2521,7 @@ fn combined(s: *Scene, k: *Kind, c: *const Component, x: *const Driven) error{Ou
     var all: ?dyn.Value = null;
     if (x.set) |y| if (try y.as(a, c)) |v| {
         all = try copied(a, v);
-    };
+    }
     for (x.by.items) |d| {
         const v = try (d.value orelse continue).as(a, c) orelse continue;
         if (all) |to| c.combine(to, v) else all = try copied(a, v);
@@ -2547,7 +2547,7 @@ pub fn driversOf(_: *const Scene, a: Allocator, k: *const Kind, entity: W.Entity
         if (d.value) |y| if (try y.as(a, c)) |v| {
             for (c.fields) |*p| if (Component.changes(p, v, is_newest)) try fields.append(a, .from(try a.dupe(u8, p.as.name)));
             is_newest = false;
-        };
+        }
         out[n] = .{ .title = .from(try a.dupe(u8, if (d.title.len > 0) d.title else id)), .plugin = .from(try a.dupe(u8, id)), .fields = .from(fields.items) };
     }
     return out;
@@ -2590,7 +2590,7 @@ pub fn release(s: *Scene, things: *const Things) void {
                 break;
             };
             h.thing.ref();
-        };
+        }
     }
     for (ending.items) |h| {
         h.thing.expire();
@@ -2688,7 +2688,7 @@ fn pendingOf(a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId) er
     var now: ?dyn.Value = if (c.kind == .live) (if (k.live.read(entity)) |x| try Stored.converted(a, x.value, c) else null) else if (k.values.get(entity)) |x| try x.as(a, c) else null;
     for ([_]*std.array_hash_map.Auto(W.EntityId, Set){ &k.written, &k.sets }) |sets| if (sets.getPtr(entity)) |x| {
         now = try x.on(a, c, now);
-    };
+    }
     return now;
 }
 
@@ -2743,7 +2743,7 @@ pub fn shownNow(s: *Scene, a: Allocator, entities_: []const W.EntityId, componen
     var can_set = true;
     if (c.kind != .state) for (entities_) |one| {
         can_set = can_set and s.isWritten(k, one);
-    };
+    }
     const lacking = try s.lacks(k, a, entity);
     const start = if (!can_set) null else if (c.kind == .state) try c.start(a) else if (try startOf(a, k, c, entity, x)) |y| try copied(a, y) else null;
     if (c.checked) |checked| checked.ref();
@@ -2803,7 +2803,7 @@ pub fn toggling(s: *Scene, a: Allocator, component: []const u8) error{OutOfMemor
     if (on) for (try s.driversOf(a, k, game)) |d| {
         if (by.items.len > 0) try by.appendSlice(a, ", ");
         try by.appendSlice(a, d.title.slice());
-    };
+    }
     return .{ .label = try a.dupe(u8, c.label), .help = try a.dupe(u8, c.help), .icon = try a.dupe(u8, c.icon), .on = on, .by = by.items };
 }
 
@@ -2881,7 +2881,7 @@ pub fn allEdits(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityEdit
         while (each.next()) |x| if (k.wasSet(x[0])) |set_| {
             if (if (k.starts.get(x[0])) |y| Stored.same(set_, y.set) else false) continue;
             try out.append(a, .{ .entity = x[0], .component = .from(k.name) });
-        };
+        }
         for (k.starts.keys()) |e| if (k.wasSet(e) == null) try out.append(a, .{ .entity = e, .component = .from(k.name) });
     }
     return out.items;
@@ -2917,7 +2917,7 @@ pub fn hit(s: *Scene, a: Allocator, ray: W.Ray, with: []const skry.String) error
         if (boxes) |k| if (k.newest()) |c| if (k.live.peek(one[0])) |x| if (try Stored.converted(a, x, c)) |v| {
             b = @as(*const W.Bounds, @ptrCast(@alignCast(v.ptr))).*;
             has_bounds = true;
-        };
+        }
         const away = reach(ray, b) orelse continue;
         for (with) |name| if (!s.hasOne(one[0], name.slice())) continue :each;
         try hits.append(a, .{ .entity = one[0], .has_bounds = has_bounds, .score = away + b.min.distance(b.max) });
@@ -2980,9 +2980,9 @@ pub fn components(s: *Scene, a: Allocator, entity: W.EntityId) Error![]const W.C
                 x.ref();
                 found.appendAssumeCapacity(.{ .c = c, .value = x.value, .applied = k.applied(), .can_set = true, .generation = d.stamp, .held = null, .drivers = drivers, .set = x, .lacks = lacking });
                 continue;
-            };
+            }
             try found.append(a, .{ .c = c, .value = e.stored.value, .applied = k.applied(), .can_set = c.kind == .state or s.isWritten(k, entity), .generation = e.generation, .held = if (c.kind != .state) s.heldOf(k, entity) else null, .lacks = try s.lacks(k, a, entity) });
-        };
+        }
     }
     std.mem.sort(Found, found.items, {}, struct {
         fn before(_: void, x: Found, y: Found) bool {
@@ -3042,7 +3042,7 @@ pub fn openFor(s: *Scene, who: []const u8) error{OutOfMemory}!u64 {
     for (s.views.items) |*x| if (x.is(epoch, who)) {
         x.count += 1;
         return epoch;
-    };
+    }
     try s.views.append(s.a, .{ .epoch = epoch, .who = who, .count = 1 });
     return epoch;
 }

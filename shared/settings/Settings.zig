@@ -410,7 +410,7 @@ fn setKey(s: *Settings, at: At, id: u64, n: usize, text: []const u8) void {
         // Where it was
         if (to) |chord| chords.insertAssumeCapacity(@min(n, chords.items.len), chord);
         return set(s, at.name, .of(.{ .keys = .from(chords.items) }));
-    };
+    }
 }
 
 // What the player does

@@ -1,4 +1,4 @@
-//! Tests `Painter` over our own game.
+//! Tests `Painter` in our own game.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -12,7 +12,7 @@ const testing = std.testing;
 const a = testing.allocator;
 const blue = [4]f32{ 0, 0, 1, 1 };
 
-/// A 4 by 4 square in half pixels, so 8 by 8, red at half alpha with its right half clipped. The list before it is empty, so it's offset.
+/// 8 by 8 pixels at scale 2, red at half alpha, with its right half clipped. An empty list before it gives it an offset.
 const Square = struct {
     const color: u32 = 0x800000FF;
     const vertices = [_]drawing.Vertex{ .{ .pos = .{ 10, 0 }, .uv = .{ 0, 0 }, .color = @bitCast(color) }, .{ .pos = .{ 14, 0 }, .uv = .{ 1, 0 }, .color = @bitCast(color) }, .{ .pos = .{ 14, 4 }, .uv = .{ 1, 1 }, .color = @bitCast(color) }, .{ .pos = .{ 10, 4 }, .uv = .{ 0, 1 }, .color = @bitCast(color) } };
@@ -32,7 +32,7 @@ const Square = struct {
         return .{ .lists = &s.lists, .origin = .{ 10, 0 }, .scale = 2, .width = size[0], .height = size[1] };
     }
 
-    /// Of RGBA: half red over blue, then the blue it was.
+    /// RGBA: half red over blue, then plain blue.
     fn expect(pixels: []const u8, size: [2]u32) !void {
         for ([_][2]usize{ .{ 0, 0 }, .{ 3, 7 } }) |p| try near(.{ 128, 0, 127 }, pixels, size, p);
         for ([_][2]usize{ .{ 4, 0 }, .{ 7, 7 }, .{ 0, 8 } }) |p| try near(.{ 0, 0, 255 }, pixels, size, p);
@@ -43,11 +43,11 @@ const Square = struct {
         for (want, got) |w, g| if (@abs(@as(i32, w) - g) > 1) {
             std.debug.print("{d},{d} is {any}, not {any}\n", .{ p[0], p[1], got, want });
             return error.TestUnexpectedPixel;
-        };
+        }
     }
 };
 
-/// Five frames, its back buffers resized after the first.
+/// Five frames, with the back buffers resized after the first.
 fn drawnOn(api: Game.Api) !void {
     var game: Game = try .createOrSkip(api);
     defer game.destroy();
@@ -59,7 +59,7 @@ fn drawnOver(game: *Game) !void {
     var painter = try root.Painter.init(a, game.handles());
     defer painter.deinit();
 
-    // One with smaller levels, one that's changed later
+    // One with smaller levels, and one that's changed later
     const black: [4]u32 = @splat(0xFF000000);
     const white: [4]u32 = @splat(0xFFFFFFFF);
     const smaller = try painter.create(&.{ .{ .width = 2, .height = 2, .data = std.mem.asBytes(&white) }, .{ .width = 1, .height = 1, .data = std.mem.asBytes(&white) } });
@@ -68,13 +68,13 @@ fn drawnOver(game: *Game) !void {
     defer painter.destroy(changed);
     try painter.update(changed, .{ .x = 0, .y = 0, .width = 2, .height = 2 }, std.mem.asBytes(&white), 8);
 
-    // White, then black, each drawn two pixels wide
+    // White, then black, each two pixels wide on screen
     const stripes: [16]u32 = @bitCast([4][4]u32{ .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 }, .{ 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFF000000 } });
     const striped = try painter.create(&.{.{ .width = 4, .height = 4, .data = std.mem.asBytes(&stripes) }});
     defer painter.destroy(striped);
 
     for (0..5) |i| {
-        // Which fails if its buffers are still held
+        // Resizing fails if its buffers are still held
         if (i == 1) {
             painter.letGo();
             try testing.expect(window.setSize(game.handle(), .{ .width = 192, .height = 160 }));
@@ -149,7 +149,7 @@ test "a D3D11 game's textures read back, from a level on, with a depth one as it
         }
     };
 
-    // Two levels of blocks, 4 by 2 of them then 2 by 1
+    // Two levels of blocks, 4 by 2 then 2 by 1
     var bytes: [160]u8 = undefined;
     for (&bytes, 0..) |*b, i| b.* = @intCast(i);
     const data = [2]D.D3D11_SUBRESOURCE_DATA{ .{ .pSysMem = &bytes, .SysMemPitch = 64 }, .{ .pSysMem = &bytes[128], .SysMemPitch = 32 } };
@@ -166,7 +166,7 @@ test "a D3D11 game's textures read back, from a level on, with a depth one as it
     try testing.expectEqual([3]u32{ 8, 4, 1 }, [3]u32{ small.width, small.height, small.levels });
     try testing.expectEqualSlices(u8, bytes[128..], small.pixels);
 
-    // A cube's sides, 4 by 4 then 2 by 2 each
+    // Each side is 4 by 4, then 2 by 2
     var sides: [6 * 80]u8 = undefined;
     for (&sides, 0..) |*b, i| b.* = @truncate(i * 3);
     var parts: [12]D.D3D11_SUBRESOURCE_DATA = undefined;

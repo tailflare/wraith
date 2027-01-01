@@ -4,7 +4,7 @@ namespace Wraith;
 error CodeError {
     InvalidAsm,
 
-    /// Hex that isn't whole bytes, like `EB 02`.
+    /// The hex isn't whole bytes, like `EB 02`.
     InvalidHex,
 
     /// `expect` isn't valid bytes or asm.
@@ -16,10 +16,10 @@ error CodeError {
     /// The bytes there don't match `expect`.
     UnexpectedBytes,
 
-    /// Something that can't be shared is there, like a hook or another plugin's.
+    /// Something there can't be shared, like a hook or another plugin's patch.
     AlreadyPatched,
 
-    /// It changed while it was looked at.
+    /// It changed while being read.
     Changed,
 
     /// A size that ends inside an instruction.
@@ -31,12 +31,12 @@ error CodeError {
     /// Not code.
     InvalidInstruction,
 
-    /// No address was given, as its signature wasn't found.
+    /// No address given, as its signature wasn't found.
     NotFound,
 
     Failed,
 
-    /// A type native code can't take or give, or a convention this platform doesn't have.
+    /// A type native code can't pass, or a convention this platform lacks.
     Unsupported,
 }
 
@@ -45,7 +45,6 @@ enum PatchCodeKind { assembly, hex, bytes }
 /// Code to write, as asm, hex like `EB 02`, or bytes.
 union PatchCode: PatchCodeKind { assembly: string, hex: string, bytes: []const u8 }
 
-/// Code for `patchAll` to write at `at`.
 struct PatchPlace {
     at: ?*u8,
     code: PatchCode,
@@ -63,7 +62,7 @@ struct PatchOptions {
     names: []const AddressName = {},
 }
 
-/// How an instruction carries on.
+/// Where execution goes next.
 enum InstructionFlow: u8 { next, call, jump, conditional, ret, trap }
 
 /// Where a value is within an instruction.
@@ -81,7 +80,7 @@ struct Instruction {
     /// The target of a jump or call, if known.
     branch: ?usize,
 
-    /// The memory it points at, if it's known.
+    /// The memory it points at, if known.
     reference: ?usize,
 
     /// Hidden operands count, like a `pop`'s stack slot. A `lea` reads nothing.
@@ -111,21 +110,20 @@ struct AccessSearch {
     reads: bool = false,
     writes: bool = true,
 
-    /// Where calls through `[reg+n]` go, as its slot at byte `n`. 0 skips them.
+    /// The vtable for calls through `[reg+n]`, `n` being the slot's offset. 0 skips them.
     vtable: usize = 0,
 
-    /// Functions to look through, nearest first.
+    /// How many functions to search at most, nearest first.
     most: u32 = 64,
 }
 
 struct FoundAccess {
-    /// The instruction.
     address: usize,
 
-    /// Where the code it's in was reached, by a call or a jump.
+    /// The start of the code it's in, reached by a call or jump.
     function: usize,
 
-    /// Calls from the start, 0 in the start itself.
+    /// Calls deep, 0 for the start itself.
     depth: u32,
 }
 
@@ -134,14 +132,14 @@ struct Signature {
     /// Location text, like `Sig("48 8B 05 ?? ?? ?? ??", Rip)`.
     location: string,
 
-    /// Only its bytes.
+    /// Just the bytes.
     pattern: string,
 
     /// Where it matches: the address, or code pointing at it.
     at: usize,
 }
 
-/// New code for a plugin, which replaces the game's or runs before it.
+/// Code that replaces the game's or runs before it.
 struct PlaceCode {
     address: usize,
     source: string,
@@ -149,11 +147,11 @@ struct PlaceCode {
     /// Runs before the instruction there, like `inject`, instead of replacing code.
     before: bool = false,
 
-    /// `size` and `expect` are only for code it replaces. Its names come after the data's.
+    /// `size` and `expect` are only for replaced code. Names come after the data's.
     options: PatchOptions = {},
 }
 
-/// A named place in what `place` allocates.
+/// A name in the data `place` allocates.
 struct PlaceName {
     name: string,
     offset: u32,
@@ -163,30 +161,30 @@ struct PlaceData {
     size: u32,
     alignment: u32 = 16,
 
-    /// Names the code can use for addresses.
+    /// Names for the code to use.
     names: []const PlaceName = {},
 }
 
 struct Placed {
-    /// Where each data went, in order.
+    /// Each data's address, in order.
     data: []const usize,
 
-    /// One for each piece of code, in order.
+    /// One per piece of code, in order.
     patches: []const Patch,
 }
 
-/// Bytes a plugin's about to write.
+/// Bytes a plugin is about to write.
 struct ReservedPlace { address: usize, size: u32 }
 
-/// Memory for `reserve`, as `alloc`'s.
+/// Memory for `reserve`, like `alloc`'s.
 struct ReservedBuffer { size: u32, near: usize = 0 }
 
-/// Places and memory only its plugin uses. All let go when it's dropped or its plugin unloads. Nothing may still be using them.
+/// Places and memory for one plugin. Released when dropped or the plugin unloads. Nothing may still be using them.
 trait Reservation: Skry.Owned {
-    /// Where each buffer is, in order.
+    /// Each buffer's address, in order.
     fn buffers() []const usize;
 
-    /// Where a jump at `from` goes to get to `to`: `to` if it's in reach, else a small jump near `from`.
+    /// Where a jump at `from` goes to reach `to`: `to` if in reach, else a small jump near `from`.
     fn relay(from: usize, to: usize) CodeError!usize;
 }
 
@@ -196,46 +194,46 @@ trait Patch: Skry.Owned {
     fn original() ?usize;
 }
 
-/// How a function takes its arguments. On x64 they're all the same.
+/// All the same on x64.
 enum CallConvention {
     c,
 
-    /// `stdcall` on x86, as Windows' own functions are.
+    /// `stdcall` on x86, like Windows' functions.
     system,
 
     stdcall,
 
-    /// A method's, with its object as the first argument.
+    /// For methods, with the object as the first argument.
     thiscall,
 
     fastcall,
 }
 
-/// What a function takes and gives, its types spelled as in Skry, like `i32`. Pointers are `usize`.
+/// A function's types, spelled as in Skry, like `i32`. Pointers are `usize`.
 struct CallSignature {
     params: []const string = {},
     result: string = "void",
     convention: CallConvention = c,
 
-    /// Whose types it can name, for a plugin this one finds things for. Empty for this one's.
+    /// The plugin whose types it can name. Empty for this one.
     plugin: string = "",
 }
 
 /// Calls native code with one signature, from `Code.caller`. Any thread.
 trait Caller: Skry.Owned {
-    /// Calls `target`, with `args` pointing at each argument, writing what it returns to `result`.
+    /// `args` points at each argument. The return value goes to `result`.
     fn call(target: usize, args: []const *const void, result: *void) void;
 }
 
 /// Reads, writes and changes the game's code. Asm is Intel syntax. Any thread except one inside a hook being changed.
 trait Code {
-    /// `source` as it'd be at `address`.
+    /// `source` as it would be at `address`.
     fn assemble(source: string, address: usize) CodeError![]const u8;
 
     /// Replaces the code at `at`. Asm that doesn't fit is jumped to, and its `jmp original` runs the old code.
     fn patch(at: ?*u8, code: PatchCode, options: PatchOptions) CodeError!Patch;
 
-    /// Patches each of `places` as one patch, all or none. All are checked before any is written.
+    /// Patches all of `places` as one, or none. All are checked first.
     fn patchAll(places: []const PatchPlace) CodeError!Patch;
 
     /// `patch` with asm.
@@ -244,16 +242,16 @@ trait Code {
     /// `patch` with bytes.
     fn patchBytes(at: ?*u8, bytes: []const u8, options: PatchOptions) CodeError!Patch;
 
-    /// Runs asm before the instruction at `at`. `jmp resume` skips that.
+    /// Runs asm before the instruction at `at`, which `jmp resume` skips.
     fn inject(at: ?*u8, source: string, names: []const AddressName) CodeError!Patch;
 
-    /// Places data and the code that uses it close together. All or nothing. Free it with `free`.
+    /// Places data and its code close together, or nothing. Free it with `free`.
     fn place(data: []const PlaceData, code: []const PlaceCode) CodeError!Placed;
 
-    /// Memory to read, write and run. Near `near` if there's room, else far, with the rest for that module. 0 is anywhere.
+    /// Memory to read, write and run, near `near` if there's room, else far with that module's other memory. 0 is anywhere.
     fn alloc(size: u32, near: usize) CodeError!usize;
 
-    /// Claims `places`, then makes `buffers`, which go nowhere that's claimed. All or nothing.
+    /// Claims `places`, then allocates `buffers` outside anything claimed, or does nothing.
     fn reserve(places: []const ReservedPlace, buffers: []const ReservedBuffer) CodeError!Reservation;
 
     /// Frees what `alloc`, `allocAt` or `place` gave. Nothing may still be using it.
@@ -262,27 +260,27 @@ trait Code {
     /// Up to `count` instructions from `address`, at least one. Fewer if it reaches something that isn't code.
     fn disassemble(address: usize, count: u32, source: CodeSource) CodeError![]const Instruction;
 
-    /// `bytes` as they'd be at `address`.
+    /// `bytes` as they would be at `address`.
     fn decode(bytes: []const u8, address: usize) CodeError![]const Instruction;
 
-    /// The memory the instruction at `address` will read and write, given `cpu`. Leaves out stack slots of `push`, `call` and similar.
+    /// Memory the instruction at `address` will use, given `cpu`. Leaves out stack slots of `push`, `call` and similar.
     fn accesses(address: usize, cpu: *const Cpu) CodeError![]const MemoryAccess;
 
     /// The start of the function containing `address`. A guess on x86.
     fn functionStart(address: usize) CodeError!usize;
 
-    /// Where code in `address`'s module points at it, in order, up to `most`.
+    /// Where code in the same module points at `address`, in order, up to `most`.
     async fn references(address: usize, most: u32) CodeError![]const usize;
 
     /// The shortest unique signature for `address`, or for code pointing to it. Takes seconds in a big module.
     async fn signature(address: usize) CodeError!?Signature;
 
-    /// The nearest instruction touching `search`, following calls from `start`, in the exe's copy.
+    /// The nearest instruction touching `search`, following calls from `start`. Reads the original code.
     async fn findAccess(start: usize, search: AccessSearch) CodeError!?FoundAccess;
 
-    /// Calls native code whose signature is only known now.
+    /// For native code whose signature is only known now.
     fn caller(signature: CallSignature) CodeError!Caller;
 
-    /// As `alloc`, at `address` exactly, which is rounded down to 64 KB. Fails if any of it is in use.
+    /// As `alloc`, exactly at `address`, rounded down to 64 KB. Fails if any is in use.
     fn allocAt(address: usize, size: u32) CodeError!usize;
 }

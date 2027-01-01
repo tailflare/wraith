@@ -10,7 +10,7 @@ const FrameStats = @This();
 const atomic = os.atomic;
 const Stats = W.FrameStats;
 
-/// Every frame for `most_window` up to about 540 fps. Any faster and the window's shorter.
+/// Holds `most_window` up to about 540 fps. Above that the window is shorter.
 pub const capacity = 32768;
 
 const least_window = 0.5;
@@ -18,16 +18,15 @@ const most_window = 60;
 const least_factor = 1.2;
 const most_factor = 10;
 
-/// How old they can be before they're worked out again.
+/// How old the stats can be before they're updated.
 const refresh_ns = 250 * std.time.ns_per_ms;
 
-/// Microseconds. `count % capacity` is the next one written, over the oldest.
+/// In microseconds. `count % capacity` is next, over the oldest.
 times: [capacity]u32 = @splat(0),
 
-/// Frames ever recorded.
 count: atomic.Value(u64) = .init(0),
 
-/// `count` at the last reset. Older ones don't count.
+/// `count` at the last reset.
 since: atomic.Value(u64) = .init(0),
 
 total: atomic.Value(u64) = .init(0),
@@ -36,27 +35,27 @@ longest: atomic.Value(u32) = .init(0),
 window_ms: atomic.Value(u32) = .init(5000),
 hitch_percent: atomic.Value(u32) = .init(200),
 
-/// The thread's that draws them. 0 before the first.
+/// Presenting thread only. 0 before the first frame.
 last_ns: u64 = 0,
 
-/// One reader works them out at a time. The rest get the last ones.
+/// One reader computes at a time. Others get the last result.
 computing: atomic.Value(bool) = .init(false),
 
-/// Used by the one `computing`, so it isn't on a stack.
+/// For `computing`. Too big for a stack.
 scratch: [capacity]f64 = undefined,
 
-/// Guarded by `lock`, as it's copied out whole.
+/// Under `lock`, as it's copied out whole.
 cache: Stats = .{},
 
 lock: os.sync.Mutex = .{},
 
-/// 0 to work them out next time.
+/// 0 computes them next time.
 computed_ns: atomic.Value(u64) = .init(0),
 
 /// All but the times, for the next runtime.
 const Totals = struct { count: u64, since: u64, total: u64, shortest: u32, longest: u32, window_ms: u32, hitch_percent: u32 };
 
-/// Once nothing records or asks.
+/// Call once nothing records or reads.
 pub fn handOver(s: *FrameStats, out: *Writer) error{OutOfMemory}!void {
     var t: Totals = undefined;
     inline for (@typeInfo(Totals).@"struct".field_names) |name| @field(t, name) = @field(s, name).load(.monotonic);
@@ -114,7 +113,7 @@ pub fn get(s: *FrameStats, now: u64) Stats {
 fn refresh(s: *FrameStats, now: u64) void {
     if (s.computing.swap(true, .acquire)) return;
     defer s.computing.store(false, .release);
-    // First, so a reset in between has them calculated again
+    // First, so a reset meanwhile counts again
     s.computed_ns.store(@max(now, 1), .release);
     const stats = s.compute();
     s.lock.lock();
@@ -122,7 +121,7 @@ fn refresh(s: *FrameStats, now: u64) void {
     s.cache = stats;
 }
 
-/// Frames in the window, oldest first. Allocates the maximum at once in `a`, so it never grows.
+/// Frame times in the window, oldest first. Allocates the most in `a`, so it never grows.
 pub fn recent(s: *FrameStats, a: std.mem.Allocator) error{OutOfMemory}![]f64 {
     const all = try a.alloc(f64, capacity);
     const count = s.count.load(.acquire);
@@ -131,7 +130,7 @@ pub fn recent(s: *FrameStats, a: std.mem.Allocator) error{OutOfMemory}![]f64 {
     return out;
 }
 
-/// How many of the newest of `count` the window has, and how long they are together in microseconds.
+/// Newest frames in the window, and their total in microseconds.
 fn inWindow(s: *FrameStats, count: u64) struct { usize, u64 } {
     const there = @min(count -| s.since.load(.acquire), capacity);
     const limit = @as(u64, s.window_ms.load(.monotonic)) * std.time.us_per_ms;
@@ -141,7 +140,7 @@ fn inWindow(s: *FrameStats, count: u64) struct { usize, u64 } {
     return .{ n, sum };
 }
 
-/// The `i`th recorded, in milliseconds.
+/// In milliseconds.
 fn at(s: *FrameStats, i: u64) f64 {
     return ms(atomic.load(u32, &s.times[slot(i)], .monotonic));
 }
@@ -186,7 +185,7 @@ fn slot(i: u64) usize {
     return @intCast(i % capacity);
 }
 
-/// Nearest rank.
+/// By nearest rank.
 fn percentile(sorted: []const f64, p: f64) f64 {
     const rank: usize = @intFromFloat(@ceil(p * @as(f64, @floatFromInt(sorted.len))));
     return sorted[std.math.clamp(rank, 1, sorted.len) - 1];
@@ -203,7 +202,7 @@ fn fps(frame_ms: f64) f64 {
 const tests = struct {
     const testing = std.testing;
 
-    /// Stats with one frame, then one for each of `times`.
+    /// With a first frame, then one per time.
     fn fed(times: []const f64) !*FrameStats {
         const s = try testing.allocator.create(FrameStats);
         s.* = .{};
@@ -237,7 +236,7 @@ const tests = struct {
         try testing.expectEqual(2, got.hitches);
         try testing.expectApproxEqAbs(1.06, got.window, 0.001);
 
-        // Saved for a moment, or until they change
+        // Saved for a moment, or until a setting changes
         feed(s, &.{ 100, 100 });
         try testing.expectEqual(100, s.get(s.last_ns - 200 * std.time.ns_per_ms).frames);
         s.tune(5, 4);

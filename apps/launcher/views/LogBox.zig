@@ -78,7 +78,7 @@ fn find(b: *LogBox, to: *Sources) !void {
         const i = std.mem.indexOfScalar(?u32, b.sources.pids, pid).?;
         try names.append(a, try a.dupe(u8, b.sources.names[i]));
         try pids.append(a, pid);
-    };
+    }
     to.names = names.items;
     to.pids = pids.items;
 }

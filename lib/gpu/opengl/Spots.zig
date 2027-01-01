@@ -1,4 +1,4 @@
-//! Tells which pixels each OpenGL draw writes, by drawing it again into a channel of a canvas of ours. One that tests the window's own depth has a copy of it.
+//! Tells which pixels each OpenGL draw writes, by drawing it again into a channel of our canvas, with a copy of the window's depth.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -22,15 +22,15 @@ canvases: canvas.Canvases(opengl.Device, Target),
 lists: *Lists,
 does: Calls,
 
-/// With a canvas and a copy of the depth, then with another copy to compare with.
+/// One with a canvas and a depth copy, one with the copy to compare with.
 frames: [2]u32 = @splat(0),
 
 depths: std.ArrayList(Depths) = .empty,
 
-/// What each program's pixel shader writes, as `outputsOf` says.
+/// By program, from `outputsOf`.
 outputs: std.hash_map.Auto(u32, ?u8) = .empty,
 
-/// The driver's, of OpenGL 4.3 and older.
+/// From OpenGL 4.3 and older.
 const Calls = struct {
     glBindFramebuffer: FnOf("glBindFramebuffer"),
     glBlitFramebuffer: FnOf("glBlitFramebuffer"),
@@ -55,7 +55,7 @@ const Calls = struct {
     glStencilMaskSeparate: FnOf("glStencilMaskSeparate"),
 };
 
-/// A depth's bits as OpenGL gives them, 0 for none.
+/// A depth's bits, 0 for none.
 pub const Depth = struct {
     depth: u32 = 0,
     stencil: u32 = 0,
@@ -96,7 +96,7 @@ const Target = struct {
     }
 
     pub fn deinit(t: *const Target) void {
-        // It's gone already with the game's context
+        // It went with the game's context
         if (t.device.isCurrent()) gl("glDeleteTextures")(1, @constCast(&t.texture));
     }
 
@@ -107,7 +107,7 @@ const Target = struct {
     }
 };
 
-/// Copies of the game's, to draw with and to compare with.
+/// Copies of the game's depth, to draw with and to compare with.
 const Depths = struct { shape: canvas.Shape, of: Depth, textures: [2]u32 = @splat(0) };
 
 fn targetOf(shape: *const canvas.Shape) u32 {
@@ -135,9 +135,9 @@ fn make(shape: *const canvas.Shape, internal: u32) Failure!u32 {
     return name;
 }
 
-/// With its lists empty. In the game's context, as is all else. Unsupported if that's too old.
+/// Call everything here in the game's context. Unsupported if that's too old.
 pub fn create(a: std.mem.Allocator, d: *opengl.Device, room: Lists.Room) root.Error!*Spots {
-    // One that's older can still have them, as an extension
+    // Older versions can have these as extensions
     const does = calls.loadAll(Calls) orelse return error.Unsupported;
     calls.clearErrors();
     const s = try a.create(Spots);
@@ -160,7 +160,6 @@ pub fn drop(s: *Spots) void {
     d.a.destroy(s);
 }
 
-/// Empties its lists, for another frame.
 pub fn clear(s: *Spots) Failure!void {
     try s.canvases.clear();
 }
@@ -169,7 +168,7 @@ pub fn finish(s: *Spots) root.Error!void {
     try s.canvases.finish();
 }
 
-/// Which colors `program`'s pixel shader writes. Null if it has none.
+/// A bit for each color the program writes. Null without a pixel shader.
 pub fn outputsOf(s: *Spots, program: u32) ?u8 {
     const entry = s.outputs.getOrPut(s.canvases.device.a, program) catch return s.ask(program);
     if (!entry.found_existing) entry.value_ptr.* = s.ask(program);
@@ -185,23 +184,23 @@ fn ask(s: *const Spots, program: u32) ?u8 {
         var names = [_]u32{ Gl.GL_REFERENCED_BY_FRAGMENT_SHADER, Gl.GL_LOCATION };
         var values: [2]i32 = .{ 0, -1 };
         does.glGetProgramResourceiv(program, Gl.GL_PROGRAM_OUTPUT, @intCast(i), names.len, &names[0], values.len, null, &values[0]);
-        // They're another shader's, as it has none of these
+        // No location means another shader's outputs
         if (values[0] == 0) return null;
         if (values[1] >= 0) {
             if (values[1] < 8) out |= @as(u8, 1) << @intCast(values[1]);
             continue;
         }
-        // OpenGL's own, of which only colors have these names
+        // Built-in outputs, where only colors have these names
         var name: [16]u8 = @splat(0);
         does.glGetProgramResourceName(program, Gl.GL_PROGRAM_OUTPUT, @intCast(i), name.len, null, @ptrCast(&name[0]));
         for ([_][]const u8{ "gl_FragColor", "gl_FragData" }) |color| if (std.mem.startsWith(u8, &name, color)) {
             out |= 1;
-        };
+        }
     }
     return out;
 }
 
-/// How the game's draws write. All of it's put back.
+/// The game's write masks, all put back.
 const Writes = struct {
     masks: [most_targets][4]u8 = undefined,
     count: usize,
@@ -210,7 +209,7 @@ const Writes = struct {
     does_logic: bool,
     op: u32,
 
-    /// Whatever's written is 0, and only colors are.
+    /// Makes every draw write 0, and only to colors.
     fn enter(does: *const Calls) Writes {
         var w: Writes = .{ .count = @min(integer(Gl.GL_MAX_DRAW_BUFFERS), most_targets), .stencil = .{ integer(Gl.GL_STENCIL_WRITEMASK), integer(Gl.GL_STENCIL_BACK_WRITEMASK) }, .does_logic = isOn(Gl.GL_COLOR_LOGIC_OP), .op = integer(Gl.GL_LOGIC_OP_MODE) };
         for (w.masks[0..w.count], 0..) |*mask, i| does.glGetBooleani_v(Gl.GL_COLOR_WRITEMASK, @intCast(i), &mask[0]);
@@ -230,17 +229,17 @@ const Writes = struct {
         does.glStencilMaskSeparate(Gl.GL_BACK, w.stencil[1]);
         gl("glDepthMask")(w.depth);
         for (w.masks[0..w.count], 0..) |m, i| {
-            // All at once first, as some drivers then answer wrongly with one at a time
+            // All at once first, as some drivers then answer wrongly about single ones
             if (i == 0) gl("glColorMask")(m[0], m[1], m[2], m[3]) else if (!std.meta.eql(m, w.masks[0])) does.glColorMaski(@intCast(i), m[0], m[1], m[2], m[3]);
         }
     }
 };
 
-/// What a query counts, which drawing again would add to.
+/// Queries that drawing again would add to.
 const counts = [_]u32{ Gl.GL_SAMPLES_PASSED, Gl.GL_ANY_SAMPLES_PASSED, Gl.GL_ANY_SAMPLES_PASSED_CONSERVATIVE, Gl.GL_PRIMITIVES_GENERATED };
 
-/// Adds what the draw that `again.run()` does would write. `program` has its pixel shader, 0 for OpenGL's own, null for none. Puts the game's state back.
-/// Unsupported while it counts what's drawn, or draws on several layers.
+/// Adds what the draw in `again.run()` would write. `program` has its pixel shader, 0 for the built-in one, null for none. Puts the game's state back.
+/// Unsupported during such a query, or with several layers.
 pub fn add(s: *Spots, size: [2]u32, program: ?u32, again: anytype) root.Error!Added {
     const does = &s.does;
     if (isOn(Gl.GL_RASTERIZER_DISCARD)) return s.lists.next(size[0], size[1]);
@@ -307,7 +306,7 @@ pub fn add(s: *Spots, size: [2]u32, program: ?u32, again: anytype) root.Error!Ad
     return s.canvases.drew(c);
 }
 
-/// To frame `i`, which is drawn on from here.
+/// Also binds frame `i` for drawing.
 fn attach(s: *const Spots, shape: *const canvas.Shape, attachment: u32, i: usize, texture: u32) void {
     s.does.glBindFramebuffer(Gl.GL_DRAW_FRAMEBUFFER, s.frames[i]);
     s.does.glFramebufferTexture2D(Gl.GL_DRAW_FRAMEBUFFER, attachment, targetOf(shape), texture, 0);
@@ -324,7 +323,7 @@ fn depthsOf(s: *Spots, shape: *const canvas.Shape, its: Depth) root.Error!*const
     return &s.depths.items[s.depths.items.len - 1];
 }
 
-/// All 1 again. Within `Writes`, which lets all of it be written.
+/// Resets it to 1. Call within `Writes`, which allows writing all of it.
 fn whiten(s: *const Spots, place: u5) void {
     const does = &s.does;
     const cuts = does.glIsEnabledi(Gl.GL_SCISSOR_TEST, 0) != 0;
@@ -347,7 +346,7 @@ fn copyDepth(s: *const Spots, shape: *const canvas.Shape, its: Depth, from: u32,
     does.glBlitFramebuffer(0, 0, wide, high, 0, 0, wide, high, its.mask(), Gl.GL_NEAREST);
 }
 
-/// Of what the game draws on, which can't have layers.
+/// The game's current depth, which can't have layers.
 fn depthOf(does: *const Calls) error{Unsupported}!Depth {
     const about = does.glGetFramebufferAttachmentParameteriv;
     const is_window = integer(Gl.GL_DRAW_FRAMEBUFFER_BINDING) == 0;

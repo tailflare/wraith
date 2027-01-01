@@ -171,7 +171,7 @@ fn what(p: *Search, a: std.mem.Allocator, ui: Ui.View) !void {
         if (x.is == f.compare) at = n;
         fitting[n] = .from(x.label);
         n += 1;
-    };
+    }
     ui.with(.{ .key = .from("way"), .width = 98 }).choice("", @as([]const skry.String, fitting[0..n]), at, .init(p, setWay));
     const given = ways.wayOf(f.compare).given;
     if (given == 0) return;
@@ -201,7 +201,7 @@ fn which(p: *Search, ui: Ui.View) void {
                 @field(to.finding.options, x[0]) = on;
             }
         }.set));
-    };
+    }
 }
 
 /// What can be done, and how it went.
@@ -257,7 +257,7 @@ fn setWay(p: *Search, i: u32) void {
             return f.problem.clear();
         }
         n += 1;
-    };
+    }
 }
 
 fn setValue(p: *Search, text: []const u8) void {

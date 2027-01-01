@@ -145,7 +145,7 @@ pub fn order() [scripts]Script {
     for (std.enums.values(Script)) |s| if (s != first and s != .western) {
         out[n] = s;
         n += 1;
-    };
+    }
     return out;
 }
 
@@ -193,7 +193,7 @@ pub const System = struct {
             mm.destroy(io);
             file.close(io);
             m.* = null;
-        };
+        }
     }
 
     /// Merges into the last added font, after the others, as the first with a glyph wins. The atlas doesn't own the data, so set that in `as`.
@@ -202,7 +202,7 @@ pub const System = struct {
             var merged = as;
             merged.MergeMode = true;
             _ = c.ImFontAtlas_AddFontFromMemoryTTF(atlas, mm.memory.ptr, @intCast(mm.memory.len), size, &merged, null);
-        };
+        }
     }
 
     /// Each one mapped, in order.
@@ -211,7 +211,7 @@ pub const System = struct {
         for (s.maps) |m| if (m) |mm| {
             out[n] = mm.memory;
             n += 1;
-        };
+        }
         return out[0..n];
     }
 };

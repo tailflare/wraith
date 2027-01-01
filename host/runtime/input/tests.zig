@@ -282,7 +282,7 @@ test "while a text box has the keyboard, only whileTyping bindings take keys, in
     x.setTypingIn(ours, .typing);
     for (keys) |k| for ([_]bool{ true, false }) |down| {
         _ = x.routeOurs(ours, .{ .press = .{ .control = k, .down = down } }, false);
-    };
+    }
     _ = press(&h, .key(.i), true);
     _ = press(&h, .key(.i), false);
     h.present();
@@ -438,7 +438,7 @@ const Waiter = struct {
             if (w.done.load(.acquire) >= step) return;
             if (key) |k| for ([_]bool{ true, false }) |down| {
                 _ = press(h, .key(k), down);
-            };
+            }
             h.present();
             os.thread.sleepMs(1);
         }

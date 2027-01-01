@@ -1,4 +1,4 @@
-//! Windows paths: compared as Windows does, ignoring case and slash direction.
+//! Windows paths, ignoring case and slash direction.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -9,7 +9,7 @@ pub fn fold(c: u8) u8 {
     return if (c == '/') '\\' else std.ascii.toLower(c);
 }
 
-/// Strips the `\\?\` long path prefix. Some APIs add it, some don't.
+/// The `\\?\` long path prefix, which only some APIs add.
 pub fn withoutPrefix(path: []const u8) []const u8 {
     return if (std.mem.startsWith(u8, path, "\\\\?\\") and !std.ascii.startsWithIgnoreCase(path[4..], "UNC\\")) path[4..] else path;
 }
@@ -24,7 +24,7 @@ pub fn same(a: []const u8, b: []const u8) bool {
     return true;
 }
 
-/// Below `dir`, not `dir` itself.
+/// Not `dir` itself.
 pub fn within(dir: []const u8, path: []const u8) bool {
     const d = std.mem.trimEnd(u8, withoutPrefix(dir), "\\/");
     const p = withoutPrefix(path);
@@ -35,7 +35,7 @@ pub fn within(dir: []const u8, path: []const u8) bool {
     return p[d.len] == '\\' or p[d.len] == '/';
 }
 
-/// Each folder `path` is in, nearest first, at most `max`.
+/// Nearest first, at most `max`.
 pub fn ancestors(path: []const u8, max: usize) Ancestors {
     return .{ .next_dir = std.fs.path.dirname(path), .left = max };
 }
@@ -58,7 +58,7 @@ pub fn fixedDrives(buf: *[26][3]u8) []const [3]u8 {
     return drivesOf(buf, true);
 }
 
-/// As `fixedDrives`, with removable and network ones too.
+/// With removable and network drives too.
 pub fn drives(buf: *[26][3]u8) []const [3]u8 {
     return drivesOf(buf, false);
 }
@@ -87,7 +87,7 @@ pub fn windowsAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u
     return std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..n]);
 }
 
-/// Renames a file, even a running exe, which std's rename can't as it asks to write it. Fails if `to` exists.
+/// Works on a running exe, unlike std's, which asks to write. Fails if `to` exists.
 pub fn move(gpa: std.mem.Allocator, from: []const u8, to: []const u8) error{ OutOfMemory, NotFound, Taken, Unexpected }!void {
     const from_w = try sys.wide(gpa, from) orelse return error.NotFound;
     defer gpa.free(from_w);

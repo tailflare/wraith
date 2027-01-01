@@ -1,4 +1,4 @@
-//! Hooks the game's presents in every graphics API, one path each, with `Paths` over them.
+//! Hooks the game's presents in every graphics API. Each has a path, and `Paths` manages them.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,17 +23,17 @@ pub const ColorSpace = W.ColorSpace;
 /// A frame about to be shown. The path holds references to its objects.
 pub const Frame = W.Frame;
 
-/// What an API calls `value`, without the `prefix` they all have. Empty for one it has no name for.
+/// The API's name for `value` without the common `prefix`, or empty.
 pub fn nameOf(value: anytype, comptime prefix: []const u8) skry.String {
     @setEvalBranchQuota(100_000);
     inline for (comptime std.enums.values(@TypeOf(value))) |one| if (value == one) {
         const name = @tagName(one);
         return .from(if (comptime std.mem.startsWith(u8, name, prefix)) name[prefix.len..] else name);
-    };
+    }
     return .empty;
 }
 
-/// How many refreshes a D3D8 or D3D9 present waits for, by its `D3DPRESENT_INTERVAL_*`.
+/// From `D3DPRESENT_INTERVAL_*`, in refreshes.
 pub fn intervalOf(flags: u32) u32 {
     return switch (flags) {
         0x8000_0000 => 0,
@@ -48,7 +48,7 @@ pub fn windowOf(f: *const Frame) window.Handle {
     return @fromBackingInt(@bitCast(f.window));
 }
 
-/// Our windows presenting through game APIs, which paths never attach to. Any thread.
+/// Our own windows that use game APIs. Paths never attach to them. Any thread.
 pub const our_windows = struct {
     var lock: os.sync.RwLock = .{};
     var all: std.ArrayList(window.Handle) = .empty;
@@ -59,7 +59,7 @@ pub const our_windows = struct {
         try all.append(a, w);
     }
 
-    /// With `add`'s allocator.
+    /// `a` must be the allocator given to `add`.
     pub fn remove(a: std.mem.Allocator, w: window.Handle) void {
         lock.lock();
         defer lock.unlock();
@@ -74,12 +74,11 @@ pub const our_windows = struct {
     }
 };
 
-/// The color space according to a plugin, for when the swap chain doesn't say. What the game sets still wins. Any thread.
+/// A plugin's color space, for when the swap chain doesn't say. What the game sets wins. Any thread.
 pub const color_space_hint = struct {
     const nothing = -1;
     var value: os.atomic.Value(i32) = .init(nothing);
 
-    /// Null forgets it.
     pub fn set(space: ?ColorSpace) void {
         value.store(if (space) |s| @backingInt(s) else nothing, .release);
     }
@@ -109,22 +108,22 @@ pub const fullscreen = struct {
     }
 };
 
-/// Hears from a path, on the render thread. Release what you hold on `resize` and `detach`, which a destroyed path doesn't call.
+/// Gets a path's reports, on the render thread. Release what you hold on `resize` and `detach`. A destroyed path calls neither.
 pub const Listener = struct {
     ctx: *anyopaque,
     attach: *const fn (ctx: *anyopaque, frame: *const Frame) void,
     frame: *const fn (ctx: *anyopaque, frame: *const Frame) void,
 
-    /// Once a frame `frame` had has gone out.
+    /// Called once a frame given to `frame` has been shown.
     shown: *const fn (ctx: *anyopaque, frame: *const Frame) void,
 
     resize: *const fn (ctx: *anyopaque, frame: *const Frame) void,
     detach: *const fn (ctx: *anyopaque, frame: *const Frame) void,
 
-    /// Any present, whatever's reported.
+    /// Called on every present, reported or not.
     presented: ?*const fn (ctx: *anyopaque) void = null,
 
-    /// Calls `T`'s `onAttach`, `onFrame`, `onShown`, `onResize` and `onDetach`, and `onPresented` if it has one.
+    /// Calls `T`'s `onAttach`, `onFrame`, `onShown`, `onResize` and `onDetach`, and `onPresented` if it exists.
     pub fn of(comptime T: type, ctx: *T) Listener {
         const Thunk = struct {
             fn of(comptime function: fn (*T, *const Frame) void) *const fn (*anyopaque, *const Frame) void {
@@ -159,7 +158,7 @@ pub const Recorder = struct {
     resizes: u32 = 0,
     detaches: u32 = 0,
 
-    /// Each was shown after its own frame.
+    /// Every `shown` came after its own `frame`.
     in_order: bool = true,
 
     last: ?Frame = null,
@@ -189,7 +188,7 @@ pub const Recorder = struct {
 };
 
 test {
-    // Before what loads Vulkan, for its test of a DLL loading later
+    // First, as it tests a DLL loading later and the others load Vulkan
     _ = Paths;
     _ = dxgi;
     _ = d3d8;

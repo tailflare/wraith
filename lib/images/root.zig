@@ -9,27 +9,23 @@ const Allocator = std.mem.Allocator;
 
 pub const Format = core.Format;
 
-/// What files are written as.
 pub const Kind = texzel.container.Kind;
 
 pub const Error = error{
-    /// Not a picture, or one cut short.
+    /// Not a picture, or cut short.
     Unreadable,
 
-    /// The format or file isn't supported.
     Unsupported,
 
     OutOfMemory,
 
-    /// `io`'s task is.
     Canceled,
 };
 
-/// What its values mean.
 pub const Space = enum {
     srgb,
 
-    /// Linear, 1 being 80 nits.
+    /// Linear, with 1 as 80 nits.
     scrgb,
 
     /// BT.2020 with PQ.
@@ -45,31 +41,31 @@ pub const Image = struct {
     height: u32,
     format: Format,
 
-    /// Each half the last.
+    /// Mipmaps, each half the last.
     levels: u32 = 1,
 
     space: Space = .srgb,
 
-    /// Where SDR white is, in nits, for HDR.
+    /// SDR white in nits, for HDR.
     white: f32 = 200,
 
-    /// Brightness left unchanged when tone mapping, with white as 1. At 0, everything is dimmed to make room for highlights.
+    /// Brightness tone mapping leaves alone, with white as 1. 0 dims everything to make room for highlights.
     knee: f32 = 0,
 
-    /// The biggest level first, from its top left with no gaps.
+    /// Biggest level first, from the top left with no gaps.
     pixels: []const u8,
 
-    /// Six square ones one after another, each with its levels: +X, -X, +Y, -Y, +Z and -Z.
+    /// Six square sides, each with its levels: +X, -X, +Y, -Y, +Z and -Z.
     cube: bool = false,
 
-    /// Its last row is first. `edited` and files but DDS and KTX2 turn it over.
+    /// Bottom row first. `edited` flips it, and so do files but DDS and KTX2.
     flipped: bool = false,
 
     fn shape(i: *const Image) core.Shape {
         return .{ .format = i.format, .width = i.width, .height = i.height, .levels = i.levels, .cube = i.cube };
     }
 
-    /// One of a cube's. Any other only has the first, itself.
+    /// A side of a cube. Other images only have side 0, themselves.
     pub fn side(i: *const Image, n: usize) Image {
         if (!i.cube) return i.*;
         const size = i.shape().itemSize();
@@ -86,7 +82,7 @@ pub const Image = struct {
     /// Fails if `pixels` is the wrong length for its size and format.
     pub fn check(i: *const Image) error{Unreadable}!void {
         const s = i.shape();
-        // Counting never needs more than this
+        // No texture has more
         if (i.levels > core.texture.max_levels) return error.Unreadable;
         s.check() catch return error.Unreadable;
         if (s.dataSize() != i.pixels.len) return error.Unreadable;
@@ -100,7 +96,7 @@ pub const Image = struct {
         return if (std.math.isFinite(i.white) and i.white > 0) i.white else 200;
     }
 
-    /// One of a single channel is grey. Integers are as they are.
+    /// One channel becomes grey. Integers aren't scaled.
     fn float(i: *const Image, a: Allocator, io: ?std.Io, l: u32) Error!*Raw {
         return i.rows(a, io, l, 0, i.shape().levelDimensions(l).height);
     }
@@ -119,11 +115,11 @@ pub const Image = struct {
         if (i.isSingle()) for (raw.data) |*p| {
             p.g = p.r;
             p.b = p.r;
-        };
+        }
         return raw;
     }
 
-    /// Level `l`'s rows, a few at a time, as all as floats could be hundreds of MB. Each is on an edge of `to`'s blocks too.
+    /// A few rows at a time, as all as floats could be hundreds of MB. Bands start on `to`'s block edges too.
     fn bands(i: *const Image, l: u32, to: Format) Bands {
         const size = i.shape().levelDimensions(l);
         const from_block = if (i.format.block()) |b| b.height else 1;
@@ -145,7 +141,6 @@ pub const Image = struct {
         };
     }
 
-    /// Its colours could be brighter than white.
     fn isHdr(i: *const Image) bool {
         return i.space != .srgb;
     }
@@ -178,7 +173,7 @@ pub fn decode(a: Allocator, file: []const u8) Error!Image {
     const s = t.shape;
     if (s.depth != 1) return error.Unsupported;
     var out: Image = .{ .width = s.width, .height = s.height, .format = s.format, .levels = s.levels, .cube = s.cube, .pixels = undefined };
-    // White is 1, like anything linear
+    // Linear files have white at 1
     if (texzel.Transfer.of(s.format) == .linear) {
         out.space = .scrgb;
         out.white = 80;
@@ -190,12 +185,11 @@ pub fn decode(a: Allocator, file: []const u8) Error!Image {
         const from = t.surface(n, @intCast(l)) catch return error.Unreadable;
         @memcpy(pixels[at..][0..from.len], from);
         at += from.len;
-    };
+    }
     out.pixels = pixels;
     return out;
 }
 
-/// `what` with each of a cube's sides.
 fn bySide(a: Allocator, io: ?std.Io, image: Image, comptime what: anytype, args: anytype) Error!Image {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
@@ -212,7 +206,7 @@ fn bySide(a: Allocator, io: ?std.Io, image: Image, comptime what: anytype, args:
     return out;
 }
 
-/// Encodes it as a file, allocated with `a`. DDS and KTX2 keep everything. The rest get the first level, of a cube's first side, in SDR except EXR. No JPEG.
+/// In `a`. DDS and KTX2 keep everything. The rest get the first level of the first side, in SDR except EXR. No JPEG.
 pub fn encode(a: Allocator, io: ?std.Io, image: Image, kind: Kind) Error![]u8 {
     try image.check();
     switch (kind) {
@@ -243,11 +237,11 @@ fn hasAlpha(pixels: []const Float) bool {
     return false;
 }
 
-/// Converts it to `format`, allocated with `a`. Tone maps HDR if needed. HDR10 becomes scRGB floats. All levels use the first one's peak so they match.
+/// In `a`. Tone maps HDR if needed. HDR10 becomes scRGB floats. All levels use the first's peak, to match.
 pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Image {
     try image.check();
     var out = image;
-    // They could be anything, so white means nothing
+    // Integers have no white
     if (image.format != format and image.isInteger()) return error.Unsupported;
     if (image.format == format) {
         out.pixels = try a.dupe(u8, image.pixels);
@@ -275,7 +269,7 @@ pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Im
             if (image.space == .hdr10) toScrgb(raw.data);
             peak = @max(peak, peakOf(raw.data, image.whitest()));
         }
-    };
+    }
     for (0..image.sides()) |n| for (0..image.levels) |l| {
         const one = image.side(n);
         var bands = one.bands(@intCast(l), format);
@@ -286,7 +280,7 @@ pub fn convert(a: Allocator, io: ?std.Io, image: Image, format: Format) Error!Im
             if (maps) toneMap(raw.data, image.whitest(), peak, image.knee);
             try append(a, io, &bytes, raw, format);
         }
-    };
+    }
     out.pixels = try bytes.toOwnedSlice(a);
     return out;
 }
@@ -300,7 +294,7 @@ pub fn withLevels(a: Allocator, io: ?std.Io, image: Image) Error!Image {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
     try bytes.ensureTotalCapacityPrecise(a, out.shape().itemSize());
-    // Keep the first as it was, as compressing it again loses quality
+    // Compressing the first again would lose quality
     bytes.appendSliceAssumeCapacity(image.level(0));
     if (out.levels > 1) {
         const options: core.mips.Options = .{ .srgb = !image.isHdr() };
@@ -316,7 +310,7 @@ pub fn withLevels(a: Allocator, io: ?std.Io, image: Image) Error!Image {
     return out;
 }
 
-/// The first level at half its size, as `core.mips` makes one, without all of it as floats.
+/// Halves the first level like `core.mips`, without all of it as floats.
 fn halved(a: Allocator, io: ?std.Io, image: Image, options: core.mips.Options) Error!*Raw {
     const size = core.mips.dimensionsOf(.{ .width = image.width, .height = image.height }, 1);
     const out = try Raw.init(a, size);
@@ -337,7 +331,7 @@ fn halved(a: Allocator, io: ?std.Io, image: Image, options: core.mips.Options) E
                     const by = s.by * y.by;
                     const o = &to[s.to];
                     o.* = .{ .r = o.r + p.r * by, .g = o.g + p.g * by, .b = o.b + p.b * by, .a = o.a + p.a * by };
-                };
+                }
             }
         }
     }
@@ -345,11 +339,11 @@ fn halved(a: Allocator, io: ?std.Io, image: Image, options: core.mips.Options) E
     return out;
 }
 
-/// How much of a texel is in each it's averaged into, at most two.
+/// How much of a texel goes to each smaller one, at most two.
 const Share = struct { to: u32 = 0, by: f32 = 0 };
 
 fn sharesOf(i: u32, from: u32, to: u32) [2]Share {
-    // In parts of a texel, `to` to each and `from` to one that's made
+    // A source texel is `to` long, a new one `from`
     const start = @as(u64, i) * to;
     const end = start + to;
     const first = start / from;
@@ -361,7 +355,7 @@ fn sharesOf(i: u32, from: u32, to: u32) [2]Share {
     };
 }
 
-/// At another size and in the same format, allocated with `a`. The smaller levels are made again, if it has any.
+/// Keeps the format, and remakes smaller levels if any. Allocated with `a`.
 pub fn resized(a: Allocator, io: ?std.Io, image: Image, width: u32, height: u32) Error!Image {
     try image.check();
     if (image.cube) return bySide(a, io, image, resized, .{ width, height });
@@ -388,12 +382,11 @@ pub fn resized(a: Allocator, io: ?std.Io, image: Image, width: u32, height: u32)
     return withLevels(a, io, out);
 }
 
-/// How `edited` differs from the original.
 pub const Edit = struct {
-    /// Only this level, or the last if there aren't as many. Null for all of them.
+    /// Null for all. The last if there are fewer.
     level: ?u32 = null,
 
-    /// Red, green, blue and alpha. One alone is grey, and without alpha it's solid.
+    /// One alone shows as grey. Without alpha it's opaque.
     channels: [4]bool = @splat(true),
 
     /// In stops.
@@ -401,14 +394,14 @@ pub const Edit = struct {
 
     flip: bool = false,
 
-    /// From the least of the first level to its most, as black to white.
+    /// Stretches the first level's range to black and white.
     stretch: bool = false,
 
-    /// HDR as SDR, with 1 as white and what's brighter cut off.
+    /// HDR as SDR, with 1 as white and the rest cut off.
     clip: bool = false,
 };
 
-/// Applies `edit`, in `a`. Gives 8 bits a channel, half floats for HDR and floats, or whole ones for integers unless it's stretched or clipped.
+/// In `a`. 8 bits a channel, half floats for HDR and floats, or full floats for integers unless stretched or clipped.
 pub fn edited(a: Allocator, io: ?std.Io, image: Image, given: Edit) Error!Image {
     try image.check();
     var edit = given;
@@ -431,7 +424,7 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, given: Edit) Error!Image 
             const its = rangeOf(raw.data);
             range = .{ @min(range[0], its[0]), @max(range[1], its[1]) };
         }
-    };
+    }
     var total: usize = 0;
     for (first..first + levels) |l| total += format.imageSize(image.shape().levelDimensions(@intCast(l)));
     var bytes: std.ArrayList(u8) = .empty;
@@ -441,7 +434,7 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, given: Edit) Error!Image 
         const one = image.side(n);
         const l: u32 = @intCast(i);
         if (image.format == .r8g8b8a8_unorm and !edit.stretch) {
-            // Pictures being viewed are in this format, and shaded over and over
+            // Fast path, as viewed pictures are shaded over and over
             const from = one.level(l);
             shade(@ptrCast(from), @ptrCast(try bytes.addManyAsSlice(a, from.len)), image.shape().levelDimensions(l).width, edit);
             continue;
@@ -460,16 +453,15 @@ pub fn edited(a: Allocator, io: ?std.Io, image: Image, given: Edit) Error!Image 
             const at = if (edit.flip) its.height - b.first - b.count else b.first;
             try encodeInto(io, raw, format, to[at * row ..][0 .. b.count * row]);
         }
-    };
+    }
     return .{ .cube = image.cube, .width = size.width, .height = size.height, .format = format, .levels = levels, .space = if (is_linear and !clips) .scrgb else .srgb, .white = image.white, .pixels = try bytes.toOwnedSlice(a) };
 }
 
-/// The least and most of its colours, but for those that aren't numbers.
 fn rangeOf(pixels: []const Float) [2]f32 {
     var out: [2]f32 = .{ std.math.inf(f32), -std.math.inf(f32) };
     for (pixels) |p| for ([_]f32{ p.r, p.g, p.b }) |v| if (std.math.isFinite(v)) {
         out = .{ @min(out[0], v), @max(out[1], v) };
-    };
+    }
     return out;
 }
 
@@ -478,10 +470,10 @@ fn stretch(pixels: []Float, range: [2]f32) void {
     if (most <= least) return;
     for (pixels) |*p| for ([_]*f32{ &p.r, &p.g, &p.b }) |v| {
         v.* = if (std.math.isNan(v.*)) 0 else std.math.clamp((v.* - least) / (most - least), 0, 1);
-    };
+    }
 }
 
-/// The first level's `rect`, clamped to the image, allocated with `a`. Keeps the format when it's on block edges, else as `edited` gives it.
+/// The first level's `rect`, clamped, in `a`. Keeps the format on block edges, else as `edited`.
 pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!Image {
     try image.check();
     if (image.cube) return bySide(a, io, image, cropped, .{rect});
@@ -521,7 +513,7 @@ pub fn cropped(a: Allocator, io: ?std.Io, image: Image, rect: math.Rect) Error!I
     return out;
 }
 
-/// The channel that's on, or null unless it's the only one.
+/// Null unless exactly one is on.
 fn alone(channels: [4]bool) ?usize {
     var on: usize = 0;
     for (channels) |one| on += @intFromBool(one);
@@ -557,7 +549,7 @@ fn shade(from: []const [4]u8, to: [][4]u8, width: usize, edit: Edit) void {
 
 fn editFloats(raw: *Raw, edit: Edit, is_linear: bool) void {
     if (edit.exposure != 0) {
-        // The light is doubled, not the sRGB value
+        // Exposure scales light, not the sRGB value
         if (!is_linear) texzel.retransfer(raw.data, .srgb, .linear);
         const by = std.math.exp2(edit.exposure);
         for (raw.data) |*p| {
@@ -576,7 +568,7 @@ fn editFloats(raw: *Raw, edit: Edit, is_linear: bool) void {
             .b = if (edit.channels[2]) was[2] else 0,
             .a = if (edit.channels[3]) was[3] else 1,
         };
-    };
+    }
     if (edit.flip) turnOver(raw);
 }
 
@@ -610,7 +602,7 @@ fn toScrgb(pixels: []Float) void {
     }
 }
 
-/// ST 2084's curve, back to nits.
+/// ST 2084 to nits.
 fn pqNits(c: f32) f32 {
     const e = std.math.pow(f32, std.math.clamp(c, 0, 1), 1.0 / 78.84375);
     return 10000 * std.math.pow(f32, @max(e - 0.8359375, 0) / (18.8515625 - 18.6875 * e), 1.0 / 0.1593017578125);
@@ -621,10 +613,10 @@ fn clip(pixels: []Float) void {
     for (pixels) |*p| inline for (.{ "r", "g", "b" }) |name| {
         const v = @field(p, name);
         @field(p, name) = core.conversion.linearToSrgb(if (std.math.isNan(v)) 0 else std.math.clamp(v, 0, 1));
-    };
+    }
 }
 
-/// The brightest of any colour, `white` nits being 1, and no less than that.
+/// With `white` nits as 1, and at least that.
 fn peakOf(pixels: []const Float, white: f32) f32 {
     var peak: f32 = 1;
     for (pixels) |p| {
@@ -634,7 +626,7 @@ fn peakOf(pixels: []const Float, white: f32) f32 {
     return peak;
 }
 
-/// Converts scRGB to sRGB, with `white` nits as 1 and highlights rolled off up to `peak`. Uses the same curve for all channels to keep the hue. Changes nothing if nothing is brighter than white.
+/// Converts scRGB to sRGB, with `white` nits as 1 and highlights rolled off up to `peak`. One curve for all channels keeps the hue.
 fn toneMap(pixels: []Float, white: f32, peak: f32, knee: f32) void {
     const scale = 80 / white;
     const room = 1 - knee;
@@ -665,7 +657,7 @@ const tests = struct {
         defer a.free(plain.pixels);
         try std.testing.expectEqual(.r32g32b32a32_sfloat, plain.format);
         try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&[8]f32{ 0, 0, 0, 1, 70000, 70000, 70000, 1 }), plain.pixels);
-        // The same once it's been through that
+        // Editing it again gives the same
         for ([_]Image{ is, plain }) |from| {
             const white = try edited(a, null, from, .{ .stretch = true });
             defer a.free(white.pixels);
@@ -758,7 +750,6 @@ const tests = struct {
         defer a.free(floats.pixels);
         const small = try resized(a, null, floats, 2, 2);
         defer a.free(small.pixels);
-        // Stretched alike
         const white = try edited(a, null, small, .{ .level = 1, .stretch = true });
         defer a.free(white.pixels);
         try testing.expectEqual(6 * 4, white.pixels.len);
@@ -781,7 +772,6 @@ const tests = struct {
         var bands = image.bands(0, .bc1_rgba_unorm);
         try testing.expect(bands.next().?.count < height);
 
-        // Its levels are texzel's of the whole
         const whole = try image.float(a, null, 0);
         defer whole.deinit();
         const chain = try core.mips.generate(a, Float, whole, .{ .srgb = true });
@@ -826,11 +816,10 @@ const tests = struct {
         defer a.free(all.pixels);
         const small = try resized(a, null, plain, 64, 64);
         defer a.free(small.pixels);
-        // As floats it'd be four times as many
+        // As floats it would be four times this
         try testing.expect(counted.most <= all.pixels.len);
     }
 
-    /// Its biggest allocation.
     const Biggest = struct {
         most: usize = 0,
 
@@ -915,7 +904,7 @@ const tests = struct {
             // Half of white's light is 188
             .{ .{ .level = 0, .exposure = 1, .channels = .{ true, false, false, true } }, &.{ .{ 18, 0, 0, 40 }, .{ 255, 0, 0, 255 } } },
         }) |case| {
-            // As bytes, then through floats
+            // As bytes, then as floats
             const other = try convert(a, null, image, .b8g8r8a8_unorm);
             defer a.free(other.pixels);
             for ([_]Image{ image, other }) |from| {
@@ -947,7 +936,7 @@ const tests = struct {
         try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(texels[5..8]), part.pixels);
         try testing.expectError(error.Unsupported, cropped(a, null, image, .{ .x = 4, .y = 0, .width = 1, .height = 1 }));
 
-        // Two by one blocks of BC1, the second all one colour
+        // Two BC1 blocks, the second one colour
         var blocks: [16]u8 = @splat(0);
         blocks[8..12].* = .{ 0xff, 0xff, 0xff, 0xff };
         const bc: Image = .{ .width = 8, .height = 4, .format = .bc1_rgba_unorm, .pixels = &blocks };

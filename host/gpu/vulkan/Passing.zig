@@ -1,4 +1,4 @@
-//! A render pass of the game's, stopped before each of its draws as little can be done inside one.
+//! A render pass of the game's, stopped before each of its draws, as little is allowed inside one.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -22,47 +22,45 @@ how: How,
 
 const How = union(enum) { pass: Pass, rendering: Rendering };
 
-/// What the game began one with, in its list's arena.
+/// What the game began a render pass with, in its list's arena.
 const Pass = struct {
     made: *Made,
     first: Vk.VkRenderPass,
     middle: Vk.VkRenderPass,
     begin: Vk.VkRenderPassBeginInfo,
 
-    /// Each attachment's.
     parts: []const Vulkan.Part,
 };
 
-/// The same, of one with no render pass.
+/// The same for dynamic rendering, which has no render pass.
 const Rendering = struct {
     first: *Vk.VkRenderingInfo,
     middle: *Vk.VkRenderingInfo,
 
-    /// Resolves what's to be. Null for nothing.
+    /// Does the resolves. Null if there are none.
     last: ?*Vk.VkRenderingInfo,
 };
 
-/// A render pass as the game made it, and ours like it. Any thread.
+/// A render pass the game made, and our versions of it. Any thread.
 pub const Made = struct {
     arena: std.heap.ArenaAllocator,
     device: Vk.VkDevice,
     info: Info,
 
-    /// What each attachment's in while it's stopped, its stencil apart.
+    /// Each layout while the pass is stopped, color or depth, then stencil.
     rests: [][2]Layout = &.{},
 
-    /// How many subpasses it has.
     parts: u32,
 
     lock: os.sync.Mutex = .{},
     tried: bool = false,
 
-    /// Begins as the game's does and ends to go on, then goes on from there.
+    /// The first begins like the game's but can be continued. The second continues it.
     ours: ?[2]Vk.VkRenderPass = null,
 
     const Info = union(enum) { one: Vk.VkRenderPassCreateInfo, two: Vk.VkRenderPassCreateInfo2 };
 
-    /// Null for one that can't be stopped. `info` is of either kind.
+    /// Null if it can't be stopped. `info` can be either version.
     pub fn create(a: Allocator, device: Vk.VkDevice, info: anytype) ?*Made {
         const m = a.create(Made) catch return null;
         const is_newer = @TypeOf(info.*) == Vk.VkRenderPassCreateInfo2;
@@ -74,7 +72,7 @@ pub const Made = struct {
         return null;
     }
 
-    /// Frees ours, once the GPU's done with the game's.
+    /// Frees our passes, once the GPU is done with the game's.
     pub fn end(m: *Made) void {
         m.lock.lock();
         defer m.lock.unlock();
@@ -87,7 +85,7 @@ pub const Made = struct {
         for (ours) |x| free(m.device, x, null);
     }
 
-    /// Without `end`, the game's commands can still have ours, so they're left.
+    /// Without `end`, our passes leak, as the game's commands may still use them.
     pub fn destroy(m: *Made, a: Allocator) void {
         m.arena.deinit();
         a.destroy(m);
@@ -103,19 +101,19 @@ pub const Made = struct {
         i.pDependencies = try list(a, i.pDependencies, i.dependencyCount);
         if (is_newer) for (parts(i.pDependencies, i.dependencyCount)) |*d| {
             d.pNext = try plain(a, d.pNext, .{Vk.VkMemoryBarrier2});
-        };
+        }
         i.pAttachments = try list(a, i.pAttachments, i.attachmentCount);
         const all = parts(i.pAttachments, i.attachmentCount);
         m.rests = try a.alloc([2]Layout, all.len);
         for (all, m.rests) |*x, *rest| {
-            // Until something uses it
+            // Until something uses the attachment
             rest.* = @splat(.VK_IMAGE_LAYOUT_UNDEFINED);
             if (is_newer) x.pNext = try plain(a, x.pNext, .{Vk.VkAttachmentDescriptionStencilLayout});
         }
         i.pSubpasses = try list(a, i.pSubpasses, i.subpassCount);
         for (parts(i.pSubpasses, i.subpassCount)) |*s| {
             if (is_newer) if (s.viewMask != 0) return error.Unknown;
-            // Those of the parts before would be resolved over what's been drawn since
+            // Earlier subpasses would resolve over what was drawn since
             if (i.subpassCount > 1 and s.pResolveAttachments != null) return error.Unknown;
             s.pPreserveAttachments = try list(a, s.pPreserveAttachments, s.preserveAttachmentCount);
             s.pInputAttachments = try m.references(s.pInputAttachments, s.inputAttachmentCount);
@@ -127,14 +125,14 @@ pub const Made = struct {
                 const resolve: *Vk.VkSubpassDescriptionDepthStencilResolve = @ptrCast(@alignCast(s.pNext.?));
                 if (i.subpassCount > 1 and resolve.pDepthStencilResolveAttachment != null) return error.Unknown;
                 resolve.pDepthStencilResolveAttachment = try m.references(resolve.pDepthStencilResolveAttachment, 1);
-            };
+            }
         }
         for (all, m.rests) |*x, *rest| if (rest[0] == .VK_IMAGE_LAYOUT_UNDEFINED) {
             rest.* = endOf(x);
-        };
+        }
     }
 
-    /// Copied, with each attachment's layout the first time it's used.
+    /// Copies the references, noting each attachment's layout at its first use.
     fn references(m: *Made, first: anytype, count: u32) Error!@TypeOf(first) {
         const a = m.arena.allocator();
         const out = try list(a, first, count);
@@ -147,7 +145,7 @@ pub const Made = struct {
             rest.* = @splat(r.layout);
             if (is_newer) if (chained(Vk.VkAttachmentReferenceStencilLayout, r.pNext)) |s| {
                 rest[1] = s.stencilLayout;
-            };
+            }
         }
         return out;
     }
@@ -169,7 +167,7 @@ pub const Made = struct {
         return m.ours;
     }
 
-    /// One that ends to go on, and unless it's `first` begins so too.
+    /// Makes a pass that can be continued. Unless it's `first`, it also continues one.
     fn like(m: *Made, first: bool) !Vk.VkRenderPass {
         const a = m.arena.child_allocator;
         switch (m.info) {
@@ -207,14 +205,14 @@ pub const Made = struct {
         }
     }
 
-    /// Whether `part`'s shaders read what it draws into, which a pass of ours doesn't have.
+    /// Shaders in `part` read what it draws into, which our passes can't do.
     fn readsOwn(m: *const Made, part: u32) bool {
         return switch (m.info) {
             inline else => |*x| parts(x.pSubpasses, x.subpassCount)[part].inputAttachmentCount != 0,
         };
     }
 
-    /// What the game's leaves attachment `i` in.
+    /// The layouts the game's pass leaves attachment `i` in.
     fn leftOf(m: *const Made, i: usize) [2]Layout {
         return switch (m.info) {
             inline else => |*x| endOf(&parts(x.pAttachments, x.attachmentCount)[i]),
@@ -226,7 +224,7 @@ fn endOf(x: anytype) [2]Layout {
     var out: [2]Layout = @splat(x.finalLayout);
     if (@TypeOf(x.*) == Vk.VkAttachmentDescription2) if (chained(Vk.VkAttachmentDescriptionStencilLayout, x.pNext)) |s| {
         out[1] = s.stencilFinalLayout;
-    };
+    }
     return out;
 }
 
@@ -244,7 +242,7 @@ fn list(a: Allocator, first: anytype, count: u32) error{OutOfMemory}!@TypeOf(fir
     return if (all.len != 0) &(try a.dupe(@TypeOf(all[0]), all))[0] else null;
 }
 
-/// All that follows a struct, which has to be of `known`. Pointers are left as they are.
+/// All chained structs must be in `known`. Pointers in them aren't copied.
 fn plain(a: Allocator, first: ?*anyopaque, comptime known: anytype) Error!?*anyopaque {
     const it: *Vk.VkBaseInStructure = @ptrCast(@alignCast(first orelse return null));
     inline for (known) |E| if (it.sType == (E{}).sType) {
@@ -252,11 +250,11 @@ fn plain(a: Allocator, first: ?*anyopaque, comptime known: anytype) Error!?*anyo
         out.* = @as(*E, @ptrCast(@alignCast(it))).*;
         out.pNext = try plain(a, @ptrCast(@constCast(it.pNext)), known);
         return out;
-    };
+    }
     return error.Unknown;
 }
 
-/// Which of each input attachment's shaders read.
+/// Copies which aspects of each input attachment shaders read.
 fn aspects(a: Allocator, first: ?*anyopaque) Error!?*anyopaque {
     const out = try plain(a, first, .{Vk.VkRenderPassInputAttachmentAspectCreateInfo}) orelse return null;
     const it: *Vk.VkRenderPassInputAttachmentAspectCreateInfo = @ptrCast(@alignCast(out));
@@ -264,7 +262,7 @@ fn aspects(a: Allocator, first: ?*anyopaque) Error!?*anyopaque {
     return out;
 }
 
-/// Null if what the game's about to begin can't be stopped. `a` is its list's arena.
+/// Null if it can't be stopped. `a` is its list's arena.
 pub fn ofPass(a: Allocator, made: *Made, info: *const Vk.VkRenderPassBeginInfo, attached: []const Vulkan.Part) error{OutOfMemory}!?Passing {
     const ours = made.oursOf() orelse return null;
     var begin = info.*;
@@ -277,7 +275,7 @@ pub fn ofPass(a: Allocator, made: *Made, info: *const Vk.VkRenderPassBeginInfo, 
     return .{ .how = .{ .pass = .{ .made = made, .first = ours[0], .middle = ours[1], .begin = begin, .parts = attached } } };
 }
 
-/// As `ofPass`.
+/// Like `ofPass`, for dynamic rendering.
 pub fn ofRendering(a: Allocator, info: *const Vk.VkRenderingInfo) error{OutOfMemory}!?Passing {
     if (info.viewMask != 0 or info.flags.VK_RENDERING_SUSPENDING_BIT or info.flags.VK_RENDERING_RESUMING_BIT) return null;
     const first = try copyOf(a, info) orelse return null;
@@ -289,7 +287,7 @@ pub fn ofRendering(a: Allocator, info: *const Vk.VkRenderingInfo) error{OutOfMem
         for (parts(x.pColorAttachments, x.colorAttachmentCount)) |*t| resolves = change(t, x == first, x == last) or resolves;
         for (depths) |d| if (d) |t| {
             resolves = change(t, x == first, x == last) or resolves;
-        };
+        }
     }
     return .{ .how = .{ .rendering = .{ .first = first, .middle = middle, .last = if (resolves) last else null } } };
 }
@@ -318,17 +316,15 @@ fn copyAll(a: Allocator, info: *const Vk.VkRenderingInfo) Error!*Vk.VkRenderingI
     return out;
 }
 
-/// Whether shaders of its `part` read what it draws into.
 pub fn readsOwn(p: *const Passing, part: u32) bool {
     return p.how == .pass and part < p.how.pass.made.parts and p.how.pass.made.readsOwn(part);
 }
 
-/// What attachment `i`'s in while it's stopped.
+/// The layouts of attachment `i` while the pass is stopped.
 pub fn restOf(p: *const Passing, i: usize) [2]Layout {
     return p.how.pass.made.rests[i];
 }
 
-/// In place of what the game begins.
 pub fn start(p: *const Passing, d: *const Device, c: Commands) void {
     switch (p.how) {
         .pass => |*x| {
@@ -340,7 +336,6 @@ pub fn start(p: *const Passing, d: *const Device, c: Commands) void {
     }
 }
 
-/// `part` is the subpass it's in.
 pub fn stop(p: *const Passing, d: *const Device, c: Commands, part: u32) void {
     switch (p.how) {
         .pass => |*x| {
@@ -351,7 +346,6 @@ pub fn stop(p: *const Passing, d: *const Device, c: Commands, part: u32) void {
     }
 }
 
-/// Back to `part`.
 pub fn goOn(p: *const Passing, d: *const Device, c: Commands, part: u32) void {
     switch (p.how) {
         .pass => |*x| {
@@ -366,7 +360,7 @@ pub fn goOn(p: *const Passing, d: *const Device, c: Commands, part: u32) void {
     }
 }
 
-/// Once the game's ended it, leaves all as its own would have.
+/// Call after the game ends the pass. Leaves everything as its own pass would have.
 pub fn finish(p: *const Passing, d: *const Device, c: Commands) void {
     switch (p.how) {
         .pass => |*x| for (x.parts, x.made.rests, 0..) |*part, rest, i| {

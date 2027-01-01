@@ -417,7 +417,7 @@ pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
     var newest: ?*Window = null;
     for (p.all.items) |x| if (x.place == .dialog and x.isOpen()) {
         newest = x;
-    };
+    }
     for (p.all.items) |x| {
         if (x.place != .dialog) continue;
         if (!x.isOpen()) {
@@ -449,7 +449,7 @@ pub fn press(p: *const PanelWindows, windows: *kit.Windows, id: u32) void {
         const page = x.page orelse return;
         (if (x.while_open) windows.open(page) else windows.toggle(page)) catch |err| log.err("{s} can't open: {t}", .{ page.title, err });
         return;
-    };
+    }
 }
 
 const tests = struct {

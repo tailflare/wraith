@@ -1,4 +1,4 @@
-//! What marked draws are drawn with, and what the game had there.
+//! What marked draws are drawn with, and the game's state to put back.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,16 +16,16 @@ pub fn Marks(comptime which: api.Which) type {
         const IDevice = X.IDevice;
         const ITexture = X.ITexture;
 
-        /// The game's textures that ours are in place of.
+        /// The game's textures that ours replaced, to put back.
         pub const Shown = struct {
             all: [X.stages.len]?*ITexture = @splat(null),
 
-            /// Has `ours` in place of `handle`. False if it's nowhere that can be.
+            /// False if it isn't set anywhere that works.
             pub fn show(s: *Shown, d: *Recorder, device: *IDevice, handle: u64, ours: *ITexture) bool {
                 var is_any = false;
                 for (X.stages, &s.all) |stage, *theirs| {
                     const t = X.textureAt(device, stage) orelse continue;
-                    // A shader takes only the kind it's written for
+                    // A shader only takes the kind of texture it's written for
                     if (d.seeTexture(t) != handle or t.GetType() != .D3DRTYPE_TEXTURE) {
                         com.release(t);
                         continue;
@@ -41,20 +41,20 @@ pub fn Marks(comptime which: api.Which) type {
                 for (X.stages, s.all) |stage, theirs| if (theirs) |t| {
                     _ = device.SetTexture(stage, t);
                     com.release(t);
-                };
+                }
             }
         };
 
-        /// A texture and pixel shaders of ours, all magenta. A game can draw on any thread.
+        /// Our texture and pixel shaders, all magenta. A game can draw on any thread.
         pub const Flat = struct {
             lock: os.sync.Mutex = .{},
 
-            /// The one they've been made on, or couldn't be.
+            /// The device they were made on, even if that failed.
             device: ?*IDevice = null,
 
             texture: ?*X.IFlat = null,
 
-            /// For shader models 2 and 3, as 3's only go with each other. D3D8 has only the first, for 1.
+            /// For shader models 2 and 3, as 3's vertex and pixel shaders only work together. D3D8 only has the first, for model 1.
             shaders: [2]X.Pixel = @splat(none),
 
             const none: X.Pixel = if (X.is_8) 0 else null;
@@ -70,7 +70,7 @@ pub fn Marks(comptime which: api.Which) type {
                 f.texture = makeTexture(device);
                 if (X.is_8) {
                     f.shaders[0] = makeShader(device, 0xFFFF0101);
-                    // Which it's freed on
+                    // Needed to delete the shader
                     com.addRef(device);
                 } else for (&f.shaders, [_]u32{ 0xFFFF0200, 0xFFFF0300 }) |*to, version| to.* = makeShader(device, version);
                 if (f.texture == null or f.shaders[0] == none) log.warn("can't make what " ++ X.label ++ " draws are highlighted with", .{});
@@ -82,7 +82,7 @@ pub fn Marks(comptime which: api.Which) type {
 
             fn makeShader(device: *IDevice, version: u32) X.Pixel {
                 const one: u32 = @bitCast(@as(f32, 1));
-                // def c0, 1, 0, 1, 1 and mov oC0, c0, which is r0 in model 1
+                // def c0, 1, 0, 1, 1 and mov oC0, c0, or r0 in model 1
                 var tokens = if (X.is_8)
                     [_]u32{ version, 0x00000051, 0xA00F0000, one, 0, one, one, 0x00000001, 0x800F0000, 0xA0E40000, 0x0000FFFF }
                 else
@@ -112,7 +112,7 @@ pub fn Marks(comptime which: api.Which) type {
                 f.device = null;
             }
 
-            /// The caller's. Null for another device.
+            /// The caller releases it. Null for another device.
             pub fn takeTexture(f: *Flat, device: *IDevice) ?*X.IFlat {
                 f.lock.lock();
                 defer f.lock.unlock();
@@ -121,7 +121,7 @@ pub fn Marks(comptime which: api.Which) type {
                 return f.texture;
             }
 
-            /// As `takeTexture`, to `drop`. `newer` is whether its vertex shader is 3.0.
+            /// The caller calls `drop`. `newer` means the vertex shader is 3.0.
             pub fn takeShader(f: *Flat, device: *IDevice, newer: bool) ?X.Pixel {
                 f.lock.lock();
                 defer f.lock.unlock();

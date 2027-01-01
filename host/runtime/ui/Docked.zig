@@ -577,7 +577,7 @@ pub fn forgetDocument(x: *Docked, d: *ToolDocument) void {
     if (d.views.is_moved and d.views.all.items.len > 0) if (x.documentOf(d.what.what)) |to| {
         d.views.moveTo(d.views.all.items[0].id, to.views) catch {};
         to.panel.changed();
-    };
+    }
     d.letGo();
 }
 
@@ -861,7 +861,7 @@ fn settle(x: *Docked, m: *Mode, first: *DockPanel) !void {
     var next: ?*DockPanel = first;
     if (saved) |s| while (next) |p| : (next = p.next) {
         if (m.dock.find(&p.page) == null and s.opens(p.page.id)) return x.layOut(m);
-    };
+    }
     next = first;
     while (next) |p| : (next = p.next) {
         if (m.dock.find(&p.page) != null) continue;
@@ -879,7 +879,7 @@ fn layOut(x: *Docked, m: *Mode) error{OutOfMemory}!void {
     if (m.dock.documents == null) for (x.modes.items) |other| if (other.dock.documents != null) {
         try m.dock.giveDocuments(&other.dock);
         break;
-    };
+    }
     try m.put(x.pages.items, x.savedOf(m));
     for (m.dock.outs.items) |o| o.at = x.on.fitted(o.at);
 }

@@ -33,7 +33,7 @@ fn describe(x: *StopBar, a: std.mem.Allocator, ui: Ui.View) !void {
     bar.with(.{ .key = .from("run"), .icon = .from("play"), .tone = .main, .enabled = d.can(.run), .marked = true, .tip = .from(try tipped(a, if (crashed) "Try the same thing again" else Debugging.run_tip, d.keys.run.slice())) }).button("Continue", .init(x, run));
     if (!crashed) inline for (Debugging.steps) |s| {
         bar.with(.{ .key = .from(s.label), .enabled = d.can(s.how), .marked = true, .tip = .from(try tipped(a, s.tip, @field(d.keys, s.key).slice())) }).button(s.label, try handlers.press(a, Debugging.go, .{ d, @as(W.ResumeHow, s.how) }));
-    };
+    }
     bar.with(.{ .key = .from("skip"), .enabled = d.can(.skip), .marked = true, .tip = .from(try tipped(a, Debugging.skip_tip, d.keys.skip.slice())) }).button("Skip it", .init(x, skip));
     if (crashed) bar.with(.{ .key = .from("crash"), .tone = .danger, .enabled = d.can(.crash), .tip = .from(Debugging.crash_tip) }).button("Let it crash", .init(x, crash));
     if (d.stopped.len > 1) bar.with(.{ .key = .from("all"), .tip = .from("") }).button("Continue all threads", .init(d, Debugging.goAll));

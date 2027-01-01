@@ -1,4 +1,4 @@
-//! Stores each distinct string once, until the pool is freed. For names and other repeated text with limited variety. Not thread safe.
+//! Stores each distinct string once, until freed. Not thread safe.
 
 const std = @import("std");
 
@@ -16,12 +16,12 @@ pub fn deinit(p: *StringPool) void {
     p.arena.deinit();
 }
 
-/// The pool's copy of `text`, so two that are the same have the same address.
+/// Equal strings get the same address.
 pub fn intern(p: *StringPool, text: []const u8) error{OutOfMemory}![]const u8 {
     return p.at(try p.number(text));
 }
 
-/// A permanent number for `text`, counting from 0, to save space.
+/// A permanent number, counting from 0, to save space.
 pub fn number(p: *StringPool, text: []const u8) error{OutOfMemory}!u32 {
     if (p.find(text)) |i| return i;
     try p.set.ensureUnusedCapacity(p.arena.child_allocator, 1);
@@ -29,12 +29,10 @@ pub fn number(p: *StringPool, text: []const u8) error{OutOfMemory}!u32 {
     return @intCast(p.set.count() - 1);
 }
 
-/// `text`'s number, if it's here.
 pub fn find(p: *const StringPool, text: []const u8) ?u32 {
     return if (p.set.getIndex(text)) |i| @intCast(i) else null;
 }
 
-/// The one with number `i`.
 pub fn at(p: *const StringPool, i: u32) []const u8 {
     return p.set.keys()[i];
 }

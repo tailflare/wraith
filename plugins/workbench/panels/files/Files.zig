@@ -284,7 +284,7 @@ pub fn seek(p: *Files, id: []const u8) void {
     const path = t.places.slice()[0].file.slice();
     for (path, 0..) |letter, i| if (letter == '/') {
         _ = p.folded.remove(Tree.pathKey(path[0..i], true));
-    };
+    }
     _ = p.folded.remove(Tree.pathKey(path, false));
     var in = all.of(t.parent.slice());
     while (in) |group| : (in = all.of(group.parent.slice())) _ = p.folded.remove(Tree.tweakKey(path, group.id.slice()));
@@ -429,7 +429,7 @@ fn answer(p: *Files) !void {
                 project.remove(path);
                 try p.shared.starts.moved(path, null);
                 p.shared.starts.follow();
-            };
+            }
         },
         .rename => {
             const to = p.typed.get();
@@ -443,7 +443,7 @@ fn answer(p: *Files) !void {
                 const there = try std.mem.concat(a, u8, &.{ to, path[from.len..] });
                 defer a.free(there);
                 if (p.has(there)) return error.There;
-            };
+            }
             for (p.paths) |path| if (p.isIn(path)) {
                 const there = try std.mem.concat(a, u8, &.{ to, path[from.len..] });
                 defer a.free(there);
@@ -454,7 +454,7 @@ fn answer(p: *Files) !void {
                 p.shared.renamed(path, there);
                 try p.shared.starts.moved(path, there);
                 p.shared.starts.follow();
-            };
+            }
         },
     }
     p.asking = .nothing;

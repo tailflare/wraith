@@ -1,4 +1,4 @@
-//! What Wraith does on a game's graphics device, with the same calls for each API.
+//! Wraith's work on a game's graphics device, with the same calls for every API.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -25,16 +25,13 @@ pub const vulkan = @import("vulkan/root.zig");
 /// Windows only has it for x86.
 pub const has_d3d8 = builtin.cpu.arch == .x86;
 
-/// Ours, compiled for each API.
 pub const shaders = @import("compiled_shaders");
 
-/// What pixels are.
 pub const Format = texzel.core.Format;
 
-/// What pixels are, as Direct3D numbers them.
 pub const Dxgi = os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT;
 
-/// A typeless one as its plain one, as engines like Unity make them so a view can be sRGB or not.
+/// A typeless one gives its plain one. Engines like Unity use those to allow sRGB and plain views.
 pub fn fromDxgi(f: Dxgi) ?Format {
     return .fromDxgi(@fromBackingInt(@intCast(@backingInt(f))));
 }
@@ -43,7 +40,7 @@ pub fn toDxgi(f: Format) ?Dxgi {
     return @fromBackingInt(@intCast(@backingInt(f.toDxgi() orelse return null)));
 }
 
-/// The sRGB one of `f` or its plain one, with the same bits. `f` itself where there's none.
+/// `f` as sRGB or plain, with the same bits. Unchanged if there's no such format.
 pub fn withSrgb(f: Format, srgb: bool) Format {
     const name = std.enums.tagName(Format, f) orelse return f;
     const from, const to = if (srgb) .{ "_unorm", "_srgb" } else .{ "_srgb", "_unorm" };
@@ -69,7 +66,7 @@ pub const Failure = error{
 
 pub const Error = Failure || error{Unsupported};
 
-/// Submits our work on a game's queue, on the thread it presents on. D3D10's is `d3d11`.
+/// Submits our work on a game's queue, on the thread it presents on. D3D10 uses `d3d11`.
 pub const Device = union(enum) {
     d3d8: if (has_d3d8) *d3d8.Device else noreturn,
     d3d9: *d3d9.Device,
@@ -94,7 +91,7 @@ pub const Device = union(enum) {
         };
     }
 
-    /// Before the game's device goes.
+    /// Call before the game's device goes.
     pub fn release(d: Device) void {
         switch (d) {
             inline else => |x| x.release(),
@@ -117,14 +114,14 @@ pub const Device = union(enum) {
         };
     }
 
-    /// Call once a frame. What the GPU's done with gets there in it.
+    /// Call once a frame. Finishes what the GPU is done with.
     pub fn step(d: Device) Failure!void {
         switch (d) {
             inline else => |x| try x.step(),
         }
     }
 
-    /// Copies a part of a texture. It's ready once a later `send`'s mark is reached.
+    /// Ready once the mark of a later `send` is reached.
     pub fn share(d: Device, texture: Texture, part: Shared.Part, why: *Unsupported) Error!*Shared {
         return switch (d) {
             inline .d3d8, .d3d9, .opengl => |x| x.share(texture, part, why),
@@ -133,7 +130,6 @@ pub const Device = union(enum) {
         };
     }
 
-    /// As `share`, of the frame about to be shown.
     pub fn shareFrame(d: Device, on: anytype, shown: Shown, why: *Unsupported) Error!*Shared {
         return switch (on) {
             .d3d8 => if (!has_d3d8) error.Failed else if (d == .d3d8) d.d3d8.shareFrame(why) else error.Failed,
@@ -145,7 +141,7 @@ pub const Device = union(enum) {
         };
     }
 
-    /// Has the GPU start on what's been shared, and gives the mark after it. `waits` are as in `Shown`.
+    /// Starts the GPU on the copies, and returns the mark after them. `waits` are as in `Shown`.
     pub fn send(d: Device, waits: []const u64) Failure!u64 {
         return switch (d) {
             .vulkan => |x| x.send(waits),
@@ -153,7 +149,7 @@ pub const Device = union(enum) {
         };
     }
 
-    /// `x`'s commands are with the GPU by mark `at`.
+    /// The GPU has `x`'s commands by mark `at`.
     pub fn sent(d: Device, x: *const Shared, at: u64) void {
         switch (d) {
             inline else => |of| of.shares.sent(x, at),
@@ -163,7 +159,7 @@ pub const Device = union(enum) {
 
 pub const Reading = @import("Reading.zig");
 
-/// Tells when a game's GPU got to marks in what it runs.
+/// Tells when a game's GPU reaches marks in its work.
 pub const Clock = union(enum) {
     d3d9: *d3d9.Clock,
     d3d11: *d3d11.Clock,
@@ -173,7 +169,7 @@ pub const Clock = union(enum) {
 
     pub fn create(d: Device) Error!Clock {
         return switch (d) {
-            // It has no timestamps
+            // D3D8 has no timestamps
             .d3d8 => error.Unsupported,
             .d3d9 => |x| .{ .d3d9 = try .create(x) },
             .d3d11 => |x| .{ .d3d11 = try .create(x) },
@@ -183,14 +179,14 @@ pub const Clock = union(enum) {
         };
     }
 
-    /// Before its device is released.
+    /// Call before its device is released.
     pub fn destroy(c: Clock) void {
         switch (c) {
             inline else => |x| x.destroy(),
         }
     }
 
-    /// Reads those `marked`, in order, which have been submitted. On the thread the game presents on.
+    /// Reads these marks, in order, once they're submitted. On the thread the game presents on.
     pub fn read(c: Clock, marked: []const u32) Error!Times {
         return switch (c) {
             .d3d9 => |x| .{ .d3d9 = try x.read(marked) },
@@ -202,7 +198,7 @@ pub const Clock = union(enum) {
     }
 };
 
-/// A `Clock`'s, on their way. Any thread, one at a time.
+/// Any thread, one at a time.
 pub const Times = union(enum) {
     d3d9: *d3d9.Times,
     d3d11: *d3d11.Times,
@@ -210,14 +206,13 @@ pub const Times = union(enum) {
     opengl: *opengl.Times,
     vulkan: vulkan.Times,
 
-    /// False if they aren't there after `ms`.
     pub fn wait(t: *const Times, ms: u32) bool {
         return switch (t.*) {
             inline else => |x| x.wait(ms),
         };
     }
 
-    /// By their numbers. Once they're there, allocated with `a`.
+    /// By mark, allocated with `a`. Call once they're there.
     pub fn get(t: *const Times, a: std.mem.Allocator) Error![]u64 {
         return switch (t.*) {
             inline else => |x| x.get(a),
@@ -236,7 +231,7 @@ pub const Shown = struct {
     /// In pixels.
     size: [2]u32,
 
-    /// The semaphores a Vulkan present waits on. Ours waits for them too, then signals them again.
+    /// Semaphores a Vulkan present waits on. We wait for them, then signal them again.
     waits: []const u64 = &.{},
 };
 
@@ -262,7 +257,7 @@ pub const Painter = union(enum) {
         };
     }
 
-    /// After its textures are destroyed.
+    /// Call after its textures are destroyed.
     pub fn deinit(p: *Painter) void {
         switch (p.*) {
             inline else => |*x| x.deinit(),
@@ -270,21 +265,21 @@ pub const Painter = union(enum) {
         p.* = undefined;
     }
 
-    /// Of the game's buffers, before they're resized.
+    /// Lets go of the game's buffers. Call before they're resized.
     pub fn letGo(p: *Painter) void {
         switch (p.*) {
             inline else => |*x| x.letGo(),
         }
     }
 
-    /// From full size on, each level half the last.
+    /// From full size down, each level half the last.
     pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
         return switch (p.*) {
             inline else => |*x| x.create(levels),
         };
     }
 
-    /// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+    /// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
     pub fn update(p: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
         return switch (p.*) {
             inline else => |*x| x.update(texture, at, pixels, pitch),
@@ -297,7 +292,7 @@ pub const Painter = union(enum) {
         };
     }
 
-    /// Over the frame about to be shown. `on` is this frame's state, and `waits` are as in `Shown`.
+    /// `on` is this frame's state, and `waits` are as in `Shown`.
     pub fn draw(p: *Painter, on: anytype, waits: []const u64, f: drawing.Frame) Failure!void {
         if (f.isEmpty()) return;
         switch (on) {
@@ -311,9 +306,9 @@ pub const Painter = union(enum) {
     }
 };
 
-/// A 2D texture's bytes, with every level after the last and no gaps.
+/// A 2D texture's bytes, one level after another with no gaps.
 pub const Picture = struct {
-    /// Never an sRGB one, as whether it's that is up to how the game's is used.
+    /// Never sRGB, as that depends on how the game's texture is used.
     format: Format,
 
     width: u32,
@@ -344,20 +339,20 @@ pub const Picture = struct {
     }
 };
 
-/// How the GPU has a texture, as its API numbers it.
+/// A texture's state, in its API's numbers.
 pub const State = union(enum) {
-    /// D3D12's `D3D12_RESOURCE_STATES`.
+    /// `D3D12_RESOURCE_STATES`.
     access: u32,
 
-    /// D3D12's `D3D12_BARRIER_LAYOUT`, or Vulkan's `VkImageLayout`.
+    /// `D3D12_BARRIER_LAYOUT` or `VkImageLayout`.
     layout: i32,
 };
 
-/// Of each part of a texture: its levels, layers and planes, in the API's order.
+/// For each part of a texture: its levels, layers and planes, in the API's order.
 pub const States = struct {
     all: State,
 
-    /// The parts that are in another.
+    /// Parts in a different state.
     others: []const Other = &.{},
 
     pub const Other = struct { index: u32, state: State };
@@ -368,26 +363,25 @@ pub const States = struct {
     }
 };
 
-/// A texture of the game's.
 pub const Texture = struct {
     handle: u64,
     states: States,
 
-    /// What it is, where its API can't say, which is only Vulkan.
+    /// Only for Vulkan, which can't be asked.
     what: ?What = null,
 
-    /// `format` is as its API numbers it, and `family` the only queues that have it, if that's known.
+    /// `format` is the API's number. `family` is the only queues that have it, if known.
     pub const What = struct { format: u32, width: u32, height: u32, levels: u32, layers: u32 = 1, samples: u32 = 1, depth: u32 = 1, is_2d: bool = true, is_sparse: bool = false, family: ?u32 = null };
 };
 
-/// The smallest level that isn't smaller than `side`.
+/// The smallest level at least `side` long.
 pub fn levelFor(width: u32, height: u32, levels: u32, side: u32) u32 {
     var l: u32 = 0;
     while (l + 1 < @min(levels, 32) and @max(width, height) >> @intCast(l + 1) >= side) l += 1;
     return l;
 }
 
-/// The size of what's `width` by `height` in `side` by `side`, never bigger than it is.
+/// Scaled to fit in `side` by `side`, never up.
 pub fn fitted(width: u32, height: u32, side: u32) [2]u32 {
     const longest = @max(width, height);
     if (longest <= side) return .{ width, height };
@@ -396,19 +390,18 @@ pub fn fitted(width: u32, height: u32, side: u32) [2]u32 {
     return out;
 }
 
-/// Why something gave `Unsupported`, said as `it isn't a 2D texture`.
+/// Why something is `Unsupported`, worded like `it isn't a 2D texture`.
 pub const Unsupported = union(enum) {
     not_2d,
 
-    /// So it's no cube.
+    /// So it can't be a cube.
     not_square,
 
-    /// Its samples.
     multisampled: u32,
 
     dxgi: Dxgi,
 
-    /// D3D8's too, whose numbers are the same.
+    /// D3D8 has the same numbers.
     d3d9: os.sys.Win32.Graphics.Direct3D9.D3DFORMAT,
 
     /// An internal format.
@@ -417,16 +410,14 @@ pub const Unsupported = union(enum) {
     /// A `VkFormat`.
     vulkan: u32,
 
-    /// The game didn't say it would be.
+    /// The game made it without that usage.
     not_copyable,
 
-    /// Nothing's been put in it yet.
     empty,
 
     /// Only parts of it are in memory.
     sparse,
 
-    /// Set up for a queue this isn't on.
     other_queue,
 
     pub fn format(u: Unsupported, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -457,16 +448,16 @@ pub const Read = struct {
     levels: u32,
     format: Format,
 
-    /// The biggest level first, each from its top left with no gaps. All of a cube's side before the next side's.
+    /// Biggest level first, with no gaps. Each side of a cube has all its levels together.
     pixels: []u8,
 
     /// Six sides, each with its levels.
     is_cube: bool = false,
 
-    /// Its last row is first.
+    /// Rows go from the bottom up.
     is_up: bool = false,
 
-    /// Has its last row first, or says it is if it's compressed. Only for one level.
+    /// Flips the rows, or just `is_up` if it's compressed. Only for one level.
     pub fn turnOver(r: *Read) void {
         if (r.format.block().?.height != 1) {
             r.is_up = !r.is_up;
@@ -480,7 +471,7 @@ pub const Read = struct {
     }
 };
 
-/// The rows of blocks of a level, and how many bytes each is.
+/// A level's rows of blocks: bytes in each, and how many.
 pub const Rows = struct {
     row: usize,
     count: usize,

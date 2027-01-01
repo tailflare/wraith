@@ -55,7 +55,7 @@ fn put(x: *FreecamKeys, keys: anytype) void {
     inline for (rows, &x.chords) |row, *chords| inline for (row.keys, 0..) |name, i| if (@hasField(@TypeOf(keys), name)) {
         const all = @field(keys, name).slice();
         chords[i] = if (all.len > 0) all[0] else null;
-    };
+    }
 }
 
 pub fn draw(x: *const FreecamKeys, api: W.Api, d: Ui.Draw, look: W.LookWith) void {

@@ -68,7 +68,7 @@ pub fn build(t: *Tree, paths: [][]const u8, tweaks: []const W.TweakInfo, folded:
         for (tweaks) |*one| if (one.plugin.len == 0 and placeIn(one, path) != null) {
             t.rows.items[file].folds = true;
             if (shown) try t.add(file, one, tweaks, folded);
-        };
+        }
     }
 }
 

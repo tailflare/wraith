@@ -11,7 +11,7 @@ const stack_width = if (is64) zydis.ZYDIS_STACK_WIDTH_64 else zydis.ZYDIS_STACK_
 
 pub const max_len = zydis.ZYDIS_MAX_INSTRUCTION_LENGTH;
 
-/// How x64 RIP-relative operands show. Branches always show their target.
+/// For x64 RIP-relative operands. Branches always show their target.
 pub const Addresses = enum {
     /// `[0x7FF6A0002234]`
     absolute,
@@ -20,7 +20,7 @@ pub const Addresses = enum {
     relative,
 };
 
-/// Which code to read it as. Native is what this was built for.
+/// `native` is this build's.
 pub const Mode = enum { native, x86, x64 };
 
 pub const Options = struct {
@@ -44,7 +44,6 @@ pub const Instruction = struct {
     }
 };
 
-/// Null if it isn't valid or the bytes end too early.
 pub fn decode(bytes: []const u8, address: usize) ?Instruction {
     return decodeWith(bytes, address, .{});
 }
@@ -87,8 +86,8 @@ pub fn decodeWith(bytes: []const u8, address: usize, options: Options) ?Instruct
     for (operands[0..insn.operand_count_visible]) |*op| {
         var target: u64 = undefined;
         const relative = switch (op.type) {
-            zydis.ZYDIS_OPERAND_TYPE_MEMORY => op.unnamed_0.mem.base == zydis.ZYDIS_REGISTER_RIP or op.unnamed_0.mem.base == zydis.ZYDIS_REGISTER_EIP,
-            zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE => op.unnamed_0.imm.is_relative != 0,
+            zydis.ZYDIS_OPERAND_TYPE_MEMORY => op.mem().base == zydis.ZYDIS_REGISTER_RIP or op.mem().base == zydis.ZYDIS_REGISTER_EIP,
+            zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE => op.imm().is_relative != 0,
             else => false,
         };
         if (!relative or failed(zydis.ZydisCalcAbsoluteAddress(&insn, op, address, &target))) continue;
@@ -96,14 +95,14 @@ pub fn decodeWith(bytes: []const u8, address: usize, options: Options) ?Instruct
         if (op.type == zydis.ZYDIS_OPERAND_TYPE_MEMORY) result.ip_relative = @truncate(target) else result.branch_target = @truncate(target);
     }
     for (operands[0..insn.operand_count]) |*op| {
-        if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY or op.unnamed_0.mem.type == zydis.ZYDIS_MEMOP_TYPE_AGEN) continue;
+        if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY or op.mem().type == zydis.ZYDIS_MEMOP_TYPE_AGEN) continue;
         if (op.actions & zydis.ZYDIS_OPERAND_ACTION_MASK_READ != 0) result.reads_memory = true;
         if (op.actions & zydis.ZYDIS_OPERAND_ACTION_MASK_WRITE != 0) result.writes_memory = true;
     }
     return result;
 }
 
-/// The instruction ending at `ip`, found by voting. 32+ bytes of `code` is plenty.
+/// By voting. 32 bytes of `code` is plenty.
 pub fn before(code: []const u8, ip: usize) ?Instruction {
     const window = code[code.len -| 64..];
     // Index is how many bytes before `ip` it starts

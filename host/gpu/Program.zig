@@ -1,4 +1,4 @@
-//! What the game draws with, a pipeline or a shader by itself, and how much.
+//! A pipeline or a single shader of the game's, and how much it's used.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,10 +12,9 @@ const Program = @This();
 handle: u64,
 stages: []const Stage = &.{},
 
-/// Null for what doesn't draw, or if it isn't known.
 state: ?W.DrawState = null,
 
-/// Times it was set, and the frame that last was, 0 for never.
+/// How often it was set, and the last frame it was, 0 for never.
 times: Counter = .init(0),
 
 last: Counter = .init(0),
@@ -26,10 +25,9 @@ draws: Counter = .init(0),
 last_draws: Counter = .init(0),
 
 pub const Stage = struct {
-    /// Null for ray tracing, or if it isn't known.
     stage: ?W.ShaderStage,
 
-    /// Null for one made before Wraith came.
+    /// Null if from before Wraith attached.
     code: ?*Shaders.Code,
 };
 
@@ -46,7 +44,7 @@ pub fn hasStage(p: *const Program, stage: W.ShaderStage) bool {
     return false;
 }
 
-/// A list has it from here, in `frame`.
+/// Counts it as set by a list, in `frame`.
 pub fn used(p: *Program, frame: u32) void {
     _ = p.times.fetchAdd(1, .monotonic);
     p.last.store(frame, .monotonic);
@@ -56,7 +54,6 @@ fn endFrame(p: *Program) void {
     p.last_draws.store(p.draws.swap(0, .monotonic), .monotonic);
 }
 
-/// What a map's value has, in `it` or in its `known`.
 fn in(x: anytype) *Program {
     const One = switch (@typeInfo(@TypeOf(x.*))) {
         .pointer => |to| to.child,
@@ -65,13 +62,12 @@ fn in(x: anytype) *Program {
     return if (comptime @hasField(One, "known")) &x.*.known.it else &x.*.it;
 }
 
-/// The game's frame is over, for each in a map.
 pub fn endFrames(all: anytype) void {
     var it = all.valueIterator();
     while (it.next()) |x| in(x).endFrame();
 }
 
-/// Each stage of each in a map, in `a`, as of `frame`.
+/// Allocated with `a`, as of `frame`.
 pub fn listAll(all: anytype, a: std.mem.Allocator, frame: u32) error{OutOfMemory}![]W.SeenShader {
     const counts = root.counting.load(.monotonic);
     var out: std.ArrayList(W.SeenShader) = .empty;
@@ -82,7 +78,7 @@ pub fn listAll(all: anytype, a: std.mem.Allocator, frame: u32) error{OutOfMemory
     return out.toOwnedSlice(a);
 }
 
-/// As Direct3D numbers them.
+/// `number` is Direct3D's.
 pub fn comparisonOf(number: i32) W.Comparison {
     return switch (number) {
         1 => .never,
@@ -96,7 +92,7 @@ pub fn comparisonOf(number: i32) W.Comparison {
     };
 }
 
-/// `uses` and the like aren't told here.
+/// Leaves out the counts, like `uses`.
 pub fn seen(p: *const Program, s: Stage) W.SeenShader {
     return .{
         .handle = p.handle,
@@ -107,12 +103,12 @@ pub fn seen(p: *const Program, s: Stage) W.SeenShader {
     };
 }
 
-/// Adds each stage to `out`, as of `frame`. `counts` says whether draws are counted.
+/// `counts` means draws are counted.
 fn list(p: *const Program, a: std.mem.Allocator, out: *std.ArrayList(W.SeenShader), frame: u32, counts: bool) error{OutOfMemory}!void {
     for (p.stages) |s| {
         var one = p.seen(s);
         one.uses = p.times.load(.monotonic);
-        // 0 for this frame and the one before, as this one may only have begun
+        // 0 for the last two frames, as this one may have just begun
         const last = p.last.load(.monotonic);
         if (last != 0) one.idle = .from(frame -| last -| 1);
         if (counts) one.draws = .from(p.last_draws.load(.monotonic));

@@ -1,4 +1,4 @@
-//! `Painter` for Vulkan, by command buffers of ours on the game's queue.
+//! `Painter` for Vulkan, with our own command buffers on the game's queue.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -10,7 +10,6 @@ const vulkan = @import("root.zig");
 
 const Device = vulkan.Device;
 
-/// Where its shaders have what they're given.
 const At = root.shaders.spirv.psListAt;
 
 const Failure = root.Failure;
@@ -18,7 +17,6 @@ const check = vulkan.check;
 const none = vulkan.none;
 const Painter = @This();
 
-/// How many textures a descriptor pool has.
 const pool_size = 256;
 
 const shading: Vk.VkShaderStageFlags = .{ .VK_SHADER_STAGE_VERTEX_BIT = true, .VK_SHADER_STAGE_FRAGMENT_BIT = true };
@@ -35,19 +33,19 @@ pipeline: vulkan.Pipeline = .{},
 
 format: Vk.VkFormat = .VK_FORMAT_UNDEFINED,
 
-/// For each image of `swapchain`, at `width` by `height`.
+/// One per image of `swapchain`, `width` by `height`.
 targets: std.ArrayList(Target) = .empty,
 
 swapchain: u64 = 0,
 width: u32 = 0,
 height: u32 = 0,
 
-/// By one less than their `drawing.Texture`, as in `pools`.
+/// By `drawing.Texture` minus one, like `pools`.
 textures: std.ArrayList(Place) = .empty,
 
 pools: std.ArrayList(Vk.VkDescriptorPool) = .empty,
 
-/// Being recorded, with what it reads, until the next `send`.
+/// Being recorded until the next `send`, with what it reads.
 commands: ?*Device.Commands = null,
 
 filled: std.ArrayList(*Device.Buffer) = .empty,
@@ -58,11 +56,10 @@ const Place = struct {
     image: ?vulkan.Image = null,
     set: Vk.VkDescriptorSet,
 
-    /// The submit after which it can be used again.
+    /// The submit that frees it.
     free: u64 = 0,
 };
 
-/// `on` has the game's handles.
 pub fn init(a: std.mem.Allocator, on: anytype) Failure!Painter {
     var p: Painter = .{ .device = try .create(a, on) };
     errdefer p.deinit();
@@ -81,12 +78,11 @@ pub fn init(a: std.mem.Allocator, on: anytype) Failure!Painter {
     return p;
 }
 
-/// After its textures are destroyed.
 pub fn deinit(p: *Painter) void {
     const d = p.device;
     p.discard();
     p.letGo();
-    // The GPU may still use them otherwise
+    // Otherwise the GPU may still use them
     if (d.settle()) {
         p.pipeline.deinit(d);
         for (p.pools.items) |x| d.fns.vkDestroyDescriptorPool(d.device, x, null);
@@ -101,13 +97,13 @@ pub fn deinit(p: *Painter) void {
     d.release();
 }
 
-/// Waits till the GPU has none of the game's images, before they're resized.
+/// Waits for the GPU to finish with the game's images. Call before they're resized.
 pub fn letGo(p: *Painter) void {
     const d = p.device;
     if (d.settle()) for (p.targets.items) |t| {
         d.fns.vkDestroyFramebuffer(d.device, t.frame, null);
         d.fns.vkDestroyImageView(d.device, t.view, null);
-    };
+    }
     p.targets.clearRetainingCapacity();
     p.swapchain = 0;
 }
@@ -119,7 +115,7 @@ fn list(p: *Painter) Failure!*Device.Commands {
     return p.commands.?;
 }
 
-/// Runs what's been recorded, after `waits`.
+/// Runs after `waits`.
 fn send(p: *Painter, waits: []const u64) Failure!void {
     const c = p.commands orelse return;
     p.commands = null;
@@ -139,7 +135,7 @@ fn giveBack(p: *Painter, done: u64) void {
     p.filled.clearRetainingCapacity();
 }
 
-/// To be written now, and read by what's recorded.
+/// A buffer to fill now, for the recorded commands to read.
 fn fill(p: *Painter, size: u64) Failure!*Device.Buffer {
     try p.filled.ensureUnusedCapacity(p.device.a, 1);
     const b = try p.device.takeBuffer(.write, size);
@@ -149,7 +145,6 @@ fn fill(p: *Painter, size: u64) Failure!*Device.Buffer {
 
 // Textures
 
-/// From full size on, each level half the last.
 pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
     const d = p.device;
     const at = try p.place();
@@ -175,7 +170,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     return at + 1;
 }
 
-/// One that no frame still draws with.
+/// A place no frame still draws with.
 fn place(p: *Painter) Failure!usize {
     const d = p.device;
     for (p.textures.items, 0..) |t, i| if (t.image == null and d.isDone(t.free)) return i;
@@ -196,7 +191,7 @@ fn place(p: *Painter) Failure!usize {
     return at;
 }
 
-/// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+/// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
 pub fn update(p: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     const image = p.textures.items[@intCast(texture - 1)].image.?.image;
     const c = try p.list();
@@ -224,7 +219,7 @@ pub fn destroy(p: *Painter, texture: drawing.Texture) void {
     at.free = p.device.sent;
 }
 
-/// Frees it once the GPU's done, with what's recorded sent first, as that can have it.
+/// Frees it once the GPU is done. Sends what's recorded first, as that may use it.
 fn forget(p: *Painter, image: vulkan.Image) void {
     p.send(&.{}) catch {};
     p.device.retire(.{ .image = image });
@@ -232,7 +227,7 @@ fn forget(p: *Painter, image: vulkan.Image) void {
 
 // Drawing
 
-/// Over the frame about to be shown, after what its present `waits` on.
+/// Draws after the semaphores the present `waits` on.
 pub fn draw(p: *Painter, on: anytype, waits: []const u64, f: drawing.Frame) Failure!void {
     const d = p.device;
     try p.setFormat(@fromBackingInt(@bitCast(on.format)));
@@ -256,7 +251,7 @@ pub fn draw(p: *Painter, on: anytype, waits: []const u64, f: drawing.Frame) Fail
         .VK_FORMAT_R8G8B8A8_SRGB, .VK_FORMAT_B8G8R8A8_SRGB, .VK_FORMAT_A8B8G8R8_SRGB_PACK32 => true,
         else => false,
     });
-    // Its clip space has y down
+    // Vulkan's clip space has y down
     constants.scale[1] *= -1;
     constants.offset[1] *= -1;
     var draws = f.draws();
@@ -294,7 +289,7 @@ fn makeTargets(p: *Painter, swapchain: u64, width: u32, height: u32) Failure!voi
 fn setFormat(p: *Painter, format: Vk.VkFormat) Failure!void {
     if (p.format == format) return;
     const x = try p.pipelineFor(format);
-    // Its targets are for the old one's pass
+    // The targets are for the old pass
     p.letGo();
     p.device.retire(.{ .pipeline = p.pipeline });
     p.pipeline = x;

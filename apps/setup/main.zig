@@ -250,7 +250,7 @@ const App = struct {
         defer if (app.licenses) |*l| {
             l.deinit();
             app.licenses = null;
-        };
+        }
         kit.motion.reduce(window.isMotionReduced());
         app.window = try .open(app.gpa, .{
             .title = title,

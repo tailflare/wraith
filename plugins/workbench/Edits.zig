@@ -308,7 +308,7 @@ pub fn clashes(e: *const Edits, a: Allocator, in: Import) ![]const []const u8 {
     for (in.files) |f| for (here) |mine| {
         if (!std.ascii.eqlIgnoreCase(mine.path, f.path)) continue;
         if (!isApart(f.path) and !std.mem.eql(u8, mine.data, f.data)) try out.append(a, f.path);
-    };
+    }
     return out.items;
 }
 

@@ -33,7 +33,7 @@ pub const Kind = enum {
 
 const kinds = std.enums.values(Kind);
 
-/// Null where it isn't hooked.
+/// Null if the API isn't hooked.
 const Hooked = struct {
     dxgi: ?*presents.dxgi.Path = null,
     d3d8: ?*presents.d3d8.Path = null,
@@ -46,10 +46,10 @@ pub const Options = struct {
     /// Attached before the game made any device, so hook its creation instead of making our own.
     early: bool = false,
 
-    /// How long the game's window has shown with nothing presented before we make our own after all.
+    /// How long a window can show nothing before we make our own device.
     grace_ms: u32 = 2000,
 
-    /// What the runtime before us in the game left. Good only during `create`.
+    /// What the previous runtime left. Only valid during `create`.
     from: ?Reader = null,
 };
 
@@ -61,25 +61,24 @@ listener: presents.Listener,
 options: Options,
 relays: std.EnumArray(Kind, Relay),
 
-/// The `Kind` that reaches the listener, or `nobody`.
+/// The `Kind` reported to the listener, or `nobody`.
 current: os.atomic.Value(u8) = .init(nobody),
 
-/// One that only a game presents through has. DXGI isn't, as drivers present through it too.
+/// Only the game can present through the API. Never set for DXGI, as drivers use it too.
 claimed: os.atomic.Value(bool) = .init(false),
 
-/// Held while paths go in or out.
+/// Held while paths are added or removed.
 lock: os.sync.RwLock = .{},
 
 hooked: Hooked = .{},
 enabled: bool = false,
 
-/// Tried already. `create`'s, then the thread's.
+/// Kinds already tried. Used by `create`, then only by the thread.
 tried: std.EnumSet(Kind) = .empty,
 
-/// Early ones waiting for the game's device. `create`'s, then the thread's.
+/// Early paths waiting for the game's device. Used by `create`, then only by the thread.
 waiting: std.EnumSet(Kind) = .empty,
 
-/// When the game's window was first seen.
 window_since: ?u64 = null,
 
 watch: os.module.Watch,
@@ -102,14 +101,14 @@ pub fn create(gpa: std.mem.Allocator, listener: presents.Listener, options: Opti
     try p.watch.start();
     errdefer p.watch.stop();
 
-    // The game's, if it's known, and then it's the only one
+    // If the previous runtime knew the game's API, hook only that
     if (options.from) |from| if (from.one(Kind, "presents.claimed")) |claimed| switch (claimed) {
         inline else => |kind| if (os.module.findBase(kind.dll())) |base| {
             p.add(kind, base, false);
             if (@field(p.hooked, @tagName(kind)) != null) p.claimed.store(true, .release);
         },
     };
-    // After the watch, so none's missed between
+    // After the watch starts, so no load is missed in between
     inline for (kinds) |kind| if (os.module.findBase(kind.dll())) |base| p.add(kind, base, options.early);
     errdefer _ = p.keepOnly(null);
     p.options.from = null;
@@ -117,7 +116,7 @@ pub fn create(gpa: std.mem.Allocator, listener: presents.Listener, options: Opti
     return p;
 }
 
-/// Leaves the next runtime what each path knows, before `destroy`.
+/// Passes what each path knows to the next runtime. Call before `destroy`.
 pub fn handOver(p: *Paths, out: *Writer) error{OutOfMemory}!void {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -133,7 +132,7 @@ pub fn enable(p: *Paths) void {
     inline for (kinds) |kind| if (@field(p.hooked, @tagName(kind))) |path| path.enable();
 }
 
-/// Unhooks and waits for running calls, without calling `detach`. False if a call is stuck, and then it stays.
+/// Waits for running calls, without calling `detach`. False if one is stuck, with nothing freed.
 pub fn destroy(p: *Paths) bool {
     p.watch.stop();
     p.stopping.store(true, .release);
@@ -153,14 +152,14 @@ pub fn isHooked(p: *Paths, kind: Kind) bool {
     };
 }
 
-/// For work drawn on a Vulkan frame while it's reported, as `vulkan.Path.chainOn` says.
+/// For work drawn on a Vulkan frame while it's reported. See `vulkan.Path.chainOn`.
 pub fn chainOn(p: *Paths, signal: u64) ?[]const u64 {
     p.lock.lockShared();
     defer p.lock.unlockShared();
     return (p.hooked.vulkan orelse return null).chainOn(signal);
 }
 
-/// Inside the loader lock.
+/// Called with the loader lock held.
 fn dllChanged(ctx: ?*anyopaque, change: os.module.Watch.Change) void {
     const p: *Paths = @ptrCast(@alignCast(ctx.?));
     if (!change.loaded) return;
@@ -168,7 +167,7 @@ fn dllChanged(ctx: ?*anyopaque, change: os.module.Watch.Change) void {
         p.telling.getPtr(kind).begin();
         _ = p.loaded.fetchOr(bitOf(kind), .release);
         p.wake.set();
-    };
+    }
 }
 
 fn bitOf(kind: Kind) u32 {
@@ -181,7 +180,7 @@ fn run(p: *Paths) void {
         inline for (kinds) |kind| if (loaded & bitOf(kind) != 0) {
             p.addLoaded(kind);
             p.telling.getPtr(kind).end();
-        };
+        }
         p.probeLate();
         _ = p.wake.wait(if (p.waiting.count() != 0) poll_ms else null);
     }
@@ -228,7 +227,7 @@ fn add(p: *Paths, comptime kind: Kind, base: usize, early: bool) void {
     if (!wanted) _ = path.destroy();
 }
 
-/// Finds a device made before our hooks. A window that's open for a while with nothing presented means there is one.
+/// Finds a device made before our hooks, if a window has been open a while with nothing presented.
 fn probeLate(p: *Paths) void {
     if (p.waiting.count() == 0) return;
     if (p.current.load(.acquire) != nobody or p.claimed.load(.acquire)) {
@@ -246,12 +245,12 @@ fn probeLate(p: *Paths) void {
         if (@field(p.hooked, @tagName(kind))) |path| if (!path.watching()) {
             log.info("{t}: the game's window is open but nothing has been presented, so it may have started before Wraith. Finding its methods with our own device", .{kind});
             path.probe() catch |err| log.warn("{t}: can't find them: {t}", .{ kind, err });
-        };
-    };
+        }
+    }
     p.waiting = .empty;
 }
 
-/// Destroys the others, waiting for their calls. False if one never left.
+/// Waits for their calls. False if one is stuck.
 fn keepOnly(p: *Paths, keep: ?Kind) bool {
     var taken: Hooked = .{};
     p.lock.lock();
@@ -260,16 +259,16 @@ fn keepOnly(p: *Paths, keep: ?Kind) bool {
     var clear = true;
     inline for (kinds) |kind| if (@field(taken, @tagName(kind))) |path| if (!path.destroy()) {
         clear = false;
-    };
+    }
     return clear;
 }
 
-/// `kind` is the game's, as only a game presents through it.
+/// `kind` is the game's API, as only games present through it.
 fn claim(p: *Paths, kind: Kind) void {
     if (p.claimed.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
     log.info("the game presents through {t}", .{kind});
     const before = p.current.swap(@backingInt(kind), .acq_rel);
-    // Once the others' calls have left, so nothing of theirs comes after `detach`
+    // After the others' calls have left, so they report nothing after `detach`
     _ = p.keepOnly(kind);
     if (before == nobody or before == @backingInt(kind)) return;
     const relay = p.relays.getPtr(@fromBackingInt(@intCast(before)));
@@ -277,12 +276,12 @@ fn claim(p: *Paths, kind: Kind) void {
     relay.attached = null;
 }
 
-/// A path's listener, passing on what it reports while it's the owner.
+/// A path's listener. Passes on its reports while it's the current one.
 const Relay = struct {
     paths: *Paths,
     kind: Kind,
 
-    /// What the listener was told about. The path holds the references, so after that it's only for comparing.
+    /// The last frame the listener got. The path holds the references, so only compare it.
     attached: ?presents.Frame = null,
 
     fn isCurrent(r: *Relay) bool {
@@ -391,7 +390,7 @@ const tests = struct {
     }
 
     test "D3D9's presents are the game's, and the other paths are unhooked" {
-        // Presenting first, as a driver does D3D9's through DXGI
+        // Presents first, like a driver that shows D3D9's frames through DXGI
         const swap_chain: devices.d3d11.SwapChain = try .create();
         defer swap_chain.destroy();
         const device: devices.d3d9.Device = try .create(.{});

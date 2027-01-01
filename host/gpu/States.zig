@@ -1,4 +1,4 @@
-//! How the GPU has each part of one texture, as the game's barriers say.
+//! The state of each part of a texture, from the game's barriers.
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
@@ -6,23 +6,20 @@ const gpu = @import("lib_gpu");
 const States = @This();
 const State = gpu.State;
 
-/// Its levels, layers and planes.
 levels: u32,
 
 layers: u32,
 planes: u32 = 1,
 all: State,
 
-/// Those in another.
+/// Parts in another state than `all`.
 others: std.ArrayList(gpu.States.Other) = .empty,
 
-/// What some of it is in isn't known.
 is_lost: bool = false,
 
-/// Every part of it.
 pub const whole = 0xFFFF_FFFF;
 
-/// Some of its parts. `levels` of 0 is only the one at `first`, or `whole`.
+/// With `levels` at 0, only the subresource `first`, or all if it's `whole`.
 pub const Range = struct {
     first: u32 = whole,
     levels: u32 = 0,
@@ -33,7 +30,7 @@ pub const Range = struct {
 
     pub const Plane = struct { at: u32 = 0, layers: u32 = 0 };
 
-    /// Whether `level` of `layer` is one of them. `plane` is that and how many layers there are, for any but the first.
+    /// `plane` is the plane and the layer count, needed for any plane but the first.
     pub fn has(r: Range, levels: u32, level: u32, layer: u32, plane: Plane) bool {
         if (r.first == whole) return true;
         if (r.levels == 0) return r.first == level + (layer + plane.at * plane.layers) * levels;
@@ -81,13 +78,12 @@ fn setOne(s: *States, a: std.mem.Allocator, index: u32, to: State) void {
         s.is_lost = true;
         return;
     };
-    // As it is once each has been moved by itself
     if (s.others.items.len < s.count()) return;
     for (s.others.items) |o| if (!std.meta.eql(o.state, to)) return;
     s.setAll(to);
 }
 
-/// As they are now, in `a`. Null if that isn't known.
+/// Allocated with `a`. Null if the states aren't known.
 pub fn copy(s: *const States, a: std.mem.Allocator) error{OutOfMemory}!?gpu.States {
     if (s.is_lost) return null;
     return .{ .all = s.all, .others = try a.dupe(gpu.States.Other, s.others.items) };
@@ -113,7 +109,6 @@ const tests = struct {
         try std.testing.expectEqual(State{ .access = 0 }, now.of(3));
         a.free(now.others);
 
-        // The last two levels of the second layer
         s.set(a, .{ .first = 1, .levels = 2, .layer = 1 }, .{ .layout = 7 });
         now = (try s.copy(a)).?;
         try std.testing.expectEqual(State{ .layout = 7 }, now.of(4));

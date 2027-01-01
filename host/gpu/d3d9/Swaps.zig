@@ -1,4 +1,4 @@
-//! Has a D3D8 or D3D9 game set ours in place of its textures. In only while some are replaced.
+//! Sets our textures in place of the game's. Hooked only while some are replaced.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,18 +20,17 @@ pub fn Swaps(comptime which: api.Which) type {
         const IDevice = X.IDevice;
         const ITexture = X.ITexture;
 
-        /// What `Capture` and `Apply` are of. D3D8's blocks are only numbers.
+        /// Has `Capture` and `Apply`. In D3D8 they're on the device, as its blocks are only numbers.
         const IBlock = if (X.is_8) IDevice else D.IDirect3DStateBlock9;
 
         calls: Calls = .{},
 
-        /// The one ours are on.
         device: ?*IDevice = null,
 
-        /// `Replaced.changes`, as of what's set.
+        /// `Replaced.changes`, as of the last update.
         applied: u32 = 0,
 
-        /// What the game sets goes in a state block, not on its device.
+        /// The game is recording a state block, so what it sets doesn't go to the device.
         is_recording: os.atomic.Value(bool) = .init(false),
 
         const Calls = hook.Group(*Self, root.hooking, if (X.is_8) .{
@@ -67,7 +66,7 @@ pub fn Swaps(comptime which: api.Which) type {
             s.letGo();
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(s: *Self) bool {
             const is_clear = s.calls.close();
             s.letGo();
@@ -88,7 +87,7 @@ pub fn Swaps(comptime which: api.Which) type {
                 if (s.device != device) s.find(device);
                 s.device = device;
                 s.calls.enter(s);
-                // The game may never set it again
+                // The game may never set them again
                 if (changes != s.applied) s.setAll(device, true);
             }
             s.applied = changes;
@@ -102,7 +101,7 @@ pub fn Swaps(comptime which: api.Which) type {
         fn find(s: *Self, device: *IDevice) void {
             inline for (.{ "SetTexture", "BeginStateBlock", "EndStateBlock", "CreateStateBlock" } ++ (if (X.is_8) .{ "CaptureStateBlock", "ApplyStateBlock" } else .{})) |name| s.calls.find(s, name, @intFromPtr(@field(device.vtbl, name)));
             if (X.is_8) return;
-            // One of ours tells where the game's are
+            // Make a state block of ours to find the functions of the game's
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             var block: *IBlock = undefined;
@@ -111,7 +110,7 @@ pub fn Swaps(comptime which: api.Which) type {
             inline for (.{ "Capture", "Apply" }) |name| s.calls.find(s, name, @intFromPtr(@field(block.vtbl, name)));
         }
 
-        /// Has what's set already show what it should, or the game's own unless `shows`.
+        /// Puts the game's back if `shows` is false.
         fn setAll(s: *Self, device: *IDevice, shows: bool) void {
             _ = root.ours.enter();
             defer _ = root.ours.leave();
@@ -125,7 +124,7 @@ pub fn Swaps(comptime which: api.Which) type {
                     defer ours.one.release();
                     if (ours.texture != t) _ = device.SetTexture(stage, ours.texture);
                     continue;
-                };
+                }
                 if (handle == now) continue;
                 const held = seen.hold(handle) orelse continue;
                 defer held.drop();
@@ -133,13 +132,13 @@ pub fn Swaps(comptime which: api.Which) type {
             }
         }
 
-        /// `texture` is good until `one`'s released.
+        /// `texture` is valid until `one` is released.
         const Ours = struct { one: *Replaced.One, texture: *ITexture };
 
-        /// What's in place of `handle`, which `t` is or is in place of.
+        /// `t` is the texture that's set, the game's or ours.
         fn oursFor(s: *Self, device: *IDevice, handle: u64, t: *ITexture) ?Ours {
             const one = s.of().seen.replaced.get(handle) orelse return null;
-            // A shader takes only the kind it's written for
+            // A shader only takes the kind of texture it's written for
             if (t.GetType() == .D3DRTYPE_TEXTURE) if (one.object(false, device, make)) |o| return .{ .one = one, .texture = @ptrFromInt(@as(usize, @intCast(o.bound))) };
             one.release();
             return null;
@@ -155,7 +154,7 @@ pub fn Swaps(comptime which: api.Which) type {
             return @call(.auto, original, with);
         }
 
-        // State blocks have the game's own, and ours are set again once they're applied
+        // State blocks record the game's textures, and ours are set again after one is applied
 
         fn begins(s: *Self, original: anytype, a: anytype) HRESULT {
             const hr = @call(.auto, original, a);
@@ -191,7 +190,7 @@ pub fn Swaps(comptime which: api.Which) type {
             return hr;
         }
 
-        /// The caller's.
+        /// The caller releases it.
         fn deviceOf(block: *IBlock) ?*IDevice {
             if (X.is_8) {
                 com.addRef(block);
@@ -212,10 +211,10 @@ pub fn Swaps(comptime which: api.Which) type {
             com.release(@ptrFromInt(@as(usize, @intCast(o.bound))));
         }
 
-        /// One that a reset leaves be.
+        /// Survives a device reset.
         pub fn makeTexture(device: *IDevice, pixels: *const gpu.Picture) ?*X.IFlat {
             const format: D.D3DFORMAT = @fromBackingInt(@bitCast(gpu.d3d9.format.numberOf(pixels.format) orelse return null));
-            // An Ex device has no managed pool, and resets leave its default one be
+            // Ex devices have no managed pool, but their default pool survives resets
             const t = makeSized(device, pixels, format, 0, .D3DPOOL_MANAGED) orelse (if (X.is_8) null else makeSized(device, pixels, format, gpu.d3d9.n(D.D3DUSAGE_DYNAMIC), .D3DPOOL_DEFAULT)) orelse return null;
             if (fill(t, pixels)) return t;
             com.release(t);

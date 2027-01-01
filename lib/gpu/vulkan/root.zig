@@ -1,4 +1,4 @@
-//! `Device` for Vulkan, by our own command buffers on the game's queue.
+//! `Device` for Vulkan, with our own command buffers on the game's queue.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -27,7 +27,7 @@ pub fn check(result: Vk.VkResult) Failure!void {
     return if (result == .VK_ERROR_DEVICE_LOST) error.DeviceLost else error.Failed;
 }
 
-/// What an image is read back as.
+/// The format an image is read back as.
 pub fn formatOf(format: Vk.VkFormat) ?root.Format {
     return switch (format) {
         .VK_FORMAT_A8B8G8R8_UNORM_PACK32 => .r8g8b8a8_unorm,
@@ -37,16 +37,15 @@ pub fn formatOf(format: Vk.VkFormat) ?root.Format {
     };
 }
 
-/// A depth format's depth, and what it's read back as.
+/// A depth format, and the format its depth is read back as.
 pub const Depth = struct {
     format: root.Format,
 
-    /// 24 bits under 8 of anything, made R32.
+    /// 24 bits under 8 of anything, read as R32.
     is_24: bool = false,
 
     has_stencil: bool = false,
 
-    /// As Direct3D has it.
     pub fn dxgi(x: Depth) root.Dxgi {
         return if (x.is_24) .DXGI_FORMAT_D24_UNORM_S8_UINT else if (x.format == .r16_unorm) .DXGI_FORMAT_D16_UNORM else .DXGI_FORMAT_D32_FLOAT;
     }
@@ -64,25 +63,25 @@ pub const Depth = struct {
     }
 };
 
-/// Whether its depth and stencil are apart, as planes of `States`.
+/// Its depth and stencil are separate planes of `States`.
 pub fn hasStencilToo(format: Vk.VkFormat) bool {
     return (Depth.of(format) orelse return false).has_stencil;
 }
 
-/// What's read of one: its color, its depth, or its stencil if that's all it has.
+/// The part that's read: color, depth, or a stencil if that's all it has.
 pub fn aspectsOf(format: Vk.VkFormat) Vk.VkImageAspectFlags {
     if (format == .VK_FORMAT_S8_UINT) return .{ .VK_IMAGE_ASPECT_STENCIL_BIT = true };
     return if (Depth.of(format) != null) .{ .VK_IMAGE_ASPECT_DEPTH_BIT = true } else color;
 }
 
-/// With its stencil, as an image's layout is for both.
+/// With the stencil, as layouts cover both.
 pub fn allAspectsOf(format: Vk.VkFormat) Vk.VkImageAspectFlags {
     var out = aspectsOf(format);
     if (hasStencilToo(format)) out.VK_IMAGE_ASPECT_STENCIL_BIT = true;
     return out;
 }
 
-/// The caller's to destroy.
+/// The caller destroys it.
 pub fn shader(d: *const Device, comptime code: []const u8) Failure!Vk.VkShaderModule {
     const words: [code.len / 4]u32 = @bitCast(code[0..code.len].*);
     var info: Vk.VkShaderModuleCreateInfo = .{ .codeSize = code.len, .pCode = @constCast(&words[0]) };
@@ -91,13 +90,13 @@ pub fn shader(d: *const Device, comptime code: []const u8) Failure!Vk.VkShaderMo
     return out;
 }
 
-/// A texture of ours. `view` is none where nothing draws with it.
+/// `view` is none if nothing draws with it.
 pub const Image = struct {
     image: Vk.VkImage = none(Vk.VkImage),
     memory: Vk.VkDeviceMemory = none(Vk.VkDeviceMemory),
     view: Vk.VkImageView = none(Vk.VkImageView),
 
-    /// Vulkan takes destroying none as nothing to do.
+    /// Vulkan ignores destroying a null handle.
     pub fn deinit(i: Image, d: *const Device) void {
         d.fns.vkDestroyImageView(d.device, i.view, null);
         d.fns.vkDestroyImage(d.device, i.image, null);
@@ -105,7 +104,6 @@ pub const Image = struct {
     }
 };
 
-/// A buffer of ours that shaders use.
 pub const Storage = struct {
     buffer: Vk.VkBuffer = none(Vk.VkBuffer),
     memory: Vk.VkDeviceMemory = none(Vk.VkDeviceMemory),
@@ -116,7 +114,6 @@ pub const Storage = struct {
     }
 };
 
-/// Made for one format.
 pub const Pipeline = struct {
     pass: Vk.VkRenderPass = none(Vk.VkRenderPass),
     pipeline: Vk.VkPipeline = none(Vk.VkPipeline),
@@ -124,7 +121,7 @@ pub const Pipeline = struct {
     pub const all: Vk.VkColorComponentFlags = .{ .VK_COLOR_COMPONENT_R_BIT = true, .VK_COLOR_COMPONENT_G_BIT = true, .VK_COLOR_COMPONENT_B_BIT = true, .VK_COLOR_COMPONENT_A_BIT = true };
 
     pub const How = struct {
-        /// Of what it draws in, whose layout is `left` before and after.
+        /// The target's format. Its layout is `left` before and after.
         format: Vk.VkFormat,
 
         left: Vk.VkImageLayout,
@@ -152,7 +149,7 @@ pub const Pipeline = struct {
         var reference: Vk.VkAttachmentReference = .{ .layout = .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
         var subpass: Vk.VkSubpassDescription = .{ .colorAttachmentCount = 1, .pColorAttachments = &reference };
         const target: Vk.VkPipelineStageFlags = .{ .VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = true };
-        // After whatever drew on it before, on this queue or behind the semaphores
+        // After earlier drawing on it, on this queue or behind the semaphores
         var after: Vk.VkSubpassDependency = .{
             .srcSubpass = Vk.VK_SUBPASS_EXTERNAL,
             .srcStageMask = every,
@@ -200,24 +197,24 @@ pub const Pipeline = struct {
 
 pub const Spots = @import("Spots.zig");
 
-/// The game's `VkDevice` can't be held, so it's released before that goes. A `Reading` still about gives `DeviceLost`.
+/// A `VkDevice` can't be held, so release this before it goes. Any `Reading` left gives `DeviceLost`.
 pub const Device = struct {
-    /// Buffers that are free are let go past this many bytes.
+    /// The most bytes of free buffers to hold on to.
     const most_free = 64 << 20;
 
-    /// The longest wait for the GPU as it's closed, in milliseconds.
+    /// The longest wait for the GPU when closing, in milliseconds.
     pub const patience = 2000;
 
     a: std.mem.Allocator,
     shares: Shared.Shares(Device) = .{},
 
-    /// Makes what's shared. Null until there is any, and under the lock of `shares`.
+    /// Makes the shared textures. Null until the first. Guarded by the lock of `shares`.
     sharer: ?*os.sys.Win32.Graphics.Direct3D11.ID3D11Device = null,
 
-    /// What `send` submits, once there is any.
+    /// For the next `send`, if there's any.
     next: ?*Commands = null,
 
-    /// Of the last frame's swapchain. Reused.
+    /// The last frame's swapchain images.
     images: std.ArrayList(Vk.VkImage) = .empty,
 
     refs: os.atomic.Value(u32) = .init(1),
@@ -230,11 +227,11 @@ pub const Device = struct {
     memory: Vk.VkPhysicalDeviceMemoryProperties = .{},
     pool: Vk.VkCommandPool = none(Vk.VkCommandPool),
 
-    /// The number of our last submit, and of the last known to be done.
+    /// The number of our last submit, and the last one known to be done.
     sent: u64 = 0,
     finished: os.atomic.Value(u64) = .init(0),
 
-    /// To wait for each semaphore. Reused.
+    /// One for each semaphore waited on.
     stages: std.ArrayList(Vk.VkPipelineStageFlags) = .empty,
 
     /// Shared while a `Reading` uses the game's device.
@@ -242,7 +239,7 @@ pub const Device = struct {
 
     is_closed: bool = false,
 
-    /// For what follows.
+    /// Guards the fields below.
     lock: os.sync.Mutex = .{},
 
     commands: std.ArrayList(*Commands) = .empty,
@@ -251,7 +248,7 @@ pub const Device = struct {
 
     const Object = union(enum) { image: Image, pipeline: Pipeline, spots: *Spots, set: Spots.Set };
 
-    /// Freed once submit `done` is.
+    /// Freed once submit `done` is over.
     const Retired = struct { object: Object, done: u64 };
 
     pub const Commands = struct {
@@ -259,12 +256,12 @@ pub const Device = struct {
         fence: Vk.VkFence = none(Vk.VkFence),
         is_taken: bool = true,
 
-        /// Its last submit's number, and how many wait for that.
+        /// Its last submit, and how many threads wait for that.
         done: u64 = 0,
         waiting: u32 = 0,
     };
 
-    /// Mapped while it's there. Free once it's given back and submit `done` is.
+    /// Always mapped. Free once given back and submit `done` is over.
     pub const Buffer = struct {
         kind: Kind,
         buffer: Vk.VkBuffer = none(Vk.VkBuffer),
@@ -274,7 +271,6 @@ pub const Device = struct {
         is_taken: bool = true,
         done: u64 = 0,
 
-        /// What we do to it.
         pub const Kind = enum { read, write };
 
         /// Under the device's lock.
@@ -283,7 +279,6 @@ pub const Device = struct {
         }
     };
 
-    /// A `Shared` one there.
     pub const Held = sharing.Held;
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
@@ -298,10 +293,10 @@ pub const Device = struct {
         return held.arrived(d, x);
     }
 
-    /// Nothing's to be done, as its memory is always mapped.
+    /// Does nothing, as its memory stays mapped.
     pub fn again(_: *Device, _: *Held) void {}
 
-    /// The number of the last submit, or of the one that's being recorded.
+    /// The number of the last submit, or the one being recorded.
     pub fn mark(d: *Device) Failure!u64 {
         return d.sent + @intFromBool(d.next != null);
     }
@@ -314,24 +309,24 @@ pub const Device = struct {
         return if (at == std.math.maxInt(u64)) error.DeviceLost else at;
     }
 
-    /// Submits what's been shared, after the semaphores the game's present `waits` on. Gives its number.
+    /// Submits the copies after the semaphores the present `waits` on, and returns the submit's number.
     pub fn send(d: *Device, waits: []const u64) Failure!u64 {
         const c = d.next orelse try d.takeCommands();
         d.next = null;
         return d.submit(c, waits);
     }
 
-    /// Copies `part` of `texture` in `commands` of the game's, outside a render pass, or in the next to `send`. Over what the same commands copied to `into` if it can.
+    /// Copies in the game's `commands`, outside a render pass, or with the next `send`. Reuses `into` if the same commands made it.
     pub fn share(d: *Device, commands: ?Vk.VkCommandBuffer, texture: root.Texture, part: Shared.Part, into: ?*Shared, why: *root.Unsupported) Error!*Shared {
         const way: sharing.Way = try .init(d, &texture, part, why);
         if (into) |x| if (d.shares.find(x)) |one| if (way.fits(x, &one.held)) {
             way.record(d, commands.?, &one.held);
             return x;
-        };
+        }
         const one = try d.shares.take(d, way.shape, way.of);
         errdefer one.it.release();
         try way.prepare(d, &one.held);
-        // Last, as one that's begun is always sent
+        // Last, as commands that are begun are always sent
         const c = commands orelse c: {
             if (d.next == null) d.next = try d.takeCommands();
             break :c d.next.?.buffer;
@@ -341,12 +336,12 @@ pub const Device = struct {
         return one.it;
     }
 
-    /// The frame about to be shown, which is `size` big.
+    /// `size` is the frame's.
     pub fn shareFrame(d: *Device, on: anytype, size: [2]u32, why: *root.Unsupported) Error!*Shared {
         return d.share(null, try d.backOf(on, size, why), .{}, null, why);
     }
 
-    /// The next submit, if there's any to make. For the caller to drop.
+    /// The next submit, if there is one. The caller drops it.
     pub fn sending(d: *Device) ?Sent {
         if (d.next == null) return null;
         d.ref();
@@ -357,7 +352,6 @@ pub const Device = struct {
         try d.shares.step(d);
     }
 
-    /// `on` has the game's handles.
     pub fn create(a: std.mem.Allocator, on: anytype) Failure!*Device {
         const instance: Vk.Instance = .load(@fromBackingInt(@bitCast(on.instance)));
         if (!instance.has(.vkGetPhysicalDeviceMemoryProperties)) return error.Failed;
@@ -371,7 +365,7 @@ pub const Device = struct {
         return d;
     }
 
-    /// One for another of the game's queues, which is only `follow`ed.
+    /// For another of the game's queues. Only `follow` it.
     pub fn like(d: *const Device, queue: Vk.VkQueue) Failure!*Device {
         const x = try d.a.create(Device);
         errdefer d.a.destroy(x);
@@ -381,7 +375,7 @@ pub const Device = struct {
         return x;
     }
 
-    /// Has `sent` be what's reached once the GPU's done with all the queue's been given.
+    /// Sets `sent` to the mark after everything on the queue.
     pub fn follow(d: *Device) Failure!void {
         const c = try d.freeCommands();
         errdefer d.giveCommands(c);
@@ -394,7 +388,7 @@ pub const Device = struct {
         c.is_taken = false;
     }
 
-    /// Before the game's device goes.
+    /// Call before the game's device goes.
     pub fn release(d: *Device) void {
         {
             d.open.lock();
@@ -402,7 +396,7 @@ pub const Device = struct {
             // The GPU may still use the rest
             const is_done = d.waitFor(d.sent, patience);
             for (d.shares.all.items) |one| {
-                // As can commands of the game's that copy into one
+                // The game's own commands may still copy into one
                 if (!is_done or (one.held.is_lent and one.it.refs.holders() > 1)) one.held = .{};
             }
             d.shares.deinit(d);
@@ -411,7 +405,7 @@ pub const Device = struct {
                 for (d.retired.items) |r| d.free(r.object);
                 for (d.buffers.items) |b| d.freeBuffer(b);
                 for (d.commands.items) |c| d.fns.vkDestroyFence(d.device, c.fence, null);
-                // Its command buffers go with it
+                // This frees its command buffers
                 d.fns.vkDestroyCommandPool(d.device, d.pool, null);
             }
             for (d.buffers.items) |b| d.a.destroy(b);
@@ -443,7 +437,7 @@ pub const Device = struct {
         return .{ .vulkan = d };
     }
 
-    /// Whether submit `value` is done, on any thread. False once it's closed or lost.
+    /// False once it's closed or lost. Any thread.
     pub fn isAt(d: *Device, value: u64) bool {
         // Closing it can wait for our caller
         if (!d.open.tryLockShared()) return false;
@@ -458,7 +452,7 @@ pub const Device = struct {
         return d.look(value);
     }
 
-    /// Under `lock`. Each fence is also after all that was submitted before it.
+    /// Under `lock`. Each fence also covers every earlier submit.
     fn look(d: *Device, value: u64) bool {
         var finished = d.finished.load(.acquire);
         if (finished >= value) return true;
@@ -466,7 +460,7 @@ pub const Device = struct {
             if (c.done < value or c.done <= finished) continue;
             const status = d.fns.vkGetFenceStatus(d.device, c.fence);
             if (status == .VK_NOT_READY) continue;
-            // Nothing's left to wait for on a lost one
+            // A lost device has nothing left to wait for
             finished = if (status == .VK_SUCCESS) c.done else std.math.maxInt(u64);
         }
         d.finished.store(finished, .release);
@@ -483,7 +477,7 @@ pub const Device = struct {
                 if (c.done >= value and (first == null or c.done < first.?.done)) first = c;
             }
             const c = first orelse return false;
-            // Its fence isn't used again meanwhile
+            // So its fence isn't reused meanwhile
             c.waiting += 1;
             break :found c;
         };
@@ -494,13 +488,13 @@ pub const Device = struct {
         return d.look(value);
     }
 
-    /// Waits up to `ms` for all the queue has been given. On the thread the game presents on.
+    /// Waits for everything on the queue. On the thread the game presents on.
     pub fn finish(d: *Device, ms: u32) Failure!void {
         const done = try d.submit(try d.takeCommands(), &.{});
         if (!d.waitFor(done, ms)) return error.Failed;
     }
 
-    /// Waits for all of ours, and lets go of what it used. False if the GPU's stuck.
+    /// Waits for our work, and frees what it used. False if the GPU is stuck.
     pub fn settle(d: *Device) bool {
         const is_done = d.waitFor(d.sent, patience);
         d.lock.lock();
@@ -509,24 +503,24 @@ pub const Device = struct {
         return is_done;
     }
 
-    /// Frees `object` once all that's been submitted is done.
+    /// Frees `object` after everything submitted so far.
     pub fn retire(d: *Device, object: Object) void {
         d.lock.lock();
         defer d.lock.unlock();
         d.sweep();
-        // Never freed if there's nowhere to put it, as the GPU may be using it
+        // Leaked if out of memory, as the GPU may be using it
         d.retired.append(d.a, .{ .object = object, .done = d.sent + @intFromBool(d.next != null) }) catch {};
     }
 
     fn free(d: *const Device, object: Object) void {
         switch (object) {
-            // Another device's, whose lock isn't held
+            // It's another device's, whose lock isn't held
             .spots => |x| x.free(),
             inline else => |x| x.deinit(d),
         }
     }
 
-    /// Open, to record in. On the thread the game presents on, as all that does.
+    /// Open for recording. On the thread the game presents on, like all recording.
     pub fn takeCommands(d: *Device) Failure!*Commands {
         const c = try d.freeCommands();
         errdefer d.giveCommands(c);
@@ -541,7 +535,7 @@ pub const Device = struct {
         for (d.commands.items) |c| if (!c.is_taken and c.waiting == 0 and d.look(c.done)) {
             c.is_taken = true;
             return c;
-        };
+        }
         try d.commands.ensureUnusedCapacity(d.a, 1);
         const c = try d.a.create(Commands);
         errdefer d.a.destroy(c);
@@ -563,7 +557,7 @@ pub const Device = struct {
         c.is_taken = false;
     }
 
-    /// Runs `c` and has it back, whatever happens. After the semaphores the game's present `waits` on, which are signaled again. Gives its number.
+    /// Runs `c` and takes it back, even on failure. Waits on `waits` and signals them again. Returns the submit's number.
     pub fn submit(d: *Device, c: *Commands, waits: []const u64) Failure!u64 {
         errdefer d.giveCommands(c);
         try check(d.fns.vkEndCommandBuffer(c.buffer));
@@ -596,7 +590,7 @@ pub const Device = struct {
         var best: ?*Buffer = null;
         for (d.buffers.items) |b| if (b.kind == kind and b.isFree() and b.size >= room and b.size / 4 <= room and d.look(b.done)) {
             if (best == null or b.size < best.?.size) best = b;
-        };
+        }
         if (best) |b| {
             b.is_taken = true;
             return b;
@@ -609,7 +603,7 @@ pub const Device = struct {
         return b;
     }
 
-    /// The caller's to free.
+    /// The caller frees it.
     pub fn makeBuffer(d: *const Device, kind: Buffer.Kind, size: u64) Failure!Buffer {
         var b: Buffer = .{ .kind = kind, .size = size };
         errdefer d.freeBuffer(&b);
@@ -619,7 +613,7 @@ pub const Device = struct {
         var needs: Vk.VkMemoryRequirements = .{};
         d.fns.vkGetBufferMemoryRequirements(d.device, b.buffer, &needs);
         const coherent: Vk.VkMemoryPropertyFlags = .{ .VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = true, .VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = true };
-        // Reading any other is very slow
+        // Other memory is very slow to read
         const cached: Vk.VkMemoryPropertyFlags = .{ .VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = true, .VK_MEMORY_PROPERTY_HOST_CACHED_BIT = true };
         const at = d.memoryOf(needs.memoryTypeBits, if (kind == .read) cached else coherent) orelse d.memoryOf(needs.memoryTypeBits, coherent) orelse return error.Failed;
         var memory: Vk.VkMemoryAllocateInfo = .{ .allocationSize = needs.size, .memoryTypeIndex = at };
@@ -640,7 +634,7 @@ pub const Device = struct {
         d.sweep();
     }
 
-    /// What the GPU wrote in `b` is there to be read.
+    /// Lets the CPU see what the GPU wrote.
     pub fn refresh(d: *const Device, b: *const Buffer) Failure!void {
         var range: Vk.VkMappedMemoryRange = .{ .memory = b.memory, .size = Vk.VK_WHOLE_SIZE };
         try check(d.fns.vkInvalidateMappedMemoryRanges(d.device, 1, &range));
@@ -651,7 +645,7 @@ pub const Device = struct {
         d.fns.vkFreeMemory(d.device, b.memory, null);
     }
 
-    /// Lets go of what the GPU's done with, but for a few buffers. Under `lock`.
+    /// Frees what the GPU is done with, except a few buffers. Under `lock`.
     fn sweep(d: *Device) void {
         var r: usize = 0;
         while (r < d.retired.items.len) {
@@ -676,7 +670,7 @@ pub const Device = struct {
         }
     }
 
-    /// The first of the kinds in `bits` with all of `want`.
+    /// The first memory type in `bits` with all of `want`.
     fn memoryOf(d: *const Device, bits: u32, want: Vk.VkMemoryPropertyFlags) ?u32 {
         const wanted: u32 = @bitCast(want);
         for (d.memory.memoryTypes[0..d.memory.memoryTypeCount], 0..) |t, i| {
@@ -685,7 +679,7 @@ pub const Device = struct {
         return null;
     }
 
-    /// With memory of its own, and a view of all of it.
+    /// With its own memory, and a view of all of it.
     pub fn makeImage(d: *Device, info: *const Vk.VkImageCreateInfo) Failure!Image {
         var i: Image = .{};
         errdefer i.deinit(d);
@@ -700,7 +694,7 @@ pub const Device = struct {
         return i;
     }
 
-    /// All 0 if `is_empty`, or with anything in it.
+    /// Zeroed if `is_empty`, otherwise undefined.
     pub fn makeStorage(d: *const Device, size: u64, is_empty: bool) Failure!Storage {
         var s: Storage = .{};
         errdefer s.deinit(d);
@@ -712,11 +706,11 @@ pub const Device = struct {
         const mapped: Vk.VkMemoryPropertyFlags = .{ .VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = true, .VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = true };
         var best = mapped;
         best.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = true;
-        // Those written as a game records can't wait for a submit to be emptied
+        // Ones used while a game records can't wait for a submit to clear them
         const kinds: []const Vk.VkMemoryPropertyFlags = if (is_empty) &.{ best, mapped } else &.{there};
         for (kinds) |kind| {
             var memory: Vk.VkMemoryAllocateInfo = .{ .allocationSize = needs.size, .memoryTypeIndex = d.memoryOf(needs.memoryTypeBits, kind) orelse continue };
-            // What's both can be little
+            // There can be little memory of both kinds
             if (d.fns.vkAllocateMemory(d.device, &memory, null, &s.memory) == .VK_SUCCESS) break;
             s.memory = none(Vk.VkDeviceMemory);
         } else return error.OutOfMemory;
@@ -729,13 +723,13 @@ pub const Device = struct {
         return s;
     }
 
-    /// All that's done before is there for all after.
+    /// A full barrier between what's before and after.
     pub fn settleIn(d: *const Device, c: Vk.VkCommandBuffer) void {
         var barrier: Vk.VkMemoryBarrier = .{ .srcAccessMask = any, .dstAccessMask = any };
         d.fns.vkCmdPipelineBarrier(c, every, every, .{}, 1, &barrier, 0, null, 0, null);
     }
 
-    /// What's been copied before is there for the CPU.
+    /// Lets the CPU see earlier copies.
     pub fn tellHost(d: *const Device, c: Vk.VkCommandBuffer) void {
         var written: Vk.VkMemoryBarrier = .{ .srcAccessMask = .{ .VK_ACCESS_TRANSFER_WRITE_BIT = true }, .dstAccessMask = .{ .VK_ACCESS_HOST_READ_BIT = true } };
         d.fns.vkCmdPipelineBarrier(c, .{ .VK_PIPELINE_STAGE_TRANSFER_BIT = true }, .{ .VK_PIPELINE_STAGE_HOST_BIT = true }, .{}, 1, &written, 0, null, 0, null);
@@ -748,7 +742,7 @@ pub const Device = struct {
         return out;
     }
 
-    /// The caller's to free, from `a`.
+    /// The caller frees them from `a`.
     pub fn imagesOf(d: *const Device, a: std.mem.Allocator, swapchain: Vk.VkSwapchainKHR) Failure![]Vk.VkImage {
         var count: u32 = 0;
         try check(d.fns.vkGetSwapchainImagesKHR(d.device, swapchain, &count, null));
@@ -759,7 +753,7 @@ pub const Device = struct {
         return out;
     }
 
-    /// Moves `levels` levels of `image` from `first` on from one layout to another, between all before and all after.
+    /// With a full barrier on both sides.
     pub fn move(d: *const Device, c: *const Commands, image: Vk.VkImage, first: u32, levels: u32, from: Vk.VkImageLayout, to: Vk.VkImageLayout) void {
         d.moveOf(c.buffer, image, .{ .aspectMask = color, .baseMipLevel = first, .levelCount = levels, .layerCount = 1 }, from, to);
     }
@@ -778,7 +772,7 @@ pub const Device = struct {
         d.fns.vkCmdPipelineBarrier(c, every, every, .{}, 0, null, 0, null, 1, &barrier);
     }
 
-    /// `picture` as a texture for the game's shaders, sRGB or not. On the thread the game presents on.
+    /// A texture for the game's shaders, sRGB or not. On the thread the game presents on.
     pub fn make(d: *Device, picture: *const root.Picture) Error!Image {
         const format: Vk.VkFormat = @fromBackingInt(@intCast(picture.format.toVulkan() orelse return error.Unsupported));
         if (!d.canSample(format)) return error.Unsupported;
@@ -829,12 +823,11 @@ pub const Device = struct {
         };
     }
 
-    /// Whether shaders can read one of `format`.
+    /// Shaders can read `format`.
     pub fn canSample(d: *const Device, format: Vk.VkFormat) bool {
         return d.featuresOf(format).VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     }
 
-    /// What can be done with images of `format`.
     pub fn featuresOf(d: *const Device, format: Vk.VkFormat) Vk.VkFormatFeatureFlags {
         var can: Vk.VkFormatProperties = .{};
         if (d.instance.has(.vkGetPhysicalDeviceFormatProperties)) d.instance.vkGetPhysicalDeviceFormatProperties(d.gpu, format, &can);
@@ -847,7 +840,7 @@ pub const Device = struct {
         if (what.family) |f| if (f != d.family) return root.unsupported(why, .other_queue);
     }
 
-    /// One level's layout, to go from and back to.
+    /// One level's layout, to leave and go back to.
     pub const Move = struct {
         at: Vk.VkImageSubresourceRange,
         layout: Vk.VkImageLayout,
@@ -856,13 +849,13 @@ pub const Device = struct {
             const index = level + layer * what.levels;
             const layout = layoutOf(texture, index).?;
             var at: Vk.VkImageSubresourceRange = .{ .aspectMask = aspects, .baseMipLevel = level, .levelCount = 1, .baseArrayLayer = layer, .layerCount = 1 };
-            // They only move apart where the game has them apart
+            // Only separate if the game's layouts are
             if (has_stencil and layoutOf(texture, index + what.levels * what.layers) == layout) at.aspectMask.VK_IMAGE_ASPECT_STENCIL_BIT = true;
             return .{ .at = at, .layout = layout };
         }
     };
 
-    /// Fails if there's nothing in it.
+    /// Fails if it's empty.
     pub fn filledLayoutOf(texture: *const root.Texture, index: u32, why: *root.Unsupported) Error!Vk.VkImageLayout {
         const layout = layoutOf(texture, index) orelse return error.Failed;
         return switch (layout) {
@@ -879,34 +872,34 @@ pub const Device = struct {
     }
 };
 
-/// Tells when the GPU gets to marks in the game's command buffers. Each has its own parts, as it has to empty its marks.
+/// Tells when the GPU reaches marks in the game's command buffers. Each buffer has its own part, as it has to reset its marks.
 pub const Clock = struct {
-    /// How many marks a part has.
+    /// Marks per part.
     const room = 4096;
 
     device: *Device,
     refs: os.atomic.Value(u32) = .init(1),
     families: []const Vk.VkQueueFamilyProperties,
 
-    /// Its ticks in a second.
+    /// Ticks a second.
     rate: u64,
 
-    /// Under `Device.open`.
+    /// Guarded by `Device.open`.
     is_closed: bool = false,
 
-    /// For what follows.
+    /// Guards the fields below.
     lock: os.sync.Mutex = .{},
 
     parts: std.ArrayList(*Part) = .empty,
 
-    /// How many `Times` are still to be read.
+    /// `Times` still to be read.
     reading: u32 = 0,
 
     pub const Part = struct {
         clock: *Clock,
         pool: Vk.VkQueryPool,
 
-        /// Its place in `parts`.
+        /// Index in `parts`.
         number: u32,
 
         family: u32,
@@ -936,7 +929,7 @@ pub const Clock = struct {
         return c;
     }
 
-    /// Before its device is released. Parts the game's command buffers still have go with that.
+    /// Call before its device is released. Parts the game's command buffers still have go with the device.
     pub fn destroy(c: *Clock) void {
         const d = c.device;
         {
@@ -961,7 +954,7 @@ pub const Clock = struct {
         d.unref();
     }
 
-    /// Marks for `commands`, for queues of `family`, outside a render pass. Null if those can't be told. Any thread.
+    /// Marks for `commands`, on queues of `family`, outside a render pass. Null if those have no timestamps. Any thread.
     pub fn take(c: *Clock, commands: Vk.VkCommandBuffer, family: u32) ?*Part {
         if (family >= c.families.len) return null;
         const f = &c.families[family];
@@ -982,7 +975,7 @@ pub const Clock = struct {
         if (c.reading == 0) for (c.parts.items) |p| if (!p.is_taken) {
             p.is_taken = true;
             return p;
-        };
+        }
         c.parts.ensureUnusedCapacity(d.a, 1) catch return null;
         const p = d.a.create(Part) catch return null;
         p.* = .{ .clock = c, .pool = undefined, .number = @intCast(c.parts.items.len), .family = 0 };
@@ -995,14 +988,13 @@ pub const Clock = struct {
         return p;
     }
 
-    /// Its command buffer is begun again, or freed.
+    /// Call when its command buffer is begun again, or freed.
     pub fn give(c: *Clock, p: *Part) void {
         c.lock.lock();
         defer c.lock.unlock();
         p.is_taken = false;
     }
 
-    /// Marks where `commands` are now. Null if there's no more room.
     pub fn mark(c: *Clock, p: *Part, commands: Vk.VkCommandBuffer) ?u32 {
         if (p.used == room) return null;
         c.device.fns.vkCmdWriteTimestamp(commands, .{ .VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT = true }, p.pool, p.used);
@@ -1010,7 +1002,7 @@ pub const Clock = struct {
         return p.number * room + p.used - 1;
     }
 
-    /// Reads those `marked`, in order, whose command buffers are submitted. On the thread the game presents on.
+    /// Reads these marks, in order, once they're submitted. On the thread the game presents on.
     pub fn read(c: *Clock, marked: []const u32) Error!Times {
         const d = c.device;
         const copy = try d.a.dupe(u32, marked);
@@ -1024,7 +1016,7 @@ pub const Clock = struct {
     }
 };
 
-/// A `Clock`'s, on their way. Any thread, one at a time.
+/// Any thread, one at a time.
 pub const Times = struct {
     clock: *Clock,
     marked: []const u32,
@@ -1032,7 +1024,6 @@ pub const Times = struct {
     /// The submit after them.
     done: u64,
 
-    /// False if they aren't there after `ms`.
     pub fn wait(t: *const Times, ms: u32) bool {
         const d = t.clock.device;
         d.open.lockShared();
@@ -1040,7 +1031,7 @@ pub const Times = struct {
         return d.waitFor(t.done, ms);
     }
 
-    /// By their numbers, in the clock's ticks, or 0 for one its queue hasn't got to, once they're there. In `a`.
+    /// By mark, in the clock's ticks, allocated with `a`. 0 if its queue hasn't got there. Call once they're there.
     pub fn get(t: *const Times, a: std.mem.Allocator) Error![]u64 {
         const c = t.clock;
         const d = c.device;
@@ -1067,7 +1058,7 @@ pub const Times = struct {
             try check(d.fns.vkGetQueryPoolResults(d.device, part.pool, from, n, n * @sizeOf(Told), &told[0], @sizeOf(Told), flags));
             for (told[0..n], out[first..][0..n]) |x, *to| if (x.is_there != 0) {
                 to.* = x.ticks;
-            };
+            }
         }
         return out;
     }
@@ -1089,7 +1080,6 @@ pub const Sent = struct {
     device: *Device,
     number: u64,
 
-    /// False if it isn't done after `ms`.
     pub fn wait(s: Sent, ms: u32) bool {
         s.device.open.lockShared();
         defer s.device.open.unlockShared();

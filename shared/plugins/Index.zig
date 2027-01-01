@@ -36,7 +36,7 @@ fn leaveOutBad(a: Allocator, api: *const Api, tree: *std.json.Value) error{OutOf
         for (releases.array.items) |r| if (try valueOf(a, api, "Wraith.IndexedRelease", r) != null) {
             releases.array.items[n] = r;
             n += 1;
-        };
+        }
         releases.array.shrinkRetainingCapacity(n);
     }
 }

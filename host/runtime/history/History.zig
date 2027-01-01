@@ -199,7 +199,7 @@ const Step = struct {
         for (all.items) |c| if (Stored.same(c.ends.before, c.ends.after)) c.unref() else {
             all.items[n] = c;
             n += 1;
-        };
+        }
         x.changes = all.items[0..n];
     }
 
@@ -464,7 +464,7 @@ fn takeOut(h: *History, systems: []const *System) void {
             for (x.changes) |c| if (std.mem.findScalar(*System, systems, c.what.system) != null) c.unref() else {
                 x.changes[left] = c;
                 left += 1;
-            };
+            }
             x.changes.len = left;
             if (left == 0) {
                 x.arena.deinit();
@@ -607,7 +607,7 @@ pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error
         for (h.done.items, goes) |x, goes_now| if (goes_now) h.aside.appendAssumeCapacity(x) else {
             h.done.items[n] = x;
             n += 1;
-        };
+        }
         h.done.items.len = n;
         n = 0;
         for (h.undone.items) |x| if (if (x.changedAny(but)) null else x.madeBy(plugin)) |by| {
@@ -618,7 +618,7 @@ pub fn setAside(h: *History, plugin: []const u8, but: []const skry.String) error
         } else {
             h.undone.items[n] = x;
             n += 1;
-        };
+        }
         h.undone.items.len = n;
         h.tidy();
         h.revision += 1;
@@ -691,7 +691,7 @@ pub fn differencesOf(h: *History, a: Allocator, id: u64) error{OutOfMemory}![]co
         if (x.id != id) continue;
         for (x.changes, 0..) |c, i| try differences.add(a, &out, @intCast(i), c.ends.before, c.ends.after);
         return out.items;
-    };
+    }
     return out.items;
 }
 

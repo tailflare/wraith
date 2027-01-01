@@ -1,4 +1,4 @@
-//! What's recorded of D3D8 devices of our own, as if they were a game's.
+//! Tests recording on our own D3D8 devices, as if they were a game's.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -22,13 +22,13 @@ const magenta: u32 = 0xFFFF00FF;
 const cleared: u32 = 0xFF00FF00;
 const vertex_format = D.D3DFVF_XYZRHW | D.D3DFVF_TEX1;
 
-/// Past every pixel shader's.
+/// Past every pixel shader handle.
 const first_vertex_shader: u64 = 1 << 32;
 
 /// ps_1_1: tex t0, mov r0, t0
 const samples = [_]u32{ 0xFFFF0101, 0x00000042, 0xB00F0000, 0x00000001, 0x800F0000, 0xB0E40000, 0x0000FFFF };
 
-/// A triangle over all of the frame, whose pixels are its texture's.
+/// Draws a triangle over the whole frame with a texture.
 const Game = struct {
     d: devices.d3d8.Device,
     observer: *Observer,
@@ -105,7 +105,6 @@ const Game = struct {
         try check(d.EndScene());
     }
 
-    /// Into the frame, and gives a pixel of it.
     fn drawn(g: *Game) !u32 {
         try g.d.paint(.{ 0, 1, 0, 1 });
         try g.draw();
@@ -126,7 +125,6 @@ const Game = struct {
         one.* = try replaced.add(@intFromPtr(g.texture), source);
     }
 
-    /// The texture that's set, and whether it's the game's.
     fn isTheirs(g: *Game) !bool {
         var now: ?*D.IDirect3DBaseTexture8 = null;
         try check(g.d.device.GetTexture(0, @ptrCast(&now)));
@@ -168,7 +166,6 @@ test "D3D8's textures and shaders are listed until they're freed, with how often
     const s = try g.shader(g.ps);
     try testing.expectEqual([2]u32{ 1, 1 }, [2]u32{ s.uses, s.draws.get().? });
 
-    // Nor are they counted once they needn't be
     root.counting.store(false, .monotonic);
     g.step();
     _ = try g.drawn();
@@ -220,7 +217,7 @@ test "D3D8 textures and shaders from before are listed once they're drawn with" 
 test "a marked D3D8 texture or shader is drawn flat, or not at all, and a replaced one as ours, though it was set before" {
     var g: Game = try .init();
     defer g.deinit();
-    // Never again after this
+    // Never set again after this
     try g.bind();
     var one: ?*Replaced.One = null;
     const texture: root.Marked = .{ .what = .texture, .handle = @intFromPtr(g.texture), .how = .highlight };
@@ -285,7 +282,7 @@ test "D3D8 state blocks have the game's own textures, and ours are there once th
     try check(d.EndStateBlock(&blocks[2]));
     defer for (blocks) |b| {
         _ = d.DeleteStateBlock(b);
-    };
+    }
     try testing.expect(!try g.isTheirs());
     for (blocks) |b| {
         try check(d.SetTexture(0, null));

@@ -1,4 +1,4 @@
-//! What's in a folder, with the sizes and times Windows lists with the names.
+//! A folder's entries, with sizes and times in one pass.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -8,10 +8,10 @@ pub const Entry = struct {
     name: []const u8,
     is_folder: bool,
 
-    /// A symbolic link, a junction, or a file that's kept online.
+    /// A symbolic link, junction or online file.
     is_link: bool,
 
-    /// Hidden, or one of the system's.
+    /// Hidden or system.
     is_hidden: bool,
 
     size: u64,
@@ -25,10 +25,10 @@ const system = 0x4;
 const directory = 0x10;
 const reparse_point = 0x400;
 
-/// 1970, as Windows counts from 1601 in 100 ns.
+/// 1970, in 100 ns from 1601.
 const unix_epoch = 116_444_736_000_000_000;
 
-/// Every entry of `dir`, opened with `iterate`, in the folder's order. All in `a`, preferably an arena.
+/// In the folder's order, all in `a`, preferably an arena. Open `dir` with `iterate`.
 pub fn entriesAlloc(a: std.mem.Allocator, dir: std.Io.Dir) error{ OutOfMemory, Unexpected }![]const Entry {
     var out: std.ArrayList(Entry) = .empty;
     const Info = F.FILE_FULL_DIR_INFO;
@@ -56,7 +56,6 @@ pub fn entriesAlloc(a: std.mem.Allocator, dir: std.Io.Dir) error{ OutOfMemory, U
     return if (why != .ERROR_NO_MORE_FILES and why != .ERROR_FILE_NOT_FOUND) error.Unexpected else out.items;
 }
 
-/// `.` or `..`.
 fn isDots(name: []const u16) bool {
     for (name) |c| if (c != '.') return false;
     return name.len <= 2;

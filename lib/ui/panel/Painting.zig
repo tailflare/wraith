@@ -75,7 +75,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
     if (n.keyed) if (x.l.state(n.id)) |k| {
         k.shown = x.w.ease(k.shown, true);
         alpha = k.shown;
-    };
+    }
     if (!n.enabled) {
         alpha *= 0.4;
         c.ImGui_BeginDisabled(true);
@@ -100,11 +100,11 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         x.within = s.over;
         // Canvases in it can take the mouse from it
         if (s.clicked and x.w.canvases.grabs.hovered == null) x.say(p_, .clicked);
-    };
+    }
     if (n.doubled) |twice| if (twice.enabled) {
         const over = if (n.press != null) x.within == true else x.over and r.has(.{ .x = mouse.x, .y = mouse.y });
         if (over and c.ImGui_IsMouseDoubleClicked(c.ImGuiMouseButton_Left) and x.w.canvases.grabs.hovered == null) x.say(twice, .clicked);
-    };
+    }
     if (n.typed) |typed| if (typed.enabled and x.typesOver(typed, r)) return;
     switch (n.what) {
         .row, .flow, .column, .grid => x.inside(n, at),
@@ -227,14 +227,14 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
                     one.due = now;
                     x.say(n, .live);
                 }
-            };
+            }
         },
         .list => |v| {
             if (v.at) |i| if (x.l.state(n.id)) |k| if (!k.placed) {
                 k.placed = true;
                 const top = r.y + @as(f32, @floatFromInt(i)) * v.height;
                 c.ImGui_SetScrollY(c.ImGui_GetScrollY() + top - x.view.y - (x.view.h - v.height) / 2);
-            };
+            }
             x.rows(n, r, v);
         },
         .finder => |v| controls.finder(x, n, r, v),
@@ -316,12 +316,12 @@ fn covers(x: *Painting, n: *const Node, at: Vec2f) void {
     while (it) |one| : (it = one.next) if (one.what == .over and placed(one, at).has(.{ .x = mouse.x, .y = mouse.y })) {
         x.covered = true;
         x.over = false;
-    };
+    }
     it = n.first;
     while (it) |child| : (it = child.next) if (child.what != .over) {
         x.around = .{ .x = at.x, .y = at.y, .w = n.at.w, .h = n.at.h };
         x.paint(child, at);
-    };
+    }
     x.covered, x.over = was;
     it = n.over;
     while (it) |one| : (it = one.next) if (one.what == .over) {
@@ -332,7 +332,7 @@ fn covers(x: *Painting, n: *const Node, at: Vec2f) void {
         _ = c.ImGui_InvisibleButton("under", .{ .x = @max(r.w, 1), .y = @max(r.h, 1) }, 0);
         c.ImGui_PopID();
         x.paint(one, at);
-    };
+    }
 }
 
 fn placed(n: *const Node, at: Vec2f) Rect {

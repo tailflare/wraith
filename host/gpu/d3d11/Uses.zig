@@ -1,4 +1,4 @@
-//! What a game's D3D10 device or D3D11 contexts do, while it's counted, marked or taken.
+//! Follows a game's D3D10 device or D3D11 contexts to count, mark or capture draws.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -36,10 +36,9 @@ pub fn Uses(comptime which: api.Which) type {
         calls: Calls = .{},
         table: Table = .{},
 
-        /// The game's, once it's shown a frame, for the thread that does.
+        /// Set once a frame was shown. Only for the thread that shows frames.
         device: ?*IDevice = null,
 
-        /// The device whose deferred contexts' functions are known.
         deferred: ?*IDevice = null,
 
         /// This frame's, then the last one's.
@@ -49,25 +48,24 @@ pub fn Uses(comptime which: api.Which) type {
         last_draws: Counter = .init(0),
         last_dispatches: Counter = .init(0),
 
-        /// What's marked is drawn with this.
+        /// Marked draws use this.
         flat: Marks.Flat = .{},
 
-        /// Its lock is for what follows too.
+        /// Its lock also guards the fields below.
         taking: Taking,
 
-        /// The game's own, once it's shown a frame. Only changed by the thread that does.
+        /// Set once a frame was shown, and only changed by the thread that shows it.
         context: ?*IContext = null,
 
-        /// The game's own context, whose commands go straight in the frame.
+        /// For the immediate context, whose commands go straight into the frame.
         direct: List = .{},
 
-        /// Deferred contexts, once all they've recorded since they were last empty is known.
+        /// Deferred contexts whose commands were all recorded since they were last empty.
         lists: std.hash_map.Auto(usize, *List) = .empty,
 
-        /// What each finished list does.
         finished: std.hash_map.Auto(usize, *Frame) = .empty,
 
-        /// Its frame is the taken one for the game's own context, and its own for a deferred one.
+        /// The immediate context writes to the captured frame, a deferred one to its own.
         const List = @import("../Direct.zig").Direct(Self, Taking, *IContext);
 
         const Calls = hook.Group(*Self, root.hooking, if (X.is_10) .{
@@ -137,15 +135,15 @@ pub fn Uses(comptime which: api.Which) type {
             return @typeInfo(@FieldType(I.VTable, name)).pointer.child;
         }
 
-        /// Hears of the game's calls, before each.
+        /// Runs `heard` before each call.
         fn Before(comptime I: type, comptime name: []const u8, comptime heard: anytype) type {
             return hook.Around("uses " ++ @typeName(I) ++ name, *Self, FnOf(I, name), struct {
                 fn call(u: *Self, original: anytype, a: anytype) @typeInfo(FnOf(I, name)).@"fn".return_type.? {
                     if (root.isOurs()) return @call(.auto, original, a);
                     heard(u, a);
-                    // What its annotations are on isn't one
+                    // An annotation call's object isn't a context
                     defer if (I != IAnnotation) u.table.look(u, &u.calls, a[0]);
-                    // D3D11 does some by calling others
+                    // D3D11 implements some calls with others
                     _ = root.ours.enter();
                     defer _ = root.ours.leave();
                     return @call(.auto, original, a);
@@ -175,7 +173,7 @@ pub fn Uses(comptime which: api.Which) type {
             return @alignCast(@fieldParentPtr("uses", u));
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(u: *Self) bool {
             if (!u.calls.close()) return false;
             u.taking.stop();
@@ -197,7 +195,7 @@ pub fn Uses(comptime which: api.Which) type {
                 if (u.context) |was| if (u.listOf(was)) |l| {
                     l.endRun(u, was);
                     l.copyAfter(u, was, 0);
-                };
+                }
                 u.context = context;
             }
             u.taking.endFrame();
@@ -211,7 +209,7 @@ pub fn Uses(comptime which: api.Which) type {
 
         fn follow(u: *Self) void {
             const device = u.device orelse return;
-            // Each time, as D3D11 swaps a context's functions for others as its state changes
+            // Each time, as D3D11 swaps a context's functions when its state changes
             u.findContext(u.context.?);
             if (X.is_10) return u.calls.enter(u);
             u.findDeferred(device);
@@ -222,7 +220,7 @@ pub fn Uses(comptime which: api.Which) type {
             u.calls.enter(u);
         }
 
-        /// Deferred contexts have functions of their own, which one of ours tells.
+        /// Deferred contexts have their own functions, so this makes one to find them.
         pub fn findDeferred(u: *Self, device: *IDevice) void {
             if (u.deferred == device) return;
             u.deferred = device;
@@ -235,7 +233,7 @@ pub fn Uses(comptime which: api.Which) type {
             u.of().swaps.findContext(ours);
         }
 
-        /// D3D10's textures are mapped by themselves.
+        /// In D3D10, `Map` is a function of the texture.
         pub fn findMap(u: *Self, it: *X.IResource, shape: W.TextureShape) void {
             switch (shape) {
                 .line => u.calls.find(u, "Map1D", @intFromPtr(@as(*X.I("Texture1D"), @ptrCast(it)).vtbl.Map)),
@@ -247,7 +245,6 @@ pub fn Uses(comptime which: api.Which) type {
         fn findContext(u: *Self, context: *IContext) void {
             u.table.look(u, &u.calls, context);
             if (X.is_10) return;
-            // Windows 8's
             api.findIn(u, &u.calls, D.ID3D11DeviceContext1, context, .{ "ClearView", "UpdateSubresource1", "CopySubresourceRegion1" });
             api.findIn(u, &u.calls, IAnnotation, context, .{ "BeginEvent", "EndEvent" });
             if (com.query(D.ID3D11DeviceContext2, context)) |it| {
@@ -257,9 +254,8 @@ pub fn Uses(comptime which: api.Which) type {
             }
         }
 
-        // Taking a frame
+        // Capturing a frame
 
-        /// As `Taking.start`.
         pub fn take(u: *Self, clock: ?*Clock, device: ?*gpu.d3d11.Device, with: With) error{ OutOfMemory, Failed, DeviceLost }!bool {
             if (u.taking.isAny()) return false;
             u.forget();
@@ -269,14 +265,14 @@ pub fn Uses(comptime which: api.Which) type {
             return true;
         }
 
-        /// Nothing uses the clock or the device it's given from here.
+        /// Stops all use of the clock and device it was given.
         pub fn dropClock(u: *Self) void {
             u.taking.stop();
             _ = u.calls.leave();
             u.forget();
         }
 
-        /// What's been recorded for a frame that isn't taken now.
+        /// Drops what was recorded for a frame no longer being captured.
         fn forget(u: *Self) void {
             u.taking.lock.lock();
             defer u.taking.lock.unlock();
@@ -295,7 +291,7 @@ pub fn Uses(comptime which: api.Which) type {
             u.a.destroy(l);
         }
 
-        /// Null for one whose commands aren't all written down. Under `taking.lock`, as is all that takes a `List`.
+        /// Null if some of its commands weren't recorded. Everything that takes a `List` needs `taking.lock`.
         fn listOf(u: *Self, context: *IContext) ?*List {
             if (!u.taking.isOn()) return null;
             if (u.context != context) return u.lists.get(@intFromPtr(context));
@@ -303,7 +299,7 @@ pub fn Uses(comptime which: api.Which) type {
             return &u.direct;
         }
 
-        /// `context` is empty from here.
+        /// `context` is empty from now on.
         fn begin(u: *Self, context: usize) error{OutOfMemory}!void {
             if (u.lists.fetchRemove(context)) |old| u.drop(old.value);
             try u.lists.ensureUnusedCapacity(u.a, 1);
@@ -321,12 +317,12 @@ pub fn Uses(comptime which: api.Which) type {
             return s.device.share(if (X.is_10) s.device.context else context, .{ .handle = t.handle, .states = .{ .all = .{ .access = 0 } } }, .{ .level = .{ .at = t.level }, .layer = t.layer }, why);
         }
 
-        /// D3D10's are told by the D3D11 it's run on.
+        /// D3D10 is timed through the D3D11 context it runs on.
         pub fn markOn(clock: *Clock, context: *IContext) ?u32 {
             return clock.mark(if (X.is_10) clock.device.context else context);
         }
 
-        /// Around a run, or the GPU can get its first mark early and count its wait.
+        /// Around a run, or the GPU can write its first mark early and count its wait.
         pub fn submit(u: *Self, l: *const List, context: *IContext) void {
             if (u.taking.clock != null and l == &u.direct) context.Flush();
         }
@@ -359,13 +355,13 @@ pub fn Uses(comptime which: api.Which) type {
             return hr;
         }
 
-        /// `context` has made what it's recorded into `list`, if that was asked for.
+        /// `context` finished its commands into `list`, or dropped them if null.
         fn madeList(u: *Self, context: *IContext, list: ?usize) !void {
             u.taking.lock.lock();
             defer u.taking.lock.unlock();
             if (!u.taking.isOn()) return;
             if (list) |handle| {
-                // One that was freed had the same address
+                // A freed list had the same address
                 if (u.finished.fetchRemove(handle)) |old| old.value.destroy();
                 if (u.lists.get(@intFromPtr(context))) |l| {
                     try u.finished.put(u.a, handle, l.frame.?);
@@ -394,7 +390,6 @@ pub fn Uses(comptime which: api.Which) type {
 
         // The game's names
 
-        /// Either of a context's own, or its annotation's.
         fn beginsEvent(u: *Self, a: anytype) void {
             if (!u.taking.isOn()) return;
             const context = com.query(IContext, a[0]) orelse return;
@@ -415,7 +410,7 @@ pub fn Uses(comptime which: api.Which) type {
             l.pop(u.a);
         }
 
-        // What's drawn into
+        // Targets
 
         fn setsTargets(u: *Self, a: anytype) void {
             if (!root.counting.load(.monotonic)) return;
@@ -423,13 +418,12 @@ pub fn Uses(comptime which: api.Which) type {
             const keeps = std.math.maxInt(u32);
             if (a[1] != keeps) if (a[2]) |first| for (@as([*]const ?*X.ITarget, @ptrCast(first))[0..a[1]]) |one| if (one) |view| {
                 if (d.seeView(view)) |handle| _ = d.seen.used(handle);
-            };
+            }
             if (a[3]) |view| if (d.seeView(view)) |handle| {
                 _ = d.seen.used(handle);
-            };
+            }
         }
 
-        /// Null if it's a buffer.
         fn targetOf(d: *Recorder, view: anytype) ?W.DrawnTarget {
             const handle = d.seeView(view) orelse return null;
             const what, _ = d.seen.describe(handle) orelse return null;
@@ -445,17 +439,15 @@ pub fn Uses(comptime which: api.Which) type {
             };
         }
 
-        /// The first level a view of a texture shows.
         fn levelOf(view: anytype) u32 {
             var desc: @typeInfo(@typeInfo(@TypeOf(@TypeOf(view.*).GetDesc)).@"fn".param_types[1].?).pointer.child = undefined;
             view.GetDesc(&desc);
             const name = std.enums.tagName(@TypeOf(desc.ViewDimension), desc.ViewDimension) orelse return 0;
             if (std.mem.find(u8, name, "2DMS") != null) return 0;
-            // First in all of the rest
+            // The level comes first in all the others
             return @as(*const u32, @ptrCast(&desc.Anonymous)).*;
         }
 
-        /// The first layer a target's view of an array shows.
         fn layerOf(view: anytype) u32 {
             var desc: @typeInfo(@typeInfo(@TypeOf(@TypeOf(view.*).GetDesc)).@"fn".param_types[1].?).pointer.child = undefined;
             view.GetDesc(&desc);
@@ -465,7 +457,6 @@ pub fn Uses(comptime which: api.Which) type {
             return all[@intFromBool(std.mem.find(u8, name, "2DMS") == null)];
         }
 
-        /// What's drawn into now, in `out`.
         fn intoNow(d: *Recorder, context: *IContext, out: *[9]W.DrawnTarget) []const W.DrawnTarget {
             var views: [8]?*X.ITarget = @splat(null);
             var depth: ?*X.IDepth = null;
@@ -475,7 +466,7 @@ pub fn Uses(comptime which: api.Which) type {
                 defer _ = view.Release();
                 out[n] = targetOf(d, view) orelse continue;
                 n += 1;
-            };
+            }
             if (depth) |view| {
                 defer _ = view.Release();
                 if (targetOf(d, view)) |t| {
@@ -486,7 +477,7 @@ pub fn Uses(comptime which: api.Which) type {
             return out[0..n];
         }
 
-        // What's done besides drawing
+        // Commands other than draws
 
         /// A command that isn't a draw. Buffers are left out of `read` and `written`.
         fn moves(u: *Self, on: anytype, kind: W.DrawnKind, name: []const u8, targets: []const W.DrawnTarget, read: ?*X.IResource, written: ?*X.IResource) void {
@@ -531,7 +522,7 @@ pub fn Uses(comptime which: api.Which) type {
             const it, const how = if (X.is_10) .{ a[0], a[2] } else .{ a[1], a[3] };
             if (!com.ok(hr) or X.is(how, "MAP_READ") or root.isOurs()) return;
             u.wrote(@ptrCast(it));
-            // A deferred one's isn't there till that's run
+            // A deferred context's map only writes when its list runs
             if (!X.is_10 and u.taking.isOn() and a[0].GetType() == .D3D11_DEVICE_CONTEXT_DEFERRED) if (u.of().seeResource(@ptrCast(it)) != null) u.moves(a[0], .copy, "Map", &.{}, null, @ptrCast(it));
         }
 
@@ -565,10 +556,9 @@ pub fn Uses(comptime which: api.Which) type {
         const stages = X.stages;
         const slots = X.slots;
 
-        /// All of a stage's.
         const every = [_]gpu.bytecode.Binding{.{ .kind = .shader, .first = 0, .last = slots - 1 }};
 
-        /// What a draw is with, asked for each time, as much can change it. With references.
+        /// Read for each draw, as many calls can change it. Holds references.
         const Bound = struct {
             shaders: [stages.len]?*X.IObject = @splat(null),
             programs: [stages.len]?*Program = @splat(null),
@@ -578,14 +568,14 @@ pub fn Uses(comptime which: api.Which) type {
                 inline for (stages, &b.shaders, &b.programs) |stage, *shader, *program| if (comptime (stage[0] == .compute) == computes) {
                     shader.* = X.getShader(context, stage[1]);
                     if (shader.*) |x| program.* = d.programs.see(x, stage[0]);
-                };
+                }
                 return b;
             }
 
             fn drop(b: *const Bound) void {
                 for (b.shaders) |s| if (s) |x| {
                     _ = x.Release();
-                };
+                }
             }
 
             fn has(b: *const Bound, handle: u64) bool {
@@ -593,7 +583,7 @@ pub fn Uses(comptime which: api.Which) type {
                 return false;
             }
 
-            /// Gives `to` each texture its shaders read or write, which can be there twice.
+            /// Some may come twice.
             fn eachTexture(b: *const Bound, d: *Recorder, context: *IContext, comptime computes: bool, to: anytype) !void {
                 inline for (stages, b.programs) |stage, program| if (comptime (stage[0] == .compute) == computes) if (program) |p| {
                     const its = if (p.stages[0].code) |c| c.bindings else null;
@@ -614,18 +604,17 @@ pub fn Uses(comptime which: api.Which) type {
                             else => {},
                         }
                     }
-                };
+                }
             }
 
             fn giveEach(d: *Recorder, views: anytype, stage: W.ShaderStage, first: u32, to: anytype) !void {
                 defer for (views) |one| if (one) |view| {
                     _ = view.Release();
-                };
+                }
                 for (views, 0..) |one, i| if (one) |view| if (d.seeView(view)) |handle| try to.add(handle, stage, first + @as(u32, @intCast(i)), view);
             }
         };
 
-        /// Every texture a draw has.
         const Handles = struct {
             all: [stages.len * slots]u64 = undefined,
             len: usize = 0,
@@ -649,7 +638,7 @@ pub fn Uses(comptime which: api.Which) type {
             const computes = comptime std.mem.startsWith(u8, name, "Dispatch");
             const context: *IContext = @ptrCast(a[0]);
             _ = (if (computes) &u.dispatches else &u.draws).fetchAdd(1, .monotonic);
-            // A context's first is done by calling itself again
+            // A context's first draw calls itself again
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             const marked = root.getMarked();
@@ -687,7 +676,7 @@ pub fn Uses(comptime which: api.Which) type {
                     return @call(.auto, original, a);
                 }
             }
-            // Something only another stage reads, or that ours can't be in place of
+            // Only another stage reads it, or ours can't replace it there
             var theirs: Marks.Pixel = .of(context);
             defer theirs.drop();
             Marks.setPixel(context, flat.shader);
@@ -708,13 +697,12 @@ pub fn Uses(comptime which: api.Which) type {
             return it;
         }
 
-        /// Draws it once more.
         fn Again(comptime Original: type, comptime Args: type) type {
             return struct {
                 original: Original,
                 a: Args,
 
-                /// The game's own has been drawn, or is hidden.
+                /// The game's draw already ran, or is hidden.
                 is_done: *bool,
 
                 pub fn run(x: @This()) void {
@@ -734,7 +722,6 @@ pub fn Uses(comptime which: api.Which) type {
                     x.again.run();
                 }
 
-                /// As the game's own.
                 pub fn instead(x: @This()) void {
                     if (x.again.is_done.*) return;
                     x.l.time(x.u, x.context);
@@ -745,7 +732,7 @@ pub fn Uses(comptime which: api.Which) type {
             };
         }
 
-        /// Whether what it draws goes into buffers too, which can only be once.
+        /// The draw also writes to stream output buffers, so it can only run once.
         fn fills(context: *IContext) bool {
             var buffers: [4]?*X.I("Buffer") = @splat(null);
             if (X.is_10) {
@@ -756,7 +743,7 @@ pub fn Uses(comptime which: api.Which) type {
             for (buffers) |one| if (one) |x| {
                 _ = x.Release();
                 is_any = true;
-            };
+            }
             return is_any;
         }
 
@@ -776,7 +763,7 @@ pub fn Uses(comptime which: api.Which) type {
             for (b.programs) |p| if (p) |x| {
                 parts[n] = x;
                 n += 1;
-            };
+            }
             if (b.programs[X.pixel] orelse (if (n != 0) parts[0] else null)) |p| it.pipeline = p.handle;
             const first = f.textures.items.len;
             try b.eachTexture(d, context, computes, Noting{ .f = f });
@@ -785,14 +772,14 @@ pub fn Uses(comptime which: api.Which) type {
             c.program = try f.programOf(parts[0..n]);
             if (!computes) c.state = stateOf(context);
             if (!computes) if (u.taking.spots) |s| {
-                // So it isn't in what the draws before it take
+                // End the run, so this isn't in the earlier draws' time
                 l.endRun(u, context);
                 c.spots = spotsOf(s, context, b, Once(@TypeOf(again)){ .u = u, .l = l, .context = context, .again = again });
-            };
+            }
             if (!again.is_done.*) l.time(u, context);
         }
 
-        /// Null's for what can't be told, as it's drawn in several places or fills buffers.
+        /// Empty if the draw uses several viewports or fills buffers.
         fn spotsOf(s: *Spots, context: *IContext, b: *const Bound, again: anytype) Frame.Spots {
             var views: [16]X.S("VIEWPORT") = undefined;
             var count: u32 = views.len;
@@ -807,13 +794,13 @@ pub fn Uses(comptime which: api.Which) type {
             };
             const v = &views[0];
             var view: root.Point.Viewport = undefined;
-            // D3D10's are whole numbers
+            // D3D10's are integers
             inline for (.{ "x", "y", "width", "height" }, .{ v.TopLeftX, v.TopLeftY, v.Width, v.Height }) |name, n| @field(view, name) = if (X.is_10) @floatFromInt(n) else n;
             return .{ .draw = it.draw, .size = .{ it.width, it.height }, .view = view };
         }
 
         fn stateOf(context: *IContext) W.DrawState {
-            // As D3D11 has it for what isn't set
+            // D3D11's defaults for unset state
             var s: W.DrawState = .{ .cull = .back, .depth = .from(.less), .writesDepth = true };
             var blend: ?*X.I("BlendState") = null;
             context.OMGetBlendState(@ptrCast(&blend), null, null);
@@ -823,11 +810,11 @@ pub fn Uses(comptime which: api.Which) type {
                 x.GetDesc(&desc);
                 if (X.is_10) for (desc.BlendEnable) |on| if (os.sys.ok(on)) {
                     s.blends = true;
-                };
-                // Only the first says for all of them, unless they're apart
+                }
+                // The first applies to all targets, unless they blend independently
                 if (!X.is_10) for (desc.RenderTarget[0..if (os.sys.ok(desc.IndependentBlendEnable)) desc.RenderTarget.len else 1]) |t| if (os.sys.ok(t.BlendEnable)) {
                     s.blends = true;
-                };
+                }
             }
             var raster: ?*X.I("RasterizerState") = null;
             context.RSGetState(@ptrCast(&raster));

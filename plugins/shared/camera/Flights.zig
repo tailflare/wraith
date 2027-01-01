@@ -113,7 +113,7 @@ pub fn remove(m: *Flights, x: *Flight) void {
         if (m.used == x) m.used = null;
         if (m.asked) |ask_| if (ask_.flight == x) {
             m.asked = null;
-        };
+        }
     }
     control.drop();
 }

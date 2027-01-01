@@ -1,4 +1,4 @@
-//! A plugin's `Wraith.LivePicture`, one of its `Things`, over the one the game has.
+//! A plugin's `Wraith.LivePicture`, in its `Things`, of the shared picture of the game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,27 +20,27 @@ const LivePicture = @This();
 
 thing: Things.Thing,
 
-/// The game's frame.
+/// Of the game's frame.
 of: *gpu.Views.View,
 
-/// Its plugin's id, a `/` and its key, which what the player has shown over it is saved under.
+/// Plugin id, `/` and key. The player's choices of what's drawn over it are saved by this.
 name: []const u8,
 
-/// Held while drawing it, for `drawn`, and while reading or changing `shown`.
+/// Held while drawing, and for `shown`.
 drawing: os.sync.Mutex = .{},
 
 lock: os.sync.Mutex = .{},
 
-/// Whose camera it shows, with a reference.
+/// Its camera's, with a reference.
 control: ?*CameraControls.Control = null,
 
-/// The camera it shows instead, whose picture is in `there`, and in `coming` once that's there.
+/// Camera shown instead. Its picture is `there`, the next is `coming`.
 camera: ?*CameraPictures.One = null,
 
 there: ?*gpu.Views.View = null,
 coming: ?*gpu.Views.View = null,
 
-/// Ids of the drawings its plugin turned on.
+/// Drawings the plugin turned on, by id.
 shown: std.ArrayList(u32) = .empty,
 
 drawn: std.ArrayList(u32) = .empty,
@@ -58,7 +58,7 @@ pub fn create(things: *Things, key: []const u8) error{ OutOfMemory, Closing }!W.
     return .from(p);
 }
 
-/// The game's frames are only copied while drawn, so there's nothing to stop.
+/// Nothing to stop, as frames are only copied while it's drawn.
 fn end(_: *Things.Thing) void {}
 
 fn destroy(t: *Things.Thing) void {
@@ -92,7 +92,7 @@ fn controls(p: *LivePicture) ?*CameraControls {
     return p.thing.things.display.graphics.cameras.controls;
 }
 
-/// Its control, with a reference.
+/// With a reference.
 fn controlNow(p: *LivePicture) ?*CameraControls.Control {
     p.lock.lock();
     defer p.lock.unlock();
@@ -101,7 +101,7 @@ fn controlNow(p: *LivePicture) ?*CameraControls.Control {
     return x;
 }
 
-/// The camera to show. Null for the game's frame, which is the same as one from the camera it's drawn from.
+/// Null for the game's frame, also if the camera is the game's own.
 pub fn wanted(p: *LivePicture) ?W.EntityId {
     const x = p.controlNow() orelse return null;
     defer x.thing.unref();
@@ -109,7 +109,7 @@ pub fn wanted(p: *LivePicture) ?W.EntityId {
     return if (camera == x.of.activeNow()) null else camera;
 }
 
-/// As it's drawn `room` big.
+/// To draw it at size `room`.
 fn look(p: *LivePicture, on: Ui.Draw, camera: ?W.EntityId, room: math.Vec2f) void {
     const wide = room.scale(on.pixelScale());
     p.setCamera(camera, .{ .width = @trunc(@max(wide.x, 1)), .height = @trunc(@max(wide.y, 1)) });
@@ -127,7 +127,7 @@ pub fn setCamera(p: *LivePicture, camera: ?W.EntityId, big: math.Size) void {
     if (pictures.change(x, entity, big)) p.letGoViews();
 }
 
-/// Of the camera. Under the lock, or as nothing else has it.
+/// Call under the lock, or once nothing else uses this.
 fn letGoCamera(p: *LivePicture) void {
     p.letGoViews();
     if (p.camera) |x| p.thing.things.display.graphics.cameras.remove(x);
@@ -144,7 +144,7 @@ fn letGoViews(p: *LivePicture) void {
     }
 }
 
-/// What it shows now, with a reference. Null until the camera's been drawn.
+/// What it shows now, with a reference. Null until the camera was drawn.
 fn view(p: *LivePicture) ?*gpu.Views.View {
     p.lock.lock();
     defer p.lock.unlock();
@@ -153,7 +153,7 @@ fn view(p: *LivePicture) ?*gpu.Views.View {
     return now;
 }
 
-/// The one before is shown till a new texture's picture is there.
+/// The last picture stays until the new one is ready.
 fn viewOf(p: *LivePicture, x: *CameraPictures.One) ?*gpu.Views.View {
     const g = &p.thing.things.display.graphics;
     if (g.cameras.show(x)) |handle| {
@@ -166,7 +166,7 @@ fn viewOf(p: *LivePicture, x: *CameraPictures.One) ?*gpu.Views.View {
             p.coming = views.view(.{ .texture = .{ .handle = handle } }, 0) catch return p.there;
         }
     } else {
-        // Its texture may be gone, so what's there stays till it's drawn again
+        // Its texture may be gone, so show the last until the next draw
         if (p.there) |v| v.freeze();
         if (p.coming) |v| v.freeze();
     }
@@ -201,7 +201,7 @@ pub fn age(p: *LivePicture) skry.Opt(f64) {
     return .from(seconds(os.time.nanos() -| (x.of.frame orelse return .none).at));
 }
 
-/// Width over height of a camera's.
+/// A camera picture's width by height.
 const shape = 16.0 / 9.0;
 
 pub fn fit(p: *LivePicture, on: Ui.Draw, room: math.Vec2f) skry.Opt(W.DrawnPicture) {
@@ -210,7 +210,7 @@ pub fn fit(p: *LivePicture, on: Ui.Draw, room: math.Vec2f) skry.Opt(W.DrawnPictu
     const wide = @min(room.x, room.y * shape);
     p.look(on, camera, .init(wide, wide / shape));
     const known = p.size().get();
-    // Drawn without one too, as it's only copied while it's drawn
+    // Even without a picture, as it's only copied while drawn
     const big: math.Vec2f = if (known) |x| .init(@floatFromInt(x.width), @floatFromInt(x.height)) else room;
     const shown = big.scale(@min(room.x / big.x, room.y / big.y));
     const at = room.sub(shown).scale(0.5);
@@ -229,7 +229,7 @@ pub fn fly(p: *LivePicture, mouse: Ui.Area) void {
 
 const AddCamera = @typeInfo(@TypeOf(W.LivePicture.cameras)).@"fn".param_types[2].?;
 
-/// The cameras in a list, after the game's.
+/// Cameras after the game's own.
 const Listed = struct {
     a: std.mem.Allocator,
     control: *CameraControls.Control,
@@ -254,7 +254,7 @@ pub fn cameras(p: *LivePicture, ui: Ui.View, add: AddCamera) void {
     p.list(ui, add) catch p.thing.things.say("out of memory to list the cameras", .{});
 }
 
-/// The game's own as "Game", then the others.
+/// "Game" first, then the others.
 fn list(p: *LivePicture, ui: Ui.View, add: AddCamera) error{OutOfMemory}!void {
     var given = add;
     defer given.drop();
@@ -296,7 +296,7 @@ pub fn draw(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void
 }
 
 fn paint(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
-    // What's drawn over it is seen from where this frame was
+    // Drawings must use the shown frame's camera
     const of = p.view() orelse return;
     defer of.release();
     const x = of.take() orelse return of.ask();
@@ -318,7 +318,7 @@ fn paint(p: *LivePicture, on: Ui.Draw, at: math.Vec2f, room: math.Vec2f) void {
     for (p.drawn.items) |id| layers.drawWorld(id, all.apart(id), .{ .id = @intFromPtr(p), .size = room, .seen = seen });
 }
 
-/// Whether to draw `x` over it: the player's choice, or else its plugin's.
+/// Whether to draw `x` over it. The player's choice comes first.
 fn draws(p: *LivePicture, x: *const WorldDrawing) bool {
     return p.thing.things.display.overlay.pictures.of(p.name, x.name) orelse p.isShownByPlugin(x.id);
 }
@@ -335,7 +335,6 @@ pub fn show(p: *LivePicture, x: W.WorldDrawing, on: bool) void {
     defer layers.lock.unlock();
     p.lock.lock();
     defer p.lock.unlock();
-    // Also removes ones that are gone
     var n: usize = 0;
     var id: ?u32 = null;
     for (layers.worlds.items) |w| {
@@ -346,7 +345,7 @@ pub fn show(p: *LivePicture, x: W.WorldDrawing, on: bool) void {
         for (layers.worlds.items) |w| if (w.id == one) {
             p.shown.items[n] = one;
             n += 1;
-        };
+        }
     }
     p.shown.items.len = n;
     if (on) p.shown.append(p.thing.things.display.graphics.a, id orelse return) catch {};
@@ -372,7 +371,7 @@ fn letGo(p: *LivePicture) void {
     p.thing.unref();
 }
 
-/// Its own plugin's drawings first, then the rest by plugin.
+/// Its own plugin's drawings, then others by plugin.
 fn commands(ctx: *anyopaque, m: *kit.Menu) void {
     const p: *LivePicture = @ptrCast(@alignCast(ctx));
     const display = p.thing.things.display;
@@ -392,9 +391,9 @@ fn commands(ctx: *anyopaque, m: *kit.Menu) void {
             m.heading(if (whose.title.len > 0) whose.title else whose.id);
             for (all[n..]) |x| if (x.thing.things == whose and x.label.len > 0) {
                 if (m.command(.{ .label = x.label, .on = draws(p, x), .stays = true })) picked = x;
-            };
+            }
             m.line();
-        };
+        }
         if (picked) |x| x.thing.ref();
     }
     m.heading("Bone shape");
@@ -477,7 +476,7 @@ const tests = struct {
         defer h.deinit();
         var game = try Game.createOrSkip(api);
         defer game.destroy();
-        // Windows' own OpenGL can't
+        // Windows' software OpenGL can't share
         if (api == .opengl and !gpu.opengl.canShare()) return error.SkipZigTest;
         const g = &h.display.graphics;
         const window = @import("lib_window").clientSize(game.handle());
@@ -488,7 +487,7 @@ const tests = struct {
         g.onFrame(&frame);
         g.onShown(&frame);
         try testing.expectEqual(null, live.size());
-        // It's there once the GPU has copied it
+        // Ready once the GPU copied it
         const until = os.time.nanos() + 5 * std.time.ns_per_s;
         while (live.size() == null) {
             try testing.expect(os.time.nanos() < until);

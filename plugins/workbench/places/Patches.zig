@@ -130,7 +130,7 @@ fn patch(p: *Patches, address: usize, bytes: []const u8, in_hex: bool) Error!voi
         }
         from = @min(from, x.part.address);
         to = @max(to, x.part.address + x.part.size);
-    };
+    }
     const now = try p.a.alloc(u8, to - from);
     defer p.a.free(now);
     try p.api.memory().read(from, now);

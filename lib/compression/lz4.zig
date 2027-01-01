@@ -8,16 +8,16 @@ pub const Error = error{Corrupt};
 
 const magic: u32 = 0x184D2204;
 
-/// The longest header up to its size.
+/// Length of a header up to the end of its size.
 const size_end = 14;
 
-/// The most in one of our frames' blocks.
+/// In the frames we write.
 const block_max = 4 << 20;
 
-/// How far back a copy can be from.
+/// How far back a copy can reach.
 const window = 65535;
 
-/// Where it's written, or nowhere to only count.
+/// With `is_counting`, output is only counted.
 const Out = struct {
     bytes: []u8,
     done: usize = 0,
@@ -35,22 +35,22 @@ const Out = struct {
 
     fn again(o: *Out, back: usize, count: usize) void {
         const n = @min(count, o.left());
-        // It can overlap what it's writing
+        // The copy can overlap its output
         if (!o.is_counting) for (o.bytes[o.done..][0..n], o.done - back..) |*to, i| {
             to.* = o.bytes[i];
-        };
+        }
         o.done += n;
     }
 };
 
-/// Until `into` is full or the block ends. How much there was.
+/// Until `into` is full or the block ends. Returns how much there was.
 pub fn block(data: []const u8, into: []u8) Error!usize {
     var out: Out = .{ .bytes = into };
     try blockInto(data, &out);
     return out.done;
 }
 
-/// What a block decompresses to, from going through it.
+/// Found by going through the whole block.
 pub fn blockSize(data: []const u8) Error!usize {
     var out: Out = .{ .bytes = &.{}, .is_counting = true };
     try blockInto(data, &out);
@@ -68,7 +68,7 @@ fn blockInto(data: []const u8, out: *Out) Error!void {
         if (plain > from.len) return error.Corrupt;
         out.plain(from[0..plain]);
         from = from[plain..];
-        // The last has nothing to copy
+        // The last one has nothing to copy
         if (out.left() == 0 or from.len == 0) return;
         if (from.len < 2) return error.Corrupt;
         const back = std.mem.readInt(u16, from[0..2], .little);
@@ -79,7 +79,7 @@ fn blockInto(data: []const u8, out: *Out) Error!void {
     }
 }
 
-/// 15 continues in the next bytes, until one that isn't 255.
+/// 15 continues in the next bytes, up to one that isn't 255.
 fn length(from: *[]const u8, first: usize) Error!usize {
     var n = first;
     if (first < 15) return n;
@@ -92,7 +92,7 @@ fn length(from: *[]const u8, first: usize) Error!usize {
     }
 }
 
-/// Until `into` is full or the frame ends. How much there was.
+/// Until `into` is full or the frame ends. Returns how much there was.
 pub fn frame(data: []const u8, into: []u8) FrameError!usize {
     var out: Out = .{ .bytes = into };
     try frameInto(data, &out);
@@ -105,14 +105,14 @@ pub fn frameSize(data: []const u8) FrameError!usize {
     return out.done;
 }
 
-/// What it says it decompresses to.
+/// The decompressed size, if the header has it.
 pub fn sizeSaid(start: []const u8) ?u64 {
     if (start.len < size_end or std.mem.readInt(u32, start[0..4], .little) != magic or start[4] & 8 == 0) return null;
     return std.mem.readInt(u64, start[6..14], .little);
 }
 
 pub const FrameError = Error || error{
-    /// It needs a dictionary.
+    /// Needs a dictionary.
     Unsupported,
 };
 
@@ -140,10 +140,10 @@ fn after(from: []const u8, n: usize) Error![]const u8 {
 
 const table_bits = 14;
 
-/// Where each four bytes were last, by their hash.
+/// The last position of each four bytes, by their hash.
 const Table = [1 << table_bits]u32;
 
-/// The caller's.
+/// The caller frees it.
 pub fn compressBlock(a: Allocator, data: []const u8) error{OutOfMemory}![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
@@ -153,7 +153,7 @@ pub fn compressBlock(a: Allocator, data: []const u8) error{OutOfMemory}![]u8 {
     return out.toOwnedSlice(a);
 }
 
-/// The caller's.
+/// The caller frees it.
 pub fn compressFrame(a: Allocator, data: []const u8) error{OutOfMemory}![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
@@ -161,7 +161,7 @@ pub fn compressFrame(a: Allocator, data: []const u8) error{OutOfMemory}![]u8 {
     defer a.destroy(table);
     var header: [15]u8 = undefined;
     std.mem.writeInt(u32, header[0..4], magic, .little);
-    // Blocks of up to 4 MB that stand alone, and its size
+    // Independent blocks of up to 4 MB, and the size
     header[4] = 0x68;
     header[5] = 0x70;
     std.mem.writeInt(u64, header[6..14], data.len, .little);
@@ -177,15 +177,15 @@ pub fn compressFrame(a: Allocator, data: []const u8) error{OutOfMemory}![]u8 {
     return out.toOwnedSlice(a);
 }
 
-/// Reads a frame a block at a time. It can't be moved.
+/// A block at a time. Must not move.
 pub const FrameReader = struct {
     a: Allocator,
     from: *std.Io.Reader,
 
-    /// Over `out`, with what blocks copy from before what's read.
+    /// Its buffer also holds the window that blocks copy from.
     reader: std.Io.Reader,
 
-    /// Room for a block as it's stored, and it decompressed after the window.
+    /// A block as it's stored.
     small: []u8,
 
     flags: u8,
@@ -207,7 +207,7 @@ pub const FrameReader = struct {
         if (flags & 8 != 0) from.discardAll(8) catch |err| return if (err == error.ReadFailed) error.ReadFailed else error.Corrupt;
         const small = try a.alloc(u8, most);
         errdefer a.free(small);
-        // One more, to tell a block that's too big
+        // One byte more, to catch a block that's too big
         const out = try a.alloc(u8, window + most + 1);
         f.* = .{ .a = a, .from = from, .small = small, .flags = flags, .reader = .{ .vtable = &.{ .stream = stream, .rebase = rebase }, .buffer = out, .seek = 0, .end = 0 } };
     }
@@ -217,7 +217,7 @@ pub const FrameReader = struct {
         f.a.free(f.reader.buffer);
     }
 
-    /// Fills its buffer and never the writer, which it says by 0.
+    /// Fills its own buffer and never the writer, so it returns 0.
     fn stream(r: *std.Io.Reader, _: *std.Io.Writer, _: std.Io.Limit) std.Io.Reader.StreamError!usize {
         const f: *FrameReader = @alignCast(@fieldParentPtr("reader", r));
         if (f.is_over) return error.EndOfStream;
@@ -235,7 +235,7 @@ pub const FrameReader = struct {
         return if (f.is_over) error.EndOfStream else 0;
     }
 
-    /// Only what's been read, past the window, can go.
+    /// Drops what was read, except for the window.
     fn rebase(r: *std.Io.Reader, _: usize) std.Io.Reader.RebaseError!void {
         const gone = @min(r.seek, r.end -| window);
         std.mem.copyForwards(u8, r.buffer, r.buffer[gone..r.end]);
@@ -264,7 +264,7 @@ pub const FrameReader = struct {
     }
 };
 
-/// Writes a frame a block at a time, without its size.
+/// A block at a time, without the frame's size.
 pub const FrameWriter = struct {
     a: Allocator,
     to: *std.Io.Writer,
@@ -315,7 +315,7 @@ pub const FrameWriter = struct {
     }
 };
 
-/// A block with its size before it, as it is if that's smaller.
+/// After its size, and uncompressed if that's smaller.
 fn addFrameBlock(a: Allocator, data: []const u8, table: *Table, out: *std.ArrayList(u8)) error{OutOfMemory}!void {
     const at = out.items.len;
     try out.appendSlice(a, &.{ 0, 0, 0, 0 });
@@ -329,7 +329,7 @@ fn addFrameBlock(a: Allocator, data: []const u8, table: *Table, out: *std.ArrayL
     std.mem.writeInt(u32, out.items[at..][0..4], word, .little);
 }
 
-/// The format has the last copy start 12 bytes from the end, and end 5 from it.
+/// The last copy has to start at least 12 bytes before the end, and stop 5 before it.
 fn addBlock(a: Allocator, data: []const u8, table: *Table, out: *std.ArrayList(u8)) error{OutOfMemory}!void {
     @memset(table, 0);
     var plain: usize = 0;
@@ -337,7 +337,7 @@ fn addBlock(a: Allocator, data: []const u8, table: *Table, out: *std.ArrayList(u
     while (at + 12 < data.len) {
         const four = std.mem.readInt(u32, data[at..][0..4], .little);
         const slot = &table[(four *% 2654435761) >> (32 - table_bits)];
-        // One past, so 0 is nowhere
+        // Plus one, so 0 means none
         const last = slot.*;
         slot.* = @truncate(at + 1);
         if (last == 0 or last > at or at + 1 - last > window or !std.mem.eql(u8, data[last - 1 ..][0..4], data[at..][0..4])) {

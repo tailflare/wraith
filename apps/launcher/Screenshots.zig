@@ -120,7 +120,7 @@ fn onKey(code: i32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi) F.LRESULT {
     if (code == 0) if (current) |s| {
         const k: *const M.KBDLLHOOKSTRUCT = @ptrFromInt(@as(usize, @bitCast(@backingInt(l))));
         if (k.vkCode == @backingInt(Keys.VIRTUAL_KEY.VK_SNAPSHOT) and s.key(!k.flags.LLKHF_UP, k.flags.LLKHF_ALTDOWN)) return @fromBackingInt(1);
-    };
+    }
     return M.CallNextHookEx(sys.none(M.HHOOK), code, w, l);
 }
 
@@ -281,13 +281,13 @@ fn settingsIn(a: std.mem.Allocator, text: []const u8) !Settings {
     if (at != .object) return out;
     if (at.object.get("folder")) |v| if (v == .string) {
         out.folder = .from(v.string);
-    };
+    }
     if (at.object.get("copies")) |v| if (v == .bool) {
         out.copies = v.bool;
-    };
+    }
     if (at.object.get("exr")) |v| if (v == .bool) {
         out.exr = v.bool;
-    };
+    }
     return out;
 }
 

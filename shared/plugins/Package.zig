@@ -29,7 +29,7 @@ pub fn pack(a: Allocator, api: *const Api, files: []const File, extras: []const 
     for (files) |f| if (isExtra(f.path)) {
         why.* = try std.fmt.allocPrint(a, "{s} can't be packed, as " ++ extra ++ " is for what isn't installed", .{f.path});
         return error.NotAPlugin;
-    };
+    }
     const first = [_]File{.{ .path = Manifest.file_name, .data = try describe(a, api, files, null, why) }};
     const added = try a.alloc(File, extras.len);
     for (extras, added) |f, *to| to.* = .{ .path = try std.mem.concat(a, u8, &.{ extra, f.path }), .data = f.data };
@@ -108,7 +108,7 @@ fn of(a: Allocator, api: *const Api, all: []const File, why: *[]const u8) Error!
     for (all) |f| if (!lib_files.isValid(f.path)) {
         why.* = try std.fmt.allocPrint(a, "it has a file with an invalid path, {s}", .{f.path});
         return error.NotAPlugin;
-    };
+    }
     const text = dataOf(all, plugins.file_name) orelse {
         why.* = "it isn't a plugin, it has no " ++ plugins.file_name;
         return error.NotAPlugin;
@@ -276,7 +276,7 @@ const tests = struct {
         const changed = try a.dupe(File, all);
         for (changed) |*f| if (std.mem.eql(u8, f.path, "paint.skry")) {
             f.data = "namespace Example.Tools;";
-        };
+        }
         const more = try std.mem.concat(a, File, &.{ all, &.{.{ .path = "more.txt", .data = "" }} });
         var fewer: std.ArrayList(File) = .empty;
         for (all) |f| if (!std.mem.eql(u8, f.path, "paint.skry")) try fewer.append(a, f);

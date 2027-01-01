@@ -28,7 +28,7 @@ start: usize,
 len: usize,
 memory: Memory = .local,
 
-/// Which copy gets scanned, see `from`.
+/// See `from`.
 source: CodeSource = .live,
 
 pub fn fromSlice(slice: []const u8) Range {
@@ -43,7 +43,7 @@ pub fn contains(self: Range, addr: usize) bool {
     return addr >= self.start and addr - self.start < self.len;
 }
 
-/// Scans another copy of the code so hooked code is still found, at its live address. Local only.
+/// Scans a copy, to find hooked code at its live address. Local memory only.
 pub fn from(self: Range, source: CodeSource) Range {
     var copy = self;
     copy.source = source;
@@ -69,7 +69,6 @@ pub fn scan(self: Range, name: []const u8, comptime signature: []const u8) Addre
     return self.scanPattern(name, pattern.parse(signature));
 }
 
-/// Takes the first match even if there are more.
 pub fn scanFirst(self: Range, name: []const u8, comptime signature: []const u8) Address {
     return self.run(name, pattern.parse(signature), false);
 }
@@ -78,7 +77,6 @@ pub fn scanPattern(self: Range, name: []const u8, p: Pattern) Address {
     return self.run(name, p, true);
 }
 
-/// Takes the first match even if there are more.
 pub fn scanPatternFirst(self: Range, name: []const u8, p: Pattern) Address {
     return self.run(name, p, false);
 }
@@ -130,7 +128,7 @@ fn run(self: Range, name: []const u8, p: Pattern, unique: bool) Address {
     });
     return switch (outcome) {
         .found => blk: {
-            // Where it matched. A sig's own steps can lead on from here, and it says where to
+            // Before the sig's steps, which log their own result
             trace.debug("{s}: matched at 0x{x:0>" ++ addr_digits ++ "}", .{ name, found });
             break :blk self.result(found);
         },
@@ -150,7 +148,7 @@ fn cacheable(self: Range) bool {
     return self.memory.isLocal();
 }
 
-/// Where it matched last time, if it still does there. One that doesn't is forgotten.
+/// Removed from the cache if it no longer matches.
 fn cachedAt(self: Range, p: Pattern, formatted: []const u8, unique: bool) ?usize {
     if (!self.cacheable()) return null;
     const hit = scans.cached(self.start, self.len, formatted, !unique) orelse return null;
@@ -191,14 +189,14 @@ fn find(self: Range, hay: ?[]const u8, p: Pattern, skip: usize) !?usize {
             if (self.findInPages(&buf, at, n, p, &any)) |hit| return hit;
         }
         if (at + n == self.len) break;
-        // Overlap chunks so a match across the boundary shows up in the next one
+        // A match across the boundary shows up in the next one
         at += n - (p.len - 1);
     }
     if (tried and !any) return error.Unreadable;
     return null;
 }
 
-/// A chunk that didn't read whole, a page at a time, skipping unreadable pages.
+/// For chunks that couldn't be read whole. Skips unreadable pages.
 fn findInPages(self: Range, buf: *[chunk_len]u8, at: usize, n: usize, p: Pattern, any: *bool) ?usize {
     var readable: ?usize = null;
     var off: usize = 0;
@@ -214,7 +212,7 @@ fn findInPages(self: Range, buf: *[chunk_len]u8, at: usize, n: usize, p: Pattern
             const e = if (ok) off + piece else off;
             if (pattern.find(buf[s..e], p, 0)) |i| return self.start + at + s + i;
             readable = null;
-        };
+        }
         off += piece;
     }
     return null;
@@ -241,16 +239,13 @@ const tests = struct {
         const range: Range = .{ .start = Remote.base, .len = Remote.bytes.len, .memory = memory };
         const found = range.scan("straddle", "DE AD ?? EF 42");
         try std.testing.expectEqual(Remote.base + straddle, try found.unwrap());
-        // The found address reads the same memory
         try std.testing.expectEqual(0xEFBEADDE, try found.load(u32));
         try std.testing.expectEqual(Remote.base + Remote.bytes.len - 4, try range.scan("end", "CA FE BA BE").unwrap());
         try std.testing.expectError(error.PatternNotFound, range.scan("none", "11 22 33").unwrap());
 
-        // A page that can't be read is skipped, so the rest is still searched
         const past: Range = .{ .start = Remote.base, .len = Remote.bytes.len + 1, .memory = memory };
         try std.testing.expectEqual(Remote.base + straddle, try past.scan("past", "DE AD ?? EF 42").unwrap());
         try std.testing.expectError(error.PatternNotFound, past.scan("past", "11 22 33").unwrap());
-        // Nothing readable at all still says so
         const gone: Range = .{ .start = Remote.base - 0x10000, .len = 0x100, .memory = memory };
         try std.testing.expectError(error.Unreadable, gone.scan("gone", "CA FE").unwrap());
     }
@@ -347,18 +342,16 @@ const tests = struct {
         const mem = [_]u8{ 0xC3, 0x00, 0x90, 0xC3, 0x01, 0x90 };
         const base = @intFromPtr(&mem);
         const range = Range.fromSlice(&mem);
-        // Too loose to scan for, but a spot it matched before that still matches is taken
+        // Too loose to scan for, but the cached match still matches
         try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
         Fake.hit = .{ .at = base + 3 };
         try std.testing.expectEqual(base + 3, try range.scan("loose", "C3 ?? 90").unwrap());
-        // One that doesn't match there now is dropped
         Fake.hit = .{ .at = base + 1 };
         try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
         try std.testing.expectEqual(null, Fake.hit);
-        // A copy it wasn't found in isn't looked at
+        // Not used, as it's from another copy
         Fake.hit = .{ .at = base + 3, .source = .disk };
         try std.testing.expectError(error.PatternNotUnique, range.scan("loose", "C3 ?? 90").unwrap());
-        // A match is remembered
         Fake.hit = null;
         try std.testing.expectEqual(base + 3, try range.scan("exact", "C3 01 90").unwrap());
         try std.testing.expectEqual(base + 3, Fake.hit.?.at);

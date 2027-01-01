@@ -33,13 +33,12 @@ pub fn Recorder(comptime which: api.Which) type {
         uses: Uses(which),
         swaps: Swaps(which) = .{},
 
-        /// Its textures, as they're listed and replaced.
+        /// For listing and replacing.
         seen: Textures,
 
-        /// What tells when they're freed.
         textures: Noticed(X.IObject, Textures.Listed),
 
-        /// The device last looked at.
+        /// The last device hooked.
         known: os.atomic.Value(usize) = .init(0),
 
         const Devices = hook.Group(*Self, root.hooking, if (X.is_10) .{
@@ -75,7 +74,7 @@ pub fn Recorder(comptime which: api.Which) type {
             .CreateComputeShader = Of(IDevice, "CreateComputeShader", madeShader(.compute)),
         });
 
-        /// Its device is its `out`th argument.
+        /// Hooks an export whose `out`th argument gets the device.
         fn Export(comptime name: []const u8, comptime F: type, comptime out: usize) type {
             return hook.Around("render " ++ name, *Self, @typeInfo(F).pointer.child, struct {
                 fn call(d: *Self, original: anytype, a: anytype) HRESULT {
@@ -102,7 +101,7 @@ pub fn Recorder(comptime which: api.Which) type {
             return .{ .seen = seen, .textures = .{ .a = a }, .programs = .init(a), .uses = .init(a) };
         }
 
-        /// Where its DLL, at `base`, makes devices.
+        /// Hooks the functions that make devices in the DLL at `base`.
         pub fn find(d: *Self, base: usize) void {
             inline for (Devices.names) |name| if (os.module.findExport(base, name)) |at| d.devices.find(d, name, at);
         }
@@ -112,7 +111,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.makes.enter(d);
         }
 
-        /// Until `enter`, and forgets what it knows.
+        /// Unhooks until `enter`, and forgets what it knows.
         pub fn leave(d: *Self) void {
             _ = d.devices.leave();
             _ = d.makes.leave();
@@ -122,7 +121,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.programs.made.forget();
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(d: *Self) bool {
             var is_clear = d.devices.close();
             if (!d.makes.close()) is_clear = false;
@@ -143,7 +142,6 @@ pub fn Recorder(comptime which: api.Which) type {
                 "CreateTexture1D",      "CreateTexture2D",                      "CreateTexture3D",   "CreateVertexShader",  "CreateHullShader", "CreateDomainShader",
                 "CreateGeometryShader", "CreateGeometryShaderWithStreamOutput", "CreatePixelShader", "CreateComputeShader",
             });
-            // Windows 10's
             findIn(d, &d.makes, D.ID3D11Device3, device, .{ "CreateTexture2D1", "CreateTexture3D1" });
         }
 
@@ -156,17 +154,17 @@ pub fn Recorder(comptime which: api.Which) type {
             d.swaps.step(device, context);
         }
 
-        /// Every stage it's seen, in `a`. Any thread.
+        /// Any thread.
         pub fn listShaders(d: *Self, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
             return d.programs.list(a);
         }
 
-        /// A shader's, by its hash, for the caller to drop. Null if it wasn't recorded.
+        /// The caller drops it.
         pub fn findCode(d: *Self, hash: u64) ?*Shaders.Code {
             return d.programs.shaders.find(hash);
         }
 
-        /// The game's context can't be used while ours is anyway, as it's one for both.
+        /// Nothing to do: the game and Wraith share one context, so it can't be used meanwhile.
         pub fn hold(_: *Self) void {}
 
         pub fn carryOn(_: *Self) void {}
@@ -175,12 +173,11 @@ pub fn Recorder(comptime which: api.Which) type {
 
         fn made(d: *Self, a: anytype, hr: HRESULT) void {
             if (!com.ok(hr) or root.isOurs()) return;
-            // Only checks its arguments when there's nowhere to put it
+            // With nowhere to put it, the call only checks its arguments
             const out = @as(?**X.IResource, @ptrCast(a[3])) orelse return;
             d.add(out.*, @intFromBool(a[2] != null));
         }
 
-        /// `writes` is how often it's been filled.
         fn add(d: *Self, it: *X.IResource, writes: u32) void {
             var what = describe(it) orelse return;
             if (root.isDrivers(d.seen.a)) return;
@@ -189,7 +186,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.textures.add(@ptrCast(it), .{ .in = &d.seen, .what = what }) catch {};
         }
 
-        /// The game's texture that `it` is or replaces, noting one made before Wraith came. Null for a buffer.
+        /// Adds one from before Wraith attached. Null for a buffer.
         pub fn seeResource(d: *Self, it: *X.IResource) ?u64 {
             const handle = d.seen.replaced.theirs(@intFromPtr(it));
             if (handle != @intFromPtr(it) or d.seen.knows(handle)) return handle;
@@ -197,12 +194,11 @@ pub fn Recorder(comptime which: api.Which) type {
             return if (d.seen.knows(handle)) handle else null;
         }
 
-        /// As `seeResource`, of what `view` shows.
+        /// Like `seeResource`, for what `view` shows.
         pub fn seeView(d: *Self, view: anytype) ?u64 {
             return d.seeResource(X.resourceOf(view));
         }
 
-        /// Null for a buffer.
         fn describe(it: *X.IResource) ?W.SeenTexture {
             var kind: X.S("RESOURCE_DIMENSION") = undefined;
             it.GetType(&kind);

@@ -1,4 +1,4 @@
-//! The D3D8 path. x86 alone, as Windows' d3d8.dll is.
+//! Hooks D3D8's presents. x86 only, like Windows' d3d8.dll.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -44,7 +44,6 @@ pub const Path = if (builtin.cpu.arch == .x86) X86 else struct {
     }
 };
 
-/// The type of interface `I`'s method.
 fn Of(comptime I: type, comptime name: []const u8) type {
     return @FieldType(I.VTable, name);
 }
@@ -53,14 +52,14 @@ fn Of(comptime I: type, comptime name: []const u8) type {
 const windows = struct {
     const Slot = struct { device: ?*IDevice = null, window: window.Handle = sys.none(window.Handle), how: How = .{} };
 
-    /// `buffers` is 0 if it isn't known.
+    /// `buffers` is 0 if unknown.
     const How = struct {
         buffers: u32 = 0,
         effect: D.D3DSWAPEFFECT = .D3DSWAPEFFECT_DISCARD,
         interval: u32 = 0,
 
         fn of(params: *const Params) How {
-            // In a window only one kind of copy waits
+            // In a window, only one swap effect waits for vsync
             const interval = if (!sys.ok(params.Windowed)) presents.intervalOf(params.FullScreen_PresentationInterval) else @intFromBool(params.SwapEffect == .D3DSWAPEFFECT_COPY_VSYNC);
             return .{ .buffers = @max(params.BackBufferCount, 1), .effect = params.SwapEffect, .interval = interval };
         }
@@ -70,7 +69,7 @@ const windows = struct {
     var next: usize = 0;
     var lock: os.sync.RwLock = .{};
 
-    /// With no window, it's on the one it was.
+    /// If `w` is none, the device keeps its window.
     fn set(device: *IDevice, w: window.Handle, how: How) void {
         lock.lock();
         defer lock.unlock();
@@ -109,14 +108,14 @@ const windows = struct {
     }
 };
 
-/// The window it presents to, or was made for if that was before us.
+/// The window it presents to, or was made for if that was before we attached.
 fn windowOf(device: *IDevice) ?window.Handle {
     if (windows.get(device)) |w| return w;
     var made: D.D3DDEVICE_CREATION_PARAMETERS = .{};
     return if (com.ok(device.GetCreationParameters(&made))) sys.opt(made.hFocusWindow) else null;
 }
 
-/// Whether it's exclusive fullscreen. D3D8 won't say, but makes no windowed swap chain beside one.
+/// D3D8 can't be asked, but making a windowed swap chain fails in exclusive fullscreen.
 fn isFullscreen(device: *IDevice, w: window.Handle) bool {
     var mode: D.D3DDISPLAYMODE = .{};
     if (!com.ok(device.GetDisplayMode(&mode))) return false;
@@ -127,12 +126,12 @@ fn isFullscreen(device: *IDevice, w: window.Handle) bool {
     return false;
 }
 
-/// Nested calls on a thread, so one wrapped by another is only reported once.
+/// Nested calls on a thread, so a wrapped present is only reported once.
 var presenting: os.thread.Count = .{};
 
 var resets: os.thread.Count = .{};
 
-/// While a thread makes ours, so it isn't taken for the game's.
+/// Set while a thread makes our device, so it isn't taken for the game's.
 var probing: os.thread.Count = .{};
 
 const Create8 = hook.Method(X86.onCreate8);
@@ -142,7 +141,7 @@ const Reset = hook.Method(X86.onReset);
 
 const methods = .{ .Create8 = Create8, .CreateDevice = CreateDevice, .Present = Present, .Reset = Reset };
 
-/// One at a time, as what `hook.Method` keeps is static.
+/// Only one can exist, as `hook.Method` has static state.
 const X86 = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
@@ -150,7 +149,7 @@ const X86 = struct {
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
 
-    /// Under `lock`, once they're being taken out, as calls still in them could add more.
+    /// The hooks are being taken out, so calls still in them can't add more. Under `lock`.
     closed: bool = false,
 
     /// Hooks methods found on our own device, for a game that may already have one. Nothing is reported until `enable`.
@@ -161,7 +160,7 @@ const X86 = struct {
         return p;
     }
 
-    /// As `create`, where the runtime before us hooked, knowing which windows it saw devices given.
+    /// Like `create`, but hooks where the previous runtime did, and knows its device windows.
     pub fn createFrom(gpa: std.mem.Allocator, listener: presents.Listener, from: Reader) !*X86 {
         const p = try init(gpa, listener);
         errdefer _ = p.destroy();
@@ -175,7 +174,7 @@ const X86 = struct {
         return p;
     }
 
-    /// Leaves the next runtime where we hooked, and which windows devices present to.
+    /// Tells the next runtime where we hooked, and which windows devices present to.
     pub fn handOver(p: *X86, out: *Writer) error{OutOfMemory}!void {
         {
             p.lock.lock();
@@ -203,7 +202,7 @@ const X86 = struct {
         return p;
     }
 
-    /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+    /// Waits for calls in flight. False if one is stuck, with nothing freed.
     pub fn destroy(p: *X86) bool {
         p.lock.lock();
         p.closed = true;
@@ -218,18 +217,18 @@ const X86 = struct {
         p.tracker.enable();
     }
 
-    /// Whether presents are hooked, from the game's device or `probe`.
+    /// Presents are hooked, from the game's device or `probe`.
     pub fn watching(p: *X86) bool {
         p.lock.lock();
         defer p.lock.unlock();
         return Present.count() != 0;
     }
 
-    /// Like `create`, for a device made before `createEarly`. Uses the game's `d3d8.dll`, and Windows' if that's different.
+    /// Like `create`, for a device made before `createEarly`. Uses the game's `d3d8.dll`, and Windows' too if that's different.
     pub fn probe(p: *X86) !void {
         _ = probing.enter();
         defer _ = probing.leave();
-        // Nor for what's recorded
+        // And not recorded as the game's
         _ = root.ours.enter();
         defer _ = root.ours.leave();
         const loaded = os.module.findBase("d3d8.dll");
@@ -242,7 +241,6 @@ const X86 = struct {
         if (!p.watching()) return error.CreateDeviceFailed;
     }
 
-    /// Hooks `device`'s methods, where they aren't yet.
     fn watch(p: *X86, device: *IDevice) void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -250,7 +248,7 @@ const X86 = struct {
         p.add(Present, device.vtbl.Present, "Present");
     }
 
-    /// Hooks only on the game's device: reset, which compatibility shims can replace, and what makes devices.
+    /// Hooks found only on the game's device: reset, which compatibility shims can replace, and what makes devices.
     fn watchGames(p: *X86, device: *IDevice) void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -318,7 +316,7 @@ const X86 = struct {
         _ = borderless.rewrite(.d3d8, params, windowOf(device));
         const hr = original(device, params);
         if (!com.ok(hr)) return hr;
-        // It can be on another window since
+        // The window may have changed
         windows.set(device, params.hDeviceWindow, .of(params));
         if (p.tracker.current(device)) |f| {
             if (windowOf(device)) |w| f.window = @bitCast(@backingInt(w));
@@ -336,7 +334,7 @@ const X86 = struct {
         }
         const ofDevice = @import("presents8.zig").windowOf;
 
-        /// Its swap chain is its own, with nothing to hold.
+        /// The device has its own swap chain, so there's nothing to hold.
         pub fn attach(_: Source, device: Key) !presents.Frame {
             const w = ofDevice(device) orelse return error.NoWindow;
             _ = device.AddRef();
@@ -349,7 +347,7 @@ const X86 = struct {
             defer _ = d3d.Release();
             var made: D.D3DDEVICE_CREATION_PARAMETERS = .{};
             if (!com.ok(device.GetCreationParameters(&made))) return error.NoAdapter;
-            // Checking its driver's signature can take a second or two
+            // Checking the driver's signature can take a second or two
             const no_whql = 2;
             var id: D.D3DADAPTER_IDENTIFIER8 = undefined;
             if (!com.ok(d3d.GetAdapterIdentifier(made.AdapterOrdinal, no_whql, &id))) return error.NoAdapter;
@@ -406,7 +404,7 @@ const tests = struct {
             try testing.expectEqual(64, f.size.width);
             try testing.expect(!f.fullscreen);
 
-            // Fails if anything in its default pool is still held
+            // Fails if we still hold anything in its default pool
             try testing.expect(d.reset(128, 96));
             try testing.expectEqual(1, recorder.resizes);
             try testing.expect(d.present());

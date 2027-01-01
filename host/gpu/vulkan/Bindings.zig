@@ -1,4 +1,4 @@
-//! What a command buffer has set that adding spots changes, to put it back.
+//! The state of a command buffer that recording spots changes, to put it back.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -13,7 +13,7 @@ const slice = Vulkan.slice;
 
 const most_targets = gpu.vulkan.Spots.most_targets;
 
-/// The states our pipelines have as they're made, where the game's can have them set as it draws.
+/// States our pipelines set at creation, which the game's may set while drawing.
 pub const replaced = [_]Vk.VkDynamicState{
     .VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
     .VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
@@ -26,12 +26,12 @@ pub const replaced = [_]Vk.VkDynamicState{
     .VK_DYNAMIC_STATE_COLOR_BLEND_ADVANCED_EXT,
 };
 
-/// The list's arena.
+/// The command buffer's arena.
 a: std.mem.Allocator,
 
 depth: ?On = null,
 
-/// The front's, then the back's.
+/// Front, then back.
 stencils: [2]?u32 = @splat(null),
 
 logic: ?On = null,
@@ -42,7 +42,7 @@ equations: [most_targets]?Vk.VkColorBlendEquationEXT = @splat(null),
 masks: [most_targets]?Vk.VkColorComponentFlags = @splat(null),
 advanced: [most_targets]?Vk.VkColorBlendAdvancedEXT = @splat(null),
 
-/// What computing's given, in order.
+/// What compute was given, in order.
 given: std.ArrayList(Given) = .empty,
 
 const Given = struct {
@@ -53,7 +53,7 @@ const Given = struct {
         pushed: []Vk.VkWriteDescriptorSet,
     },
 
-    /// Whether all it gave is given again by `by`.
+    /// `by` replaces everything this set.
     fn isOver(g: *const Given, by: *const Given) bool {
         switch (by.what) {
             .sets => |x| {
@@ -74,11 +74,11 @@ pub fn setsStencils(b: *Bindings, faces: Vk.VkStencilFaceFlags, mask: u32) void 
     if (faces.VK_STENCIL_FACE_BACK_BIT) b.stencils[1] = mask;
 }
 
-/// `field`'s, of so many targets from `first`.
+/// Sets `field` for the targets from `first` on.
 pub fn setsTargets(b: *Bindings, comptime field: []const u8, first: u32, values: anytype) void {
     for (values, first..) |x, i| if (i < most_targets) {
         @field(b, field)[i] = x;
-    };
+    }
 }
 
 pub fn bindsSets(b: *Bindings, layout: Vk.VkPipelineLayout, first: u32, sets: []const Vk.VkDescriptorSet, offsets: []const u32) error{OutOfMemory}!void {
@@ -102,7 +102,7 @@ pub fn pushes(b: *Bindings, layout: Vk.VkPipelineLayout, set: u32, writes: []con
     try b.give(.{ .layout = layout, .first = set, .what = .{ .pushed = all } });
 }
 
-/// As `pushes`, with what `entries` say of `data`.
+/// Like `pushes`, with the descriptors that `entries` locates in `data`.
 pub fn pushesBy(b: *Bindings, layout: Vk.VkPipelineLayout, set: u32, entries: Template, data: [*]const u8) error{ OutOfMemory, Unknown }!void {
     const all = try b.a.alloc(Vk.VkWriteDescriptorSet, entries.len);
     for (entries, all) |*e, *w| {
@@ -158,12 +158,12 @@ fn give(b: *Bindings, new: Given) error{OutOfMemory}!void {
     for (b.given.items) |g| if (!g.isOver(&new)) {
         b.given.items[n] = g;
         n += 1;
-    };
+    }
     b.given.shrinkRetainingCapacity(n);
     try b.given.append(b.a, new);
 }
 
-/// `dynamic` is what the game's pipeline, which is bound again, has set as it draws.
+/// `dynamic` lists the states the game's pipeline sets while drawing. That pipeline is bound again.
 pub fn putBack(b: *Bindings, d: *const gpu.vulkan.Device, c: Commands, dynamic: []const Vk.VkDynamicState) void {
     const f = &d.fns;
     for (dynamic) |state| switch (state) {
@@ -206,7 +206,6 @@ const tests = struct {
         const sets = [_]Vk.VkDescriptorSet{ @fromBackingInt(2), @fromBackingInt(3) };
         try b.bindsSets(layout, 0, &sets, &.{});
         try b.bindsSets(layout, 1, sets[0..1], &.{4});
-        // The first's set 0 is still there
         try testing.expectEqual(2, b.given.items.len);
         const info: Vk.VkDescriptorBufferInfo = .{ .range = 16 };
         const write: Vk.VkWriteDescriptorSet = .{ .dstBinding = 5, .descriptorCount = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = @constCast(&info) };

@@ -74,7 +74,7 @@ var users: u32 = 0;
 var handle: ?*anyopaque = null;
 var ready: os.atomic.Value(bool) = .init(false);
 
-/// Each `init` needs a `deinit`. Till the first, reads and writes ask first, as they'd crash.
+/// Each `init` needs a `deinit`. Without it, accesses check first, as a fault would crash.
 pub fn init() !void {
     lock.lock();
     defer lock.unlock();
@@ -99,17 +99,17 @@ pub fn deinit() void {
     handle = null;
 }
 
-/// Whether the fault at `ip` is ours, for handlers that run before this one.
+/// The fault at `ip` is ours. For handlers that run before this one.
 pub fn isOurs(ip: usize) bool {
     return ip >= @intFromPtr(&wraith_probe_copy_at) and ip < @intFromPtr(&wraith_probe_copy_end);
 }
 
-/// Whether the code that stopped before or at `ip` is our memory copy.
+/// Stopped at or just before `ip`.
 pub fn isCopying(ip: usize) bool {
     return isOurs(ip) or ip == @intFromPtr(&wraith_probe_copy_end);
 }
 
-/// All of `out` from `at`, else false, with `out` part written.
+/// On failure, `out` may be partly written.
 pub fn read(at: usize, out: []u8) bool {
     if (out.len == 0) return true;
     if (at == 0 or at +% out.len < at) return false;
@@ -120,7 +120,7 @@ pub fn read(at: usize, out: []u8) bool {
 /// More than this is quicker to ask Windows about.
 const most_touched = 16 * std.heap.page_size_min;
 
-/// Whether all of it can be read. Asking Windows takes longer the more memory is like it, so a little is touched instead.
+/// Touches the pages if there are few, as asking Windows is slow in large regions.
 pub fn isReadable(at: usize, len: usize) bool {
     if (!ready.load(.acquire) or len > most_touched) return os.memory.isReadable(at, len);
     if (len == 0) return true;
@@ -132,7 +132,7 @@ pub fn isReadable(at: usize, len: usize) bool {
     return true;
 }
 
-/// Writes all of `bytes` to `at`. If that fails, returns false with some of it written. Only for writable memory.
+/// Only for writable memory. On failure, some may be written.
 pub fn write(at: usize, bytes: []const u8) bool {
     if (bytes.len == 0) return true;
     if (at == 0 or at +% bytes.len < at) return false;
@@ -140,7 +140,7 @@ pub fn write(at: usize, bytes: []const u8) bool {
     return wraith_probe_copy(@ptrFromInt(at), bytes.ptr, bytes.len) == 0;
 }
 
-/// Reads a `T` from `at`, aligned or not. Null if it can't be read.
+/// `at` can be unaligned.
 pub fn load(comptime T: type, at: usize) ?T {
     var value: T = undefined;
     return if (read(at, std.mem.asBytes(&value))) value else null;

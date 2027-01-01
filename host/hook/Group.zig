@@ -1,4 +1,4 @@
-//! Hooks that go in and out together, on functions found as the game makes what has them.
+//! Hooks that go in and out together, on functions found as the game makes the objects that have them.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,10 +6,10 @@ const Hook = @import("Hook.zig");
 
 const log = std.log.scoped(.hook);
 
-/// How many places one function can be, like for each kind of D3D11 context.
+/// How many addresses one function can have, like one for each kind of D3D11 context.
 const max = 8;
 
-/// `list` is a struct of `Heard`s and `Around`s by name, which take `Context`.
+/// `list` is a struct of named `Heard`s and `Around`s, which take `Context`.
 pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime list: anytype) type {
     return struct {
         const Self = @This();
@@ -28,16 +28,16 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
             }
         };
 
-        /// For all that follows. Never held while waiting for calls to leave, as those take it.
+        /// Guards the fields below. Never hold it while waiting for calls to leave, as they take it.
         lock: os.sync.Mutex = .{},
 
         found: [names.len]Found = @splat(.{}),
         in: bool = false,
 
-        /// Under `lock`, once they're out for good.
+        /// The hooks are out for good. Under `lock`.
         closed: bool = false,
 
-        /// Where the function is, hooked if the others are. Does nothing if it's known.
+        /// Adds an address, hooked if the others are. Does nothing if it's known.
         pub fn find(g: *Self, ctx: Context, comptime name: []const u8, address: usize) void {
             if (address == 0) return;
             const i = comptime indexOf(name);
@@ -50,7 +50,7 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
             if (g.in) add(ctx, name, address);
         }
 
-        /// Hooks what's been found, and what will be.
+        /// Hooks everything found so far, and anything found later.
         pub fn enter(g: *Self, ctx: Context) void {
             g.lock.lock();
             defer g.lock.unlock();
@@ -59,7 +59,7 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
             inline for (names, &g.found) |name, *f| for (f.at[0..f.len]) |address| add(ctx, name, address);
         }
 
-        /// Takes them out, waiting for their calls. False if one never left. One thread at a time.
+        /// Waits for running calls. False if one is stuck. One thread at a time.
         pub fn leave(g: *Self) bool {
             {
                 g.lock.lock();
@@ -74,7 +74,7 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
             return clear;
         }
 
-        /// As `leave`, for good.
+        /// Like `leave`, for good.
         pub fn close(g: *Self) bool {
             {
                 g.lock.lock();
@@ -86,7 +86,7 @@ pub fn Group(comptime Context: type, comptime options: Hook.Options, comptime li
 
         fn add(ctx: Context, comptime name: []const u8, address: usize) void {
             const added = @field(list, name).add(ctx, address, options) catch |err| switch (err) {
-                // A driver's stub for what it can't do, which others can share
+                // A driver's stub for something unsupported, which several functions can share
                 error.FunctionTooSmall => return log.debug(name ++ " at 0x{x} does nothing, so it isn't hooked", .{address}),
                 else => return log.warn("can't hook " ++ name ++ " at 0x{x}: {t}", .{ address, err }),
             };

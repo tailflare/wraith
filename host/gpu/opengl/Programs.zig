@@ -1,4 +1,4 @@
-//! The game's linked programs, and the assembly ones from before GLSL, until they're deleted.
+//! The game's linked programs, and assembly programs from before GLSL, until they're deleted.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,22 +10,20 @@ const W = @import("wraith").Wraith;
 
 const Programs = @This();
 
-/// Added to assembly programs' numbers, which are counted apart.
+/// Added to assembly programs' numbers, as they're numbered separately.
 pub const assembly = 1 << 32;
 
-/// A texture unit a program reads, or an image unit if it's an image.
 pub const Sampler = struct {
     from: union(enum) {
         unit: u32,
 
-        /// Of the uniform that says which, as the game can change it.
+        /// The uniform that holds the unit, as the game can change it.
         location: i32,
     },
 
-    /// What kind of texture, 0 for an image.
+    /// The texture target, 0 for an image.
     target: u32,
 
-    /// Null if the driver can't say.
     stage: ?W.ShaderStage,
 
     is_image: bool = false,
@@ -37,7 +35,7 @@ shaders: Shaders,
 /// Frames shown.
 frame: os.atomic.Value(u32) = .init(1),
 
-/// For what follows. Shared is enough for counting.
+/// Guards the fields below. A shared lock is enough for counting.
 lock: os.sync.RwLock = .{},
 
 all: std.hash_map.Auto(u64, One) = .empty,
@@ -45,10 +43,10 @@ all: std.hash_map.Auto(u64, One) = .empty,
 const One = struct {
     it: Program,
 
-    /// Null until it's drawn with, as asking waits for it to be linked.
+    /// Null until first drawn with, as asking waits for it to link.
     samplers: ?[]const Sampler = null,
 
-    /// It also has textures by handles of their own, which only it knows.
+    /// It also uses bindless textures, which we can't tell.
     picks: bool = false,
 };
 
@@ -76,7 +74,7 @@ fn free(p: *Programs, one: *const One) void {
     if (one.samplers) |s| p.a.free(s);
 }
 
-/// Replaces any with its number. It owns the stages' code from here.
+/// Replaces any program with this number. Takes ownership of the stages' code.
 pub fn put(p: *Programs, handle: u64, stages: []const Program.Stage) error{OutOfMemory}!void {
     errdefer for (stages) |s| if (s.code) |c| c.drop();
     const its = try p.a.dupe(Program.Stage, stages);
@@ -104,7 +102,7 @@ pub fn knows(p: *Programs, handle: u64) Known {
     return if (one.samplers == null) .yes else .with_samplers;
 }
 
-/// `samplers`, allocated with `a`, are its own from here.
+/// Takes ownership of `samplers`, which must be allocated with `a`.
 pub fn setSamplers(p: *Programs, handle: u64, samplers: []const Sampler, picks: bool) void {
     p.lock.lock();
     defer p.lock.unlock();
@@ -114,7 +112,7 @@ pub fn setSamplers(p: *Programs, handle: u64, samplers: []const Sampler, picks: 
     one.picks = picks;
 }
 
-/// The first stage's code, for the caller to drop.
+/// The first stage's code. The caller drops it.
 pub fn codeOf(p: *Programs, handle: u64) ?*Shaders.Code {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -122,17 +120,17 @@ pub fn codeOf(p: *Programs, handle: u64) ?*Shaders.Code {
     return (one.it.stages[0].code orelse return null).hold();
 }
 
-/// Whether none of these do what a pixel shader would, so OpenGL's own does.
+/// None has a pixel shader, so the fixed-function one is used.
 pub fn isFixed(p: *Programs, handles: []const u64) bool {
     p.lock.lockShared();
     defer p.lock.unlockShared();
     for (handles) |h| if (p.all.getPtr(h)) |one| {
         if (one.it.hasStage(.pixel) or one.it.stages[0].stage == null) return false;
-    };
+    }
     return true;
 }
 
-/// Gives `to` each of its samplers, and answers whether it picks others itself.
+/// True if the program also picks textures itself.
 pub fn eachSampler(p: *Programs, handle: u64, to: anytype) error{OutOfMemory}!bool {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -141,7 +139,7 @@ pub fn eachSampler(p: *Programs, handle: u64, to: anytype) error{OutOfMemory}!bo
     return one.picks;
 }
 
-/// One draw had these. 0 is none, and one can be there twice.
+/// Counts a draw for each of these. 0 is none, and one can come twice.
 pub fn drew(p: *Programs, handles: []const u64) void {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -154,7 +152,7 @@ pub fn drew(p: *Programs, handles: []const u64) void {
     }
 }
 
-/// Their place in `f.programs`, and the one that stands for them: what has a pixel shader, or the first.
+/// Their index in `f.programs`, and the main one: the one with a pixel shader, or else the first.
 pub fn noteIn(p: *Programs, f: *Frame, handles: []const u64) error{OutOfMemory}!struct { u32, u64 } {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -171,7 +169,6 @@ pub fn noteIn(p: *Programs, f: *Frame, handles: []const u64) error{OutOfMemory}!
     return .{ try f.programOf(parts[0..n]), if (main) |m| m.handle else 0 };
 }
 
-/// The game's frame is over.
 pub fn endFrame(p: *Programs) void {
     _ = p.frame.fetchAdd(1, .monotonic);
     if (!root.counting.load(.monotonic)) return;
@@ -180,7 +177,7 @@ pub fn endFrame(p: *Programs) void {
     Program.endFrames(&p.all);
 }
 
-/// In `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn list(p: *Programs, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     p.lock.lockShared();
     defer p.lock.unlockShared();

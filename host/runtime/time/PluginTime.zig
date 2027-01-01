@@ -1,4 +1,4 @@
-//! A plugin's `Wraith.Time`: time for everyone, and the game's frames.
+//! A plugin's `Wraith.Time`.
 
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
@@ -7,7 +7,7 @@ const Pacing = @import("Pacing.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
-/// A plugin's `PluginScene`, as its `Wraith.Time`.
+/// Points to the plugin's `PluginScene`.
 pub const PluginTime = opaque {
     fn of(t: *PluginTime) *PluginScene {
         return @ptrCast(@alignCast(t));

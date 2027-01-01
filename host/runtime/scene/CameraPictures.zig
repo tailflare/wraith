@@ -146,7 +146,7 @@ const Drawer = struct {
             // Its texture may be freed from here
             x.before = x.drawn orelse x.before;
             x.drawn = null;
-        };
+        }
         return .from(@as([]const W.CameraPicture, out[0..n]));
     }
 
@@ -158,9 +158,9 @@ const Drawer = struct {
         for (p.all.items) |x| if (x.id == picture.id and x.camera == picture.camera) {
             if (x.drawn) |last| if (last.handle != texture) {
                 x.before = last;
-            };
+            }
             x.drawn = .{ .handle = texture, .is_up = isLastRowFirst, .seen = .{ .view = lens.view, .projection = lens.projection.mul(lens.screen) } };
-        };
+        }
     }
 
     pub fn drop(d: *Drawer) void {
@@ -178,7 +178,7 @@ const Drawer = struct {
             if (at + 1 == p.drawers.items.len) for (p.all.items) |x| {
                 x.before = x.drawn orelse x.before;
                 x.drawn = null;
-            };
+            }
             _ = p.drawers.orderedRemove(at);
         }
         t.unref();

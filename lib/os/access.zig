@@ -1,5 +1,3 @@
-//! Who can add files to a folder.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 const F = sys.Win32.Foundation;
@@ -10,7 +8,6 @@ const Rights = FileSystem.FILE_ACCESS_RIGHTS;
 
 pub const Error = error{ OutOfMemory, NotFound, Denied, Unexpected };
 
-/// Whether this process can add files to `dir`.
 pub fn canAdd(gpa: std.mem.Allocator, dir: []const u8) error{ OutOfMemory, NotFound, Unexpected }!bool {
     const h = open(gpa, dir, .FILE_ADD_FILE) catch |err| return switch (err) {
         error.Denied => false,
@@ -20,7 +17,7 @@ pub fn canAdd(gpa: std.mem.Allocator, dir: []const u8) error{ OutOfMemory, NotFo
     return true;
 }
 
-/// Lets the user with `sid` add files to `dir`, and change the ones they add. What's there already stays as it is.
+/// They can also change the files they add. Existing files stay as they are.
 pub fn letAdd(gpa: std.mem.Allocator, dir: []const u8, sid: []const u8) Error!void {
     const h = try open(gpa, dir, .{ .READ_CONTROL = true, .WRITE_DAC = true });
     defer _ = F.CloseHandle(h);
@@ -29,7 +26,7 @@ pub fn letAdd(gpa: std.mem.Allocator, dir: []const u8, sid: []const u8) Error!vo
     const dacl: Security.OBJECT_SECURITY_INFORMATION = .{ .DACL_SECURITY_INFORMATION = true };
     if (@backingInt(Authorization.GetSecurityInfo(h, .SE_FILE_OBJECT, dacl, null, null, @ptrCast(&now), null, &descriptor)) != 0) return error.Unexpected;
     defer free(descriptor);
-    // With none, everyone can
+    // With none, everyone has access
     const old = now orelse return;
 
     const them = try sidOf(gpa, sid);
@@ -49,11 +46,11 @@ pub fn letAdd(gpa: std.mem.Allocator, dir: []const u8, sid: []const u8) Error!vo
     var next: Security.SECURITY_DESCRIPTOR = undefined;
     const to: Security.PSECURITY_DESCRIPTOR = @fromBackingInt(@bitCast(@intFromPtr(&next)));
     if (!sys.ok(Security.InitializeSecurityDescriptor(to, 1)) or !sys.ok(Security.SetSecurityDescriptorDacl(to, sys.of(true), new, sys.of(false)))) return error.Unexpected;
-    // Else Windows forgets which entries came from the folder above
+    // Else Windows forgets which entries are inherited
     const mask: Security.SECURITY_DESCRIPTOR_CONTROL = .{ .SE_DACL_AUTO_INHERIT_REQ = true, .SE_DACL_AUTO_INHERITED = true, .SE_DACL_PROTECTED = true };
     const inherits = was.Control.SE_DACL_AUTO_INHERITED;
     if (!sys.ok(Security.SetSecurityDescriptorControl(to, mask, .{ .SE_DACL_AUTO_INHERIT_REQ = inherits, .SE_DACL_AUTO_INHERITED = inherits, .SE_DACL_PROTECTED = was.Control.SE_DACL_PROTECTED }))) return error.Unexpected;
-    // Only this folder, where `SetSecurityInfo` goes through all in it
+    // Only this folder. `SetSecurityInfo` goes through all in it
     if (!sys.ok(Security.SetKernelObjectSecurity(h, dacl, to))) return failed();
 }
 
@@ -90,7 +87,7 @@ fn sidOf(gpa: std.mem.Allocator, text: []const u8) Error!Security.PSID {
     return sid;
 }
 
-/// Windows' own memory.
+/// For memory Windows allocated.
 fn free(p: anytype) void {
     _ = F.LocalFree(@fromBackingInt(@backingInt(p)));
 }
@@ -100,7 +97,7 @@ pub const tests = struct {
 
     const testing = std.testing;
 
-    /// For tests: everyone can only read `path`, administrators too, until `unlock`.
+    /// Read-only for everyone, administrators too, until `unlock`.
     pub fn lock(path: []const u8) !void {
         try protect(path, std.unicode.utf8ToUtf16LeStringLiteral("D:P(A;OICI;GRGX;;;WD)"));
     }
@@ -144,11 +141,11 @@ pub const tests = struct {
             try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "x" });
             try tmp.dir.writeFile(testing.io, .{ .sub_path = "game/ours.txt", .data = "y" });
             try tmp.dir.deleteFile(testing.io, "game/ours.txt");
-            // Not what was there
+            // Existing files can't be changed
             try testing.expectError(error.AccessDenied, tmp.dir.writeFile(testing.io, .{ .sub_path = "game/theirs.txt", .data = "y" }));
             try testing.expectError(error.NotFound, canAdd(testing.allocator, "C:\\no such folder\\at all"));
         }
-        // It'd be left behind
+        // The cleanup would leave it behind
         try tmp.dir.deleteTree(testing.io, "game");
     }
 };

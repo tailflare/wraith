@@ -1,12 +1,10 @@
-//! The user this process runs as.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 const F = sys.Win32.Foundation;
 const Security = sys.Win32.Security;
 const Threading = sys.Win32.System.Threading;
 
-/// The user's SID as text, like `S-1-5-21-...`. Elevated or not, it's the same user.
+/// Like `S-1-5-21-...`. The same when elevated.
 pub fn sidAlloc(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     var token: F.HANDLE = undefined;
     if (!sys.ok(Threading.OpenProcessToken(Threading.GetCurrentProcess(), .{ .TOKEN_QUERY = true }, &token))) return error.Unexpected;

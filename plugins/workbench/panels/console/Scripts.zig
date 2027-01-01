@@ -136,7 +136,7 @@ pub fn goOn(s: *Scripts, id: []const u8) !void {
     for (s.shared.api.scripts().list()) |info| if (std.mem.eql(u8, info.id.slice(), id)) {
         _ = try s.attach(info);
         return;
-    };
+    }
     return error.NotRunning;
 }
 
@@ -182,7 +182,7 @@ pub fn pickBack(s: *Scripts) bool {
     for (s.shared.api.scripts().list()) |info| if (info.state == .running and std.mem.eql(u8, info.id.slice(), s.back.get())) {
         _ = s.attach(info) catch return false;
         return true;
-    };
+    }
     return false;
 }
 
@@ -213,10 +213,10 @@ fn list(s: *Scripts, infos: []const W.ScriptInfo, languages: []const W.ScriptLan
         if (info.console != consoles or info.state == .stopping or (info.state == .starting and s.named(info.id.slice()) == null)) continue;
         if (s.picked) |one| if (std.mem.eql(u8, one.id, info.id.slice())) {
             at = s.choices.items.len;
-        };
+        }
         try s.choices.append(a, .{ .script = try said.dupe(u8, info.id.slice()) });
         try s.labels.append(a, .from(try said.dupe(u8, info.title.slice())));
-    };
+    }
     const first = s.choices.items.len;
     for (languages) |l| {
         try s.choices.append(a, .{ .new = try said.dupe(u8, l.id.slice()) });

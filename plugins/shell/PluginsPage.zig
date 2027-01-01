@@ -123,9 +123,9 @@ fn ask(p: *PluginsPage) void {
 
 /// Takes any answers, then asks again if it's time.
 fn hear(p: *PluginsPage) void {
-    if (answered(&p.asking_running)) |got| if (got) |list| p.running.set(p.a, list) else |_| {};
+    if (answered(&p.asking_running)) |got| if (got) |list| p.running.set(p.a, list) else |_| {}
     // Without the daemon the list stays as it was
-    if (answered(&p.asking_listed)) |got| if (got) |list| p.listed.set(p.a, list) else |_| {};
+    if (answered(&p.asking_listed)) |got| if (got) |list| p.listed.set(p.a, list) else |_| {}
     if (answered(&p.changing)) |got| {
         if (got) |changes| p.told(changes) else |err| p.failed(err);
         p.done();
@@ -133,8 +133,8 @@ fn hear(p: *PluginsPage) void {
     for ([_]*Skry.Promise(W.PluginError){ &p.setting, &p.reloading }) |slot| if (answered(slot)) |got| {
         got catch |err| p.failed(err);
         p.wanted.running = true;
-    };
-    if (answered(&p.asking_work)) |got| if (got) |work| p.heardWork(work) else |_| {};
+    }
+    if (answered(&p.asking_work)) |got| if (got) |work| p.heardWork(work) else |_| {}
     if (answered(&p.watching)) |got| if (got) |now| {
         p.seen = now.change;
         p.wanted.running = p.wanted.running or now.list;
@@ -144,7 +144,7 @@ fn hear(p: *PluginsPage) void {
         // Without the daemon, its own list's still asked for now and then
         p.retry_at = p.api.time().real() + every;
         p.wanted.running = true;
-    };
+    }
     p.ask();
 }
 

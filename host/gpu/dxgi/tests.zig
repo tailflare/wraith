@@ -1,4 +1,4 @@
-//! The DXGI path over swap chains of our own.
+//! Tests the DXGI path on our own swap chains.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -14,7 +14,7 @@ const Dxgi = sys.Win32.Graphics.Dxgi;
 const Ui = sys.Win32.UI.WindowsAndMessaging;
 const devices = @import("lib_devices");
 
-/// A path that came late, recording.
+/// A path created after the game's swap chain, recording what it reports.
 const Harness = struct {
     recorder: presents.Recorder,
     path: *dxgi.Path,
@@ -81,7 +81,6 @@ test "D3D11's frames and resizes, till it's destroyed" {
         try testing.expectEqual(128, h.frame().size.width);
         try testing.expectEqual(96, h.frame().size.height);
 
-        // Asking whether it would show isn't a frame
         _ = s.swap_chain.Present(0, .{ .DXGI_PRESENT_TEST = true });
         try testing.expectEqual(3, h.recorder.frames);
     }
@@ -106,7 +105,6 @@ test "D3D10's, and one taking over its window" {
     try testing.expectEqual(1, h.recorder.detaches);
     try expectFrame(h.frame(), .d3d11, next);
 
-    // Another window's isn't followed
     const elsewhere: devices.d3d11.SwapChain = try .create();
     defer elsewhere.destroy();
     elsewhere.present();
@@ -183,7 +181,6 @@ test "swap chains are hooked as they're made, without any of ours" {
     p.enable();
     try testing.expect(!p.watching());
 
-    // Through D3D11's own factory
     const eleven: devices.d3d11.SwapChain = try .create();
     defer eleven.destroy();
     try testing.expect(p.watching());
@@ -241,7 +238,6 @@ test "a swap chain told it's fullscreen still is to the next runtime, its color 
     s.present();
     try testing.expectEqual(2, h.recorder.attaches);
     try testing.expect(!h.frame().fullscreen);
-    // Restores its window to before the first
     try testing.expect(com.ok(s.swap_chain.SetFullscreenState(sys.of(false), null)));
     try testing.expectEqual(style, Ui.GetWindowLongW(s.window, .GWL_STYLE));
 }
@@ -332,7 +328,6 @@ test "ours isn't made while the game makes one, nor after" {
     try testing.expect(!early and !hooked);
     try testing.expect(p.watching());
 
-    // The game's come first now, and still through
     const s: devices.d3d11.SwapChain = try .create();
     defer s.destroy();
     s.present();

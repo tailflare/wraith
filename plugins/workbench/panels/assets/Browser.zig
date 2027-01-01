@@ -143,7 +143,7 @@ pub fn goTo(p: *Browser, number: u32) void {
     p.shows_asset = null;
     p.setPicks(&[_]u64{keyFor(number)});
     _ = p.said.reset(.retain_capacity);
-    if (p.get(keyFor(number))) |x| if (std.ascii.allocLowerString(p.said.allocator(), ids.typeOf(x.type.slice(), x.ids.slice()))) |t| p.turnType(t, true) else |_| {};
+    if (p.get(keyFor(number))) |x| if (std.ascii.allocLowerString(p.said.allocator(), ids.typeOf(x.type.slice(), x.ids.slice()))) |t| p.turnType(t, true) else |_| {}
     p.reveal = number;
     p.finding.again();
     p.view.changed();

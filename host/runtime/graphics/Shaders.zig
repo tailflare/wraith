@@ -27,12 +27,12 @@ const Compiled = skry.Result(W.ShaderError, W.ShaderCompiled);
 things: *Things,
 files: *Files,
 
-/// Whose shaders they are, by its id.
+/// Plugin id.
 plugin: []const u8,
 
 api: *const Api,
 
-/// Null in a test with none.
+/// Null in some tests.
 daemon: ?*const L.Daemon,
 
 // `Wraith.Shaders`
@@ -75,7 +75,7 @@ fn textOf(s: *Shaders, code: []const u8, a: Allocator) Error!skry.String {
     return .from(a.dupe(u8, std.mem.trimEnd(u8, text, "\x00")) catch return error.Failed);
 }
 
-/// The daemon's, as what reads DXIL and SPIR-V has no x86 build.
+/// Asks the daemon, as the DXIL and SPIR-V readers have no x86 build.
 fn askText(s: *Shaders, code: []const u8, a: Allocator) Error!skry.String {
     const r = s.things.tasks.runtime;
     for ([_][]const u8{ "DXBC", "\x03\x02\x23\x07" }) |magic| {
@@ -103,14 +103,14 @@ fn ask(s: *Shaders, asked: W.ShaderSource, held: Allocator) Error!W.ShaderCompil
     return @as(*const W.ShaderCompiled, @ptrCast(@alignCast(copy.value.ptr))).*;
 }
 
-/// The project's are as if they were in its folder, for `readFile`.
+/// Project files get the path they'd have in its folder.
 fn pathOf(s: *Shaders, a: Allocator, path: []const u8) Error![]const u8 {
     const r = s.things.tasks.runtime;
     const full = s.files.fullPath(.plugin, path) catch |err| return rt.explain(r, error.Failed, "{s}", .{rt.explanation(r, err)});
     return a.dupe(u8, full) catch error.Failed;
 }
 
-/// Reads the file at `path`. The project's come from memory, others from disk.
+/// The project's files come from memory, others from disk.
 pub fn readFile(project: *Project, runtime: rt.Runtime, io: std.Io, a: Allocator, path: []const u8) W.FilesError.Error![]const u8 {
     if (project.folder) |folder| if (os.path.within(folder, path)) {
         const name = std.mem.trimStart(u8, path[folder.len..], "\\/");
@@ -120,7 +120,7 @@ pub fn readFile(project: *Project, runtime: rt.Runtime, io: std.Io, a: Allocator
             error.NotFound => rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{said}),
             error.OutOfMemory => error.Failed,
         };
-    };
+    }
     return std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
         error.FileNotFound => rt.explain(runtime, error.NotFound, "can't find {s}", .{path}),
         error.IsDir => rt.explain(runtime, error.WrongKind, "{s} is a folder", .{path}),
@@ -129,7 +129,7 @@ pub fn readFile(project: *Project, runtime: rt.Runtime, io: std.Io, a: Allocator
     };
 }
 
-/// Reads a shader file from a library that the plugin `id` uses, like `Acme/Noise.slang` for its types or `Acme/Noise/blur.slang`.
+/// A shader file from a library plugin `id` uses, like `Acme/Noise.slang` for its types or `Acme/Noise/blur.slang`.
 pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Allocator, id: []const u8, path: []const u8) W.FilesError.Error![]const u8 {
     var arena: std.heap.ArenaAllocator = .init(plugins.a);
     defer arena.deinit();
@@ -143,7 +143,7 @@ pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Alloca
         const folder = if (is_project) {
             return plugins.host.player.project.read(a, found.file) catch |err| if (err == error.NotFound) rt.explain(runtime, error.NotFound, "can't find {s} in the project", .{found.file}) else error.Failed;
         } else if (found.index) |i| sources.libraries[i].folder else plugins.named(id).?.folder;
-        // Wraith's own have none
+        // Wraith's own have no folder
         if (folder.len == 0) return rt.explain(runtime, error.NotFound, "can't find {s}", .{path});
         const full = std.fs.path.resolve(x, &.{ folder, found.file }) catch return error.Failed;
         if (!os.path.within(std.fs.path.resolve(x, &.{folder}) catch return error.Failed, full)) return rt.explain(runtime, error.NotFound, "{s} is outside its library", .{path});
@@ -165,13 +165,13 @@ pub fn readLibrary(plugins: *Plugins, runtime: rt.Runtime, io: std.Io, a: Alloca
 }
 
 const Library = struct {
-    /// The index of a library the plugin sees, or null for its own.
+    /// Among the libraries the plugin sees, or null for its own.
     index: ?usize,
 
-    /// In its folder, or empty for its types.
+    /// Path in its folder, or empty for its types.
     file: []const u8,
 
-    /// The one with the longest name `path` starts with, as one can be `Acme` and another `Acme.Noise`.
+    /// The library with the longest name `path` starts with, as there can be `Acme` and `Acme.Noise`.
     fn of(sources: *const PluginSkry.Sources, path: []const u8) ?Library {
         var best: ?Library = null;
         var longest: usize = 0;
@@ -195,7 +195,6 @@ const Library = struct {
     }
 };
 
-/// What a game on `api` makes its shaders of.
 fn targetOf(s: *const Shaders, api: ?W.GraphicsApi) Error!W.ShaderTarget {
     const r = s.things.tasks.runtime;
     const a = api orelse return rt.explain(r, error.Unsupported, "the game hasn't drawn a frame yet, so give a target", .{});
@@ -233,7 +232,7 @@ const tests = struct {
                 return .ready(d.runtime, @as([]const u8, if (bytecode[0] == 3) "; SPIR-V" else "; DXIL"));
             }
 
-            // Not asked here
+            // Unused here
             pub fn available(_: *@This()) Skry.Promise(skry.Result(W.CatalogError, skry.Slice(W.PluginListing))) {
                 return .none;
             }
@@ -316,14 +315,14 @@ const tests = struct {
 
         try testing.expect(std.mem.find(u8, try s.disassemble(@import("lib_gpu").shaders.dxbc.psFlat), "ps_4_0") != null);
         try testing.expectError(error.Unsupported, s.disassemble("not one"));
-        // Only the daemon can read these
+        // Only the daemon can read SPIR-V
         try testing.expectEqualStrings("; SPIR-V", try s.disassemble("\x03\x02\x23\x07"));
         try testing.expectEqualStrings("; DXIL", try s.disassemble("DXBC, but not one FXC reads"));
 
         source.file = .from("../a.slang");
         try testing.expectError(error.Failed, s.compile(source));
 
-        // The project, which has no folder
+        // As the project, which has no folder
         files.folder = null;
         files.project = &project;
         project.folder = try a.dupe(u8, "C:\\projects\\kai");

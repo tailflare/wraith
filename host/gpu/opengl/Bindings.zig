@@ -1,4 +1,4 @@
-//! What an OpenGL game has bound and set, asked on its context's thread.
+//! What an OpenGL game has bound and set, read on its context's thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,34 +15,34 @@ const gl = calls.gl;
 const integer = calls.integer;
 const isOn = calls.isOn;
 
-/// Added to a renderbuffer's name, as those are counted apart from textures'.
+/// Added to a renderbuffer's name, as they're numbered separately from textures.
 pub const renderbuffer = 1 << 32;
 
-/// The window's own colors, and its depth after that.
+/// The window's own color buffer. Its depth is the next number.
 pub const back = 1 << 33;
 
 a: std.mem.Allocator,
 context: usize = 0,
 does: Calls = .{},
 
-/// Major times 10 and minor, like 45.
+/// Major times 10 plus minor, like 45.
 version: u32 = 0,
 
-/// By where each is bound. One that's unbound since is 0.
+/// By where each is bound. 0 if it was unbound since.
 textures: std.array_hash_map.Auto(Place, u64) = .empty,
 
-/// Something changed them that doesn't say how.
+/// Something changed the bindings without us knowing how.
 is_stale: bool = false,
 
-/// The game's making a display list, which our calls would go in too.
+/// The game is recording a display list, which would also record our calls.
 in_list: bool = false,
 
-/// It has OpenGL's own drawing and assembly programs, which newer contexts can be without.
+/// It has fixed-function drawing and assembly programs, which newer contexts can lack.
 has_fixed: bool = false,
 
 pub const Place = struct { unit: u32, target: u32 };
 
-/// The driver's, null without.
+/// The driver's functions, null if missing.
 const Calls = struct {
     glActiveTexture: ?calls.FnOf("glActiveTexture") = null,
     glBindBuffer: ?calls.FnOf("glBindBuffer") = null,
@@ -63,7 +63,7 @@ const Calls = struct {
 
 pub const Target = struct { target: u32, binding: u32, shape: W.TextureShape, since: u32 };
 
-/// Each target and the first version with it, as asking an older one is an error the game would see.
+/// Each target and the first version with it, as asking for one too new is an error the game would see.
 pub const targets = [_]Target{
     .{ .target = Gl.GL_TEXTURE_2D, .binding = Gl.GL_TEXTURE_BINDING_2D, .shape = .flat, .since = 11 },
     .{ .target = Gl.GL_TEXTURE_1D, .binding = Gl.GL_TEXTURE_BINDING_1D, .shape = .line, .since = 11 },
@@ -77,7 +77,7 @@ pub const targets = [_]Target{
     .{ .target = Gl.GL_TEXTURE_CUBE_MAP_ARRAY, .binding = Gl.GL_TEXTURE_BINDING_CUBE_MAP_ARRAY, .shape = .cube, .since = 40 },
 };
 
-/// Null for one that only asks, or isn't a texture's. A cube's faces are its.
+/// Null for a proxy, or a target that isn't a texture's. A cube's faces count as the cube.
 pub fn targetOf(target: u32) ?*const Target {
     const whole = if (target >= Gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X and target < Gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + 6) Gl.GL_TEXTURE_CUBE_MAP else target;
     return for (&targets) |*t| {
@@ -89,7 +89,7 @@ pub fn deinit(b: *Bindings) void {
     b.textures.deinit(b.a);
 }
 
-/// The game draws with `context` now, current here.
+/// The game now draws with `context`, which is current here.
 pub fn moved(b: *Bindings, context: usize) void {
     const a, const textures = .{ b.a, b.textures };
     b.* = .{ .a = a, .textures = textures, .context = context, .version = calls.version(), .does = calls.load(Calls) };
@@ -97,7 +97,6 @@ pub fn moved(b: *Bindings, context: usize) void {
     b.has_fixed = b.version <= 30 or (b.version >= 32 and integer(Gl.GL_CONTEXT_PROFILE_MASK) & Gl.GL_CONTEXT_CORE_PROFILE_BIT == 0);
 }
 
-/// Whether this thread's is the one we follow.
 pub fn isCurrent(b: *const Bindings) bool {
     return b.context != 0 and calls.current() == b.context;
 }
@@ -112,7 +111,7 @@ fn toUnit(b: *const Bindings, unit: u32) void {
     if (b.does.glActiveTexture) |go| go(Gl.GL_TEXTURE0 + unit);
 }
 
-/// What's bound already, from before this was followed.
+/// Reads what's bound already, from before we followed it.
 pub fn look(b: *Bindings) void {
     b.textures.clearRetainingCapacity();
     b.is_stale = false;
@@ -129,7 +128,7 @@ pub fn look(b: *Bindings) void {
     }
 }
 
-/// As `look`, only where any has been.
+/// Like `look`, but only where something was bound before.
 pub fn lookAgain(b: *Bindings) void {
     b.is_stale = false;
     const active = b.activeUnit();
@@ -150,12 +149,12 @@ pub fn bind(b: *Bindings, unit: u32, target: u32, texture: u32) void {
     if (!b.in_list and targetOf(target) != null) b.set(.{ .unit = unit, .target = target }, texture);
 }
 
-/// By what `texture` is, and 0 is all of the unit's.
+/// The target depends on what `texture` is. 0 unbinds all of the unit's.
 pub fn bindUnit(b: *Bindings, unit: u32, texture: u32) void {
     if (texture == 0) {
         for (b.textures.keys(), b.textures.values()) |place, *x| if (place.unit == unit) {
             x.* = 0;
-        };
+        }
         return;
     }
     var target: i32 = 0;
@@ -169,10 +168,9 @@ pub fn bindUnit(b: *Bindings, unit: u32, texture: u32) void {
 pub fn gone(b: *Bindings, texture: u32) void {
     for (b.textures.values()) |*x| if (x.* == texture) {
         x.* = 0;
-    };
+    }
 }
 
-/// Where `texture` is bound. Null if it isn't.
 pub fn placeOf(b: *const Bindings, texture: u32) ?Place {
     return for (b.textures.keys(), b.textures.values()) |place, x| {
         if (x == texture) break place;
@@ -183,7 +181,7 @@ fn at(b: *const Bindings, unit: u32, target: u32) u64 {
     return b.textures.get(.{ .unit = unit, .target = target }) orelse 0;
 }
 
-/// `to` where `texture` was. One the game's list changed stays.
+/// Binds `to` where `texture` was, unless the game's display list changed it.
 pub fn swap(b: *const Bindings, texture: u64, to: u64) void {
     if (to == 0) return;
     const active = b.activeUnit();
@@ -195,7 +193,6 @@ pub fn swap(b: *const Bindings, texture: u64, to: u64) void {
     }
 }
 
-/// The game's where they were.
 pub fn putBack(b: *const Bindings) void {
     const active = b.activeUnit();
     defer b.toUnit(active);
@@ -210,10 +207,9 @@ pub fn putBack(b: *const Bindings) void {
 
 const pipeline_stages = [_]u32{ Gl.GL_VERTEX_SHADER, Gl.GL_TESS_CONTROL_SHADER, Gl.GL_TESS_EVALUATION_SHADER, Gl.GL_GEOMETRY_SHADER, Gl.GL_FRAGMENT_SHADER };
 
-/// A draw's, 0 for none, and one can be there twice. Assembly ones are the vertex then the pixel one.
+/// A draw's programs, 0 for none. One can come twice. Assembly programs are vertex, then pixel.
 pub const Set = [pipeline_stages.len]u64;
 
-/// Those the next draw uses.
 pub fn programs(b: *const Bindings) Set {
     var out: Set = @splat(0);
     if (b.version >= 20) out[0] = integer(Gl.GL_CURRENT_PROGRAM);
@@ -228,21 +224,19 @@ pub fn programs(b: *const Bindings) Set {
             }
             return out;
         }
-    };
+    }
     if (b.has_fixed and b.does.glGetProgramivARB != null) for ([_]u32{ Gl.GL_VERTEX_PROGRAM_ARB, Gl.GL_FRAGMENT_PROGRAM_ARB }, out[0..2]) |target, *to| {
         if (isOn(target)) to.* = b.assemblyAt(target);
-    };
+    }
     return out;
 }
 
-/// The assembly program that's bound for `target`, 0 for none.
 pub fn assemblyAt(b: *const Bindings, target: u32) u64 {
     var program: i32 = 0;
     (b.does.glGetProgramivARB orelse return 0)(target, Gl.GL_PROGRAM_BINDING_ARB, &program);
     return if (program > 0) Programs.assembly + @as(u64, @intCast(program)) else 0;
 }
 
-/// What the next dispatch uses.
 pub fn computeProgram(b: *const Bindings) Set {
     var out: Set = @splat(0);
     out[0] = integer(Gl.GL_CURRENT_PROGRAM);
@@ -255,12 +249,11 @@ pub fn computeProgram(b: *const Bindings) Set {
     return out;
 }
 
-/// The texture `s` of `program` reads now. Null for none.
 pub fn read(b: *const Bindings, program: u64, s: *const Sampler) ?W.DrawnTexture {
     const unit: u32 = switch (s.from) {
         .unit => |n| n,
         .location => |l| blk: {
-            // Some samplers' uniforms are a handle of two parts
+            // A bindless sampler's uniform is a handle of two parts
             var value: [2]i32 = @splat(0);
             (b.does.glGetUniformiv orelse return null)(@intCast(program), l, &value[0]);
             break :blk @bitCast(value[0]);
@@ -278,14 +271,14 @@ pub fn read(b: *const Bindings, program: u64, s: *const Sampler) ?W.DrawnTexture
     return .{ .handle = @as(u32, @bitCast(image[0])), .stage = .from(s.stage), .register = unit, .level = @intCast(@max(image[1], 0)), .written = image[2] != Gl.GL_READ_ONLY };
 }
 
-/// Adds those OpenGL's own drawing reads to `out`, one of each unit's.
+/// One for each unit.
 pub fn readFixed(b: *const Bindings, a: std.mem.Allocator, out: *std.ArrayList(W.DrawnTexture)) error{OutOfMemory}!void {
     const units = if (b.does.glActiveTexture == null) 1 else integer(Gl.GL_MAX_TEXTURE_UNITS);
     const active = b.activeUnit();
     defer b.toUnit(active);
     for (0..units) |unit| {
         const theirs = for ([_]u32{ Gl.GL_TEXTURE_CUBE_MAP, Gl.GL_TEXTURE_3D, Gl.GL_TEXTURE_RECTANGLE, Gl.GL_TEXTURE_2D, Gl.GL_TEXTURE_1D }) |target| {
-            // The first that's on is what's read
+            // OpenGL reads the first enabled target
             const texture = b.at(@intCast(unit), target);
             if (texture == 0) continue;
             b.toUnit(@intCast(unit));
@@ -295,16 +288,16 @@ pub fn readFixed(b: *const Bindings, a: std.mem.Allocator, out: *std.ArrayList(W
     }
 }
 
-// What's drawn into
+// Targets
 
-/// Whether it can draw into the game's own textures.
+/// The context has framebuffers, so the game can draw into its own textures.
 pub fn hasTargets(b: *const Bindings) bool {
     return b.version >= 30 and b.does.glGetFramebufferAttachmentParameteriv != null and b.does.glBindFramebuffer != null;
 }
 
 pub const most_colors = 16;
 
-/// `at` of the framebuffer that's bound for `target`, which isn't the window's.
+/// The framebuffer bound for `target` must not be the window's.
 pub fn attachedAt(b: *const Bindings, target: u32, attachment: u32) ?struct { handle: u64, level: u32 = 0, layer: u32 = 0 } {
     const about = b.does.glGetFramebufferAttachmentParameteriv.?;
     var is: i32 = 0;
@@ -320,7 +313,6 @@ pub fn attachedAt(b: *const Bindings, target: u32, attachment: u32) ?struct { ha
     return .{ .handle = @as(u32, @bitCast(name)), .level = @intCast(@max(level, 0)), .layer = @intCast(@max(layer, 0)) };
 }
 
-/// A renderbuffer's width, height and format.
 pub fn aboutBuffer(b: *const Bindings, handle: u64) ?[3]u32 {
     const go = b.does.glBindRenderbuffer orelse return null;
     const about = b.does.glGetRenderbufferParameteriv orelse return null;
@@ -336,7 +328,6 @@ pub fn aboutBuffer(b: *const Bindings, handle: u64) ?[3]u32 {
     return out;
 }
 
-/// How the next draw is.
 pub fn state(b: *const Bindings) W.DrawState {
     const tests = isOn(Gl.GL_DEPTH_TEST);
     var writes: u8 = 0;

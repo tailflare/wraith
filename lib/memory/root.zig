@@ -1,4 +1,4 @@
-//! Things that are reused instead of reallocated. The docs say which to use, under Allocating.
+//! Reused memory. The docs say which to use, under Allocating.
 
 pub const Pool = @import("pool.zig").Pool;
 pub const Ring = @import("ring.zig").Ring;
@@ -8,10 +8,10 @@ pub const copied = @import("copied.zig").copied;
 pub const Swapped = @import("swapped.zig").Swapped;
 pub const Turns = @import("turns.zig").Turns;
 
-/// How much memory to keep for the next answer. More than repeated requests need, so only huge ones are allocated again.
+/// Saved for the next answer. Most need less, so only huge answers allocate.
 pub const answer_room = 1 << 20;
 
-/// How much each unused `Room` keeps where they're for one call's temporary memory.
+/// Held by an unused `Room` for one call's temporary memory.
 pub const scratch_room = 64 << 10;
 
 test {

@@ -1,4 +1,4 @@
-//! What a D3D12 list has set that adding spots changes, to put it back.
+//! The state of a D3D12 list that recording spots changes, to put it back.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,16 +15,15 @@ const Bindings = @This();
 
 const most_targets = D.D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
 
-/// The list's, till it begins again.
+/// Reset when the list begins again.
 a: std.mem.Allocator,
 
 heaps: [2]*IHeap = undefined,
 heap_count: u32 = 0,
 
-/// Draws' and computing's.
+/// For draws, then for compute.
 roots: [2]Root = .{ .{}, .{} },
 
-/// How many targets it draws into, and whether it has a depth.
 targets: u32 = 0,
 
 has_depth: bool = false,
@@ -32,20 +31,19 @@ has_depth: bool = false,
 pub const Root = struct {
     signature: ?*D.ID3D12RootSignature = null,
 
-    /// By parameter and offset.
+    /// At most one for each parameter and offset.
     arguments: std.ArrayList(Argument) = .empty,
 };
 
 pub const Argument = struct {
     parameter: u32,
 
-    /// Of a constant.
     offset: u32 = 0,
 
     it: union(enum) { table: u64, constant: u32, constants: u64, shader: u64, unordered: u64 },
 };
 
-/// Where a list's targets are copied to, as the game can change its own once they're set.
+/// Copies of a list's target descriptors, as the game can change its own once they're set.
 pub const Copies = struct {
     targets: *IHeap,
     depth: *IHeap,
@@ -61,7 +59,6 @@ pub const Copies = struct {
         com.release(c.depth);
     }
 
-    /// Where the depth is.
     pub fn depthAt(c: Copies) Handle {
         return c.depth.GetCPUDescriptorHandleForHeapStart();
     }
@@ -79,7 +76,7 @@ pub fn setHeaps(b: *Bindings, heaps: []const *IHeap) void {
     @memcpy(b.heaps[0..b.heap_count], heaps[0..b.heap_count]);
 }
 
-/// The same one again leaves its arguments.
+/// Setting the same signature again keeps its arguments.
 pub fn setRoot(b: *Bindings, which: u1, signature: ?*D.ID3D12RootSignature) void {
     const r = &b.roots[which];
     if (r.signature == signature) return;
@@ -92,11 +89,11 @@ pub fn set(b: *Bindings, which: u1, argument: Argument) error{OutOfMemory}!void 
     for (r.arguments.items) |*x| if (x.parameter == argument.parameter and x.offset == argument.offset) {
         x.it = argument.it;
         return;
-    };
+    }
     try r.arguments.append(b.a, argument);
 }
 
-/// As a bundle that has `other` leaves it.
+/// Applies what a bundle with the state `other` changed.
 pub fn follow(b: *Bindings, other: *const Bindings) error{OutOfMemory}!void {
     for (&b.roots, &other.roots, 0..) |*to, *from, which| {
         if (from.signature) |s| if (s != to.signature) b.setRoot(@intCast(which), s);
@@ -104,7 +101,7 @@ pub fn follow(b: *Bindings, other: *const Bindings) error{OutOfMemory}!void {
     }
 }
 
-/// Right after they're set. `first` has each, or the first of them in a row.
+/// Call right after they're set. `first` points to every handle, or to the first of a contiguous run.
 pub fn setTargets(b: *Bindings, device: *IDevice, copies: Copies, count: u32, first: ?[*]const Handle, is_run: bool, depth: ?Handle) void {
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -123,7 +120,7 @@ pub fn setTargets(b: *Bindings, device: *IDevice, copies: Copies, count: u32, fi
     if (depth) |from| device.CopyDescriptorsSimple(1, copies.depthAt(), from, .D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 }
 
-/// Has `list` as it was, with its pipeline. `other` is any signature but its own.
+/// `other` is any root signature but the list's own.
 pub fn putBack(b: *const Bindings, list: *IList, copies: ?Copies, pipeline: *IPipeline, other: *D.ID3D12RootSignature) void {
     list.SetPipelineState(pipeline);
     var first: Handle = undefined;
@@ -133,9 +130,9 @@ pub fn putBack(b: *const Bindings, list: *IList, copies: ?Copies, pipeline: *IPi
         depth = c.depthAt();
     }
     list.OMSetRenderTargets(b.targets, if (b.targets != 0) &first else null, os.sys.of(true), if (b.has_depth) &depth else null);
-    // The tables of both are of these
+    // Both root signatures' tables point into these
     if (b.heap_count != 0) list.SetDescriptorHeaps(b.heap_count, @constCast(&b.heaps[0]));
-    // One with the whole heap has to be set anew, as the same again may do nothing
+    // Set another first, as setting the same one again may do nothing
     list.SetGraphicsRootSignature(other);
     b.putRoot(list, 0);
     b.putRoot(list, 1);

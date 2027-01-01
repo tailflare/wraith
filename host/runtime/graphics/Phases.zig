@@ -351,7 +351,7 @@ pub fn declare(p: *Phases, unit: *const Unit, variant: usize, all: bool) error{O
         if (e.place) |to| if (to.of.pipeline != e.pipeline and (to.of.pipeline.is_pooled or e.pipeline.is_pooled)) {
             log.warn("{s} can't go where {s} is, as only phases of the same Pipeline can if one of them has fields", .{ e.name, to.of.name });
             e.place = null;
-        };
+        }
         e.until = null;
         const until = nameIn(unit, x[1], 3) orelse continue;
         e.until = p.named(until);
@@ -359,7 +359,7 @@ pub fn declare(p: *Phases, unit: *const Unit, variant: usize, all: bool) error{O
         if (e.until) |to| if (to.pipeline != e.pipeline and (to.pipeline.is_pooled or e.pipeline.is_pooled)) {
             log.warn("{s} can't last until {s}, which is in another Pipeline, and one of them has fields", .{ e.name, to.name });
             e.until = null;
-        };
+        }
     }
     p.settle();
 }
@@ -373,7 +373,7 @@ pub fn undeclare(p: *Phases, unit: *const Unit, variant: usize, all: bool) void 
     it.at = 0;
     while (it.next("Wraith.Phase")) |x| if (p.named(x[0].name)) |e| {
         e.declared -= 1;
-    };
+    }
     p.settle();
 }
 
@@ -1214,7 +1214,7 @@ pub const ProvidedPipeline = struct {
         defer p.lock.unlock();
         for (x.pipeline.pool.items) |r| if (r.by == x) {
             if (r.is_busy) r.by = null else p.giveLocked(r);
-        };
+        }
     }
 
     fn destroy(t: *Things.Thing) void {

@@ -94,7 +94,7 @@ pub fn update(b: *ByName, x: *Assets, asker: ?*const rt.Resolver) error{OutOfMem
         x.lock.lock();
         b.all_changed = true;
         x.lock.unlock();
-    };
+    }
     const rows = try x.a.alloc(Row, count);
     defer x.a.free(rows);
     var at: usize = 0;

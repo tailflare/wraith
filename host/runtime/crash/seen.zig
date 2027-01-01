@@ -113,7 +113,7 @@ fn copy(record: *const Debug.EXCEPTION_RECORD, context: *const Debug.CONTEXT) vo
     while (n >= 16) : (n /= 2) if (os.memory.readSafe(sp, std.mem.sliceAsBytes(s.stack[0..n]))) {
         s.stack_len = n;
         break;
-    };
+    }
     s.fill.store(.full, .release);
     wake.set();
 }

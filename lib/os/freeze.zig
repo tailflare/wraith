@@ -22,7 +22,6 @@ pub const CodeRange = struct {
     }
 };
 
-/// What a suspended thread can't be using.
 pub const Avoid = struct {
     /// No thread's IP can be in these.
     executing: []const CodeRange = &.{},
@@ -30,20 +29,18 @@ pub const Avoid = struct {
     /// No thread's registers can point into these.
     referenced: []const CodeRange = &.{},
 
-    /// Also check threads in Windows' own code, like sleeping ones, whose registers can hold old values.
+    /// Includes threads in Windows' code, like sleeping threads, whose registers can be stale.
     referenced_asleep: bool = true,
 
-    /// No thread may be about to return into these ranges: none can have an address in them on its stack. Leftover addresses count too.
+    /// No thread's stack can have an address in these, leftovers included.
     returning: []const CodeRange = &.{},
 
-    /// Excludes matching threads.
     except: ?Except = null,
 
-    /// Avoids threads holding the loader lock.
+    /// Fails if one holds the loader lock.
     loader_lock: bool = false,
 };
 
-/// For `Avoid.keep`.
 pub const Info = struct {
     id: u32,
 
@@ -76,13 +73,13 @@ const Registers = switch (builtin.cpu.arch) {
 
 const attempts = 20;
 
-/// Held while threads are suspended, as two freezing at once would suspend each other for good.
+/// Two freezing at once would suspend each other for good.
 var freezing: sync.Mutex = .{};
 
-/// From the last freeze, to size the next one.
+/// Sizes the next freeze.
 var last_thread_count: atomic.Value(usize) = .init(32);
 
-/// Freezes other threads outside `avoid`. `deinit` resumes them. Never allocates or locks while they're frozen, as they may hold the heap lock.
+/// `deinit` resumes them. Never allocates or locks while they're frozen, as they may hold the heap lock.
 pub fn threads(allocator: std.mem.Allocator, avoid: Avoid) !Frozen {
     var capacity = last_thread_count.load(.monotonic) + 16;
     var attempt: usize = 1;
@@ -110,12 +107,12 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
     errdefer guard.deinit();
 
     const current = thread.currentId();
-    // Found now, as it can need the loader lock
+    // First, as it can need the loader lock
     var asleep: [2]CodeRange = @splat(.{ .start = 0, .len = 0 });
     if (avoid.referenced.len != 0 and !avoid.referenced_asleep) for ([_][]const u8{ "ntdll.dll", "win32u.dll" }, &asleep) |name, *r| {
         const base = module.findBase(name) orelse continue;
         r.* = .{ .start = base, .len = module.imageSize(base) catch 0 };
-    };
+    }
     const access: Threading.THREAD_ACCESS_RIGHTS = .{
         .THREAD_SUSPEND_RESUME = true,
         .THREAD_GET_CONTEXT = true,
@@ -128,14 +125,14 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
     var cursor_given = false;
     defer if (cursor) |h| if (!cursor_given) {
         _ = F.CloseHandle(h);
-    };
+    }
 
     while (true) {
         var next: HANDLE = sys.none(HANDLE);
         const status = Native.NtGetNextThread(Threading.GetCurrentProcess(), cursor orelse sys.none(HANDLE), @bitCast(access), 0, 0, &next);
         if (cursor) |h| if (!cursor_given) {
             _ = F.CloseHandle(h);
-        };
+        }
         cursor = null;
         if (status == F.STATUS_NO_MORE_ENTRIES) break;
         if (status != F.STATUS_SUCCESS) return error.Unexpected;
@@ -152,7 +149,7 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
         cursor_given = true;
     }
 
-    // Choose which threads to skip before freezing any, as the filter can need the loader lock. Close failed ones in deinit, as closing now could block on a frozen thread's lock
+    // Choose what to skip before freezing, as the filter can need the loader lock. Failed handles close in `deinit`, as closing could block on a frozen thread's lock
     freezing.lock();
     guard.suspended = true;
     var i: usize = 0;
@@ -165,7 +162,7 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
         i += 1;
     }
 
-    // Checked after suspending them all, since waiting per thread would serialize them
+    // After suspending all, as waiting on each is slow
     const owner = if (avoid.loader_lock) loaderLockOwner() else 0;
     for (guard.handles.items[0..guard.frozen]) |h| {
         // errdefer resumes everything so the caller can retry
@@ -178,13 +175,13 @@ fn threadsOnce(allocator: std.mem.Allocator, avoid: Avoid, capacity: usize) !Fro
         if (inAny(avoid.executing, ip)) return error.ThreadCollision;
         if (avoid.referenced.len != 0 and !inAny(&asleep, ip)) inline for (Registers.names) |name| {
             if (inAny(avoid.referenced, @intCast(@field(ctx, name)))) return error.ThreadCollision;
-        };
+        }
         if (avoid.returning.len != 0 and stackHolds(h, @intCast(@field(ctx, Registers.sp)), avoid.returning)) return error.ThreadCollision;
     }
     return guard;
 }
 
-/// Whether a frozen thread's stack, from `sp` up, has an address in `ranges`.
+/// Searches from `sp` up.
 fn stackHolds(h: HANDLE, sp: usize, ranges: []const CodeRange) bool {
     const Basic = extern struct { ExitStatus: i32, Teb: ?*const std.os.windows.TEB, ClientId: [2]usize, Affinity: usize, Priority: i32, BasePriority: i32 };
     var basic: Basic = undefined;
@@ -211,12 +208,12 @@ pub const Frozen = struct {
     allocator: std.mem.Allocator,
     handles: std.ArrayList(HANDLE),
 
-    /// The first `frozen` handles are the suspended threads, the rest just get closed.
+    /// How many handles are suspended threads. The rest only get closed.
     frozen: usize = 0,
 
     suspended: bool = false,
 
-    /// Resumes them all before closing any. Closing can be hooked and need a lock a frozen thread holds.
+    /// Resumes all before closing any, as a hooked close can need a frozen thread's lock.
     pub fn deinit(self: *Frozen) void {
         if (self.suspended) {
             for (self.handles.items[0..self.frozen]) |h| _ = Threading.ResumeThread(h);
@@ -231,28 +228,26 @@ pub const Frozen = struct {
     }
 };
 
-/// Another thread, held still.
 pub const One = struct {
     handle: HANDLE,
 
-    /// Where it is: its integer registers, stack and instruction pointers.
+    /// Integer registers, stack and instruction pointers.
     ctx: Debug.CONTEXT align(16),
 
-    /// Resumes it.
     pub fn let(o: *const One) void {
         _ = Threading.ResumeThread(o.handle);
         _ = F.CloseHandle(o.handle);
     }
 };
 
-/// Freezes `id` until `let`, at a point where it can't hold any of Windows' locks, like the heap's or loader's.
+/// Until `let`, where it can't hold any of Windows' locks, like the heap's or loader's.
 pub fn one(id: u32) error{ Gone, Busy }!One {
     if (id == thread.currentId()) return error.Gone;
     const access: Threading.THREAD_ACCESS_RIGHTS = .{ .THREAD_SUSPEND_RESUME = true, .THREAD_GET_CONTEXT = true, .THREAD_QUERY_INFORMATION = true, .THREAD_QUERY_LIMITED_INFORMATION = true };
     const h = sys.opt(Threading.OpenThread(access, F.FALSE, id)) orelse return error.Gone;
     errdefer _ = F.CloseHandle(h);
     if (Threading.GetProcessIdOfThread(h) != Threading.GetCurrentProcessId()) return error.Gone;
-    // Found now, as it can need the loader lock
+    // First, as it can need the loader lock
     const base = module.findBase("ntdll.dll") orelse return error.Busy;
     const ntdll: CodeRange = .{ .start = base, .len = module.imageSize(base) catch 0 };
     for (0..200) |_| {
@@ -271,7 +266,7 @@ pub fn one(id: u32) error{ Gone, Busy }!One {
     return error.Busy;
 }
 
-/// In `ntdll`, where its locks are taken, but not as it waits in a call to Windows.
+/// In `ntdll`, where locks are taken, but not waiting in a system call.
 fn mayLock(ntdll: CodeRange, ip: usize) bool {
     if (!ntdll.contains(ip) or ip - ntdll.start < 2) return false;
     const call: [2]u8 = @as(*const [2]u8, @ptrFromInt(ip - 2)).*;
@@ -288,7 +283,7 @@ const tests = struct {
         return x + 42;
     }
 
-    /// Up to two seconds, since a busy machine can be slow.
+    /// Up to two seconds, for slow machines.
     fn eventually(check: anytype, args: anytype) !void {
         for (0..2000) |_| {
             if (@call(.auto, check, args)) return;
@@ -423,7 +418,7 @@ const tests = struct {
     }
 
     test "collision in executing range" {
-        // `jmp $` spins in this page until it's patched to `ret`
+        // `jmp $` spins until it's patched to `ret`
         const page = try memory.allocAny(64);
         defer memory.free(page);
         _ = try memory.protect(@intFromPtr(page.ptr), page.len, .read_write_execute);

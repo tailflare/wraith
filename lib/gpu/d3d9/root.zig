@@ -30,12 +30,11 @@ pub fn check(hr: sys.Win32.Foundation.HRESULT) Failure!void {
     return error.Failed;
 }
 
-/// A constant's value.
 pub fn n(v: anytype) u32 {
     return @intCast(if (@typeInfo(@TypeOf(v)) == .@"enum") @backingInt(v) else v);
 }
 
-/// What `setPipeline` sets on both D3D8 and D3D9. `Api` is the one's bindings.
+/// The part of `setPipeline` D3D8 and D3D9 share.
 pub fn setFixed(comptime Api: type, d: anytype) void {
     for ([_]struct { Api.D3DRENDERSTATETYPE, u32 }{
         .{ .D3DRS_FILLMODE, n(Api.D3DFILLMODE.D3DFILL_SOLID) },
@@ -70,7 +69,7 @@ pub fn setFixed(comptime Api: type, d: anytype) void {
     }) |s| _ = d.SetTextureStageState(s[0], s[1], s[2]);
 }
 
-/// The frame about to be shown, which the caller releases.
+/// The frame about to be shown. The caller releases it.
 pub fn backOf(chain: *D.IDirect3DSwapChain9) Failure!*D.IDirect3DSurface9 {
     var out: *D.IDirect3DSurface9 = undefined;
     try check(chain.GetBackBuffer(0, .D3DBACKBUFFER_TYPE_MONO, &out));
@@ -83,36 +82,34 @@ pub fn queryOn(device: *D.IDirect3DDevice9, what: D.D3DQUERYTYPE) Failure!*D.IDi
     return out;
 }
 
-/// False if the GPU isn't there yet. `out` is null for one that only says that. Flushes, as presenting may not.
+/// False if the GPU isn't there yet. `out` is null for event queries. Flushes, as presenting may not.
 pub fn isTold(query: *D.IDirect3DQuery9, out: anytype) Failure!bool {
     const hr = query.GetData(out, if (@TypeOf(out) == @TypeOf(null)) 0 else @sizeOf(@typeInfo(@TypeOf(out)).pointer.child), D.D3DGETDATA_FLUSH);
     try check(hr);
-    // Not yet isn't a failure either
+    // Not being there yet isn't a failure
     return @backingInt(hr) == 0;
 }
 
 pub const Spots = @import("Spots.zig").Spots(D, Device, State.Targets);
 
-/// Everything's on the thread the game presents on. Before a reset, it's released.
+/// Only on the thread the game presents on. Release it before a reset.
 pub const Device = struct {
     a: std.mem.Allocator,
     shares: Shared.Shares(Device) = .{},
     marks: Shared.Marks(Device, Mark) = .{},
     device: *D.IDirect3DDevice9,
 
-    /// The game's, while a texture that can't be copied is drawn.
+    /// The game's state while we draw.
     state: State = .{},
 
-    /// Null till something's drawn.
     programs: ?Programs = null,
 
-    /// For what's to be drawn that shaders can't read.
+    /// For copying what shaders can't read.
     between: Source.Between = .{},
 
-    /// Those that aren't dropped.
     timings: std.ArrayList(*Times) = .empty,
 
-    /// With a reference of its own.
+    /// Holds a reference.
     pub fn create(a: std.mem.Allocator, device: *D.IDirect3DDevice9) Failure!*Device {
         const d = try a.create(Device);
         d.* = .{ .a = a, .device = device };
@@ -135,18 +132,18 @@ pub const Device = struct {
         return d.device == device;
     }
 
-    /// A `Shared` one there, or in memory for one with the game's own bytes.
+    /// In memory if it has the game's exact bytes.
     pub const Held = *D.IDirect3DSurface9;
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
         if (shape.native != 0) {
-            // Only some can be plain surfaces, and those the GPU doesn't have are only in scratch
+            // Not every format can be a plain surface, and ones the GPU lacks only work in scratch
             const texture = memoryOn(d.device, shape, .D3DPOOL_SYSTEMMEM) catch try memoryOn(d.device, shape, .D3DPOOL_SCRATCH);
             defer com.release(texture);
             return Source.levelOf(texture, 0);
         }
         const texture = try sharing.create(d.device, shape.size[0], shape.size[1], format.fromDxgi(shape.format), &x.handle);
-        // Its surface holds it
+        // The surface holds it
         defer com.release(texture);
         return Source.levelOf(texture, 0);
     }
@@ -178,15 +175,15 @@ pub const Device = struct {
         return d.marks.reached();
     }
 
-    /// The mark after all that's been shared, which it has the GPU start on.
+    /// Flushes, so the GPU starts on the copies.
     pub fn send(d: *Device) Failure!u64 {
         const at = try d.mark();
-        // Ours can't have it before it's all been sent
+        // Our device can't use them until they're flushed
         _ = try d.marks.waiting.items[d.marks.waiting.items.len - 1].isReached();
         return at;
     }
 
-    /// Copies `part` of a texture, or draws it where it can't be.
+    /// Copies it, or draws it if that's not possible.
     pub fn share(d: *Device, texture: root.Texture, part: Shared.Part, why: *root.Unsupported) Error!*Shared {
         try check(d.device.TestCooperativeLevel());
         var s: Source = try .of(texture, part, why);
@@ -204,12 +201,12 @@ pub const Device = struct {
         return to.it;
     }
 
-    /// In memory, with its own bytes. Fails if it can't be, or if a shared one has them too.
+    /// Copies its exact bytes to memory. Fails if a shared texture would have them too.
     fn shareAsIs(d: *Device, s: *Source) Failure!*Shared {
         const x = s.asIs(true) orelse return error.Failed;
         if (s.isOnGpu()) {
             if (format.toDxgi(s.format()) != null) return error.Failed;
-            // Only a target's can be had
+            // Only targets can be read back
             try d.toTexture(s);
         }
         const to = try d.shares.take(d, x.shape, x.of);
@@ -218,7 +215,7 @@ pub const Device = struct {
         return to.it;
     }
 
-    /// Copies one the GPU has to a target that's a texture.
+    /// Copies it into a target texture.
     fn toTexture(d: *Device, s: *Source) Failure!void {
         const between = try d.between.get(d.device, &s.desc, s.desc.Format);
         errdefer com.release(between);
@@ -228,26 +225,25 @@ pub const Device = struct {
         s.become(between, into);
     }
 
-    /// As `share`, of the frame about to be shown.
     pub fn shareFrame(d: *Device, chain: *D.IDirect3DSwapChain9, why: *root.Unsupported) Error!*Shared {
         const back = try backOf(chain);
         defer com.release(back);
         return d.share(.{ .handle = @intFromPtr(back), .states = .{ .all = .{ .access = 0 } } }, .{}, why);
     }
 
-    /// `to` is as big, and is `as`.
+    /// `to` is the same size, in format `as`.
     fn copy(d: *Device, s: *Source, to: *D.IDirect3DSurface9, as: D.D3DFORMAT) Failure!void {
         const cx = d.device;
         if (s.isDepth()) return d.copyDepth(s.surface.?, to, &s.desc);
         if (s.isAway()) try s.upload(cx) else if (s.surface) |from| {
-            // Which resolves a multisampled one
+            // This also resolves it
             if (as == s.desc.Format and com.ok(cx.StretchRect(from, null, to, null, .D3DTEXF_NONE))) return;
             if (s.texture == null) try d.toTexture(s);
         }
         try d.draw(s, to);
     }
 
-    /// The mean of a multisampled one's samples.
+    /// Averages the samples if it's multisampled.
     fn copyDepth(d: *Device, from: *D.IDirect3DSurface9, to: *D.IDirect3DSurface9, desc: *const D.D3DSURFACE_DESC) Failure!void {
         if (desc.MultiSampleType == .D3DMULTISAMPLE_NONE) return d.drawDepth(from, to, desc);
         var sampled: *D.IDirect3DSurface9 = undefined;
@@ -257,14 +253,13 @@ pub const Device = struct {
         try check(d.device.StretchRect(sampled, null, to, null, .D3DTEXF_NONE));
     }
 
-    /// Lets each `Times` that the GPU's done with be got, and frees those that were dropped.
+    /// Finishes `Times` the GPU is done with, and frees dropped ones.
     pub fn step(d: *Device) Failure!void {
         pending.step(&d.timings);
         d.between.tidy();
         try d.shares.step(d);
     }
 
-    /// Has the GPU start on what it's been given.
     pub fn sendOff(d: *Device) void {
         const q = queryOn(d.device, .D3DQUERYTYPE_EVENT) catch return;
         defer com.release(q);
@@ -276,20 +271,20 @@ pub const Device = struct {
         const theirs = try d.state.enter(d.device, target, desc.Width, desc.Height);
         defer {
             d.state.leave(d.device, &theirs);
-            // It'd keep what the game has set
+            // Or it holds on to what the game has set
             d.state.letGo();
         }
         try depth.draw(D, d.device, surface, target, desc.Width, desc.Height);
     }
 
-    /// Fills `target` with a level of the same size, whatever its format.
+    /// `target` has the same size, in any format.
     fn draw(d: *Device, s: *const Source, target: *D.IDirect3DSurface9) Failure!void {
         const cx = d.device;
         if (d.programs == null) d.programs = try .init(cx);
         const theirs = try d.state.enter(cx, target, s.desc.Width, s.desc.Height);
         defer {
             d.state.leave(cx, &theirs);
-            // It'd keep what the game has set
+            // Or it holds on to what the game has set
             d.state.letGo();
         }
         for ([_]D.D3DRENDERSTATETYPE{ .D3DRS_SCISSORTESTENABLE, .D3DRS_ALPHABLENDENABLE, .D3DRS_WRAP0 }) |x| _ = cx.SetRenderState(x, 0);
@@ -310,12 +305,12 @@ pub const Device = struct {
             .{ .D3DSAMP_MAXMIPLEVEL, 0 },
             .{ .D3DSAMP_SRGBTEXTURE, 0 },
         }) |x| _ = cx.SetSamplerState(at, x[0], x[1]);
-        // Size 4
+        // Texture coordinates of size 4
         try check(cx.SetFVF(D.D3DFVF_XYZ | D.D3DFVF_TEX1 | (2 << 16)));
         try check(cx.SetVertexShader(d.programs.?.vs));
         try check(cx.SetPixelShader(d.programs.?.ps[@backingInt(s.kind)]));
         try check(cx.SetTexture(at, s.texture));
-        // Pixels are at whole numbers, half a pixel off
+        // Pixel centers are at whole numbers, half a pixel off
         const left = -1 - 1 / @as(f32, @floatFromInt(s.desc.Width));
         const top = 1 + 1 / @as(f32, @floatFromInt(s.desc.Height));
         var corners: [4]Shaders.Corner = undefined;
@@ -326,12 +321,11 @@ pub const Device = struct {
         const began = com.ok(cx.BeginScene());
         defer if (began) {
             _ = cx.EndScene();
-        };
+        }
         try check(cx.DrawPrimitiveUP(.D3DPT_TRIANGLESTRIP, 2, &corners, @sizeOf(Shaders.Corner)));
     }
 };
 
-/// What `Device.draw` draws with.
 const Programs = struct {
     vs: *D.IDirect3DVertexShader9,
 
@@ -360,7 +354,7 @@ const Programs = struct {
     }
 };
 
-/// Tells once the GPU's done with what came before it.
+/// Tells when the GPU is done with everything before it.
 const Mark = struct {
     query: *D.IDirect3DQuery9,
 
@@ -402,7 +396,7 @@ const timed = @import("../timing.zig").Timing(Device, struct {
     }
 
     pub const Speed = struct {
-        /// Whether they can't be compared.
+        /// Tells if the timestamps can't be compared.
         apart: Query,
 
         frequency: Query,

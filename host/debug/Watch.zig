@@ -1,4 +1,4 @@
-//! Records what uses memory, or what an instruction uses, with a debug register. Exceptions count hits, so the table is allocated ahead.
+//! Records what accesses memory, or what an instruction accesses, with a debug register. Exceptions count hits, so the table is allocated ahead.
 
 const Watch = @This();
 
@@ -39,7 +39,7 @@ seen: atomic.Value(u32) = .init(0),
 
 pub const Error = error{ OutOfMemory, NoneFree, CantInstall, Unreadable, InvalidInstruction };
 
-/// What writes or reads `size` bytes at `address`, or as many as a register covers.
+/// As many of `size` bytes as a debug register covers.
 pub fn onMemory(a: std.mem.Allocator, address: usize, size: usize, kind: Kind) Error!*Watch {
     const len = registers.lengthFor(address, size);
     if (!os.memory.isReadable(address, len)) return error.Unreadable;
@@ -49,7 +49,7 @@ pub fn onMemory(a: std.mem.Allocator, address: usize, size: usize, kind: Kind) E
     }, address);
 }
 
-/// What the instruction at `address` uses.
+/// The memory it accesses.
 pub fn onInstruction(a: std.mem.Allocator, address: usize) Error!*Watch {
     var what: What = .{ .instruction = .{ .address = address, .bytes = undefined, .len = insn.max_len } };
     const i = &what.instruction;
@@ -73,12 +73,12 @@ fn start(a: std.mem.Allocator, what: What, size: u8, when: registers.When, addre
     return w;
 }
 
-/// Frees its register. What it found stays.
+/// The results stay.
 pub fn stop(w: *Watch) void {
     w.lock.lock();
     const slot = w.slot;
     w.slot = null;
-    // `tick` is under the registers' lock and takes ours
+    // `tick` holds the registers' lock and takes ours
     w.lock.unlock();
     if (slot) |s| registers.release(s);
 }
@@ -99,7 +99,7 @@ pub fn clear(w: *Watch) void {
     w.missed.store(0, .monotonic);
 }
 
-/// The uses, one per instruction or address, oldest first, allocated with `a`.
+/// Oldest first, one per instruction or address. Allocated with `a`.
 pub fn uses(w: *Watch, a: std.mem.Allocator) error{OutOfMemory}![]W.WatchUse {
     w.lock.lock();
     defer w.lock.unlock();
@@ -128,7 +128,7 @@ pub fn uses(w: *Watch, a: std.mem.Allocator) error{OutOfMemory}![]W.WatchUse {
     return out;
 }
 
-/// Null for one a watch for reads isn't for.
+/// Null for writes in a watch for reads.
 fn useOf(w: *Watch, e: *Entry) ?W.WatchUse {
     var use: W.WatchUse = .{
         .instruction = .from(null),
@@ -159,7 +159,7 @@ fn useOf(w: *Watch, e: *Entry) ?W.WatchUse {
                 use.writes = by.writes;
                 if (by.end > m.address) use.size = @intCast(by.end - m.address);
             }
-            // The next bytes belong to something else
+            // Drop the bytes after it
             if (use.size < 8) use.value &= (@as(u64, 1) << @intCast(use.size * 8)) - 1;
         },
     }
@@ -171,11 +171,11 @@ const By = struct {
     reads: bool,
     writes: bool,
 
-    /// The end of the memory it used, or 0 if unknown.
+    /// 0 if unknown.
     end: usize = 0,
 };
 
-/// The instruction that ends at `next` and used the memory: of several, the one nearby code most often decodes to.
+/// Of several that fit, the one nearby code decodes to most.
 fn instructionBefore(next: usize, cpu: *const asm_.Cpu, address: usize, size: usize, kind: Kind) ?By {
     var bytes: [32 + insn.max_len]u8 = undefined;
     var back: usize = 32;
@@ -191,7 +191,7 @@ fn instructionBefore(next: usize, cpu: *const asm_.Cpu, address: usize, size: us
 /// As `instructionBefore`, from the `code` before `next`.
 fn before(code: []const u8, next: usize, cpu: *const asm_.Cpu, address: usize, size: usize, kind: Kind) ?By {
     const begins = next - code.len;
-    // How many places to start from land on one this long
+    // How many start positions lead to each length
     var landed: [insn.max_len + 1]u8 = @splat(0);
     for (0..code.len) |from| {
         var at = from;
@@ -217,7 +217,7 @@ fn before(code: []const u8, next: usize, cpu: *const asm_.Cpu, address: usize, s
     for (landed[1..], 1..) |times, len| {
         if (times == 0) continue;
         const x = asm_.disasm.decode(code[code.len - len ..], next - len) orelse continue;
-        // Some instructions use memory implicitly, like a push. Those go after the rest
+        // Implicit memory use, like a push, goes last
         const says = if (kind == .writes) x.writes_memory else x.reads_memory or x.writes_memory;
         const score = times + if (says) @as(u8, 64) else 0;
         if (score <= most) continue;
@@ -249,7 +249,7 @@ fn hit(ctx: *anyopaque, e: *exceptions.Event) void {
     }
 }
 
-/// The watched value, and the bytes after it, as more may have been used.
+/// With the bytes after it, as more may be accessed.
 fn valueAt(address: usize) u64 {
     var value: u64 = 0;
     // The next page may not be readable
@@ -258,7 +258,7 @@ fn valueAt(address: usize) u64 {
     return value;
 }
 
-/// Runs often, outside of hits, so there's space before it's needed.
+/// Runs outside of hits, to grow the table in time.
 fn tick(ctx: *anyopaque) void {
     const w: *Watch = @ptrCast(@alignCast(ctx));
     w.lock.lock();
@@ -281,7 +281,7 @@ fn swap(w: *Watch, table: *Table) *Table {
 const first_room = 1024;
 
 const Entry = struct {
-    /// Where the thread was just after, or the memory used. 0 if it's free.
+    /// The address after the instruction, or the memory. 0 if free.
     key: atomic.Value(usize) = .init(0),
 
     times: atomic.Value(u64) = .init(0),
@@ -289,7 +289,7 @@ const Entry = struct {
     /// The rest is there.
     filled: atomic.Value(bool) = .init(false),
 
-    /// Someone has the rest. A hit that finds it so only counts.
+    /// A hit is writing the rest. Others only count.
     busy: atomic.Value(bool) = .init(false),
 
     order: u32 = 0,
@@ -300,7 +300,7 @@ const Entry = struct {
     thread: u32 = 0,
     cpu: asm_.Cpu = undefined,
 
-    /// For memory, the instruction, once it's been looked for.
+    /// It was looked up, for memory watches.
     told: bool = false,
 
     by: ?By = null,
@@ -319,7 +319,7 @@ const Entry = struct {
     }
 };
 
-/// Found by key, a hit taking a free one without a lock.
+/// By key. Hits claim free entries without a lock.
 const Table = struct {
     /// A power of two.
     entries: []Entry,
@@ -342,7 +342,7 @@ const Table = struct {
         a.destroy(t);
     }
 
-    /// Null if it's new and the table is full, which `w` counts.
+    /// Null if the table is full, which `w` counts.
     fn at(t: *Table, w: *Watch, key: usize) ?*Entry {
         const mask = t.entries.len -% 1;
         var i: usize = @truncate(std.hash.int(@as(u64, key)));
@@ -352,7 +352,7 @@ const Table = struct {
             const now = e.key.load(.acquire);
             if (now == key) return e;
             if (now != 0) continue;
-            // Some stay free, so looking for one is quick
+            // Leave some free, so lookups stay fast
             if (t.used.load(.monotonic) * 4 >= t.entries.len * 3) break;
             if (e.key.cmpxchgStrong(0, key, .acq_rel, .acquire)) |other| {
                 if (other == key) return e;
@@ -366,7 +366,7 @@ const Table = struct {
         return null;
     }
 
-    /// Adds another table's, which no hit is in.
+    /// From an old table, which no hit uses.
     fn take(t: *Table, w: *Watch, old: *const Entry) void {
         const e = t.at(w, old.key.raw) orelse return;
         _ = e.times.fetchAdd(old.times.raw, .monotonic);
@@ -451,7 +451,7 @@ const tests = struct {
         var cpu: asm_.Cpu = std.mem.zeroes(asm_.Cpu);
         const address = 0x10000;
         if (asm_.bits == 64) cpu.rax = address else cpu.eax = address;
-        // movss xmm0, [..], then movss [rax], xmm0, which end in bytes that decode as test dword [rax], 0x110ff3
+        // The last bytes also decode as test dword [rax], 0x110ff3
         const code = [_]u8{ 0x90, 0x90, 0x90, 0xf3, 0x0f, 0x10, 0x05, 0xe0, 0xa4, 0xf7, 0x00, 0xf3, 0x0f, 0x11, 0x00 };
         for ([_]Kind{ .writes, .reads }) |kind| {
             const by = before(&code, 0x20000, &cpu, address, 4, kind).?;
@@ -474,7 +474,7 @@ const tests = struct {
         try testing.expect(all[0].reads and !all[0].writes);
     }
 
-    /// The first instruction from `from` that writes memory, other than the stack.
+    /// The first that writes memory other than the stack.
     fn storeIn(from: usize) !usize {
         var at = from;
         for (0..64) |_| {

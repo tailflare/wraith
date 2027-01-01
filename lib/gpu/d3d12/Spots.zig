@@ -1,4 +1,4 @@
-//! Adds which pixels each D3D12 draw writes to its lists, in the game's own list, by drawing it again into a target of ours, or a copy of the depth if it writes no color.
+//! Adds which pixels each D3D12 draw writes to `Lists`, by drawing it again in the game's own list, into our target or a copy of the depth.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,17 +24,16 @@ const made = d3d12.made;
 const move = d3d12.move;
 const Spots = @This();
 
-/// Where the shaders have each. Every one of `csSpots`' variants is alike.
+/// The bindings are the same for every `csSpots` variant.
 const At = root.shaders.dxil.csSpotsDepthAt;
 
-/// Its signature's parameters.
 const Parameter = enum(u32) { lists, views };
 
 const constants = @sizeOf(Shaders.Lists) / 4;
 
 pub const most_targets = D.D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
 
-/// Of what's drawn into, which starts at 1.
+/// Our targets start at 1.
 pub const format: FORMAT = .DXGI_FORMAT_R8_UNORM;
 
 const all_parts = D.D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
@@ -47,29 +46,29 @@ const for_shaders: D.D3D12_DESCRIPTOR_HEAP_TYPE = .D3D12_DESCRIPTOR_HEAP_TYPE_CB
 a: std.mem.Allocator,
 refs: os.atomic.Value(u32) = .init(1),
 
-/// One reference is its own.
+/// Holds a reference.
 device: *d3d12.Device,
 
 lists: *Lists,
 
-/// The device's mark once they're empty.
+/// The device's mark after clearing the lists.
 cleared: u64 = 0,
 
-/// Their texture, which is in the common state between lists.
+/// The lists' texture, in the common state between command lists.
 into: *Resource,
 
-/// It alone, for clearing: what shaders see, then the same where they don't.
+/// For clearing `into`: a heap shaders can see, and one they can't.
 views: [2]*Heap,
 
 signature: *D.ID3D12RootSignature,
 
-/// For one sample a pixel and for more, of what's drawn, then the same of depths.
+/// Colors with one sample and with more, then the same for depths.
 packs: [4]*D.ID3D12PipelineState,
 
-/// For what follows, as a game records on any thread.
+/// Guards the fields below, as games record on any thread.
 lock: os.sync.Mutex = .{},
 
-/// What's drawn into, one of each shape. Lists run one after another, and leave them as they were.
+/// One of each shape. Lists run one after another, and leave them as they were.
 canvases: std.ArrayList(Canvas) = .empty,
 
 depths: std.ArrayList(Depths) = .empty,
@@ -80,10 +79,10 @@ const Canvas = struct {
     shape: Shape,
     texture: *Resource,
 
-    /// It, then nothing.
+    /// The texture, then an empty one.
     targets: *Heap,
 
-    /// It, nothing, then the lists.
+    /// The texture, an empty one, then the lists.
     views: *Heap,
 
     fn drop(c: *const Canvas) void {
@@ -97,12 +96,12 @@ const Depths = struct {
     shape: Shape,
     format: FORMAT,
 
-    /// One that's drawn into, and one as it was before.
+    /// The one to draw into, and a copy from before the draw.
     textures: [2]*Resource,
 
     target: *Heap,
 
-    /// Both, then the lists.
+    /// Both textures, then the lists.
     views: *Heap,
 
     fn drop(x: *const Depths) void {
@@ -112,7 +111,6 @@ const Depths = struct {
     }
 };
 
-/// With its lists empty.
 pub fn create(a: std.mem.Allocator, d: *d3d12.Device, room: Lists.Room) root.Error!*Spots {
     const code = root.shaders.dxil;
     const s = try a.create(Spots);
@@ -148,7 +146,7 @@ pub fn hold(s: *Spots) *Spots {
     return s;
 }
 
-/// Lets go of a reference. The game's lists hold what they use of it. Any thread.
+/// The game's lists hold what they use of it. Any thread.
 pub fn drop(s: *Spots) void {
     if (s.refs.fetchSub(1, .acq_rel) != 1) return;
     for (s.canvases.items) |*c| c.drop();
@@ -157,14 +155,14 @@ pub fn drop(s: *Spots) void {
     s.depths.deinit(s.a);
     for (s.packs) |x| com.release(x);
     com.release(s.signature);
-    // They may still be being cleared
+    // The GPU may still be clearing them
     for ([_]*anyopaque{ s.views[0], s.views[1], s.into }) |x| s.device.retire(x);
     s.lists.release();
     s.device.drop();
     s.a.destroy(s);
 }
 
-/// Empties its lists, for what's submitted from here. On the thread the game presents on.
+/// For everything submitted from here on. On the thread the game presents on.
 pub fn clear(s: *Spots) Failure!void {
     const d = s.device;
     s.lists.clear();
@@ -181,12 +179,12 @@ pub fn clear(s: *Spots) Failure!void {
     s.cleared = try d.submit(c);
 }
 
-/// Waits till its lists are empty, for what runs on another queue. False if they aren't in time.
+/// Waits until the lists are empty, for work on another queue.
 pub fn settle(s: *Spots) bool {
     return s.device.waitFor(s.cleared, d3d12.Device.patience);
 }
 
-/// Has a copy of what's been added in the lists, in what the device sends next.
+/// Copies what was added into the lists, with the device's next `send`.
 pub fn finish(s: *Spots) root.Error!void {
     var why: root.Unsupported = undefined;
     s.lists.it = try s.device.share(null, .{ .handle = @intFromPtr(s.into), .states = .{ .all = .{ .access = 0 } } }, .{}, null, &why);
@@ -288,7 +286,7 @@ fn describe(shape: Shape, as: FORMAT) D.D3D12_RESOURCE_DESC {
     return .{ .Dimension = .D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = shape.width, .Height = shape.height, .DepthOrArraySize = @intCast(shape.layers), .MipLevels = 1, .Format = as, .SampleDesc = .{ .Count = shape.samples, .Quality = shape.quality } };
 }
 
-/// Shaders only see one of what they read.
+/// Shaders can only use one such heap at a time.
 fn heapOf(device: *D.ID3D12Device, kind: D.D3D12_DESCRIPTOR_HEAP_TYPE, count: u32) Failure!*Heap {
     return heapSeen(device, kind, count, kind == for_shaders);
 }
@@ -302,7 +300,7 @@ fn after(device: *D.ID3D12Device, kind: D.D3D12_DESCRIPTOR_HEAP_TYPE, at: Handle
     return .{ .ptr = at.ptr + device.GetDescriptorHandleIncrementSize(kind) };
 }
 
-/// Has `at` show the first layer.
+/// Makes `at` a view of the first layer.
 fn show(device: *D.ID3D12Device, texture: ?*Resource, as: FORMAT, shape: Shape, at: Handle) void {
     var view: D.D3D12_SHADER_RESOURCE_VIEW_DESC = .{ .Format = as, .Shader4ComponentMapping = D.D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING };
     if (shape.samples > 1) {
@@ -315,8 +313,8 @@ fn show(device: *D.ID3D12Device, texture: ?*Resource, as: FORMAT, shape: Shape, 
     device.CreateShaderResourceView(texture, &view, at);
 }
 
-/// Adds what the draw that `again.run()` does would write. `pipeline` is the game's, but draws 0 into only `place`, of `format`.
-/// `holder.hold` holds an object for as long as `list` can be run. The list's pipeline, targets, heaps and computing aren't put back.
+/// Adds what the draw in `again.run()` would write. `pipeline` is the game's, but writes 0 to target `place` only, in `format`.
+/// `holder.hold` holds an object while `list` can run. The list's pipeline, targets, heaps and compute state aren't put back.
 pub fn add(s: *Spots, list: *List, holder: anytype, shape: Shape, pipeline: *D.ID3D12PipelineState, place: usize, depth: ?Handle, again: anytype) root.Error!Added {
     const canvas = try s.canvasOf(shape);
     try s.holdAll(holder);
@@ -337,10 +335,10 @@ pub fn add(s: *Spots, list: *List, holder: anytype, shape: Shape, pipeline: *D.I
     return added;
 }
 
-/// A part of a depth that's drawn into: its place there, and in a copy.
+/// A part of a depth: its index there, and in the copy.
 pub const Part = struct { from: u32, to: u32, way: Move };
 
-/// As `add`, for a draw that only writes `from`, with the game's pipeline set.
+/// For a draw that only writes the depth `from`. The game's pipeline must be set.
 pub fn addDepth(s: *Spots, list: *List, holder: anytype, shape: Shape, from: *Resource, parts: []const Part, again: anytype) root.Error!Added {
     const its = from.GetDesc();
     if (!its.Flags.D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) return error.Unsupported;
@@ -377,7 +375,7 @@ fn holdAll(s: *Spots, holder: anytype) !void {
     try holder.hold(s.into);
 }
 
-/// Adds what `views` show: what was drawn, or a depth as it was drawn and before.
+/// `views` are what was drawn, or a depth after the draw and before it.
 fn pack(s: *Spots, list: *List, shape: Shape, views: *Heap, is_depth: bool) root.Error!Added {
     var it = try s.lists.add(shape.width, shape.height, shape.samples);
     var heap = views;

@@ -47,7 +47,7 @@ pub fn shoot(a: std.mem.Allocator, io: std.Io, path: []const u8, o: Options) !vo
             const part = @min(@as(f32, @floatFromInt(i + o.hovered - o.frames - 10)) / 10, 1);
             surface.mouse(from.lerp(to, part).scale(o.scale));
             surface.button(.left, true);
-        };
+        }
         if (o.press) |b| for ([_]usize{ 10, 12 }, [_]bool{ true, false }) |after, down| if (i + o.hovered == o.frames + after) surface.button(b, down);
         surface.begin(w, h, o.scale, 1.0 / 60.0);
         o.draw.func(o.draw.ctx, &surface);

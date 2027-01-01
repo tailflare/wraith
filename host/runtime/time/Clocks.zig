@@ -1,4 +1,4 @@
-//! What the game reads the time from, hooked to count its reads. The host's own go round the hooks.
+//! The game's time functions, hooked to count reads. The host's own calls skip the hooks.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -22,10 +22,10 @@ loads: ?*os.Loads = null,
 const Clock = struct {
     is: W.Clock,
 
-    /// Raised by the code in its hooks, so it's on no page that has code.
+    /// Raised by code in the hooks, so it isn't on a page with code.
     reads: os.atomic.Value(u64) align(std.atomic.cache_line) = .init(0),
 
-    /// Once all of its functions are.
+    /// True once all of its functions are hooked.
     hooked: os.atomic.Value(bool) = .init(false),
 
     hooks: [4]?*Hook = @splat(null),
@@ -37,7 +37,7 @@ const Function = struct {
     name: []const u8,
 };
 
-/// Each is separate code, as counting one that calls another would count twice.
+/// Each has its own code, as one that calls another would count twice.
 const functions = [_]Function{
     .{ .clock = .counter, .dll = "ntdll.dll", .name = "RtlQueryPerformanceCounter" },
     .{ .clock = .ticks, .dll = "kernelbase.dll", .name = "GetTickCount" },
@@ -50,7 +50,7 @@ const functions = [_]Function{
 
 const winmm = "winmm.dll";
 
-/// Hooks them all. Ones that fail are logged and not counted.
+/// Logs the ones that fail, and doesn't count them.
 pub fn create(a: std.mem.Allocator) error{OutOfMemory}!*Clocks {
     const c = try a.create(Clocks);
     c.* = .{ .a = a, .clocks = .{ .{ .is = .counter }, .{ .is = .ticks }, .{ .is = .multimedia }, .{ .is = .sleep } } };
@@ -58,7 +58,7 @@ pub fn create(a: std.mem.Allocator) error{OutOfMemory}!*Clocks {
         var all = clock.is != .multimedia;
         for (functions) |f| if (f.clock == clock.is) {
             if (!add(clock, os.module.findBase(f.dll), f)) all = false;
-        };
+        }
         clock.hooked.store(all, .release);
     }
     c.loads = os.Loads.create(a, c, &.{.{ .name = winmm, .ready = hookMultimedia }}) catch |err| no: {
@@ -68,17 +68,17 @@ pub fn create(a: std.mem.Allocator) error{OutOfMemory}!*Clocks {
     return c;
 }
 
-/// Puts them back. False if a thread never left one, and then this stays.
+/// Removes the hooks. False if a thread never left one, and then this stays allocated.
 pub fn destroy(c: *Clocks) bool {
     if (c.loads) |l| l.destroy();
-    // First, so none of our threads are heading into what's being removed
+    // First, so none of our threads enter what's being removed
     os.time.counter.store(os.time.realCounter, .release);
     os.time.tick_count.store(os.time.realTicks, .release);
     os.thread.sleep.store(os.thread.realSleep, .release);
     var clear = true;
     for (&c.clocks) |*clock| for (clock.hooks) |h| if (h) |x| {
         if (!x.destroy()) clear = false;
-    };
+    }
     if (clear) c.a.destroy(c);
     return clear;
 }
@@ -90,7 +90,7 @@ pub fn infos(c: *const Clocks, a: std.mem.Allocator) error{OutOfMemory}![]W.Cloc
     return out;
 }
 
-/// On the thread `loads` has.
+/// Runs on the thread of `loads`.
 fn hookMultimedia(ctx: *anyopaque, base: usize) void {
     const c: *Clocks = @ptrCast(@alignCast(ctx));
     const clock = for (&c.clocks) |*x| {
@@ -99,7 +99,6 @@ fn hookMultimedia(ctx: *anyopaque, base: usize) void {
     clock.hooked.store(add(clock, base, .{ .clock = .multimedia, .dll = winmm, .name = "timeGetTime" }), .release);
 }
 
-/// False if it can't be hooked.
 fn add(c: *Clock, base: ?usize, f: Function) bool {
     const at = os.module.findExport(base orelse return missing(f), f.name) orelse return missing(f);
     const h = Hook.createInject(at, .{ .context = c, .build = count }, .{}, .{ .name = "Wraith" }) catch |err| {
@@ -149,7 +148,7 @@ fn count(context: ?*anyopaque, _: Hook.InjectSite, out: []u8) anyerror!usize {
 const tests = struct {
     const testing = std.testing;
 
-    /// The game's export, even if the host's are redirected.
+    /// The game's export, even if the host's own calls are redirected.
     fn exported(comptime T: type, dll: []const u8, name: []const u8) !T {
         return @ptrFromInt(os.module.findExport(os.module.findBase(dll) orelse return error.NotLoaded, name) orelse return error.NoExport);
     }
@@ -167,7 +166,7 @@ const tests = struct {
         defer if (!done) {
             _ = c.destroy();
             _ = hook.deinit();
-        };
+        }
         for (&c.clocks) |*clock| try testing.expect(clock.hooked.load(.acquire));
 
         const counter = try exported(*const fn (*i64) callconv(.winapi) i32, "kernel32.dll", "QueryPerformanceCounter");
@@ -176,7 +175,7 @@ const tests = struct {
         const sleep = try exported(*const fn (u32) callconv(.winapi) void, "kernel32.dll", "Sleep");
         const multimedia = try exported(*const fn () callconv(.winapi) u32, winmm, "timeGetTime");
 
-        // Other threads of the test's may read them too, so at least as many
+        // The test's other threads may read them too, so at least as many
         const was = readsOf(c, .counter);
         var first: i64 = 0;
         var last: i64 = 0;

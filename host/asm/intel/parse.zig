@@ -100,7 +100,7 @@ fn instructionAt(c: *Cursor) Error!Instruction {
     return insn;
 }
 
-/// `fstsw` for `fnstsw`, and the others that wait first.
+/// Wait first, like `fstsw` for `fnstsw`.
 fn waiting(word: []const u8) ?root.Mnemonic {
     inline for (.{ "stsw", "stcw", "init", "clex", "save", "stenv" }) |name| {
         if (std.ascii.eqlIgnoreCase(word, "f" ++ name)) return .named("fn" ++ name);
@@ -406,7 +406,7 @@ fn sizeOf(word: []const u8) ?u16 {
     return null;
 }
 
-/// The line up to a `//` or `;` comment outside quotes.
+/// Cuts a `//` or `;` comment outside quotes.
 fn withoutComment(text: []const u8) []const u8 {
     var quote: ?u8 = null;
     for (text, 0..) |ch, i| {
@@ -430,7 +430,7 @@ fn isHex(text: []const u8) bool {
     return true;
 }
 
-/// Says a name wasn't found, with a hint if it looks like hex.
+/// Hints if it looks like hex.
 pub fn unknownName(diagnostic: ?*Diagnostic, line_number: u32, word: []const u8) Error {
     const digits = if (word.len > 1 and (word[word.len - 1] == 'h' or word[word.len - 1] == 'H')) word[0 .. word.len - 1] else word;
     if (isHex(digits)) {
@@ -497,7 +497,6 @@ const Cursor = struct {
         return self.s[start..end];
     }
 
-    /// Null if this isn't a number.
     fn number(self: *Cursor) Error!?u64 {
         if (self.i >= self.s.len or !std.ascii.isDigit(self.s[self.i])) return null;
         const start = self.i;

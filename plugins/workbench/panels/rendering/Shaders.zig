@@ -147,7 +147,7 @@ pub fn build(p: *Shaders, a: std.mem.Allocator, ui_: Ui.View) !void {
     p.rows.copying(ui_, p.shared.keys.panel.now.copy);
     if (one) |x| if (x.what.hash != 0) {
         ui_.command("Copy hash", &.{}, try lib_view.handlers.press(a, Shared.copy, .{ p.shared, names.hashOf(a, &x.what) }));
-    };
+    }
 }
 
 fn keyOf(s: *const W.SeenShader) u64 {
@@ -182,7 +182,7 @@ fn copy(p: *Shaders) !void {
             for (t.uses) |pass| for (pass.shaders) |u| {
                 sums[u.of].draws += u.draws;
                 sums[u.of].nanos += u.nanos;
-            };
+            }
             for (t.shaders, sums) |*s, sum| try p.add(s, sum.draws, sum.nanos);
         },
         .loaded => {

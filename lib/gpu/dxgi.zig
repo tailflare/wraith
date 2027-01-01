@@ -1,4 +1,4 @@
-//! What the Direct3D APIs have in common.
+//! What the Direct3D APIs share.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,18 +20,18 @@ pub fn check(hr: sys.Win32.Foundation.HRESULT) root.Failure!void {
     };
 }
 
-/// Like `BC7_UNORM`. Empty for one that has none.
+/// Like `BC7_UNORM`. Empty if it has no name.
 pub fn nameOf(format: FORMAT) []const u8 {
     const name = std.enums.tagName(FORMAT, format) orelse return "";
     return name["DXGI_FORMAT_".len..];
 }
 
-/// A view that encodes to sRGB when drawn on.
+/// A view of it encodes to sRGB when drawn on.
 pub fn isSrgb(format: FORMAT) bool {
     return plain(format) != format;
 }
 
-/// `format`, without decoding it when it's read.
+/// `format` without sRGB decoding.
 pub fn plain(format: FORMAT) FORMAT {
     return switch (format) {
         .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => .DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -45,7 +45,7 @@ pub fn plain(format: FORMAT) FORMAT {
     };
 }
 
-/// The one its views can be sRGB or not with, where there's a choice.
+/// The format that allows both sRGB and plain views, if there is one.
 pub fn typeless(format: FORMAT) FORMAT {
     return switch (format) {
         .DXGI_FORMAT_R8G8B8A8_UNORM => .DXGI_FORMAT_R8G8B8A8_TYPELESS,
@@ -62,7 +62,7 @@ pub fn isBlocks(format: FORMAT) bool {
     return std.mem.startsWith(u8, nameOf(format), "BC");
 }
 
-/// What shaders read of a view that's `format`.
+/// What shaders read from a view.
 pub const Kind = enum(u2) { color, depth, uint, sint };
 
 pub fn kindOf(view: FORMAT) Kind {
@@ -73,14 +73,13 @@ pub fn kindOf(view: FORMAT) Kind {
     };
 }
 
-/// How a shader reads a texture's bytes as they are, sRGB being left encoded.
+/// How shaders read a texture's bytes, with sRGB left encoded.
 pub const Seen = struct {
-    /// Of a copy, whose view can be `view`.
+    /// The copy's format, which allows `view`.
     copy: FORMAT,
 
     view: FORMAT,
 
-    /// Null for one that has no picture.
     pub fn of(f: FORMAT) ?Seen {
         switch (f) {
             .DXGI_FORMAT_R32G8X24_TYPELESS, .DXGI_FORMAT_D32_FLOAT_S8X24_UINT, .DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS => return .{ .copy = .DXGI_FORMAT_R32G8X24_TYPELESS, .view = .DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS },
@@ -91,12 +90,12 @@ pub const Seen = struct {
         }
         const view = plain(typedOf(f));
         const name = nameOf(view);
-        // What D3D's own video formats and the like would need
+        // Video formats and the like need more than this
         if (std.mem.findScalar(u8, name, '_') == null or std.mem.endsWith(u8, name, "_TYPELESS")) return null;
         return .{ .copy = typeless(view), .view = view };
     }
 
-    /// What one with no type most likely has.
+    /// The most likely format for a typeless one.
     fn typedOf(f: FORMAT) FORMAT {
         return switch (f) {
             .DXGI_FORMAT_R32G32B32A32_TYPELESS => .DXGI_FORMAT_R32G32B32A32_FLOAT,
@@ -122,20 +121,19 @@ pub const Seen = struct {
     }
 };
 
-/// What's copied out of a texture, whose depth is made R32 or R16.
+/// The bytes copied from a texture. Depths become R32 or R16.
 pub const Form = union(enum) {
     plain: root.Format,
 
     /// 24 bits of depth under 8 of anything.
     depth24,
 
-    /// 32 bits of depth, with 32 more of its stencil after them on what doesn't keep the two apart.
+    /// 32 bits of depth, then 32 of stencil if the API doesn't split them.
     depth32,
 
-    /// BGRA whose alpha is left over.
+    /// BGRA with unused alpha.
     solid,
 
-    /// Null for one that can't be read.
     pub fn of(f: FORMAT) ?Form {
         return switch (f) {
             .DXGI_FORMAT_R32G8X24_TYPELESS, .DXGI_FORMAT_D32_FLOAT_S8X24_UINT, .DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS => .depth32,
@@ -154,10 +152,10 @@ pub const Form = union(enum) {
         };
     }
 
-    /// Makes `pixels`, as copied, what `format` says.
+    /// Turns copied `pixels` into what `format` says.
     pub fn finish(f: Form, pixels: []u8) void {
         if (f == .depth24 or f == .solid) for (std.mem.bytesAsSlice(u32, pixels)) |*p| {
             p.* = if (f == .solid) p.* | 0xFF000000 else @bitCast(@as(f32, @floatFromInt(p.* & 0xFFFFFF)) / 0xFFFFFF);
-        };
+        }
     }
 };

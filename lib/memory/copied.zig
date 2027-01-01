@@ -1,8 +1,8 @@
-//! Copies of borrowed values, with Skry's types or Zig's.
+//! Copies borrowed values, Skry's or Zig's.
 
 const std = @import("std");
 
-/// `x`, and what its text and lists point at, with `a`. What other pointers do isn't.
+/// Copies `x` with its text and lists, in `a`, but not what other pointers point at.
 pub fn copied(a: std.mem.Allocator, x: anytype) error{OutOfMemory}!@TypeOf(x) {
     const T = @TypeOf(x);
     switch (@typeInfo(T)) {
@@ -23,7 +23,7 @@ pub fn copied(a: std.mem.Allocator, x: anytype) error{OutOfMemory}!@TypeOf(x) {
         const to = try a.dupe(Elem, x.slice());
         if (@typeInfo(Elem) == .@"struct") for (to) |*item| {
             item.* = try copied(a, item.*);
-        };
+        }
         return .from(to);
     }
     // A union holds what its tag says

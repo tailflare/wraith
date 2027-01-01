@@ -41,7 +41,7 @@ pub const DebugRegisters = struct {
 pub const Event = struct {
     ctx: *context.CONTEXT,
 
-    /// Restored after it's handled.
+    /// Restored after handling.
     debug: DebugRegisters = .{},
 
     /// Raised while handling another, like when reading watched memory. Ignored.
@@ -97,7 +97,7 @@ fn vectored(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
         const watched = registers.raised(&e);
         if (points.raised(ctx, trapped)) e.debug.status &= ~step_bit else if (!watched and !registers.isLate(&e)) return Debug.EXCEPTION_CONTINUE_SEARCH;
     }
-    // They may have changed since this thread had its own read, or while it was stopped
+    // They may have changed meanwhile
     const now = registers.current();
     e.debug.address = now.address;
     e.debug.control = now.control;
@@ -107,5 +107,5 @@ fn vectored(info: *Debug.EXCEPTION_POINTERS) callconv(.winapi) i32 {
     return if (e.debug.status & step_bit != 0) Debug.EXCEPTION_CONTINUE_SEARCH else Debug.EXCEPTION_CONTINUE_EXECUTION;
 }
 
-/// DR6's for a step with the trap flag.
+/// DR6's bit for a step.
 const step_bit: usize = 1 << 14;

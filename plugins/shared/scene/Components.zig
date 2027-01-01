@@ -40,7 +40,7 @@ pub fn buttons(p: *Components, ui: Ui.View) void {
     for (e.components) |*x| if (e.isHidden(x.name.slice())) {
         ui.with(.{ .key = .from("hidden"), .icon = .from("eye"), .on = p.all, .tip = .from("Show hidden components") }).button("", .init(p, turnAll));
         break;
-    };
+    }
     const any = p.new.any();
     ui.with(.{ .key = .from("add"), .icon = .from("plus"), .enabled = any, .tip = .from(if (any) "Add component" else "It has every component") }).button("", .init(p, ask));
 }

@@ -107,7 +107,7 @@ pub fn open(x: *Exporting, game: []const u8, path: *Text) !void {
         const to = try a.dupe(W.PluginGame, games);
         for (to) |*g| if (g.ids.len == 0 and isKnownBy(g, &this)) {
             g.ids = this.ids;
-        };
+        }
         games = to;
     }
     try x.keep(plugin, games);

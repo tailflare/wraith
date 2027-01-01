@@ -1,4 +1,4 @@
-//! Zips. A file in one is stored, deflated or, only to read, zstd. Zip64 where it's needed.
+//! Zips. Files are stored, deflated or, only for reading, zstd. Uses Zip64 where needed.
 
 const std = @import("std");
 const compression = @import("root.zig");
@@ -30,34 +30,31 @@ const end64_sig = 0x06064b50;
 const locator64_sig = 0x07064b50;
 const descriptor_sig = 0x08074b50;
 
-/// UTF-8 names.
+/// Names are UTF-8.
 const utf8_flag = 0x800;
 
-/// Its sizes come after its data.
+/// The sizes come after the data.
 const descriptor_flag = 8;
 
-/// Its 32-bit field has all bits set, and the real one's in here.
+/// Has the 64-bit values of fields that have every bit set.
 const extra64 = 1;
 
 // Reading
 
-/// A file in a zip.
 pub const Entry = struct {
     path: []const u8,
 
-    /// Decompressed.
+    /// Decompressed size.
     size: u64,
 
-    /// In the zip.
     compressed: u64,
 
     crc: u32,
 
-    /// As the zip has it.
     method: u16,
     flags: u16,
 
-    /// Its local header's.
+    /// Where its local header is.
     offset: u64,
 
     pub fn isEncrypted(e: *const Entry) bool {
@@ -67,11 +64,11 @@ pub const Entry = struct {
 
 pub const ListError = Error || Source.Error;
 
-/// The files in a zip, without folders. Allocated with `a`, which should be an arena.
+/// Without folders. Allocated with `a`, which should be an arena.
 pub fn list(a: Allocator, source: Source) ListError![]Entry {
     const size = source.size orelse return error.BadZip;
     const end = try findEnd(a, source, size);
-    // As many as could fit
+    // Each entry takes at least 46 bytes
     if (end.len > size or end.at > size - end.len or end.count > end.len / 46) return error.BadZip;
     const all = try a.alloc(u8, std.math.cast(usize, end.len) orelse return error.OutOfMemory);
     if (!try source.fill(end.at, all)) return error.BadZip;
@@ -94,7 +91,7 @@ pub fn list(a: Allocator, source: Source) ListError![]Entry {
         };
         try widen(&e, try part(all, at + 46 + name_len, extra_len));
         at += 46 + @as(usize, name_len) + extra_len + le(u16, h, 32);
-        // As some tools write them
+        // Some tools write backslashes
         std.mem.replaceScalar(u8, @constCast(name), '\\', '/');
         if (name.len == 0 or name[name.len - 1] == '/') continue;
         try out.append(a, e);
@@ -102,7 +99,7 @@ pub fn list(a: Allocator, source: Source) ListError![]Entry {
     return out.items;
 }
 
-/// Reads its 64-bit fields, there for each whose 32-bit one is full.
+/// Each is there only if its 32-bit field is full.
 fn widen(e: *Entry, extra: []const u8) error{BadZip}!void {
     var at: usize = 0;
     while (at + 4 <= extra.len) {
@@ -114,14 +111,14 @@ fn widen(e: *Entry, extra: []const u8) error{BadZip}!void {
         for ([_]*u64{ &e.size, &e.compressed, &e.offset }) |x| if (x.* == 0xFFFF_FFFF) {
             x.* = le(u64, try part(data, i, 8), 0);
             i += 8;
-        };
+        }
         return;
     }
 }
 
 const End = struct { at: u64, len: u64, count: u64 };
 
-/// The end record, looked for back past a comment.
+/// Looks back past any comment.
 fn findEnd(a: Allocator, source: Source, size: u64) ListError!End {
     const last = try a.alloc(u8, @intCast(@min(size, 20 + 22 + 0xFFFF)));
     defer a.free(last);
@@ -142,12 +139,12 @@ fn findEnd(a: Allocator, source: Source, size: u64) ListError!End {
 }
 
 pub const Kind = union(enum) {
-    /// As it is, so any part can be read.
+    /// Uncompressed, so any part can be read.
     stored,
 
     compressed: compression.Format,
 
-    /// Encrypted, or in a format we don't read.
+    /// Encrypted, or in a format we can't read.
     unsupported,
 };
 
@@ -161,7 +158,7 @@ pub fn kindOf(e: *const Entry) Kind {
     };
 }
 
-/// Where its data starts, after its local header, whose extra field can differ from the list's.
+/// Reads the local header, whose extra field can differ from the list's.
 pub fn dataAt(source: Source, e: *const Entry) (error{BadZip} || Source.Error)!u64 {
     var h: [30]u8 = undefined;
     const size = source.size orelse return error.BadZip;
@@ -173,7 +170,7 @@ pub fn dataAt(source: Source, e: *const Entry) (error{BadZip} || Source.Error)!u
 
 pub const ReadError = compression.Error || Source.Error;
 
-/// All of one into `into`, of its size.
+/// `into` must be the file's size.
 pub fn readInto(a: Allocator, source: Source, e: *const Entry, into: []u8) ReadError!void {
     const at = dataAt(source, e) catch |err| return if (err == error.BadZip) error.Corrupt else error.ReadFailed;
     switch (kindOf(e)) {
@@ -186,14 +183,14 @@ pub fn readInto(a: Allocator, source: Source, e: *const Entry, into: []u8) ReadE
             var u: Unpacker = .{ .a = a, .source = source, .from = at, .end = at + e.compressed, .format = format, .expected = .{ .size = e.size, .crc = e.crc } };
             defer u.deinit();
             if (try u.read(0, into) != into.len) return error.Corrupt;
-            // Its end is where it's checked
+            // The checksum is only checked at the end
             var more: [1]u8 = undefined;
             if (try u.read(into.len, &more) != 0) return error.Corrupt;
         },
     }
 }
 
-/// No more than its format can make of it, so a bad zip can't ask for gigabytes.
+/// Fails if the format can't compress that well, so a bad zip can't ask for gigabytes.
 pub fn sizeOf(e: *const Entry) error{Corrupt}!usize {
     const most: u64 = switch (kindOf(e)) {
         .compressed => |format| if (format == .zstd) 1 << 16 else 1100,
@@ -203,7 +200,7 @@ pub fn sizeOf(e: *const Entry) error{Corrupt}!usize {
     return std.math.cast(usize, e.size) orelse error.Corrupt;
 }
 
-/// Every file in `bytes`, without folders. Allocated with `a`, which should be an arena.
+/// Without folders. Allocated with `a`, which should be an arena.
 pub fn read(a: Allocator, bytes: []const u8) Error![]File {
     const source: Source = .of(&bytes);
     const entries = list(a, source) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.BadZip;
@@ -227,7 +224,7 @@ fn le(comptime T: type, bytes: []const u8, at: usize) T {
 
 // Writing
 
-/// Writes a zip in order, a file at a time.
+/// In order, a file at a time.
 pub const Writer = struct {
     a: Allocator,
     to: *std.Io.Writer,
@@ -236,7 +233,7 @@ pub const Writer = struct {
 
     pub const WriteError = compression.Encoder.WriteError;
 
-    /// More than this could pass 4 GB once it's compressed.
+    /// A file over this could pass 4 GB once it's compressed.
     const most32 = 0xF000_0000;
 
     pub fn deinit(w: *Writer) void {
@@ -244,7 +241,7 @@ pub const Writer = struct {
         w.entries.deinit(w.a);
     }
 
-    /// Null `level` stores it. So does it being no smaller compressed.
+    /// Stores it if `level` is null, or compressing doesn't make it smaller.
     pub fn add(w: *Writer, path: []const u8, data: []const u8, level: ?compression.Level) WriteError!void {
         const small = if (level) |l| compression.compress(w.a, .deflate, data, l) catch return error.OutOfMemory else null;
         defer if (small) |x| w.a.free(x);
@@ -263,7 +260,7 @@ pub const Writer = struct {
         w.at += e.compressed;
     }
 
-    /// Adds a file that's read in order, `size` big if that's known.
+    /// `size` is null if it isn't known.
     pub fn addFrom(w: *Writer, path: []const u8, from: *std.Io.Reader, size: ?u64, level: ?compression.Level) (WriteError || error{ReadFailed})!void {
         const is_wide = (size orelse most32) >= most32;
         const e = try w.start(.{
@@ -298,7 +295,7 @@ pub const Writer = struct {
         try counted.writer.flush();
         e.crc = crc.final();
         e.compressed = counted.count;
-        // It's bigger than it said
+        // It's bigger than `size` said
         if (!is_wide and @max(e.size, e.compressed) >= 0xFFFF_FFFF) return error.WriteFailed;
         try w.to.writeInt(u32, descriptor_sig, .little);
         try w.to.writeInt(u32, e.crc, .little);
@@ -312,7 +309,7 @@ pub const Writer = struct {
         w.at += e.compressed + @as(u64, if (is_wide) 24 else 16);
     }
 
-    /// Doesn't flush what it's written to.
+    /// Doesn't flush the writer.
     pub fn finish(w: *Writer) WriteError!void {
         const central = w.at;
         for (w.entries.items) |*e| {
@@ -359,7 +356,7 @@ pub const Writer = struct {
         try w.to.writeInt(u16, 0, .little);
     }
 
-    /// Writes its local header, and lists it.
+    /// Also lists the file.
     fn start(w: *Writer, said: Entry, is_wide: bool) WriteError!*Entry {
         const path = try w.a.dupe(u8, said.path);
         const e = w.entries.addOne(w.a) catch |err| {
@@ -381,7 +378,7 @@ pub const Writer = struct {
         return e;
     }
 
-    /// What both headers have. Null `sizes` for them to be in the extra field.
+    /// What both headers share. Null `sizes` means they're in the extra field.
     fn header(w: *Writer, e: *const Entry, is_wide: bool, sizes: ?[2]u32, extra_len: u16) WriteError!void {
         try w.to.writeInt(u16, if (is_wide) 45 else 20, .little);
         try w.to.writeInt(u16, e.flags, .little);
@@ -396,7 +393,6 @@ pub const Writer = struct {
     }
 };
 
-/// Counts what goes through it.
 const Counted = struct {
     to: *std.Io.Writer,
     count: u64 = 0,
@@ -411,13 +407,13 @@ const Counted = struct {
         for (data, 1..) |x, i| for (0..if (i == data.len) splat else 1) |_| {
             try c.to.writeAll(x);
             n += x.len;
-        };
+        }
         c.count += n;
         return n;
     }
 };
 
-/// All of `files`, stored or deflated. The caller's.
+/// The caller frees it.
 pub fn write(gpa: Allocator, files: []const File, method: Method) error{OutOfMemory}![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -494,7 +490,7 @@ const tests = struct {
         defer arena.deinit();
         try testing.expectError(error.BadZip, read(testing.allocator, "nope, not a zip at all"));
         const bytes = try write(arena.allocator(), &.{.{ .path = "a.txt", .data = "hello" }}, .stored);
-        // Whichever byte's wrong, it's read or refused
+        // With any byte wrong, it's either read or refused
         for (bytes) |*b| {
             const was = b.*;
             defer b.* = was;
@@ -518,7 +514,7 @@ const tests = struct {
         for ([_]?compression.Level{ null, .normal }) |level| for ([_]?u64{ null, text.len }) |size| {
             var from: std.Io.Reader = .fixed(text);
             try w.addFrom("a.txt", &from, size, level);
-        };
+        }
         try w.add("b.txt", "b", .smallest);
         try w.finish();
         const all = try read(a, out.written());

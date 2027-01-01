@@ -89,7 +89,7 @@ const Adpcm = struct {
                 },
             };
             if (frame >= skip) out[(frame - skip) * channels + i] = @as(f32, @floatFromInt(sample)) / (1 << 15);
-        };
+        }
         return n;
     }
 

@@ -317,7 +317,7 @@ fn rebuild(p: *Panel) void {
     const made = Tree.of(&p.from, 0, p.build, p.look) catch return log.err("Out of memory building a panel, so it wasn't updated", .{});
     for (p.busy.items) |b| if (made.find(b.id)) |n| if (n.what == .action) {
         n.what.action.busy = true;
-    };
+    }
     p.lock.lock();
     const old = p.tree;
     p.tree = made;
@@ -444,7 +444,7 @@ fn complete(p: *Panel, e: *Editor, asks: Tree.GivenIn(Ui.Editing, "completes", 1
         x.cancel();
         _ = p.asked.swapRemove(i);
         break;
-    };
+    }
     if (asks.table == null) return;
     try p.asked.ensureUnusedCapacity(p.a, 1);
     e.lock.lock();
@@ -452,7 +452,7 @@ fn complete(p: *Panel, e: *Editor, asks: Tree.GivenIn(Ui.Editing, "completes", 1
     const caret = e.code.buffer.cursor;
     const text = p.a.dupe(u8, e.code.buffer.text.items);
     e.lock.unlock();
-    defer if (text) |t| p.a.free(t) else |_| {};
+    defer if (text) |t| p.a.free(t) else |_| {}
     const promise = asks.call(.{ try text, caret });
     if (promise.table == null) return;
     e.refs.retain();

@@ -15,10 +15,10 @@ const Image = @This();
 a: std.mem.Allocator,
 refs: os.atomic.RefCount(u32) = .init(1),
 
-/// Biggest first, what `Drawer.create` takes.
+/// Biggest first.
 levels: []Pixels,
 
-/// All of theirs.
+/// Of every level.
 pixels: []u8,
 
 /// Called once when a plugin's holder drops it, instead of `release`.
@@ -26,7 +26,7 @@ dropped: ?Dropped = null,
 
 pub const Dropped = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) void };
 
-/// `file` is a PNG, a JPEG or anything else texzel reads. Scaled down to what's needed if it's never drawn bigger than `most`.
+/// A PNG, a JPEG or anything else texzel reads. Scaled down if it's never drawn bigger than `most`.
 pub fn read(a: std.mem.Allocator, file: []const u8, most: ?math.Size) error{ OutOfMemory, Unreadable }!*Image {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
@@ -37,7 +37,7 @@ pub fn read(a: std.mem.Allocator, file: []const u8, most: ?math.Size) error{ Out
     var used = try std.mem.concat(arena.allocator(), *Raw, &.{ &.{whole}, below.levels });
     if (most) |m| while (used.len > 1 and used[1].dimensions.width >= m.width and used[1].dimensions.height >= m.height) {
         used = used[1..];
-    };
+    }
 
     var sum: usize = 0;
     for (used) |raw| sum += raw.asBuffer().len;
@@ -55,7 +55,7 @@ pub fn read(a: std.mem.Allocator, file: []const u8, most: ?math.Size) error{ Out
     return image;
 }
 
-/// One of every level's RGBA8 pixels, the biggest first with no gaps, which are copied.
+/// RGBA8, the biggest level first with no gaps. Copied.
 pub fn fromPixels(a: std.mem.Allocator, width: u32, height: u32, levels: u32, pixels: []const u8) error{OutOfMemory}!*Image {
     const image = try a.create(Image);
     errdefer a.destroy(image);
@@ -71,7 +71,7 @@ pub fn fromPixels(a: std.mem.Allocator, width: u32, height: u32, levels: u32, pi
     return image;
 }
 
-/// `Wraith.Ui.Picture`'s.
+/// For `Wraith.Ui.Picture`.
 pub fn drop(image: *Image) void {
     if (image.dropped) |d| d.func(d.ctx) else image.release();
 }
@@ -87,7 +87,6 @@ pub fn release(image: *Image) void {
     image.a.destroy(image);
 }
 
-/// The size of the biggest level.
 pub fn size(image: *const Image) math.Vec2f {
     return .{ .x = @floatFromInt(image.levels[0].width), .y = @floatFromInt(image.levels[0].height) };
 }

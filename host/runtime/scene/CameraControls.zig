@@ -215,7 +215,7 @@ pub const Control = struct {
         x.chosen = to;
         if (x.left == null) if (x.flight) |f| if (x.has) {
             x.left = .{ .from = x.began, .to = f.now.view(), .has_cut = x.has_cut };
-        };
+        }
         x.startOver();
         x.has = x.flownNow() != null;
     }
@@ -366,7 +366,7 @@ pub const Control = struct {
         for ([_]*?W.CameraView{ &x.put, &x.wanted, &x.began }) |v| shiftView(v, by);
         if (x.flight) |*f| for ([_]*Flight.Pose{ &f.to, &f.now }) |p| {
             p.position = p.position.add(by);
-        };
+        }
         if (x.around) |*a| a.at = a.at.add(by);
         if (x.faces) |*at| at.* = at.add(by);
         if (x.circle) |*o| o.centre = o.centre.add(by);
@@ -454,7 +454,7 @@ pub const Control = struct {
         if (moves) if (x.around) |a| if (x.circle == null) {
             x.circle = .start(f.now.view(), a.at);
             if (a.distance.get()) |far| x.circle.?.to_distance = Orbit.allowed(far);
-        };
+        }
         if (x.wanted) |to| x.head(to);
         x.wanted = null;
         if (x.faces) |at| {
@@ -546,7 +546,7 @@ pub const Control = struct {
             lens = raw;
             lens.fov = to.fov.get() orelse raw.fov;
             x.drives.lens.set(lens);
-        };
+        }
         x.drawn = .{ .place = place, .lens = lens };
     }
 
@@ -680,7 +680,7 @@ pub fn find(c: *CameraControls, of: W.CameraControl) ?*Control {
     for (c.all.items) |x| if (@as(?*anyopaque, x) == of.self and !x.is_over) {
         x.thing.ref();
         return x;
-    };
+    }
     return null;
 }
 
@@ -877,7 +877,7 @@ fn gather(c: *CameraControls, now: f64) bool {
         if (x.scrolls_till) |till| if (now >= till) {
             x.scrolls_till = null;
             x.stay();
-        };
+        }
         x.goes = x.is_over;
         x.thing.ref();
         c.now.appendAssumeCapacity(x);
@@ -913,7 +913,7 @@ fn tellRest(c: *CameraControls, x: *Control, v: W.SceneView, active: ?W.EntityId
             x.startOver();
             x.has = x.flownNow() != null;
             return;
-        };
+        }
         if (x.left) |left| {
             x.left = null;
             break :did left;
@@ -946,7 +946,7 @@ fn move(c: *CameraControls, v: W.SceneView, seconds: f64, now: f64) void {
             };
             const its = other.flownNow().?;
             if (if (from == its) x.turn > other.turn else from == .picture) best = x;
-        };
+        }
         c.pilot = best;
         const x = best orelse break :found .{ null, null, false };
         break :found .{ x, x.flownNow(), x.around != null };

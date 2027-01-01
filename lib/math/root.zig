@@ -1,19 +1,18 @@
-//! `Wraith.Math`'s vectors, rotations and matrices, in f32 and f64, which Skry reflects. `Mat4` is for row vectors: `a.mul(b)` is `a`, then `b`. Angles are radians.
+//! Vectors, rotations and matrices in f32 and f64, reflected by Skry. `Mat4` is for row vectors: `a.mul(b)` is `a`, then `b`. Angles are radians.
 
 const std = @import("std");
 
 const pi = std.math.pi;
 
-/// Into -pi to pi, so turning the short way is easy.
+/// Into -pi to pi, for the shortest turn.
 pub fn wrapAngle(radians: anytype) @TypeOf(radians) {
     const whole = 2 * pi;
     return radians - whole * @floor((radians + pi) / whole);
 }
 
-/// What counts as nothing, for nearly-the-same checks.
 pub const epsilon = 1e-5;
 
-/// The direction of `z`, for building views and projections.
+/// Which way z points.
 pub const Hand = enum {
     /// As Direct3D: x right, y up, z into the screen.
     left,
@@ -22,7 +21,6 @@ pub const Hand = enum {
     right,
 };
 
-/// What every vector has, over its `@Vector` form.
 fn Ops(comptime Self: type, comptime n: comptime_int, comptime T: type) type {
     return struct {
         pub const V = @Vector(n, T);
@@ -49,7 +47,7 @@ fn Ops(comptime Self: type, comptime n: comptime_int, comptime T: type) type {
             return from(a.vec() - b.vec());
         }
 
-        /// Each part by each part.
+        /// By component.
         pub fn mul(a: Self, b: Self) Self {
             return from(a.vec() * b.vec());
         }
@@ -96,12 +94,11 @@ fn Ops(comptime Self: type, comptime n: comptime_int, comptime T: type) type {
             return from(@max(a.vec(), b.vec()));
         }
 
-        /// Within `tolerance` in every part.
         pub fn approxEql(a: Self, b: Self, tolerance: T) bool {
             return @reduce(.And, @abs(a.vec() - b.vec()) <= @as(V, @splat(tolerance)));
         }
 
-        /// In another precision, like a `Vec3d` from a `Vec3f`.
+        /// To another precision, like `Vec3f` to `Vec3d`.
         pub fn cast(a: Self, comptime U: type) Self.Of(U) {
             return Self.Of(U).from(@floatCast(a.vec()));
         }
@@ -156,7 +153,7 @@ pub fn Vec2(comptime T: type) type {
             return std.math.atan2(a.y, a.x);
         }
 
-        /// Its distance from the segment from `a` to `b`.
+        /// Distance to the segment `a` to `b`.
         pub fn toLine(at: Self, a: Self, b: Self) T {
             const along = b.sub(a);
             const square = along.lengthSq();
@@ -259,7 +256,7 @@ pub const Vec2f = Vec2(f32);
 pub const Vec3f = Vec3(f32);
 pub const Vec4f = Vec4(f32);
 
-/// For positions in the world, which large ones need.
+/// For positions in large worlds.
 pub const Vec3d = Vec3(f64);
 
 /// A rotation. `w` is the real part.
@@ -290,16 +287,16 @@ pub fn Quat(comptime T: type) type {
             return .{ .x = a.x, .y = a.y, .z = a.z, .w = @cos(radians / 2) };
         }
 
-        /// Turning `by.z` around z, then `by.x` around x, then `by.y` around y, in radians.
+        /// `by.z` around z, then `by.x` around x, then `by.y` around y, in radians.
         pub fn fromAngles(by: Vec3(T)) Self {
             return fromAxisAngle(.unit_z, by.z).mul(fromAxisAngle(.unit_x, by.x)).mul(fromAxisAngle(.unit_y, by.y));
         }
 
-        /// The reverse of `fromAngles`. Must be unit length.
+        /// Reverses `fromAngles`. Must be unit length.
         pub fn angles(q: Self) Vec3(T) {
             const ahead = q.rotate(.unit_z);
             const x = -std.math.asin(std.math.clamp(ahead.y, -1, 1));
-            // Straight up or down it's all one turn
+            // Straight up or down, yaw and roll are one turn
             const y = if (@abs(ahead.y) > 1 - epsilon) 0 else std.math.atan2(ahead.x, ahead.z);
             const z = q.mul(fromAxisAngle(.unit_y, -y)).mul(fromAxisAngle(.unit_x, -x));
             return .{ .x = x, .y = y, .z = wrapAngle(2 * std.math.atan2(z.z, z.w)) };
@@ -311,7 +308,7 @@ pub fn Quat(comptime T: type) type {
             const b = to_dir.normalize();
             const d = a.dot(b);
             if (d < -1 + epsilon) {
-                // Opposite, so any axis at right angles will do
+                // Opposite, so any perpendicular axis will do
                 var axis = Vec3(T).unit_x.cross(a);
                 if (axis.lengthSq() < epsilon) axis = Vec3(T).unit_y.cross(a);
                 return fromAxisAngle(axis, pi);
@@ -349,14 +346,13 @@ pub fn Quat(comptime T: type) type {
             return of(q.v4().normalize());
         }
 
-        /// `v` turned.
         pub fn rotate(q: Self, v: Vec3(T)) Vec3(T) {
             const u: Vec3(T) = .{ .x = q.x, .y = q.y, .z = q.z };
             const t = u.cross(v).scale(2);
             return v.add(t.scale(q.w)).add(u.cross(t));
         }
 
-        /// Smoothly from `a` to `b`, the short way round.
+        /// Takes the short way round.
         pub fn slerp(a: Self, b_in: Self, t: T) Self {
             var b = b_in;
             var d = a.dot(b);
@@ -364,7 +360,7 @@ pub fn Quat(comptime T: type) type {
                 b = of(b.v4().neg());
                 d = -d;
             }
-            // Nearly the same, where slerp's division blows up
+            // Nearly equal, where slerp divides by almost zero
             if (d > 1 - epsilon) return of(a.v4().lerp(b.v4(), t)).normalize();
             const theta = std.math.acos(d);
             const s = @sin(theta);
@@ -375,7 +371,6 @@ pub fn Quat(comptime T: type) type {
             return a.v4().approxEql(b.v4(), tolerance);
         }
 
-        /// In another precision.
         pub fn cast(q: Self, comptime U: type) Quat(U) {
             return .{ .x = @floatCast(q.x), .y = @floatCast(q.y), .z = @floatCast(q.z), .w = @floatCast(q.w) };
         }
@@ -421,7 +416,7 @@ pub fn Mat4(comptime T: type) type {
                 var sum: T = 0;
                 for (0..4) |k| sum += a.at(r, k) * b.at(k, c);
                 out.m[r * 4 + c] = sum;
-            };
+            }
             return out;
         }
 
@@ -429,7 +424,7 @@ pub fn Mat4(comptime T: type) type {
             var out: Self = undefined;
             for (0..4) |r| for (0..4) |c| {
                 out.m[c * 4 + r] = a.at(r, c);
-            };
+            }
             return out;
         }
 
@@ -447,7 +442,7 @@ pub fn Mat4(comptime T: type) type {
             return out;
         }
 
-        /// Scaled, then turned, then moved, like most games' transforms.
+        /// Scale, then rotation, then position.
         pub fn transform(position: Vec3(T), turn: Quat(T), size: Vec3(T)) Self {
             return scaling(size).mul(turn.toMat4()).mul(translation(position));
         }
@@ -456,14 +451,13 @@ pub fn Mat4(comptime T: type) type {
             return a.row(3).xyz();
         }
 
-        /// How far it scales along x, y and z.
         pub fn scale(a: Self) Vec3(T) {
             return .init(a.row(0).xyz().length(), a.row(1).xyz().length(), a.row(2).xyz().length());
         }
 
-        /// Its turn, from the top left 3x3 with any scale taken out.
+        /// From the top left 3x3, ignoring scale.
         pub fn rotation(a: Self) Quat(T) {
-            // Rows are where x, y and z go
+            // Rows are the transformed axes
             const r = [3]Vec3(T){ a.row(0).xyz().normalize(), a.row(1).xyz().normalize(), a.row(2).xyz().normalize() };
             const trace = r[0].x + r[1].y + r[2].z;
             var q: Quat(T) = undefined;
@@ -489,7 +483,7 @@ pub fn Mat4(comptime T: type) type {
             return if (v.w != 0 and v.w != 1) v.xyz().scale(1 / v.w) else v.xyz();
         }
 
-        /// A direction, which moving doesn't change.
+        /// Ignores translation.
         pub fn transformDir(a: Self, d: Vec3(T)) Vec3(T) {
             return a.transformVec4(d.withW(0)).xyz();
         }
@@ -526,12 +520,11 @@ pub fn Mat4(comptime T: type) type {
             return out;
         }
 
-        /// A camera's view, from `eye` looking at `target`.
         pub fn lookAt(eye: Vec3(T), target: Vec3(T), up: Vec3(T), hand: Hand) Self {
             return lookTo(eye, target.sub(eye), up, hand);
         }
 
-        /// A camera's view, from `eye` looking along `toward`. Precise far from the origin.
+        /// A view from `eye` along `toward`. Precise far from the origin.
         pub fn lookTo(eye: Vec3(T), toward_raw: Vec3(T), up: Vec3(T), hand: Hand) Self {
             // Where it looks is +z for left-handed views and -z for right-handed ones
             const toward = toward_raw.normalize();
@@ -560,7 +553,7 @@ pub fn Mat4(comptime T: type) type {
             );
         }
 
-        /// Without perspective, `width` by `height` of the world. Depth 0 at `near` to 1 at `far`.
+        /// `width` by `height` of the world. Depth 0 at `near` to 1 at `far`.
         pub fn orthographic(width: T, height: T, near: T, far: T, hand: Hand) Self {
             const range = 1 / (far - near);
             return fromRows(
@@ -576,7 +569,6 @@ pub fn Mat4(comptime T: type) type {
             return true;
         }
 
-        /// In another precision.
         pub fn cast(a: Self, comptime U: type) Mat4(U) {
             var out: Mat4(U) = undefined;
             for (&out.m, a.m) |*o, x| o.* = @floatCast(x);
@@ -587,7 +579,7 @@ pub fn Mat4(comptime T: type) type {
     };
 }
 
-/// Linear, so 0.5 is half as much light. Brighter than 1 is allowed.
+/// Linear, so 0.5 is half the light. Can be over 1.
 pub const Color = extern struct {
     r: f32 = 0,
     g: f32 = 0,
@@ -595,7 +587,7 @@ pub const Color = extern struct {
 
     pub const white: Color = .{ .r = 1, .g = 1, .b = 1 };
 
-    /// From how screens and hex colours have it.
+    /// From sRGB, as hex colours are.
     pub fn fromSrgb(r: f32, g: f32, b: f32) Color {
         return .{ .r = linear(r), .g = linear(g), .b = linear(b) };
     }
@@ -660,7 +652,6 @@ const tests = struct {
         const quarter = Quatf.fromAxisAngle(.unit_y, pi / 2.0);
         // Around y, x goes to -z
         try expectVec(.init(0, 0, -1), quarter.rotate(.unit_x));
-        // `a`, then `b`
         const turned_x = Quatf.fromAxisAngle(.unit_x, pi / 2.0);
         try expectVec(turned_x.rotate(quarter.rotate(.unit_z)), quarter.mul(turned_x).rotate(.unit_z));
         try expectVec(.unit_x, quarter.inverse().rotate(quarter.rotate(.unit_x)));
@@ -698,7 +689,6 @@ const tests = struct {
         for ([_]Hand{ .left, .right }) |hand| {
             const view = Mat4f.lookAt(.init(0, 0, -5), .zero, .unit_y, hand);
             const ahead = view.transformPoint(.zero);
-            // In front is +z for left-handed views and -z for right-handed ones
             try testing.expectApproxEqAbs(@as(f32, if (hand == .left) 5 else -5), ahead.z, 1e-5);
             try testing.expectApproxEqAbs(0, ahead.x, 1e-5);
             const proj = Mat4f.perspective(std.math.degreesToRadians(60), 16.0 / 9.0, 0.1, 100, hand);

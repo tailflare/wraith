@@ -2,18 +2,17 @@
 
 const std = @import("std");
 
-/// Each has a number, how many came before it. Not for more than one thread at once.
+/// An item's number is how many came before it. Not thread safe.
 pub fn Ring(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        /// By number, round and round.
+        /// Indexed by number, modulo the length.
         items: []T,
 
-        /// How many there have ever been.
+        /// How many were ever added.
         count: u64 = 0,
 
-        /// Room for the last `most`.
         pub fn init(a: std.mem.Allocator, most: usize) error{OutOfMemory}!Self {
             return .{ .items = try a.alloc(T, most) };
         }
@@ -22,7 +21,7 @@ pub fn Ring(comptime T: type) type {
             a.free(r.items);
         }
 
-        /// In place of the oldest, once it's full.
+        /// Replaces the oldest when full.
         pub fn add(r: *Self, x: T) void {
             if (r.items.len == 0) return;
             r.items[@intCast(r.count % r.items.len)] = x;
@@ -33,17 +32,17 @@ pub fn Ring(comptime T: type) type {
             return @intCast(@min(r.count, r.items.len));
         }
 
-        /// The number of the oldest one left.
+        /// The oldest one's number.
         pub fn first(r: *const Self) u64 {
             return r.count - r.len();
         }
 
-        /// Null if it's gone or doesn't exist yet.
+        /// Null if gone or not added yet.
         pub fn at(r: *const Self, number: u64) ?*T {
             return if (number >= r.first() and number < r.count) &r.items[@intCast(number % r.items.len)] else null;
         }
 
-        /// The one that came `ago` before the last.
+        /// The one `ago` before the last.
         pub fn newest(r: *const Self, ago: usize) ?*T {
             return if (ago < r.len()) r.at(r.count - 1 - ago) else null;
         }

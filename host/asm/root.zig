@@ -4,13 +4,11 @@ const std = @import("std");
 
 const native = @import("native.zig").native;
 
-/// One instruction's length, operands and what it points at.
 pub const insn = @import("insn.zig");
 
 /// Assembling and disassembling text, Intel syntax.
 pub const intel = @import("intel/root.zig");
 
-/// Instructions as text.
 pub const disasm = intel.disasm;
 
 /// Follows code through its calls and jumps.
@@ -35,7 +33,6 @@ pub const near_reaches_all = native.near_reaches_all;
 
 pub const near_range: usize = native.near_range;
 
-/// Null if `to` is out of reach.
 pub fn encodeNearJmp(from: usize, to: usize) ?[near_jmp_len]u8 {
     const rel32 = native.reach(from + near_jmp_len, to) orelse return null;
     var out: [near_jmp_len]u8 = .{ 0xE9, 0, 0, 0, 0 };
@@ -73,7 +70,7 @@ pub fn encodeAbsJmp(to: usize) [abs_jmp_len]u8 {
 
 pub const jmp_through_len = 6;
 
-/// `jmp [cell]`, which keeps every register, so one store to `cell` redirects it. Null if `cell` is out of reach on x64.
+/// Changes no registers. Storing to `cell` redirects it. Null if out of reach on x64.
 pub fn encodeJmpThrough(from: usize, cell: usize) ?[jmp_through_len]u8 {
     var out: [jmp_through_len]u8 = .{ 0xFF, 0x25, 0, 0, 0, 0 };
     if (bits == 64) {

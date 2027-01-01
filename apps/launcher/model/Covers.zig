@@ -162,7 +162,7 @@ fn trim(c: *Covers) void {
     for (c.all.values()) |x| if (x.image != null) {
         count += 1;
         if (oldest == null or x.seen < oldest.?.seen) oldest = x;
-    };
+    }
     const x = oldest orelse return;
     if (count <= max_covers or x.seen + 1 >= c.frame) return;
     c.drop(x);

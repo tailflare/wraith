@@ -1,4 +1,4 @@
-//! Tests a game's `Views`: its frames on every API, and a D3D11 game's textures.
+//! Tests a game's `Views`: frames on every API, and a D3D11 game's textures.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -57,7 +57,7 @@ fn playedOn(api: Game.Api) !void {
     var last: ?u32 = null;
     const hdr: Shared.Frame = .{ .output = .hdr10, .white = 80 };
     for ([_]struct { [4]f32, Shared.Frame, [3]f32 }{
-        // Clear ones are drawn solid
+        // Transparent frames are drawn opaque
         .{ .{ 1, 0, 0, 0 }, .{}, .{ 1, 0, 0 } },
         .{ .{ 0, 1, 0, 1 }, .{}, .{ 0, 1, 0 } },
         .{ .{ 0.25, 0.5, 0.75, 1 }, .{}, .{ 0.25, 0.5, 0.75 } },
@@ -66,7 +66,7 @@ fn playedOn(api: Game.Api) !void {
         .{ .{ 0.4857, 0.4857, 0.4857, 1 }, hdr, .{ 0.954, 0.954, 0.954 } },
     }) |c| {
         v.color, v.frame_as, const want = c;
-        // Those before it may be on their way still
+        // Earlier copies may still be on their way
         for (0..8) |_| {
             const s = try v.next(x, last);
             last = s.number;
@@ -74,7 +74,7 @@ fn playedOn(api: Game.Api) !void {
         }
         const s = try v.next(x, last);
         defer s.release();
-        // However many come after, it's the one that's drawn
+        // The one asked for is drawn, however many come after
         for (0..2) |_| (try v.next(x, null)).release();
         for (try v.shown(x, s, .{})) |got| try Viewing.close(.{ @round(want[0] * 255), @round(want[1] * 255), @round(want[2] * 255), 255 }, got);
         const read = try v.views.read(testing.allocator, s);
@@ -112,8 +112,11 @@ test "a frame's there before the game's next, and ours has it till the GPU's rea
         try testing.expectEqual(holders + 1, s.refs.holders());
         v.viewer.tidy();
         v.ours.settle();
-        v.viewer.tidy();
-        try testing.expectEqual(holders, s.refs.holders());
+        // The fence can take a little longer
+        while (s.refs.holders() != holders) : (os.thread.sleepMs(1)) {
+            try testing.expect(os.time.nanos() < until);
+            v.viewer.tidy();
+        }
     }
 }
 
@@ -156,7 +159,6 @@ test "a frame's upright, and what ours has open lasts past the game's device" {
 
 const On = root.d3d11.drawing.On;
 
-/// 256 by 128, with `left` and `right` in its halves.
 fn textureOf(on: anytype, comptime T: type, format: root.Dxgi, bind: D.D3D11_BIND_FLAG, left: T, right: T) !*D.ID3D11Texture2D {
     const all = try Viewing.pixels(T, .{ left, right });
     defer testing.allocator.free(all);
@@ -182,7 +184,7 @@ test "a D3D11 game's textures, solid, with depths and whole numbers stretched" {
     const cases = [_]struct { *D.ID3D11Texture2D, Viewing.Halves, ?[2][]const u8 }{
         .{ try textureOf(on, u32, .DXGI_FORMAT_R8G8B8A8_UNORM, shader, 0xFF0000FF, 0x40408000), colors, exact },
         .{ try textureOf(on, u32, .DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, shader, 0xFF0000FF, 0x40408000), colors, exact },
-        // Not one shaders can read
+        // Shaders can't read its format
         .{ try textureOf(on, u32, .DXGI_FORMAT_R8G8B8A8_TYPELESS, target, 0xFF0000FF, 0x40408000), colors, exact },
         .{ try textureOf(on, u32, .DXGI_FORMAT_D24_UNORM_S8_UINT, depth, 0x01100000, 0x01180000), ends, null },
         .{ try textureOf(on, f32, .DXGI_FORMAT_R32_FLOAT, shader, 0.25, 0.5), ends, null },
@@ -194,7 +196,7 @@ test "a D3D11 game's textures, solid, with depths and whole numbers stretched" {
         errdefer std.debug.print("{t}\n", .{root.d3d11.describe(c[0]).Format});
         try v.check(.{ .source = @intFromPtr(c[0]), .want = c[1], .is_data = std.meta.eql(c[1], ends), .exact = c[2] });
     }
-    // Those that were dropped are gone
+    // Dropped views are gone
     try v.step();
     try testing.expectEqual(0, v.views.all.items.len);
 }
@@ -251,7 +253,7 @@ test "a texture's only copied again as the game changes it, into one it had befo
     same.release();
     v.writes = 1;
     (try v.next(x, number)).release();
-    // One it draws into is as live as its frames
+    // Targets update as often as frames
     v.is_target = true;
     var last = number;
     const began = os.time.nanos();
@@ -279,7 +281,7 @@ test "an image's drawn by level as the game's are, with its bytes until it's dro
             @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
         }
     };
-    // Red then green, as a solid color's block has them
+    // Red then green, as solid blocks
     const Case = struct { root.Format, usize, []const []const u8 };
     const red = [_]u8{ 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 };
     const green = [_]u8{ 0xE0, 0x07, 0xE0, 0x07, 0, 0, 0, 0 };
@@ -347,8 +349,8 @@ test "a cube's drawn from inside, as a ball and unfolded, where each pixel's sai
     defer for (shown.sides, copies) |view, copy| {
         copy.release();
         view.release();
-    };
-    // Past its last is its last
+    }
+    // A layer past the end is the last one
     const past = try v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture), .layer = 9 } }, 0);
     defer past.release();
     const last = try v.next(past, null);
@@ -380,11 +382,11 @@ test "a cube's drawn from inside, as a ball and unfolded, where each pixel's sai
         var lines: usize = 0;
         for (is, 0..) |got, i| {
             const spot = root.Cube.spotAt(&around, .{ @as(f32, @floatFromInt(i % size[0])) + 0.5, @as(f32, @floatFromInt(i / size[0])) + 0.5 }) orelse {
-                // A ball's edge is smooth
+                // The ball's edge is smooth
                 if (got[3] > 140) wrong += 1;
                 continue;
             };
-            // On the line between two, either's right
+            // On an edge between two, either is right
             const on_line = for (spot.at) |part| {
                 if (@abs(part * side - @round(part * side)) < 0.001) break true;
             } else false;
@@ -397,9 +399,9 @@ test "a cube's drawn from inside, as a ball and unfolded, where each pixel's sai
             for (want[0..3], got[0..3]) |w, g| if (@abs(@as(i32, w) - g) > 1) {
                 wrong += 1;
                 break;
-            };
+            }
         }
-        // Rounding can put a few on the next one
+        // Rounding can put a few on the next pixel
         if (wrong > is.len / 100) {
             std.debug.print("{d} of {d} are wrong for {any}\n", .{ wrong, is.len, how });
             return error.WrongPixels;
@@ -407,7 +409,7 @@ test "a cube's drawn from inside, as a ball and unfolded, where each pixel's sai
         try testing.expect(lines < is.len / 4);
     }
 
-    // All its sides are stretched alike, so the last is the brightest
+    // All sides share one range, so the last is the brightest
     shown.how = .{ .shape = .unfolded, .at = root.Cube.fitted(.unfolded, room) };
     shown.look = .{ .stretch = true, .channels = .{ true, false, false, false } };
     const is = try v.pixelsOf(picture.show(&v.viewer, testing.allocator, &shown, copies, size));

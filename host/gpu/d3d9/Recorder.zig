@@ -18,7 +18,7 @@ const com = os.com;
 const n = gpu.d3d9.n;
 const HRESULT = os.sys.Win32.Foundation.HRESULT;
 
-/// Also a surface by itself.
+/// Can also be a standalone surface.
 pub const Place = @import("../Direct.zig").Place;
 
 pub fn Recorder(comptime which: api.Which) type {
@@ -36,19 +36,18 @@ pub fn Recorder(comptime which: api.Which) type {
         creates: Creates = .{},
         makes: Makes = .{},
 
-        /// Its shaders hold no private data.
+        /// D3D8 and D3D9 shaders can't hold private data.
         programs: Programs(u64, Released),
 
         uses: Uses,
         swaps: Swaps = .{},
 
-        /// Its textures, as they're listed and replaced.
+        /// For listing and replacing.
         seen: Textures,
 
-        /// What tells when they're freed.
         textures: Noticed(IResource, Textures.Listed),
 
-        /// The device last looked at.
+        /// The last device hooked.
         known: os.atomic.Value(usize) = .init(0),
 
         const Creates = hook.Group(*Self, root.hooking, if (X.is_8) .{
@@ -97,7 +96,7 @@ pub fn Recorder(comptime which: api.Which) type {
             return hook.Around("render " ++ @typeName(IDevice) ++ name, *Self, @typeInfo(@FieldType(IDevice.VTable, name)).pointer.child, struct {
                 fn call(d: *Self, original: anytype, a: anytype) HRESULT {
                     const handle = X.handleOf(stage, a[1]);
-                    // Another can have its number right after
+                    // A new shader may get its number right after
                     const number = d.programs.made.numberOf(handle);
                     const hr = @call(.auto, original, a);
                     if (com.ok(hr) and number != 0) d.programs.made.released(handle, number);
@@ -113,7 +112,7 @@ pub fn Recorder(comptime which: api.Which) type {
             return .{ .seen = seen, .textures = .{ .a = a }, .programs = .init(a), .uses = .init(a) };
         }
 
-        /// Where its DLL, at `base`, makes devices and names what's drawn.
+        /// Hooks the functions that make devices and name draws in the DLL at `base`.
         pub fn find(d: *Self, base: usize) void {
             inline for (if (X.is_8) .{"Direct3DCreate8"} else .{ "Direct3DCreate9", "Direct3DCreate9Ex" }) |name| if (os.module.findExport(base, name)) |at| d.creates.find(d, name, at);
             if (!X.is_8) d.uses.findNames(base);
@@ -124,7 +123,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.makes.enter(d);
         }
 
-        /// Until `enter`, and forgets what it knows.
+        /// Unhooks until `enter`, and forgets what it knows.
         pub fn leave(d: *Self) void {
             _ = d.creates.leave();
             _ = d.makes.leave();
@@ -134,7 +133,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.programs.made.forget();
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(d: *Self) bool {
             var is_clear = d.creates.close();
             if (!d.makes.close()) is_clear = false;
@@ -157,17 +156,17 @@ pub fn Recorder(comptime which: api.Which) type {
             d.swaps.step(device);
         }
 
-        /// Every one it's seen, in `a`. Any thread.
+        /// Allocated with `a`. Any thread.
         pub fn listShaders(d: *Self, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
             return d.programs.list(a);
         }
 
-        /// A shader's, by its hash, for the caller to drop. Null if it wasn't recorded.
+        /// The caller drops it.
         pub fn findCode(d: *Self, hash: u64) ?*Shaders.Code {
             return d.programs.shaders.find(hash);
         }
 
-        /// The game's device is only used on its own thread, as ours is.
+        /// Nothing to do: the game's device is only used on its own thread, and so is ours.
         pub fn hold(_: *Self) void {}
 
         pub fn carryOn(_: *Self) void {}
@@ -185,7 +184,6 @@ pub fn Recorder(comptime which: api.Which) type {
             d.creates.find(d, "CreateDeviceEx", @intFromPtr(a[1].*.vtbl.CreateDeviceEx));
         }
 
-        /// Its device is its last argument.
         fn madeDevice(d: *Self, a: anytype, hr: HRESULT) void {
             if (!com.ok(hr) or root.isOurs()) return;
             d.seen.saw_device.store(true, .monotonic);
@@ -209,7 +207,7 @@ pub fn Recorder(comptime which: api.Which) type {
 
         // Textures
 
-        /// `at` is where the new one goes.
+        /// `at` is the index of the argument that gets the new texture.
         fn made(comptime at: usize) fn (*Self, anytype, HRESULT) void {
             return struct {
                 fn heard(d: *Self, a: anytype, hr: HRESULT) void {
@@ -225,7 +223,7 @@ pub fn Recorder(comptime which: api.Which) type {
             d.textures.add(@ptrCast(it), .{ .in = &d.seen, .what = what }) catch {};
         }
 
-        /// The game's texture that `it` is or replaces, noting one made before Wraith came.
+        /// Adds one from before Wraith attached.
         pub fn seeTexture(d: *Self, it: *ITexture) ?u64 {
             return d.see(it);
         }
@@ -237,7 +235,7 @@ pub fn Recorder(comptime which: api.Which) type {
             return if (d.seen.knows(handle)) handle else null;
         }
 
-        /// As `seeTexture`, of what `surface` is in.
+        /// Like `seeTexture`, for what `surface` belongs to.
         pub fn seeSurface(d: *Self, surface: *ISurface) ?Place {
             const t = textureOf(surface) orelse return .{ .handle = d.see(surface) orelse return null };
             defer com.release(t);
@@ -245,7 +243,7 @@ pub fn Recorder(comptime which: api.Which) type {
             const what, _ = d.seen.describe(handle) orelse return null;
             var desc: D.D3DSURFACE_DESC = .{};
             _ = surface.GetDesc(&desc);
-            // Each has its own size
+            // Each level has its own size, which identifies it
             for (0..@min(what.levels, 32)) |l| {
                 const by: u5 = @intCast(l);
                 if (@max(what.size.width >> by, 1) == desc.Width and @max(what.size.height >> by, 1) == desc.Height) return .{ .handle = handle, .level = by };
@@ -253,7 +251,7 @@ pub fn Recorder(comptime which: api.Which) type {
             return .{ .handle = handle };
         }
 
-        /// The caller's. Null for a surface by itself.
+        /// The caller releases it. Null for a standalone surface.
         fn textureOf(surface: *ISurface) ?*ITexture {
             var out: *anyopaque = undefined;
             if (!com.ok(surface.GetContainer(@constCast(&ITexture.IID), @ptrCast(&out)))) return null;
@@ -302,7 +300,7 @@ pub fn Recorder(comptime which: api.Which) type {
         fn describeAs(given: W.SeenTexture, desc: *const D.D3DSURFACE_DESC) W.SeenTexture {
             var what = given;
             what.size = .{ .width = desc.Width, .height = desc.Height };
-            // D3D8's have the same numbers
+            // D3D8's formats have the same numbers
             what.format = .from(gpu.d3d9.format.nameOf(@fromBackingInt(@bitCast(@backingInt(desc.Format)))));
             what.formatNumber = @bitCast(@backingInt(desc.Format));
             what.target = desc.Usage & (n(D.D3DUSAGE_RENDERTARGET) | n(D.D3DUSAGE_DEPTHSTENCIL)) != 0;
@@ -311,7 +309,7 @@ pub fn Recorder(comptime which: api.Which) type {
 
         // Shaders
 
-        /// `at` is where the new one goes.
+        /// `at` is the index of the argument that gets the new shader.
         fn madeShader(comptime stage: W.ShaderStage, comptime at: usize) fn (*Self, anytype, HRESULT) void {
             return struct {
                 fn heard(d: *Self, a: anytype, hr: HRESULT) void {
@@ -327,12 +325,12 @@ pub fn Recorder(comptime which: api.Which) type {
             const a = d.seen.a;
             const code = X.codeOf(a, device, stage, shader) catch return;
             defer if (code) |x| a.free(x);
-            // Which is only a layout
+            // Without code it's only a vertex layout
             if (X.is_8 and code == null) return;
             d.programs.add(X.handleOf(stage, shader), stage, code) catch {};
         }
 
-        /// `shader`'s, noting one made before Wraith came. Good for as long as the caller has it.
+        /// Adds one from before Wraith attached. Valid while the caller has `shader`.
         pub fn seeShader(d: *Self, device: *IDevice, comptime stage: W.ShaderStage, shader: if (stage == .vertex) X.Vertex else X.Pixel) ?*Program {
             const handle = X.handleOf(stage, shader);
             if (handle == 0) return null;
@@ -341,17 +339,17 @@ pub fn Recorder(comptime which: api.Which) type {
             return &(d.programs.made.find(handle) orelse return null).it;
         }
 
-        /// Ours count too, as one that's only set has no reference until it's asked for.
+        /// Our own releases count too. A shader that's only set has no reference until someone asks for it.
         fn releases(d: *Self, original: anytype, a: anytype) u32 {
             const handle = @intFromPtr(a[0]);
-            // Another can be at its address right after
+            // A new shader may have its address right after
             const number = d.programs.made.numberOf(handle);
             const left = @call(.auto, original, a);
             if (left == 0 and number != 0) d.programs.made.released(handle, number);
             return left;
         }
 
-        /// Those the game's let go of, unless they're set.
+        /// Forgets shaders the game released, unless they're set.
         fn forgetShaders(d: *Self, device: *IDevice) void {
             const vs = X.vertexOn(device);
             const ps = X.pixelOn(device);

@@ -1,4 +1,4 @@
-//! Draws on D3D8 frames with its fixed functions, by the game's own device. It has no scissor, so the viewport cuts instead.
+//! Draws on D3D8 frames with fixed functions. D3D8 has no scissor, so the viewport clips instead.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,7 +14,7 @@ const n = d3d9.n;
 const Failure = root.Failure;
 const Painter = @This();
 
-/// In target pixels, but transformed, as only those are cut by a viewport.
+/// In target pixels, but transformed, as viewports don't clip other vertices.
 const Vertex = extern struct {
     x: f32,
     y: f32,
@@ -31,29 +31,26 @@ const identity: Matrix = .{ .{ 1, 0, 0, 0 }, .{ 0, 1, 0, 0 }, .{ 0, 0, 1, 0 }, .
 
 device: *D.IDirect3DDevice8,
 
-/// Null until it's drawn. It holds what the game has set, so free it before a reset.
+/// Null until the first draw. Holds what the game has set, so free it before a reset.
 state: ?u32 = null,
 
 buffers: d3d9.buffers.Buffers(D, "8", Vertex, Vertex.format) = .{},
 
-/// `on` has the game's handles.
 pub fn init(_: std.mem.Allocator, on: anytype) Failure!Painter {
     return .{ .device = @ptrFromInt(on.device) };
 }
 
-/// After its textures are destroyed.
 pub fn deinit(p: *Painter) void {
     p.letGo();
 }
 
-/// Of all in its default pool, which a reset fails with any of.
+/// Frees what's in the default pool, or a reset fails.
 pub fn letGo(p: *Painter) void {
     if (p.state) |s| _ = p.device.DeleteStateBlock(s);
     p.state = null;
     p.buffers.letGo();
 }
 
-/// From full size on, each level half the last.
 pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
     var texture: *D.IDirect3DTexture8 = undefined;
     try check(p.device.CreateTexture(levels[0].width, levels[0].height, @intCast(levels.len), 0, .D3DFMT_A8R8G8B8, .D3DPOOL_MANAGED, &texture));
@@ -62,7 +59,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     return @intFromPtr(texture);
 }
 
-/// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+/// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
 pub fn update(_: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     return d3d9.buffers.fill(D, textureOf(texture), 0, at, pixels, pitch);
 }
@@ -75,7 +72,6 @@ fn textureOf(texture: drawing.Texture) *D.IDirect3DTexture8 {
     return @ptrFromInt(@as(usize, @intCast(texture)));
 }
 
-/// Over the frame about to be shown.
 pub fn draw(p: *Painter, f: drawing.Frame) Failure!void {
     const d = p.device;
     // Lost until the game resets it
@@ -88,11 +84,11 @@ pub fn draw(p: *Painter, f: drawing.Frame) Failure!void {
         try check(d.CreateStateBlock(.D3DSBT_ALL, &made));
         p.state = made;
     }
-    // Which it doesn't hold
+    // The state block doesn't hold these
     const theirs: Targets = .of(d);
     defer {
         theirs.restore(d);
-        // Last, as the viewport changes with the target
+        // Last, as setting the target changes the viewport
         _ = d.ApplyStateBlock(p.state.?);
     }
     _ = d.SetRenderTarget(target, null);
@@ -102,7 +98,7 @@ pub fn draw(p: *Painter, f: drawing.Frame) Failure!void {
     const began = com.ok(d.BeginScene());
     defer if (began) {
         _ = d.EndScene();
-    };
+    }
     var draws = f.draws();
     while (draws.next()) |one| {
         var view: D.D3DVIEWPORT8 = .{ .X = @intCast(one.cut[0]), .Y = @intCast(one.cut[1]), .Width = @intCast(one.cut[2] - one.cut[0]), .Height = @intCast(one.cut[3] - one.cut[1]), .MaxZ = 1 };
@@ -136,7 +132,7 @@ pub const Targets = struct {
     }
 };
 
-/// The pixels in `cut` across clip space, so a viewport over it has them where they were.
+/// Spreads `cut` over clip space, so a viewport of that size leaves pixels in place.
 fn projectionOver(cut: [4]i32) Matrix {
     const l: f32 = @floatFromInt(cut[0]);
     const t: f32 = @floatFromInt(cut[1]);
@@ -150,13 +146,12 @@ fn transform(d: *D.IDirect3DDevice8, which: D.D3DTRANSFORMSTATETYPE, by: Matrix)
     _ = d.SetTransform(which, &matrix);
 }
 
-/// Shows its biggest level's pixels as squares, or blends between pixels and levels.
 fn filter(p: *Painter, sharp: bool) void {
     const at: D.D3DTEXTUREFILTERTYPE = if (sharp) .D3DTEXF_POINT else .D3DTEXF_LINEAR;
     for ([_]struct { D.D3DTEXTURESTAGESTATETYPE, D.D3DTEXTUREFILTERTYPE }{ .{ .D3DTSS_MINFILTER, at }, .{ .D3DTSS_MAGFILTER, at }, .{ .D3DTSS_MIPFILTER, if (sharp) .D3DTEXF_NONE else at } }) |s| _ = p.device.SetTextureStageState(0, s[0], n(s[1]));
 }
 
-/// Straight alpha over, textures by their vertices' colors, and nothing else.
+/// Straight alpha blending, with textures multiplied by the vertex color.
 pub fn setPipeline(d: *D.IDirect3DDevice8) void {
     _ = d.SetPixelShader(0);
     _ = d.SetVertexShader(Vertex.format);

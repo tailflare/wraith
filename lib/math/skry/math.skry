@@ -14,12 +14,12 @@ extern struct Vec3f;
 extern struct Vec4f;
 extern struct Vec2d;
 
-/// For positions in the world, which large ones need.
+/// For positions in large worlds.
 extern struct Vec3d;
 
 extern struct Vec4d;
 
-/// Linear red, green and blue, so 0.5 is half as much light. Brighter than 1 is allowed.
+/// Linear, so 0.5 is half the light. Can be over 1.
 extern struct Color;
 
 /// A rotation, `w` its real part.
@@ -27,7 +27,7 @@ extern struct Quatf;
 
 extern struct Quatd;
 
-/// For row vectors, as Direct3D has them, `p * m`: a row after another, the last where it's moved to.
+/// Row-major for row vectors, as in Direct3D: `p * m`, translation in the last row.
 extern struct Mat4f;
 
 extern struct Mat4d;

@@ -1,7 +1,7 @@
 namespace Wraith;
 
 error PhaseError {
-    /// This is that phase's own thread, which would wait for itself. Spawn a task instead.
+    /// This is the phase's own thread, which would wait for itself. Spawn a task instead.
     Deadlock,
 
     /// The phase never runs, or the game hasn't drawn a frame or has no window yet.
@@ -11,7 +11,7 @@ error PhaseError {
 }
 
 error TimeoutError {
-    /// It took longer, so it was cancelled.
+    /// It took too long and was cancelled.
     TimedOut,
 
     /// This task was cancelled, or the plugin is unloading.
@@ -32,7 +32,7 @@ trait Tasks {
     /// Runs `work` on a thread where it can block or be slow.
     [Parks] fn blocking(work: fn() void) void;
 
-    /// Waits `ms`. Ends early if this task is cancelled, as does its next wait.
+    /// Ends early if this task is cancelled, as does its next wait.
     [Parks] fn delay(ms: u32) void;
 
     /// Waits `ns` nanoseconds, or forever if it's negative. False if cancelled.
@@ -54,7 +54,7 @@ trait Tasks {
 
     fn futexWake(word: *u32, most: u32) void;
 
-    /// Whether this task, or the one this `blocking` or `within` work is for, was cancelled. True once each time.
+    /// Whether this task, or the one its `blocking` or `within` work is for, was cancelled. True once each time.
     fn checkCancel() bool;
 
     /// Makes the last cancel apply again at the next wait.
@@ -77,23 +77,23 @@ trait Tasks {
     /// Takes `lock` if nobody has it. Any thread.
     fn tryLock(lock: *Lock) bool;
 
-    /// Lets the next waiting for `lock` take it. Any thread.
+    /// Lets the next waiter take it. Any thread.
     fn unlock(lock: *Lock) void;
 
     /// Shows that the plugin is working on something long, like `Listing assets`, until it's dropped or the plugin unloads. Any thread.
     /// Null if the plugin is unloading.
     fn progress(title: string) ?Progress;
 
-    /// Every plugin's `progress`, the oldest first. Any thread.
+    /// Every plugin's, oldest first. Any thread.
     fn allProgress() []const ProgressInfo;
 
-    /// Has every plugin's code run on normal threads from now on. Those on fibers start again. Any thread.
+    /// Runs every plugin on normal threads from now on, restarting those on fibers. Any thread.
     fn disableFibers() void;
 }
 
 /// Something long a plugin is working on.
 trait Progress: Skry.Owned {
-    /// How much is done, and of how much if that's known. Any thread.
+    /// `total` is null while unknown. Any thread.
     fn set(done: u64, total: ?u64) void;
 }
 
@@ -111,10 +111,10 @@ trait TaskGroup: Skry.Owned {
     /// Runs `work` as a task in it. If it can't, returns false and drops `work`.
     fn start(work: fn() void) bool;
 
-    /// Parks until they're all done. If this task is cancelled, cancels them too and returns false.
+    /// Suspends until all are done. If this task is cancelled, cancels them too and returns false.
     [Parks] fn wait() bool;
 
-    /// Cancels them and parks until they're done.
+    /// Cancels them and suspends until they're done.
     [Parks] fn cancel() void;
 }
 

@@ -376,7 +376,7 @@ pub const Record = struct {
             const rest = n[before.len..];
             const is_file = (rest.len >= 3 and rest[1] == ':' and rest[2] == '\\') or std.ascii.startsWithIgnoreCase(rest, "Volume{");
             return is_file and try r.say("", rest);
-        };
+        }
         for (r.disks.items) |d| {
             if (std.ascii.startsWithIgnoreCase(n, d.name) and n.len > d.name.len and n[d.name.len] == '\\') return r.say(&.{ d.letter, ':' }, n[d.name.len..]);
         }

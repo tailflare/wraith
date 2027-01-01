@@ -167,6 +167,6 @@ fn copy(p: *Places, column: usize) void {
     for (p.rows.shown.items) |row| if (p.rows.picks.contains(row.key)) {
         if (out.items.len > 0) out.append(p.shared.a, '\n') catch return;
         out.appendSlice(p.shared.a, row.text(column, said.allocator())) catch return;
-    };
+    }
     p.shared.copy(out.items);
 }

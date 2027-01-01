@@ -1,4 +1,4 @@
-//! Which texture units a program reads, by asking the driver or from its assembly.
+//! Finds which texture units a program reads, from the driver or its assembly.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -8,7 +8,7 @@ const W = @import("wraith").Wraith;
 
 const procOf = calls.procOf;
 
-/// Endings of each kind's names, with what's read.
+/// Endings of type names, and what they read.
 const kinds = .{
     .{ "1D", "GL_TEXTURE_1D" },
     .{ "2D", "GL_TEXTURE_2D" },
@@ -22,7 +22,7 @@ const kinds = .{
     .{ "2D_MULTISAMPLE_ARRAY", "GL_TEXTURE_2D_MULTISAMPLE_ARRAY" },
 };
 
-/// What a uniform of type `kind` reads. Null if it's no texture, and a buffer's isn't.
+/// Null if `kind` isn't a texture. Buffer textures don't count.
 fn read(kind: u32) ?struct { target: u32, is_image: bool = false } {
     @setEvalBranchQuota(100_000);
     inline for (kinds) |k| {
@@ -45,7 +45,7 @@ const stages = .{
     .{ Gl.GL_REFERENCED_BY_COMPUTE_SHADER, W.ShaderStage.compute },
 };
 
-/// A linked program's, in `a`, and whether it also picks textures by handles of their own.
+/// A linked program's samplers, allocated with `a`, and whether it also uses bindless textures.
 pub fn of(a: std.mem.Allocator, program: u32, version: u32) error{OutOfMemory}!struct { []const Sampler, bool } {
     var out: std.ArrayList(Sampler) = .empty;
     errdefer out.deinit(a);
@@ -69,7 +69,7 @@ pub fn of(a: std.mem.Allocator, program: u32, version: u32) error{OutOfMemory}!s
         const its = name[0..@intCast(std.math.clamp(len, 0, numbers[2] - 1))];
         const whole = try a.dupeSentinel(u8, its, 0);
         defer a.free(whole);
-        // Any shader that has it, or none if that can't be told
+        // Every stage that uses it, or none if we can't tell
         var in: [stages.len]?W.ShaderStage = @splat(null);
         if (index != null and resource != null) {
             const at = index.?(program, Gl.GL_UNIFORM, whole.ptr);
@@ -84,7 +84,7 @@ pub fn of(a: std.mem.Allocator, program: u32, version: u32) error{OutOfMemory}!s
             const one = if (n == 0) null else try std.fmt.allocPrintSentinel(a, "{s}[{d}]", .{ base, n }, 0);
             defer if (one) |x| a.free(x);
             const location = locate(program, (one orelse whole).ptr);
-            // In a block, where it's a handle
+            // It's in a block, so it's a bindless handle
             if (location < 0) {
                 picks = true;
                 break;
@@ -94,14 +94,14 @@ pub fn of(a: std.mem.Allocator, program: u32, version: u32) error{OutOfMemory}!s
             for (in) |stage| if (stage != null) {
                 try out.append(a, .{ .from = s.from, .target = s.target, .stage = stage, .is_image = s.is_image });
                 is_told = true;
-            };
+            }
             if (!is_told) try out.append(a, s);
         }
     }
     return .{ try out.toOwnedSlice(a), picks };
 }
 
-/// As `of`, for an assembly pixel program, whose units are fixed.
+/// Like `of`, for an assembly pixel program, whose units are fixed.
 pub fn ofAssembly(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const Sampler {
     var out: std.ArrayList(Sampler) = .empty;
     errdefer out.deinit(a);
@@ -118,7 +118,7 @@ pub fn ofAssembly(a: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]c
     return out.toOwnedSlice(a);
 }
 
-/// Like `TEX color, fragment.texcoord[0], texture[1], 2D`.
+/// Parses a line like `TEX color, fragment.texcoord[0], texture[1], 2D`.
 fn readAssembly(line: []const u8) ?Sampler {
     const word = "texture";
     const at = std.mem.find(u8, line, word) orelse return null;

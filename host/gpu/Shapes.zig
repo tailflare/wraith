@@ -1,4 +1,4 @@
-//! What sizes a frame's picture was drawn in, as a game can stretch it to the screen's.
+//! Finds the size a frame was drawn at, as a game can stretch it to the screen's.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -9,7 +9,7 @@ const W = @import("wraith").Wraith;
 
 const Size = math.Size;
 
-/// Where a draw is looked at to tell whether it covers the picture.
+/// Points that tell whether a draw covers the picture.
 pub const covering = [_][2]f32{ .{ 0.5, 0.5 }, .{ 0.05, 0.05 }, .{ 0.95, 0.05 }, .{ 0.05, 0.95 }, .{ 0.95, 0.95 } };
 
 pub fn has(shapes: []const Size, size: Size) bool {
@@ -17,10 +17,10 @@ pub fn has(shapes: []const Size, size: Size) bool {
     return false;
 }
 
-/// What the frame has of a texture.
+/// A texture's size, and the first command that wrote it.
 const Known = struct { size: ?Size, first: usize };
 
-/// The size of what's stretched to the finished picture, `shapes[0]`, if it's none of `shapes`. `covers` is whether each command drew all of one.
+/// The size of the picture stretched to the finished one, `shapes[0]`. `covers` says whether each command covered its target.
 pub fn stretched(gpa: std.mem.Allocator, f: *const Frame, shapes: []const Size, covers: []const bool, seen: ?*Textures) error{OutOfMemory}!?Size {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -32,11 +32,11 @@ pub fn stretched(gpa: std.mem.Allocator, f: *const Frame, shapes: []const Size, 
             const entry = try known.getOrPut(a, t.handle);
             if (!entry.found_existing) entry.value_ptr.* = .{ .size = t.size, .first = i };
             if (!t.depth and std.meta.eql(t.size, shapes[0])) finished = t.handle;
-        };
+        }
         for (texturesOf(f, c)) |*t| if (t.written) {
             const entry = try known.getOrPut(a, t.handle);
             if (!entry.found_existing) entry.value_ptr.* = .{ .size = sizeOf(seen, t.handle), .first = i };
-        };
+        }
     }
     const Next = struct { handle: u64, end: usize };
     var next: std.ArrayList(Next) = .empty;
@@ -49,7 +49,6 @@ pub fn stretched(gpa: std.mem.Allocator, f: *const Frame, shapes: []const Size, 
             n -= 1;
             const c = &f.commands.items[n];
             if (!writes(f, c, x.handle)) continue;
-            // What was there before is gone
             if (c.it.kind == .clear) break;
             if (c.it.kind == .unknown or (c.it.kind == .draw and !covers[n])) continue;
             var largest: ?Size = null;
@@ -64,7 +63,7 @@ pub fn stretched(gpa: std.mem.Allocator, f: *const Frame, shapes: []const Size, 
                     try next.append(a, .{ .handle = t.handle, .end = n });
                 } else if (largest == null or area(size) > area(largest.?)) largest = size;
             }
-            // Only its shaders know all it reads if it picks
+            // If the shaders pick textures, we can't know all they read
             if (!is_shaped and !c.it.picks) if (largest) |size| return size;
             const blends = c.it.kind == .draw and (if (c.state) |s| s.blends else true);
             if (!blends) break;
@@ -115,16 +114,13 @@ const tests = struct {
         const m: Making = .{ .f = f };
         try m.add(.draw, .{ 1, square }, &.{}, false);
         try m.add(.draw, .{ 2, wide }, &.{ 1, 9 }, false);
-        // A mirror's in the picture, which doesn't cover it
         try m.add(.draw, .{ 3, screen }, &.{1}, false);
         try m.add(.draw, .{ 3, screen }, &.{2}, false);
-        // What's over it blends
         try m.add(.draw, .{ 4, screen }, &.{}, false);
         try m.add(.draw, .{ 3, screen }, &.{4}, true);
         const covers = [_]bool{ false, false, false, true, false, true };
         try testing.expectEqual(wide, try stretched(testing.allocator, f, &.{screen}, &covers, null));
         try testing.expectEqual(null, try stretched(testing.allocator, f, &.{screen}, &@as([6]bool, @splat(false)), null));
-        // And no further, as the wide one isn't covered
         try testing.expectEqual(null, try stretched(testing.allocator, f, &.{ screen, wide }, &covers, null));
         try testing.expect(has(&.{ screen, wide }, .{ .width = 128, .height = 72 }));
         try testing.expect(!has(&.{ screen, wide }, square));

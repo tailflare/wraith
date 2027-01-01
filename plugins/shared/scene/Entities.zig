@@ -123,9 +123,9 @@ fn look(e: *Entities) void {
             e.in_all.items[n] = x;
             e.in_all.items[n].canSet = x.canSet and y.canSet;
             n += 1;
-        };
+        }
         e.in_all.items.len = n;
-    };
+    }
     e.components = e.in_all.items;
 }
 

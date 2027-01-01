@@ -1,4 +1,4 @@
-//! Pointer chasing where each step carries the first error.
+//! Pointer chasing. The first error carries through.
 
 const std = @import("std");
 
@@ -21,7 +21,7 @@ const Self = @This();
 state: State,
 memory: Memory = .local,
 
-/// Copy of the code it came from. `rip`, `follow` and `rel32` read it, since live code may be hooked.
+/// Where `rip`, `follow` and `rel32` read code, as live code may be hooked.
 source: CodeSource = .live,
 
 pub fn at(addr: usize) Self {
@@ -39,7 +39,6 @@ pub fn fromMemory(memory: Memory, value: anytype) Self {
     return self;
 }
 
-/// Takes an int, pointer, slice, function, optional, error union or an `Address`.
 pub fn from(value: anytype) Self {
     const T = @TypeOf(value);
     if (T == Self) return value;
@@ -62,14 +61,13 @@ fn failed(self: Self, err: anyerror) Self {
     return .{ .state = .{ .err = err }, .memory = self.memory, .source = self.source };
 }
 
-/// The same, worked out from another copy of the code.
 pub fn withSource(self: Self, source: CodeSource) Self {
     var copy = self;
     copy.source = source;
     return copy;
 }
 
-/// Reads code at `a`, from the copy it was found in if possible.
+/// From the copy it was found in, if possible.
 fn readCode(self: Self, a: usize, out: []u8) Memory.Error!void {
     if (self.source != .live and self.memory.isLocal()) {
         if (originals.find(self.source, a, out.len)) |copy| {
@@ -109,7 +107,7 @@ pub fn rip(self: Self) Self {
     return if (target) |t| self.moved(t) else self.failed(error.NoAddressOperand);
 }
 
-/// The address the instruction here uses outright, like the vtable in `mov dword ptr [esi], imm32`.
+/// Like the vtable in `mov dword ptr [esi], imm32`.
 pub fn abs(self: Self) Self {
     const a = self.unwrap() catch return self;
     var code: [insn.max_len]u8 = undefined;
@@ -118,7 +116,6 @@ pub fn abs(self: Self) Self {
     return if (target) |t| self.moved(t) else self.failed(error.NoAddressOperand);
 }
 
-/// Through a relative jmp or call here, else stays put.
 pub fn follow(self: Self) Self {
     const a = self.unwrap() catch return self;
     var code: [insn.max_len]u8 = undefined;
@@ -126,7 +123,7 @@ pub fn follow(self: Self) Self {
     return self.moved(insn.resolveControlFlowTargetOf(&code, a));
 }
 
-/// Where the rel32 here points, from just past it. For instructions starting before the match.
+/// Relative to just past it. For instructions that start before the match.
 pub fn rel32(self: Self) Self {
     const a = self.unwrap() catch return self;
     var bytes: [4]u8 = undefined;
@@ -135,7 +132,7 @@ pub fn rel32(self: Self) Self {
     return self.moved(a +% 4 +% @as(usize, @bitCast(@as(isize, rel))));
 }
 
-/// The start of the function this is in. Local memory only.
+/// Local memory only.
 pub fn function(self: Self) Self {
     const a = self.unwrap() catch return self;
     if (!self.memory.isLocal()) return self.failed(error.NotLocal);
@@ -213,7 +210,6 @@ const tests = struct {
         try std.testing.expectEqual(@intFromPtr(&methods[2]), try Address.from(&object).vtableSlot(2).unwrap());
 
         try std.testing.expectError(error.NullPointer, Address.from(&zero).deref().unwrap());
-        // The first failure sticks through later steps
         try std.testing.expectError(error.InvalidPointer, Address.at(0x10).deref().offset(8).deref().unwrap());
         try std.testing.expectEqual(null, Address.at(0x10).deref().orNull());
     }
@@ -235,7 +231,7 @@ const tests = struct {
         try std.testing.expectEqual(base + 0x17, try Address.at(base).rip().unwrap());
         try std.testing.expectEqual(base + 12 + 5, try Address.at(base + 7).rip().unwrap());
         try std.testing.expectEqual(base + 12 + 5, try Address.at(base + 7).follow().unwrap());
-        // The call's own rel32, from just past it
+        // Relative to just past it
         try std.testing.expectEqual(base + 12 + 5, try Address.at(base + 8).rel32().unwrap());
         try std.testing.expectEqual(base + 12, try Address.at(base + 12).follow().unwrap());
         try std.testing.expectError(error.NoAddressOperand, Address.at(base + 12).rip().unwrap());
@@ -263,7 +259,7 @@ const tests = struct {
     }
 
     test "abs reads the address an instruction uses" {
-        // mov dword ptr [esi], 0x00401234, then nop padding
+        // mov dword ptr [esi], 0x00401234, then NOPs
         const code = [_]u8{ 0xC7, 0x06, 0x34, 0x12, 0x40, 0x00 } ++ @as([16]u8, @splat(0x90));
         try std.testing.expectEqual(0x401234, try Address.from(&code).abs().unwrap());
         const none: [16]u8 = @splat(0x90);

@@ -93,7 +93,7 @@ pub fn show(x: *Views, tool: W.Tool, camera: W.EntityId) bool {
     for (x.all.items) |v| if (v.flight.control.camera() == camera) {
         v.page.focus();
         return true;
-    };
+    }
     if (is_games) x.showGames(tool) else x.openNew(tool, camera);
     return true;
 }

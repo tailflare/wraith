@@ -78,6 +78,6 @@ pub fn moved(x: *Starts, path: []const u8, to: ?[]const u8) !void {
     defer a.free(all);
     for (all) |*p| if (std.mem.eql(u8, p.*, path)) {
         p.* = there;
-    };
+    }
     try x.edits.setWrs(all);
 }

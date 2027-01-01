@@ -15,7 +15,7 @@ attribute Pipeline {
     /// The pipeline to run right before. Use this or `after`, not both. Not for one with fields.
     before: ?name,
 
-    /// Like `before`, but after all of the other's have run.
+    /// As `before`, but after all of the other's phases.
     after: ?name,
 }
 
@@ -25,7 +25,7 @@ attribute Pipeline {
 attribute Phase {
     pipeline: name,
 
-    /// Only one of the two.
+    /// Use this or `after`, not both.
     before: ?name,
 
     after: ?name,

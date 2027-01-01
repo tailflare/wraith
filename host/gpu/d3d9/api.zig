@@ -1,4 +1,4 @@
-//! What D3D8 and D3D9 name and call differently.
+//! Hides the differences between D3D8 and D3D9.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,7 +19,7 @@ pub fn Api(comptime of: Which) type {
         pub const IDevice = I("Device");
         pub const ISurface = I("Surface");
 
-        /// D3D8's surfaces aren't one, but hold private data by the same functions.
+        /// D3D8's surfaces aren't resources, but have the same functions for private data.
         pub const IResource = I("Resource");
 
         pub const ITexture = I("BaseTexture");
@@ -27,7 +27,7 @@ pub fn Api(comptime of: Which) type {
         pub const IVolume = I("VolumeTexture");
         pub const ICube = I("CubeTexture");
 
-        /// `IDirect3D`, `name` and its number.
+        /// `IDirect3D` + `name` + the version.
         pub fn I(comptime name: []const u8) type {
             return @field(D, "IDirect3D" ++ name ++ label[3..]);
         }
@@ -36,36 +36,35 @@ pub fn Api(comptime of: Which) type {
         pub const vertex_stages = if (is_8) 0 else 4;
         pub const first_vertex = if (is_8) pixel_stages else Direct3D.Direct3D9.D3DVERTEXTEXTURESAMPLER0;
 
-        /// Its pixel shader's textures, then its vertex shader's.
         pub const stages = list: {
             var all: [pixel_stages + vertex_stages]u32 = undefined;
             for (&all, 0..) |*to, i| to.* = if (i < pixel_stages) i else first_vertex + i - pixel_stages;
             break :list all;
         };
 
-        // Shaders, which are only numbers in D3D8
+        // Shaders, which are just numbers in D3D8
 
         pub const Vertex = if (is_8) u32 else ?*D.IDirect3DVertexShader9;
         pub const Pixel = if (is_8) u32 else ?*D.IDirect3DPixelShader9;
 
-        /// D3D8's vertex shaders have their own numbers, so theirs are past its pixel shaders'.
+        /// Past the pixel shaders', as D3D8 numbers them separately.
         const first_vertex_shader: u64 = 1 << 32;
 
-        /// Tells it apart from every other, 0 for none.
+        /// Unique to the shader, 0 for none.
         pub fn handleOf(comptime stage: W.ShaderStage, shader: anytype) u64 {
             if (!is_8) return @intFromPtr(shader);
             if (stage == .pixel) return shader;
-            // An even one is a vertex format
+            // Even numbers are vertex formats
             return if (shader & 1 == 0) 0 else first_vertex_shader | shader;
         }
 
-        /// The one that's set, for the caller to `drop`.
+        /// The caller drops it.
         pub fn vertexOn(device: *IDevice) Vertex {
             var out: Vertex = if (is_8) 0 else null;
             return if (com.ok(device.GetVertexShader(@ptrCast(&out)))) out else if (is_8) 0 else null;
         }
 
-        /// As `vertexOn`.
+        /// The caller drops it.
         pub fn pixelOn(device: *IDevice) Pixel {
             var out: Pixel = if (is_8) 0 else null;
             return if (com.ok(device.GetPixelShader(@ptrCast(&out)))) out else if (is_8) 0 else null;
@@ -75,7 +74,7 @@ pub fn Api(comptime of: Which) type {
             if (!is_8) if (shader) |x| com.release(x);
         }
 
-        /// In `a`. Null if the device doesn't give it, or for a D3D8 vertex shader that's only a layout.
+        /// Allocated with `a`. Null if the device doesn't return it, or for a D3D8 vertex shader that's only a layout.
         pub fn codeOf(a: std.mem.Allocator, device: *IDevice, comptime stage: W.ShaderStage, shader: anytype) error{OutOfMemory}!?[]align(4) u8 {
             const get = struct {
                 fn get(on: *IDevice, of_it: @TypeOf(shader), to: ?*anyopaque, size: *u32) bool {
@@ -93,20 +92,20 @@ pub fn Api(comptime of: Which) type {
 
         // Textures and surfaces
 
-        /// The caller's.
+        /// The caller releases it.
         pub fn textureAt(device: *IDevice, stage: u32) ?*ITexture {
             var t: ?*ITexture = null;
             return if (com.ok(device.GetTexture(stage, @ptrCast(&t)))) t else null;
         }
 
-        /// The caller's.
+        /// The caller releases it.
         pub fn makeTexture(device: *IDevice, width: u32, height: u32, levels: u32, usage: u32, format: D.D3DFORMAT, pool: D.D3DPOOL) ?*IFlat {
             var t: *IFlat = undefined;
             const hr = if (is_8) device.CreateTexture(width, height, levels, usage, format, pool, &t) else device.CreateTexture(width, height, levels, usage, format, pool, &t, null);
             return if (com.ok(hr)) t else null;
         }
 
-        /// The `i`th that's drawn into. The caller's.
+        /// The caller releases it.
         pub fn targetOn(device: *IDevice, i: u32) ?*ISurface {
             var out: *ISurface = undefined;
             return if (com.ok(if (is_8) device.GetRenderTarget(&out) else device.GetRenderTarget(i, &out))) out else null;

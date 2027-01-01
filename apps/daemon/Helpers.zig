@@ -91,7 +91,7 @@ fn remove(s: *Helpers, process: os.process.Spawned) void {
     for (s.running.items, 0..) |h, i| if (h.pid == process.pid) {
         _ = s.running.swapRemove(i);
         break;
-    };
+    }
     process.kill();
     process.close();
 }

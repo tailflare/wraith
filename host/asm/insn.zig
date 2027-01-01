@@ -63,7 +63,7 @@ fn disassemble(addr: usize, out: *Decoded) error{DisassemblyFailed}!void {
     return disassembleBytes(@as([*]const u8, @ptrFromInt(addr))[0..zydis.ZYDIS_MAX_INSTRUCTION_LENGTH], out);
 }
 
-/// Which kind of code to decode: this process's by default, or another exe's, like a 32-bit one on disk.
+/// `native` is this process's. An exe's can differ.
 pub const Mode = enum {
     x86,
     x64,
@@ -77,7 +77,7 @@ fn disassembleBytes(bytes: []const u8, out: *Decoded) error{DisassemblyFailed}!v
 
 fn disassembleIn(bytes: []const u8, out: *Decoded, m: Mode) error{DisassemblyFailed}!void {
     var decoder: zydis.ZydisDecoder = undefined;
-    // Its parameters' own types, which are c_int or c_uint by ABI
+    // c_int or c_uint by ABI
     const params = @typeInfo(@TypeOf(zydis.ZydisDecoderInit)).@"fn".param_types;
     const mode: params[1].? = if (m == .x64) zydis.ZYDIS_MACHINE_MODE_LONG_64 else zydis.ZYDIS_MACHINE_MODE_LEGACY_32;
     const stack: params[2].? = if (m == .x64) zydis.ZYDIS_STACK_WIDTH_64 else zydis.ZYDIS_STACK_WIDTH_32;
@@ -111,7 +111,7 @@ fn reference(d: *const Decoded, instruction: usize) ?Reference {
     for (d.operands[0..d.insn.operand_count]) |*op| {
         switch (op.type) {
             zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE => {
-                const imm = &op.unnamed_0.imm;
+                const imm = op.imm();
                 if (imm.is_relative == 0) continue;
                 return .{
                     .target = next +% signed(imm.value.s),
@@ -121,7 +121,7 @@ fn reference(d: *const Decoded, instruction: usize) ?Reference {
                 };
             },
             zydis.ZYDIS_OPERAND_TYPE_MEMORY => {
-                const mem = &op.unnamed_0.mem;
+                const mem = op.mem();
                 var r: Reference = .{ .target = undefined, .kind = undefined, .offset = mem.disp.offset, .size = mem.disp.size / 8 };
                 switch (mem.base) {
                     zydis.ZYDIS_REGISTER_RIP => {
@@ -162,7 +162,7 @@ pub fn decode(instruction: usize) !DecodedInsn {
     return described(&d, instruction);
 }
 
-/// Like `decode`, but from a copy of the bytes at `address`, like code with a breakpoint removed.
+/// For a copy of the bytes at `address`.
 pub fn decodeBytes(bytes: []const u8, address: usize) !DecodedInsn {
     var d: Decoded = undefined;
     try disassembleBytes(bytes, &d);
@@ -192,7 +192,7 @@ fn described(d: *Decoded, instruction: usize) !DecodedInsn {
         else
             null,
         .rex = if ((z.attributes & zydis.ZYDIS_ATTRIB_HAS_REX) != 0) rex: {
-            const rex = &z.raw.unnamed_0.rex;
+            const rex = (&z.raw).rex();
             break :rex .{ .w = rex.W != 0, .r = rex.R != 0, .x = rex.X != 0, .b = rex.B != 0 };
         } else null,
     };
@@ -211,7 +211,7 @@ fn described(d: *Decoded, instruction: usize) !DecodedInsn {
     return out;
 }
 
-/// Where an instruction's operands and next address sit, for signatures that mask build-specific bytes.
+/// For signatures that mask build-specific bytes.
 pub const Layout = struct {
     len: u8,
 
@@ -266,7 +266,7 @@ fn flowOf(z: *const zydis.ZydisDecodedInstruction) Layout.Flow {
         .next;
 }
 
-/// One instruction, as `walk` follows it.
+/// As `walk` sees it.
 pub const Step = struct {
     len: u8,
     flow: Layout.Flow,
@@ -274,10 +274,10 @@ pub const Step = struct {
     /// A relative jump or call's target.
     branch: ?usize,
 
-    /// A call through `[reg+slot]`, like a virtual one.
+    /// Of a call through `[reg+slot]`.
     slot: ?u32,
 
-    /// A call through a register, as Zydis numbers it.
+    /// For an indirect call, by Zydis' number.
     register: ?u32,
 
     /// A `mov reg, [reg+slot]`, which a call through `reg` may follow.
@@ -299,7 +299,7 @@ pub fn stepIn(bytes: []const u8, address: usize, search: W.AccessSearch, mode: M
         .flow = flow,
         .branch = if (r != null and r.?.kind == .branch) wrapped(r.?.target, mode) else null,
         .slot = if (flow == .call) slotOf(&d) else null,
-        .register = if (flow == .call and d.insn.operand_count > 0 and d.operands[0].type == zydis.ZYDIS_OPERAND_TYPE_REGISTER) @intCast(d.operands[0].unnamed_0.reg.value) else null,
+        .register = if (flow == .call and d.insn.operand_count > 0 and d.operands[0].type == zydis.ZYDIS_OPERAND_TYPE_REGISTER) @intCast((&d.operands[0]).reg().value) else null,
         .loaded = loadOf(&d),
         .touches = touches(&d, search),
     };
@@ -308,7 +308,7 @@ pub fn stepIn(bytes: []const u8, address: usize, search: W.AccessSearch, mode: M
 fn loadOf(d: *const Decoded) ?Step.Load {
     if (d.insn.mnemonic != zydis.ZYDIS_MNEMONIC_MOV or d.insn.operand_count < 2) return null;
     if (d.operands[0].type != zydis.ZYDIS_OPERAND_TYPE_REGISTER) return null;
-    return .{ .register = @intCast(d.operands[0].unnamed_0.reg.value), .slot = slotIn(&d.operands[1]) orelse return null };
+    return .{ .register = @intCast((&d.operands[0]).reg().value), .slot = slotIn(&d.operands[1]) orelse return null };
 }
 
 /// The offset of a call through `[reg+offset]`, with no index.
@@ -319,7 +319,7 @@ fn slotOf(d: *const Decoded) ?u32 {
 
 fn slotIn(op: *const zydis.ZydisDecodedOperand) ?u32 {
     if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY) return null;
-    const mem = &op.unnamed_0.mem;
+    const mem = op.mem();
     if (mem.index != zydis.ZYDIS_REGISTER_NONE or mem.disp.value < 0) return null;
     switch (mem.base) {
         zydis.ZYDIS_REGISTER_NONE, zydis.ZYDIS_REGISTER_RIP, zydis.ZYDIS_REGISTER_EIP, zydis.ZYDIS_REGISTER_RSP, zydis.ZYDIS_REGISTER_ESP => return null,
@@ -327,11 +327,11 @@ fn slotIn(op: *const zydis.ZydisDecodedOperand) ?u32 {
     }
 }
 
-/// `[reg+offset]` off a register but the stack's, read or written as `search` asks.
+/// Reads or writes `[reg+offset]` as asked, except off the stack.
 fn touches(d: *const Decoded, search: W.AccessSearch) bool {
     for (d.operands[0..d.insn.operand_count]) |*op| {
         if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY) continue;
-        const mem = &op.unnamed_0.mem;
+        const mem = op.mem();
         if (mem.type != zydis.ZYDIS_MEMOP_TYPE_MEM or mem.disp.value != search.offset) continue;
         switch (mem.base) {
             zydis.ZYDIS_REGISTER_NONE, zydis.ZYDIS_REGISTER_RIP, zydis.ZYDIS_REGISTER_EIP => continue,
@@ -371,7 +371,7 @@ pub fn resolveControlFlowTarget(address: usize) !usize {
     return if (r.kind == .branch) r.target else address;
 }
 
-/// Copy this many bytes for the `...Of` functions.
+/// For the `...Of` functions.
 pub const max_len = zydis.ZYDIS_MAX_INSTRUCTION_LENGTH;
 
 /// For bytes copied from `address`, like from another process.
@@ -385,7 +385,7 @@ pub fn resolveControlFlowTargetOf(bytes: []const u8, address: usize) usize {
     return resolveControlFlowTargetIn(bytes, address, .native);
 }
 
-/// `toStaticAddressOf` for code of either kind. x86 targets wrap at 4 GB.
+/// Either bitness. x86 targets wrap at 4 GB.
 pub fn toStaticAddressIn(bytes: []const u8, address: usize, mode: Mode) !?usize {
     var d: Decoded = undefined;
     try disassembleIn(bytes, &d, mode);
@@ -411,7 +411,7 @@ pub fn accessesOf(bytes: []const u8, address: usize, cpu: *const W.Cpu, out: *[m
     var n: usize = 0;
     for (d.operands[0..d.insn.operand_count]) |*op| {
         if (op.type != zydis.ZYDIS_OPERAND_TYPE_MEMORY) continue;
-        const mem = &op.unnamed_0.mem;
+        const mem = op.mem();
         if (mem.type != zydis.ZYDIS_MEMOP_TYPE_MEM) continue;
         if (mem.segment == zydis.ZYDIS_REGISTER_FS or mem.segment == zydis.ZYDIS_REGISTER_GS) continue;
         const stack = mem.base == zydis.ZYDIS_REGISTER_RSP or mem.base == zydis.ZYDIS_REGISTER_ESP;
@@ -440,7 +440,7 @@ pub fn accessesOf(bytes: []const u8, address: usize, cpu: *const W.Cpu, out: *[m
     return out[0..n];
 }
 
-/// A general register's value in `cpu`, cut to its width, like `eax` of `rax`. Null for others.
+/// Cut to its width, like `eax` from `rax`. Null for other registers.
 fn registerValue(cpu: *const W.Cpu, reg: zydis.ZydisRegister) ?u64 {
     const mode = if (is64) zydis.ZYDIS_MACHINE_MODE_LONG_64 else zydis.ZYDIS_MACHINE_MODE_LEGACY_32;
     const names = if (is64)
@@ -469,7 +469,7 @@ pub fn absoluteOf(bytes: []const u8, address: usize, mode: Mode) !?usize {
     if (reference(&d, address)) |r| if (r.kind != .branch) return wrapped(r.target, mode);
     for (d.operands[0..d.insn.operand_count]) |*op| {
         if (op.type != zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE) continue;
-        const imm = &op.unnamed_0.imm;
+        const imm = op.imm();
         if (imm.is_relative != 0 or op.size < 32) continue;
         return wrapped(@truncate(imm.value.u), mode);
     }
@@ -513,7 +513,7 @@ const tests = struct {
         var masked: [7]bool = @splat(false);
         for (mov.values()) |f| for (f.offset..f.offset + f.size) |i| {
             masked[i] = true;
-        };
+        }
         try testing.expectEqualSlices(bool, &.{ false, false, true, true, true, true, true }, &masked);
 
         try testing.expectEqual(.call, (try layoutOf(&.{ 0xE8, 0, 0, 0, 0 })).flow);
@@ -630,16 +630,16 @@ const tests = struct {
         // mov eax, [0x00405678] on x86
         const load = [_]u8{ 0x8B, 0x05, 0x78, 0x56, 0x40, 0x00 };
         try testing.expectEqual(0x405678, (try absoluteOf(&load, 0x1000, .x86)).?);
-        // On x64 it's rip-relative: from the next instruction at 0x1006
+        // RIP-relative on x64, from 0x1006
         try testing.expectEqual(0x1006 + 0x405678, (try absoluteOf(&load, 0x1000, .x64)).?);
-        // mov rax, 0x140001000, which only a 64-bit usize holds
+        // mov rax, 0x140001000. Needs a 64-bit usize
         if (is64) {
             const wide = [_]u8{ 0x48, 0xB8, 0x00, 0x10, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00 };
             try testing.expectEqual(0x140001000, (try absoluteOf(&wide, 0x1000, .x64)).?);
         }
         // xor eax, eax uses none
         try testing.expectEqual(null, try absoluteOf(&.{ 0x31, 0xC0 }, 0x1000, .x86));
-        // A call is a branch, not an address it uses
+        // Branches don't count
         try testing.expectEqual(null, try absoluteOf(&.{ 0xE8, 0, 0, 0, 0 }, 0x1000, .x86));
     }
 
@@ -673,7 +673,7 @@ const tests = struct {
         // mov [rdi], eax
         const wrote = try accessesOf(&.{ 0x89, 0x07 }, 0x400000, &cpu, &out);
         try testing.expectEqual(Access{ .address = 0x2000, .size = 4, .reads = false, .writes = true }, wrote[0]);
-        // lea eax, [rbx+8], and push eax's stack slot
+        // lea and push don't count
         try testing.expectEqual(0, (try accessesOf(&.{ 0x8D, 0x43, 0x08 }, 0x400000, &cpu, &out)).len);
         try testing.expectEqual(0, (try accessesOf(&.{0x50}, 0x400000, &cpu, &out)).len);
     }

@@ -1,4 +1,4 @@
-//! For tests of what a game's `Views` show on a device of ours.
+//! Helpers for testing what a game's `Views` show on our device.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,7 +16,7 @@ const com = os.com;
 const D = os.sys.Win32.Graphics.Direct3D11;
 const Viewing = @This();
 
-/// The game's, which its maker destroys last.
+/// Its maker destroys it last.
 game: *Game,
 
 views: *Views,
@@ -26,14 +26,13 @@ drawer: Drawer,
 viewer: Viewer,
 picture: Viewer.Picture = .{},
 
-/// What the game says of the texture that's shown.
+/// The texture shown, as the game describes it.
 texture: root.Texture = .{ .handle = 0, .states = .{ .all = .{ .access = 0 } } },
 
 is_target: bool = false,
 writes: u32 = 0,
 frame_as: Shared.Frame = .{},
 
-/// What each frame's painted.
 color: [4]f32 = .{ 0, 0, 0, 1 },
 
 pub fn init(game: *Game) !Viewing {
@@ -56,7 +55,7 @@ pub fn deinit(v: *Viewing) void {
     v.ours.release();
 }
 
-/// Before the game's device goes or is reset.
+/// Call before the game's device goes or is reset.
 pub fn letGo(v: *Viewing) void {
     v.views.letGo();
     if (v.device) |d| d.release();
@@ -102,7 +101,6 @@ const OnTest = struct {
     }
 };
 
-/// One of the game's frames.
 pub fn step(v: *Viewing) !void {
     try v.game.paint(v.color);
     if (v.device) |d| try d.step();
@@ -110,7 +108,7 @@ pub fn step(v: *Viewing) !void {
     try v.game.present();
 }
 
-/// The copy after `last` of `x`, for the caller to release.
+/// The first copy after `last`. The caller releases it.
 pub fn next(v: *Viewing, x: *Views.View, last: ?u32) !*Shared {
     const until = os.time.nanos() + 60 * std.time.ns_per_s;
     while (true) : (os.thread.sleepMs(1)) {
@@ -132,24 +130,24 @@ pub fn next(v: *Viewing, x: *Views.View, last: ?u32) !*Shared {
 
 pub const Halves = [2][4]u8;
 
-/// What a texture has, in the lower part of its left and right halves.
+/// A texture's values, in the lower part of its left and right halves.
 pub const Case = struct {
     source: u64,
     want: Halves,
 
-    /// Its least is black and its most white.
+    /// Shown with its lowest as black and its highest as white.
     is_data: bool = false,
 
     level: u32 = 0,
     size: [2]u32 = .{ 256, 128 },
 
-    /// The bytes of its first pixel and its last, if they're to be exactly those.
+    /// The exact bytes of the first and last pixel, if they matter.
     exact: ?[2][]const u8 = null,
 };
 
-/// That `c` is shown right small and whole, and its pixels and bytes can be read.
+/// Checks `c` small and whole, and that its pixels and bytes can be read.
 pub fn check(v: *Viewing, c: Case) !void {
-    // Each is seen as a view of its own
+    // Start each view afresh
     v.picture.deinit();
     defer v.picture.deinit();
     {
@@ -182,7 +180,7 @@ pub fn check(v: *Viewing, c: Case) !void {
     try testing.expectEqual(right, told.pixel.?.at);
     const range = told.range.?;
     for (0..3) |i| {
-        // One that only has alpha tells that
+        // Alpha alone is read as alpha
         const at: usize = if (s.of.grey() == .alpha) 3 else i;
         const last = told.pixel.?.is[at];
         try testing.expect(last == range.least[at] or last == range.most[at]);
@@ -191,7 +189,7 @@ pub fn check(v: *Viewing, c: Case) !void {
         try testing.expectApproxEqAbs(@as(f32, @floatFromInt(@max(c.want[0][i], c.want[1][i]))) / 255, range.most[at], 0.005);
     }
     if (c.is_data) try testing.expect(range.most[0] > range.least[0]);
-    // One channel's grey
+    // One channel shows as grey
     look.channels = .{ false, true, false, false };
     if (!c.is_data) for (c.want, try v.shown(x, s, look)) |want, is| try close(.{ want[1], want[1], want[1], 255 }, is);
     const read = try v.views.read(a, s);
@@ -204,7 +202,7 @@ pub fn check(v: *Viewing, c: Case) !void {
     }
 }
 
-/// That one made of `s` has the same in it.
+/// Checks that a smaller copy of `s` has the same colors.
 fn checkSmaller(v: *Viewing, x: *Views.View, s: *Shared, c: *const Case) !void {
     var one = [_]*Shared{s};
     const side = @max(c.size[0] / 4, 1);
@@ -220,15 +218,15 @@ fn checkSmaller(v: *Viewing, x: *Views.View, s: *Shared, c: *const Case) !void {
     const read = try v.views.read(a, small);
     defer a.free(read.pixels);
     try testing.expectEqual(small.of.size, [2]u32{ read.width, read.height });
-    // It's small enough
+    // Already small enough
     var same = [_]*Shared{small};
     try v.views.reader.shrink(a, &same, side);
     try testing.expectEqual(small, same[0]);
 }
 
-/// `s` as it's drawn, in the lower part of its halves.
+/// The colors drawn, in the lower part of its halves.
 pub fn shown(v: *Viewing, x: *Views.View, s: *Shared, look: Views.Look) !Halves {
-    // As our UI's drawing leaves it
+    // Drawing our UI leaves it like this
     v.ours.context.OMSetBlendState(v.drawer.blend, null, 0xFFFFFFFF);
     const texture = v.picture.show(&v.viewer, a, x, s, look);
     const all = try v.pixelsOf(texture);
@@ -238,7 +236,7 @@ pub fn shown(v: *Viewing, x: *Views.View, s: *Shared, look: Views.Look) !Halves 
     return .{ row[desc.Width / 4], row[desc.Width * 3 / 4] };
 }
 
-/// Good for as long as its view.
+/// Valid as long as its view.
 fn textureOf(texture: root.drawing.Texture) !*D.ID3D11Texture2D {
     try testing.expect(texture != 0);
     const view: *D.ID3D11ShaderResourceView = @ptrFromInt(@as(usize, @intCast(texture)));
@@ -248,7 +246,7 @@ fn textureOf(texture: root.drawing.Texture) !*D.ID3D11Texture2D {
     return @ptrCast(resource);
 }
 
-/// All of one that's drawn, for the caller to free.
+/// The caller frees them.
 pub fn pixelsOf(v: *Viewing, shown_as: root.drawing.Texture) ![][4]u8 {
     const texture = try textureOf(shown_as);
     const on = v.ours;
@@ -268,10 +266,10 @@ pub fn close(want: [4]u8, got: [4]u8) !void {
     for (want, got) |w, g| if (@abs(@as(i32, w) - g) > 2) {
         std.debug.print("wanted {any}, got {any}\n", .{ want, got });
         return error.TestExpectedApproxEqAbs;
-    };
+    }
 }
 
-/// 256 by 128 with `values` in its halves, the upper part the other way round.
+/// 256 by 128, with `values` in its halves, swapped in the upper part.
 pub fn pixels(comptime T: type, values: [2]T) ![]T {
     const out = try a.alloc(T, 256 * 128);
     for (out, 0..) |*p, i| p.* = values[@intFromBool((i % 256 >= 128) != (i / 256 < 64))];

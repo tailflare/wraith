@@ -1,4 +1,4 @@
-//! Tests a D3D8 game that resets.
+//! Tests resetting a D3D8 game.
 
 const std = @import("std");
 const builtin = @import("builtin");

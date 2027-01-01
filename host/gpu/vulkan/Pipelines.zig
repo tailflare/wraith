@@ -24,12 +24,12 @@ a: std.mem.Allocator,
 shaders: Shaders,
 makes: Makes = .{},
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.RwLock = .{},
 
 all: std.hash_map.Auto(u64, *Pipeline) = .empty,
 
-/// The code of the game's shader modules, as pipelines are only given those.
+/// Code of the game's shader modules, as pipelines only get the module.
 modules: std.hash_map.Auto(u64, Module) = .empty,
 
 /// Frames shown.
@@ -58,21 +58,19 @@ fn Around(comptime name: []const u8, comptime around: anytype) type {
     return hook.Around("pipelines " ++ name, *Pipelines, Vulkan.Of(name), around);
 }
 
-/// Every kind of stage a pipeline that draws can have.
 pub const max_stages = 8;
 
-/// Or a shader object.
+/// A pipeline or a shader object.
 pub const Pipeline = struct {
     of: *Pipelines,
     device: usize,
 
-    /// `all`'s, and each command buffer's that has it.
+    /// References: `all`'s, and each command buffer's that uses it.
     has: Counter = .init(1),
 
     it: Program,
     stages: [max_stages]Stage = undefined,
 
-    /// Null if it can't be made again.
     twin: ?*Twin = null,
 
     pub fn drop(p: *Pipeline) void {
@@ -83,13 +81,13 @@ pub const Pipeline = struct {
         a.destroy(p);
     }
 
-    /// A bit for each target its pixel shader writes. Null if that isn't known.
+    /// A bit for each target its pixel shader writes. Null if unknown.
     pub fn outputs(p: *const Pipeline) ?u8 {
         for (p.it.stages) |s| if (s.stage == .pixel) return (s.code orelse return null).outputs;
         return 0;
     }
 
-    /// A command buffer has it from here.
+    /// Counts it as set by a command buffer.
     pub fn used(p: *Pipeline) void {
         p.it.used(p.of.frame.load(.monotonic));
     }
@@ -99,13 +97,13 @@ pub fn enter(p: *Pipelines) void {
     p.makes.enter(p);
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(p: *Pipelines) void {
     _ = p.makes.leave();
     p.forget(null);
 }
 
-/// False if a call never left, and then nothing's freed. After all that has one's gone.
+/// False if a call is stuck, with nothing freed. Call once nothing uses a pipeline.
 pub fn close(p: *Pipelines) bool {
     if (!p.makes.close()) return false;
     p.forget(null);
@@ -115,7 +113,7 @@ pub fn close(p: *Pipelines) bool {
     return true;
 }
 
-/// Those of `device`, which is about to go, or all.
+/// Forgets the pipelines of `device`, which is being destroyed, or all.
 pub fn forget(p: *Pipelines, device: ?usize) void {
     p.lock.lock();
     defer p.lock.unlock();
@@ -123,7 +121,7 @@ pub fn forget(p: *Pipelines, device: ?usize) void {
     while (all.next()) |e| {
         const x = e.value_ptr.*;
         if (device) |d| if (x.device != d) continue;
-        // The game can still be drawing with a flat one, unless its device goes
+        // The game may still be drawing with our copies, unless its device is going
         if (device != null) if (x.twin) |t| t.end();
         x.drop();
         p.all.removeByPtr(e.key_ptr);
@@ -140,7 +138,7 @@ pub fn watch(p: *Pipelines, device: Vk.VkDevice) void {
     Vulkan.findOn(device, &p.makes, p);
 }
 
-/// The caller's to drop.
+/// The caller drops it.
 pub fn find(p: *Pipelines, handle: u64) ?*Pipeline {
     p.lock.lockShared();
     defer p.lock.unlockShared();
@@ -149,7 +147,7 @@ pub fn find(p: *Pipelines, handle: u64) ?*Pipeline {
     return x;
 }
 
-/// As `find`, noting one that was made before Wraith came.
+/// Like `find`, but adds one from before Wraith attached.
 pub fn findOld(p: *Pipelines, handle: u64, stage: ?W.ShaderStage) ?*Pipeline {
     if (handle == 0) return null;
     if (p.find(handle)) |x| return x;
@@ -161,7 +159,6 @@ fn of(p: *Pipelines) *Vulkan {
     return @alignCast(@fieldParentPtr("pipelines", p));
 }
 
-/// The game's frame is over.
 pub fn endFrame(p: *Pipelines) void {
     _ = p.frame.fetchAdd(1, .monotonic);
     if (!root.counting.load(.monotonic)) return;
@@ -170,14 +167,14 @@ pub fn endFrame(p: *Pipelines) void {
     Program.endFrames(&p.all);
 }
 
-/// Each stage of each, in `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn list(p: *Pipelines, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     p.lock.lockShared();
     defer p.lock.unlockShared();
     return Program.listAll(&p.all, a, p.frame.load(.monotonic));
 }
 
-/// The stages' code and `twin` are its own from here, and gone if it fails.
+/// Takes ownership of the stages' code and `twin`, and frees them on failure.
 fn add(p: *Pipelines, device: usize, handle: u64, stages: []const Stage, twin: ?*Twin) error{OutOfMemory}!void {
     errdefer {
         for (stages) |s| if (s.code) |c| c.drop();
@@ -190,13 +187,13 @@ fn add(p: *Pipelines, device: usize, handle: u64, stages: []const Stage, twin: ?
     x.it.stages = x.stages[0..stages.len];
     p.lock.lock();
     defer p.lock.unlock();
-    // In place of any with the same handle, whose end was missed
+    // Replaces one with the same handle, whose end we missed
     if (try p.all.fetchPut(p.a, handle, x)) |old| old.value.drop();
 }
 
 // Modules
 
-/// The caller's to drop.
+/// The caller drops it.
 fn take(p: *Pipelines, first: ?*const anyopaque, size: usize) ?*Shaders.Code {
     const start = first orelse return null;
     return p.shaders.take(@as([*]const u8, @ptrCast(start))[0..size]) catch null;
@@ -235,7 +232,7 @@ pub fn stageOf(bits: Vk.VkShaderStageFlags) ?W.ShaderStage {
     return null;
 }
 
-/// Of its module, or what's given instead. The caller's to drop.
+/// From its module, or given inline instead. The caller drops it.
 fn codeOf(p: *Pipelines, stage: *const Vk.VkPipelineShaderStageCreateInfo) ?*Shaders.Code {
     const handle = handleOf(stage.module);
     if (handle == 0) {
@@ -247,7 +244,6 @@ fn codeOf(p: *Pipelines, stage: *const Vk.VkPipelineShaderStageCreateInfo) ?*Sha
     return (p.modules.get(handle) orelse return null).code.hold();
 }
 
-/// Its stages, and the codes of those that have any.
 const Parts = struct {
     all: [max_stages]Stage = undefined,
     codes: [max_stages]*Shaders.Code = undefined,
@@ -279,7 +275,7 @@ fn madeGraphics(p: *Pipelines, a: anytype, result: Vk.VkResult) void {
             const x = p.find(handleOf(library)) orelse continue;
             defer x.drop();
             for (x.it.stages) |s| parts.add(.{ .stage = s.stage, .code = if (s.code) |c| c.hold() else null });
-        };
+        }
         p.add(@backingInt(a[0]), handleOf(pipeline), parts.all[0..parts.len], twin) catch log.warn("out of memory to follow a pipeline", .{});
     }
 }
@@ -292,9 +288,9 @@ fn madeCompute(p: *Pipelines, a: anytype, result: Vk.VkResult) void {
     }
 }
 
-/// All its stages count as one shader.
+/// For ray tracing. All its stages count as one shader.
 fn madeRays(p: *Pipelines, a: anytype, result: Vk.VkResult) void {
-    // One that's deferred isn't made yet, and is only known once it's used
+    // A deferred pipeline isn't made yet, so we only add it at its first use
     if (result != .VK_SUCCESS or root.isOurs()) return;
     for (slice(Vk.VkRayTracingPipelineCreateInfoKHR, a[4], a[3]), slice(Vk.VkPipeline, a[6], a[3])) |*info, pipeline| p.addRays(a[0], info, pipeline) catch log.warn("out of memory to follow a pipeline", .{});
 }
@@ -319,7 +315,7 @@ fn madeObjects(p: *Pipelines, a: anytype, result: Vk.VkResult) void {
     }
 }
 
-/// Known as gone first, as another can have its handle right after.
+/// Forgotten before the call, as a new one can get its handle right after.
 fn gonePipeline(p: *Pipelines, original: anytype, a: anytype) void {
     if (!root.isOurs()) {
         const old = taken: {
@@ -343,7 +339,7 @@ fn goneLayout(p: *Pipelines, a: anytype, _: void) void {
     if (!root.isOurs()) p.breakAll("layout", "has_no_layout", handleOf(a[1]));
 }
 
-/// Those made with it can't be made again.
+/// Pipelines made with `handle` can't be copied any more.
 fn breakAll(p: *Pipelines, comptime field: []const u8, comptime gone: []const u8, handle: u64) void {
     if (handle == 0) return;
     p.lock.lockShared();

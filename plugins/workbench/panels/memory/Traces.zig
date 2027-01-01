@@ -246,7 +246,7 @@ fn copy(t: *Traces) !void {
     for (t.rows.shown.items) |row| if (t.wants(row)) {
         try out.writer.print("{d} allocations, {s} now, from {s} {s}\n", .{ row.allocs, units.size(said.allocator(), row.now), t.name.items, row.heap });
         for (row.frames) |frame| try out.writer.print("  {s}\n", .{frame});
-    };
+    }
     t.shared.copy(out.written());
 }
 
@@ -256,7 +256,7 @@ fn write(t: *Traces) void {
     for (t.rows.shown.items) |row| if (t.wants(row)) {
         log.info("{d} allocations, {s} now, from {s} {s}", .{ row.allocs, units.size(said.allocator(), row.now), t.name.items, row.heap });
         for (row.frames) |frame| log.info("  {s}", .{frame});
-    };
+    }
 }
 
 test {

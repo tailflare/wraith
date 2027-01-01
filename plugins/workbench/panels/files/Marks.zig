@@ -33,7 +33,7 @@ pub fn read(m: *Marks, s: *const Source, path: []const u8, checks: *const Checks
     for (running.files) |f| for (f.problems.slice()) |p| if (std.mem.eql(u8, p.file.slice(), path)) {
         h.update(std.mem.asBytes(&[_]u32{ p.line, p.column }));
         h.update(p.message.slice());
-    };
+    }
     const ran = h.final();
     if (m.ran != ran) m.edited = false;
     m.ran = ran;

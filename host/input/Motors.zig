@@ -41,7 +41,7 @@ pub fn Motors(comptime Object: type, comptime Value: type, comptime set: fn (*Ob
             for (m.all.items) |*x| if (x.object == object) {
                 x.value = value;
                 return;
-            };
+            }
             try m.all.append(m.a, .{ .object = object, .value = value });
             _ = object.AddRef();
         }

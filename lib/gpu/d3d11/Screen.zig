@@ -22,10 +22,10 @@ chain: *Dxgi.IDXGISwapChain1,
 /// Shows `chain` in a transparent window.
 composed: ?Composed = null,
 
-/// Signalled as each frame may be presented.
+/// Signalled when a frame can be presented.
 turn: HANDLE,
 
-/// `turn` came for the next frame.
+/// `turn` was signalled for the next frame.
 is_ready: bool = false,
 
 back: ?*Target = null,
@@ -66,7 +66,7 @@ pub const Options = struct {
     width: u32,
     height: u32,
 
-    /// Its window is see-through where the drawing is clear. Needs `WS_EX_NOREDIRECTIONBITMAP`.
+    /// The window is see-through where the drawing is clear. Needs `WS_EX_NOREDIRECTIONBITMAP`.
     clear: bool = false,
 };
 
@@ -103,7 +103,7 @@ pub fn init(on: On, window: HWND, options: Options) Error!Screen {
     }
     try check(factory.CreateSwapChainForHwnd(com.unknown(on.device), window, &desc, null, null, &chain));
     errdefer com.release(chain);
-    // Alt+Enter isn't ours to take
+    // Leave Alt+Enter alone
     _ = factory.MakeWindowAssociation(window, .{ .DXGI_MWA_NO_WINDOW_CHANGES = true, .DXGI_MWA_NO_ALT_ENTER = true });
     return .{ .on = on, .chain = chain, .turn = try turnOf(chain), .width = desc.Width, .height = desc.Height };
 }
@@ -127,12 +127,12 @@ pub fn deinit(s: *Screen) void {
 fn letGo(s: *Screen) void {
     if (s.back) |b| com.release(b);
     s.back = null;
-    // Only gone once nothing's bound either
+    // The buffers only go once nothing is bound
     s.on.context.ClearState();
     s.on.context.Flush();
 }
 
-/// Nothing if it's that size already.
+/// Does nothing if the size is the same.
 pub fn resize(s: *Screen, width: u32, height: u32) Error!void {
     const w, const h = .{ @max(width, 1), @max(height, 1) };
     if (w == s.width and h == s.height) return;
@@ -152,18 +152,18 @@ pub fn target(s: *Screen) Error!*Target {
     return s.back.?;
 }
 
-/// Waits up to `ms` until a frame can be presented, as NVIDIA's driver spins if `present` waits.
+/// Waits until a frame can be presented. NVIDIA's driver spins if `present` waits instead.
 pub fn ready(s: *Screen, ms: u32) bool {
     if (!s.is_ready) s.is_ready = sys.Win32.System.Threading.WaitForSingleObject(s.turn, ms) == .WAIT_OBJECT_0;
     return s.is_ready;
 }
 
-/// Waits for the display if `wait`, else skips it while the last is still going out.
+/// Waits for the display if `wait`, else skips the frame while the last is still going out.
 pub fn present(s: *Screen, wait: bool) Error!bool {
     const hr = s.chain.Present(@intFromBool(wait), .{ .DXGI_PRESENT_DO_NOT_WAIT = !wait });
     if (hr == Dxgi.DXGI_ERROR_WAS_STILL_DRAWING) return false;
     try check(hr);
-    // Nothing went out, so its turn isn't used
+    // Nothing was shown, so the turn isn't used up
     if (hr == sys.Win32.Foundation.DXGI_STATUS_OCCLUDED) return false;
     s.is_ready = false;
     return true;

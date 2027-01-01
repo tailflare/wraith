@@ -16,16 +16,15 @@ pub const RelocateResult = struct {
     trampoline_len: u16,
     original_bytes: [max_stolen_bytes]u8,
 
-    /// Trampoline offset per source byte offset (`stolen_len` is the jump back). Null mid-instruction.
+    /// Per source byte offset. `stolen_len` is the jump back. Null inside an instruction.
     starts: [max_stolen_bytes + 1]?u16 = @splat(null),
 
-    /// The trampoline offset after the first `n` bytes. Null if that's inside an instruction.
+    /// After `n` source bytes. Null inside an instruction.
     pub fn after(self: *const RelocateResult, n: usize) ?u16 {
         if (n > self.stolen_len) return null;
         return self.starts[n];
     }
 
-    /// How long the first instruction is.
     pub fn firstLen(self: *const RelocateResult) u8 {
         for (1..@as(usize, self.stolen_len) + 1) |n| if (self.starts[n] != null) return @intCast(n);
         return self.stolen_len;
@@ -150,7 +149,7 @@ pub fn buildTrampoline(
 
     var out = Emitter{ .buf = trampoline_buf, .base = trampoline_base };
 
-    // Inner branches get patched once we know where everything landed
+    // Patched once every instruction has its new position
     const Fixup = struct { rel32_at: usize, src_target: usize };
     var fixups: [max_stolen_bytes]Fixup = undefined;
     var fixup_count: usize = 0;
@@ -239,12 +238,12 @@ fn writeFarRipOperand(out: *Emitter, d: insn.DecodedInsn, bytes: []const u8, tar
     try out.write(&[_]u8{0x50 + scratch});
     try out.write(&movabs);
 
-    // REX.B cleared so rm=scratch doesn't become r8..r11
+    // Clear REX.B, or it becomes r8..r11
     const modrm_idx = d.disp_offset - 1;
     const start = out.len;
     try out.write(bytes[0..modrm_idx]);
     if (escape) |e| {
-        // VEX and EVEX keep B and X inverted, so set is none. 2-byte VEX has neither, and none's implied
+        // Stored inverted, so set means zero. 2-byte VEX has neither
         if (e.kind != .vex2) out.buf[start + e.at + 1] |= 0x60;
     } else if (d.rex != null) {
         for (out.buf[start..out.len]) |*b| {
@@ -261,12 +260,12 @@ fn writeFarRipOperand(out: *Emitter, d: insn.DecodedInsn, bytes: []const u8, tar
     try out.write(&[_]u8{0x58 + scratch});
 }
 
-/// x64 only. A register out of RAX, RCX, RDX and RBX that the instruction doesn't use.
+/// One the instruction doesn't use, of RAX, RCX, RDX and RBX. x64 only.
 fn pickScratch(d: insn.DecodedInsn, vvvv: ?u4) ?u8 {
     var used = [4]bool{ false, false, false, false };
     if (vvvv) |v| if (v < 4) {
         used[v] = true;
-    };
+    }
     const reg = d.modrm.?.reg;
     const rex_r = if (d.rex) |rex| rex.r else false;
     if (!rex_r and reg < 4) used[reg] = true;
@@ -302,7 +301,7 @@ const Escape = struct {
     /// Where its first byte is.
     at: usize,
 
-    /// The register its `vvvv` names, which it keeps inverted. Null for REX2, which has none.
+    /// Stored inverted. Null for REX2, which has none.
     fn vvvv(self: Escape, bytes: []const u8) ?u4 {
         const field: u8 = switch (self.kind) {
             .vex2 => bytes[self.at + 1],
@@ -344,10 +343,10 @@ fn isTerminator(d: insn.DecodedInsn) bool {
 const tests = struct {
     const testing = std.testing;
 
-    /// Too far from anything a test runs at to reach with a disp32.
+    /// Out of disp32 range in tests.
     const far = 0x7FF0_0000_0000;
 
-    /// `code`, which reads `[rip+disp32]`, as though it reads `far`, through a scratch register.
+    /// Makes `code` read `far` through a scratch register.
     fn rewrite(code: []const u8, buf: []u8) ![]const u8 {
         const d = try insn.decodeBytes(code, @intFromPtr(code.ptr));
         var out: Emitter = .{ .buf = buf, .base = @intFromPtr(buf.ptr) };

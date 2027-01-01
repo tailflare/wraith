@@ -138,7 +138,7 @@ fn make(s: Sdk, q: *Asker, given: Choices) !bool {
             c.engine = e.id.slice();
             install = null;
         }
-    };
+    }
     // Scripts run at any
     const script: ?[]const u8 = switch (language) {
         .lua => plugins.lua,

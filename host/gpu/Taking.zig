@@ -1,4 +1,4 @@
-//! A frame of the game's that's being taken, with copies of what its passes leave if that's wanted.
+//! Captures a frame, with copies of what each pass writes if asked for.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,25 +9,21 @@ const Textures = @import("Textures.zig");
 
 const Counter = os.atomic.Value(u32);
 
-/// How many frames may be tried before one's given as it is.
+/// Frames to try before giving an incomplete one.
 const most_tries = 8;
 
-/// What a frame's taken with, besides its commands.
 pub const With = struct {
-    /// Copies of what each pass leaves.
     pictures: bool = true,
 
-    /// The longest side of what passes read, in pixels, or 0 for full size.
+    /// Longest side of the copies of what passes read, in pixels, or 0 for full size.
     side: u32 = 0,
 
-    /// Which pixels each draw writes.
     spots: bool = false,
 
-    /// What the lists of `spots` have room for.
     room: gpu.Lists.Room = .{},
 };
 
-/// So what's done isn't taken for the game's.
+/// Marks calls as ours, so they aren't taken for the game's.
 const Ours = struct {
     fn enter() Ours {
         _ = root.ours.enter();
@@ -39,69 +35,65 @@ const Ours = struct {
     }
 };
 
-/// `Clock` times it, `Device` makes the copies, and `Spots` tells which pixels each draw writes.
+/// `Clock` times the frame, `Device` copies, and `Spots` records which pixels draws write.
 pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type) type {
     return struct {
         const Self = @This();
 
-        /// Whether a game can draw on several, each with a device of ours.
+        /// The game can draw on several queues, each with a device of ours.
         const has_queues = @hasDecl(Device, "like");
 
         a: std.mem.Allocator,
 
-        /// Whether commands are written down, for `frame`.
         is_on: os.atomic.Value(bool) = .init(false),
 
-        /// For what follows.
+        /// Guards the fields below.
         lock: os.sync.Mutex = .{},
 
-        /// The one being taken, or that's done once `is_on` isn't.
+        /// The frame being captured, or a finished one if `is_on` is false.
         frame: ?*Frame = null,
 
         clock: ?*Clock = null,
 
-        /// What copies are made with, where they're wanted.
+        /// For making copies, if asked for.
         saving: ?Saving = null,
 
-        /// For one that's taken with them.
         spots: ?*Spots = null,
 
-        /// For the game's queues that aren't the one it shows frames on. They go with that one's.
+        /// For the game's other queues. Dropped with the device of the one that shows frames.
         others: std.ArrayList(*Device) = .empty,
 
-        /// Those of the last one, till `takeLists`.
+        /// Until `takeLists`.
         lists: ?*gpu.Lists = null,
 
         tries: u32 = 0,
 
-        /// Of the last one, 0 for none.
+        /// The last frame's number, 0 for none.
         number: Counter = .init(0),
 
-        /// What's in a target as a pass ends, or why that can't be had.
+        /// A target's contents as a pass ends, or why it couldn't be copied.
         pub const Copy = struct { it: gpu.Error!*gpu.Shared, why: gpu.Unsupported = .not_2d };
 
         pub const Saving = struct {
-            /// It has to outlast it.
+            /// Must outlive this.
             device: *Device,
 
-            /// The one that shows frames.
+            /// The thread that shows frames.
             thread: u32,
 
-            /// By their numbers, of commands that are in the frame or a list that may be.
+            /// By number, from commands in the frame or in lists that may still run.
             copies: Copies = .{},
 
             last: u32 = 0,
 
-            /// How often each texture had been written when it was last copied.
+            /// Each texture's write count when it was last copied.
             fresh: std.hash_map.Auto(u64, u32) = .empty,
 
-            /// Whether there's to be one of what each pass leaves, and not only spots.
             pictures: bool,
 
-            /// As `With.side`.
             side: u32 = 0,
 
-            /// The number of `copy`, which it owns from here. `none` if there's no room.
+            /// Takes ownership of `copy`. `none` if out of memory.
             pub fn add(s: *Saving, a: std.mem.Allocator, copy: Copy) u32 {
                 s.copies.all.put(a, s.last, copy) catch {
                     if (copy.it) |c| c.release() else |_| {}
@@ -111,7 +103,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 return s.last;
             }
 
-            /// Has `by` copy what the commands from `first` on read, where it's changed since the last copy.
+            /// Copies what the commands from `first` on read, if it changed since.
             pub fn copyReads(s: *Saving, a: std.mem.Allocator, f: *Frame, first: usize, seen: *Textures, by: anytype) error{OutOfMemory}!void {
                 if (!s.pictures) return;
                 for (f.commands.items[first..]) |*c| {
@@ -124,11 +116,11 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                     if (c.targets != Frame.none) for (f.targets.items[c.targets]) |*t| {
                         const is_tested = if (c.tests) |x| x.handle == t.handle else false;
                         if (t.level == 0 and !is_tested) try s.wrote(a, seen, t.handle);
-                    };
+                    }
                 }
             }
 
-            /// Null if it's as it was when it was last copied.
+            /// Null if it hasn't changed since the last copy.
             fn copyRead(s: *Saving, a: std.mem.Allocator, t: Frame.Tested, seen: *Textures, by: anytype) error{OutOfMemory}!?Frame.Copy {
                 const writes = seen.writesOf(t.handle) orelse return null;
                 const e = try s.fresh.getOrPut(a, t.handle);
@@ -152,7 +144,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 return copy;
             }
 
-            /// The smallest that's big enough. A target's others may not be filled.
+            /// The smallest level that's big enough. A target's others may not be filled.
             fn levelOf(s: *const Saving, seen: *Textures, handle: u64) u32 {
                 if (s.side == 0) return 0;
                 const what, _ = seen.describe(handle) orelse return 0;
@@ -163,19 +155,19 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 try s.fresh.put(a, handle, seen.writesOf(handle) orelse return);
             }
 
-            /// Fails once another would leave too little memory for the game.
+            /// Fails if another copy would leave the game too little memory.
             pub fn room() error{OutOfMemory}!void {
                 if (os.memory.isShort()) return error.OutOfMemory;
             }
         };
 
-        /// By their numbers in the frame's commands.
+        /// By the numbers in the frame's commands.
         pub const Copies = struct {
             all: std.hash_map.Auto(u32, Copy) = .empty,
 
             pub fn deinit(c: *Copies, a: std.mem.Allocator) void {
                 var it = c.all.valueIterator();
-                while (it.next()) |x| if (x.it) |copied| copied.release() else |_| {};
+                while (it.next()) |x| if (x.it) |copied| copied.release() else |_| {}
                 c.all.deinit(a);
             }
 
@@ -186,7 +178,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
 
             pub fn replace(c: *Copies, number: u32, by: Copy) void {
                 if (c.all.getPtr(number)) |x| {
-                    // It may have gone over the one there is
+                    // The new copy may reuse the old one
                     const now: ?*gpu.Shared = by.it catch null;
                     if (x.it) |copied| {
                         if (copied != now) copied.release();
@@ -200,7 +192,6 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 if (old.value.it) |copied| copied.release() else |_| {}
             }
 
-            /// Drops those no pass shows.
             fn keepShown(c: *Copies, a: std.mem.Allocator, f: *const Frame) error{OutOfMemory}!void {
                 var used = try f.shown(a);
                 defer used.deinit(a);
@@ -216,12 +207,12 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             return t.is_on.load(.monotonic);
         }
 
-        /// What a list that begins now is in, 0 for none.
+        /// The capture a list starting now belongs to, 0 for none.
         pub fn current(t: *const Self) u32 {
             return if (t.is_on.load(.acquire)) t.number.load(.monotonic) else 0;
         }
 
-        /// Takes the next whole frame. `clock` and `device` have to outlast it. False if one's being taken. On the thread that shows frames.
+        /// Captures the next whole frame. `clock` and `device` must outlive it. False if one is under way. Only on the thread that shows frames.
         pub fn start(t: *Self, clock: ?*Clock, device: ?*Device, with: With) gpu.Failure!bool {
             if (t.isAny()) return false;
             const spots: ?*Spots = if (with.spots) spots: {
@@ -247,7 +238,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             return true;
         }
 
-        /// Under the lock.
+        /// Needs the lock.
         fn dropOthers(t: *Self) void {
             if (!has_queues) return;
             const ours: Ours = .enter();
@@ -256,13 +247,13 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             t.others.clearAndFree(t.a);
         }
 
-        /// The device of ours for `queue`, made as it's first run on. Under the lock.
+        /// Our device for `queue`, made the first time. Needs the lock.
         pub fn deviceOn(t: *Self, queue: anytype) gpu.Failure!*Device {
             const first = t.saving.?.device;
             if (first.queue == queue) return first;
             const ours: Ours = .enter();
             defer ours.leave();
-            // They're emptied on the first, which this one doesn't follow
+            // The lists are emptied on the first queue, which this one doesn't wait for
             if (t.spots) |s| if (!s.settle()) std.log.scoped(.render).warn("the queue that shows frames is behind another, so some of what each draw wrote can be missing", .{});
             for (t.others.items) |d| if (d.queue == queue) return d;
             try t.others.ensureUnusedCapacity(t.a, 1);
@@ -271,7 +262,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             return d;
         }
 
-        /// Once `queue` has been given what's been noted, so it's known when that's done.
+        /// Call after submitting recorded work to `queue`, so we can tell when it's done.
         pub fn sent(t: *Self, queue: anytype) void {
             if (!t.isOn()) return;
             t.lock.lock();
@@ -280,10 +271,10 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
                 const ours: Ours = .enter();
                 defer ours.leave();
                 d.follow() catch |err| std.log.scoped(.render).warn("can't tell when another queue's done: {t}", .{err});
-            };
+            }
         }
 
-        /// Under the lock.
+        /// Needs the lock.
         fn stepOthers(t: *Self) void {
             if (!has_queues) return;
             const ours: Ours = .enter();
@@ -291,7 +282,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             for (t.others.items) |d| d.step() catch |err| if (err != error.DeviceLost) std.log.scoped(.render).warn("what's copied on another of the game's queues is lost: {t}", .{err});
         }
 
-        /// Waits for what `others` were given, as the first queue isn't known to. Under the lock.
+        /// Waits for the work given to `others`, as the first queue may not. Needs the lock.
         fn settleOthers(t: *Self) void {
             if (!has_queues) return;
             const ours: Ours = .enter();
@@ -299,7 +290,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             for (t.others.items) |d| if (!d.settle()) std.log.scoped(.render).warn("another of the game's queues isn't done with the frame, so some of its pictures can be older", .{});
         }
 
-        /// Under the lock.
+        /// Needs the lock.
         fn dropSpots(t: *Self) void {
             if (t.spots) |s| {
                 const ours: Ours = .enter();
@@ -311,7 +302,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             t.lists = null;
         }
 
-        /// What a list that begins now adds to, for its caller to drop.
+        /// The spots a list starting now adds to. The caller drops them.
         pub fn holdSpots(t: *Self) ?*Spots {
             t.lock.lock();
             defer t.lock.unlock();
@@ -319,7 +310,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             return s.hold();
         }
 
-        /// Those of the frame that was just `taken`, for its caller to release.
+        /// From the frame just `taken`. The caller releases them.
         pub fn takeLists(t: *Self) ?*gpu.Lists {
             t.lock.lock();
             defer t.lock.unlock();
@@ -335,14 +326,13 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             t.saving = null;
         }
 
-        /// Whether a list that begins now has to copy what its passes leave.
         pub fn isSaving(t: *Self) bool {
             t.lock.lock();
             defer t.lock.unlock();
             return if (t.saving) |*s| s.pictures else false;
         }
 
-        /// Its caller's, once it's there. Any thread.
+        /// The finished frame, if ready. The caller owns it. Any thread.
         pub fn taken(t: *Self) ?*Frame {
             t.lock.lock();
             defer t.lock.unlock();
@@ -351,7 +341,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             return t.frame;
         }
 
-        /// The copies of the frame just `taken`, for its caller to `deinit`. On the thread that shows frames.
+        /// From the frame just `taken`. The caller calls `deinit`. Only on the thread that shows frames.
         pub fn copies(t: *Self, f: *const Frame) error{OutOfMemory}!Copies {
             t.lock.lock();
             defer t.lock.unlock();
@@ -359,23 +349,21 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             try s.copies.keepShown(t.a, f);
             defer t.saving = null;
             s.fresh.deinit(t.a);
-            // What was copied on others is there, as they're done
+            // The other queues are done, so their copies are ready
             if (!has_queues) return s.copies;
             var it = s.copies.all.valueIterator();
             while (it.next()) |x| if (x.it) |copied| {
                 for (t.others.items) |d| d.shares.sent(copied, d.sent);
-            } else |_| {};
+            } else |_| {}
             return s.copies;
         }
 
-        /// Whether there's one on its way, or there to be had.
         pub fn isAny(t: *Self) bool {
             t.lock.lock();
             defer t.lock.unlock();
             return t.frame != null;
         }
 
-        /// Gives up on it.
         pub fn stop(t: *Self) void {
             t.lock.lock();
             defer t.lock.unlock();
@@ -388,7 +376,7 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             t.clock = null;
         }
 
-        /// The game's frame is over, and so is this unless some of it's missed or it's empty.
+        /// Ends the capture, unless the frame is incomplete or empty.
         pub fn endFrame(t: *Self) void {
             t.lock.lock();
             defer t.lock.unlock();
@@ -416,7 +404,6 @@ pub fn Taking(comptime Clock: type, comptime Device: type, comptime Spots: type)
             }
         }
 
-        /// To take the next.
         fn clear(t: *Self, f: *Frame) void {
             if (t.spots) |s| {
                 const ours: Ours = .enter();

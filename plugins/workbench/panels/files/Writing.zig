@@ -391,7 +391,7 @@ fn onlyPatches(w: *const Writing) bool {
     for (w.its) |*one| if (one.kind == .code) {
         if (attributes.patchOf(one) == null) return false;
         any = true;
-    };
+    }
     return any;
 }
 

@@ -1,4 +1,4 @@
-//! Copies of a module's code sections from before any hooks.
+//! A module's code sections from before any hooks.
 
 const CodeSnapshot = @This();
 
@@ -29,7 +29,7 @@ installed: bool = false,
 /// So a plain function can answer `originals`.
 var current: atomic.Value(?*const CodeSnapshot) = .init(null);
 
-/// Sections that can't be read or allocated get skipped and logged.
+/// Sections that can't be read or allocated are skipped and logged.
 pub fn take(allocator: std.mem.Allocator, base: usize) !CodeSnapshot {
     var self: CodeSnapshot = .{ .allocator = allocator };
     errdefer self.deinit();
@@ -66,7 +66,7 @@ pub fn size(self: *const CodeSnapshot) usize {
     return total;
 }
 
-/// Has `bytes` at `address` in the copy, if it's copied. Before `install`.
+/// Changes the copy. Call before `install`.
 pub fn put(self: *CodeSnapshot, address: usize, bytes: []const u8) void {
     for (self.sections.items) |s| {
         if (address < s.start or address - s.start > s.copy.len or bytes.len > s.copy.len - (address - s.start)) continue;
@@ -84,7 +84,7 @@ pub fn find(self: *const CodeSnapshot, start: usize, len: usize) ?[*]const u8 {
     return null;
 }
 
-/// Don't move it until `uninstall`.
+/// Must not move until `uninstall`.
 pub fn install(self: *CodeSnapshot) void {
     if (self.installed) return;
     current.store(self, .release);
@@ -117,7 +117,7 @@ const tests = struct {
         try std.testing.expectEqual(null, snapshot.find(text_section.start, text_section.len + 1));
 
         snapshot.install();
-        // Fake a hook by changing the copy, since the code is read-only
+        // Fake a hook in the copy, as the code is read-only
         const copy = snapshot.sections.items[0];
         const offset = copy.copy.len / 2;
         const marker = [_]u8{ 0xF1, 0xE2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0x79, 0x6A, 0x5B, 0x4C };

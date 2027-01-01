@@ -65,7 +65,7 @@ pub fn follow(p: *Console) void {
         const one = p.runs.orderedRemove(i);
         p.runs.insertAssumeCapacity(settled, one);
         settled += 1;
-    };
+    }
     p.hearLog();
     for (p.runs.items[0..settled]) |one| p.take(one);
     p.runs.replaceRangeAssumeCapacity(0, settled, &.{});

@@ -1,4 +1,4 @@
-//! `Device` for D3D12, by our own command lists on the game's queue.
+//! `Device` for D3D12, with our own command lists on the game's queue.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -25,14 +25,14 @@ const copied_to: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_COPY_DEST = 
 
 pub const Painter = @import("Painter.zig");
 
-/// What `function` makes as a `T`, which it takes the id of and a pointer for last.
+/// `function` takes the id of `T` and a pointer for it last.
 pub fn made(comptime T: type, function: anytype, args: anytype) Failure!*T {
     var out: *anyopaque = undefined;
     try check(@call(.auto, function, args ++ .{ @constCast(&T.IID), &out }));
     return @ptrCast(@alignCast(out));
 }
 
-/// The frame about to be shown, which the caller releases.
+/// The frame about to be shown. The caller releases it.
 pub fn backOf(chain: *Dxgi.IDXGISwapChain3) Failure!*D.ID3D12Resource {
     return made(D.ID3D12Resource, Dxgi.IDXGISwapChain3.GetBuffer, .{ chain, chain.GetCurrentBackBufferIndex() });
 }
@@ -45,7 +45,7 @@ pub fn signatureOf(device: *D.ID3D12Device, desc: *D.D3D12_ROOT_SIGNATURE_DESC) 
     return made(D.ID3D12RootSignature, D.ID3D12Device.CreateRootSignature, .{ device, 0, blob.GetBufferPointer().?, blob.GetBufferSize() });
 }
 
-/// Moves part `index` of `texture` from one state to another.
+/// Moves part `index` of `texture` between states.
 pub fn move(list: *D.ID3D12GraphicsCommandList, texture: *D.ID3D12Resource, index: u32, from: D.D3D12_RESOURCE_STATES, to: D.D3D12_RESOURCE_STATES) void {
     var barrier: D.D3D12_RESOURCE_BARRIER = .{ .Type = .D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, .Anonymous = .{ .Transition = .{ .pResource = texture, .Subresource = index, .StateBefore = from, .StateAfter = to } } };
     list.ResourceBarrier(1, &barrier);
@@ -57,20 +57,20 @@ fn partOf(texture: *D.ID3D12Resource, index: u32) D.D3D12_TEXTURE_COPY_LOCATION 
     return .{ .pResource = texture, .Type = .D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .Anonymous = .{ .SubresourceIndex = index } };
 }
 
-/// The game's, which the caller releases.
+/// The caller releases it.
 fn resourceOf(texture: root.Texture, why: *root.Unsupported) Error!*Resource {
     if (texture.handle == 0) return error.Failed;
     return com.query(Resource, @ptrFromInt(std.math.cast(usize, texture.handle) orelse return error.Failed)) orelse root.unsupported(why, .not_2d);
 }
 
-/// Both `ClearUnorderedAccessView`s. The handle's a number, as Zig passes a struct like it wrong here on x86.
+/// Both `ClearUnorderedAccessView`s. The handle is a number, as Zig passes a struct like it wrong on x86.
 pub const ClearUnordered = fn (*D.ID3D12GraphicsCommandList, u64, D.D3D12_CPU_DESCRIPTOR_HANDLE, *D.ID3D12Resource, *const anyopaque, u32, ?*sys.Win32.Foundation.RECT) callconv(.winapi) void;
 
 pub const Device = struct {
-    /// Buffers that are free are let go past this many bytes.
+    /// The most bytes of free buffers to hold on to.
     const most_free = 64 << 20;
 
-    /// The longest wait for the GPU as it's closed, in milliseconds.
+    /// The longest wait for the GPU when closing, in milliseconds.
     pub const patience = 2000;
 
     a: std.mem.Allocator,
@@ -81,22 +81,21 @@ pub const Device = struct {
 
     shares: Shared.Shares(Device) = .{},
 
-    /// What's shared since the last `send`, and the game's textures it's from. On the thread the game presents on.
+    /// Copies since the last `send`, and the game's textures they read. On the thread the game presents on.
     open: ?Commands = null,
 
     used: std.ArrayList(*anyopaque) = .empty,
 
-    /// For what follows.
+    /// Guards the fields below.
     lock: os.sync.Mutex = .{},
 
-    /// What the fence comes to once the GPU's done with all of ours.
+    /// The fence value after all our work.
     sent: u64 = 0,
 
     commands: std.ArrayList(Commands) = .empty,
     buffers: std.ArrayList(Buffer) = .empty,
     retired: std.ArrayList(Retired) = .empty,
 
-    /// Freed once the fence is at `done`.
     const Retired = struct {
         it: union(enum) { object: *anyopaque, shared: *Shared },
         done: u64,
@@ -120,21 +119,21 @@ pub const Device = struct {
         }
     };
 
-    /// Free once the fence is at `done`.
+    /// Free once the fence reaches `done`.
     pub const Buffer = struct {
         kind: Kind,
         resource: *D.ID3D12Resource,
         size: u64,
         done: u64 = 0,
 
-        /// The game's, which it can't free while it's copied from.
+        /// The game's texture, held during the copy.
         source: ?*D.ID3D12Resource = null,
 
-        /// What we do to it, or that it's only copied through.
+        /// What we do to it. `through` is only copied in and out of.
         pub const Kind = enum { read, write, through };
     };
 
-    /// With references of its own to both.
+    /// Holds references to both.
     pub fn create(a: std.mem.Allocator, device: *D.ID3D12Device, queue: *D.ID3D12CommandQueue) Failure!*Device {
         const d = try a.create(Device);
         errdefer a.destroy(d);
@@ -144,34 +143,34 @@ pub const Device = struct {
         return d;
     }
 
-    /// One for another of the game's queues.
+    /// For another of the game's queues.
     pub fn like(d: *const Device, queue: *D.ID3D12CommandQueue) Failure!*Device {
         return create(d.a, d.device, queue);
     }
 
-    /// Has `sent` be what's reached once the GPU's done with all the queue's been given.
+    /// Sets `sent` to the mark after everything on the queue.
     pub fn follow(d: *Device) Failure!void {
         _ = try d.mark();
     }
 
-    /// Whether what draws use can be copied on its queue.
+    /// Its queue can copy what draws use.
     pub fn canDraw(d: *const Device) bool {
         return d.queue.GetDesc().Type == .D3D12_COMMAND_LIST_TYPE_DIRECT;
     }
 
-    /// A `Shared` one there, whose texture's always in the common state between lists.
+    /// Always in the common state between lists.
     pub const Held = struct {
         texture: *Resource,
 
-        /// What it goes through where its format isn't the game's. Made as they're needed.
+        /// For converting to the texture's format. Made when needed.
         buffer: ?*Resource = null,
 
-        /// What samples are resolved into first.
+        /// Multisampled textures are resolved into it.
         resolved: ?*Resource = null,
     };
 
     pub fn makeShared(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
-        // Another device reads it, which doesn't share states
+        // Another device reads it, and states aren't shared
         const flags: D.D3D12_RESOURCE_FLAGS = .{ .D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET = true, .D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS = true };
         const texture = try d.makeTexture(shape.size, shape.format, flags, .{ .D3D12_HEAP_FLAG_SHARED = true });
         errdefer com.release(texture);
@@ -193,12 +192,11 @@ pub const Device = struct {
         for (objectsIn(held)) |x| if (x) |object| d.retire(object);
     }
 
-    /// Each has to last as long as a list that copies into it.
+    /// These must outlast any list that copies into it.
     fn objectsIn(held: *const Held) [3]?*anyopaque {
         return .{ held.texture, held.buffer, held.resolved };
     }
 
-    /// As `objectsIn`, of one of its `shares`.
     pub fn objectsOf(d: *Device, x: *const Shared) [3]?*anyopaque {
         return objectsIn(&(d.shares.find(x) orelse return @splat(null)).held);
     }
@@ -207,7 +205,7 @@ pub const Device = struct {
         return .{ .d3d12 = d.fence };
     }
 
-    /// What the fence comes to once the GPU's done with all it's been given. Any thread.
+    /// The fence value after everything so far. Any thread.
     pub fn mark(d: *Device) Failure!u64 {
         d.lock.lock();
         defer d.lock.unlock();
@@ -215,12 +213,12 @@ pub const Device = struct {
     }
 
     pub fn reached(d: *Device) Failure!u64 {
-        // The fence says all's done then too
+        // A lost device's fence says this too
         try check(d.device.GetDeviceRemovedReason());
         return d.fence.GetCompletedValue();
     }
 
-    /// Runs what's been shared, and gives the mark after it.
+    /// Runs the copies, and returns the mark after them.
     pub fn send(d: *Device) Failure!u64 {
         const c = d.open orelse return d.mark();
         d.open = null;
@@ -245,7 +243,7 @@ pub const Device = struct {
         return d.open.?.list;
     }
 
-    /// Copies `part` of a texture in `list` of the game's, which has to hold it, or in ours till `send`. Over `into` if that's like it and from the same list.
+    /// Copies in the game's `list`, which has to hold the copy, or in ours until `send`. Reuses `into` if it has the same shape and list.
     pub fn share(d: *Device, list: ?*D.ID3D12GraphicsCommandList, texture: root.Texture, part: Shared.Part, into: ?*Shared, why: *root.Unsupported) Error!*Shared {
         const source = try resourceOf(texture, why);
         defer com.release(source);
@@ -257,14 +255,14 @@ pub const Device = struct {
         return x;
     }
 
-    /// The frame about to be shown. Not held, as the game may resize its buffers.
+    /// Takes no reference, as the game may resize its buffers.
     pub fn shareFrame(d: *Device, chain: *Dxgi.IDXGISwapChain3, why: *root.Unsupported) Error!*Shared {
         const back = try backOf(chain);
         defer com.release(back);
         return d.copy(try d.opened(), back, .{ .all = .{ .access = 0 } }, .{}, null, why);
     }
 
-    /// Nothing's recorded if it fails.
+    /// Records nothing if it fails.
     fn copy(d: *Device, list: *D.ID3D12GraphicsCommandList, source: *Resource, states: root.States, part: Shared.Part, into: ?*Shared, why: *root.Unsupported) Error!*Shared {
         var desc = source.GetDesc();
         const is_deep = desc.Dimension == .D3D12_RESOURCE_DIMENSION_TEXTURE3D;
@@ -288,18 +286,18 @@ pub const Device = struct {
         const held = &to.held;
         var from = partOf(source, index);
         if (samples > 1) {
-            // It has one level and no depth
+            // The resolved copy has one level and no depth
             desc.SampleDesc = .{ .Count = 1 };
             desc.Alignment = 0;
             desc.DepthOrArraySize = 1;
             if (held.resolved) |x| if (x.GetDesc().Format != desc.Format) {
                 com.release(x);
                 held.resolved = null;
-            };
+            }
             if (held.resolved == null) held.resolved = try d.makeTexture(full, desc.Format, .{ .D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET = !is_depth, .D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL = is_depth }, .{});
             from = partOf(held.resolved.?, 0);
         }
-        // The game's bits are only copied as they are between formats of one family
+        // Bits only copy directly between formats of one family
         const is_direct = shape.format == view;
         var through: D.D3D12_TEXTURE_COPY_LOCATION = .{ .Type = .D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .Anonymous = .{ .PlacedFootprint = .{} } };
         const print = &through.Anonymous.PlacedFootprint.Footprint;
@@ -310,7 +308,7 @@ pub const Device = struct {
             through.pResource = held.buffer.?;
         }
 
-        // Only this can fail, before it records anything
+        // Only this can fail, and it's before recording anything
         try way.goTo(if (samples > 1) .resolve else .copy, list, source, index, true);
         if (samples > 1) {
             const one = held.resolved.?;
@@ -323,7 +321,7 @@ pub const Device = struct {
             move(list, one, all_parts, .{ .D3D12_RESOURCE_STATE_RESOLVE_DEST = true }, copied_from);
             way.goTo(.resolve, list, source, index, false) catch unreachable;
         }
-        // Blocks are whole, even where a level isn't
+        // Blocks are whole, even at a level's edge
         const slice = if (is_deep) @min(part.layer, @max(desc.DepthOrArraySize >> @intCast(level), 1) - 1) else 0;
         const whole = of.shape(view, 1).size;
         var box: D.D3D12_BOX = .{ .front = slice, .right = whole[0], .bottom = whole[1], .back = slice + 1 };
@@ -343,7 +341,7 @@ pub const Device = struct {
         return to.it;
     }
 
-    /// Whether a depth or whole numbers can be had of samples.
+    /// Single samples can be read, for depths and whole numbers.
     fn canPickSamples(d: *Device) bool {
         var told: D.D3D12_FEATURE_DATA_D3D12_OPTIONS2 = .{};
         return com.ok(d.device.CheckFeatureSupport(.D3D12_FEATURE_D3D12_OPTIONS2, &told, @sizeOf(@TypeOf(told)))) and told.ProgrammableSamplePositionsTier != .D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED;
@@ -359,7 +357,7 @@ pub const Device = struct {
         try d.shares.step(d);
     }
 
-    /// By whoever made it, before the game's device goes. What else has it can go on.
+    /// For its maker, before the game's device goes. Other holders can go on using it.
     pub fn release(d: *Device) void {
         if (d.open) |c| c.deinit();
         d.open = null;
@@ -369,7 +367,6 @@ pub const Device = struct {
         d.drop();
     }
 
-    /// Of a reference, as each `Spots` has.
     pub fn drop(d: *Device) void {
         if (d.refs.fetchSub(1, .acq_rel) != 1) return;
         const is_done = d.waitFor(d.sent, patience);
@@ -407,7 +404,7 @@ pub const Device = struct {
         return d.isDone(value);
     }
 
-    /// Waits for all of ours, and lets go of what it used. False if the GPU's stuck.
+    /// Waits for our work, and frees what it used. False if the GPU is stuck.
     pub fn settle(d: *Device) bool {
         const is_done = d.waitFor(d.sent, patience);
         d.lock.lock();
@@ -416,30 +413,30 @@ pub const Device = struct {
         return is_done;
     }
 
-    /// Waits up to `ms` for all the queue has been given. On the thread the game presents on.
+    /// Waits for everything on the queue. On the thread the game presents on.
     pub fn finish(d: *Device, ms: u32) void {
         _ = d.waitFor(d.mark() catch return, ms);
     }
 
-    /// As `mark`, under `lock`.
+    /// `mark`, with `lock` held.
     fn next(d: *Device) Failure!u64 {
         d.sent += 1;
         try check(d.queue.Signal(d.fence, d.sent));
         return d.sent;
     }
 
-    /// Releases them once all the queue's been given is done, the game's too. Any thread.
+    /// Releases them after everything on the queue, the game's work included. Any thread.
     pub fn retireAfterAll(d: *Device, objects: []const *anyopaque, copies: []const *Shared) void {
         d.lock.lock();
         defer d.lock.unlock();
         d.sweep();
-        // Never freed if that can't be told
+        // Leaked if there's no telling when
         const done = d.next() catch return;
         for (objects) |x| d.retired.append(d.a, .{ .it = .{ .object = x }, .done = done }) catch {};
         for (copies) |x| d.retired.append(d.a, .{ .it = .{ .shared = x }, .done = done }) catch {};
     }
 
-    /// `picture` as a texture for the game's shaders, sRGB or not. On the thread the game presents on.
+    /// A texture for the game's shaders, sRGB or not. On the thread the game presents on.
     pub fn make(d: *Device, picture: *const root.Picture) Error!*D.ID3D12Resource {
         var desc: D.D3D12_RESOURCE_DESC = .{ .Dimension = .D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = picture.width, .Height = picture.height, .DepthOrArraySize = 1, .MipLevels = @intCast(picture.levels), .Format = dxgi.typeless(root.toDxgi(picture.format) orelse return error.Unsupported), .SampleDesc = .{ .Count = 1 } };
         const footprints = try d.a.alloc(D.D3D12_PLACED_SUBRESOURCE_FOOTPRINT, picture.levels);
@@ -478,22 +475,22 @@ pub const Device = struct {
             try check(commands.list.Close());
         }
         is_sent = true;
-        // It isn't used again if this fails
+        // Not used again if this fails
         buffer.done = std.math.maxInt(u64);
         buffer.done = try d.submit(commands);
         return texture;
     }
 
-    /// Releases `object` once all that's been submitted is done.
+    /// Releases `object` after everything submitted so far.
     pub fn retire(d: *Device, object: *anyopaque) void {
         d.lock.lock();
         defer d.lock.unlock();
         d.sweep();
-        // Never freed if there's nowhere to put it, as the GPU may be using it
+        // Leaked if out of memory, as the GPU may be using it
         d.retired.append(d.a, .{ .it = .{ .object = object }, .done = d.sent }) catch {};
     }
 
-    /// Open, to record in.
+    /// Open for recording.
     pub fn takeCommands(d: *Device) Failure!Commands {
         {
             d.lock.lock();
@@ -504,14 +501,14 @@ pub const Device = struct {
                 try check(c.allocator.Reset());
                 try check(c.list.Reset(c.allocator, null));
                 return c;
-            };
+            }
         }
         const allocator = try made(D.ID3D12CommandAllocator, D.ID3D12Device.CreateCommandAllocator, .{ d.device, .D3D12_COMMAND_LIST_TYPE_DIRECT });
         errdefer com.release(allocator);
         return .{ .allocator = allocator, .list = try made(D.ID3D12GraphicsCommandList, D.ID3D12Device.CreateCommandList, .{ d.device, 0, .D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, null }) };
     }
 
-    /// Runs `c`, closed, and has it back once that's done. On the thread the game presents on.
+    /// Runs `c`, and reuses it after. On the thread the game presents on.
     pub fn submit(d: *Device, c: Commands) Failure!u64 {
         var list: *D.ID3D12CommandList = @ptrCast(c.list);
         d.queue.ExecuteCommandLists(1, &list);
@@ -520,7 +517,7 @@ pub const Device = struct {
         const signaled = d.next();
         var it = c;
         it.done = d.sent;
-        // Never freed if there's nowhere to put it, as the GPU's using it
+        // Leaked if out of memory, as the GPU is using it
         d.commands.append(d.a, it) catch {};
         return signaled;
     }
@@ -534,14 +531,14 @@ pub const Device = struct {
             var best: ?usize = null;
             for (d.buffers.items, 0..) |b, i| if (b.kind == kind and b.source == null and d.isDone(b.done) and b.size >= room and b.size / 4 <= room) {
                 if (best == null or b.size < d.buffers.items[best.?].size) best = i;
-            };
+            }
             if (best) |i| return d.buffers.swapRemove(i);
         }
         return .{ .kind = kind, .size = room, .resource = try d.makeBuffer(kind, room) };
     }
 
     fn makeBuffer(d: *const Device, kind: Buffer.Kind, size: u64) Failure!*D.ID3D12Resource {
-        // The states are the only ones the first two can be in
+        // The first two can't be in any other state
         const on: D.D3D12_HEAP_TYPE, const state: D.D3D12_RESOURCE_STATES = switch (kind) {
             .read => .{ .D3D12_HEAP_TYPE_READBACK, copied_to },
             .write => .{ .D3D12_HEAP_TYPE_UPLOAD, .D3D12_RESOURCE_STATE_GENERIC_READ },
@@ -555,12 +552,12 @@ pub const Device = struct {
     pub fn giveBuffer(d: *Device, b: Buffer) void {
         d.lock.lock();
         defer d.lock.unlock();
-        // Never freed if there's nowhere to put it, as the GPU may be using it
+        // Leaked if out of memory, as the GPU may be using it
         d.buffers.append(d.a, b) catch return;
         d.sweep();
     }
 
-    /// Lets go of what the GPU's done with, but for a few buffers. Under `lock`.
+    /// Frees what the GPU is done with, except a few buffers. Under `lock`.
     fn sweep(d: *Device) void {
         var r: usize = 0;
         while (r < d.retired.items.len) {
@@ -587,9 +584,9 @@ pub const Device = struct {
     }
 };
 
-/// Tells when the GPU gets to places in lists. The oldest are marked over if there are too many.
+/// Tells when the GPU reaches places in lists. With too many marks, the oldest are overwritten.
 pub const Clock = struct {
-    /// How many it has at once.
+    /// Marks at once.
     const room = 1 << 16;
 
     device: *Device,
@@ -606,7 +603,7 @@ pub const Clock = struct {
         return c;
     }
 
-    /// Once nothing that's been marked still runs.
+    /// Call once no marked list is running.
     pub fn destroy(c: *Clock) void {
         const d = c.device;
         com.release(c.heap);
@@ -614,14 +611,14 @@ pub const Clock = struct {
         d.drop();
     }
 
-    /// Marks where `list`, which draws or computes, is now. Any thread.
+    /// `list` must draw or compute. Any thread.
     pub fn mark(c: *Clock, list: *D.ID3D12GraphicsCommandList) u32 {
         const i = c.next.fetchAdd(1, .monotonic) % room;
         list.EndQuery(c.heap, .D3D12_QUERY_TYPE_TIMESTAMP, i);
         return i;
     }
 
-    /// Reads those `marked`, in order, whose lists are submitted. On the thread the game presents on.
+    /// Reads these marks, in order, once their lists are submitted. On the thread the game presents on.
     pub fn read(c: *Clock, marked: []const u32) Error!Times {
         const d = c.device;
         var buffer = try d.takeBuffer(.read, room * 8);
@@ -645,17 +642,16 @@ pub const Clock = struct {
     }
 };
 
-/// A `Clock`'s, on their way. Any thread, one at a time.
+/// Any thread, one at a time.
 pub const Times = struct {
     device: *Device,
     buffer: Device.Buffer,
 
-    /// False if they aren't there after `ms`.
     pub fn wait(t: *const Times, ms: u32) bool {
         return t.device.waitFor(t.buffer.done, ms);
     }
 
-    /// By their numbers, in ticks of each one's queue, once they're there. In `a`.
+    /// By mark, in ticks of its queue, allocated with `a`. Call once they're there.
     pub fn get(t: *const Times, a: std.mem.Allocator) Error![]u64 {
         try check(t.device.device.GetDeviceRemovedReason());
         const out = try a.alloc(u64, Clock.room);
@@ -674,9 +670,9 @@ pub const Times = struct {
     }
 };
 
-/// How a part of a texture's brought to where it can be copied or resolved from.
+/// Brings part of a texture to a state it can be copied or resolved from, and back.
 pub const Move = union(enum) {
-    /// It can be as it is.
+    /// It's already in one.
     none,
 
     access: u32,
@@ -684,7 +680,7 @@ pub const Move = union(enum) {
 
     pub const For = enum { copy, resolve };
 
-    /// `goTo` has to be for the same.
+    /// Pass the same `what` to `goTo`.
     pub fn of(what: For, state: root.State, why: *root.Unsupported) error{Unsupported}!Move {
         switch (state) {
             .access => |x| {
@@ -717,12 +713,12 @@ pub const Move = union(enum) {
         }
     }
 
-    /// To where it's copied from, or back.
+    /// To the state for copying, or back.
     pub fn go(m: Move, list: *D.ID3D12GraphicsCommandList, texture: *D.ID3D12Resource, index: u32, there: bool) Error!void {
         return m.goTo(.copy, list, texture, index, there);
     }
 
-    /// To where it's copied or resolved from, or back.
+    /// To the state for copying or resolving, or back.
     pub fn goTo(m: Move, what: For, list: *D.ID3D12GraphicsCommandList, texture: *D.ID3D12Resource, index: u32, there: bool) Error!void {
         switch (m) {
             .none => {},

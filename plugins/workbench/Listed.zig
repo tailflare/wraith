@@ -117,7 +117,7 @@ fn rowsBack(x: *Listed, left: []const Row, to: []const Row) !void {
     const rows = try arena.allocator().dupe(Row, to);
     for (rows) |*r| if (find(now, r.entry.id)) |is| {
         r.entry.expanded = is.entry.expanded;
-    };
+    }
     try list.replace(rows);
 }
 

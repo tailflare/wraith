@@ -189,7 +189,7 @@ fn model(b: *Bones, v: W.SceneView, entity: W.EntityId, name: []const u8, depth:
     for (b.under) |*x| if (x.on == entity) {
         const is_known = if (x.bone) |id| pose.indexOf(bones, id) != null else false;
         if (!is_known) if (is_open) try b.model(v, x.entity, x.name, depth + 1, true) else try b.unseen(x.entity);
-    };
+    }
     var it = tops;
     while (it) |at| : (it = tree.next[at]) try b.bone(v, &tree, at, depth + 1, is_open);
 }
@@ -211,7 +211,7 @@ fn bone(b: *Bones, v: W.SceneView, tree: *const Bony, i: u32, depth: u32, is_see
     );
     if (has) for (b.under) |*x| if (x.on == tree.entity and std.meta.eql(x.bone, @as(?W.PartId, one.id))) {
         if (is_open) try b.model(v, x.entity, x.name, depth + 1, true) else try b.unseen(x.entity);
-    };
+    }
     var it = tree.first[i];
     while (it) |at| : (it = tree.next[at]) try b.bone(v, tree, at, depth + 1, is_open);
 }

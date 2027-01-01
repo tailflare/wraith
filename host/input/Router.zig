@@ -233,7 +233,7 @@ pub fn drop(r: *Router, owner: Owner) void {
     }
     for (&r.also) |*also| if (also.* == owner) {
         also.* = nobody;
-    };
+    }
 }
 
 /// Whether the game should see `control`. A button that's up goes by who'd get its press.
@@ -297,7 +297,7 @@ fn decide(r: *const Router, control: Control, origin: *const Origin) struct { Ow
     const holds = r.holder(control.device(), origin);
     if (r.claim) |c| if (c.func(c.ctx, control, r.mods(), origin)) |by| {
         return if (by.through) .{ holds, false, by.owner } else .{ by.owner, true, nobody };
-    };
+    }
     return .{ holds, false, nobody };
 }
 

@@ -1,4 +1,4 @@
-//! Copies parts of a Vulkan game's images into D3D11 textures of ours that its device has too, or into memory.
+//! Copies parts of a Vulkan game's images into D3D11 textures of ours that both devices can open, or into memory.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -29,17 +29,16 @@ const source: Vk.VkImageLayout = .VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 const target: Vk.VkImageLayout = .VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 const single: Vk.VkSampleCountFlags = .{ .VK_SAMPLE_COUNT_1_BIT = true };
 
-/// A `Shared` one on the game's device.
 pub const Held = struct {
     image: vulkan.Image = .{},
     memory: ?Device.Buffer = null,
     through: Through = .{},
 
-    /// Commands of the game's copy into it.
+    /// The game's commands copy into it.
     is_lent: bool = false,
 
     pub fn init(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
-        // Only there if the game's device was made to share
+        // Only there if the game's device allows sharing
         if (d.fns.has(.vkGetMemoryWin32HandlePropertiesKHR)) {
             if (shared(d, shape, x)) |h| return h else |err| if (err != error.Failed) return err;
             log.debug("a {t} texture can't be shared, so it goes through memory", .{shape.format});
@@ -50,7 +49,7 @@ pub const Held = struct {
     fn shared(d: *Device, shape: *const Shared.Shape, x: *Shared) Failure!Held {
         if (d.sharer == null) d.sharer = try deviceOn(d);
         const made = try (On{ .device = d.sharer.?, .context = undefined }).shareable(shape.size, shape.format, .{ .D3D11_BIND_SHADER_RESOURCE = true });
-        // The handle has it from here
+        // The handle holds it from here
         com.release(made.texture);
         const handle = made.handle;
         errdefer _ = sys.Win32.Foundation.CloseHandle(handle);
@@ -86,7 +85,7 @@ pub const Held = struct {
         h.* = .{};
     }
 
-    /// All of it's there, for ours to read if it's in memory.
+    /// Call once all of it is there. Lets ours read it if it's in memory.
     pub fn arrived(h: *const Held, d: *const Device, x: *Shared) Failure!void {
         const m = if (h.memory) |*m| m else return;
         try d.refresh(m);
@@ -96,7 +95,7 @@ pub const Held = struct {
     }
 };
 
-/// What one's copied through on the way.
+/// Images and buffers a copy goes through.
 const Through = struct {
     by: ?By = null,
 
@@ -106,7 +105,7 @@ const Through = struct {
     wide: vulkan.Image = .{},
     buffer: vulkan.Storage = .{},
 
-    // Only a render pass takes a depth's samples away
+    // Only a render pass can resolve a depth
     view: Vk.VkImageView = none(Vk.VkImageView),
     pass: Vk.VkRenderPass = none(Vk.VkRenderPass),
     frame: Vk.VkFramebuffer = none(Vk.VkFramebuffer),
@@ -116,13 +115,13 @@ const Through = struct {
         size: [2]u32,
         samples: u32,
 
-        /// What it's converted to, where Direct3D has none like it.
+        /// The format it's converted to, if Direct3D doesn't have its own.
         wide: ?Vk.VkFormat,
 
-        /// Images can't be copied into those of another kind.
+        /// Images can't be copied between kinds of format.
         in_buffer: bool,
 
-        /// The game's, for a depth with samples.
+        /// The game's depth, if it's multisampled.
         depth: ?struct { image: Vk.VkImage, layer: u32 },
     };
 
@@ -153,7 +152,7 @@ const Through = struct {
         t.* = .{};
     }
 
-    /// Leaves the first of each pixel's samples, as a depth's average is of nothing.
+    /// Takes each pixel's first sample, as averaging depths means nothing.
     fn passOf(d: *const Device, by: *const By) Failure!Vk.VkRenderPass {
         var both = [_]Vk.VkAttachmentDescription2{
             .{ .format = by.format, .samples = @bitCast(by.samples), .loadOp = .VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = .VK_ATTACHMENT_STORE_OP_STORE, .stencilLoadOp = .VK_ATTACHMENT_LOAD_OP_LOAD, .stencilStoreOp = .VK_ATTACHMENT_STORE_OP_STORE, .initialLayout = general, .finalLayout = general },
@@ -174,7 +173,7 @@ const Through = struct {
     }
 };
 
-/// How part of an image is copied.
+/// How to copy part of an image.
 pub const Way = struct {
     of: Shared.Of,
     shape: Shared.Shape,
@@ -183,10 +182,10 @@ pub const Way = struct {
     image: Vk.VkImage,
     at: Vk.VkImageSubresourceLayers,
 
-    /// Which slice of a 3D one.
+    /// The slice of a 3D image.
     z: i32,
 
-    /// To where it's copied from, and back.
+    /// To the layout for copying, and back.
     moves: [2]?Device.Move,
 
     pub fn init(d: *const Device, texture: *const root.Texture, part: Shared.Part, why: *root.Unsupported) Error!Way {
@@ -201,7 +200,7 @@ pub const Way = struct {
 
         const depth = vulkan.Depth.of(theirs);
         const format = if (depth) |x| x.format else vulkan.formatOf(theirs) orelse return root.unsupported(why, .{ .vulkan = what.format });
-        // Without a plain one it has to be converted
+        // Without a plain format it has to be converted
         const plain = root.toDxgi(format) orelse root.toDxgi(root.withSrgb(format, false));
         const wide = if (plain == null or format.block().?.bytes == 12) widerOf(format) else null;
         if (wide != null and !d.featuresOf(theirs).VK_FORMAT_FEATURE_BLIT_SRC_BIT) return root.unsupported(why, .{ .vulkan = what.format });
@@ -220,12 +219,12 @@ pub const Way = struct {
         const has_samples = what.samples > 1;
         if (has_samples and !is_color and !d.fns.has(.vkCreateRenderPass2) and !d.fns.has(.vkCmdBeginRenderingKHR)) return root.unsupported(why, .{ .multisampled = what.samples });
         var moves: [2]?Device.Move = .{ .of(texture, what, level, layer, aspects, vulkan.hasStencilToo(theirs)), null };
-        // A pass has both, wherever the game has them
+        // A pass has both, whatever the game's layouts
         if (has_samples and vulkan.hasStencilToo(theirs)) if (Device.layoutOf(texture, index + what.levels * what.layers)) |stencil| if (stencil != layout and stencil != unknown) {
             moves[1] = moves[0];
             moves[1].?.at.aspectMask = .{ .VK_IMAGE_ASPECT_STENCIL_BIT = true };
             moves[1].?.layout = stencil;
-        };
+        }
         const image: Vk.VkImage = @fromBackingInt(texture.handle);
         return .{
             .of = of,
@@ -245,14 +244,14 @@ pub const Way = struct {
         };
     }
 
-    /// Whether `x`, which has been copied into, can be again by the same commands.
+    /// The same commands can copy into `x` again.
     pub fn fits(w: *const Way, x: *const Shared, h: *const Held) bool {
         return std.meta.eql(w.shape, x.shape) and std.meta.eql(h.through.by, w.by);
     }
 
-    /// Makes what it goes through. All that can fail is done here.
+    /// Makes what the copy goes through. Only this can fail.
     pub fn prepare(w: *const Way, d: *Device, h: *Held) Failure!void {
-        // Another image can have the last one's handle by now
+        // Another image can have the same handle by now
         if (w.by.depth == null and std.meta.eql(h.through.by, w.by)) return;
         h.through.deinit(d);
         h.through = try .init(d, &w.by, if (w.by.in_buffer and h.memory == null) @as(u64, rowOf(&w.shape)) * w.shape.size[1] else null);
@@ -296,7 +295,7 @@ pub const Way = struct {
         }
         const into: Vk.VkImageSubresourceLayers = .{ .aspectMask = vulkan.color, .layerCount = 1 };
         const whole: Vk.VkImageSubresourceRange = .{ .aspectMask = vulkan.color, .levelCount = 1, .layerCount = 1 };
-        // Its old contents aren't needed, so there's no need to take it back from the reader
+        // Its old contents don't matter, so skip taking it back from the reader
         if (h.memory == null) d.moveOf(c, h.image.image, whole, unknown, target);
         if (h.memory != null or w.by.in_buffer) {
             const buffer = if (h.memory) |m| m.buffer else t.buffer.buffer;
@@ -313,13 +312,13 @@ pub const Way = struct {
         }
         for (w.moves) |move| if (move) |m| d.moveOf(c, w.image, m.at, from, m.layout);
         if (h.memory != null) return;
-        // Gives it to D3D11
+        // Hands it to D3D11
         var barrier: Vk.VkImageMemoryBarrier = .{ .srcAccessMask = .{ .VK_ACCESS_TRANSFER_WRITE_BIT = true }, .oldLayout = target, .newLayout = general, .srcQueueFamilyIndex = d.family, .dstQueueFamilyIndex = Vk.VK_QUEUE_FAMILY_EXTERNAL, .image = h.image.image, .subresourceRange = whole };
         f.vkCmdPipelineBarrier(c, .{ .VK_PIPELINE_STAGE_TRANSFER_BIT = true }, .{ .VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT = true }, .{}, 0, null, 0, null, 1, &barrier);
     }
 };
 
-/// What holds all of a format Direct3D doesn't have or share.
+/// A format that holds everything in one Direct3D doesn't have or share.
 fn widerOf(format: root.Format) root.Format {
     if (format == .a2r10g10b10_unorm) return .a2b10g10r10_unorm;
     return switch (format.info().?.numeric) {
@@ -331,7 +330,7 @@ fn widerOf(format: root.Format) root.Format {
     };
 }
 
-/// Whole numbers as big as a format that can't be shared, and what makes them its colors. None if ours can copy them into one like it.
+/// A whole number format of the same size for one that can't be shared, and how to unpack it. Null if it isn't needed.
 fn carrierOf(view: root.Dxgi) ?struct { root.Dxgi, Unpack } {
     return switch (view) {
         .DXGI_FORMAT_R24_UNORM_X8_TYPELESS => .{ .DXGI_FORMAT_R32_UINT, .depth24 },
@@ -359,7 +358,7 @@ fn infoOf(format: Vk.VkFormat, size: [2]u32, usage: Vk.VkImageUsageFlags) Vk.VkI
     return .{ .imageType = .VK_IMAGE_TYPE_2D, .format = format, .extent = .{ .width = size[0], .height = size[1], .depth = 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = single, .usage = usage };
 }
 
-/// One of ours on the game's GPU.
+/// Our own device, on the game's GPU.
 fn deviceOn(d: *const Device) Failure!*D.ID3D11Device {
     const make = os.module.lazy("d3d11.dll", "D3D11CreateDevice", D.D3D11CreateDevice_fn) orelse return error.Failed;
     const adapter = adapterOf(d);
@@ -370,7 +369,7 @@ fn deviceOn(d: *const Device) Failure!*D.ID3D11Device {
     return out;
 }
 
-/// Null if the game's Vulkan is too old to say, for the usual one.
+/// Null if the game's Vulkan is too old to say, for the default one.
 fn adapterOf(d: *const Device) ?*Dxgi.IDXGIAdapter {
     const i = &d.instance;
     var its: Vk.VkPhysicalDeviceIDProperties = .{};

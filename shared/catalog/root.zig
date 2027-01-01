@@ -73,7 +73,7 @@ pub const Catalog = struct {
             std.mem.copyBackwards(Stock, out[1 .. i + 1], out[0..i]);
             out[0] = s;
             break;
-        };
+        }
         return out;
     }
 

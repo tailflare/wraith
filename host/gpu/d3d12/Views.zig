@@ -1,4 +1,4 @@
-//! What each D3D12 descriptor shows, and what those of 2D textures were made with.
+//! What each D3D12 descriptor shows, and how those of 2D textures were made.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,16 +21,15 @@ const Views = @This();
 a: std.mem.Allocator,
 makes: Makes = .{},
 
-/// For `heaps`. Shared for each write of the game's, so none is halfway while `Swaps` writes.
+/// Guards `heaps`. The game's writes hold it shared, so none is halfway while `Swaps` writes.
 lock: os.sync.RwLock = .{},
 
-/// By where they start.
+/// Sorted by start address.
 heaps: std.ArrayList(*Heap) = .empty,
 
-/// Those shaders see.
+/// Heaps that shaders can see.
 visible: std.ArrayList(*Heap) = .empty,
 
-/// How many notices there are.
 watching: os.atomic.Value(u32) = .init(0),
 
 clearing: notices.Clearing = .{},
@@ -61,23 +60,23 @@ fn FnOf(comptime I: type, comptime name: []const u8) type {
 
 pub const Kind = enum(u3) { none, shader, unordered, constants, target, depth };
 
-/// What a descriptor shows. In one word, as any thread can change it while another reads.
+/// One word, as threads can read it while another changes it.
 pub const View = bitpack struct(u64) {
-    /// 0 for none, or for a buffer an eighth of where it is on the GPU, as they're all a multiple of that.
+    /// The resource's address divided by 8, or a buffer's GPU address, as both are multiples of 8. 0 for none.
     eighth: u44 = 0,
 
-    /// The biggest it shows.
+    /// The largest level it shows.
     level: u4 = 0,
 
-    /// The first of an array it shows.
+    /// The first array layer it shows.
     layer: u11 = 0,
 
     kind: Kind = .none,
 
-    /// A depth that's only tested against.
+    /// A depth that's tested against but not written.
     is_read_only: bool = false,
 
-    /// A target or depth that can have more than one layer.
+    /// A target or depth view that can have several layers.
     is_layered: bool = false,
 
     pub fn of(kind: Kind, it: usize) View {
@@ -91,24 +90,24 @@ pub const View = bitpack struct(u64) {
 
 const Slot = os.atomic.Value(u64);
 
-/// How much a guessed heap covers.
+/// How much memory a guessed heap covers.
 const page = 4096;
 
 const Heap = struct {
-    /// On nothing for a guessed one: part of a heap from before Wraith came.
+    /// Not on any object for a guessed heap, which is part of one made before Wraith attached.
     notice: Notice,
 
     of: *Views,
     device: usize,
     start: usize,
 
-    /// 0 if shaders can't see it.
+    /// GPU address, 0 if shaders can't see it.
     gpu: u64,
 
     step: usize,
     slots: []Slot,
 
-    /// As many as `slots`, once one shows a 2D texture.
+    /// One for each slot. Allocated once a slot shows a 2D texture.
     made_with: os.atomic.Value(?[*]Made) = .init(null),
 
     making: os.sync.Mutex = .{},
@@ -117,12 +116,12 @@ const Heap = struct {
         return h.start + h.step * h.slots.len;
     }
 
-    /// It can be gone without a word, so it's never written to.
+    /// We can't tell when a guessed heap is freed, so never write to it.
     pub fn isGuess(h: *const Heap) bool {
         return h.notice.handle == 0;
     }
 
-    /// Frees it, once it's in no list.
+    /// It must be out of every list.
     fn deinit(h: *Heap) void {
         const a = h.of.a;
         if (h.madeWith()) |all| a.free(all);
@@ -150,13 +149,13 @@ pub fn enter(v: *Views) void {
     v.makes.enter(v);
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(v: *Views) void {
     _ = v.makes.leave();
     v.forget();
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(v: *Views) bool {
     if (!v.makes.close()) return false;
     v.forget();
@@ -183,7 +182,6 @@ pub fn watch(v: *Views, device: *IDevice) void {
     v.makes.find(v, "CreateSamplerFeedbackUnorderedAccessView", @intFromPtr(newer.vtbl.CreateSamplerFeedbackUnorderedAccessView));
 }
 
-/// Null outside any heap that's known.
 pub fn at(v: *Views, descriptor: usize) ?View {
     v.lock.lockShared();
     defer v.lock.unlockShared();
@@ -191,12 +189,11 @@ pub fn at(v: *Views, descriptor: usize) ?View {
     return @bitCast(x.heap.slots[x.at].load(.monotonic));
 }
 
-/// Descriptors in a row.
 pub const Run = struct {
     first: usize,
     step: usize,
 
-    /// Until the end of its heap.
+    /// Up to the end of the heap.
     count: usize,
 
     pub fn slot(r: Run, i: usize) ?usize {
@@ -204,27 +201,26 @@ pub const Run = struct {
     }
 };
 
-/// From `descriptor` on.
 pub fn runAt(v: *Views, descriptor: usize) ?Run {
     v.lock.lockShared();
     defer v.lock.unlockShared();
     const h = v.heapAt(descriptor) orelse return null;
-    // Where a guessed one ends isn't known
+    // We don't know where a guessed heap ends
     return .{ .first = descriptor, .step = h.step, .count = if (h.isGuess()) std.math.maxInt(usize) else (h.end() - descriptor) / h.step };
 }
 
-/// As `runAt`, by where shaders have it.
+/// Like `runAt`, by GPU address.
 pub fn runOn(v: *Views, gpu: u64) ?Run {
     v.lock.lockShared();
     defer v.lock.unlockShared();
     for (v.visible.items) |h| if (gpu >= h.gpu and gpu < h.gpu + h.step * h.slots.len) {
         const i: usize = @intCast((gpu - h.gpu) / h.step);
         return .{ .first = h.start + i * h.step, .step = h.step, .count = h.slots.len - i };
-    };
+    }
     return null;
 }
 
-/// Has each descriptor in `all` be the resource it shows, 0 for none.
+/// Replaces each descriptor in `all` with the resource it shows, 0 for none.
 pub fn resourcesAt(v: *Views, all: []u64) void {
     v.lock.lockShared();
     defer v.lock.unlockShared();
@@ -242,22 +238,22 @@ const Place = struct {
     heap: *Heap,
     at: usize,
 
-    /// How many are `step` apart from here on.
+    /// How many slots follow at this `step`, including this one.
     fn inRow(p: Place, step: usize) usize {
         return if (p.heap.step == step) p.heap.slots.len - p.at else 1;
     }
 };
 
-/// Null in a heap that isn't known. Under `lock`.
+/// Null if it isn't in a known heap. Needs `lock`.
 fn find(v: *Views, descriptor: usize) ?Place {
     const h = v.heapAt(descriptor) orelse return null;
     const from_start = descriptor - h.start;
-    // Another heap's, beside a guessed one
+    // It's in another heap, next to a guessed one
     if (from_start % h.step != 0) return null;
     return .{ .heap = h, .at = from_start / h.step };
 }
 
-/// Under `lock`, shared.
+/// Call with `lock` held shared.
 fn put(v: *Views, descriptor: usize, view: View, made: ?Made) void {
     const to = v.find(descriptor) orelse return;
     to.heap.slots[to.at].store(@bitCast(view), .monotonic);
@@ -270,7 +266,7 @@ fn put(v: *Views, descriptor: usize, view: View, made: ?Made) void {
     if (!to.heap.isGuess()) v.owner().swaps.follow(to.heap.device, descriptor, view, &all[to.at]);
 }
 
-/// What's from a heap that isn't known isn't either. Under `lock`, shared.
+/// Descriptors from an unknown heap become unknown. Needs `lock`, shared.
 fn copy(v: *Views, step: usize, to_first: usize, from_first: usize, count: usize) void {
     var i: usize = 0;
     while (i < count) {
@@ -293,14 +289,14 @@ fn copyRow(v: *Views, to: Place, from: ?Place, count: usize) void {
         return;
     };
     for (slots, f.heap.slots[f.at..][0..count]) |*x, *y| x.store(y.load(.monotonic), .monotonic);
-    // Ours goes along where it's shown, as the game has copied that
+    // If ours was shown, the game copied ours too
     const made = f.heap.madeWith() orelse {
         if (to.heap.madeWith()) |all| @memset(all[to.at..][0..count], .{});
         return;
     };
     const into = (to.heap.roomForMade() orelse return)[to.at..][0..count];
     @memmove(into, made[f.at..][0..count]);
-    // Only the game's is in a guessed heap
+    // Guessed heaps must only show the game's textures
     if (to.heap.isGuess() == f.heap.isGuess()) return;
     const swaps = &v.owner().swaps;
     for (into, slots, to.at..) |*m, *slot, i| {
@@ -312,7 +308,7 @@ fn copyRow(v: *Views, to: Place, from: ?Place, count: usize) void {
     }
 }
 
-/// `lock`, shared, with somewhere for all of `ranges`, which are the game's to write.
+/// Locks shared, once `ranges` are in known heaps. The game is about to write them.
 fn lockFor(v: *Views, device: *IDevice, kind: HeapType, ranges: Ranges) void {
     v.lock.lockShared();
     if (v.hasAll(ranges)) return;
@@ -342,7 +338,7 @@ fn hasAll(v: *Views, ranges: Ranges) bool {
     }
 }
 
-/// Has the page around `descriptor` known, as far as nothing else is. Under `lock`.
+/// Adds a guessed heap for the page around `descriptor`, without overlapping others. Needs `lock`.
 fn guess(v: *Views, device: usize, step: usize, descriptor: usize) !void {
     const i = v.after(descriptor);
     const floor = @max(descriptor & ~@as(usize, page - 1), if (i == 0) 0 else v.heaps.items[i - 1].end());
@@ -363,7 +359,7 @@ fn addGuess(v: *Views, device: usize, step: usize, start: usize, count: usize) !
     return h;
 }
 
-/// Puts `h` in place of what was guessed there. Under `lock`.
+/// Replaces guessed heaps with the real heap `h`. Needs `lock`.
 fn settle(v: *Views, h: *Heap, is_same: bool) !void {
     var i: usize = 0;
     while (i < v.heaps.items.len) {
@@ -378,8 +374,8 @@ fn settle(v: *Views, h: *Heap, is_same: bool) !void {
             const descriptor = g.start + at_ * g.step;
             if (descriptor < h.start or descriptor >= h.end() or (descriptor - h.start) % h.step != 0) continue;
             move(.{ .heap = h, .at = (descriptor - h.start) / h.step }, .{ .heap = g, .at = at_ });
-        };
-        // Its ends can be of the heaps beside this one
+        }
+        // Its ends may belong to neighboring heaps
         if (g.start < h.start) try v.keepPart(g, 0, (h.start - g.start) / g.step);
         if (g.end() > h.end()) try v.keepPart(g, @min(g.slots.len, (h.end() - g.start + g.step - 1) / g.step), g.slots.len);
     }
@@ -396,10 +392,10 @@ fn move(to: Place, from: Place) void {
     const made = from.heap.madeWith() orelse return;
     if (made[from.at].number != 0) if (to.heap.roomForMade()) |all| {
         all[to.at] = made[from.at];
-    };
+    }
 }
 
-/// One that's set on a list, which can be from before Wraith came.
+/// A list uses this heap, which may have been made before Wraith attached.
 pub fn sawHeap(v: *Views, object: *IHeap) void {
     if (v.knows(object)) return;
     const desc = object.GetDesc();
@@ -409,7 +405,7 @@ pub fn sawHeap(v: *Views, object: *IHeap) void {
     const device: *IDevice = @ptrCast(@alignCast(out));
     defer _ = device.Release();
     v.add(device, object, desc, true) catch return;
-    // What's replaced can be in it already
+    // It may already show replaced textures
     v.owner().swaps.is_late.store(true, .release);
 }
 
@@ -425,7 +421,7 @@ fn hasVisible(v: *const Views, object: *IHeap) bool {
 }
 
 fn madeHeap(v: *Views, a: anytype, hr: HRESULT) void {
-    // Success with nowhere to put it only checks its arguments
+    // With nowhere to put it, the call only checks its arguments
     if (!com.ok(hr) or root.isOurs() or @intFromPtr(a[3]) == 0) return;
     const desc = a[1];
     if (desc.Type == .D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER or desc.NumDescriptors == 0) return;
@@ -434,7 +430,7 @@ fn madeHeap(v: *Views, a: anytype, hr: HRESULT) void {
     v.add(@ptrCast(@alignCast(a[0])), object, desc.*, false) catch {};
 }
 
-/// `is_old` for one that's been written to since Wraith came, but was made before.
+/// `is_old` if it was made before Wraith attached, and may have been written since.
 fn add(v: *Views, device: *IDevice, object: *IHeap, desc: D.D3D12_DESCRIPTOR_HEAP_DESC, is_old: bool) error{OutOfMemory}!void {
     const gpu = if (desc.Flags.D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) object.GetGPUDescriptorHandleForHeapStart().ptr else 0;
     const slots = try v.a.alloc(Slot, desc.NumDescriptors);
@@ -449,14 +445,14 @@ fn add(v: *Views, device: *IDevice, object: *IHeap, desc: D.D3D12_DESCRIPTOR_HEA
     {
         v.lock.lock();
         defer v.lock.unlock();
-        // Another thread's
+        // Another thread added it
         if (is_old and v.hasVisible(object)) return;
         try v.visible.ensureUnusedCapacity(v.a, 1);
         try v.settle(h, is_old);
         try v.heaps.insert(v.a, v.after(h.start), h);
         if (gpu != 0) v.visible.appendAssumeCapacity(h);
     }
-    // It isn't known if it can't be told when it's freed
+    // Forgotten on failure, as we couldn't tell when it's freed
     _ = h.notice.put(object);
 }
 
@@ -494,21 +490,21 @@ fn viewOf(kind: Kind, resource: ?*D.ID3D12Resource, desc: anytype) View {
     v.layer = layerOf(d);
     if (kind == .target or kind == .depth) inline for (.{ "Texture2DArray", "Texture2DMSArray" }) |name| {
         if (isShown(d.ViewDimension, name)) v.is_layered = @field(d.Anonymous, name).ArraySize != 1;
-    };
+    }
     if (@hasField(@TypeOf(d.*), "Flags")) if (@hasField(@TypeOf(d.Flags), "D3D12_DSV_FLAG_READ_ONLY_DEPTH")) {
         v.is_read_only = d.Flags.D3D12_DSV_FLAG_READ_ONLY_DEPTH;
-    };
+    }
     return v;
 }
 
-/// Hooks in what it calls take it for ours, and don't wait for the lock again.
+/// Marks the call as ours, so nested hooks skip it and don't take the lock again.
 fn call(original: anytype, a: anytype) void {
     _ = root.ours.enter();
     defer _ = root.ours.leave();
     @call(.auto, original, a);
 }
 
-/// Where it goes is `a`'s last.
+/// The last item of `a` is where it's written.
 fn write(v: *Views, original: anytype, a: anytype, view: View, made: ?Made) void {
     v.lockFor(@ptrCast(a[0]), .D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, .one(&a[a.len - 1]));
     defer v.lock.unlockShared();
@@ -521,7 +517,7 @@ fn madeShown(v: *Views, original: anytype, a: anytype) void {
     v.write(original, a, viewOf(.shader, a[1], a[2]), v.madeOf(a[1], a[2]));
 }
 
-/// Null for anything but a 2D texture that can be replaced.
+/// Null unless it's a 2D texture that can be replaced.
 fn madeOf(v: *Views, resource: ?*D.ID3D12Resource, desc: ?*const D.D3D12_SHADER_RESOURCE_VIEW_DESC) ?Made {
     const it = resource orelse return null;
     if (desc) |x| if (x.ViewDimension == .D3D12_SRV_DIMENSION_BUFFER) return null;
@@ -549,7 +545,7 @@ fn owner(v: *Views) *D3D12 {
     return @alignCast(@fieldParentPtr("views", v));
 }
 
-/// The biggest level a view of any kind shows. Buffers and multisampled ones have one.
+/// The largest level a view shows. Buffers and multisampled textures have one.
 fn levelOf(d: anytype) u4 {
     const Kinds = @TypeOf(d.Anonymous);
     inline for (.{ "Texture1D", "Texture1DArray", "Texture2D", "Texture2DArray", "Texture3D", "TextureCube", "TextureCubeArray" }) |name| {
@@ -572,7 +568,7 @@ fn layerOf(d: anytype) u11 {
     return 0;
 }
 
-/// Whether `dimension` is the one named like `Texture2D`.
+/// `name` is like `Texture2D`.
 fn isShown(dimension: anytype, comptime name: []const u8) bool {
     const E = @TypeOf(dimension);
     inline for (@typeInfo(E).@"enum".field_names) |f| {
@@ -596,7 +592,7 @@ fn copiedSimply(v: *Views, original: anytype, a: anytype) void {
     v.copy(a[0].GetDescriptorHandleIncrementSize(a[4]), a[2].ptr, a[3].ptr, a[1]);
 }
 
-/// Ranges, which end in different places on each side. No sizes is one each.
+/// Ranges can be split differently on each side. Null sizes mean one descriptor each.
 fn copied(v: *Views, original: anytype, a: anytype) void {
     if (root.isOurs() or a[7] == .D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) return @call(.auto, original, a);
     var to: Ranges = .init(a[1], @ptrCast(a[2]), @ptrCast(a[3]));
@@ -613,7 +609,7 @@ fn copied(v: *Views, original: anytype, a: anytype) void {
     }
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn heapAt(v: *Views, descriptor: usize) ?*Heap {
     const i = v.after(descriptor);
     if (i == 0) return null;
@@ -621,7 +617,7 @@ fn heapAt(v: *Views, descriptor: usize) ?*Heap {
     return if (descriptor < h.end()) h else null;
 }
 
-/// The place of the first heap that starts after `descriptor`. Under `lock`.
+/// Index of the first heap that starts after `descriptor`. Needs `lock`.
 fn after(v: *Views, descriptor: usize) usize {
     return std.sort.upperBound(*Heap, v.heaps.items, descriptor, struct {
         fn order(start: usize, h: *Heap) std.math.Order {
@@ -635,7 +631,6 @@ const Ranges = struct {
     sizes: ?[*]const u32,
     at: usize = 0,
 
-    /// Of the range at `at`.
     done: u32 = 0,
 
     fn init(count: u32, starts: [*]const Handle, sizes: ?[*]const u32) Ranges {

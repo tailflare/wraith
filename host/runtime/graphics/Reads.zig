@@ -1,4 +1,4 @@
-//! Reads the game's textures and frames back. The render thread only starts one, and never waits for the GPU.
+//! Reads the game's textures and frames back. The render thread only starts reads and never waits for the GPU.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,7 +22,7 @@ pub const Unsupported = lib_gpu.Unsupported;
 
 const gpa = usage.heap.named("render");
 
-/// How long the graphics card gets, in milliseconds.
+/// Longest wait for the graphics card, in milliseconds.
 pub const patience = 5000;
 
 /// `D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE`.
@@ -33,34 +33,34 @@ const shader_read_layout = 5;
 
 pub const Error = lib_gpu.Error || error{ NoFrames, Unknown };
 
-/// The game's. Render thread only.
+/// On the game's device. Render thread only.
 device: ?Device = null,
 
-/// Its next user has it made again.
+/// The next use makes `device` again.
 is_failed: bool = false,
 
-/// Times what's drawn. Lists the game's recording can have it, so it stays.
+/// Kept, as command lists the game is recording may use it.
 clock: ?Clock = null,
 
-/// What the lists of a frame's spots have room for. Grows as needed. Render thread only.
+/// Room for a frame's spot lists. Grows as needed. Render thread only.
 spots_room: Lists.Room = .{},
 
-/// When the last frame that was asked for was, in nanoseconds.
+/// When a frame was last asked for, in nanoseconds.
 asked: u64 = 0,
 
-/// One's being taken, so what's written has to be heard from here on. Render thread only.
+/// A frame is being taken, so writes are tracked. Render thread only.
 is_taking: bool = false,
 
 saved: Saved.List = .{},
 
-/// Before the game's device goes.
+/// Call before the game's device is destroyed.
 pub fn letGo(r: *Reads, observer: ?*host_gpu.Observer) void {
     {
         const ours: Ours = .enter();
         defer ours.leave();
         r.saved.letGo();
     }
-    // It can be using the device
+    // It may be using the device
     if (observer) |o| {
         inline for (.{ "d3d9", "d3d10", "d3d11", "d3d12", "opengl", "vulkan" }) |api| @field(o, api).uses.taking.stop();
         if (lib_gpu.has_d3d8) o.d3d8.uses.taking.stop();
@@ -68,7 +68,7 @@ pub fn letGo(r: *Reads, observer: ?*host_gpu.Observer) void {
     if (r.clock) |c| {
         if (observer) |o| switch (c) {
             .d3d9 => o.d3d9.uses.dropClock(),
-            // D3D10's is one too
+            // D3D10's clock is a D3D11 one
             .d3d11 => {
                 o.d3d10.uses.dropClock();
                 o.d3d11.uses.dropClock();
@@ -85,7 +85,7 @@ pub fn letGo(r: *Reads, observer: ?*host_gpu.Observer) void {
     r.is_failed = false;
 }
 
-/// Call once a frame, for those on their way.
+/// Call once a frame.
 pub fn step(r: *Reads) void {
     const ours: Ours = .enter();
     defer ours.leave();
@@ -96,7 +96,7 @@ pub fn step(r: *Reads) void {
     };
 }
 
-/// The one on the game's device.
+/// Our device on the game's.
 pub fn deviceOf(g: *Graphics, on: anytype) lib_gpu.Failure!Device {
     const r = &g.reads;
     if (r.device) |x| if (r.is_failed or !x.isOf(on)) r.letGo(g.observer);
@@ -108,7 +108,7 @@ pub fn deviceOf(g: *Graphics, on: anytype) lib_gpu.Failure!Device {
     return r.device.?;
 }
 
-/// Starts reading one of the game's textures, in a draw phase. `said` only counts if it isn't recorded.
+/// Call in a draw phase. `said` only counts if the texture isn't recorded.
 pub fn start(g: *Graphics, handle: u64, which: Reading.Which, said: ?W.GameTexture, why: *Unsupported) Error!Reading {
     const game: Graphics.OnGame = .{ .of = g };
     if (g.currentFrame() == null) return error.NoFrames;
@@ -132,7 +132,7 @@ pub fn start(g: *Graphics, handle: u64, which: Reading.Which, said: ?W.GameTextu
     return reading;
 }
 
-/// One that isn't recorded. Unity and Unreal leave them as shaders read them.
+/// For unrecorded textures. Unity and Unreal leave them readable by shaders.
 fn asSaid(t: *const W.GameTexture, on: Device) lib_gpu.Texture {
     const state: lib_gpu.State = if (on == .vulkan) .{ .layout = if (t.state == 0) shader_read_layout else @bitCast(t.state) } else .{ .access = if (t.state == 0) shader_read else t.state };
     return .{
@@ -142,7 +142,7 @@ fn asSaid(t: *const W.GameTexture, on: Device) lib_gpu.Texture {
     };
 }
 
-/// A copy of the frame about to be shown, for `device` to send. In a draw phase, with nothing of the game's submitted meanwhile.
+/// Copies the frame about to be shown, for `device` to send. In a draw phase, with nothing of the game's submitted meanwhile.
 pub fn shareFrame(g: *Graphics, device: Device, why: *Unsupported) lib_gpu.Error!*Shared {
     const f = g.currentFrame() orelse return error.Failed;
     const x = try device.shareFrame(f.device.get() orelse return error.Failed, .{ .size = .{ f.size.width, f.size.height }, .waits = g.waits() }, why);
@@ -159,7 +159,7 @@ pub fn shareFrame(g: *Graphics, device: Device, why: *Unsupported) lib_gpu.Error
     return x;
 }
 
-/// As `shareFrame`, on its way already.
+/// As `shareFrame`, and sends it.
 pub fn startFrame(g: *Graphics, why: *Unsupported) Error!*Shared {
     const f = g.currentFrame() orelse return error.NoFrames;
     const device = try deviceOf(g, f.device.get() orelse return error.NoFrames);
@@ -178,14 +178,14 @@ pub fn startFrame(g: *Graphics, why: *Unsupported) Error!*Shared {
     return x;
 }
 
-/// What's in `x`, off the render thread. It's `a`'s.
+/// Off the render thread. Allocated with `a`.
 pub fn readShared(g: *Graphics, x: *Shared, a: std.mem.Allocator) Error!lib_gpu.Read {
     const reading: Reading = .{ .a = gpa, .levels = try gpa.dupe(*Shared, &.{x}) };
     x.retain();
     return finish(g, reading, a);
 }
 
-/// Waits for it off the render thread, then drops it. What's read is `a`'s.
+/// Waits off the render thread, then drops `reading`. Allocated with `a`.
 pub fn finish(g: *Graphics, reading: Reading, a: std.mem.Allocator) Error!lib_gpu.Read {
     defer reading.drop();
     const Work = struct {
@@ -205,17 +205,16 @@ pub fn finish(g: *Graphics, reading: Reading, a: std.mem.Allocator) Error!lib_gp
     return work.out;
 }
 
-/// The longest a side of a scaled copy can be.
 const most_side = 3840;
 
-/// As `lib_gpu.Taking.With.side`, for a frame of `size`.
+/// `lib_gpu.Taking.With.side` for a frame of `size`.
 fn sideOf(how: W.FrameTaking, size: math.Size) u32 {
     const scale = how.scale.get() orelse return 0;
     const longest: f32 = @floatFromInt(@max(size.width, size.height));
     return @trunc(std.math.clamp(longest * scale, 1, most_side));
 }
 
-/// Makes what `x` has of steps as small as `how` says, off the render thread.
+/// Shrinks the step copies in `x` as `how` says. Off the render thread.
 pub fn shrink(g: *Graphics, x: *const Taken, how: W.FrameTaking) Error!void {
     const Work = struct {
         saved: *Saved,
@@ -236,7 +235,7 @@ pub fn shrink(g: *Graphics, x: *const Taken, how: W.FrameTaking) Error!void {
     log.info("its copies are {d} MB, after {d:.1} ms", .{ x.saved.?.bytes() >> 20, @as(f64, @floatFromInt(os.time.nanos() - from)) / std.time.ns_per_ms });
 }
 
-/// Starts taking a frame of the game's, in a draw phase. False if another's being taken.
+/// Call in a draw phase. False if another frame is being taken.
 pub fn startTaking(g: *Graphics, how: W.FrameTaking) Error!bool {
     const f = g.currentFrame() orelse return error.NoFrames;
     const device = try deviceOf(g, f.device.get() orelse return error.NoFrames);
@@ -244,13 +243,13 @@ pub fn startTaking(g: *Graphics, how: W.FrameTaking) Error!bool {
     if (r.clock == null) {
         const ours: Ours = .enter();
         defer ours.leave();
-        // It's worth having without
+        // The frame is worth having without timings
         r.clock = Clock.create(device) catch null;
     }
     r.asked = os.time.nanos();
     const with: host_gpu.With = .{ .pictures = how.pictures, .spots = how.spots, .room = r.spots_room, .side = sideOf(how, f.size) };
     const copies = how.pictures or how.spots;
-    // They have what's written heard
+    // The views track writes
     _ = try g.viewsOf();
     r.is_taking = true;
     errdefer r.is_taking = false;
@@ -261,7 +260,7 @@ pub fn startTaking(g: *Graphics, how: W.FrameTaking) Error!bool {
     };
 }
 
-/// The copies of `f`, and of the finished frame for `pictures`. With nothing of the game's submitted meanwhile.
+/// Copies `f`, and the finished frame for `pictures`. With nothing of the game's submitted meanwhile.
 fn save(g: *Graphics, x: anytype, f: *const host_gpu.Frame, pictures: bool) Error!?*Saved {
     const a = x.uses.taking.a;
     var copies = try x.uses.taking.copies(f);
@@ -287,10 +286,9 @@ fn save(g: *Graphics, x: anytype, f: *const host_gpu.Frame, pictures: bool) Erro
     const game: Graphics.OnGame = .{ .of = g, .heard = host_gpu.previewed.load(.monotonic) };
     for (f.commands.items) |*c| for (c.before) |*one| {
         const version = game.versionOf(one.handle) orelse continue;
-        // It's been written since
         if (one.writes != version.writes) continue;
         if (s.all.getPtr(one.number)) |to| to.live = .{ .handle = one.handle, .version = version };
-    };
+    }
     // The game's own commands are all with the GPU by now
     const at = try device.send(g.waits());
     var all = s.all.valueIterator();
@@ -298,19 +296,19 @@ fn save(g: *Graphics, x: anytype, f: *const host_gpu.Frame, pictures: bool) Erro
     while (all.next()) |one| if (one.it) |c| {
         device.sent(c, at);
         bytes += c.shape.bytes();
-    } else |_| {};
+    } else |_| {}
     if (s.spots) |l| if (l.it) |c| device.sent(c, at);
     var draws: usize = 0;
     var known: usize = 0;
     for (f.commands.items) |*c| if (c.it.kind == .draw) {
         draws += 1;
         known += @intFromBool(c.spots.draw != host_gpu.Frame.none);
-    };
+    }
     log.info("a frame of {d} commands on {d} queues was taken in {d:.1} ms and {d} tries, missing {d}, with {d} copies of {d} MB, and what {d} of {d} draws wrote", .{ f.commands.items.len, 1 + x.uses.taking.others.items.len, @as(f64, @floatFromInt(os.time.nanos() - g.reads.asked)) / std.time.ns_per_ms, x.uses.taking.tries, f.missed, s.all.count(), bytes >> 20, known, draws });
     return s;
 }
 
-/// Has all that `l` has read, off the render thread.
+/// Reads back what `l` recorded, off the render thread.
 pub fn readSpots(g: *Graphics, l: *Lists) Error!void {
     const read = try readShared(g, l.it orelse return, gpa);
     defer gpa.free(read.pixels);
@@ -324,10 +322,10 @@ pub fn stopTaking(g: *Graphics) void {
     };
 }
 
-/// The caller's to destroy, once `tell` has been given `times`.
+/// The caller destroys `frame`, after `tell`.
 pub const Taken = struct { frame: *host_gpu.Frame, size: math.Size, times: ?lib_gpu.Times, saved: ?*Saved };
 
-/// The frame that's being taken, once it's there. In a draw phase, as with `pictures` the finished frame is copied too.
+/// The taken frame, once ready. In a draw phase, as `pictures` copies the finished frame too.
 pub fn taken(g: *Graphics, pictures: bool) Error!?Taken {
     switch (g.modern() orelse return error.NoFrames) {
         inline else => |x| {
@@ -346,7 +344,7 @@ pub fn taken(g: *Graphics, pictures: bool) Error!?Taken {
     }
 }
 
-/// Waits off the render thread for how long it all took.
+/// Waits for the timings, off the render thread.
 pub fn tell(g: *Graphics, x: *Taken) error{OutOfMemory}!void {
     const times = x.times orelse return x.frame.finish(&.{});
     defer times.drop();

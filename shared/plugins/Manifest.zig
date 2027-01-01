@@ -56,7 +56,7 @@ pub fn gamesOf(a: Allocator, sets: []const plugins.games.Set) error{OutOfMemory}
             const name = try a.dupe(u8, @tagName(p));
             std.mem.replaceScalar(u8, name, '_', '-');
             try platforms.append(a, name);
-        };
+        }
         try games.append(a, .{
             .family = .from(family.name),
             .name = .from(tag.name),
@@ -70,7 +70,7 @@ pub fn gamesOf(a: Allocator, sets: []const plugins.games.Set) error{OutOfMemory}
             .packedUntil = .from(tag.packed_until),
             .startWithProxy = tag.start_with_proxy,
         });
-    };
+    }
     return games.items;
 }
 

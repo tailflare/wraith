@@ -1,4 +1,4 @@
-//! Tests what a Vulkan game's `Views` show of its textures.
+//! Tests what `Views` show of a Vulkan game's textures.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -25,7 +25,7 @@ fn gameWith(comptime more: []const ?[*:0]const u8) !Game {
     return .{ .on = .{ .vulkan = V.Game.createWith(V.Game.srgb, more) catch return error.SkipZigTest } };
 }
 
-/// Its images are made on a device like the one that's looked at.
+/// Makes images on a device of its own, like the one tested.
 const Made = struct {
     game: *Game,
     d: *vulkan.Device,
@@ -48,7 +48,7 @@ const Made = struct {
         i.deinit(m.d);
     }
 
-    /// Checks what `i` shows, which is left for `shown` to be read.
+    /// Leaves it ready for `shown`.
     fn look(m: *Made, i: Image, what: root.Texture.What, c: Viewing.Case) !void {
         m.v.texture = textureOf(i, what);
         var case = c;
@@ -56,14 +56,13 @@ const Made = struct {
         try m.v.check(case);
     }
 
-    /// A part of `i` as it's read, once the copy of it's there.
     fn read(m: *Made, i: Image, what: root.Texture.What, part: Shared.Part, is_shared: bool) !root.Read {
         const x = try m.copied(i, what, part, is_shared);
         defer x.release();
         return m.v.views.read(a, x);
     }
 
-    /// As `read`, for its caller to release.
+    /// The caller releases it.
     fn copied(m: *Made, i: Image, what: root.Texture.What, part: Shared.Part, is_shared: bool) !*Shared {
         var why: root.Unsupported = .empty;
         const x = m.d.share(null, textureOf(i, what), part, null, &why) catch |err| {
@@ -82,7 +81,7 @@ const Made = struct {
         return x;
     }
 
-    /// One with `bytes` in every level, layer and slice, the first of each first.
+    /// `bytes` has every level, layer and slice, biggest level first.
     fn image(m: *Made, format: Vk.VkFormat, what: root.Texture.What, bytes: []const u8, parts: []Vk.VkBufferImageCopy) !Image {
         const all = vulkan.allAspectsOf(format);
         const i = try m.d.makeImage(&.{
@@ -118,7 +117,7 @@ fn whatOf(format: root.Format) root.Texture.What {
     return .{ .format = format.toVulkan().?, .width = 256, .height = 128, .levels = 1 };
 }
 
-/// `values` are of blocks, in halves the other way round in the upper part.
+/// `values` are blocks, in halves that are swapped in the upper part.
 fn halvesOf(format: root.Format, values: [2][]const u8) ![]u8 {
     const block = format.block().?;
     const wide = 256 / @as(usize, block.width);
@@ -133,14 +132,14 @@ fn bytesOf(comptime value: anytype) *const [@sizeOf(@TypeOf(value))]u8 {
     return @ptrCast(&value);
 }
 
-/// One color in all of a BC7 block.
+/// A BC7 block of one color.
 fn bc7(comptime c: [4]u8) *const [16]u8 {
     return bytesOf(comptime made: {
         var x: u128 = 1 << 6;
         for (c, 0..) |v, i| for (0..2) |end| {
             x |= @as(u128, v >> 1) << (7 + i * 14 + end * 7);
-        };
-        // Its lowest bit, which all four have
+        }
+        // The lowest bit, which all four channels share
         break :made x | (@as(u128, @as(u2, c[3] & 1) * 3) << 63);
     });
 }
@@ -204,7 +203,7 @@ test "a Vulkan game's textures of every format, shared, with the bytes they had"
         const what: root.Texture.What = .{ .format = number, .width = 20, .height = 12, .levels = 1 };
         const bytes = try a.alloc(u8, root.Rows.of(format, 20, 12, 0).bytes());
         defer a.free(bytes);
-        // No float of these is one a copy could change
+        // As floats, these survive a copy unchanged
         for (bytes, 0..) |*b, i| b.* = @intCast((i * 7) % 61);
         var part: [1]Vk.VkBufferImageCopy = .{.{ .imageSubresource = .{ .layerCount = 1 }, .imageExtent = .{ .width = 20, .height = 12, .depth = 1 } }};
         const i = try m.image(theirs, what, bytes, &part);
@@ -212,11 +211,11 @@ test "a Vulkan game's textures of every format, shared, with the bytes they had"
         const got = try m.read(i, what, .{}, true);
         defer a.free(got.pixels);
         try testing.expectEqual([2]u32{ 20, 12 }, [2]u32{ got.width, got.height });
-        // Direct3D only has it with red and blue the other way round
+        // Direct3D's has red and blue swapped
         if (format == .a2r10g10b10_unorm) for (std.mem.bytesAsSlice(u32, bytes)) |*x| {
             x.* = (x.* & 0xC00FFC00) | ((x.* >> 20) & 0x3FF) | ((x.* & 0x3FF) << 20);
-        };
-        // Its bytes are others if it's converted to a bigger one
+        }
+        // Converting to a bigger format changes the bytes
         if (got.format.block().?.bytes == format.block().?.bytes) try testing.expectEqualSlices(u8, bytes, got.pixels);
     }
 }
@@ -230,7 +229,7 @@ test "a Vulkan game's texture that's too long for D3D11 shows smaller" {
     const high = 1024;
     const bytes = try a.alloc([16]u8, wide / 4 * high / 4);
     defer a.free(bytes);
-    // Its halves meet inside a tile
+    // The halves meet inside a tile
     for (bytes, 0..) |*to, n| to.* = if (n % (wide / 4) < wide / 8) bc7(colors[0]).* else bc7(colors[1]).*;
     const format: Vk.VkFormat = .VK_FORMAT_BC7_UNORM_BLOCK;
     const what: root.Texture.What = .{ .format = root.Format.bc7_unorm.toVulkan().?, .width = wide, .height = high, .levels = 1 };
@@ -249,7 +248,7 @@ test "a Vulkan game's texture that's too long for D3D11 shows smaller" {
     for (0..25) |y| for (0..512) |x| if (x != 255 and x != 256) {
         errdefer std.debug.print("at {d}, {d}\n", .{ x, y });
         try Viewing.close(colors[@intFromBool(x > 256)], got.pixels[(y * 512 + x) * 4 ..][0..4].*);
-    };
+    }
 }
 
 test "a level, a layer and a slice of a Vulkan game's textures" {
@@ -285,12 +284,12 @@ test "a level, a layer and a slice of a Vulkan game's textures" {
     for (0..4) |z| {
         const got = try m.read(solid, deep, .{ .layer = @intCast(z) }, true);
         defer a.free(got.pixels);
-        // The last's the nearest to one past it
+        // A slice past the end is the last one
         try testing.expectEqualSlices(u8, bytes[(if (z < 3) z else 2) * 256 ..][0..256], got.pixels);
     }
 }
 
-/// Four samples a pixel, with `values` in its left and right halves.
+/// Four samples a pixel, with `values` in its halves.
 fn sampled(m: *Made, format: Vk.VkFormat, values: [2]Vk.VkClearValue) !Image {
     const d = m.d;
     const is_color = vulkan.aspectsOf(format) == vulkan.color;
@@ -397,7 +396,7 @@ test "what a Vulkan game's commands copy into isn't used again till they're over
     var why: root.Unsupported = .empty;
     const c = try d.takeCommands();
     const x = try d.share(c.buffer, textureOf(i, what), .{}, null, &why);
-    // Over the same one, which its list has too
+    // The same list can copy into it again
     try testing.expectEqual(x, try d.share(c.buffer, textureOf(i, what), .{}, x, &why));
     x.retain();
     _ = try d.submit(c, &.{});
@@ -416,6 +415,6 @@ test "what a Vulkan game's commands copy into isn't used again till they're over
     try testing.expectEqual(x, again);
     again.release();
     other.release();
-    // It's never sent, so it isn't waited for
+    // Never sent, so nothing waits for it
     try testing.expectEqual(d.sent + 1, try d.mark());
 }

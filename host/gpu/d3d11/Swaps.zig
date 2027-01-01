@@ -1,4 +1,4 @@
-//! Has a D3D10 or D3D11 game bind ours in place of its textures. In only while some are replaced.
+//! Binds our textures in place of the game's. Hooked only while some are replaced.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,13 +22,12 @@ pub fn Swaps(comptime which: api.Which) type {
         calls: Calls = .{},
         table: api.Table(IContext, Calls.names[0..].*) = .{},
 
-        /// The one ours are on.
         device: ?*IDevice = null,
 
-        /// `Replaced.changes`, as of what's bound.
+        /// `Replaced.changes`, as of the last update.
         applied: u32 = 0,
 
-        /// Views of the game's textures we've bound again, held as D3D10 doesn't.
+        /// Views of the game's textures we bound again. Held here, as D3D10 doesn't hold them.
         again: std.ArrayList(*IView) = .empty,
 
         const Calls = hook.Group(*Self, root.hooking, if (X.is_10) .{
@@ -57,7 +56,7 @@ pub fn Swaps(comptime which: api.Which) type {
             s.letGo();
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(s: *Self) bool {
             const is_clear = s.calls.close();
             s.letGo();
@@ -83,11 +82,11 @@ pub fn Swaps(comptime which: api.Which) type {
             s.dropUnbound(context);
             const changes = replaced.changes.load(.acquire);
             if (replaced.isAny()) {
-                // Each time, as D3D11 swaps a context's functions for others as its state changes
+                // Each time, as D3D11 swaps a context's functions when its state changes
                 s.findContext(context);
                 if (!X.is_10) s.of().uses.findDeferred(device);
                 s.calls.enter(s);
-                // The game may never bind it again
+                // The game may never bind them again
                 if (changes != s.applied) s.rebind(context);
             }
             s.applied = changes;
@@ -95,7 +94,6 @@ pub fn Swaps(comptime which: api.Which) type {
             if (!replaced.isAny()) _ = s.calls.leave();
         }
 
-        /// Has what's bound already show what it should.
         fn rebind(s: *Self, context: *IContext) void {
             _ = root.ours.enter();
             defer _ = root.ours.leave();
@@ -145,12 +143,12 @@ pub fn Swaps(comptime which: api.Which) type {
                 for (views) |one| if (one) |x| {
                     if (x == view) is_there = true;
                     _ = x.Release();
-                };
+                }
             }
             return is_there;
         }
 
-        /// The game's own texture, seen as `ours` was in place of it. The caller's.
+        /// The game's own, seen like `ours` that replaced it. The caller releases it.
         fn viewOf(s: *Self, handle: u64, ours: *IView) ?*IView {
             const held = s.of().seen.hold(handle) orelse return null;
             defer held.drop();
@@ -171,14 +169,14 @@ pub fn Swaps(comptime which: api.Which) type {
             return if (gpu.fromDxgi(desc.Format)) |f| f.isSrgb() else false;
         }
 
-        /// `view` is good until `one`'s released.
+        /// `view` is valid until `one` is released.
         const Ours = struct { one: *Replaced.One, view: ?*IView };
 
-        /// What's in place of `handle`, which `theirs` shows. Any thread.
+        /// `theirs` shows `handle`. Any thread.
         fn oursFor(s: *Self, handle: u64, theirs: *IView) ?Ours {
             const one = s.of().seen.replaced.get(handle) orelse return null;
             const desc = X.descOf(theirs);
-            // A shader takes only the kind of view it's written for
+            // A shader only takes the kind of view it's written for
             if (desc.ViewDimension != .D3D_SRV_DIMENSION_TEXTURE2D) return .{ .one = one, .view = null };
             const made = one.object(isSrgb(&desc), theirs, make);
             return .{ .one = one, .view = if (made) |o| @ptrFromInt(@as(usize, @intCast(o.bound))) else null };
@@ -206,7 +204,7 @@ pub fn Swaps(comptime which: api.Which) type {
             @call(.auto, original, with);
         }
 
-        /// On `theirs`' device, which can be used on any thread.
+        /// Uses `theirs`' device, which works on any thread.
         fn make(theirs: *IView, pixels: *const Replaced.Picture, srgb: bool) ?Replaced.Object {
             _ = root.ours.enter();
             defer _ = root.ours.leave();

@@ -22,7 +22,7 @@ pub fn types(a: std.mem.Allocator, known: []const []const W.Declared) error{OutO
         if (!fields and one.kind != .enumeration and one.kind != .alias) continue;
         try out.append(a, one.name.slice());
         if (fields) try out.append(a, try std.fmt.allocPrint(a, "*{s}", .{one.name.slice()}));
-    };
+    }
     return out.items;
 }
 
@@ -110,7 +110,7 @@ pub fn offers(x: *Details, a: std.mem.Allocator, all: *std.ArrayList(Details.Off
     for (x.rows.all.items) |one| if (one.what == .adding) {
         try all.append(a, .{ .does = .add, .label = if (one.adds_member) "Add member..." else "Add field..." });
         break;
-    };
+    }
     if (field or enumerated) try all.append(a, .{ .does = .rename, .label = "Rename", .keys = x.shared.keys.panel.now.change });
     if (enumerated) try all.append(a, .{ .does = .member, .label = "Change value" });
     if (field) {

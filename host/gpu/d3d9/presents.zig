@@ -1,4 +1,4 @@
-//! The D3D9 path.
+//! Hooks D3D9's presents.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -25,12 +25,10 @@ const RGNDATA = sys.Win32.Graphics.Gdi.RGNDATA;
 const IDevice = D.IDirect3DDevice9;
 const Params = D.D3DPRESENT_PARAMETERS;
 
-/// The type of interface `I`'s method.
 fn Of(comptime I: type, comptime name: []const u8) type {
     return @FieldType(I.VTable, name);
 }
 
-/// The one it presents to.
 fn windowOf(device: *IDevice) ?window.Handle {
     if (swapChainOf(device)) |s| {
         defer _ = s.Release();
@@ -40,7 +38,7 @@ fn windowOf(device: *IDevice) ?window.Handle {
     return if (com.ok(device.GetCreationParameters(&made))) sys.opt(made.hFocusWindow) else null;
 }
 
-/// Its own swap chain, with a reference.
+/// With a reference.
 fn swapChainOf(device: *IDevice) ?*D.IDirect3DSwapChain9 {
     var out: *D.IDirect3DSwapChain9 = undefined;
     return if (com.ok(device.GetSwapChain(0, &out))) out else null;
@@ -61,12 +59,12 @@ fn isFullscreen(swap_chain: *D.IDirect3DSwapChain9) bool {
     return !sys.ok((paramsOf(swap_chain) orelse return false).Windowed);
 }
 
-/// Nested calls on a thread, so one wrapped by another is only reported once.
+/// Nested calls on a thread, so a wrapped present is only reported once.
 var presenting: os.thread.Count = .{};
 
 var resets: os.thread.Count = .{};
 
-/// While a thread makes ours, so it isn't taken for the game's.
+/// Set while a thread makes our device, so it isn't taken for the game's.
 var probing: os.thread.Count = .{};
 
 const Create9 = hook.Method(Path.onCreate9);
@@ -89,7 +87,7 @@ const methods = .{
     .ResetEx = ResetEx,
 };
 
-/// One at a time, as what `hook.Method` keeps is static.
+/// Only one can exist, as `hook.Method` has static state.
 pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
@@ -97,7 +95,7 @@ pub const Path = struct {
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
 
-    /// Under `lock`, once they're being taken out, as calls still in them could add more.
+    /// The hooks are being taken out, so calls still in them can't add more. Under `lock`.
     closed: bool = false,
 
     /// Hooks methods found on our own devices, for a game that may already have one. Nothing is reported until `enable`.
@@ -108,7 +106,7 @@ pub const Path = struct {
         return p;
     }
 
-    /// As `create`, where the runtime before us hooked.
+    /// Like `create`, but hooks where the previous runtime did.
     pub fn createFrom(gpa: std.mem.Allocator, listener: presents.Listener, from: Reader) !*Path {
         const p = try init(gpa, listener);
         errdefer _ = p.destroy();
@@ -121,7 +119,7 @@ pub const Path = struct {
         return p;
     }
 
-    /// Leaves the next runtime where we hooked.
+    /// Tells the next runtime where we hooked.
     pub fn handOver(p: *Path, out: *Writer) error{OutOfMemory}!void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -137,7 +135,7 @@ pub const Path = struct {
         p.lock.lock();
         defer p.lock.unlock();
         _ = try Create9.add(p, create9, root.hooking);
-        // Some wrappers don't have it
+        // Some wrapper DLLs don't have it
         if (os.module.findExport(dll, "Direct3DCreate9Ex")) |at| _ = try Create9Ex.add(p, at, root.hooking);
         return p;
     }
@@ -148,7 +146,7 @@ pub const Path = struct {
         return p;
     }
 
-    /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+    /// Waits for calls in flight. False if one is stuck, with nothing freed.
     pub fn destroy(p: *Path) bool {
         p.lock.lock();
         p.closed = true;
@@ -163,24 +161,24 @@ pub const Path = struct {
         p.tracker.enable();
     }
 
-    /// Whether presents are hooked, from the game's device or `probe`.
+    /// Presents are hooked, from the game's device or `probe`.
     pub fn watching(p: *Path) bool {
         p.lock.lock();
         defer p.lock.unlock();
         return Present.count() + PresentEx.count() != 0;
     }
 
-    /// Like `create`, for a device made before `createEarly`. Uses the game's `d3d9.dll`, and Windows' if that's different.
+    /// Like `create`, for a device made before `createEarly`. Uses the game's `d3d9.dll`, and Windows' too if that's different.
     pub fn probe(p: *Path) !void {
         _ = probing.enter();
         defer _ = probing.leave();
-        // Nor for what's recorded
+        // And not recorded as the game's
         _ = root.ours.enter();
         defer _ = root.ours.leave();
         const loaded = os.module.findBase("d3d9.dll");
         for ([_]?usize{ loaded, os.module.systemLoaded("d3d9.dll") }, 0..) |dll, i| {
             if (dll == null or (i == 1 and dll == loaded)) continue;
-            // Each kind can have its own
+            // Each kind can have its own functions
             for ([_]bool{ false, true }) |ex| {
                 const ours: Device = Device.create(.{ .ex = ex, .dll = dll }) catch continue;
                 defer ours.destroy();
@@ -190,7 +188,6 @@ pub const Path = struct {
         if (!p.watching()) return error.CreateDeviceFailed;
     }
 
-    /// Hooks `device`'s methods, where they aren't yet.
     fn watch(p: *Path, device: *IDevice) void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -215,7 +212,7 @@ pub const Path = struct {
         p.add(CreateDeviceEx, ex.vtbl.CreateDeviceEx, "CreateDeviceEx");
     }
 
-    /// Hooks only on the game's device: resets, which compatibility shims can replace, and what makes devices.
+    /// Hooks found only on the game's device: resets, which compatibility shims can replace, and what makes devices.
     fn watchGames(p: *Path, device: *IDevice) void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -261,14 +258,14 @@ pub const Path = struct {
 
     fn onCreateDeviceEx(p: *Path, original: Of(D.IDirect3D9Ex, "CreateDeviceEx"), d3d: *D.IDirect3D9Ex, adapter: u32, kind: D.D3DDEVTYPE, focus: F.HWND, behavior: u32, params: *Params, mode: ?*D.D3DDISPLAYMODEEX, out: **D.IDirect3DDevice9Ex) HRESULT {
         const ours = probing.get() != 0;
-        // Windowed takes no display mode
+        // Windowed devices take no display mode
         const windowed = !ours and borderless.rewrite(.d3d9, params, sys.opt(focus));
         const hr = original(d3d, adapter, kind, focus, behavior, params, if (windowed) null else mode, out);
         if (!ours) p.created("CreateDeviceEx", hr, kind, focus, params, @ptrCast(out));
         return hr;
     }
 
-    /// `out` is only set if it worked.
+    /// `out` is only set on success.
     fn created(p: *Path, comptime name: []const u8, hr: HRESULT, kind: D.D3DDEVTYPE, focus: F.HWND, params: *const Params, out: **IDevice) void {
         if (!com.ok(hr)) return log.info("the game's " ++ name ++ " failed, 0x{x}", .{com.code(hr)});
         log.info("the game made a d3d9 device, {d}x{d}, {s}, type {d}, for window 0x{x}", .{
@@ -291,7 +288,7 @@ pub const Path = struct {
         return original(device, from, to, other, dirty, flags);
     }
 
-    /// Whether to report this frame. Only the outermost call on a thread does.
+    /// True if this frame should be reported. Only a thread's outermost call is.
     fn beginPresent(p: *Path, device: *IDevice) bool {
         if (presenting.enter() != 1) return false;
         const known = p.tracker.current(device) != null;
@@ -312,20 +309,19 @@ pub const Path = struct {
     }
 
     fn onResetEx(p: *Path, original: Of(D.IDirect3DDevice9Ex, "ResetEx"), device: *D.IDirect3DDevice9Ex, params: *Params, mode: ?*D.D3DDISPLAYMODEEX) HRESULT {
-        // Windowed takes no display mode
+        // Windowed devices take no display mode
         const windowed = p.beginReset(@ptrCast(device), params);
         defer p.endReset(@ptrCast(device));
         return original(device, params, if (windowed) null else mode);
     }
 
-    /// Whether `params` were changed to windowed.
+    /// True if `params` changed.
     fn beginReset(p: *Path, device: *IDevice, params: *Params) bool {
         if (resets.enter() != 1) return false;
         p.tracker.resize(device);
         return borderless.rewrite(.d3d9, params, windowOf(device));
     }
 
-    /// It can have another swap chain since, or be on another window.
     fn endReset(p: *Path, device: *IDevice) void {
         if (resets.leave() != 0) return;
         const f = p.tracker.current(device) orelse return;
@@ -410,7 +406,7 @@ const tests = struct {
                 try testing.expectEqual(ex, f.device.get().?.d3d9.isEx);
                 try testing.expectEqual(64, f.size.width);
 
-                // Fails if anything in its default pool is still held
+                // Fails if we still hold anything in its default pool
                 try testing.expect(d.reset(128, 96));
                 try testing.expectEqual(1, recorder.resizes);
                 try testing.expect(d.present());
@@ -452,7 +448,7 @@ const tests = struct {
         try testing.expect(d.present());
         p = try handed.reloaded(p, listener);
         p.enable();
-        // Our own device wouldn't have had this hooked
+        // Hooking our own device wouldn't have found this
         try testing.expectEqual(1, CreateDevice.count());
         try testing.expect(d.present());
         try testing.expectEqual(2, recorder.attaches);
@@ -460,7 +456,7 @@ const tests = struct {
         try testing.expectEqual(1, recorder.resizes);
     }
 
-    /// A device with its own Reset, which only records its arguments.
+    /// A device with its own `Reset`, which only records its arguments.
     const Shimmed = struct {
         d: Device,
         real: @FieldType(IDevice, "vtbl"),
@@ -469,7 +465,7 @@ const tests = struct {
         var count: u32 = 0;
         var given: Params = undefined;
 
-        /// Till `undo`, where it stays.
+        /// `s` must not move until `undo`.
         fn do(s: *Shimmed, d: Device) void {
             count = 0;
             s.* = .{ .d = d, .real = d.device.vtbl, .table = @as(*const D.IDirect3DDevice9Ex.VTable, @ptrCast(d.device.vtbl)).* };
@@ -536,7 +532,6 @@ const tests = struct {
         const p: *Path = try .create(testing.allocator, .of(presents.Recorder, &recorder));
         defer gone(p);
         p.enable();
-        // Whether a real one works depends on the driver
         var shimmed: Shimmed = undefined;
         shimmed.do(d);
         defer shimmed.undo();

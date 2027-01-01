@@ -395,7 +395,7 @@ pub fn isBlankCursor(shown: W.HCURSOR) bool {
     if (!sys.ok(W.GetIconInfo(icon, &info))) return false;
     defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| if (!sys.isNull(b)) {
         _ = Gdi.DeleteObject(@bitCast(b));
-    };
+    }
     var mask: Gdi.BITMAP = .{};
     if (Gdi.GetObjectW(@bitCast(info.hbmMask), @sizeOf(Gdi.BITMAP), &mask) == 0) return false;
     // With no colours, the mask has two pictures, one above the other
@@ -715,7 +715,7 @@ const tests = struct {
             var info: W.ICONINFO = .{ .hbmMask = Gdi.CreateBitmap(21, 21, 1, 1, &mask), .hbmColor = Gdi.CreateBitmap(21, 21, 1, 32, &colours) };
             defer for ([_]Gdi.HBITMAP{ info.hbmMask, info.hbmColor }) |b| {
                 _ = Gdi.DeleteObject(@bitCast(b));
-            };
+            }
             const made = W.CreateIconIndirect(&info);
             defer _ = W.DestroyIcon(made);
             try std.testing.expectEqual(first == 0, isBlankCursor(@bitCast(made)));

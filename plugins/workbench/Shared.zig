@@ -282,7 +282,7 @@ pub fn left(s: *Shared, ctx: *const anyopaque) void {
     for (s.following.items, 0..) |one, i| if (one.ctx == ctx) {
         _ = s.following.orderedRemove(i);
         return;
-    };
+    }
 }
 
 pub fn forget(s: *Shared, page: *const Page) void {

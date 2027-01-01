@@ -326,7 +326,7 @@ const Painting = struct {
         }) |e| if (e[0]) {
             x.w.p.line(e[1], e[2], fade(x.w.theme.colors.accent, 0.3), 8);
             x.w.p.line(e[1], e[2], x.w.theme.colors.accent, 3);
-        };
+        }
     }
 
     /// Along the inside of `o`. Returns the edges the mouse is on.

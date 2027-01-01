@@ -87,7 +87,7 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
     if (c.rotation.get()) |q| if (q.length() > tiny) {
         const last = &chain[chain.len - 1];
         last.* = .transform(last.getTranslation(), q.normalize().mul(base.rotation()), posing.sizeOf(last.*));
-    };
+    }
 
     const weight = std.math.clamp(c.weight, 0, 1);
     // The transform from its old place, or null if it hasn't moved
@@ -101,7 +101,7 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
         if (bones[i].parent.get()) |on| if (on < i) if (moves[on]) |m| {
             moves[i] = m;
             world.* = was.mul(m);
-        };
+        }
         if (next == at.len or at[next] != i) continue;
         const want = chain[next];
         next += 1;

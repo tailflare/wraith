@@ -73,7 +73,7 @@ pub const Given = struct {
         for (x.picks.items) |p| if (if (p.part.get()) |part| g.scene.hasPart(p.entity, part) else g.scene.has(p.entity)) {
             out[n] = p;
             n += 1;
-        };
+        }
         return out[0..n];
     }
 

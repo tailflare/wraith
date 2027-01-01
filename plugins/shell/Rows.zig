@@ -111,7 +111,7 @@ pub fn arranged(a: std.mem.Allocator, tweaks: []const W.TweakInfo) error{OutOfMe
         if (!first) continue;
         out.items[out.items.len - 1].plugin = .from("wraith");
         out.items[out.items.len - 1].pluginTitle = .from("Wraith");
-    };
+    }
     return out.items;
 }
 

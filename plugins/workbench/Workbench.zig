@@ -355,7 +355,7 @@ fn settle(b: *Workbench) void {
         if (page.panel.table != null and !page.panel.isOpen()) for (&modes.all, 0..) |*mode, i| if (mode.has(page.key)) {
             b.tool.setMode(@intCast(i));
             break;
-        };
+        }
         b.show(page);
     }
     if (s.opens_details) {

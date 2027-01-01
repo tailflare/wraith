@@ -358,7 +358,7 @@ const Letters = struct {
         if (l.marked) if (marks.first(rest)) |m| {
             l.at += m.len;
             return .{ .mark = m };
-        };
+        }
         return .{ .letter = l.letter(rest) };
     }
 
@@ -550,7 +550,7 @@ pub const Painter = struct {
         for (0..n) |i| for ([_]f32{ -edge, edge }, [_]Color{ color, fade(color, 0) }) |by, tint| {
             const at = moved(points, i, by);
             c.ImDrawList_PrimWriteVtx(p.list, im(at), .{ .x = (at.x - from.x) / all.x, .y = (at.y - from.y) / all.y }, tint);
-        };
+        }
         for (1..n - 1) |i| for ([_]u32{ 0, @intCast(i), @intCast(i + 1) }) |k| c.ImDrawList_PrimWriteIdx(p.list, base + k * 2);
         for (0..n) |i| {
             const a = base + @as(u32, @intCast(i)) * 2;
@@ -644,7 +644,7 @@ pub const Painter = struct {
                 const a = base + @as(u32, @intCast(ray * row + step));
                 const b = base + @as(u32, @intCast(((ray + 1) % n) * row + step));
                 for ([_]u32{ a, b, b + 1, a, b + 1, a + 1 }) |x| c.ImDrawList_PrimWriteIdx(p.list, x);
-            };
+            }
             var out: Rays = .{ .p = p, .white = c.ImGui_GetFontTexUvWhitePixel(), .tints = undefined };
             for (&out.tints, 0..) |*tint, step| {
                 const left = 1 - @as(f32, @floatFromInt(step)) / steps;
@@ -790,7 +790,7 @@ pub const Painter = struct {
                 const angle = @as(f32, @floatFromInt(i)) * 2.39996;
                 _ = p.letters(s, x + @cos(angle) * out, y + @sin(angle) * out, str, &.{.{ .at = 0, .color = fade(g.color, p.lit * 1.7 * (1 - n) / all) }});
             }
-        };
+        }
         // On whole pixels, to be sharp
         return p.letters(s, p.whole(x), p.whole(y), str, if (s.stops.len > 0) s.stops else &.{.{ .at = 0, .color = s.color }});
     }

@@ -108,7 +108,7 @@ fn plain(f: *const Cover, d: Ui.Draw, size: Vec2f, top: f32, grown: f32, jolt: J
         var ghost = style;
         ghost.color = tint;
         _ = d.text(at.add(.{ .x = jolt.by.x * by, .y = 0 }), f.name, ghost);
-    };
+    }
     _ = d.text(at.add(jolt.by), f.name, style);
 }
 

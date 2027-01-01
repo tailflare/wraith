@@ -1,4 +1,4 @@
-//! A value search, narrowed down by each pass, which can be undone. Results go in a temporary file until there are few.
+//! A value search, narrowed by each pass. Results are in a temporary file until there are few.
 //!
 //! Call `first` or `next`, then `work` on each thread with its own `Worker`, then `end`. Don't move the search once started.
 
@@ -17,7 +17,6 @@ const atomic = os.atomic;
 pub const Kind = values.Kind;
 pub const Compare = values.Compare;
 
-/// Memory to search, or not to.
 pub const Span = struct {
     start: usize,
     len: usize,
@@ -30,16 +29,15 @@ pub const Span = struct {
 pub const Options = struct {
     kind: Kind,
 
-    /// Only values at addresses a multiple of their size.
+    /// Only addresses that are a multiple of the value's size.
     aligned: bool = true,
 
     /// For text.
     ignore_case: bool = false,
 
-    /// Numbers are stored big endian.
     big: bool = false,
 
-    /// Results are listed in memory once there are this few.
+    /// Results move to memory once there are this few.
     list_below: usize = 1 << 18,
 };
 
@@ -48,10 +46,10 @@ pub const Error = error{ OutOfMemory, OpenFailed, TooBig, InvalidValue, Overflow
 const Chunk = struct {
     at: usize,
 
-    /// With the ends of values that start near its end.
+    /// Bytes, with the ends of values that start near the chunk's end.
     stored: u32,
 
-    /// Where its two slots are in the file, one for each side.
+    /// Of its two slots, one per side.
     offset: u64,
 
     found: [2]u32 = .{ 0, 0 },
@@ -65,11 +63,10 @@ const Chunk = struct {
 
 const Slot = struct { values: []u8, bits: []u64 };
 
-/// What a pass found.
 const Side = struct {
     total: u64 = 0,
 
-    /// Null while it's in the file.
+    /// Null while in the file.
     list: ?List = null,
 
     fn clear(s: *Side, gpa: Allocator) void {
@@ -85,7 +82,7 @@ const List = struct {
     /// Used while building it.
     bits: []u64,
 
-    /// How many are used. The rest is spare.
+    /// The rest is spare.
     len: usize,
 
     fn init(gpa: Allocator, n: usize, size: usize) Allocator.Error!List {
@@ -102,7 +99,7 @@ const List = struct {
         gpa.free(l.bits);
     }
 
-    /// Removes the ones whose bit isn't set.
+    /// Removes entries whose bit is clear.
     fn compact(l: *List, size: usize) void {
         var n: usize = 0;
         for (l.at[0..l.len], 0..) |at, i| {
@@ -118,21 +115,21 @@ const List = struct {
 /// Chunks a worker takes at once, so its window moves forward.
 const chunks_per_job = 16;
 
-/// Of a list, whole words of bits.
+/// A multiple of 64, so workers don't share a word of bits.
 const list_per_job = 4096;
 
 gpa: Allocator,
 path: []const u8,
 options: Options,
 
-/// How many bytes each value has, and between where they can start.
+/// Of a value, in bytes.
 size: usize = 0,
 
 stride: usize = 1,
 chunks: []Chunk = &.{},
 file: ?Mapped = null,
 
-/// The last pass's results are in `sides[turn]`. The other side has the ones before, and is overwritten next.
+/// `sides[turn]` has the last pass's results. The next pass overwrites the other.
 sides: [2]Side = .{ .{}, .{} },
 
 turn: u1 = 0,
@@ -140,12 +137,11 @@ turn: u1 = 0,
 /// The other side has the results from before the last pass.
 undoes: bool = false,
 
-/// What `current` looks for, if it's text or bytes.
+/// For text or bytes.
 pattern: []?u8 = &.{},
 
 current: values.Test,
 
-/// Passes done.
 passes: u32 = 0,
 
 jobs: usize = 0,
@@ -153,10 +149,10 @@ next_job: atomic.Value(usize) = .init(0),
 done: atomic.Value(usize) = .init(0),
 cancelled: atomic.Value(bool) = .init(false),
 
-/// The file couldn't be written.
+/// The disk is full.
 full: atomic.Value(bool) = .init(false),
 
-/// Results too big for memory go in a file at `path`, which is deleted when closed.
+/// Results too big for memory go in a file at `path`, deleted on close.
 pub fn init(gpa: Allocator, path: []const u8, options: Options) Allocator.Error!Search {
     return .{ .gpa = gpa, .path = try gpa.dupe(u8, path), .options = options, .current = .{ .kind = options.kind, .compare = .unknown } };
 }
@@ -167,7 +163,6 @@ pub fn deinit(s: *Search) void {
     s.gpa.free(s.path);
 }
 
-/// With nothing found.
 fn restart(s: *Search) void {
     for (&s.sides) |*side| side.clear(s.gpa);
     s.closeFile();
@@ -187,12 +182,11 @@ fn chunkLen() usize {
     return std.mem.alignForward(usize, 64 * 1024, std.heap.pageSize());
 }
 
-/// Begins the first pass over `spans`, starting over.
 pub fn first(s: *Search, over: []const Span, compare: Compare, a: []const u8, b: []const u8) Error!void {
     if (values.needsBefore(compare)) return error.NoFirst;
     if (!values.suits(compare, s.options.kind)) return error.Unsuited;
 
-    // All of memory is almost never any one text
+    // Nearly all memory differs from any text
     if (compare == .notEqual and values.sizeOf(s.options.kind) == null) return error.Unsuited;
     try s.parse(compare, a, b);
     s.restart();
@@ -202,7 +196,6 @@ pub fn first(s: *Search, over: []const Span, compare: Compare, a: []const u8, b:
     s.begin(s.chunks.len, chunks_per_job);
 }
 
-/// Starts a pass over the results.
 pub fn next(s: *Search, compare: Compare, a: []const u8, b: []const u8) Error!void {
     if (s.passes == 0) return error.NoFirst;
     if (compare == .unknown or !values.suits(compare, s.options.kind)) return error.Unsuited;
@@ -211,7 +204,7 @@ pub fn next(s: *Search, compare: Compare, a: []const u8, b: []const u8) Error!vo
     s.undoes = false;
     other.clear(s.gpa);
     const list = s.sides[s.turn].list orelse return s.begin(s.chunks.len, chunks_per_job);
-    // It's empty now
+    // The results are in a list now
     s.closeFile();
     other.list = try .init(s.gpa, list.len, s.size);
     @memcpy(other.list.?.at, list.at[0..list.len]);
@@ -247,7 +240,7 @@ fn begin(s: *Search, n: usize, each: usize) void {
     s.full.store(false, .monotonic);
 }
 
-/// Splits `over` into chunks, each with its room in the file.
+/// Gives each chunk its place in the file.
 fn plan(s: *Search, over: []const Span) Error!void {
     const len = chunkLen();
     var chunks: std.ArrayList(Chunk) = .empty;
@@ -274,7 +267,7 @@ fn plan(s: *Search, over: []const Span) Error!void {
     s.file = file;
 }
 
-/// A chunk's values, then its bits, to whole pages.
+/// A chunk's values and bits, in whole pages.
 fn slotLen(stored: usize) usize {
     return std.mem.alignForward(usize, bitsAt(stored) + values.words(stored) * 8, std.heap.pageSize());
 }
@@ -283,16 +276,15 @@ fn bitsAt(stored: usize) usize {
     return std.mem.alignForward(usize, stored, 8);
 }
 
-/// One thread's buffers and view of the file, for a pass.
 pub const Worker = struct {
     window: ?Mapped.Window = null,
     now: []u8,
     bits: []u64,
 
-    /// The longest value it has room for.
+    /// In bytes.
     room: usize,
 
-    /// Space for values up to `room` bytes. See `values.sizeBound`.
+    /// Longest value, in bytes. See `values.sizeBound`.
     pub fn init(gpa: Allocator, room: usize) Allocator.Error!Worker {
         const now = try gpa.alloc(u8, chunkLen() + room);
         errdefer gpa.free(now);
@@ -306,12 +298,12 @@ pub const Worker = struct {
     }
 };
 
-/// Processes chunks until there are none left or it's cancelled. Doesn't allocate.
+/// Runs until no chunks are left or it's cancelled. Doesn't allocate.
 pub fn work(s: *Search, w: *Worker) void {
     std.debug.assert(s.size <= w.room);
     if (s.file) |*f| if (w.window == null) {
         w.window = .{ .of = f };
-    };
+    }
     while (!s.cancelled.load(.monotonic)) {
         const job = s.next_job.fetchAdd(1, .monotonic);
         if (job >= s.jobs) break;
@@ -330,12 +322,12 @@ fn giveUp(s: *Search) void {
     s.cancel();
 }
 
-/// Returns how many it found. Results go on the side the last pass isn't using.
+/// Returns how many it found. Writes to the other side.
 fn chunkJob(s: *Search, window: *Mapped.Window, w: *Worker, c: *const Chunk) error{Full}!u32 {
     const n = values.slots(c.stored, s.size, s.stride);
     if (n == 0 or (s.passes > 0 and c.found[s.turn] == 0)) return 0;
     const now = w.now[0..c.stored];
-    // Gone since
+    // Freed since
     if (!probe.read(c.at, now)) return 0;
     const bits = w.bits[0..values.words(n)];
     var before: []const u8 = &.{};
@@ -374,7 +366,7 @@ fn listJob(s: *Search, to: *List, job: usize) void {
     _ = values.narrow(s.current, now, s.sides[s.turn].list.?.values[from * s.size .. end_ * s.size], s.size, bits);
 }
 
-/// Stops the pass soon. `end` still follows.
+/// `end` must still be called.
 pub fn cancel(s: *Search) void {
     s.cancelled.store(true, .monotonic);
 }
@@ -386,7 +378,7 @@ pub fn progress(s: *const Search) f32 {
     return done / @as(f32, @floatFromInt(s.jobs));
 }
 
-/// Call once every `work` has returned. On error, the results are those before the pass.
+/// Call once every `work` has returned. On error, the earlier results stay.
 pub fn end(s: *Search) (Allocator.Error || error{ Cancelled, DiskFull })!void {
     const to = 1 - s.turn;
     const side = &s.sides[to];
@@ -423,7 +415,7 @@ fn listSide(s: *Search, to: u1) Allocator.Error!void {
     side.list = l;
 }
 
-/// Goes back to the results before the last pass, once. Not during a pass.
+/// Works once per pass, and not during one.
 pub fn undo(s: *Search) bool {
     if (!s.undoes) return false;
     s.sides[s.turn].clear(s.gpa);
@@ -433,7 +425,6 @@ pub fn undo(s: *Search) bool {
     return true;
 }
 
-/// How many were found.
 pub fn count(s: *const Search) u64 {
     return s.sides[s.turn].total;
 }
@@ -464,7 +455,7 @@ fn hitOf(at: usize, value: []const u8) W.SearchHit {
     return .{ .address = at, .value = std.mem.readInt(u64, &bytes, .little) };
 }
 
-/// Reads results from the file, starting at `from`, skipping whole chunks before it.
+/// Results in the file from index `from`, skipping whole chunks.
 fn hitsFrom(s: *Search, side: u1, from: u64) Hits {
     var it: Hits = .{ .s = s, .side = side, .window = .{ .of = if (s.file) |*f| f else undefined } };
     var skip = from;
@@ -482,7 +473,7 @@ const Hits = struct {
     word: usize = 0,
     left: u64 = 0,
 
-    /// The chunk's, once it's got to.
+    /// The chunk's slot, once reached.
     slot: ?Slot = null,
 
     const Got = struct { at: usize, value: []const u8 };
@@ -527,19 +518,18 @@ const Hits = struct {
 };
 
 pub const Include = struct {
-    /// Only memory that can be written, which is where a game's values are.
+    /// Where a game's values are.
     writable: bool = true,
 
     /// Files and memory shared with other programs, which can be huge.
     mapped: bool = false,
 
-    /// Only memory from here, up to `to`.
     from: usize = 0,
 
     to: usize = std.math.maxInt(usize),
 };
 
-/// Readable memory matching `include`, without `skip`. Leaves out guard pages and uncached memory.
+/// Without `skip`, guard pages and uncached memory.
 pub fn spans(gpa: Allocator, include: Include, skip: []const Span) Allocator.Error![]Span {
     const sorted = try gpa.dupe(Span, skip);
     defer gpa.free(sorted);
@@ -563,7 +553,7 @@ fn startsFirst(_: void, x: Span, y: Span) bool {
     return x.start < y.start;
 }
 
-/// `span` less each of `skip`, sorted by start. Spans come in order, so `at` only moves on.
+/// `skip` is sorted. Call with spans in order, as `at` only moves forward.
 fn cutOut(gpa: Allocator, out: *std.ArrayList(Span), span: Span, skip: []const Span, at: *usize) Allocator.Error!void {
     var start = span.start;
     const stop = span.start + span.len;
@@ -617,7 +607,7 @@ const tests = struct {
         try testing.expectEqual(0, none.len);
     }
 
-    /// A search on one thread, with its file in its own folder.
+    /// Runs on one thread, with its file in a temporary folder.
     const Trial = struct {
         tmp: testing.TmpDir,
         s: Search,
@@ -675,10 +665,9 @@ const tests = struct {
         try testing.expect(t.s.sides[t.s.turn].list == null);
         try testing.expect(!t.s.undo());
 
-        // Half of them go up
         for (memory, 0..) |*v, i| if (i % 14 == 0) {
             v.* = 9;
-        };
+        }
         const nines = (memory.len + 13) / 14;
         try testing.expectEqual(0, try t.next(.decreased, ""));
         // Undo, so it uses the values from before
@@ -688,24 +677,20 @@ const tests = struct {
         try testing.expectEqual(nines, try t.next(.increased, ""));
         try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
 
-        // Cancelling leaves it unchanged
         try t.s.next(.equal, "9", "");
         t.s.cancel();
         try testing.expectError(error.Cancelled, t.run());
         try testing.expectEqual(nines, t.s.count());
 
-        // Few enough to list
         memory[14] = 8;
         try testing.expectEqual(1, try t.next(.decreasedBy, "1"));
         try testing.expect(t.s.sides[t.s.turn].list != null);
         try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 8 }, try t.hit(0));
-        // Back in the file
         try testing.expect(t.s.undo());
         try testing.expectEqual(nines, t.s.count());
         try testing.expectEqual(W.SearchHit{ .address = @intFromPtr(&memory[14]), .value = 9 }, try t.hit(1));
         try testing.expectEqual(1, try t.next(.changed, ""));
 
-        // And from a list to another
         memory[14] = 7;
         try testing.expectEqual(0, try t.next(.unchanged, ""));
         try testing.expect(t.s.file == null);
@@ -738,7 +723,6 @@ const tests = struct {
         const all = spanOf(&memory);
         var out: std.ArrayList(Span) = .empty;
         defer out.deinit(testing.allocator);
-        // Not the second
         var at: usize = 0;
         try cutOut(testing.allocator, &out, all, &.{.{ .start = all.start + 14, .len = 5 }}, &at);
         try testing.expectEqual(2, out.items.len);

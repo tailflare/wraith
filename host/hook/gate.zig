@@ -14,22 +14,21 @@ const x86 = builtin.cpu.arch == .x86;
 const native = if (x86) @import("x86.zig") else @import("x64.zig");
 const Frame = native.Frame;
 
-/// A hook's start, which the code above reads.
+/// A hook's start, read by the assembly above.
 pub const Gate = extern struct {
-    /// How many calls are running in it.
+    /// Calls running in the hook.
     active: os.atomic.Value(u32) = .init(0),
 
     address: usize,
 };
 
-/// Stack arguments a call passes on, at most.
 const most_args = 32;
 
 pub const lead = native.lead;
 pub const stub_len = native.stub_len;
 pub const originalIn = native.originalIn;
 
-/// A stub's cell that `original` jumps through.
+/// The cell `original` jumps through.
 pub fn nextIn(stub: []u8) *os.atomic.Value(usize) {
     return @ptrCast(@alignCast(stub[native.next_cell..].ptr));
 }
@@ -59,14 +58,14 @@ pub fn writeStub(stub: []u8, gate: *Gate, kind: Kind, next: usize) void {
     native.writeStub(stub[0..stub_len], @intFromPtr(stub.ptr), @intFromPtr(gate), @intFromPtr(if (kind == .function) &wraith_hook_function else &wraith_hook_mid), next);
 }
 
-/// Whether a stub's code is as `writeStub` wrote it. Others that follow our jumps may have hooked it.
+/// The code is as `writeStub` wrote it. Others following our jumps may have hooked it.
 pub fn isIntact(stub: []const u8, gate: *const Gate) bool {
     var written: [stub_len]u8 = undefined;
     native.writeStub(&written, @intFromPtr(stub.ptr), @intFromPtr(gate), 0, 0);
     return std.mem.eql(u8, stub[0..native.code_len], written[0..native.code_len]);
 }
 
-/// Has a stub go straight on to the next, using nothing outside it.
+/// Makes a stub jump straight to the next, using nothing outside it.
 pub fn passOn(stub: []u8) void {
     const common: *os.atomic.Value(usize) = @ptrCast(@alignCast(stub[native.common_cell..].ptr));
     common.store(@intFromPtr(stub.ptr) + native.pass_offset, .release);
@@ -78,7 +77,6 @@ pub fn range() os.freeze.CodeRange {
     return .{ .start = start, .len = @intFromPtr(&wraith_hook_end) - start };
 }
 
-/// Runs detours as tasks on the hooked thread, for whoever has tasks.
 pub const Runner = struct {
     ctx: *anyopaque,
 
@@ -88,15 +86,15 @@ pub const Runner = struct {
 
 var runner: os.atomic.Value(?*const Runner) = .init(null);
 
-/// `r` has to outlive it, until set again. Null runs every detour directly. Remove hooks before what it uses goes away.
+/// `r` must live until the next call. Null runs detours directly. Remove hooks before freeing what it uses.
 pub fn setRunner(r: ?*const Runner) void {
     runner.store(r, .release);
 }
 
-/// Where the call this thread's detour is on goes back to. 0 outside one.
+/// Where this thread's detour returns to. 0 outside one.
 pub threadlocal var caller: usize = 0;
 
-/// Returns where to continue, with all registers unchanged, or 0 if it's handled.
+/// Where to continue with registers unchanged, or 0 if handled.
 fn entered(gate: *Gate, frame: *Frame) callconv(.c) usize {
     const hook: *Hook = @alignCast(@fieldParentPtr("gate", gate));
     if (hook.passes() or !os.thread.hasLocals()) return hook.next().load(.acquire);
@@ -126,7 +124,6 @@ fn entered(gate: *Gate, frame: *Frame) callconv(.c) usize {
     return 0;
 }
 
-/// Where to go on to.
 fn reached(gate: *Gate, at: *align(@alignOf(usize)) Cpu) callconv(.c) usize {
     const hook: *Hook = @alignCast(@fieldParentPtr("gate", gate));
     if (hook.passes() or !os.thread.hasLocals()) return hook.next().load(.acquire);
@@ -138,7 +135,7 @@ fn reached(gate: *Gate, at: *align(@alignOf(usize)) Cpu) callconv(.c) usize {
             c.hook.mid.call(c.hook.mid.ctx, &c.cpu);
         }
     };
-    // Copied, as it's only as aligned as the game's stack
+    // The game's stack may not be aligned enough
     var call: C = .{ .hook = hook, .cpu = at.* };
     native.setIp(&call.cpu, gate.address);
     const last = lastError().*;
@@ -152,7 +149,7 @@ fn reached(gate: *Gate, at: *align(@alignOf(usize)) Cpu) callconv(.c) usize {
     return if (hook.replaces) hook.target.resume_addr else hook.next().load(.acquire);
 }
 
-/// Runs `function(ctx)` as a task on this thread, or directly. Keeps the thread's LastError and rounding mode.
+/// Runs `function(ctx)` as a task here, or directly. Keeps LastError and the rounding mode.
 fn inside(hook: *const Hook, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     const r = runner.load(.acquire) orelse return function(ctx);
     if (hook.direct) return function(ctx);
@@ -182,12 +179,12 @@ fn inside(hook: *const Hook, ctx: anytype, comptime function: fn (@TypeOf(ctx)) 
 
 const Last = @FieldType(std.os.windows.TEB, "LastErrorValue");
 
-/// Straight from the TEB, as the calls for it could be hooked.
+/// Read from the TEB, as its functions could be hooked.
 fn lastError() *Last {
     return &std.os.windows.teb().LastErrorValue;
 }
 
-/// How a thread's maths rounds, which each task has its own of.
+/// A thread's rounding mode. Each task has its own.
 const Maths = struct {
     sse: u32,
     x87: u16,
@@ -202,7 +199,7 @@ const Maths = struct {
             :
             : [p] "r" (&m.x87),
             : .{ .memory = true });
-        // Not the exceptions it's seen
+        // Without the exception flags
         m.sse &= ~@as(u32, 0x3F);
         return m;
     }
@@ -219,7 +216,7 @@ const Maths = struct {
     }
 };
 
-/// Windows tells of each call an exception, or a `longjmp`, is leaving.
+/// Called for each call an exception or `longjmp` unwinds.
 fn unwound(record: *const Debug.EXCEPTION_RECORD, established: usize, _: *anyopaque, _: *anyopaque) callconv(.c) i32 {
     const unwinding = 2;
     const exit_unwind = 4;
@@ -229,6 +226,5 @@ fn unwound(record: *const Debug.EXCEPTION_RECORD, established: usize, _: *anyopa
         if (hook.record) |r| usage.timing.leave(r);
         _ = gate.active.fetchSub(1, .seq_cst);
     }
-    // On to the next
     return 1;
 }

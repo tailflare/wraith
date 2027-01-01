@@ -19,17 +19,16 @@ const Format = sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT;
 const Failure = root.Failure;
 const check = dxgi.check;
 
-/// A device, with its immediate context.
 pub const On = struct {
     device: *D.ID3D11Device,
     context: *D.ID3D11DeviceContext,
 
-    /// On the GPU, or drawn by the CPU without one.
+    /// On the GPU, or the CPU if there's none.
     pub fn create() error{NoDevice}!On {
         return createWith(.{});
     }
 
-    /// Without the driver's threads, for small work.
+    /// Without the driver's own threads, for small work.
     pub fn createQuiet() error{NoDevice}!On {
         return createWith(.{ .D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS = true });
     }
@@ -43,14 +42,14 @@ pub const On = struct {
         return error.NoDevice;
     }
 
-    /// Locks it, so another thread can present with it while this one fills textures.
+    /// Turns on its lock, so another thread can present while this one fills textures.
     pub fn share(d: On) error{NoDevice}!void {
         const lock = com.query(D.ID3D11Multithread, d.context) orelse return error.NoDevice;
         defer com.release(lock);
         _ = lock.SetMultithreadProtected(sys.of(true));
     }
 
-    /// Waits until the GPU has done all it was given, or is lost.
+    /// Waits until the GPU is done, or lost.
     pub fn settle(d: On) void {
         var desc: D.D3D11_QUERY_DESC = .{ .Query = .D3D11_QUERY_EVENT };
         var done: *D.ID3D11Query = undefined;
@@ -82,7 +81,7 @@ pub const On = struct {
         return out;
     }
 
-    /// One that others open by `handle`, which is its caller's to close and holds it too.
+    /// Others open it by `handle`, which also holds it. The caller closes that.
     pub fn shareable(d: On, size: [2]u32, format: Format, bind: D.D3D11_BIND_FLAG) !struct { texture: *D.ID3D11Texture2D, handle: sys.Win32.Foundation.HANDLE } {
         var desc: D.D3D11_TEXTURE2D_DESC = .{ .Width = size[0], .Height = size[1], .MipLevels = 1, .ArraySize = 1, .Format = format, .SampleDesc = .{ .Count = 1 }, .BindFlags = bind, .MiscFlags = .{ .D3D11_RESOURCE_MISC_SHARED = true, .D3D11_RESOURCE_MISC_SHARED_NTHANDLE = true } };
         var out: *D.ID3D11Texture2D = undefined;
@@ -105,7 +104,7 @@ pub const On = struct {
 
 pub const Target = D.ID3D11RenderTargetView;
 
-/// Draws on targets of its device's. Its textures are its device's too. On the context's thread.
+/// Its targets and textures are its device's. On the context's thread.
 pub const Drawer = struct {
     on: On,
     vs: *D.ID3D11VertexShader,
@@ -120,7 +119,7 @@ pub const Drawer = struct {
     sampler: *D.ID3D11SamplerState,
     sharp: *D.ID3D11SamplerState,
 
-    // Remade bigger when needed
+    // Remade when they need more room
     vertices: ?*D.ID3D11Buffer = null,
     indices: ?*D.ID3D11Buffer = null,
     vertices_room: usize = 0,
@@ -176,7 +175,6 @@ pub const Drawer = struct {
         return d;
     }
 
-    /// After its textures are destroyed.
     pub fn deinit(d: *Drawer) void {
         inline for (.{ "vs", "ps", "layout", "constants", "blend", "erasing", "raster", "depth", "sampler", "sharp" }) |name| com.release(@field(d, name));
         if (d.vertices) |b| com.release(b);
@@ -186,7 +184,6 @@ pub const Drawer = struct {
 
     // Textures
 
-    /// Starts at full size, then halves it until it's close to the drawn size.
     pub fn create(d: *Drawer, levels: []const shared.Pixels) Failure!shared.Texture {
         const tex = try d.on.texture(levels[0].width, levels[0].height, @intCast(levels.len), .DXGI_FORMAT_R8G8B8A8_UNORM, .D3D11_USAGE_DEFAULT, .{ .D3D11_BIND_SHADER_RESOURCE = true }, .{});
         // Its view holds it
@@ -197,7 +194,7 @@ pub const Drawer = struct {
         return @intFromPtr(view);
     }
 
-    /// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+    /// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
     pub fn update(d: *Drawer, texture: shared.Texture, at: shared.Region, pixels: [*]const u8, pitch: u32) Failure!void {
         var resource: *D.ID3D11Resource = undefined;
         viewOf(texture).?.GetResource(&resource);
@@ -221,7 +218,7 @@ pub const Drawer = struct {
         d.on.context.ClearRenderTargetView(target, &rgba[0]);
     }
 
-    /// Draws over `target`. Leaves its own state set, so save a game's around it.
+    /// Leaves its own state set, so save a game's first.
     pub fn draw(d: *Drawer, target: *Target, f: shared.Frame) Failure!void {
         if (f.isEmpty()) return;
         const n = f.count();

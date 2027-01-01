@@ -1,4 +1,4 @@
-//! What a vertex shader reads, as each graphics API is told, from the shader's reflection and a vertex's own type.
+//! Vertex inputs for each graphics API, from the shader's reflection and the vertex type.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -6,7 +6,7 @@ const root = @import("root.zig");
 
 const Input = root.shaders.Input;
 
-/// `Element`s for `inputs`, each a field of `T`.
+/// Each input is a field of `T`.
 pub fn d3d(comptime Element: type, comptime T: type, comptime inputs: []const Input) [inputs.len]Element {
     const all = comptime all: {
         var out: [inputs.len]Element = undefined;
@@ -18,7 +18,6 @@ pub fn d3d(comptime Element: type, comptime T: type, comptime inputs: []const In
 
 const Attribute = Vk.VkVertexInputAttributeDescription;
 
-/// As `d3d`.
 pub fn vulkan(comptime T: type, comptime inputs: []const Input) [inputs.len]Attribute {
     const all = comptime all: {
         var out: [inputs.len]Attribute = undefined;
@@ -28,7 +27,7 @@ pub fn vulkan(comptime T: type, comptime inputs: []const Input) [inputs.len]Attr
     return all;
 }
 
-/// Like `R8G8B8A8_UNORM`. `float` is what the API calls those.
+/// Like `R8G8B8A8_UNORM`. `float` is the API's word for floats.
 fn formatOf(comptime T: type, comptime i: Input, comptime float: []const u8) []const u8 {
     const Field = @FieldType(T, i.field);
     const len, const Of = switch (@typeInfo(Field)) {

@@ -29,7 +29,6 @@ workers: []os.thread.Thread,
 timers: Timers,
 blocking: Blocking = .{},
 
-/// Tasks ready for a worker.
 ready: Fifo = .{},
 
 ready_lock: Mutex = .{},
@@ -42,13 +41,13 @@ stopping: bool = false,
 /// Parked tasks and threads, by address.
 buckets: [bucket_count]Bucket = @splat(.{}),
 
-/// Finished tasks for reuse. Up to `max_idle` keep their stacks, the rest don't.
+/// Finished tasks for reuse. Up to `max_idle` keep their stacks.
 idle: ?*Task = null,
 
 idle_count: u32 = 0,
 bare: ?*Task = null,
 
-/// Each task's fiber holds its own task here, set as it starts.
+/// Each fiber's task, set as it starts.
 running: os.fiber.Local(*Task),
 
 /// Every task ever made, freed at `deinit`, so an old timer never points at freed memory.
@@ -56,31 +55,29 @@ all: ?*Task = null,
 
 pool_lock: Mutex = .{},
 
-/// How many there are, and how many have been started. Under `pool_lock`.
+/// How many exist, and how many were ever started. Under `pool_lock`.
 made: usize = 0,
 
 last_id: u64 = 0,
 
-/// Whoever starts work is to keep its code off fibers. Set by `disable`, for good.
+/// New work must stay off fibers. Set by `disable`, for good.
 disabled: Atomic(bool) = .init(false),
 
-/// Hears that.
 on_disabled: ?*Signal = null,
 
-/// The last to finish. Under `pool_lock`.
+/// The last tasks to finish. Under `pool_lock`.
 done: Ring(Info),
 
 /// Awaited futures for reuse, `64 << i` bytes each. Under `pool_lock`.
 spare_futures: [future_sizes]?*Spare = @splat(null),
 
 pub const Options = struct {
-    /// Null for cores − 2, from 2 to 8: we're a guest in someone else's process.
+    /// Null for cores − 2, from 2 to 8, as the process isn't ours.
     workers: ?u32 = null,
 
     /// Address space for each task's stack, committed as it's used. Blocking calls use their own threads' stacks.
     stack: usize = 256 << 10,
 
-    /// Finished tasks that keep their stacks for the next.
     max_idle: u32 = 64,
 };
 
@@ -105,7 +102,7 @@ pub fn init(f: *Fibers, gpa: std.mem.Allocator, options: Options) !void {
     while (started < count) : (started += 1) f.workers[started] = try os.thread.spawn("Wraith worker", f, worker);
 }
 
-/// Once every future and group is waited for.
+/// Every future and group must have been waited for.
 pub fn deinit(f: *Fibers) void {
     f.stopWorkers(f.workers);
     f.gpa.free(f.workers);
@@ -122,7 +119,7 @@ pub fn deinit(f: *Fibers) void {
         first.* = one.next;
         const base: [*]align(@alignOf(Future)) u8 = @ptrCast(one);
         f.gpa.free(base[0 .. @as(usize, 64) << @intCast(i)]);
-    };
+    }
     f.running.deinit();
     f.done.deinit(f.gpa);
     f.threaded.deinit();
@@ -141,12 +138,11 @@ pub fn io(f: *Fibers) Io {
     return .{ .userdata = f, .vtable = &vtable };
 }
 
-/// The `Fibers` behind `i`, if it has one.
 pub fn behind(i: Io) ?*Fibers {
     return if (i.vtable == &vtable) @ptrCast(@alignCast(i.userdata)) else null;
 }
 
-/// Runs `function(ctx)` on a blocking thread while this task parks. From a thread, straight away.
+/// Runs `function(ctx)` on a blocking thread while this task parks. Outside a task, runs it directly.
 pub fn runBlocking(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     const task = f.current() orelse return function(ctx);
     const C = struct {
@@ -204,7 +200,7 @@ pub fn runHere(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) vo
     }
 }
 
-/// Moves this task to `place`, or a worker if null. Fails inside `runHere`. Cancelled while waiting, it's on a worker.
+/// Moves this task to `place`, or a worker if null or cancelled meanwhile. Fails inside `runHere`.
 pub fn hop(f: *Fibers, place: ?*Place) error{ NotInTask, Canceled }!void {
     const task = f.current() orelse return error.NotInTask;
     if (task.threaded or task.here) return error.NotInTask;
@@ -217,13 +213,12 @@ pub fn hop(f: *Fibers, place: ?*Place) error{ NotInTask, Canceled }!void {
     return error.Canceled;
 }
 
-/// Where this task runs: a place, or null on a worker.
+/// Null on a worker.
 pub fn placeOf(f: *Fibers) error{NotInTask}!?*Place {
     const task = f.current() orelse return error.NotInTask;
     return task.place;
 }
 
-/// Whether this is inside one of this `Fibers`' tasks.
 pub fn inTask(f: *Fibers) bool {
     return f.current() != null;
 }
@@ -234,7 +229,7 @@ pub const Place = struct {
     queue: Fifo = .{},
     lock: Mutex = .{},
 
-    /// Called on any thread once a task's queued, so a thread asleep can wake to poll.
+    /// Called on any thread once a task is queued, so a sleeping thread can wake to poll.
     waker: ?Waker = null,
 
     pub const Waker = struct {
@@ -246,7 +241,7 @@ pub const Place = struct {
         return .{ .fibers = f };
     }
 
-    /// Runs the tasks queued so far, each until it parks, hops or ends. Returns the count. Only from the place's thread.
+    /// Runs the queued tasks, each until it parks, hops or ends. Only from the place's thread.
     pub fn poll(p: *Place) u32 {
         const home = os.fiber.Home.enter() catch return 0;
         defer home.leave();
@@ -276,20 +271,17 @@ pub const Place = struct {
 // Tasks
 
 pub const State = enum(u8) {
-    /// For a thread to run it.
     ready,
 
     running,
 
-    /// Parked.
     waiting,
 
     done,
 };
 
-/// A task's details, for `list`.
 pub const Info = struct {
-    /// New for each.
+    /// Never reused.
     id: u64,
 
     /// Its `Meter`'s context, which says who owns it.
@@ -300,7 +292,7 @@ pub const Info = struct {
 
     state: State,
 
-    /// The one it's on, or 0.
+    /// 0 if it isn't running.
     thread: u32,
 
     cancelled: bool,
@@ -330,7 +322,6 @@ pub fn list(f: *Fibers, a: std.mem.Allocator, out: *std.ArrayList(Info)) error{O
     }
 }
 
-/// Asks one of `list`'s to stop, if it's still there.
 pub fn cancelOne(f: *Fibers, id: u64) void {
     f.pool_lock.lock();
     defer f.pool_lock.unlock();
@@ -346,11 +337,11 @@ pub fn lookAt(f: *Fibers, id: u64, ctx: anytype, comptime look: fn (ctx: @TypeOf
     };
     if (!task.stack.tryLock()) return;
     defer task.stack.unlock();
-    // It can have gone, and be another by now
+    // The task may have ended and been reused
     if (task.id.load(.acquire) == id) look(ctx, task.parked orelse return);
 }
 
-/// Under `pool_lock`.
+/// Call with `pool_lock` held.
 fn byId(f: *Fibers, id: u64) ?*Task {
     var it = f.all;
     while (it) |task| : (it = task.all_next) if (id != 0 and task.id.load(.monotonic) == id) return task;
@@ -359,16 +350,15 @@ fn byId(f: *Fibers, id: u64) ?*Task {
 
 const Cancel = enum(u8) { none, requested, acknowledged };
 
-/// Run by the home fiber once a task's off its stack.
+/// Run by the home fiber once a task is off its stack.
 const After = struct {
     ctx: *anyopaque,
     run: *const fn (ctx: *anyopaque) void,
 
-    /// The task's still this thread's after it, so it's resumed straight away.
+    /// This thread still has the task, so resume it right away.
     stay: bool = false,
 };
 
-/// What a task runs: a future's or a group member's.
 const Work = struct {
     run: *const fn (work: *Work, task: *Task) void,
 };
@@ -378,26 +368,25 @@ pub const Task = struct {
     has_fiber: bool = false,
     fibers: *Fibers,
 
-    /// In the ready queue, a place's, or the idle list.
     next: ?*Task = null,
 
     all_next: ?*Task = null,
 
-    /// Where it runs. Null is the workers.
+    /// Null for the workers.
     place: ?*Place = null,
 
-    /// The queue it's in. Guarded by that place's lock.
+    /// The place whose queue it's in. Guarded by that place's lock.
     queued: ?*Place = null,
 
-    /// Taken off a place's queue by a cancel, so its hop fails.
+    /// A cancel took it off a place's queue, so its hop fails.
     bounced: bool = false,
 
     work: ?*Work = null,
 
-    /// Its user's, set back as each use ends.
+    /// The user's value, reset after each use.
     local: ?*anyopaque = null,
 
-    /// Where a group member's `Started` goes, reused by the next.
+    /// Memory for a group member's `Started`, reused by the next.
     room: []align(@alignOf(Started)) u8 = &.{},
 
     after: ?After = null,
@@ -405,19 +394,19 @@ pub const Task = struct {
     protection: Io.CancelProtection = .unblocked,
     waiter: Waiter = .{},
 
-    /// Where it's parked while a cancel could wake it. Guarded by that bucket's lock.
+    /// Set while a cancel could wake it. Guarded by that bucket's lock.
     bucket: Atomic(?*Bucket) = .init(null),
 
-    /// Gets each of its runs' time. Tasks it starts get it too.
+    /// Gets the time of each run. Tasks it starts inherit this.
     meter: ?Meter = null,
 
-    /// The timing it continues in. Null until its first run, which uses its thread's.
+    /// The timing it continues in. Null until its first run.
     within: ?*timing.Node = null,
 
-    /// `meter`'s, for other threads.
+    /// `meter`'s context, for other threads.
     metered: Atomic(?*anyopaque) = .init(null),
 
-    /// 0 while it's idle. Set under `pool_lock`.
+    /// 0 while idle. Set under `pool_lock`.
     id: Atomic(u64) = .init(0),
 
     from: Atomic(usize) = .init(0),
@@ -425,13 +414,12 @@ pub const Task = struct {
     state: Atomic(State) = .init(.ready),
     since: Atomic(u64) = .init(0),
 
-    /// The one it's on, or 0.
     thread: Atomic(u32) = .init(0),
 
-    /// Held as it runs on its fiber, and by `lookAt`.
+    /// Held while it runs on its fiber, and by `lookAt`.
     stack: Mutex = .{},
 
-    /// Its saved context while parked, on its own stack. Null until it first parks.
+    /// On its own stack. Null until it first parks.
     parked: ?*const Context = null,
 
     /// Running in `runHere`, with its thread waiting.
@@ -443,10 +431,9 @@ pub const Task = struct {
     /// Set when it's scheduled while `threaded`, as a futex.
     resumed: Atomic(u32) = .init(0),
 
-    /// When its thread last ran on.
     ran_at: u64 = 0,
 
-    /// From inside it: off its stack, then `after` runs. Back once something schedules it.
+    /// Leaves the task's stack, then runs `after`. Returns once something schedules it.
     fn park(task: *Task, after: After) void {
         if (task.threaded) return task.block(after);
         var at: Context align(16) = std.mem.zeroes(Context);
@@ -490,7 +477,7 @@ pub const Task = struct {
         };
     }
 
-    /// Adds the thread's time since the last count to its meter. Only for a task on its own thread.
+    /// Adds the thread's time since the last count. Only for a task on its own thread.
     fn count(task: *Task) void {
         const m = task.meter orelse return;
         const within = timing.here();
@@ -499,7 +486,7 @@ pub const Task = struct {
         m.add(m.ctx, os.time.nanos() -| task.ran_at);
     }
 
-    /// Counts its last run. Call before saying it's done, as whoever's waiting may then free what the meter adds to.
+    /// Call before marking it done, as the waiter may then free what the meter adds to.
     fn countLast(task: *Task) void {
         task.count();
         task.meter = null;
@@ -518,12 +505,11 @@ pub const Task = struct {
     }
 };
 
-/// The task running here: fiber-local, so it's right whichever thread the task's on.
+/// The task running here. Fiber-local, so it's right on any thread.
 pub fn current(f: *Fibers) ?*Task {
     return f.running.get();
 }
 
-/// `from` is as in `Info`.
 fn newTask(f: *Fibers, from: usize) !*Task {
     f.pool_lock.lock();
     const reused = f.idle orelse f.bare;
@@ -564,7 +550,7 @@ fn newTask(f: *Fibers, from: usize) !*Task {
     return task;
 }
 
-/// Back to the idle list, once its work's returned.
+/// Call once its work has returned.
 fn release(f: *Fibers, task: *Task) void {
     f.pool_lock.lock();
     defer f.pool_lock.unlock();
@@ -596,7 +582,6 @@ fn release(f: *Fibers, task: *Task) void {
     f.bare = task;
 }
 
-/// To where it runs next.
 fn schedule(f: *Fibers, task: *Task) void {
     task.turn(.ready);
     if (task.threaded) {
@@ -616,7 +601,7 @@ fn scheduleAfter(ctx: *anyopaque) void {
     task.fibers.schedule(task);
 }
 
-/// Receives a task's run time: `add` gets each run's nanoseconds, from the worker.
+/// Gets a task's run time: `add` is given each run's nanoseconds, from the worker.
 pub const Meter = struct {
     ctx: *anyopaque,
     add: *const fn (ctx: *anyopaque, ns: u64) void,
@@ -627,7 +612,6 @@ pub fn setMeter(f: *Fibers, meter: ?Meter) void {
     if (f.current()) |task| task.setMeter(meter);
 }
 
-/// Sets this task's `Info.from`.
 pub fn setFrom(f: *Fibers, from: usize) void {
     if (f.current()) |task| task.from.store(from, .monotonic);
 }
@@ -646,9 +630,9 @@ fn step(f: *Fibers, task: *Task) void {
         task.after = null;
         if (after) |a| if (a.stay) a.run(a.ctx);
         task.within = timing.here();
-        // Its run's in what the thread was in
+        // The run counts under what the thread was timing
         timing.set(outer);
-        // Read after, so a run that sets it counts
+        // After the run, so one that sets it counts
         if (task.meter) |m| m.add(m.ctx, os.time.nanos() -| task.ran_at);
         if (task.fiber.finished) {
             task.thread.store(0, .monotonic);
@@ -658,7 +642,7 @@ fn step(f: *Fibers, task: *Task) void {
         // After this another thread may already be running it
         if (after.?.stay) continue;
         task.thread.store(0, .monotonic);
-        // First, so `lookAt` can find any that's listed as waiting
+        // First, so `lookAt` can look at any waiting task
         task.stack.unlock();
         task.turn(.waiting);
         return after.?.run(after.?.ctx);
@@ -680,7 +664,6 @@ pub fn runOffFiber(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)
     task.park(.{ .ctx = &call, .run = C.run, .stay = true });
 }
 
-/// False if it was already.
 pub fn disable(f: *Fibers) bool {
     if (f.disabled.swap(true, .acq_rel)) return false;
     if (f.on_disabled) |s| s.set();
@@ -699,7 +682,7 @@ pub fn runOnThread(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)
         /// A futex, set to 1 once `thread` is ready. The fiber continues as soon as the thread is done.
         go: Atomic(u32) = .init(0),
 
-        /// Once the fiber's off its stack, which holds this.
+        /// Called once the fiber is off its stack, which holds this.
         fn spawn(p: *anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(p));
             const t = self.task;
@@ -740,27 +723,24 @@ pub fn runOnThread(f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)
     if (call.thread) |thread| f.runBlocking(thread, os.thread.Thread.join);
 }
 
-/// The `Fibers` this worker thread belongs to.
 threadlocal var worker_of: ?*Fibers = null;
 
-/// The task this thread's work is for, whose cancel it sees.
+/// The task this thread works for, whose cancel it sees.
 threadlocal var working_for: ?*Task = null;
 
-/// Sets the task this thread works for, and gives the last.
 pub fn workFor(task: ?*Task) ?*Task {
     const was = working_for;
     working_for = task;
     return was;
 }
 
-/// The running task, or the one this thread works for.
 fn cancelsHere(f: *Fibers) ?*Task {
     if (f.current()) |task| return task;
     const task = working_for orelse return null;
     return if (task.fibers == f) task else null;
 }
 
-/// Whether this is one of its workers, in a task or not, like off-fiber work on one.
+/// On a worker, in a task or off a fiber.
 pub fn onWorker(f: *Fibers) bool {
     return worker_of == f;
 }
@@ -773,7 +753,7 @@ fn worker(f: *Fibers) void {
     while (f.next()) |task| f.step(task);
 }
 
-/// The next ready task, waiting for one. Null once stopping.
+/// Waits for one. Null once stopping.
 fn next(f: *Fibers) ?*Task {
     while (true) {
         f.ready_lock.lock();
@@ -809,7 +789,6 @@ const Fifo = struct {
         return task;
     }
 
-    /// False if it isn't queued.
     fn remove(q: *Fifo, task: *Task) bool {
         var prev: ?*Task = null;
         var it = q.head;
@@ -826,7 +805,7 @@ const Fifo = struct {
         return false;
     }
 
-    /// All of it, linked by `next`.
+    /// Linked by `next`.
     fn take(q: *Fifo) ?*Task {
         const head = q.head;
         q.* = .{};
@@ -860,7 +839,7 @@ const Bucket = struct {
 
 const Woke = enum { woken, timeout, canceled };
 
-/// A task's, or on a parked thread's stack.
+/// Part of a task, or on a parked thread's stack.
 const Waiter = struct {
     addr: usize = 0,
     next: ?*Waiter = null,
@@ -886,7 +865,7 @@ fn unlockAfter(ctx: *anyopaque) void {
     b.lock.unlock();
 }
 
-/// Takes `w` out under `b`'s lock, and wakes it.
+/// Unlinks `w` and wakes it. Call with `b`'s lock held.
 fn wakeWaiter(f: *Fibers, b: *Bucket, w: *Waiter, woke: Woke) void {
     b.unlink(w);
     w.woke = woke;
@@ -943,7 +922,7 @@ fn waitTask(f: *Fibers, task: *Task, ptr: *const u32, expected: u32, cancelable:
         }
     }
     if (deadline) |d| f.timers.add(f, .{ .deadline = d, .of = .{ .task = .{ .task = task, .gen = gen, .bucket = b } } }) catch {
-        // No timer, so it wakes now, as a futex may
+        // No timer, so wake now, as a futex may
         b.unlink(w);
         task.bucket.store(null, .monotonic);
         b.lock.unlock();
@@ -975,7 +954,7 @@ fn waitThread(f: *Fibers, ptr: *const u32, expected: u32, deadline: ?i96) void {
         f.inner.vtable.futexWait(f.inner.userdata, &w.word.raw, 0, timeout) catch {};
     }
     if (w.word.load(.acquire) == 1) return;
-    // Timed out: out of the bucket, unless a wake got there first
+    // Timed out: leave the bucket, unless a wake got there first
     b.lock.lock();
     if (w.linked) b.unlink(&w);
     b.lock.unlock();
@@ -997,13 +976,13 @@ fn wake(f: *Fibers, ptr: *const u32, max: u32) void {
     }
 }
 
-/// Its next cancel point fails with `Canceled`, and a cancelable wait ends now.
+/// The next cancel point fails with `Canceled`, and a cancelable wait ends now.
 fn requestCancel(f: *Fibers, task: *Task) void {
     _ = task.cancel.cmpxchgStrong(.none, .requested, .seq_cst, .seq_cst);
     if (task.cancel.load(.seq_cst) != .requested) return;
-    // One in `runHere` stays, as its thread is waiting for it
+    // A task in `runHere` stays, as its thread is waiting for it
     if (task.protection != .blocked and !task.here) if (task.place) |p| {
-        // It's waiting for a thread that may never poll again, so give it back to the workers
+        // Its thread may never poll again, so give it back to the workers
         p.lock.lock();
         const taken = task.queued == p and p.queue.remove(task);
         if (taken) {
@@ -1013,11 +992,11 @@ fn requestCancel(f: *Fibers, task: *Task) void {
         }
         p.lock.unlock();
         if (taken) return f.schedule(task);
-    };
+    }
     const b = task.bucket.load(.seq_cst) orelse return;
     b.lock.lock();
     defer b.lock.unlock();
-    // Parked somewhere else since, it saw the request as it parked
+    // If it parked somewhere else since, it saw the request then
     if (task.bucket.load(.monotonic) == b and task.waiter.linked) f.wakeWaiter(b, &task.waiter, .canceled);
 }
 
@@ -1030,9 +1009,9 @@ fn deadlineOf(f: *Fibers, timeout: Io.Timeout) ?i96 {
     return f.now() + d.raw.nanoseconds;
 }
 
-/// Rings once at its time, on our own thread, so handlers must be quick.
+/// Rings once, on our own thread, so handlers must be quick.
 pub const Alarm = struct {
-    /// It can free the alarm.
+    /// May free the alarm.
     ring: *const fn (a: *Alarm) void,
 };
 
@@ -1041,7 +1020,7 @@ pub fn setAlarm(f: *Fibers, a: *Alarm, ns: u64) error{OutOfMemory}!void {
     return f.timers.add(f, .{ .deadline = f.now() + ns, .of = .{ .alarm = a } });
 }
 
-/// True if it won't ring now. False if it has, or is.
+/// Cancels it. False if it already rang or is ringing.
 pub fn takeAlarm(f: *Fibers, a: *Alarm) bool {
     const t = &f.timers;
     t.lock.lock();
@@ -1049,7 +1028,7 @@ pub fn takeAlarm(f: *Fibers, a: *Alarm) bool {
     for (t.heap.items, 0..) |e, i| if (e.of == .alarm and e.of.alarm == a) {
         _ = t.take(i);
         return true;
-    };
+    }
     return false;
 }
 
@@ -1075,7 +1054,7 @@ const Timers = struct {
         bucket: *Bucket,
     };
 
-    /// A task's is added under its bucket's lock.
+    /// Add a task's with its bucket's lock held.
     fn add(t: *Timers, f: *Fibers, e: Entry) error{OutOfMemory}!void {
         t.lock.lock();
         t.heap.append(f.gpa, e) catch |err| {
@@ -1088,7 +1067,6 @@ const Timers = struct {
         if (soonest) f.inner.vtable.futexWake(f.inner.userdata, &t.seq.raw, 1);
     }
 
-    /// Moves a timer up to its place. Returns the new index.
     fn up(t: *Timers, from: usize) usize {
         var i = from;
         while (i > 0) {
@@ -1168,20 +1146,19 @@ const Timers = struct {
 /// Spare future sizes, 64 bytes to 1 MB.
 const future_sizes = 15;
 
-/// A freed future, to reuse.
 const Spare = struct { next: ?*Spare };
 
 const Future = struct {
     work: Work = .{ .run = run },
     lock: Mutex = .{},
 
-    /// Running it, under `lock`, so cancelling reaches it. Null once done.
+    /// So cancelling reaches it. Under `lock`, null once done.
     task: ?*Task,
 
     /// 1 once done, as a futex.
     done: Atomic(u32) = .init(0),
 
-    /// Its task acknowledged a cancel, so it's not the awaiter's to pass on.
+    /// Its task acknowledged a cancel, so the awaiter doesn't pass it on.
     acked: bool = false,
 
     start: *const fn (context: *const anyopaque, result: *anyopaque) void,
@@ -1210,7 +1187,7 @@ const Future = struct {
         return fut;
     }
 
-    /// To the spares, if it's their size.
+    /// Keeps it as a spare if its size fits.
     fn destroy(fut: *Future, f: *Fibers) void {
         const len = fut.alloc_len;
         if (sizeOf(len)) |i| if (@as(usize, 64) << i == len) {
@@ -1220,12 +1197,11 @@ const Future = struct {
             one.next = f.spare_futures[i];
             f.spare_futures[i] = one;
             return;
-        };
+        }
         const base: [*]align(@alignOf(Future)) u8 = @ptrCast(fut);
         f.gpa.free(base[0..len]);
     }
 
-    /// The spare size that fits `len`.
     fn sizeOf(len: usize) ?u5 {
         const bits = std.math.log2_int_ceil(usize, @max(len, 64)) - 6;
         return if (bits < future_sizes) @intCast(bits) else null;
@@ -1266,7 +1242,7 @@ fn spawnFuture(f: *Fibers, from: usize, result_len: usize, result_alignment: Ali
     return fut;
 }
 
-/// Waits for `fut` to be done. Cancelling the waiter cancels it, and is passed back if it didn't take.
+/// Cancelling the waiter cancels `fut`, and is passed back if it didn't take.
 fn awaitDone(f: *Fibers, fut: *Future) void {
     while (fut.done.load(.acquire) == 0) {
         f.wait(&fut.done.raw, 0, true, null) catch {
@@ -1292,22 +1268,19 @@ pub const Group = struct {
 
     wake_at: u32 = 0,
 
-    /// Runs once the last member's left, after `cancelOthers`. It can free the group.
+    /// Runs once the last member leaves, after `cancelOthers`. It can free the group.
     emptied: ?Emptied = null,
 
     pub const Emptied = struct { ctx: *anyopaque, call: *const fn (ctx: *anyopaque) void };
 
-    /// Runs `function(ctx)` as a task in the group, on a worker.
+    /// Runs `function(ctx)` on a worker.
     pub fn start(g: *Group, f: *Fibers, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) error{OutOfMemory}!void {
         return g.startAs(f, .{ .from = @intFromPtr(&function) }, ctx, function);
     }
 
-    /// What a task's known by.
     pub const As = struct {
-        /// As in `Info`.
         from: usize,
 
-        /// Null for the one this task has.
         meter: ?Meter = null,
     };
 
@@ -1341,7 +1314,7 @@ pub const Group = struct {
         f.waitGroup(g, false) catch unreachable;
     }
 
-    /// As `wait`, ending early if this task's cancelled.
+    /// Like `wait`, but ends early if cancelled.
     pub fn waitCancelable(g: *Group, f: *Fibers) Io.Cancelable!void {
         return f.waitGroup(g, true);
     }
@@ -1351,14 +1324,12 @@ pub const Group = struct {
         f.cancelMembers(g);
     }
 
-    /// Lets new tasks run again after `requestCancel`.
     pub fn renew(g: *Group) void {
         g.lock.lock();
         defer g.lock.unlock();
         g.canceled = false;
     }
 
-    /// Whether the running task is one of its members.
     pub fn hasCurrent(g: *Group, f: *Fibers) bool {
         const task = f.current() orelse return false;
         g.lock.lock();
@@ -1368,7 +1339,7 @@ pub const Group = struct {
         return false;
     }
 
-    /// From one of its members: cancels everything and parks till only this task's left. Then `emptied` runs as it leaves.
+    /// Called by a member. Parks until only it is left, then `emptied` runs as it leaves.
     pub fn cancelOthers(g: *Group, f: *Fibers, emptied: Emptied) void {
         const self = f.current();
         {
@@ -1389,7 +1360,7 @@ pub const Group = struct {
         }
     }
 
-    /// Cancels everything and parks until it's done. The group can then be reused.
+    /// Parks until it's done. The group can then be reused.
     pub fn cancel(g: *Group, f: *Fibers) void {
         f.cancelMembers(g);
         g.wait(f);
@@ -1399,7 +1370,7 @@ pub const Group = struct {
     }
 };
 
-/// Asks one task to stop, from anywhere, while it's between `enter` and `leave`.
+/// Asks one task to stop, from any thread, while it's between `enter` and `leave`.
 pub const Stop = struct {
     lock: Mutex = .{},
     task: ?*Task = null,
@@ -1433,24 +1404,23 @@ pub const Stop = struct {
     }
 };
 
-/// Set from any thread, for one waiter. Each set lets one `wait` through, and extra sets don't add up.
+/// Set from any thread, for one waiter. Each set lets one `wait` through.
 pub const Signal = struct {
     fibers: *Fibers,
     state: Atomic(u32) = .init(0),
 
     pub fn set(s: *Signal) void {
-        // It can go once the waiter sees the swap, and the wake only uses its address
+        // It can be freed once the waiter sees the swap. The wake only uses its address
         const f = s.fibers;
         if (s.state.swap(1, .release) == 0) f.wake(&s.state.raw, 1);
     }
 
-    /// Parks a task, blocks a thread.
+    /// Parks a task, or blocks a thread.
     pub fn wait(s: *Signal) void {
         while (s.state.cmpxchgStrong(1, 0, .acquire, .monotonic) != null) s.fibers.wait(&s.state.raw, 0, false, null) catch unreachable;
     }
 };
 
-/// A task in a group.
 const Member = struct {
     group: *Group,
     task: *Task,
@@ -1468,7 +1438,7 @@ const Member = struct {
         if (g.canceled) m.task.cancel.store(.requested, .monotonic);
     }
 
-    /// The group may go once it has.
+    /// The group can be freed after this.
     fn leave(m: *Member) void {
         m.task.countLast();
         const g = m.group;
@@ -1483,12 +1453,11 @@ const Member = struct {
         const emptied = if (last) g.emptied else null;
         g.lock.unlock();
         if (wakes) f.wake(&g.done.raw, std.math.maxInt(u32));
-        // Last, as it can free the group, and the wake only used its address
+        // Last, as it can free the group. The wake only used its address
         if (emptied) |e| e.call(e.ctx);
     }
 };
 
-/// A future with its own task, followed by its context.
 const Started = struct {
     work: Work = .{ .run = run },
     member: Member,
@@ -1661,7 +1630,6 @@ const Calls = struct {
         const f = of(userdata);
         if (f.current() == null) return f.inner.vtable.sleep(f.inner.userdata, timeout);
         const deadline = f.deadlineOf(timeout);
-        // Nothing wakes this, so only the deadline or a cancel ends it
         var never: u32 = 0;
         while (deadline == null or f.now() < deadline.?) try f.wait(&never, 0, true, deadline);
     }
@@ -1675,14 +1643,14 @@ const vtable: Io.VTable = built: {
     break :built v;
 };
 
-/// Quick calls that run directly even in a task, and the stderr lock, which belongs to its thread.
+/// Quick calls that run directly even in a task, and the stderr lock, which belongs to a thread.
 fn isDirect(comptime name: []const u8) bool {
     const direct = [_][]const u8{ "crashHandler", "now", "clockResolution", "random", "randomSecure", "lockStderr", "tryLockStderr", "unlockStderr", "processReplace" };
     for (direct) |d| if (std.mem.eql(u8, d, name)) return true;
     return false;
 }
 
-/// The inner `Threaded`'s `name`: from a task, on a blocking thread while it parks.
+/// The inner `Threaded`'s `name`. A task parks while it runs on a blocking thread.
 fn forward(comptime name: []const u8) @FieldType(Io.VTable, name) {
     const F = @typeInfo(@FieldType(Io.VTable, name)).pointer.child;
     const info = @typeInfo(F).@"fn";
@@ -1751,12 +1719,10 @@ fn relay(comptime name: []const u8, f: *Fibers, args: anytype) ReturnOf(name) {
     return call.result;
 }
 
-/// A call for a blocking thread, and the task waiting on it.
 const Job = struct {
     run: *const fn (job: *Job) void,
     task: *Task,
 
-    /// The timing its task runs in.
     within: *timing.Node,
 
     next: ?*Job = null,
@@ -1790,7 +1756,7 @@ fn queueJob(ctx: *anyopaque) void {
     job.task.fibers.blocking.push(job.task.fibers, job);
 }
 
-/// Threads for blocking calls. Made when all are busy, and closed after `idle_ms` idle.
+/// Started when all are busy, and closed after `idle_ms` idle.
 const Blocking = struct {
     lock: Mutex = .{},
     head: ?*Job = null,
@@ -1798,7 +1764,7 @@ const Blocking = struct {
     queued: u32 = 0,
     idle: u32 = 0,
 
-    /// Threads that are still starting, which can be slow. Each takes a job or goes idle.
+    /// Threads still starting, which can be slow. Each then takes a job or goes idle.
     starting: u32 = 0,
 
     /// Bumped with each push, for idle threads to wait on.
@@ -1806,12 +1772,12 @@ const Blocking = struct {
 
     stopping: bool = false,
 
-    /// Every blocking thread. No limit, as a few stuck calls would block everyone.
+    /// No limit, as a few stuck calls would block everyone.
     slots: ?*Slot = null,
 
     const idle_ms = 5000;
 
-    /// With this many, each more is warned of.
+    /// Each new thread past this logs a warning.
     const many = 32;
 
     const Slot = struct {
@@ -1819,12 +1785,12 @@ const Blocking = struct {
         next: ?*Slot,
         state: enum { free, running, exited } = .running,
 
-        /// Set once spawned. An exited one is joined before its slot's used again.
+        /// An exited thread is joined before its slot is reused.
         thread: ?os.thread.Thread = null,
     };
 
     fn push(b: *Blocking, f: *Fibers, job: *Job) void {
-        // It can be gone once it's pushed
+        // The job can be gone once it's pushed
         const asker = job.task.id.load(.monotonic);
         b.lock.lock();
         job.next = null;
@@ -1851,7 +1817,7 @@ const Blocking = struct {
             s.state = .free;
             b.starting -= 1;
         }
-        // A running thread will get to them, or else they run here on the home fiber's stack
+        // A running thread will get to them. Otherwise run them here, on the home fiber's stack
         var it = if (b.countRunning() != 0) null else b.takeAll();
         b.lock.unlock();
         while (it) |j| {
@@ -1862,7 +1828,7 @@ const Blocking = struct {
         }
     }
 
-    /// Under `lock`: a slot for a new thread, marked running. Null with no memory for one.
+    /// Needs `lock`.
     fn claimSlot(b: *Blocking, f: *Fibers) ?*Slot {
         var at = b.slots;
         while (at) |s| : (at = s.next) {
@@ -1932,7 +1898,7 @@ const Blocking = struct {
         b.lock.unlock();
     }
 
-    /// Once nothing's queued: every thread ends and is joined.
+    /// Call once nothing is queued.
     fn stop(b: *Blocking, f: *Fibers) void {
         b.lock.lock();
         b.stopping = true;

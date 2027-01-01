@@ -1,4 +1,4 @@
-//! When the GPU gets to marks in what the game draws, by queries, for D3D9, D3D11 and OpenGL.
+//! Times marks in the game's draws with queries, for D3D9, D3D11 and OpenGL.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -8,7 +8,7 @@ const pending = @import("pending.zig");
 const Error = root.Error;
 const Failure = root.Failure;
 
-/// `Queries` is an API's. Its `told(query, device)` is null till it's there. Its `Speed` tells how fast they count, 0 if they can't be compared.
+/// `Queries.told(query, device)` is null until it's there. `Queries.Speed` gives ticks a second, or 0 if they can't be compared.
 pub fn Timing(comptime Device: type, comptime Queries: type) type {
     return struct {
         const Query = Queries.Query;
@@ -17,7 +17,7 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
         pub const Clock = struct {
             device: *Device,
 
-            /// For what follows, as a game can record on any thread.
+            /// Guards the fields below, as games record on any thread.
             lock: os.sync.Mutex = .{},
 
             marks: std.ArrayList(Query) = .empty,
@@ -48,7 +48,7 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
                 c.speed = null;
             }
 
-            /// Forgets what's been marked. What's marked from here on can be read.
+            /// Forgets earlier marks. Only later ones can be read.
             pub fn begin(c: *Clock) Failure!void {
                 c.lock.lock();
                 defer c.lock.unlock();
@@ -56,7 +56,7 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
                 c.speed = try .begin(c.device);
             }
 
-            /// Marks where `on` is now. Null if it can't be. On the thread the game draws there on.
+            /// Null if it can't be marked. On the thread the game draws there on.
             pub fn mark(c: *Clock, on: Queries.On) ?u32 {
                 const q, const i = add: {
                     c.lock.lock();
@@ -71,7 +71,7 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
                 return i;
             }
 
-            /// Reads those `marked`, whose lists have been run. Nothing's marked after, until `begin`.
+            /// The marks' lists must have run. Nothing is marked after, until `begin`.
             pub fn read(c: *Clock, marked: []const u32) Error!*Times {
                 const d = c.device;
                 c.lock.lock();
@@ -94,13 +94,13 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
             }
         };
 
-        /// A `Clock`'s, on their way. They get there in the device's `step`.
+        /// Finished in the device's `step`.
         pub const Times = struct {
-            /// The device's reference, and whoever asked for it.
+            /// One for the device, and one for whoever asked.
             refs: os.atomic.RefCount(u32) = .init(2),
             a: std.mem.Allocator,
 
-            /// Good until it's done, on `thread`, which is the device's.
+            /// Valid until it's done, on `thread`, the device's.
             device: *Device,
             thread: u32,
 
@@ -108,13 +108,13 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
             done: os.sync.Signal = .{},
             is_dropped: os.atomic.Value(bool) = .init(false),
 
-            /// The device's until it's done, as are the rest. Null once it's closed.
+            /// Only for the device until it's done, like the rest. Null once closed.
             speed: ?Speed,
 
             marks: []Query,
             marked: []const u32,
 
-            /// By their numbers, 0 for those that aren't in `marked`.
+            /// By mark, 0 if it isn't in `marked`.
             nanos: []u64,
 
             failure: ?Failure = null,
@@ -122,7 +122,7 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
             pub fn look(t: *Times) void {
                 if (t.is_done.load(.monotonic)) return;
                 const d = t.device;
-                // It ended after all of them
+                // It ends after all of them
                 const speed = (t.speed.?.get(d) catch |err| return t.close(err)) orelse return;
                 if (speed == 0) return t.close(error.Failed);
                 for (t.marked) |i| {
@@ -159,12 +159,11 @@ pub fn Timing(comptime Device: type, comptime Queries: type) type {
                 return t.is_done.load(.acquire);
             }
 
-            /// See `pending.wait`.
             pub fn wait(t: *Times, ms: u32) bool {
                 return pending.wait(t, ms);
             }
 
-            /// By their numbers, in nanoseconds. Once they're there, allocated with `a`.
+            /// By mark, in nanoseconds, allocated with `a`. Call once they're there.
             pub fn get(t: *Times, a: std.mem.Allocator) Error![]u64 {
                 if (t.failure) |x| return x;
                 return a.dupe(u64, t.nanos);

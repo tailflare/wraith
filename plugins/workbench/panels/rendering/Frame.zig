@@ -140,7 +140,7 @@ fn follow(p: *Frame) void {
     if (t.frame) |frame| if (p.is_still and p.still_of != t.number) {
         p.still_of = t.number;
         p.still.showView(frame.view(), .{ .frame = t.number }, false, false, "Frame");
-    };
+    }
     const want = p.wanted() orelse {
         if (t.frame == null and p.asked != null) {
             p.asked = null;
@@ -253,7 +253,7 @@ pub fn build(p: *Frame, a: std.mem.Allocator, in: Ui.View) !void {
                 color += @intFromBool(!x.depth);
                 const name = if (x.depth) "Depth" else units.say(a, "Color {d}", .{color});
                 tools.with(.{ .key = .from(units.say(a, "to {d}", .{i})), .size = .small, .on = p.target == i, .tip = .from(units.say(a, "{d} x {d} {s}", .{ x.size.width, x.size.height, x.format.slice() })) }).button(name, try lib_view.handlers.press(a, setTarget, .{ p, @as(u32, @intCast(i)) }));
-            };
+            }
             if (targets.len > 0) try p.after.build(a, ui, tools);
         } else try p.still.build(a, ui, tools);
     }

@@ -3,10 +3,10 @@
 const std = @import("std");
 const limit = @import("root.zig").answer_room;
 
-/// How many turns something big is remembered for, at least. Many frames' worth.
+/// Turns a big allocation is remembered for, at least.
 const remembered = 1 << 14;
 
-/// `n` of them. Each keeps `answer_room` for next time, or as much as any took lately.
+/// Each keeps `answer_room`, or the most any used lately.
 pub fn Turns(comptime n: usize) type {
     return struct {
         const Self = @This();
@@ -14,7 +14,7 @@ pub fn Turns(comptime n: usize) type {
         arenas: [n]std.heap.ArenaAllocator,
         last: usize = 0,
 
-        /// The most a turn took, in this run of `remembered` and the one before.
+        /// Most a turn used, in this run of `remembered` and the last.
         most: [2]usize = @splat(0),
 
         turns: usize = 0,
@@ -27,7 +27,7 @@ pub fn Turns(comptime n: usize) type {
             for (&t.arenas) |*arena| arena.deinit();
         }
 
-        /// An arena for the next turn. Frees the oldest turn.
+        /// Frees the oldest turn.
         pub fn next(t: *Self) std.mem.Allocator {
             t.last = (t.last + 1) % n;
             const arena = &t.arenas[t.last];
@@ -44,7 +44,7 @@ pub fn Turns(comptime n: usize) type {
             t.most[0] = @max(t.most[0], used(arena));
             const room = @max(t.most[0], t.most[1]);
             const has = arena.queryCapacity();
-            // With room to grow, unless that's more than twice what's needed
+            // Keep spare room, up to twice what's needed
             _ = arena.reset(.{ .retain_with_limit = @max(limit, if (has <= room * 2) has else room) });
         }
 
@@ -55,7 +55,7 @@ pub fn Turns(comptime n: usize) type {
             return sum;
         }
 
-        /// Empties all of them, but keeps their memory.
+        /// Keeps the memory.
         pub fn clear(t: *Self) void {
             for (&t.arenas) |*arena| t.empty(arena);
         }
@@ -84,7 +84,7 @@ const tests = struct {
         var counting: testing.FailingAllocator = .init(testing.allocator, .{});
         var t: Turns(2) = .init(counting.allocator());
         defer t.deinit();
-        // As a frame does: a big list among small answers, in either arena, then all of it emptied
+        // Like a frame: a big list among small answers, in either arena, then all emptied
         const frame = struct {
             fn run(x: *Turns(2), i: usize) !void {
                 for (0..i % 2 + 1) |_| _ = try x.next().alloc(u8, 5);

@@ -177,7 +177,7 @@ pub fn Views(comptime View: type) type {
             if (!new) if (s.last()) |v| {
                 v.show(to);
                 return v.in.focus();
-            };
+            }
             s.ask(try s.free(a, View.label), "", to);
         }
 

@@ -1,10 +1,10 @@
-//! How calls get from a hook's stub to the router and back on x64.
+//! Gets calls from a hook's stub to the router and back on x64.
 
 const std = @import("std");
 const Cpu = @import("host_asm").Cpu;
 const context = @import("context.zig");
 
-/// The call's registers, then the result's. Above it are the stub's hook, the return address and the shadow space.
+/// The call's registers, then the result's. The stub's hook, return address and shadow space follow.
 pub const Frame = extern struct {
     rax: u64,
     rcx: u64,
@@ -20,7 +20,6 @@ pub const Frame = extern struct {
     caller: usize,
     shadow: [4]u64,
 
-    /// Where its stack arguments start.
     pub fn args(f: *const Frame) usize {
         return @intFromPtr(f) + @sizeOf(Frame);
     }
@@ -34,23 +33,22 @@ comptime {
 const nop3 = [_]u8{ 0x0F, 0x1F, 0x00 };
 const nop9 = [_]u8{ 0x66, 0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0 };
 
-/// What code others may hook starts with: more than any jump of theirs takes, and nothing they'd follow to where it leads now, neither
-/// in what they move nor where they come back.
+/// Code others may hook. Longer than any jump they'd write, with none for them to follow.
 pub const lead = nop9 ++ [_]u8{ 0x66, 0x0F, 0x1F, 0x44, 0, 0 } ++ nop3;
 
 pub const stub_len = 72;
 
-/// What a stub starts with: `push [hook]`, a lead, `jmp [common]`, then `original`'s `jmp [next]`.
+/// The start of a stub: `push [hook]`, a lead, `jmp [common]`, then `original`'s `jmp [next]`.
 const original_offset = 24;
 
-/// What `common` is set to once the hook's gone: `lea rsp, [rsp+8]`, which keeps the flags, then `jmp [next]`.
+/// `common` once the hook is gone: `lea rsp, [rsp+8]`, which leaves the flags, then `jmp [next]`.
 pub const pass_offset = 32;
 
 const hook_cell = 48;
 pub const common_cell = 56;
 pub const next_cell = 64;
 
-/// Where the cells start. Only code's before it.
+/// Cells start here. Only code comes before.
 pub const code_len = hook_cell;
 
 /// `at` is where it runs.
@@ -68,12 +66,11 @@ pub fn writeStub(dest: *[stub_len]u8, at: usize, hook: usize, common: usize, nex
     std.mem.writeInt(u64, dest[next_cell..][0..8], next, .little);
 }
 
-/// What a detour calls to carry on, in the stub at `stub`.
 pub fn originalIn(stub: usize) usize {
     return stub + original_offset;
 }
 
-// A hook's first word counts the calls in it, checked before it's freed. The second is its target
+// First the count of calls in it, checked before freeing, then its target
 comptime {
     asm (
         \\.text
@@ -123,7 +120,6 @@ comptime {
         \\ret
         \\.seh_endproc
         \\
-        // An exception's leaving the call
         \\wraith_hook_unwinding:
         \\jmp qword ptr [rip + wraith_hook_unwound]
         \\
@@ -164,7 +160,7 @@ comptime {
         \\vmovdqu [rsp + 448], ymm14; vmovdqu [rsp + 480], ymm15
         \\vzeroupper
         \\.Lwraith_hook_mid_saved:
-        // As an interrupt leaves a stack, so unwinding finds the game's code from here
+        // Like an interrupt's stack, so unwinding finds the game's code
         \\mov rax, ss; push rax
         \\push qword ptr [rbx + 344]
         \\push qword ptr [rbx + 384]
@@ -173,7 +169,7 @@ comptime {
         \\wraith_hook_mid_call:
         \\.seh_proc wraith_hook_mid_call
         \\.seh_pushframe
-        // Before RBP's changed, as unwinding takes them back in reverse
+        // Before RBP changes, as unwinding goes in reverse
         \\.seh_savereg rbx, 904
         \\.seh_savereg rbp, 888
         \\.seh_savereg rsi, 880
@@ -190,7 +186,7 @@ comptime {
         \\mov rdx, rbx
         \\call qword ptr [rip + wraith_hook_reached]
         \\lock dec dword ptr [r12]
-        // Where it continues, for the `ret`
+        // For the `ret`
         \\mov [rbx + 392], rax
         \\cmp dword ptr [rip + wraith_hook_avx], 0
         \\je .Lwraith_hook_mid_restore
@@ -272,11 +268,10 @@ comptime {
     );
 }
 
-/// Where a detour with a context gets its arguments.
 pub const Plan = struct {
     hidden: bool,
 
-    /// Which of the first four places are floats, in XMM.
+    /// Which of the first four arguments are in XMM.
     floats: [4]bool,
 };
 
@@ -286,11 +281,11 @@ pub fn plan(shape: context.Shape) error{Unsupported}!Plan {
     const first = @intFromBool(p.hidden);
     for (shape.params, first..) |v, i| if (i < 4) {
         p.floats[i] = v.kind == .float;
-    };
+    }
     return p;
 }
 
-/// `f` and its stack arguments with `value` put in. Gives the stack arguments' count.
+/// Copies the arguments with `value` inserted. Returns the stack argument count.
 pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, p: Plan, out: *Frame, out_args: []usize) usize {
     out.* = f.*;
     const at = @intFromBool(p.hidden);
@@ -307,7 +302,6 @@ pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, 
     return count + 1;
 }
 
-/// Puts what the detour gave, from `from`, back in `f`.
 pub fn unshift(f: *Frame, from: *const Frame, _: Plan) void {
     f.rax = from.rax;
     f.xmm[0] = from.xmm[0];
@@ -322,7 +316,7 @@ fn general(f: anytype, i: usize) @TypeOf(&f.rcx) {
     };
 }
 
-/// The frame of the call an exception's leaving, from what its handler is given.
+/// The hook whose call is being unwound, from its handler's frame.
 pub fn unwoundHook(established: usize) usize {
     return @as(*const usize, @ptrFromInt(established + 192)).*;
 }

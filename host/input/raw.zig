@@ -171,7 +171,7 @@ pub fn stripMouse(record: []u8, l: Layout, hide: MouseHide) void {
     var flags = std.mem.readInt(u16, record[h + 4 ..][0..2], .little);
     for (0..5) |i| if (hide.buttons & (@as(u8, 1) << @intCast(i)) != 0) {
         flags &= ~(@as(u16, 0b11) << @intCast(2 * i));
-    };
+    }
     if (hide.wheel and flags & (wheel_bit | hwheel_bit) != 0) {
         flags &= ~(wheel_bit | hwheel_bit);
         std.mem.writeInt(u16, record[h + 6 ..][0..2], 0, .little);

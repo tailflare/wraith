@@ -42,10 +42,10 @@ pub fn compile(a: Allocator, hlsl: []const u8, entry: [:0]const u8, profile: [:0
     const hr = Fxc.D3DCompile(@constCast(hlsl.ptr), hlsl.len, null, null, null, entry, profile, Fxc.D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, @ptrCast(&code), @ptrCast(&why));
     defer if (code) |x| {
         _ = x.Release();
-    };
+    }
     defer if (why) |x| {
         _ = x.Release();
-    };
+    }
     const said = if (why) |x| try a.dupe(u8, std.mem.trimEnd(u8, bytesOf(x), "\x00")) else "";
     if (@backingInt(hr) < 0) return .{ .bytecode = null, .registers = &.{}, .said = said };
     const bytecode = try a.alignedAlloc(u8, .of(u32), code.?.GetBufferSize());
@@ -120,7 +120,7 @@ const Table = struct {
                 const of = if (is.elements > 1) try std.fmt.allocPrint(t.a, "{s}[{d}]", .{ name, e }) else name;
                 const full = if (of.len == 0) t.nameAt(t.int(u32, at)) else try std.fmt.allocPrint(t.a, "{s}.{s}", .{ of, t.nameAt(t.int(u32, at)) });
                 try t.add(full, t.int(u32, at + 4), kind, next, end);
-            };
+            }
             return;
         }
         if (next.* >= end) return;

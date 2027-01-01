@@ -1,14 +1,14 @@
-//! Marks threads handing a call to a task, so hooks they hit run directly. No thread-locals, as those can hit hooks too.
+//! Threads handing a call to a task, so hooks they hit run directly. Thread-locals could hit hooks too.
 const os = @import("lib_os");
 
 const Slot = os.atomic.Value(u32);
 
-/// Thread ids, each within `reach` of where it hashes to.
+/// Thread ids, each within `reach` slots of its hash.
 var slots: [256 + reach]Slot = @splat(.init(0));
 
 const reach = 8;
 
-/// Claims a slot for this thread until `leave`. Null if it has one or they're all taken.
+/// A slot for this thread until `leave`. Null if it has one or none are free.
 pub fn enter() ?*Slot {
     const id = os.thread.currentId();
     const near = nearOf(id);
@@ -22,7 +22,7 @@ pub fn leave(s: *Slot) void {
 }
 
 fn nearOf(id: u32) *[reach]Slot {
-    // Windows' ids are multiples of 4
+    // Thread ids are multiples of 4
     return slots[(id >> 2) % (slots.len - reach) ..][0..reach];
 }
 

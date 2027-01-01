@@ -1,19 +1,19 @@
-//! How calls get from a hook's stub to the router and back on x86.
+//! Gets calls from a hook's stub to the router and back on x86.
 
 const std = @import("std");
 const Cpu = @import("host_asm").Cpu;
 const context = @import("context.zig");
 
-/// The call's registers, then the result's. Above it are the stub's hook and the return address.
+/// The call's registers, then the result's. The stub's hook and return address follow.
 pub const Frame = extern struct {
     xmm: [8][16]u8 align(4),
 
-    /// On the thread's SEH chain while the call's in, so an exception leaving it is seen.
+    /// On the SEH chain during the call, to see it unwind.
     seh_next: usize,
 
     seh_handler: usize,
 
-    /// What the detour took off the stack, as stdcall does.
+    /// Bytes the detour popped, as stdcall does.
     popped: u32,
 
     /// What it left in ST0, if `has_st0`.
@@ -27,7 +27,6 @@ pub const Frame = extern struct {
     hook: usize,
     caller: usize,
 
-    /// Where its stack arguments start.
     pub fn args(f: *const Frame) usize {
         return @intFromPtr(f) + @sizeOf(Frame);
     }
@@ -42,22 +41,21 @@ comptime {
 const nop2 = [_]u8{ 0x66, 0x90 };
 const nop3 = [_]u8{ 0x0F, 0x1F, 0x00 };
 
-/// What code others may hook starts with: more than any jump of theirs takes, and nothing they'd follow to where it leads now, neither
-/// in what they move nor where they come back.
+/// Code others may hook. Longer than any jump they'd write, with none for them to follow.
 pub const lead = nop3 ++ nop3 ++ nop2;
 
 pub const stub_len = 44;
 
-/// What a stub starts with: `push hook`, a lead, `jmp [common]`, then `original`'s `jmp [next]`.
+/// The start of a stub: `push hook`, a lead, `jmp [common]`, then `original`'s `jmp [next]`.
 const original_offset = 16;
 
-/// What `common` is set to once the hook's gone: `lea esp, [esp+4]`, which keeps the flags, then `jmp [next]`.
+/// `common` once the hook is gone: `lea esp, [esp+4]`, which leaves the flags, then `jmp [next]`.
 pub const pass_offset = 24;
 
 pub const common_cell = 36;
 pub const next_cell = 40;
 
-/// Where the cells start. Only code's before it.
+/// Cells start here. Only code comes before.
 pub const code_len = common_cell;
 
 /// `at` is where it runs.
@@ -77,12 +75,11 @@ pub fn writeStub(dest: *[stub_len]u8, at: usize, hook: usize, common: usize, nex
     std.mem.writeInt(u32, dest[next_cell..][0..4], next, .little);
 }
 
-/// What a detour calls to carry on, in the stub at `stub`.
 pub fn originalIn(stub: usize) usize {
     return stub + original_offset;
 }
 
-// A hook's first word counts the calls in it, checked before it's freed
+// First the count of calls in it, checked before freeing
 comptime {
     asm (
         \\.text
@@ -134,7 +131,7 @@ comptime {
         \\add esp, 152
         \\pop eax; pop ecx; pop edx
         \\ret
-        // Handled, so back to the caller, taking what the detour did off the stack
+        // Pops what the detour popped
         \\.Lwraith_hook_handled:
         \\cmp word ptr [esp + 150], 0
         \\je .Lwraith_hook_no_float
@@ -151,7 +148,7 @@ comptime {
         \\pop ecx
         \\ret
         \\
-        // An exception's leaving the call. Listed, or Windows won't call it in an MSVC build
+        // Without safeseh, Windows won't call it in an MSVC build
         \\.safeseh _wraith_hook_unwinding
         \\_wraith_hook_unwinding:
         \\jmp dword ptr [_wraith_hook_unwound]
@@ -171,7 +168,7 @@ comptime {
         \\mov ebx, esp
         \\mov esi, [ebx + 164]
         \\lock inc dword ptr [esi]
-        // The game may be in the middle of x87 maths, so calls get an empty FPU with the same rounding
+        // The game may be mid x87 maths, so calls get an empty FPU with the same rounding
         \\sub esp, 108
         \\fnsave [esp]
         \\fldcw [esp]
@@ -184,7 +181,7 @@ comptime {
         \\frstor [edi]
         \\lock dec dword ptr [esi]
         \\mov esp, ebx
-        // Where it continues, for the `ret`
+        // For the `ret`
         \\mov [esp + 164], eax
         \\movdqu xmm0, [esp + 0];   movdqu xmm1, [esp + 16]
         \\movdqu xmm2, [esp + 32];  movdqu xmm3, [esp + 48]
@@ -227,7 +224,6 @@ comptime {
         \\mov eax, esp
         \\sub eax, esi
         \\mov [ebx + 136], eax
-        // Whether it left a result in ST0
         \\fxam
         \\fnstsw ax
         \\and eax, 0x4500
@@ -251,7 +247,6 @@ comptime {
     );
 }
 
-/// Where a detour with a context gets its arguments.
 pub const Plan = struct {
     ecx: Source = .keep,
     edx: Source = .keep,
@@ -259,7 +254,7 @@ pub const Plan = struct {
     /// A word put into the stack arguments.
     insert: ?struct { at: u32, from: Source } = null,
 
-    /// The callee takes its arguments off the stack, so the detour takes one more word.
+    /// The callee pops, so the detour pops one more word.
     pops: bool,
 };
 
@@ -276,7 +271,7 @@ pub fn plan(shape: context.Shape) error{Unsupported}!Plan {
     };
 }
 
-/// The first two words that fit go in ECX and EDX, a hidden pointer first.
+/// The first two words that fit go in ECX and EDX, result pointer first.
 fn fastcall(params: []const context.Value, hidden: bool) Plan {
     var p: Plan = .{ .pops = true };
     const first = fitting(params, 0) orelse {
@@ -284,7 +279,7 @@ fn fastcall(params: []const context.Value, hidden: bool) Plan {
         return p;
     };
     if (hidden) {
-        // ECX keeps the pointer, and what was in EDX goes on the stack
+        // ECX keeps the pointer, and EDX's value moves to the stack
         p.edx = .value;
         p.insert = .{ .at = words(params[0..first], null), .from = .edx };
         return p;
@@ -301,16 +296,16 @@ fn fitting(params: []const context.Value, from: usize) ?usize {
     return null;
 }
 
-/// Stack words `params` take, but `skip`, which is in a register.
+/// Stack words, without `skip`, which is in a register.
 fn words(params: []const context.Value, skip: ?usize) u32 {
     var n: u32 = 0;
     for (params, 0..) |v, i| if (i != skip) {
         n += @max(1, (v.size + 3) / 4);
-    };
+    }
     return n;
 }
 
-/// `f` and its stack arguments with `value` put in. Gives the stack arguments' count.
+/// Copies the arguments with `value` inserted. Returns the stack argument count.
 pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, p: Plan, out: *Frame, out_args: []usize) usize {
     out.* = f.*;
     if (pick(f, p.ecx, value)) |x| out.ecx = x;
@@ -326,7 +321,7 @@ pub fn shift(f: *const Frame, args: [*]const usize, count: usize, value: usize, 
     return count + 1;
 }
 
-/// Puts the detour's result back in `f`, less the word put in if it pops.
+/// Copies the result back, without the inserted word if it pops.
 pub fn unshift(f: *Frame, from: *const Frame, p: Plan) void {
     f.eax = from.eax;
     f.edx = from.edx;
@@ -344,7 +339,7 @@ fn pick(f: *const Frame, s: Source, value: usize) ?u32 {
     };
 }
 
-/// The hook of the call an exception's leaving, from what its handler is given.
+/// The hook whose call is being unwound, from its handler's frame.
 pub fn unwoundHook(established: usize) usize {
     return @as(*const usize, @ptrFromInt(established + 164 - 128)).*;
 }

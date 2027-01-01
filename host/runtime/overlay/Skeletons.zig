@@ -151,7 +151,7 @@ pub fn draw(s: *Skeletons, w: *World, bones: []const W.Bone, pose: []const math.
         all += long;
         squared += long * long;
         order.appendAssumeCapacity(.{ .bone = @intCast(i), .away = w.from.distance(d.at(on).lerp(d.at(i), 0.5)) });
-    };
+    }
     // By its long bones, however many small ones it has
     if (all > 0) d.thick = squared / all * 0.045;
     std.mem.sortUnstable(@typeInfo(Order.Slice).pointer.child, order.items, {}, struct {

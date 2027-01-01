@@ -1,4 +1,4 @@
-//! Tasks as fibers behind a `std.Io`. Generic, knows nothing about Wraith.
+//! Tasks as fibers behind a `std.Io`. Knows nothing about Wraith.
 
 pub const Fibers = @import("Fibers.zig");
 

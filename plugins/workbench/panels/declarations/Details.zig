@@ -224,7 +224,7 @@ pub fn build(x: *Details, in: Ui.View, listed: *const Listing) !void {
     const place = if (outline) |o| (if (words.hasFields(o.kind)) x.placeOf() catch null else null) else null;
     if (outline) |o| if (info.origin == .runtime and hasStatics(o)) {
         tools.with(.{ .key = .from("statics"), .size = .small, .tip = .from("Finds its statics. May run the class's static constructor") }).button("Read statics", .init(x, wantStatics));
-    };
+    }
     try x.about(&f, place, outline);
     f.room("Filter").with(.{ .key = .from("filter"), .grow = 1, .tip = .from("Shows only fields, members and functions with names like this") }).field("Name", x.filter.get(), .init(x, typeFilter), .none, .none);
     x.rows.filter = x.filter.get();
@@ -309,7 +309,7 @@ fn about(x: *Details, f: *const Facts, place: ?*Place, outline: ?W.TypeOutline) 
         const is_typed = x.typing == size_key;
         const size = f.room("Size").with(.{ .key = .from("size"), .grow = 1, .tip = .from("Size in bytes, with padding") });
         size.field("", if (is_typed) x.typed.get() else units.say(f.a, "0x{X}", .{now}), .init(x, typeSize), .none, .init(x, done));
-    };
+    }
     if (place) |p| {
         x.look(p, false) catch {};
         const row = f.room("Address");
@@ -434,7 +434,7 @@ fn value(x: *Details, a: std.mem.Allocator, ui: Ui.View, row: Rows.Row) !void {
     const said = x.rows.valueOf(row, a) catch return ui.with(.{ .tone = .quiet }).text("can't be read");
     if (Rows.isNamed(row)) if (x.rows.numberOf(row)) |now| {
         return ui.with(.{ .grow = 1, .size = .small }).find("", said, now, try handlers.offered(a, choices, .{ x, row.key }), try handlers.found(a, choose, .{ x, row.key }));
-    } else |_| {};
+    } else |_| {}
     const known = row.value != null or row.at != null;
     const tone: Ui.Tone = if (!known or row.what == .gap) .quiet else if (row.value != null or row.slot.isNumber()) .plain else .soft;
     ui.with(.{ .tone = tone }).text(said);

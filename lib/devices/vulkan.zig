@@ -54,7 +54,7 @@ pub const Instance = struct {
         for ([_]bool{ options.color_spaces, options.names }, [_][*:0]const u8{ Vk.VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, Vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME }) |on, name| if (on) {
             extensions[count] = name;
             count += 1;
-        };
+        }
         var info: Vk.VkInstanceCreateInfo = .{
             .pApplicationInfo = &app,
             .enabledExtensionCount = count,
@@ -99,7 +99,7 @@ pub const Instance = struct {
         var dynamic: Vk.VkPhysicalDeviceDynamicRenderingFeatures = .{ .dynamicRendering = 1 };
         for (more) |name| if (std.mem.orderZ(u8, name.?, Vk.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) == .eq) {
             info.pNext = &dynamic;
-        };
+        }
         var device: Vk.VkDevice = undefined;
         try check(i.fns.vkCreateDevice(gpu, &info, null, &device));
         return device;

@@ -273,7 +273,7 @@ fn drawRow(p: *Hex, code: Code, g: Grid, y: f32, address: usize, text: u32) void
         if (p.half) |high| if (one == p.picked.at) {
             _ = code.say(hex, y, row_h, colors.accentLight, units.say(a, "{X}_", .{high}));
             continue;
-        };
+        }
         if (i >= got.len) {
             _ = code.say(hex, y, row_h, colors.mute, "??");
             continue;

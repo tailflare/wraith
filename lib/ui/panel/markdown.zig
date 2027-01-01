@@ -182,7 +182,7 @@ fn strip(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) error{
             try out.appendSlice(a, line[i + 1 .. mid]);
             i = end + 1;
             continue;
-        };
+        }
         if (std.mem.startsWith(u8, line[i..], "**") or std.mem.startsWith(u8, line[i..], "__")) {
             i += 2;
             continue;

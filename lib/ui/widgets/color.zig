@@ -110,7 +110,7 @@ fn picker(w: *Widgets, id: c.ImGuiID, r: Rect, now: Color, differ: bool, is_hdr:
     if (is_hdr) if (brightness(w, .{ .x = r.x, .y = bar.bottom() + 2 * edge + number_h, .w = r.w, .h = number_h }, m, base, differ)) |x| if (to == null) {
         to = x;
         typed = w.typed;
-    };
+    }
     if (to != null) w.typed = typed;
     return to;
 }

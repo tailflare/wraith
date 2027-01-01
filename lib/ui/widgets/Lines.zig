@@ -221,7 +221,7 @@ fn before(l: *const Lines) Before {
     var b: Before = .{ .time = if (l.times) time_w else 0, .level = level_w, .from = from };
     for ([_]*usize{ &b.time, &b.level, &b.from }) |part| if (l.across < b.all() + least) {
         part.* = 0;
-    };
+    }
     return b;
 }
 

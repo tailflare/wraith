@@ -195,7 +195,7 @@ fn find(f: *Finder) !void {
     for (f.places) |*one| try f.add(text, one.name, .place, .{ .place = one });
     for (declarations.listed.sources.items) |s| for (s.all) |*one| {
         try f.add(text, one.name.slice(), if (s.info.origin == .wraith) .wraiths else .declared, .{ .declared = .{ .from = &s.info, .is = one } });
-    };
+    }
     if (f.addressed(text)) |address| {
         const name = try std.fmt.allocPrint(f.arena.allocator(), "0x{X}", .{address});
         const runs = if (f.b.shared.api.memory().regionAt(address)) |region| region.executable else |_| false;

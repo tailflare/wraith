@@ -76,7 +76,7 @@ pub fn foldersShared(x: []const u8, y: []const u8) usize {
         while (in_y.next()) |other| if (std.ascii.eqlIgnoreCase(folder, other)) {
             count += 1;
             break;
-        };
+        }
     }
     return count;
 }

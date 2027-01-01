@@ -1,4 +1,4 @@
-//! What a chain of hooks is on: a patch that jumps through a cell, or a function pointer. One store switches hooks.
+//! A patch that jumps through a cell, or a function pointer, with a chain of hooks. One store switches hooks.
 
 const Target = @This();
 
@@ -14,14 +14,14 @@ const returns = @import("returns.zig");
 
 const log = std.log.scoped(.hook);
 
-/// Code, which fn, mid and inject hooks share, or a function pointer.
+/// Code, for function, mid and inject hooks, or a function pointer.
 pub const Kind = enum { code, slot };
 
 kind: Kind,
 address: usize,
 id: u64 = 0,
 
-/// Where calls go first: the newest hook's stub, or `bottom` with none.
+/// The newest hook's stub, or `bottom` if there are none.
 cell: *atomic.Value(usize),
 
 /// The end of the chain: the trampoline, or what the slot held.
@@ -30,13 +30,13 @@ bottom: usize,
 /// Oldest first.
 hooks: std.ArrayList(*Hook) = .empty,
 
-/// Hooks taken out whose calls are waited for, which still reach its code.
+/// Removed hooks whose calls haven't finished, and may still reach its code.
 leaving: std.ArrayList(*Hook) = .empty,
 
-/// Where a replacing hook continues: just past the code, or in the trampoline if the patch covered more.
+/// Just past the code, or in the trampoline if the patch covered more.
 resume_addr: usize = 0,
 
-/// A function's `[lead | jump through cell | cell | trampoline]`.
+/// For code, laid out as `[lead | jump through cell | cell | trampoline]`.
 place: ?mem.Placement = null,
 
 claimed: ?*mem.claims.Claim = null,
@@ -45,7 +45,7 @@ stolen_len: u8 = 0,
 patch_bytes: [asm_.max_jmp_len]u8 = @splat(0),
 original_bytes: [relocate.max_stolen_bytes]u8 = @splat(0),
 
-/// The lead, the jump through the cell and the cell, before the trampoline.
+/// Room for the lead, the jump and the cell, before the trampoline.
 const head_room = 32;
 
 const jump_offset = gate.lead.len;
@@ -92,7 +92,7 @@ pub fn createCode(gpa: std.mem.Allocator, address: usize, replace: u8, owner: []
     return t;
 }
 
-/// Places its code and moves the instructions the patch covers there.
+/// Allocates its code and moves the instructions the patch covers there.
 fn moveOut(address: usize, replace: u8, only_near: bool, owner: []const u8) !struct { mem.Placement, relocate.RelocateResult } {
     var place = try mem.Placement.place(.{ .target = address, .code = head_room + trampolineRoom(address, replace), .only_near = only_near, .owner = owner });
     errdefer place.free();
@@ -111,12 +111,11 @@ pub fn createSlot(gpa: std.mem.Allocator, address: usize) !*Target {
     return t;
 }
 
-/// What calls reach first now.
 pub fn head(t: *const Target) usize {
     return t.cell.load(.acquire);
 }
 
-/// `error.TargetModified` if a slot doesn't hold `old`: someone else swapped it.
+/// `error.TargetModified` if a slot doesn't hold `old`, as someone else changed it.
 pub fn setHead(t: *Target, old: usize, new: usize) !void {
     switch (t.kind) {
         .code => t.cell.store(new, .release),
@@ -124,7 +123,7 @@ pub fn setHead(t: *Target, old: usize, new: usize) !void {
     }
 }
 
-/// Frees a function's code that was never patched in.
+/// Frees a target whose patch was never applied.
 pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
     if (t.place) |*place| place.free();
     if (t.claimed) |c| mem.claims.drop(c);
@@ -133,7 +132,7 @@ pub fn discard(t: *Target, gpa: std.mem.Allocator) void {
     gpa.destroy(t);
 }
 
-/// Restores the function and frees it all, once it has no hooks. False if it has to stay patched, with nothing freed.
+/// Call once it has no hooks. False if it has to stay patched, with nothing freed.
 pub fn destroy(t: *Target, gpa: std.mem.Allocator) bool {
     std.debug.assert(t.hooks.items.len == 0);
     if (t.place != null and !t.unpatch()) return false;
@@ -154,7 +153,6 @@ pub fn destroy(t: *Target, gpa: std.mem.Allocator) bool {
     return true;
 }
 
-/// Bytes it overwrites. For a slot, the pointer.
 pub fn patchedRange(t: *const Target) os.freeze.CodeRange {
     return .{ .start = t.address, .len = if (t.kind == .slot) @sizeOf(usize) else t.stolen_len };
 }
@@ -178,7 +176,7 @@ pub fn patch(t: *Target) !void {
     unlocked.write(t.address, t.patch_bytes[0..t.patch_len]);
 }
 
-/// False if its code has to stay, like when someone patched over it or in it. The cell leads to the original, so that works.
+/// False if its code has to stay, like when someone else patched it. The cell still leads to the original.
 fn unpatch(t: *Target) bool {
     var ours = true;
     {
@@ -199,7 +197,7 @@ fn stuck(t: *const Target, err: anyerror) bool {
     return false;
 }
 
-/// Whether the jumps to the cell are as we wrote them: the function's, any relay's and its code's.
+/// All jumps to the cell are still as we wrote them: in the function, any relay and our code.
 fn isIntact(t: *const Target) bool {
     const place = &t.place.?;
     return std.mem.eql(u8, t.bytes(t.patch_len), t.patch_bytes[0..t.patch_len]) and
@@ -211,7 +209,7 @@ fn bytes(t: *const Target, len: usize) []const u8 {
     return at[0..len];
 }
 
-/// Freezes other threads once none are partway through the patched bytes. At their start is fine.
+/// Freezes other threads once none are partway through the patched bytes. Being at the first byte is fine.
 fn freezePatched(t: *const Target) !os.freeze.Frozen {
     const patched = t.patchedRange();
     return os.freeze.threads(std.heap.page_allocator, .{
@@ -219,7 +217,7 @@ fn freezePatched(t: *const Target) !os.freeze.Frozen {
     });
 }
 
-/// Freezes other threads once none are in our code or would return there.
+/// Freezes other threads once none are in our code or will return to it.
 fn freezeLeft(t: *const Target) !os.freeze.Frozen {
     const placed = t.placedRanges();
     const back = returns.in(t.place.?.code[head_room..]);
@@ -229,7 +227,7 @@ fn freezeLeft(t: *const Target) !os.freeze.Frozen {
     });
 }
 
-/// Room for the relocated instructions, sized as if placed far away where they grow the most.
+/// Sized as if placed far away, where instructions grow the most.
 fn trampolineRoom(address: usize, replace: u8) usize {
     var scratch: [512]u8 = undefined;
     const far_away = if (asm_.near_reaches_all) address else address ^ (@as(usize, 1) << 44);
@@ -237,6 +235,6 @@ fn trampolineRoom(address: usize, replace: u8) usize {
         const rel = relocate.buildTrampoline(address, @max(min, replace), far_away, &scratch) catch continue;
         return std.mem.alignForward(usize, rel.trampoline_len, 16);
     }
-    // It won't build, and `createCode` will say why
+    // It can't be built, and `createCode` will say why
     return scratch.len;
 }

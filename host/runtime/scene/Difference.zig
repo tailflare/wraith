@@ -70,7 +70,7 @@ fn move(x: dyn.Value, from: dyn.Value, to: dyn.Value) dyn.Value.Error!void {
             for (fields, 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) if (inOf(x, f)) |r| {
                 const n: u32 = @intCast(i);
                 try inAxes(try x.field(n), try from.field(n), try to.field(n), try x.field(r), try to.field(r));
-            };
+            }
         },
         else => {},
     }
@@ -93,7 +93,7 @@ fn follow(x: dyn.Value, from: dyn.Value, to: dyn.Value, dragged: bool, said: []c
             var n = try x.float() + (try to.float() - try from.float());
             if (x.unit.attribute(said, "Wraith.Range")) |r| if (Field.number(r, 0)) |least| if (Field.number(r, 1)) |most| {
                 n = std.math.clamp(n, @as(@TypeOf(n), @floatCast(least)), @as(@TypeOf(n), @floatCast(most)));
-            };
+            }
             try x.setFloat(n);
         },
         .int => if (dragged) try move(x, from, to) else put(x, to),
@@ -126,7 +126,7 @@ fn inOf(x: dyn.Value, f: Unit.Field) ?u32 {
     const all = x.fields() catch return null;
     for (all, 0..) |r, i| if (r.only.contains(x.variant) and r.type != null and std.mem.eql(u8, r.name, named.fields[0])) {
         return if (isNamed(x.unit, r.type.?, "Wraith.Math.Quatf") or isNamed(x.unit, r.type.?, "Wraith.Math.Quatd")) @intCast(i) else null;
-    };
+    }
     return null;
 }
 

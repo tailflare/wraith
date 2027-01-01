@@ -63,7 +63,7 @@ fn draw(p: *Game, d: Ui.Draw, all: Vec2f) void {
         if (r.shown and shown.mouse.pressed) if (Texture.partOf(shown.mouse.at, shown.at, shown.size)) |spot| {
             r.clicked = spot;
             p.shared.raise = r.page;
-        };
+        }
     }
     for (p.lines, 0..) |line, i| {
         const y = room.y + 4 + @as(f32, @floatFromInt(i)) * row_h;

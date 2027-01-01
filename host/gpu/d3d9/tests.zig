@@ -1,4 +1,4 @@
-//! What's recorded of D3D9 devices of our own, as if they were a game's.
+//! Tests recording on our own D3D9 devices, as if they were a game's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,7 +23,6 @@ const cleared: u32 = 0xFF00FF00;
 /// ps_2_0: dcl t0.xy, dcl_2d s1, texld r0, t0, s1, mov oC0, r0
 const samples = [_]u32{ 0xFFFF0200, 0x0200001F, 0x80000000, 0xB0030000, 0x0200001F, 0x90000000, 0xA00F0801, 0x03000042, 0x800F0000, 0xB0E40000, 0xA0E40801, 0x02000001, 0x800F0800, 0x80E40000, 0x0000FFFF };
 
-/// A triangle over all of the frame, whose pixels are its texture's.
 const Game = struct {
     d: devices.d3d9.Device,
     observer: *Observer,
@@ -36,7 +35,7 @@ const Game = struct {
         errdefer d.destroy();
         var params: D.D3DDEVICE_CREATION_PARAMETERS = .{};
         _ = d.device.GetCreationParameters(&params);
-        // The runner's may have no GPU
+        // The test machine may have no GPU
         if (params.DeviceType != .D3DDEVTYPE_HAL) return error.SkipZigTest;
         const observer: *Observer = try .create(testing.allocator);
         observer.d3d9.step(d.device);
@@ -107,7 +106,6 @@ const Game = struct {
         try check(d.EndScene());
     }
 
-    /// Into the frame, and gives a pixel of it.
     fn drawn(g: *Game) !u32 {
         try g.d.paint(.{ 0, 1, 0, 1 });
         try g.draw();
@@ -128,7 +126,6 @@ const Game = struct {
         one.* = try replaced.add(@intFromPtr(g.texture), source);
     }
 
-    /// The texture that's set, and whether it's the game's.
     fn isTheirs(g: *Game) !bool {
         var now: ?*D.IDirect3DBaseTexture9 = null;
         try check(g.d.device.GetTexture(1, @ptrCast(&now)));
@@ -170,7 +167,6 @@ test "D3D9's textures and shaders are listed until they're freed, with how often
     const s = try g.shader(g.ps);
     try testing.expectEqual([2]u32{ 1, 1 }, [2]u32{ s.uses, s.draws.get().? });
 
-    // Nor are they counted once they needn't be
     root.counting.store(false, .monotonic);
     g.step();
     _ = try g.drawn();
@@ -236,7 +232,6 @@ test "a marked D3D9 texture or shader is drawn flat, or not at all, and a replac
     for ([_]bool{ false, true }) |ex| {
         var g: Game = try .init(ex);
         defer g.deinit();
-        // Never again after this
         try g.bind();
         var one: ?*Replaced.One = null;
         const texture: root.Marked = .{ .what = .texture, .handle = @intFromPtr(g.texture), .how = .highlight };
@@ -457,7 +452,6 @@ test "what a D3D9 frame reads is copied as each draw finds it" {
             for ([_]u32{ 0xFFFF0000, 0xFF0000FF }, [_]*D.IDirect3DSurface9{ surface, back }) |pixel, to| {
                 try g.fill(pixel);
                 try check(g.d.device.SetRenderTarget(0, to));
-                // The second finds it as it was
                 for (0..2) |_| try g.draw();
             }
             g.step();

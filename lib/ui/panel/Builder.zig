@@ -188,7 +188,7 @@ pub fn corner(v: *Builder) Ui.View {
     const in = v.inside(.corner);
     if (small) if (v.n.corner) |n| {
         n.tool = true;
-    };
+    }
     return in;
 }
 

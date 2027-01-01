@@ -82,7 +82,7 @@ pub fn in(o: *Layers, a: std.mem.Allocator, layer: W.OverlayLayer) error{OutOfMe
     for (o.drawers.items) |x| if (x.layer == layer) {
         out[n] = x.id;
         n += 1;
-    };
+    }
     return out[0..n];
 }
 
@@ -114,7 +114,7 @@ pub fn draw(o: *Layers, id: u32, on: Ui.Draw, size: Vec2f) void {
         for (o.drawers.items) |x| if (x.id == id) {
             x.thing.ref();
             break :found x;
-        };
+        }
         break :found null;
     };
     if (x) |d| {
@@ -132,7 +132,7 @@ pub fn drawWorld(o: *Layers, id: u32, on: Ui.Draw, place: Place) void {
         for (o.worlds.items) |x| if (x.id == id) {
             x.thing.ref();
             break :found x;
-        };
+        }
         return;
     };
     defer x.thing.unref();
@@ -280,7 +280,7 @@ pub const World = struct {
         for (0..8) |i| for (0..3) |axis| {
             const bit = @as(usize, 1) << @intCast(axis);
             if (i & bit == 0) w.line(corner(min, max, i), corner(min, max, i | bit), color, thickness);
-        };
+        }
     }
 
     /// A bit of `i` for each axis it's at the far end of.

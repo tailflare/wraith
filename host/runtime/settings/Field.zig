@@ -81,7 +81,7 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
             if (!is_float) if (u.attribute(x.attributes, "Wraith.Choices")) |c| {
                 try out.numbered(a, c);
                 return out;
-            };
+            }
             out.kind = .number;
             if (u.attribute(x.attributes, "Wraith.Range")) |r| {
                 out.min = number(r, 0);

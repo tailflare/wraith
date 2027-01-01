@@ -1,4 +1,4 @@
-//! Picks the backend. Only this module looks at `native`.
+//! Only this module uses `native`.
 
 const builtin = @import("builtin");
 

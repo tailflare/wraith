@@ -1,4 +1,4 @@
-//! Tests reading an OpenGL game's textures, and what's put back after.
+//! Tests reading an OpenGL game's textures, and that its state is put back.
 
 const std = @import("std");
 const Game = @import("lib_devices").Game;
@@ -44,7 +44,7 @@ test "an OpenGL game's textures read back, with what it had set as it was" {
     try testing.expectEqual([3]u32{ names[1], 40, 8 }, [3]u32{ calls.integer(Gl.GL_TEXTURE_BINDING_2D), calls.integer(Gl.GL_PACK_ROW_LENGTH), calls.integer(Gl.GL_PACK_ALIGNMENT) });
     try testing.expectEqual(0, gl("glGetError")());
 
-    // Named, but never made
+    // Named, but never filled
     var why: root.Unsupported = .not_2d;
     try testing.expectError(error.Unsupported, root.Reading.now(a, reader, .{ .handle = names[1], .states = .{ .all = .{ .access = 0 } } }, .{}, &why));
     try testing.expectEqual(.empty, std.meta.activeTag(why));

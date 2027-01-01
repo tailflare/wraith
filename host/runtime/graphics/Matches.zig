@@ -1,4 +1,4 @@
-//! Images shown in place of every texture with one `TextureId`, as each is filled.
+//! Images that replace textures by `TextureId`, as each is filled.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,25 +23,24 @@ const Replaced = host_gpu.Replaced;
 const log = std.log.scoped(.graphics);
 const gpa = usage.heap.named("images");
 
-/// How long a frame reads textures for, though it always reads one.
+/// A frame's time for reading textures. Always reads at least one.
 const reading_ns = 4 * std.time.ns_per_ms;
 
-/// For `wants`. Never held while an API's called.
+/// For `wants`. Never held in an API call.
 lock: os.sync.Mutex = .{},
 
 wants: std.ArrayList(*Want) = .empty,
 
-/// `Textures.identified` as `wants` were last gone through.
+/// `Textures.identified` when `wants` was last checked.
 looked: u32 = 0,
 
-// Reused, render thread only
+// Reused. Render thread only
 unread: std.ArrayList(Textures.Version) = .empty,
 found: std.ArrayList(Textures.Version) = .empty,
 
-/// Those on their way.
 started: std.ArrayList(One) = .empty,
 
-/// Those that are there, for `telling` while `is_telling`.
+/// Finished reads, for `telling` while `is_telling`.
 told: std.ArrayList(One) = .empty,
 is_telling: os.atomic.Value(bool) = .init(false),
 telling: Fibers.Group = .{},
@@ -55,7 +54,7 @@ pub fn deinit(m: *Matches) void {
     m.told.deinit(gpa);
 }
 
-/// Before the game's device goes.
+/// Call before the game's device is destroyed.
 pub fn letGo(m: *Matches, fibers: *Fibers) void {
     m.telling.wait(fibers);
     for (m.started.items) |x| x.reading.drop();
@@ -83,10 +82,10 @@ pub fn step(m: *Matches, g: *Graphics, f: *const presents.Frame) void {
     m.looked = identified;
 }
 
-/// How many are read at once at most.
+/// Most textures read at once.
 const most_started = 64;
 
-/// Has those that are done told, and starts some of `unread`.
+/// Identifies read textures, and starts reading `unread`.
 fn readNew(m: *Matches, g: *Graphics, seen: *Textures, began: u64) void {
     if (!m.is_telling.load(.acquire)) {
         m.told.clearRetainingCapacity();
@@ -122,7 +121,7 @@ fn isAmong(all: []const One, at: Textures.Version) bool {
     } else false;
 }
 
-/// Tells which `told` are, off the render thread.
+/// Identifies `told`, off the render thread.
 const Telling = struct {
     m: *Matches,
     g: *Graphics,
@@ -133,13 +132,12 @@ const Telling = struct {
     }
 };
 
-/// One that's being read to tell which it is.
 pub const One = struct {
     seen: *Textures,
     at: Textures.Version,
     reading: Reads.Reading,
 
-    /// Waits for it off the render thread, and drops it.
+    /// Waits off the render thread, and frees it.
     pub fn finish(x: One, g: *Graphics) Reads.Error!W.TextureId {
         const given = Reads.finish(g, x.reading, gpa) catch |err| {
             x.seen.identify(x.at, null);
@@ -152,7 +150,7 @@ pub const One = struct {
     }
 };
 
-/// Starts telling which texture `handle` is, in a draw phase.
+/// Starts identifying a texture, in a draw phase.
 pub fn start(g: *Graphics, handle: u64, why: *Reads.Unsupported) (Reads.Error || error{Freed})!One {
     const seen = g.textures() orelse return error.NoFrames;
     _, const at = seen.describe(handle) orelse return error.Freed;
@@ -163,7 +161,7 @@ fn idFrom(x: gpu.Read) W.TextureId {
     return .{ .hash = std.hash.XxHash3.hash(0, x.pixels), .size = .{ .width = x.width, .height = x.height }, .format = gpu.withSrgb(x.format, false) };
 }
 
-/// Which textures could be one of `wants`, so are worth reading.
+/// Textures worth reading for `wants`.
 const Wanted = struct {
     wants: []const *Want,
     api: W.GraphicsApi,
@@ -173,15 +171,15 @@ const Wanted = struct {
         return false;
     }
 
-    /// Whether one in the API's own `number` could be read as `format`.
+    /// Whether API format `number` could be read as `format`.
     fn canBe(x: Wanted, format: gpu.Format, number: u32) bool {
         const its = gpu.withSrgb(formatOf(x.api, number) orelse return x.api == .opengl, false);
-        // D3D9 draws what only the graphics card has to read it
+        // D3D9 draws textures only in video memory to read them, which changes the format
         return its == format or (x.api == .d3d9 and format == .b8g8r8a8_unorm and gpu.isCompressed(its));
     }
 };
 
-/// What one in the API's own `number` is read as. Null if it can't be, or that takes asking.
+/// What API format `number` is read as. Null if it can't be, or only the API knows.
 fn formatOf(api: W.GraphicsApi, number: u32) ?gpu.Format {
     return switch (api) {
         .d3d8, .d3d9 => (gpu.d3d9.format.Form.of(@fromBackingInt(@bitCast(number))) orelse return null).format,
@@ -205,7 +203,7 @@ pub const Want = struct {
 
     const Shown = struct { at: Textures.Version, one: *Replaced.One };
 
-    /// Takes its own reference to `source`.
+    /// Adds its own reference to `source`.
     pub fn create(things: *Things, seen: *Textures, id: W.TextureId, source: *Replaced.Source) error{ OutOfMemory, Closing }!Skry.Owned {
         const m = &things.display.graphics.matches;
         const w = try gpa.create(Want);
@@ -222,7 +220,7 @@ pub const Want = struct {
         return .from(w);
     }
 
-    /// Lets go of those that are freed or have been written since.
+    /// Drops textures freed or written since.
     fn tidy(w: *Want, seen: *Textures) void {
         var i: usize = 0;
         while (i < w.shown.items.len) {
@@ -230,17 +228,17 @@ pub const Want = struct {
         }
     }
 
-    /// Shows it in place of those found since.
+    /// Replaces textures found since.
     fn look(w: *Want, seen: *Textures, found: *std.ArrayList(Textures.Version)) void {
         found.clearRetainingCapacity();
-        // Else again next frame
+        // Try again next frame
         w.is_new = true;
         seen.listWith(gpa, found, w.id) catch return;
         for (found.items) |at| {
             if (w.has(at)) continue;
             w.shown.ensureUnusedCapacity(gpa, 1) catch return;
             const one = seen.replaced.add(at.handle, w.source) catch return;
-            // It can have been freed meanwhile
+            // The game may free it meanwhile
             if (seen.hasId(at, w.id)) w.shown.appendAssumeCapacity(.{ .at = at, .one = one }) else seen.replaced.remove(one);
         }
         w.is_new = false;

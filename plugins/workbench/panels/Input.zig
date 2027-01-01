@@ -282,7 +282,7 @@ fn said(a: std.mem.Allocator, mode: W.InputMode) ![]const u8 {
     }) |part| if (part[0]) {
         if (out.written().len > 0) try out.writer.writeAll(", ");
         try out.writer.writeAll(part[1]);
-    };
+    }
     return if (out.written().len > 0) out.written() else "nothing";
 }
 

@@ -11,12 +11,11 @@ const pages = @import("pages.zig");
 const caves = @import("caves.zig");
 const claims = @import("claims.zig");
 
-/// In the order they're tried.
+/// Tried in this order.
 pub const Tier = enum { near, far, cave, anywhere };
 
 pub const Tiers = std.EnumSet(Tier);
 
-/// How the target gets to the code.
 pub const Jump = enum {
     /// `jmp rel32`.
     near,
@@ -24,7 +23,7 @@ pub const Jump = enum {
     /// `jmp rel32` to a `jmp [pointer]` near the target, each in a cave.
     relay,
 
-    /// An absolute jump, which takes more bytes at the target.
+    /// Takes more bytes at the target.
     absolute,
 };
 
@@ -32,7 +31,6 @@ pub const Request = struct {
     /// Where the jump to the code is, or what the data's for. 0 is anywhere.
     target: usize = 0,
 
-    /// Bytes of code.
     code: usize = 0,
 
     /// Bytes of data, after the code.
@@ -40,26 +38,24 @@ pub const Request = struct {
 
     data_align: usize = 16,
 
-    /// Data placed before that the code reads, so it has to be in reach of it.
+    /// Placed data that the code has to reach.
     reach: []const usize = &.{},
 
-    /// More code near and cave spots have to reach, like other jumps to it or in place readers.
+    /// More code near and cave spots must reach, like other jumps or readers.
     points: []const usize = &.{},
 
-    /// Near spots try to reach the whole module first, since code all over it reads the data.
+    /// Code all over the module reads the data, so try spots that reach it all.
     wide: bool = false,
 
-    /// Whether the target jumps to the code. Slot stubs don't.
+    /// False for slot stubs.
     jump: bool = true,
 
-    /// Fails if it can't be in reach of the target.
     only_near: bool = false,
 
-    /// The plugin it's claimed for. Empty for Wraith's own.
+    /// Empty for Wraith.
     owner: []const u8 = "",
 };
 
-/// One of the things `placeGroup` puts side by side.
 pub const Part = struct {
     /// What jumps to it. 0 for data.
     target: usize = 0,
@@ -71,20 +67,18 @@ pub const Part = struct {
 pub const Group = struct {
     parts: []const Part,
 
-    /// What it should be near if no part jumps to it, like `Request.target`. 0 means its first reader.
+    /// For groups with no target, like `Request.target`. 0 means near its first reader.
     near: usize = 0,
 
-    /// Data placed before that its code reads.
+    /// Placed data that its code reads.
     reach: []const usize = &.{},
 
-    /// Code that reads its data in place, which near and cave spots have to reach too.
+    /// Code that reads its data, which near and cave spots must reach.
     readers: []const usize = &.{},
 
-    /// Like `Request.owner`.
     owner: []const u8 = "",
 };
 
-/// Empty if it didn't ask for any.
 code: []u8 = &.{},
 
 data: []u8 = &.{},
@@ -94,21 +88,21 @@ jump: Jump = .near,
 /// The cave for a `.relay` jump.
 relay: usize = 0,
 
-/// The code's arena, shared with the data if they fit together, then the data's, the relay's and its pointer's.
+/// For the code, data, relay and relay's pointer. Code and data share the first if they fit.
 held: [4]?*Arena = @splat(null),
 
 linked: bool = false,
 
-/// Of its code and data. A relay's and a cave's are their arenas'.
+/// For code and data. Relay and cave claims belong to their arenas.
 claimed: [2]?*claims.Claim = @splat(null),
 
 /// Tiers it may use. Tests narrow it to force one.
 pub var tiers: Tiers = .full;
 
-/// Whether far code may get a relay. Tests turn it off for an absolute jump.
+/// Tests turn this off to get an absolute jump.
 pub var relays: bool = true;
 
-/// `error.OutOfReach` if no tier it may use has room.
+/// `error.OutOfReach` if no allowed tier has room.
 pub fn place(request: Request) !Placement {
     lock.lock();
     defer lock.unlock();
@@ -125,7 +119,7 @@ pub fn groupSize(parts: []const Part) usize {
     return at;
 }
 
-/// Places `group`'s parts together, one Placement each in `out`. They can be freed separately.
+/// One Placement each in `out`, freed separately.
 pub fn placeGroup(group: Group, out: []Placement) !void {
     std.debug.assert(out.len == group.parts.len);
     if (group.parts.len == 0) return;
@@ -222,19 +216,19 @@ pub fn link(self: *Placement, target: usize, entry: usize) !arch.Jmp {
     return out;
 }
 
-/// How many bytes `link` writes at the target.
+/// Bytes `link` needs at the target.
 pub fn jumpLen(self: *const Placement) u8 {
     return if (self.jump == .absolute) arch.abs_jmp_len else arch.near_jmp_len;
 }
 
-/// Whether the relay's jump is as `link` wrote it, if it has one.
+/// As `link` wrote it, or there is no relay.
 pub fn isRelayIntact(self: *const Placement) bool {
     if (!self.linked) return true;
     const through = arch.encodeJmpThrough(self.relay, self.held[3].?.start).?;
     return std.mem.eql(u8, bytesAt(self.relay, through.len), &through);
 }
 
-/// Puts the relay's caves back. Takes no locks, so it's fine with threads frozen.
+/// Takes no locks, so it can run with threads frozen.
 pub fn unlink(self: *Placement) bool {
     if (!self.linked) return true;
     self.linked = false;
@@ -248,7 +242,7 @@ pub fn unlink(self: *Placement) bool {
     return restored;
 }
 
-/// Unlinks it too. Code there mustn't be running.
+/// Also unlinks it. The code must not be running.
 pub fn free(self: *Placement) void {
     _ = self.unlink();
     lock.lock();
@@ -283,7 +277,7 @@ pub fn placeRelay(from: usize, to: usize, owner: []const u8) !Placement {
     return p;
 }
 
-/// Whether we placed something there, like data that code has to reach.
+/// `addr` is in something we placed.
 pub fn holds(addr: usize) bool {
     lock.lock();
     defer lock.unlock();
@@ -291,7 +285,7 @@ pub fn holds(addr: usize) bool {
     return false;
 }
 
-/// A page or cave that's shared by several placements. Freed with the last one.
+/// A page or cave shared by placements. Freed with the last one.
 const Arena = struct {
     start: usize,
     len: usize,
@@ -299,7 +293,7 @@ const Arena = struct {
     refs: u32 = 0,
     tier: Tier,
 
-    /// A far page's zone, see `pages.zoneKey`.
+    /// See `pages.zoneKey`.
     zone: usize = 0,
 
     /// Null for a page, which only its parts claim.
@@ -311,7 +305,7 @@ const Arena = struct {
         /// Writable, with its old contents.
         cave: struct { saved: []u8, was: sys.memory.Protection = .read_execute },
 
-        /// What a relay's jump or pointer replaced. Written with `writeCode`, so protection doesn't change.
+        /// The replaced bytes. Written with `writeCode`, so the protection doesn't change.
         relay: [max_relay]u8,
     },
 
@@ -342,7 +336,7 @@ const Arena = struct {
             _ = arenas.swapRemove(i);
             if (arenas.items.len == 0) arenas.clearAndFree(gpa);
             break;
-        };
+        }
         switch (self.what) {
             .page => |p| pages.free(p),
             .cave => |c| {
@@ -361,13 +355,12 @@ const gpa = usage.heap.named("memory");
 var lock: sys.sync.Mutex = .{};
 var arenas: std.ArrayList(*Arena) = .empty;
 
-/// Caves are padding, so only small things go in one.
+/// Padding only fits small things.
 const max_cave = 1024;
 
-/// The longer of a relay's jump and pointer. They're apart, as some games only have short padding.
+/// The longer of its jump and pointer. They're apart, as some games only have short padding.
 const max_relay = @max(arch.jmp_through_len, @sizeOf(usize));
 
-/// What a spot has to be in rel32 reach of, all of it.
 const Span = struct {
     lo: usize = std.math.maxInt(usize),
     hi: usize = 0,
@@ -392,7 +385,7 @@ const Span = struct {
     }
 
     fn page(self: Span, len: usize) !?pages.Slice {
-        // Windows gives each its own 64 KB of space, so the rest is for what's placed later
+        // Windows allocates in 64 KB steps, so use the rest later
         const whole = std.mem.alignForward(usize, len, 1 << 16);
         return try pages.allocNearSpan(self.lo, self.hi +| 1, whole) orelse pages.allocNearSpan(self.lo, self.hi +| 1, len);
     }
@@ -404,7 +397,6 @@ fn reachSpan(r: Request) Span {
     return span;
 }
 
-/// Its reach, the target and its points.
 fn targetSpan(r: Request) Span {
     var span = reachSpan(r);
     span.add(r.target);
@@ -450,7 +442,7 @@ const Filter = struct {
     zone: ?usize = null,
 };
 
-/// Room in something we already hold that reaches `span`. Beside the data it reads first.
+/// Room that reaches `span` in an arena we have. Prefers the one with its data.
 fn reuse(r: Request, span: Span, filter: Filter) ?struct { *Arena, usize } {
     const layout = layoutOf(r);
     for ([_]bool{ true, false }) |beside| for (arenas.items) |a| {
@@ -459,7 +451,7 @@ fn reuse(r: Request, span: Span, filter: Filter) ?struct { *Arena, usize } {
         if (filter.zone) |z| if (a.zone != z) continue;
         if (beside != a.holdsAny(r.reach) or !span.reachedBy(a.start, a.len)) continue;
         if (a.take(layout.total, layout.alignment)) |at| return .{ a, at };
-    };
+    }
     return null;
 }
 
@@ -472,7 +464,7 @@ fn addPage(page: pages.Slice, tier: Tier, zone: usize) !*Arena {
     return arena;
 }
 
-/// Finds one with `findCave` and claims it, looking again if someone else just did.
+/// Claims it too. Looks again if someone claimed it first.
 fn claimCave(kind: claims.Kind, near: usize, len: usize, span: *const Span, target: usize, owner: []const u8) !?*claims.Claim {
     while (findCave(near, len, span, target)) |at| {
         return claims.add(kind, at, len, .of(owner)) catch |err| switch (err) {
@@ -506,7 +498,7 @@ fn addCave(claimed: *claims.Claim) !*Arena {
     return arena;
 }
 
-/// Protection is per page, so skip ones another cave already made writable.
+/// Protection is per page, so skip pages another cave made writable.
 fn makeWritable(at: usize, len: usize) !sys.memory.Protection {
     var was: ?sys.memory.Protection = null;
     var page = std.mem.alignBackward(usize, at, pages.size);
@@ -521,7 +513,7 @@ fn makeWritable(at: usize, len: usize) !sys.memory.Protection {
     return was.?;
 }
 
-/// Pages none of our other caves are on.
+/// Skips pages with our other caves.
 fn restoreProtection(at: usize, len: usize, was: sys.memory.Protection) void {
     var page = std.mem.alignBackward(usize, at, pages.size);
     while (page < at + len) : (page += pages.size) {
@@ -534,7 +526,7 @@ fn writableOn(page: usize) ?sys.memory.Protection {
     return null;
 }
 
-/// One in reach of `span` that isn't claimed, and not where the jump at `target` goes.
+/// Unclaimed, in reach of `span`, and not where the jump at `target` goes.
 fn findCave(near: usize, len: usize, span: *const Span, target: usize) ?usize {
     const Wanted = struct { span: *const Span, target: usize };
     const wanted: Wanted = .{ .span = span, .target = target };
@@ -603,7 +595,7 @@ fn placeFar(r: Request) !?Placement {
     return p;
 }
 
-/// Gives far code a relay near `target`, if there are caves for one.
+/// For far code, if there are caves for it.
 fn addRelay(p: *Placement, target: usize, owner: []const u8) !void {
     const none: Span = .{};
     const jump = try addCave(try claimCave(.relay, target, arch.jmp_through_len, &none, target, owner) orelse return);
@@ -672,7 +664,7 @@ const tests = struct {
         return s.reachedBy(a, 1);
     }
 
-    /// `mov eax, [rip+data]` then `ret`, on x64. A plain `mov eax, [data]` on x86.
+    /// `mov eax, [rip+data]`, `ret`. On x86, `mov eax, [data]`.
     fn writeReader(code: []u8, data: usize) void {
         const at = @intFromPtr(code.ptr);
         if (builtin.cpu.arch == .x86_64) {
@@ -821,7 +813,7 @@ const tests = struct {
             var code = try place(.{ .target = at, .code = 32, .reach = &.{where} });
             defer code.free();
             try testing.expect(reaches(@intFromPtr(code.code.ptr), where));
-            // Beside it, in the room its page had left
+            // Beside the data, in the rest of its page
             try testing.expectEqual(data.held[0], code.held[0]);
         }
     }
@@ -888,7 +880,7 @@ const tests = struct {
         try testing.expect(sys.memory.regionFrom(data).?.writable);
         @memset(p.data, 0x5A);
 
-        // It's reserved for us, and our own don't overlap
+        // The cave is claimed, and ours don't overlap
         if (findCave(at, 16, &.{}, at)) |other| try testing.expect(other + 16 <= start or other >= start + before.len);
         if (place(.{ .target = at, .data = 16 })) |placed| {
             var second = placed;

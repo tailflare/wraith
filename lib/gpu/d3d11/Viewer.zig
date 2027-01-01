@@ -25,13 +25,13 @@ const check = dxgi.check;
 const log = std.log.scoped(.graphics);
 const Viewer = @This();
 
-/// How many `tidy`s one that isn't shown stays open for.
+/// `tidy` calls an unused texture stays open for.
 const lasts_for = 120;
 
 on: On,
 vs: *D.ID3D11VertexShader,
 
-/// By `dxgi.Seen.Kind`'s texels, plain and then sampled.
+/// By the texel types of `dxgi.Seen.Kind`, plain and then multisampled.
 plains: [6]*D.ID3D11PixelShader,
 
 ps: *D.ID3D11PixelShader,
@@ -44,37 +44,36 @@ look: *D.ID3D11Buffer,
 about: *D.ID3D11Buffer,
 raster: *D.ID3D11RasterizerState,
 
-/// How cubes are sampled, smooth and then with sharp pixels.
+/// For cubes, smooth and then with sharp pixels.
 samplers: [2]*D.ID3D11SamplerState,
 
-/// A `Shaders.Range` for each channel of what was last measured.
+/// Each channel's `Shaders.Range`, from the last `measure`.
 ranges: *D.ID3D11Buffer,
 
 ranges_in: *D.ID3D11UnorderedAccessView,
 ranges_of: *View,
 
-/// Counts what this device is given.
 fence: d3d11.Fence,
 
-/// What the GPU may still read, till the fence's at `done`. Null before `tidy`.
+/// What the GPU may still read, until the fence reaches `done`. Null before `tidy`.
 reading: std.ArrayList(struct { it: *Shared, done: ?u64 = null }) = .empty,
 
-/// By its turn.
+/// By `Shared.turn`.
 opened: std.array_hash_map.Auto(u32, Opened) = .empty,
 
 pub const Opened = struct {
     texture: *Texture,
 
-    /// The copy it has, for one that's in memory.
+    /// The copy it has, if it came from memory.
     number: u32 = 0,
 
     view: ?*View = null,
     format: root.Dxgi = .DXGI_FORMAT_UNKNOWN,
 
-    /// What `view` is of, where its bits came as whole numbers.
+    /// The texture of `view`, if its bits came as whole numbers.
     cast: ?*Texture = null,
 
-    /// For those that came in halves.
+    /// For pixels that came in halves.
     joined: ?struct { halves: *View, texture: *Texture, target: *Target } = null,
 
     unused: u32 = 0,
@@ -150,7 +149,7 @@ pub fn init(on: On) Failure!Viewer {
 const ranges_desc: D.D3D11_BUFFER_DESC = .{ .ByteWidth = @sizeOf([4]Shaders.Range), .MiscFlags = .{ .D3D11_RESOURCE_MISC_BUFFER_STRUCTURED = true }, .StructureByteStride = @sizeOf(Shaders.Range) };
 
 pub fn deinit(v: *Viewer, a: std.mem.Allocator) void {
-    // Shared ones are unmapped at once, even while the GPU reads them
+    // Shared textures are unmapped at once, even while the GPU reads them
     if (v.opened.count() != 0) v.on.settle();
     for (v.reading.items) |r| r.it.release();
     v.reading.deinit(a);
@@ -163,14 +162,14 @@ pub fn deinit(v: *Viewer, a: std.mem.Allocator) void {
     v.* = undefined;
 }
 
-/// Lets the game have those that have been read, and closes those that haven't been shown for a while. Once a frame.
+/// Gives the game back what was read, and closes what hasn't been shown for a while. Call once a frame.
 pub fn tidy(v: *Viewer) void {
     var mark: ?u64 = null;
     for (v.reading.items) |*r| if (r.done == null) {
         // A lost device reads nothing
         mark = mark orelse (v.fence.mark() catch 0);
         r.done = mark;
-    };
+    }
     const reached = v.fence.reached();
     while (v.reading.items.len != 0 and v.reading.items[0].done.? <= reached) v.reading.orderedRemove(0).it.release();
     var i = v.opened.count();
@@ -184,13 +183,13 @@ pub fn tidy(v: *Viewer) void {
     }
 }
 
-/// Closes them all. The GPU has to be done with them.
+/// The GPU must be done with them.
 fn shut(v: *Viewer) void {
     for (v.opened.values()) |*o| o.deinit();
     v.opened.clearRetainingCapacity();
 }
 
-/// `x` on our device. Good till the next `tidy`.
+/// Valid until the next `tidy`.
 pub fn open(v: *Viewer, a: std.mem.Allocator, x: *Shared) Failure!*Opened {
     const slot = try v.opened.getOrPut(a, x.turn);
     const o = slot.value_ptr;
@@ -232,7 +231,7 @@ pub fn seen(v: *Viewer, texture: *Texture, format: root.Dxgi, levels: u32) Failu
     return out;
 }
 
-/// A shared texture as plain colors, in one of ours.
+/// A shared texture's plain colors, in a texture of ours.
 pub const Plain = struct {
     form: Form,
     size: [2]u32,
@@ -240,12 +239,11 @@ pub const Plain = struct {
     view: *View,
     target: *Target,
 
-    /// What holds all of a color's values.
+    /// Fits all of a color's values.
     pub const Form = enum {
         rgba8,
         rgba16f,
 
-        /// Only red.
         r32f,
 
         rgba32f,
@@ -311,14 +309,14 @@ pub const Plain = struct {
     }
 };
 
-/// `x` as plain colors, in `was` if that's like it.
+/// Draws `x` as plain colors into `was`, remade if it doesn't fit.
 fn plainOf(v: *Viewer, a: std.mem.Allocator, x: *Shared, was: *?Plain) Failure!void {
     const of = &x.of;
     const form: Plain.Form = .of(of);
     if (was.*) |p| if (p.form != form or !std.meta.eql(p.size, of.size)) {
         p.deinit();
         was.* = null;
-    };
+    }
     if (was.* == null) was.* = try .init(v, form, of.size);
     const o = try v.open(a, x);
     const cx = v.on.context;
@@ -342,7 +340,7 @@ fn plainOf(v: *Viewer, a: std.mem.Allocator, x: *Shared, was: *?Plain) Failure!v
     v.fill(v.plains[texel + @as(usize, if (x.shape.samples > 1) 3 else 0)], was.*.?.target, of.size);
 }
 
-/// Makes `o` ready to be seen as `format`.
+/// Gives `o` a view as `format`.
 fn see(v: *Viewer, o: *Opened, shape: *const Shared.Shape, format: root.Dxgi) Failure!void {
     o.unsee();
     errdefer o.unsee();
@@ -357,7 +355,7 @@ fn see(v: *Viewer, o: *Opened, shape: *const Shared.Shape, format: root.Dxgi) Fa
         errdefer com.release(target);
         o.joined = .{ .halves = try v.seen(o.texture, shape.format, 1), .texture = texture, .target = target };
     }
-    // Direct3D copies whole numbers into blocks and the like as they are
+    // Direct3D copies whole numbers into formats like blocks bit for bit
     if (is_halved or dxgi.isBlocks(format) != dxgi.isBlocks(shape.format) or (format == .DXGI_FORMAT_R9G9B9E5_SHAREDEXP and shape.format != format))
         o.cast = try v.on.texture(size[0] * block.width, size[1] * block.height, 1, format, .D3D11_USAGE_DEFAULT, .{ .D3D11_BIND_SHADER_RESOURCE = true }, .{});
     o.view = try v.seen(o.cast orelse o.texture, format, 1);
@@ -371,7 +369,7 @@ fn put(v: *Viewer, comptime T: type, buffer: *D.ID3D11Buffer, value: T) Failure!
     @as(*T, @ptrCast(@alignCast(m.pData.?))).* = value;
 }
 
-/// All of `target` with `ps`, and leaves none of its state set.
+/// Draws over all of `target`, then clears the state.
 fn fill(v: *Viewer, ps: *D.ID3D11PixelShader, target: *Target, size: [2]u32) void {
     const cx = v.on.context;
     var port: D.D3D11_VIEWPORT = .{ .Width = @floatFromInt(size[0]), .Height = @floatFromInt(size[1]), .MaxDepth = 1 };
@@ -379,7 +377,7 @@ fn fill(v: *Viewer, ps: *D.ID3D11PixelShader, target: *Target, size: [2]u32) voi
     cx.RSSetState(v.raster);
     var to = target;
     cx.OMSetRenderTargets(1, &to, null);
-    // Our UI's drawing leaves it blending
+    // Drawing our UI leaves blending on
     cx.OMSetBlendState(null, null, 0xFFFFFFFF);
     cx.IASetPrimitiveTopology(.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cx.VSSetShader(v.vs, null, 0);
@@ -388,7 +386,7 @@ fn fill(v: *Viewer, ps: *D.ID3D11PixelShader, target: *Target, size: [2]u32) voi
     cx.ClearState();
 }
 
-/// `x` with no side longer than `side`, for its caller to `finish` and `release`. `was` is as `plainOf`'s.
+/// No side is longer than `side`. The caller calls `finish` and `release`. `was` is for `plainOf`.
 fn shrink(v: *Viewer, a: std.mem.Allocator, x: *Shared, side: u32, was: *?Plain) Failure!*Shared {
     const form: Plain.Form = .of(&x.of);
     const format = form.dxgiOf();
@@ -416,10 +414,10 @@ fn shrink(v: *Viewer, a: std.mem.Allocator, x: *Shared, side: u32, was: *?Plain)
     return out;
 }
 
-/// The longest side D3D11 has.
+/// The most D3D11 allows.
 pub const most_side = 16384;
 
-/// Of one too big to be open whole, which is only ever blocks carried by whole numbers.
+/// For one too big to open whole, which is only ever blocks carried as whole numbers.
 fn shrinkTiles(v: *Viewer, a: std.mem.Allocator, x: *Shared, into: *Texture, size: [2]u32) Failure!void {
     const tile = 8192;
     const all = x.of.size;
@@ -484,7 +482,7 @@ fn average(v: *Viewer, p: *const Plain, from: [2]u32, target: *Target, size: [2]
     v.fill(v.smaller, target, size);
 }
 
-/// The ranges of what's in all of `plains`.
+/// The range of values in all of `plains`.
 fn measure(v: *Viewer, plains: []const *const Plain) void {
     const cx = v.on.context;
     var none: [4]Shaders.Range = @splat(.{ .least = std.math.maxInt(u32), .most = 0 });
@@ -500,14 +498,14 @@ fn measure(v: *Viewer, plains: []const *const Plain) void {
     cx.ClearState();
 }
 
-/// What's drawn of one `Views.View`, with mipmaps. Stays once the game's is gone.
+/// The picture of one `Views.View`, with mipmaps. Outlives the game's texture.
 pub const Picture = struct {
-    /// Only for a whole level, which can be looked at another way.
+    /// Only for a whole level, which can be drawn with another look.
     plain: ?Plain = null,
 
     copy: ?Copy = null,
 
-    /// Which copy it is.
+    /// The copy it shows.
     is: ?struct { number: u32, of: Shared.Of } = null,
 
     look: Look = .{},
@@ -517,7 +515,7 @@ pub const Picture = struct {
 
     pixel: ?struct { form: Plain.Form, texture: *Texture } = null,
 
-    /// What's on its way there, only one at a time, and what's been read.
+    /// What's being read, one at a time, and what was.
     reading: Asked = .{},
 
     read: Asked = .{},
@@ -533,7 +531,7 @@ pub const Picture = struct {
         p.* = .{};
     }
 
-    /// `x`, which is `view`'s, as `look` says. The last one if that can't be opened, or 0. Clears the device's state.
+    /// `x` is a copy from `view`. If it can't be opened, returns the last picture, or 0. Clears the device's state.
     pub fn show(p: *Picture, v: *Viewer, a: std.mem.Allocator, view: *Views.View, x: *Shared, look: Look) shared.Texture {
         p.draw(v, a, view, x, look) catch |err| {
             if (err != error.DeviceLost) view.failedHere(err, &x.shape);
@@ -547,7 +545,7 @@ pub const Picture = struct {
         const of = &x.of;
         const is_small = view.side != 0;
         var shown = look;
-        // It's the texture's
+        // The texture belongs to one level
         shown.level = 0;
         if (is_small) shown.stretch = of.isData();
         const is_other = !std.meta.eql(shown, p.look);
@@ -558,7 +556,7 @@ pub const Picture = struct {
         if (p.copy) |c| if (!std.meta.eql(c.size, size)) {
             c.deinit();
             p.copy = null;
-        };
+        }
         if (p.copy == null) p.copy = try .init(v, size);
         if (shown.stretch) v.measure(&.{&p.plain.?});
         try p.paint(v, &shown, p.copy.?.target, size);
@@ -569,7 +567,7 @@ pub const Picture = struct {
         p.plain = null;
     }
 
-    /// Has `x` in `plain`, if it's another than it has or it's to be painted without one. False if it had it.
+    /// False if `plain` already had `x`.
     fn load(p: *Picture, v: *Viewer, a: std.mem.Allocator, x: *Shared, is_painted: bool) Failure!bool {
         if (p.is) |is| if (is.number == x.number and (p.plain != null or !is_painted)) return false;
         p.is = null;
@@ -582,15 +580,14 @@ pub const Picture = struct {
         return true;
     }
 
-    /// Starts reading what `view` asks for.
     fn answer(p: *Picture, v: *Viewer, view: *Views.View) Failure!void {
         const of = &p.is.?.of;
         const plain = if (p.plain) |*x| x else return;
         var asked = view.asks();
-        // A copy can be smaller than what it's of
+        // A copy can be smaller than its texture
         if (view.source == .copy) if (asked.at) |*at| for (at, of.size, of.full) |*n, now, all| {
             n.* = scaled(n.*, now, @max(all, 1));
-        };
+        }
         if (asked.range and !p.read.range and !p.reading.range and p.reading.at == null) {
             v.measure(&.{plain});
             var desc = ranges_desc;
@@ -610,7 +607,7 @@ pub const Picture = struct {
         p.reading.at = at;
     }
 
-    /// Draws `plain` over `target`, of `size`, by the last ranges if it's stretched.
+    /// Stretching uses the last ranges.
     fn paint(p: *const Picture, v: *Viewer, look: *const Look, target: *Target, size: [2]u32) Failure!void {
         const of = &p.is.?.of;
         var channels: [4]f32 = undefined;
@@ -651,14 +648,14 @@ pub const Picture = struct {
         if (p.pixel) |x| if (x.form != plain.form) {
             com.release(x.texture);
             p.pixel = null;
-        };
+        }
         if (p.pixel == null) p.pixel = .{ .form = plain.form, .texture = try v.on.texture(1, 1, 1, plain.form.dxgiOf(), .D3D11_USAGE_STAGING, .{}, .{ .D3D11_CPU_ACCESS_READ = true }) };
         const y = if (p.is.?.of.is_up) plain.size[1] - 1 - at[1] else at[1];
         var box: D.D3D11_BOX = .{ .left = at[0], .top = y, .front = 0, .right = at[0] + 1, .bottom = y + 1, .back = 1 };
         v.on.context.CopySubresourceRegion(@ptrCast(p.pixel.?.texture), 0, 0, 0, 0, @ptrCast(plain.texture), 0, &box);
     }
 
-    /// Tells `view` what's been read, if it's there.
+    /// Tells `view` what was read, if it's ready.
     fn hear(p: *Picture, v: *Viewer, view: *Views.View) Failure!void {
         const is = if (p.is) |*is| &is.of else return;
         if (p.reading.range) {
@@ -668,7 +665,7 @@ pub const Picture = struct {
             var least: [4]f32 = undefined;
             var most: [4]f32 = undefined;
             for (&least, &most, raw) |*to_least, *to_most, r| {
-                // None of it's a number
+                // None of the values are numbers
                 const any = r.least <= r.most;
                 to_least.* = if (any) unordered(r.least) else 0;
                 to_most.* = if (any) unordered(r.most) else 0;
@@ -694,16 +691,16 @@ pub const Picture = struct {
     }
 };
 
-/// What's drawn of a whole cube. Stays once the game's is gone.
+/// The picture of a whole cube. Outlives the game's textures.
 pub const CubePicture = struct {
     sides: [6]Picture = @splat(.{}),
 
-    /// Its sides as they're shown, and how they were made.
+    /// Its sides as shown, and the look they were made with.
     faces: ?Copy.Faces = null,
 
     look: Look = .{},
 
-    /// They're drawn on this, as it's looked at.
+    /// The cube as it's looked at, drawn from `faces`.
     copy: ?Copy = null,
 
     how: ?struct { of: Cube, sharp: bool } = null,
@@ -715,7 +712,7 @@ pub const CubePicture = struct {
         p.* = .{};
     }
 
-    /// `copies` of `what`'s sides, on `size` pixels. The last one if they can't be opened, or 0. Clears the device's state.
+    /// `copies` are of `what`'s sides. If they can't be opened, returns the last picture, or 0. Clears the device's state.
     pub fn show(p: *CubePicture, v: *Viewer, a: std.mem.Allocator, what: *const Views.ShownCube, copies: [6]*Shared, size: [2]u32) shared.Texture {
         p.draw(v, a, what, copies, size) catch |err| {
             if (err != error.DeviceLost) what.sides[0].failedHere(err, &copies[0].shape);
@@ -725,14 +722,14 @@ pub const CubePicture = struct {
 
     fn draw(p: *CubePicture, v: *Viewer, a: std.mem.Allocator, what: *const Views.ShownCube, copies: [6]*Shared, size: [2]u32) Failure!void {
         const side = copies[0].of.size[0];
-        // Another level's come for some of them
+        // Some sides already have another level
         for (copies) |x| if (!std.meta.eql(x.of.size, .{ side, side })) return;
         errdefer for (&p.sides) |*x| {
             x.is = null;
-        };
+        }
         var look = what.look;
         look.level = 0;
-        // All of it is
+        // The whole cube is flipped instead
         look.flip = false;
         var is_painted = !std.meta.eql(look, p.look);
         var plains: [6]*const Plain = undefined;
@@ -747,7 +744,7 @@ pub const CubePicture = struct {
             if (p.faces) |f| if (f.size != side) {
                 f.deinit();
                 p.faces = null;
-            };
+            }
             if (p.faces == null) p.faces = try .init(v, side);
             if (look.stretch) v.measure(&plains);
             for (&p.sides, p.faces.?.targets) |*x, target| try x.paint(v, &look, target, .{ side, side });
@@ -757,7 +754,7 @@ pub const CubePicture = struct {
         if (p.copy) |c| if (!std.meta.eql(c.size, size)) {
             c.deinit();
             p.copy = null;
-        };
+        }
         const is_same = p.copy != null and p.how != null and p.how.?.sharp == what.sharp and std.meta.eql(p.how.?.of, what.how);
         if (is_same and !is_painted) return;
         if (p.copy == null) p.copy = try .init(v, size);
@@ -771,7 +768,6 @@ pub const CubePicture = struct {
     }
 };
 
-/// Null if it isn't there yet.
 fn mapped(v: *Viewer, what: *D.ID3D11Resource) Failure!?D.D3D11_MAPPED_SUBRESOURCE {
     var m: D.D3D11_MAPPED_SUBRESOURCE = .{};
     const hr = v.on.context.Map(what, 0, .D3D11_MAP_READ, @intCast(@backingInt(D.D3D11_MAP_FLAG.D3D11_MAP_FLAG_DO_NOT_WAIT)), &m);
@@ -780,17 +776,17 @@ fn mapped(v: *Viewer, what: *D.ID3D11Resource) Failure!?D.D3D11_MAPPED_SUBRESOUR
     return m;
 }
 
-/// As the shader's.
+/// As in the shader.
 fn unordered(x: u32) f32 {
     return @bitCast(if (x & 0x80000000 != 0) x & 0x7FFFFFFF else ~x);
 }
 
-/// A picture with mipmaps, drawn into and then drawn with.
+/// With mipmaps, drawn into and then drawn with.
 pub const Copy = struct {
     size: [2]u32,
     target: *Target,
 
-    /// The view it's drawn with, and the linear one its levels are made through.
+    /// For drawing with it. `levels` is a linear one for making mipmaps.
     view: *View,
 
     levels: *View,
@@ -827,7 +823,7 @@ pub const Copy = struct {
         com.release(c.target);
     }
 
-    /// As one of a cube, whose sides are drawn into.
+    /// For a cube, whose sides are drawn into.
     pub const Faces = struct {
         size: u32,
         targets: [6]*Target,
@@ -882,7 +878,7 @@ pub const Reader = struct {
     lock: os.sync.Mutex = .{},
     made: ?struct { a: std.mem.Allocator, on: On, device: *d3d11.Device, viewer: Viewer } = null,
 
-    /// How long the GPU gets, in milliseconds.
+    /// How long to wait for the GPU, in milliseconds.
     const patience = 5000;
 
     pub fn deinit(r: *Reader) void {
@@ -893,7 +889,7 @@ pub const Reader = struct {
         r.made = null;
     }
 
-    /// Allocated with `a`, and with `its` what it keeps for the next. Waits for the GPU.
+    /// Allocated with `a`, and what it reuses next time with `its`. Waits for the GPU.
     pub fn read(r: *Reader, its: std.mem.Allocator, a: std.mem.Allocator, x: *Shared) root.Error!root.Read {
         r.lock.lock();
         defer r.lock.unlock();
@@ -916,10 +912,10 @@ pub const Reader = struct {
         return out;
     }
 
-    /// How much of theirs is open at once, in bytes.
+    /// Bytes of shared textures open at once.
     const most_open = 256 << 20;
 
-    /// Puts one no longer than `side` in place of each of `all`, where it can, for its caller, who keeps what was there. Waits for the GPU.
+    /// Replaces each with a copy no longer than `side`, where it can. The caller still owns the old ones. Waits for the GPU.
     pub fn shrink(r: *Reader, its: std.mem.Allocator, all: []*Shared, side: u32) Failure!void {
         r.lock.lock();
         defer r.lock.unlock();

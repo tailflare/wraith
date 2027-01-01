@@ -1,4 +1,4 @@
-//! `zig build api-compat`: fails if the last release's plugins won't work.
+//! `zig build api-compat`: fails if the last release's plugins would break.
 
 const std = @import("std");
 const lang = @import("skry_lang");

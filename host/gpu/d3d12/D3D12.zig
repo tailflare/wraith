@@ -1,4 +1,4 @@
-//! What a game's D3D12 device makes, and the states its textures are in. A list's barriers count once it's submitted.
+//! Records what a game's D3D12 device makes, and its textures' states. A list's barriers count once it's submitted.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -38,29 +38,27 @@ uses: Uses,
 swaps: Swaps = .{},
 lent: Lent,
 
-/// Its textures, as they're listed and replaced.
+/// For listing and replacing.
 seen: Textures,
 
-/// The device last looked at.
+/// The last device hooked.
 known: os.atomic.Value(usize) = .init(0),
 
-/// Shared as the game submits, so nothing of its is while we have it.
+/// Held shared while the game submits. Hold it exclusively to stop that.
 submitting: os.sync.RwLock = .{},
 
-/// For `textures` and what's in them.
+/// Guards `textures` and their contents.
 lock: os.sync.Mutex = .{},
 
 textures: std.hash_map.Auto(usize, *Texture) = .empty,
 
-/// How many notices there are.
 watching: os.atomic.Value(u32) = .init(0),
 
 clearing: notices.Clearing = .{},
 
-/// By a part of a list's address, so threads rarely wait for each other.
+/// Picked by a list's address, so threads rarely wait for each other.
 shards: [shard_count]Shard = @splat(.{}),
 
-/// The function tables lists have had.
 tables: [8]os.atomic.Value(usize) = @splat(.init(0)),
 
 const shard_count = 64;
@@ -70,11 +68,10 @@ const Shard = struct {
     lists: std.hash_map.Auto(usize, *List) = .empty,
 };
 
-/// What one list changes as it runs. On one thread at once.
+/// What a list changes when it runs. Used by one thread at a time.
 const List = struct {
     changes: std.ArrayList(Change) = .empty,
 
-    /// The textures that are copied into.
     writes: std.ArrayList(usize) = .empty,
 };
 
@@ -139,14 +136,13 @@ pub fn init(a: std.mem.Allocator) D3D12 {
     return .{ .a = a, .seen = seen, .views = .{ .a = a }, .pipelines = .{ .a = a, .shaders = .{ .a = a } }, .uses = .{ .a = a, .taking = .{ .a = a } }, .lent = .{ .a = a } };
 }
 
-/// Finds `names` of `I`'s in `group`, if `object` is one.
 fn findIn(d: *D3D12, group: anytype, comptime I: type, object: *anyopaque, comptime names: anytype) void {
     const newer = com.query(I, object) orelse return;
     defer _ = newer.Release();
     inline for (names) |name| group.find(d, name, @intFromPtr(@field(newer.vtbl, name)));
 }
 
-/// Where `d3d12.dll`, at `base`, makes devices.
+/// Hooks the functions that make devices in `d3d12.dll`, at `base`.
 pub fn find(d: *D3D12, base: usize) void {
     if (os.module.findExport(base, "D3D12CreateDevice")) |at| d.devices.find(d, "D3D12CreateDevice", at);
 }
@@ -159,25 +155,25 @@ pub fn enter(d: *D3D12) void {
     d.pipelines.enter();
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(d: *D3D12) void {
     _ = d.devices.leave();
     _ = d.makes.leave();
     _ = d.lists_group.leave();
     d.swaps.close();
     d.views.leave();
-    // What lists have is the pipelines'
+    // Lists refer to pipelines, so this goes first
     d.uses.dropClock();
     d.pipelines.leave();
     d.forget();
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(d: *D3D12) bool {
     var is_clear = d.devices.close();
     if (!d.makes.close()) is_clear = false;
     if (!d.lists_group.close()) is_clear = false;
-    // Theirs are back before what they were is forgotten
+    // Puts the game's descriptors back before we forget what they were
     d.swaps.close();
     if (!d.views.close()) is_clear = false;
     if (!d.uses.close()) is_clear = false;
@@ -199,7 +195,7 @@ pub fn close(d: *D3D12) bool {
     return true;
 }
 
-/// Takes the notices off, which frees each texture's here.
+/// Takes the notices off, which frees the entries here.
 fn forget(d: *D3D12) void {
     d.lock.lock();
     defer d.lock.unlock();
@@ -226,7 +222,7 @@ pub fn watch(d: *D3D12, device: *IDevice) void {
     d.findList(device);
 }
 
-/// A list's functions, from one of ours, as the game's may be made already.
+/// Found on a list of ours, as the game may have made its lists already.
 fn findList(d: *D3D12, device: *IDevice) void {
     var out: *anyopaque = undefined;
     if (!com.ok(device.CreateCommandAllocator(.D3D12_COMMAND_LIST_TYPE_DIRECT, @constCast(&D.ID3D12CommandAllocator.IID), &out))) return;
@@ -260,17 +256,17 @@ pub fn step(d: *D3D12, device: *IDevice, queue: *IQueue) void {
     d.swaps.step(device, queue);
 }
 
-/// Every stage it's seen, in `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn listShaders(d: *D3D12, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     return d.pipelines.list(a);
 }
 
-/// A shader's, by its hash, for the caller to drop. Null if it wasn't recorded.
+/// The caller drops it.
 pub fn findCode(d: *D3D12, hash: u64) ?*Shaders.Code {
     return d.pipelines.shaders.find(hash);
 }
 
-/// Nothing of the game's is submitted until `carryOn`. Not in a call that submits.
+/// Stops the game submitting until `carryOn`. Don't call it inside a submit.
 pub fn hold(d: *D3D12) void {
     d.submitting.lock();
 }
@@ -279,7 +275,7 @@ pub fn carryOn(d: *D3D12) void {
     d.submitting.unlock();
 }
 
-/// A texture of the game's, not freed until it's dropped.
+/// One of the game's textures, not freed until this is dropped.
 pub const Borrowed = struct {
     a: std.mem.Allocator,
     texture: gpu.Texture,
@@ -290,7 +286,7 @@ pub const Borrowed = struct {
     }
 };
 
-/// As it is after what's been submitted. Null if it's freed, or what it's in isn't known.
+/// As of the last submit. Null if it was freed, or its state isn't known.
 pub fn borrow(d: *D3D12, a: std.mem.Allocator, handle: u64) error{OutOfMemory}!?Borrowed {
     d.lock.lock();
     defer d.lock.unlock();
@@ -303,7 +299,7 @@ pub fn borrow(d: *D3D12, a: std.mem.Allocator, handle: u64) error{OutOfMemory}!?
     return .{ .a = a, .texture = .{ .handle = handle, .states = states } };
 }
 
-/// Takes a reference, unless another thread is freeing it, which waits for `lock`.
+/// Takes a reference, unless another thread is freeing it. That thread waits for `lock`.
 fn hasTaken(object: *D.ID3D12Resource) bool {
     return object.AddRef() > 1;
 }
@@ -313,7 +309,7 @@ fn hasTaken(object: *D.ID3D12Resource) bool {
 fn madeDevice(d: *D3D12, a: anytype, hr: HRESULT) void {
     if (!com.ok(hr) or root.isOurs()) return;
     const out = a[3] orelse return;
-    // Success with nowhere to put it only says it can be made
+    // With nowhere to put it, success only means it can be made
     if (@intFromPtr(out.*) == 0) return;
     d.seen.saw_device.store(true, .monotonic);
     d.watch(@ptrCast(@alignCast(out.*)));
@@ -329,7 +325,6 @@ fn made(d: *D3D12, a: anytype, hr: HRESULT) void {
     d.add(it, stateOf(a));
 }
 
-/// The state it's made in, among a call's arguments.
 fn stateOf(a: anytype) gpu.State {
     inline for (a) |x| switch (@TypeOf(x)) {
         D.D3D12_RESOURCE_STATES => return .{ .access = @bitCast(x) },
@@ -339,12 +334,11 @@ fn stateOf(a: anytype) gpu.State {
     comptime unreachable;
 }
 
-/// Has it known, if it was made before Wraith came.
+/// Adds one from before Wraith attached.
 pub fn seeTexture(d: *D3D12, it: *D.ID3D12Resource) void {
     if (!d.seen.knows(@intFromPtr(it))) d.add(it, null);
 }
 
-/// Null for one whose state isn't known.
 fn add(d: *D3D12, it: *D.ID3D12Resource, state: ?gpu.State) void {
     const what = it.GetDesc();
     const layers: u32 = switch (what.Dimension) {
@@ -371,7 +365,7 @@ fn add(d: *D3D12, it: *D.ID3D12Resource, state: ?gpu.State) void {
     }
     d.seen.made(describe(it, &what));
     d.seen.watched(@intFromPtr(it), t);
-    // It isn't known if it can't be told when it's freed
+    // Forgotten on failure, as we couldn't tell when it's freed
     _ = t.notice.put(it);
     t.notice.drop();
 }
@@ -396,7 +390,7 @@ fn describe(it: *D.ID3D12Resource, what: *const D.D3D12_RESOURCE_DESC) W.SeenTex
     };
 }
 
-/// The depth and stencil of a texture are apart, as are a video frame's.
+/// Depth and stencil are separate planes, as are a video frame's.
 fn planesOf(format: os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT) u32 {
     return switch (format) {
         .DXGI_FORMAT_R32G8X24_TYPELESS, .DXGI_FORMAT_D32_FLOAT_S8X24_UINT, .DXGI_FORMAT_R24G8_TYPELESS, .DXGI_FORMAT_D24_UNORM_S8_UINT, .DXGI_FORMAT_NV12, .DXGI_FORMAT_P010, .DXGI_FORMAT_P016 => 2,
@@ -404,14 +398,14 @@ fn planesOf(format: os.sys.Win32.Graphics.Dxgi.Common.DXGI_FORMAT) u32 {
     };
 }
 
-/// As the texture's freed, or its notice taken off.
+/// Called when the texture is freed, or its notice taken off.
 fn gone(n: *Notice) void {
     const t: *Texture = @alignCast(@fieldParentPtr("notice", n));
     const d = t.of;
     if (!d.clearing.isHere()) {
         d.lock.lock();
         defer d.lock.unlock();
-        // Another can be at its address by now
+        // A new texture may have its address by now
         if (d.textures.get(n.handle) == t) _ = d.textures.remove(n.handle);
     }
     d.seen.freed(n.handle, t);
@@ -448,7 +442,7 @@ fn setHeaps(d: *D3D12, a: anytype, _: void) void {
     for (@as([*]const *D.ID3D12DescriptorHeap, @ptrCast(a[2]))[0..a[1]]) |heap| d.views.sawHeap(heap);
 }
 
-/// `list` is empty from here.
+/// `list` is empty from now on.
 fn begin(d: *D3D12, list: usize) void {
     const s = d.shardOf(list);
     s.lock.lock();
@@ -467,7 +461,7 @@ fn shardOf(d: *D3D12, list: usize) *Shard {
     return &d.shards[@as(usize, @truncate(std.hash.int(@as(u64, list)))) % shard_count];
 }
 
-/// Null for ours, and those made before Wraith came that haven't been reset since.
+/// Null for ours, and for ones from before Wraith attached and not reset since.
 fn listOf(d: *D3D12, list: usize) ?*List {
     const s = d.shardOf(list);
     s.lock.lock();
@@ -475,7 +469,7 @@ fn listOf(d: *D3D12, list: usize) ?*List {
     return s.lists.get(list);
 }
 
-/// What `list` has one part of a texture in now. Null if that isn't known.
+/// Null if the state isn't known.
 pub fn stateIn(d: *D3D12, list: *IList, texture: *D.ID3D12Resource, levels: u32, target: *const Uses.Target, plane: States.Range.Plane) gpu.State {
     if (d.listOf(@intFromPtr(list))) |l| {
         var i = l.changes.items.len;
@@ -502,7 +496,7 @@ pub fn stateIn(d: *D3D12, list: *IList, texture: *D.ID3D12Resource, levels: u32,
     })) };
 }
 
-/// Ours are always moved back.
+/// Our barriers are skipped, as they're always undone.
 fn moved(d: *D3D12, a: anytype, _: void) void {
     if (root.isOurs()) return;
     const l = d.listOf(@intFromPtr(a[0])) orelse return;
@@ -519,7 +513,7 @@ fn movedLayouts(d: *D3D12, a: anytype, _: void) void {
     for (@as([*]const D.D3D12_BARRIER_GROUP, @ptrCast(a[2]))[0..a[1]]) |*g| {
         if (g.Type != .D3D12_BARRIER_TYPE_TEXTURE or g.NumBarriers == 0) continue;
         for (@as([*]const D.D3D12_TEXTURE_BARRIER, @ptrCast(g.Anonymous.pTextureBarriers orelse continue))[0..g.NumBarriers]) |*b| {
-            // The second half of a split one says it again
+            // The second half of a split barrier repeats it
             if (b.SyncAfter.D3D12_BARRIER_SYNC_SPLIT) continue;
             const r = &b.Subresources;
             d.note(l, .{ .texture = @intFromPtr(b.pResource), .at = .{
@@ -563,7 +557,7 @@ fn submitted(d: *D3D12, original: anytype, a: anytype) void {
     d.uses.submits(a);
     @call(.auto, original, a);
     d.uses.taking.sent(a[0]);
-    // What a copy queue has used goes back to common
+    // Textures used on a copy queue go back to common
     const is_copy = a[0].GetDesc().Type == .D3D12_COMMAND_LIST_TYPE_COPY;
     for (lists) |one| {
         const l = d.listOf(@intFromPtr(one)) orelse continue;

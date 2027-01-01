@@ -1,4 +1,4 @@
-//! Compresses and decompresses LZ4, deflate and what's around it, and zstd, which is only read. Zips too. Std alone.
+//! LZ4, deflate, zlib and gzip, and zstd for reading only. Zips too. Uses only std.
 
 const std = @import("std");
 pub const lz4 = @import("lz4.zig");
@@ -16,16 +16,15 @@ pub const Format = enum { lz4, lz4_frame, deflate, zlib, gzip, zstd };
 pub const Level = enum { fastest, normal, smallest };
 
 pub const Error = error{
-    /// Damaged or cut short, or in another format.
     Corrupt,
 
-    /// It needs a dictionary, or can't be compressed.
+    /// Needs a dictionary, or this format can't be compressed.
     Unsupported,
 
     OutOfMemory,
 };
 
-/// Until `into` is full or the data ends. How much there was.
+/// Until `into` is full or the data ends. Returns how much there was.
 pub fn decompress(a: Allocator, format: Format, data: []const u8, into: []u8) Error!usize {
     switch (format) {
         .lz4 => return lz4.block(data, into),
@@ -39,7 +38,7 @@ pub fn decompress(a: Allocator, format: Format, data: []const u8, into: []u8) Er
     return d.reader().readSliceShort(into) catch d.failure();
 }
 
-/// The caller's.
+/// The caller frees it.
 pub fn decompressAll(a: Allocator, format: Format, data: []const u8) Error![]u8 {
     const size = switch (format) {
         .lz4 => try lz4.blockSize(data),
@@ -62,7 +61,7 @@ pub fn decompressAll(a: Allocator, format: Format, data: []const u8) Error![]u8 
     return all;
 }
 
-/// What it says it decompresses to. The first 18 bytes are enough.
+/// If the data says. The first 18 bytes are enough.
 pub fn sizeOf(format: Format, data: []const u8) ?u64 {
     return switch (format) {
         .lz4_frame => lz4.sizeSaid(data),
@@ -71,11 +70,11 @@ pub fn sizeOf(format: Format, data: []const u8) ?u64 {
     };
 }
 
-/// The caller's.
+/// The caller frees it.
 pub fn compress(a: Allocator, format: Format, data: []const u8, level: Level) Error![]u8 {
     switch (format) {
         .lz4 => return lz4.compressBlock(a, data),
-        // With its size, which a stream can't have
+        // Includes the size, which a stream can't
         .lz4_frame => return lz4.compressFrame(a, data),
         else => {},
     }
@@ -89,7 +88,7 @@ pub fn compress(a: Allocator, format: Format, data: []const u8, level: Level) Er
     return out.toOwnedSlice();
 }
 
-/// Decompresses from a reader, whose buffer has to fit a whole block for zstd. It can't be moved.
+/// For zstd, the reader's buffer must fit a whole block. Must not move.
 pub const Decoder = struct {
     a: Allocator,
     buffer: []u8,
@@ -100,7 +99,7 @@ pub const Decoder = struct {
         zstd: zstd.Decompress,
         lz4_frame: lz4.FrameReader,
 
-        /// A block can only be decompressed whole.
+        /// LZ4 blocks can only be decompressed whole.
         whole: Reader,
     };
 
@@ -114,7 +113,7 @@ pub const Decoder = struct {
             d.kind.* = .{ .lz4_frame = undefined };
             return d.kind.lz4_frame.init(a, from);
         }
-        // As big as its window
+        // The buffer has to fit its window
         const window: u32 = if (format == .zstd) (ZstdHeader.read(try startOf(from)) orelse return error.Corrupt).window else 0;
         d.buffer = try a.alloc(u8, if (format == .zstd) @as(usize, window) + zstd.block_size_max else flate.max_window_len);
         d.kind.* = switch (format) {
@@ -157,7 +156,7 @@ pub const Decoder = struct {
         };
     }
 
-    /// Why `reader` failed, unless what it reads from did.
+    /// Why `reader` failed, unless its source did.
     pub fn failure(d: *const Decoder) Error {
         return switch (d.kind.*) {
             .flate, .whole => error.Corrupt,
@@ -166,14 +165,14 @@ pub const Decoder = struct {
         };
     }
 
-    /// Up to the most `sizeOf` needs.
+    /// As much as `sizeOf` can need.
     fn startOf(from: *Reader) error{ReadFailed}![]const u8 {
         from.fill(18) catch |err| if (err == error.ReadFailed) return error.ReadFailed;
         return from.buffered();
     }
 };
 
-/// Compresses into a writer, whose buffer must have over 8 bytes. It can't be moved.
+/// The writer's buffer must be over 8 bytes. Must not move.
 pub const Encoder = struct {
     a: Allocator,
     kind: Kind,
@@ -182,7 +181,7 @@ pub const Encoder = struct {
         flate: *Flate,
         lz4_frame: lz4.FrameWriter,
 
-        /// A block is one piece, so it's compressed at the end.
+        /// An LZ4 block is one piece, so it's compressed at the end.
         whole: struct { to: *std.Io.Writer, data: std.ArrayList(u8) = .empty },
     };
 
@@ -232,7 +231,7 @@ pub const Encoder = struct {
         }
     }
 
-    /// Doesn't flush what it's written to.
+    /// Doesn't flush the writer.
     pub fn finish(e: *Encoder) WriteError!void {
         switch (e.kind) {
             .flate => |f| try f.compress.finish(),
@@ -246,12 +245,11 @@ pub const Encoder = struct {
     }
 };
 
-/// The start of a zstd frame.
 const ZstdHeader = struct {
     window: u32,
     size: ?u64,
 
-    /// Null if it isn't one, or its window is over 2 GB.
+    /// Null if it isn't valid, or its window is over 2 GB.
     fn read(data: []const u8) ?ZstdHeader {
         if (data.len < 6 or std.mem.readInt(u32, data[0..4], .little) != 0xFD2FB528) return null;
         const flags = data[4];
@@ -277,7 +275,7 @@ const ZstdHeader = struct {
             @memcpy(bytes[0..n], data[at..][0..n]);
             size = std.mem.readInt(u64, &bytes, .little) + @as(u64, if (n == 2) 256 else 0);
         }
-        // All of it's the window
+        // The window is the whole content
         if (is_whole) window = size.?;
         return .{ .window = std.math.cast(u31, @max(window, 1024)) orelse return null, .size = size };
     }
@@ -311,12 +309,12 @@ const tests = struct {
             try testing.expectEqual(some.len, try decompress(a, format, small, some));
             try testing.expectEqualSlices(u8, data[0..some.len], some);
             if (n > 14) try testing.expectError(error.Corrupt, decompressAll(a, format, small[0 .. small.len / 2]));
-        };
+        }
     }
 
     test "a zstd frame, which can't be made" {
         const a = testing.allocator;
-        // One plain block, and one that's a byte many times
+        // One plain block, and one that repeats a byte
         const data = "\x28\xB5\x2F\xFD\x20\x08" ++ "\x18\x00\x00abc" ++ "\x2B\x00\x00z";
         try testing.expectEqual(8, sizeOf(.zstd, data).?);
         const all = try decompressAll(a, .zstd, data);
@@ -328,7 +326,7 @@ const tests = struct {
         try testing.expectError(error.Unsupported, compress(a, .zstd, "abc", .normal));
         try testing.expectError(error.Corrupt, decompressAll(a, .zstd, data[0..8]));
         try testing.expectError(error.Corrupt, decompressAll(a, .zstd, "not one"));
-        // With a dictionary's id
+        // Has a dictionary id
         try testing.expectError(error.Unsupported, decompressAll(a, .zstd, "\x28\xB5\x2F\xFD\x21\x07\x08" ++ "\x19\x00\x00abc"));
     }
 
@@ -339,7 +337,7 @@ const tests = struct {
         }
     }
 
-    /// Given a few bytes at a time.
+    /// Gives a few bytes at a time.
     const Slow = struct {
         bytes: []const u8,
 
@@ -385,7 +383,7 @@ const tests = struct {
                 try testing.expectEqualSlices(u8, data[start..@min(start + some.len, data.len)], some[0..n]);
             }
             slow.bytes = out.written()[0 .. out.written().len / 2];
-            // It may have read it all already
+            // It may have read everything already
             u.deinit();
             try testing.expectError(error.Corrupt, u.read(data.len - 10, &some));
         }

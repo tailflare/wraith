@@ -1,4 +1,4 @@
-//! What marked draws are drawn with, and what the game had there.
+//! What marked draws are drawn with, and the game's state to put back.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,7 +20,7 @@ pub fn Marks(comptime which: api.Which) type {
             if (X.is_10) context.PSSetShader(shader) else context.PSSetShader(shader, null, 0);
         }
 
-        /// The game's pixel shader, with what it's set with.
+        /// The game's pixel shader and its class instances.
         pub const Pixel = struct {
             shader: ?*IPixelShader = null,
             instances: if (X.is_10) void else [256]?*X.I("ClassInstance") = if (X.is_10) {} else @splat(null),
@@ -46,11 +46,10 @@ pub fn Marks(comptime which: api.Which) type {
                 if (p.shader) |x| _ = x.Release();
                 if (!X.is_10) for (p.instances[0..p.count]) |i| if (i) |x| {
                     _ = x.Release();
-                };
+                }
             }
         };
 
-        /// The game's textures for its pixel shader, some with ours in their place.
         pub const Views = struct {
             all: [X.slots]?*X.IView = @splat(null),
             shown: std.StaticBitSet(X.slots) = .empty,
@@ -64,16 +63,16 @@ pub fn Marks(comptime which: api.Which) type {
             pub fn drop(v: *const Views) void {
                 for (v.all) |one| if (one) |x| {
                     _ = x.Release();
-                };
+                }
             }
 
-            /// Has `ours` in place of `handle`. False if it's nowhere that can be.
+            /// Binds `ours` in place of `handle`. False if it isn't bound anywhere that works.
             pub fn show(v: *Views, d: *Recorder, context: *IContext, handle: u64, ours: *X.IView) bool {
                 const to: ?*X.IView = ours;
                 for (v.all, 0..) |one, slot| {
                     const view = one orelse continue;
                     if (d.seeView(view) != handle) continue;
-                    // A shader takes only the kind of view it's written for
+                    // A shader only takes the kind of view it's written for
                     if (X.descOf(view).ViewDimension != .D3D_SRV_DIMENSION_TEXTURE2D) continue;
                     context.PSSetShaderResources(@intCast(slot), 1, @ptrCast(@constCast(&to)));
                     v.shown.set(slot);
@@ -87,11 +86,11 @@ pub fn Marks(comptime which: api.Which) type {
             }
         };
 
-        /// A pixel shader and a texture of ours, all magenta. Any thread, for deferred contexts.
+        /// Our pixel shader and texture, all magenta. Any thread, for deferred contexts.
         pub const Flat = struct {
             lock: os.sync.Mutex = .{},
 
-            /// The one they've been made on, or couldn't be.
+            /// The device they were made on, even if that failed.
             device: ?*IDevice = null,
 
             made: ?Made = null,
@@ -137,7 +136,7 @@ pub fn Marks(comptime which: api.Which) type {
                 f.device = null;
             }
 
-            /// The caller's. Null for another device's context.
+            /// The caller releases it. Null if the context is another device's.
             pub fn take(f: *Flat, context: *IContext) ?Made {
                 f.lock.lock();
                 defer f.lock.unlock();

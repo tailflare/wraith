@@ -1,4 +1,4 @@
-//! D3D10, D3D11 and D3D12 through DXGI. D3D12's present queue is found by watching submissions.
+//! Hooks D3D10, D3D11 and D3D12 presents. Finds D3D12's queue by watching submits.
 
 const std = @import("std");
 const hook = @import("host_hook");
@@ -29,22 +29,20 @@ const FORMAT = Dxgi.Common.DXGI_FORMAT;
 
 const ok: HRESULT = @fromBackingInt(0);
 
-/// The type of interface `I`'s method.
 fn Of(comptime I: type, comptime name: []const u8) type {
     return @FieldType(I.VTable, name);
 }
 
-/// What it draws with. Null for something else.
 pub fn apiOf(swap_chain: *SwapChain) ?presents.Api {
     if (deviceOf(D3D12.ID3D12Device, swap_chain)) |d| {
         _ = d.Release();
         return .d3d12;
     }
-    // Each of these can answer as the other, so D3D11's is told by a level D3D10 can't reach
+    // D3D10 and D3D11 devices can each answer as the other, so check for a feature level D3D10 can't reach
     const eleven = deviceOf(D3D11.ID3D11Device, swap_chain);
     defer if (eleven) |d| {
         _ = d.Release();
-    };
+    }
     if (eleven) |d| if (@backingInt(d.GetFeatureLevel()) >= @backingInt(sys.Win32.Graphics.Direct3D.D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_11_0)) return .d3d11;
     if (deviceOf(D3D10.ID3D10Device, swap_chain)) |d| {
         _ = d.Release();
@@ -53,7 +51,7 @@ pub fn apiOf(swap_chain: *SwapChain) ?presents.Api {
     return if (eleven != null) .d3d11 else null;
 }
 
-/// Its device, with a reference.
+/// With a reference.
 fn deviceOf(comptime T: type, swap_chain: *SwapChain) ?*T {
     var out: *anyopaque = undefined;
     return if (com.ok(swap_chain.GetDevice(@constCast(&T.IID), &out))) @ptrCast(@alignCast(out)) else null;
@@ -64,15 +62,15 @@ fn descOf(swap_chain: *SwapChain) ?Dxgi.DXGI_SWAP_CHAIN_DESC {
     return if (com.ok(swap_chain.GetDesc(&desc))) desc else null;
 }
 
-/// Calls nested on a thread, as `Present1` can go through `Present`, so each is reported once.
+/// Nested calls on a thread, as `Present1` can go through `Present`, so each is reported once.
 var presenting: os.thread.Count = .{};
 
 var resizes: os.thread.Count = .{};
 
-/// While a thread makes ours, so it isn't taken for the game's.
+/// Set while a thread makes our swap chain, so it isn't taken for the game's.
 var probing: os.thread.Count = .{};
 
-/// Creation nested on a thread, as one way can go through the other.
+/// Nested calls on a thread, as one creation function can go through another.
 var creating: os.thread.Count = .{};
 
 const CreateSwapChain = hook.Method(Path.onCreateSwapChain);
@@ -87,7 +85,7 @@ const GetFullscreenState = hook.Method(Path.onGetFullscreenState);
 const ResizeTarget = hook.Method(Path.onResizeTarget);
 const ExecuteCommandLists = hook.Method(Path.onExecuteCommandLists);
 
-/// Swap chain creation first, as calls to it can add the others while unhooking.
+/// Swap chain creation first, as calls to it can add the other hooks while unhooking.
 const methods = .{
     .CreateSwapChain = CreateSwapChain,
     .CreateSwapChainForHwnd = CreateSwapChainForHwnd,
@@ -102,35 +100,31 @@ const methods = .{
     .ExecuteCommandLists = ExecuteCommandLists,
 };
 
-/// One at a time, as what `hook.Method` keeps is static.
+/// Only one can exist, as `hook.Method` has static state.
 pub const Path = struct {
     gpa: std.mem.Allocator,
     tracker: Tracker(Source),
 
-    /// What the game's devices make and draw with, where the listener wants it.
     /// Held while hooks are added.
     lock: os.sync.Mutex = .{},
 
-    /// Shared as the game makes a swap chain, exclusive as we do. Steam's overlay breaks if both do at once.
+    /// Held shared while the game makes a swap chain, exclusively while we do. Steam's overlay breaks if both do at once.
     making: os.sync.RwLock = .{},
 
-    /// Swap chains that are told they're fullscreen.
     fakes: [8]Fake = @splat(.{}),
 
     fakes_lock: os.sync.RwLock = .{},
 
-    /// The color spaces the game last set.
     color_spaces: [8]Colored = @splat(.{}),
 
     color_spaces_next: usize = 0,
 
-    /// What the game's presenting with now.
     interval: u32 = 0,
 
-    /// `ExecuteCommandLists` couldn't be hooked, so it isn't tried every frame.
+    /// Hooking `ExecuteCommandLists` failed, so don't try every frame.
     queue_failed: bool = false,
 
-    /// The direct queue the game last submitted on, with a reference.
+    /// With a reference.
     queue: os.atomic.Value(?*D3D12.ID3D12CommandQueue) = .init(null),
 
     queue_lock: os.sync.RwLock = .{},
@@ -152,7 +146,7 @@ pub const Path = struct {
     pub fn createFrom(gpa: std.mem.Allocator, listener: presents.Listener, from: Reader) !*Path {
         const p = try init(gpa, listener);
         errdefer _ = p.destroy();
-        // Before the hooks that tell of them
+        // Before the hooks, which use these
         copyInto(Fake, &p.fakes, from.get(Fake, "dxgi.fakes"));
         copyInto(Colored, &p.color_spaces, from.get(Colored, "dxgi.color_spaces"));
         {
@@ -210,7 +204,7 @@ pub const Path = struct {
         return p;
     }
 
-    /// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+    /// Waits for calls in flight. False if one is stuck, with nothing freed.
     pub fn destroy(p: *Path) bool {
         if (!handed.remove(methods)) return false;
         p.tracker.deinit();
@@ -223,7 +217,7 @@ pub const Path = struct {
         p.tracker.enable();
     }
 
-    /// Whether presents are hooked, from the game's swap chain or `probe`.
+    /// Presents are hooked, from the game's swap chain or `probe`.
     pub fn watching(p: *Path) bool {
         p.lock.lock();
         defer p.lock.unlock();
@@ -236,10 +230,10 @@ pub const Path = struct {
         defer _ = probing.leave();
         p.beginCreate(true);
         defer p.endCreate(true);
-        // The game made one while this waited
+        // The game made one while we waited
         if (p.watching()) return;
         const ours: devices.SwapChain = ours: {
-            // Its device isn't the game's
+            // So its device isn't taken for the game's
             _ = root.ours.enter();
             defer _ = root.ours.leave();
             break :ours try .create();
@@ -249,7 +243,7 @@ pub const Path = struct {
         if (!p.watching()) return error.HookFailed;
     }
 
-    /// Hooks `swap_chain`'s methods, where they aren't yet.
+    /// Hooks the methods that aren't hooked yet.
     fn watch(p: *Path, swap_chain: *SwapChain) void {
         p.lock.lock();
         defer p.lock.unlock();
@@ -258,14 +252,12 @@ pub const Path = struct {
         p.add(SetFullscreenState, v.SetFullscreenState, "SetFullscreenState");
         p.add(GetFullscreenState, v.GetFullscreenState, "GetFullscreenState");
         p.add(ResizeTarget, v.ResizeTarget, "ResizeTarget");
-        // Windows 10's
         if (com.query(Dxgi.IDXGISwapChain3, swap_chain)) |s| {
             defer _ = s.Release();
             p.add(ResizeBuffers1, s.vtbl.ResizeBuffers1, "ResizeBuffers1");
             p.add(SetColorSpace1, s.vtbl.SetColorSpace1, "SetColorSpace1");
         }
         p.add(Present, v.Present, "Present");
-        // Windows 8's
         if (com.query(Dxgi.IDXGISwapChain1, swap_chain)) |s| {
             defer _ = s.Release();
             p.add(Present1, s.vtbl.Present1, "Present1");
@@ -294,7 +286,7 @@ pub const Path = struct {
         const ours = probing.get() != 0;
         p.beginCreate(ours);
         defer p.endCreate(ours);
-        // Made windowed, then told it's fullscreen
+        // Make it windowed, then tell it it's fullscreen
         const borderless = !ours and !sys.ok(desc.Windowed) and presents.fullscreen.get().borderless;
         if (borderless) {
             desc.Windowed = sys.of(true);
@@ -323,7 +315,7 @@ pub const Path = struct {
         return hr;
     }
 
-    /// `out` is only set if it worked.
+    /// `out` is only set on success.
     fn created(p: *Path, comptime name: []const u8, hr: HRESULT, out: **SwapChain) void {
         if (!com.ok(hr)) return log.info("the game's " ++ name ++ " failed, 0x{x}", .{com.code(hr)});
         const swap_chain = out.*;
@@ -334,13 +326,13 @@ pub const Path = struct {
         p.watch(swap_chain);
     }
 
-    /// What was asked for, as the error alone never says which part it didn't like.
+    /// Logs what was asked for, as the error never says which part was wrong.
     fn describeFailed(device: *IUnknown, w: F.HWND, desc: *const Dxgi.DXGI_SWAP_CHAIN_DESC1, fullscreen: bool) void {
-        // D3D12 makes it on a queue, which has to be a direct one
+        // D3D12 makes swap chains on a queue, which has to be a direct one
         const queue = com.query(D3D12.ID3D12CommandQueue, device);
         defer if (queue) |q| {
             _ = q.Release();
-        };
+        }
         log.info("it asked for {d}x{d}, format {d}, {d} buffers, swap effect {d}, scaling {d}, alpha {d}, flags 0x{x}, usage 0x{x}{s}, for window 0x{x}", .{
             desc.Width,                  desc.Height,                    @backingInt(desc.Format),             desc.BufferCount,                       @backingInt(desc.SwapEffect), @backingInt(desc.Scaling),
             @backingInt(desc.AlphaMode), @as(u32, @bitCast(desc.Flags)), @as(u32, @bitCast(desc.BufferUsage)), if (fullscreen) ", fullscreen" else "", @backingInt(w),
@@ -359,7 +351,7 @@ pub const Path = struct {
         const slot = for (&p.fakes) |*f| {
             if (f.swap_chain == swap_chain or f.swap_chain == null) break f;
         } else &p.fakes[0];
-        // One that was borderless before keeps how it was first
+        // If it was already borderless, keep its first window shape
         if (slot.swap_chain != swap_chain) slot.* = .{ .swap_chain = swap_chain, .window = w, .shape = shape };
     }
 
@@ -377,11 +369,11 @@ pub const Path = struct {
             const was = f.*;
             f.* = .{};
             return was;
-        };
+        }
         return null;
     }
 
-    /// Exclusive fullscreen, not just told so.
+    /// In real exclusive fullscreen.
     fn isFullscreen(p: *Path, swap_chain: *SwapChain) bool {
         var on = sys.of(false);
         return p.faked(swap_chain) == null and com.ok(swap_chain.GetFullscreenState(&on, null)) and sys.ok(on);
@@ -397,7 +389,7 @@ pub const Path = struct {
         if (p.faked(swap_chain) != null) return ok;
         const desc = descOf(swap_chain) orelse return original(swap_chain, on, output);
         const w = sys.opt(desc.OutputWindow) orelse return original(swap_chain, on, output);
-        // Out of it first, if it went before we came
+        // Leave fullscreen first, if the game entered it before we attached
         if (!sys.ok(desc.Windowed)) _ = original(swap_chain, sys.of(false), null);
         p.goBorderless(swap_chain, w, desc.BufferDesc.Width, desc.BufferDesc.Height);
         return ok;
@@ -409,7 +401,7 @@ pub const Path = struct {
         return if (output) |o| swap_chain.GetContainingOutput(o) else ok;
     }
 
-    /// A display mode, which while it's borderless is its window's size instead.
+    /// Sets a display mode. While borderless, resizes the window instead.
     fn onResizeTarget(p: *Path, original: Of(SwapChain, "ResizeTarget"), swap_chain: *SwapChain, mode: *Dxgi.Common.DXGI_MODE_DESC) HRESULT {
         const f = p.faked(swap_chain) orelse return original(swap_chain, mode);
         _ = window.makeBorderless(f.window, mode.Width, mode.Height, .{});
@@ -419,7 +411,7 @@ pub const Path = struct {
     // Presents
 
     fn onPresent(p: *Path, original: Of(SwapChain, "Present"), swap_chain: *SwapChain, interval: u32, flags: Dxgi.DXGI_PRESENT) HRESULT {
-        // Only asks whether it would show
+        // A test only asks whether it would show
         if (flags.DXGI_PRESENT_TEST) return original(swap_chain, interval, flags);
         const reported = p.beginPresent(swap_chain, interval);
         defer p.endPresent(reported);
@@ -433,7 +425,7 @@ pub const Path = struct {
         return original(swap_chain, interval, flags, parameters);
     }
 
-    /// Whether to report this frame. Only the outermost call on a thread does.
+    /// True if this frame should be reported. Only a thread's outermost call is.
     fn beginPresent(p: *Path, swap_chain: *SwapChain, interval: u32) bool {
         if (presenting.enter() != 1) return false;
         p.interval = interval;
@@ -486,7 +478,7 @@ pub const Path = struct {
         slot.* = .{ .swap_chain = swap_chain, .space = space };
     }
 
-    /// The color space from the game, then its plugin, then SDR. Only FP16 implies HDR, as many games draw SDR in 10 bits.
+    /// The game's color space, else its plugin's, else SDR. Only FP16 implies HDR, as many games draw SDR in 10 bits.
     fn colorSpaceOf(p: *Path, swap_chain: *SwapChain, format: FORMAT) presents.ColorSpace {
         switch (format) {
             .DXGI_FORMAT_R16G16B16A16_FLOAT => return .scrgb,
@@ -511,7 +503,7 @@ pub const Path = struct {
         original(queue, count, lists);
     }
 
-    /// The queue it uses on `device`, with a reference. `error.NotReady` until it's used one.
+    /// With a reference. `error.NotReady` until the game has used one.
     fn queueOf(p: *Path, device: *D3D12.ID3D12Device) !*D3D12.ID3D12CommandQueue {
         if (p.queue_failed) return error.CantFindQueue;
         if (ExecuteCommandLists.count() == 0) {
@@ -586,11 +578,11 @@ pub const Path = struct {
             f.gpu = .from(try names.intern(utf8[0..std.unicode.wtf16LeToWtf8(&utf8, std.mem.sliceTo(&desc.Description, 0))]));
         }
 
-        /// What its device is on, with a reference.
+        /// With a reference.
         fn adapterOf(swap_chain: Key, f: *const presents.Frame) ?*Dxgi.IDXGIAdapter {
             var out: *anyopaque = undefined;
             switch (f.device.get().?) {
-                // D3D12's devices don't give theirs
+                // D3D12 devices can't be asked for their adapter
                 .d3d12 => |d| {
                     if (!com.ok(swap_chain.GetParent(@constCast(&Dxgi.IDXGIFactory4.IID), &out))) return null;
                     const factory: *Dxgi.IDXGIFactory4 = @ptrCast(@alignCast(out));
@@ -620,7 +612,6 @@ pub const Path = struct {
 
         pub fn release(f: *const presents.Frame) void {
             switch (f.device.get().?) {
-                // Every handle's a COM object's
                 inline .d3d10, .d3d11, .d3d12 => |d| inline for (@typeInfo(@TypeOf(d)).@"struct".field_names) |name| com.release(@ptrFromInt(@field(d, name))),
                 else => unreachable,
             }

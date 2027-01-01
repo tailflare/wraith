@@ -1,4 +1,4 @@
-//! Bytes read from anywhere in them, wherever they are.
+//! Bytes that can be read from any offset, wherever they're stored.
 
 const std = @import("std");
 
@@ -8,13 +8,12 @@ pub const Error = error{ReadFailed};
 
 ctx: *anyopaque,
 
-/// Null if it isn't known.
 size: ?u64,
 
-/// How much it read, less than `into` only at the end.
+/// Returns less than `into` only at the end.
 read: *const fn (ctx: *anyopaque, offset: u64, into: []u8) Error!usize,
 
-/// `bytes` must stay where it is.
+/// `bytes` must not move.
 pub fn of(bytes: *const []const u8) Source {
     return .{ .ctx = @ptrCast(@constCast(bytes)), .size = bytes.len, .read = struct {
         fn read(ctx: *anyopaque, offset: u64, into: []u8) Error!usize {
@@ -28,17 +27,17 @@ pub fn of(bytes: *const []const u8) Source {
     }.read };
 }
 
-/// All of `into`, or false if it ends first.
+/// False if the source ends first.
 pub fn fill(s: Source, offset: u64, into: []u8) Error!bool {
     return try s.read(s.ctx, offset, into) == into.len;
 }
 
-/// Part of one, in order.
+/// In order.
 pub const Part = struct {
     source: Source,
     at: u64,
 
-    /// Null to go on to its end.
+    /// Null reads to the source's end.
     end: ?u64,
 
     has_failed: bool = false,

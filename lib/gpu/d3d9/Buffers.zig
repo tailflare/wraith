@@ -1,4 +1,4 @@
-//! The vertices and indices of a frame that's drawn on D3D8 or D3D9.
+//! Vertex and index buffers for a frame on D3D8 or D3D9.
 
 const os = @import("lib_os");
 const root = @import("../root.zig");
@@ -10,12 +10,11 @@ const check = d3d9.check;
 const n = d3d9.n;
 const Failure = root.Failure;
 
-/// RGBA, red lowest, as ARGB, and back.
 pub fn swapped(rgba: u32) u32 {
     return (rgba & 0xFF00FF00) | ((rgba & 0xFF) << 16) | ((rgba >> 16) & 0xFF);
 }
 
-/// `D`'s, whose interfaces' names end with `v`, remade bigger when needed. `Vertex` is in its `format`.
+/// `D` is the bindings, `v` the version in interface names, and `format` the FVF of `Vertex`.
 pub fn Buffers(comptime D: type, comptime v: []const u8, comptime Vertex: type, comptime format: u32) type {
     return struct {
         const Self = @This();
@@ -23,7 +22,7 @@ pub fn Buffers(comptime D: type, comptime v: []const u8, comptime Vertex: type, 
         const Vertices = @field(D, "IDirect3DVertexBuffer" ++ v);
         const Indices = @field(D, "IDirect3DIndexBuffer" ++ v);
 
-        /// Its functions that make them can share them.
+        /// D3D9's functions also take a shared handle.
         const shares = v[0] == '9';
 
         vertices: ?*Vertices = null,
@@ -62,11 +61,11 @@ pub fn Buffers(comptime D: type, comptime v: []const u8, comptime Vertex: type, 
                 const out = try lock(Vertex, b.vertices.?);
                 defer _ = b.vertices.?.Unlock();
                 var i: usize = 0;
-                // Its pixels' centres are on whole numbers
+                // Pixel centers are at whole numbers
                 for (f.lists) |l| for (l.vertices) |x| {
                     out[i] = .{ .x = (x.pos[0] - f.origin[0]) * f.scale - 0.5, .y = (x.pos[1] - f.origin[1]) * f.scale - 0.5, .color = swapped(@bitCast(x.color)), .u = x.uv[0], .v = x.uv[1] };
                     i += 1;
-                };
+                }
             }
             const out = try lock(drawing.Index, b.indices.?);
             defer _ = b.indices.?.Unlock();
@@ -81,7 +80,7 @@ pub fn Buffers(comptime D: type, comptime v: []const u8, comptime Vertex: type, 
     };
 }
 
-/// Writes RGBA `pixels` to `at` in level `level` of `texture`, a BGRA one of `D`'s.
+/// Writes RGBA `pixels` to a BGRA texture.
 pub fn fill(comptime D: type, texture: anytype, level: u32, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     var rect: os.sys.Win32.Foundation.RECT = .{ .left = @intCast(at.x), .top = @intCast(at.y), .right = @intCast(at.x + at.width), .bottom = @intCast(at.y + at.height) };
     var locked: D.D3DLOCKED_RECT = .{};

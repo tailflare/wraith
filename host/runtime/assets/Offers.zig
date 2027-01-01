@@ -341,7 +341,7 @@ const Asking = struct {
             if (was.width != made.width or was.height != made.height) made = try images.resized(a, io, made, was.width, was.height);
             if (was.levels > 1 and made.levels == 1) made = try images.withLevels(a, io, made);
             if (was.format != made.format) made = try images.convert(a, io, made, was.format);
-        };
+        }
         return Bytes.blobOf(things, try images.encode(a, io, made, kind));
     }
 

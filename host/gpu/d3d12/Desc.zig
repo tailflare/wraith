@@ -1,4 +1,4 @@
-//! What a D3D12 pipeline's made from: a struct, or a stream of pieces.
+//! What a D3D12 pipeline is made from: a struct, or a stream of subobjects.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,7 +11,6 @@ pub const Piece = union(enum) { shader: W.ShaderStage, root, output, layout, ins
 
 const T = D.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE;
 
-/// What each kind in a stream is.
 const kinds = .{
     .{ T.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, D.D3D12_SHADER_BYTECODE, Piece{ .shader = .vertex } },
     .{ T.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D.D3D12_SHADER_BYTECODE, Piece{ .shader = .pixel } },
@@ -44,7 +43,7 @@ const kinds = .{
     .{ T.D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, u32, Piece.plain },
 };
 
-/// Gives each piece but the plain ones to `visit`, and a stream's formats. False at one newer than we know.
+/// Calls `visit` with each piece that isn't plain data, and with a stream's formats. False at a kind newer than we know.
 pub fn walk(desc: anytype, ctx: anytype, comptime visit: anytype) !bool {
     switch (@TypeOf(desc)) {
         *D.D3D12_GRAPHICS_PIPELINE_STATE_DESC => {
@@ -68,7 +67,7 @@ pub fn walk(desc: anytype, ctx: anytype, comptime visit: anytype) !bool {
     return true;
 }
 
-/// A stream's a list of a type and what it's of, each at a pointer's alignment.
+/// A stream is a list of a type and its value, each aligned like a pointer.
 pub fn walkStream(start: usize, size: usize, ctx: anytype, comptime visit: anytype) !bool {
     var at: usize = 0;
     next: while (at + @sizeOf(u32) <= size) {
@@ -79,18 +78,18 @@ pub fn walkStream(start: usize, size: usize, ctx: anytype, comptime visit: anyty
             if (k[2] != .plain) try visit(ctx, k[2], @as(*k[1], @ptrFromInt(start + inner)));
             at = std.mem.alignForward(usize, inner + @sizeOf(k[1]), @alignOf(*anyopaque));
             continue :next;
-        };
+        }
         return false;
     }
     return true;
 }
 
-/// The most that `add` takes for one.
+/// The most bytes `add` needs for one value.
 pub fn room(comptime Value: type) usize {
     return @sizeOf(Value) + 3 * @alignOf(*anyopaque);
 }
 
-/// Adds a piece to a stream, moving its `end`. There has to be `room`.
+/// Adds a piece and moves `end`. The stream must have `room`.
 pub fn add(stream: []align(@alignOf(*anyopaque)) u8, end: *usize, kind: T, value: anytype) void {
     const start = std.mem.alignForward(usize, end.*, @alignOf(*anyopaque));
     const inner = std.mem.alignForward(usize, start + @sizeOf(u32), @alignOf(@TypeOf(value)));

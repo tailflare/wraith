@@ -110,7 +110,7 @@ pub const Offer = struct {
     fn destroy(t: *Things.Thing) void {
         const x = t.as(Offer);
         // One the game has open stays, till a later game's swept
-        if (x.wrote.load(.acquire)) if (x.folder(x.arena.allocator())) |at| cwd().deleteTree(Bytes.ioOf(t.things), at) catch {} else |_| {};
+        if (x.wrote.load(.acquire)) if (x.folder(x.arena.allocator())) |at| cwd().deleteTree(Bytes.ioOf(t.things), at) catch {} else |_| {}
         x.free();
     }
 

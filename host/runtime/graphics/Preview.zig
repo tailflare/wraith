@@ -1,4 +1,4 @@
-//! A plugin's small picture of a texture or of what a step left. The screen may use it for longer.
+//! A plugin's small picture of a texture or a step's result. The screen may use it for longer.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -23,7 +23,7 @@ pub fn create(things: *Things, source: gpu.Views.Source, side: u32) error{ OutOf
     return .from(of);
 }
 
-/// It's only drawn while a window shows it, so there's nothing to stop.
+/// Nothing to stop, as it's only drawn while a window shows it.
 fn end(_: *Things.Thing) void {}
 
 fn dropped(ctx: *anyopaque) void {

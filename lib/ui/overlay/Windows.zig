@@ -289,7 +289,7 @@ pub fn arrange(w: *Windows, p: *Page, to: ?Layout) void {
     if (p.of.fixed) if (p.rect) |*r| {
         r.w = p.of.size.x;
         r.h = p.of.size.y;
-    };
+    }
     p.state = if (to) |x| (if (p.of.fixed) .free else x.state) else .free;
     p.out = if (to) |x| x.out else false;
     p.pinned = if (to) |x| x.pinned else false;
@@ -409,7 +409,7 @@ fn release(w: *Windows, f: *Frame) void {
     if (w.used == f) w.used = null;
     if (w.drag) |d| if (d.f == f or (d.what == .move and d.what.move == .join and d.what.move.join == f)) {
         w.drag = null;
-    };
+    }
     _ = w.frames.orderedRemove(std.mem.findScalar(*Frame, w.frames.items, f).?);
 }
 
@@ -504,7 +504,7 @@ pub fn rebase(w: *Windows, times: Vec2f, by: Vec2f) void {
     for (w.frames.items) |f| if (f.out) {
         f.rect.x = @round(f.rect.x * times.x + by.x);
         f.rect.y = @round(f.rect.y * times.y + by.y);
-    };
+    }
 }
 
 pub fn rectIn(w: *const Windows, s: State) Rect {
@@ -703,7 +703,7 @@ pub fn draw(w: *Windows, ui: *Widgets, all: Rect, opened: bool) bool {
     // In the order they were, as the rest come to the front by being seen again
     if (opened and !w.opened) for (w.frames.items) |f| if (f.pinned and !f.out) {
         f.to_front = true;
-    };
+    }
     w.opened = opened;
     w.landed = false;
     w.fit(all);
@@ -711,13 +711,13 @@ pub fn draw(w: *Windows, ui: *Widgets, all: Rect, opened: bool) bool {
         if (w.used) |f| if (f.id == w.leaving) {
             c.ImGui_SetWindowFocusStr(null);
             w.used = null;
-        };
+        }
         w.leaving = 0;
     }
     if (w.used) |f| if (w.through(f)) {
         c.ImGui_SetWindowFocusStr(null);
         w.used = null;
-    };
+    }
     for (w.frames.items) |f| f.comes.step(ui.step * faster, f.stays() or opened or w.holds(f));
     var i: usize = 0;
     while (i < w.left.items.len) {

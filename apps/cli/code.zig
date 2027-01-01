@@ -72,7 +72,7 @@ const Dlls = struct {
             if (e.mode != mode) continue;
             try d.read.append(d.c.a, e);
             return e;
-        };
+        }
         return null;
     }
 
@@ -120,7 +120,7 @@ fn locate(c: Code, e: *const Exe, text: []const u8) !Located {
     const at = mem.Location.eval(text, .{ .symbols = l.symbols(), .memory = unset, .read = &pointer }, &problem) catch {
         for (l.scans.items) |x| if (x.result == .elsewhere) {
             l.unknown = x.result.elsewhere;
-        };
+        }
         return .{ .why = problem.message(), .pointer = pointer, .unknown = l.unknown, .scans = l.scans.items };
     };
     return .{ .at = at, .pointer = pointer, .scans = l.scans.items };
@@ -200,7 +200,7 @@ fn find(c: Code, args: []const []const u8) !bool {
     var good = true;
     for (args[1..]) |text| if (try c.say(&e, &dlls, text, text, false) != .ok) {
         good = false;
-    };
+    }
     return good;
 }
 
@@ -231,7 +231,7 @@ fn say(c: Code, e: *const Exe, dlls: ?*Dlls, name: []const u8, text: []const u8,
         const at = s.result.scanned.at.orNull() orelse continue;
         const made = try e.make(c.a, at, .{}) orelse continue;
         if (made.found.pattern.len < (try mem.pattern.parseAlloc(c.a, pattern)).len) try c.out.print("    shorter: {f}\n", .{made.sig});
-    };
+    }
     return .ok;
 }
 
@@ -312,14 +312,14 @@ const Game = struct {
         for (picks) |p| if (!p.negated) for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
             const steps = stepsTo(set, g.tagOf(set) orelse continue, i, p.range) orelse continue;
             least = @min(least orelse steps, steps);
-        };
+        }
         return least;
     }
 
     fn isIt(g: Game, p: Ast.Pick) ?bool {
         for (g.sets) |set| for (set.tags, 0..) |t, i| if (std.mem.eql(u8, t.name, p.name)) {
             return stepsTo(set, g.tagOf(set) orelse return null, i, p.range) != null;
-        };
+        }
         const platforms = lang.platformsNamed(p.name) orelse return null;
         return platforms.contains(switch (g.mode) {
             .x86 => .windows_x86,
@@ -360,7 +360,7 @@ const Locations = struct {
             for (l.others) |x| if (game.isAny(x) == true) return false;
             if (l.key) |key| if (game.nearness(key)) |steps| for (l.keys) |x| {
                 if ((game.nearness(x) orelse continue) < steps) return false;
-            };
+            }
             return true;
         }
     };
@@ -418,7 +418,7 @@ const Locations = struct {
             try here.appendSlice(l.c.a, only);
             for (item.attributes) |x| if (std.mem.eql(u8, x.name[x.name.len - 1], "Only")) for (x.args orelse &.{}) |arg| {
                 if (try picksOf(l.c.a, arg)) |picks| try here.append(l.c.a, picks);
-            };
+            }
             for (item.attributes) |x| try l.attribute(file, name, here.items, x);
             switch (item.kind) {
                 .namespace => |n| if (n.items) |inside| try l.items(file, name, here.items, inside),

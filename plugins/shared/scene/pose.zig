@@ -77,7 +77,7 @@ fn isCarried(scene: W.Scene, view: W.SceneView, picks: []const W.Pick, entity: W
                 bone = on;
                 if (isIn(picks, one, bones[on].id)) return true;
                 continue;
-            };
+            }
             bone = null;
             if (isIn(picks, one, null)) return true;
             continue;
@@ -89,7 +89,7 @@ fn isCarried(scene: W.Scene, view: W.SceneView, picks: []const W.Pick, entity: W
             bone = i;
             if (isIn(picks, one, id)) return true;
             continue;
-        };
+        }
         if (isIn(picks, one, null)) return true;
     }
     return false;

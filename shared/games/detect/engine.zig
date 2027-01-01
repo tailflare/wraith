@@ -66,7 +66,7 @@ fn unity(arena: std.mem.Allocator, io: std.Io, f: Folder) error{OutOfMemory}!?W.
     var version: ?[]const u8 = null;
     if (player) |p| if (try os.version.ofFile(arena, try std.fs.path.join(arena, &.{ f.path, p }))) |v| {
         version = try std.fmt.allocPrint(arena, "{d}.{d}.{d}", .{ v.file.major, v.file.minor, v.file.patch });
-    };
+    }
     return detected(.unity, variant, version, file);
 }
 

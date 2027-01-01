@@ -1,4 +1,4 @@
-//! Explorer's side of things: shortcuts and the user's folders.
+//! Shortcuts and the user's folders.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -6,10 +6,9 @@ const com = @import("com.zig");
 const Shell = sys.Win32.UI.Shell;
 const Com = sys.Win32.System.Com;
 
-/// One of the user's folders, wherever they've moved it.
+/// Wherever the user moved them.
 pub const Folder = enum { desktop, documents, downloads, pictures, start_menu };
 
-/// Null if they have none.
 pub fn folderAlloc(gpa: std.mem.Allocator, folder: Folder) error{OutOfMemory}!?[]u8 {
     var id = switch (folder) {
         .desktop => Shell.FOLDERID_Desktop,
@@ -25,13 +24,13 @@ pub fn folderAlloc(gpa: std.mem.Allocator, folder: Folder) error{OutOfMemory}!?[
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, std.mem.span(chars));
 }
 
-/// Tells Explorer that what opens a kind of file changed.
+/// File associations changed.
 pub fn kindsChanged() void {
     const what: Shell.SHCNE_ID = .{ .SHCNE_ASSOCCHANGED = true };
     Shell.SHChangeNotify(@bitCast(what), .{}, null, null);
 }
 
-/// Makes a `.lnk` at `path` to the exe `target`, with its icon, replacing any there. COM must be initialised on this thread.
+/// A `.lnk` with the exe's icon, replacing any. COM must be initialised on this thread.
 pub fn shortcut(gpa: std.mem.Allocator, path: []const u8, target: []const u8, description: []const u8) error{ OutOfMemory, Unexpected }!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

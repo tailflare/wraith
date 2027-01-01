@@ -130,7 +130,7 @@ fn queueHook(code: i32, wparam: F.WPARAM, lparam: F.LPARAM) callconv(.winapi) F.
                 self.fromQueue(m);
                 break;
             }
-        };
+        }
     }
     return W.CallNextHookEx(sys.none(W.HHOOK), code, wparam, lparam);
 }

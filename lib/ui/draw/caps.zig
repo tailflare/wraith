@@ -209,7 +209,7 @@ fn outline(out: *[3 * corner_points + 2]Vec2f, r: Rect, radius: f32, cut: f32) [
     for (middles, 0..) |m, i| for (0..corner_points) |n| {
         const turn = (@as(f32, @floatFromInt(i)) + 1 + @as(f32, @floatFromInt(n)) / (corner_points - 1)) * std.math.pi / 2;
         out[i * corner_points + n] = .{ .x = m.x + radius * @cos(turn), .y = m.y + radius * @sin(turn) };
-    };
+    }
     out[3 * corner_points] = .{ .x = r.right(), .y = r.bottom() - cut };
     out[3 * corner_points + 1] = .{ .x = r.right() - cut, .y = r.bottom() };
     return out;

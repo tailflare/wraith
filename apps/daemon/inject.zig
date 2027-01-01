@@ -284,7 +284,7 @@ pub const Process = struct {
         if (paused) |was| if (was.* and !try p.waitFor(thread, stall_ms)) {
             p.unpause();
             was.* = false;
-        };
+        }
         if (!try p.waitFor(thread, call_ms)) return error.TimedOut;
         running = false;
         var code: u32 = 0;

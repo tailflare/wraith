@@ -336,7 +336,7 @@ pub fn read(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Allo
     for (p.list.items) |x| if (std.mem.eql(u8, x.id(), e.id())) {
         p.print(.warn, "{s}: {s} is already at {s}", .{ e.from, e.id(), x.from });
         return p.drop(e);
-    };
+    }
     errdefer p.drop(e);
     try p.host.player.targets.offer(e.definition.games);
     try p.list.append(p.a, e);
@@ -353,7 +353,7 @@ fn entryOf(p: *Plugins, io: std.Io, folder: []const u8, how: Read) std.mem.Alloc
         p.print(.info, "{s} is for {s}, so it isn't loaded", .{ from, if (level < W.api_level) "an older Wraith" else "a newer Wraith" });
         arena.deinit();
         return null;
-    };
+    }
     const r = try folders.read(a, p.a, p.host.api, io, folder) orelse {
         p.print(.err, "{s}: no {s}", .{ from, folders.file_name });
         arena.deinit();
@@ -398,7 +398,7 @@ pub fn change(p: *Plugins, io: std.Io, found: []const Found, answer: ?rt.Resolve
             try redisable(e, f.read.disabled);
             break .stays;
         } else .goes;
-    };
+    }
     for (p.added.items) |e| p.drop(e);
     p.added.clearRetainingCapacity();
     while (fresh.pop()) |n| {
@@ -472,7 +472,7 @@ fn apply(p: *Plugins) std.mem.Allocator.Error!void {
                 // Its last task may still be leaving its group
                 inline for (@typeInfo(Entry).@"struct".field_names) |name| if (comptime !std.mem.eql(u8, name, "task")) {
                     @field(e, name) = @field(now, name);
-                };
+                }
                 p.a.destroy(n);
                 p.print(.info, "{s} {s} is from {s} now", .{ e.id(), e.definition.version, e.from });
                 try p.host.player.targets.offer(e.definition.games);
@@ -604,13 +604,13 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
             if (dep.min.optional()) |min| if (folders.older(version, min)) {
                 p.skip(e, "{s} needs {s} {s} or later, not {s}", .{ e.id(), dep.id.slice(), min, version });
                 break;
-            };
+            }
         }
         e.languages = try folders.runBy(e.arena.allocator(), e.definition.plugin);
         for (e.languages) |language| if (p.runnerOf(language) == null) {
             p.skip(e, "{s} is written in {s}, and no plugin here runs it", .{ e.id(), language });
             break;
-        };
+        }
     }
     // Whatever's left when nothing more can be placed depends on itself
     while (sorted.items.len < n) {
@@ -640,7 +640,7 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
             p.skip(e, "{s} depends on itself through its dependencies", .{e.id()});
             placed[i] = true;
             sorted.appendAssumeCapacity(e);
-        };
+        }
     }
     @memcpy(p.list.items, sorted.items);
     for (p.list.items) |e| {
@@ -649,16 +649,16 @@ fn order(p: *Plugins) std.mem.Allocator.Error!void {
         for (e.depends) |dep| if (p.neededAt(dep.id.slice())) |at| {
             needs[count] = @intCast(at);
             count += 1;
-        };
+        }
         for (e.languages) |language| if (p.runnerOf(language)) |at| {
             needs[count] = @intCast(at);
             count += 1;
-        };
+        }
         const m = e.definition.plugin;
         const code: ?[]const u8 = if (m.dotnet.get() != null) folders.dotnet else if (folders.scriptOf(m)) |s| s.language else null;
         if (code) |language| if (p.runnerOf(language)) |at| {
             e.runner = @intCast(at);
-        };
+        }
         e.needs = needs[0..count];
     }
 }
@@ -684,7 +684,7 @@ fn dependsHere(p: *const Plugins, a: std.mem.Allocator, d: folders.Definition) e
 fn runnerOf(p: *const Plugins, language: []const u8) ?usize {
     for (p.list.items, 0..) |e, i| for (e.definition.plugin.runs.slice()) |x| {
         if (std.mem.eql(u8, x.slice(), language)) return i;
-    };
+    }
     return null;
 }
 
@@ -747,7 +747,7 @@ pub fn step(p: *Plugins) void {
             moved = false;
             for (p.list.items) |e| if (p.isOutdated(e)) {
                 p.is_out_of_order = true;
-            };
+            }
             for (p.list.items, 0..) |e, i| {
                 const did = if (p.wanted(i)) p.advance(e) else p.retire(i);
                 moved = did or moved;
@@ -792,7 +792,7 @@ fn changed(p: *Plugins) ?*Entry {
     for (p.list.items) |e| if (e.off != e.saved_off) {
         e.saved_off = e.off;
         return e;
-    };
+    }
     return null;
 }
 
@@ -1127,7 +1127,7 @@ fn seen(p: *Plugins, a: std.mem.Allocator, e: *const Entry, out: *Seen) std.mem.
         for (p.list.items) |x| if (x != e and !p.isTaken(x) and !p.needsProject(x) and p.host.player.targets.mark(x.definition.games) != null) {
             try out.folders.append(a, try folderOf(p, a, x));
             try all.append(a, out.folders.getLast().name);
-        };
+        }
         out.folders.items[0].uses = all.items;
         return;
     }
@@ -1194,7 +1194,7 @@ pub fn projectUses(p: *Plugins, a: std.mem.Allocator) error{OutOfMemory}![]const
         if (!names(text, x.name)) continue;
         try out.append(a, .{ .id = .from(x.id), .min = .from(x.version) });
         break;
-    };
+    }
     return out.items;
 }
 
@@ -1450,7 +1450,7 @@ pub fn languages(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]W.
     for (p.list.items) |e| for (e.definition.plugin.runs.slice()) |x| {
         if (e.state != .running or !isScripts(x)) continue;
         try out.append(a, .{ .id = .from(try a.dupe(u8, x.slice())), .title = .from(try a.dupe(u8, p.titleIn(x.slice()))) });
-    };
+    }
     return out.items;
 }
 
@@ -1491,7 +1491,7 @@ pub fn listScripts(p: *Plugins, a: std.mem.Allocator) std.mem.Allocator.Error![]
                 .state = .running,
                 .running = s.sessions.running.load(.monotonic),
             });
-        };
+        }
     }
     try p.consoles.list(a, &out);
     return out.items;

@@ -1,4 +1,4 @@
-//! Tells which pixels each D3D8 or D3D9 draw writes, by drawing it again into a channel of a canvas of ours.
+//! Tells which pixels each D3D8 or D3D9 draw writes, by drawing it again into a channel of our canvas.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,7 @@ const n = d3d9.n;
 const Lists = root.Lists;
 const Failure = root.Failure;
 
-/// `D` is either's, and so are `Device` and the `Targets` its game has set.
+/// `D` is D3D8's or D3D9's bindings.
 pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) type {
     const is_8 = @hasDecl(D, "IDirect3DDevice8");
     const Surface = @field(D, if (is_8) "IDirect3DSurface8" else "IDirect3DSurface9");
@@ -24,7 +24,7 @@ pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) ty
         canvases: canvases.Canvases(Device, Target),
         lists: *Lists,
 
-        /// What the game has set at each draw.
+        /// The game's state at each draw.
         block: Block,
 
         const Target = struct {
@@ -65,7 +65,6 @@ pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) ty
             d.a.destroy(s);
         }
 
-        /// Empties its lists, for another frame.
         pub fn clear(s: *Self) Failure!void {
             try s.canvases.clear();
         }
@@ -74,14 +73,14 @@ pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) ty
             try s.canvases.finish();
         }
 
-        /// Adds what the draw that `again.run()` does would write. Puts the game's state back.
+        /// Adds what the draw in `again.run()` would write. Puts the game's state back.
         pub fn add(s: *Self, again: anytype) root.Error!Lists.Added {
             const cx = s.canvases.device.device;
             if (is_8) try check(cx.CaptureStateBlock(s.block)) else try s.block.capture(cx);
             const theirs: Targets = .of(cx);
             defer {
                 theirs.restore(cx);
-                // Last, as the viewport changes with the target
+                // Last, as setting the target changes the viewport
                 s.apply();
             }
             var desc: D.D3DSURFACE_DESC = .{};
@@ -92,7 +91,7 @@ pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) ty
                 try check(cx.SetRenderTarget(0, target));
                 for (theirs.color[1..], 1..) |x, i| if (x != null) {
                     _ = cx.SetRenderTarget(@intCast(i), null);
-                };
+                }
             }
             if (c.count == 0) try check(cx.Clear(0, null, n(D.D3DCLEAR_TARGET), 0xFFFFFFFF, 0, 0));
             s.apply();
@@ -100,7 +99,7 @@ pub fn Spots(comptime D: type, comptime Device: type, comptime Targets: type) ty
                 .{ .D3DRS_COLORWRITEENABLE, @as(u32, 1) << @intCast(c.count) },
                 .{ .D3DRS_ZWRITEENABLE, 0 },
                 .{ .D3DRS_STENCILWRITEMASK, 0 },
-                // All it writes is 0
+                // Makes everything it writes 0
                 .{ .D3DRS_ALPHABLENDENABLE, 1 },
                 .{ .D3DRS_SRCBLEND, n(D.D3DBLEND.D3DBLEND_ZERO) },
                 .{ .D3DRS_DESTBLEND, n(D.D3DBLEND.D3DBLEND_ZERO) },

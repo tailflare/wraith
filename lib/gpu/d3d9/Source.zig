@@ -1,4 +1,4 @@
-//! A part of a D3D8 or D3D9 game's texture that's to be copied, and how a shader gets at it.
+//! Part of a D3D8 or D3D9 texture to copy, and how shaders read it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,7 @@ const n = d3d9.n;
 const Form = d3d9.format.Form;
 const Failure = root.Failure;
 
-/// Of what `D` has, which is either's.
+/// `D` is D3D8's or D3D9's bindings.
 pub fn Source(comptime D: type) type {
     const is_8 = @hasDecl(D, "IDirect3DDevice8");
     const v = if (is_8) "8" else "9";
@@ -26,25 +26,23 @@ pub fn Source(comptime D: type) type {
 
         pub const Kind = enum { flat, deep, cube };
 
-        /// Of the level.
         desc: D.D3DSURFACE_DESC,
 
         full: [2]u32,
         levels: u32 = 1,
         level: u32 = 0,
 
-        /// Null for a slice of a 3D one.
+        /// Null for a slice of a 3D texture.
         surface: ?*Surface = null,
 
-        /// Null for a surface that's in none, which can't be drawn with.
+        /// Null for a lone surface, which shaders can't read.
         texture: ?*Base = null,
 
         kind: Kind = .flat,
 
-        /// The slice of a 3D one.
         slice: u32 = 0,
 
-        /// Where its corners are for a shader: top left, top right, and the lower two.
+        /// Texture coordinates: top left, top right, bottom left, bottom right.
         corners: [4][3]f32 = flat,
 
         const Volume = @field(D, "IDirect3DVolumeTexture" ++ v);
@@ -101,7 +99,6 @@ pub fn Source(comptime D: type) type {
             return .{ .desc = .{ .Format = desc.Format, .Usage = desc.Usage, .Pool = desc.Pool, .Width = desc.Width, .Height = desc.Height }, .full = full, .levels = levels, .level = level, .texture = base, .kind = .deep, .slice = slice, .corners = corners };
         }
 
-        /// The directions of a cube's face.
         fn faceOf(face: u32) [4][3]f32 {
             var out: [4][3]f32 = undefined;
             for (&out, flat) |*c, at| {
@@ -128,14 +125,14 @@ pub fn Source(comptime D: type) type {
             return @fromBackingInt(@bitCast(@backingInt(s.desc.Format)));
         }
 
-        /// A depth that only `depth.draw` can read.
+        /// Only `depth.draw` can read it.
         pub fn isDepth(s: *const Self) bool {
             return n(s.desc.Usage) & n(D.D3DUSAGE_DEPTHSTENCIL) != 0 and (s.texture == null or Form.of(s.format()) == null);
         }
 
-        /// What a copy of it that's `as` has.
+        /// Describes a copy in format `as`.
         pub fn shown(s: *const Self, as: root.Dxgi) Shared.Of {
-            // They're all plain ones
+            // All of these formats are plain
             var out = Shared.Of.init(as, s.full, s.levels, s.level) catch unreachable;
             if (as == .DXGI_FORMAT_B8G8R8X8_UNORM) out.form = .solid;
             if (s.isDepth()) {
@@ -146,7 +143,7 @@ pub fn Source(comptime D: type) type {
             return out;
         }
 
-        /// What a copy in memory with its own bytes is. Null where it has to be drawn.
+        /// Describes an exact copy in memory. Null if it has to be drawn.
         pub fn asIs(s: *const Self, is_exact: bool) ?struct { of: Shared.Of, shape: Shared.Shape } {
             const form = Form.of(s.format()) orelse return null;
             // The GPU can't copy a slice to memory
@@ -154,7 +151,7 @@ pub fn Source(comptime D: type) type {
             const as: root.Dxgi = switch (form.format) {
                 // Luminance and alpha
                 .r8g8_unorm => if (is_exact) .DXGI_FORMAT_R8G8_UNORM else return null,
-                // Direct3D 11 has neither of these
+                // D3D11 has neither of these two
                 .a2r10g10b10_unorm => if (is_exact) .DXGI_FORMAT_R10G10B10A2_UNORM else return null,
                 .b8g8r8_unorm => if (is_exact) .DXGI_FORMAT_R8_UNORM else return null,
                 else => |f| d3d9.format.toDxgi(s.format()) orelse root.toDxgi(f) orelse return null,
@@ -167,7 +164,7 @@ pub fn Source(comptime D: type) type {
             return .{ .of = its, .shape = shape };
         }
 
-        /// Lets `x` be read from `surface`, which is in system memory, until that's unlocked.
+        /// Lets `x` read `surface`, in system memory, until it's unlocked.
         pub fn lend(x: *Shared, surface: *Surface) Failure!void {
             const form = Form.of(@fromBackingInt(@bitCast(x.shape.native))) orelse Form{ .format = .b8g8r8a8_unorm };
             var locked: D.D3DLOCKED_RECT = .{};
@@ -178,17 +175,16 @@ pub fn Source(comptime D: type) type {
             x.memory = .{ .bytes = bytes, .row = row };
         }
 
-        /// Whether the CPU can't lock it.
+        /// The CPU can't lock it.
         pub fn isOnGpu(s: *const Self) bool {
             return s.desc.Pool == .D3DPOOL_DEFAULT;
         }
 
-        /// Whether only the CPU has it.
+        /// Only the CPU can use it.
         pub fn isAway(s: *const Self) bool {
             return s.desc.Pool == .D3DPOOL_SYSTEMMEM or s.desc.Pool == .D3DPOOL_SCRATCH;
         }
 
-        /// Gives the GPU one that `isAway`.
         pub fn upload(s: *Self, d: *Device) Failure!void {
             const made = try create(d, s.full, s.level + 1, D.D3DUSAGE_DYNAMIC, s.desc.Format);
             errdefer com.release(made);
@@ -198,7 +194,7 @@ pub fn Source(comptime D: type) type {
             s.become(made, into);
         }
 
-        /// It's in `texture` from here on, at `surface`, and lets go of both.
+        /// Switches to `surface` of `texture`, and takes over both.
         pub fn become(s: *Self, texture: *Texture, surface: *Surface) void {
             s.release();
             s.surface = surface;
@@ -207,7 +203,7 @@ pub fn Source(comptime D: type) type {
             s.corners = flat;
         }
 
-        /// Copies one that isn't only the GPU's, a row at a time.
+        /// Copies it row by row. It can't be on the GPU only.
         pub fn fill(s: *const Self, to: *Surface) Failure!void {
             var into: D.D3DLOCKED_RECT = .{};
             try check(to.LockRect(&into, null, 0));
@@ -231,7 +227,7 @@ pub fn Source(comptime D: type) type {
             for (0..if (is_blocks) (s.desc.Height + 3) / 4 else s.desc.Height) |y| @memcpy(to[y * to_pitch ..][0..row], from[y * from_pitch ..][0..row]);
         }
 
-        /// Only the GPU's.
+        /// On the GPU only.
         pub fn create(d: *Device, size: [2]u32, levels: u32, usage: anytype, as: D.D3DFORMAT) Failure!*Texture {
             var out: *Texture = undefined;
             try check(if (is_8)
@@ -248,14 +244,14 @@ pub fn Source(comptime D: type) type {
             return out;
         }
 
-        /// A target that's drawn with too, used again for what's like it.
+        /// A target that shaders can also read, reused for the same size and format.
         pub const Between = struct {
             texture: ?*Texture = null,
 
-            /// In nanoseconds.
+            /// When, in nanoseconds.
             used: u64 = 0,
 
-            /// As big as `like`. The caller releases it.
+            /// The size of `like`. The caller releases it.
             pub fn get(b: *Between, d: *Device, like: *const D.D3DSURFACE_DESC, as: D.D3DFORMAT) Failure!*Texture {
                 b.used = os.time.nanos();
                 if (b.texture) |t| {
@@ -268,7 +264,7 @@ pub fn Source(comptime D: type) type {
                 return b.texture.?;
             }
 
-            /// Lets go of one that isn't used. Once a frame.
+            /// Releases it if unused. Call once a frame.
             pub fn tidy(b: *Between) void {
                 if (os.time.nanos() -| b.used > std.time.ns_per_s) b.letGo();
             }

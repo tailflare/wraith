@@ -288,7 +288,7 @@ pub const Chooser = struct {
             for ([_][]const u8{ item.version, item.about, item.number, from.words.slice() }) |text| if (text.len > 0) {
                 try row.words.append(a, '\n');
                 try row.words.appendSlice(a, text);
-            };
+            }
             c.has_pictures = c.has_pictures or item.picture != 0;
             c.has_about = c.has_about or item.about.len > 0 or item.number.len > 0;
         }
@@ -318,7 +318,7 @@ pub const Chooser = struct {
                 c.tab = .{ .kind = @intCast(i) };
                 for (try c.groupsOf(a, @intCast(i))) |group| if (std.mem.eql(u8, group, left.group)) {
                     c.group = group;
-                };
+                }
             },
         }
     }
@@ -441,10 +441,10 @@ pub const Chooser = struct {
         if (has_kinds) for (c.kinds.items, c.counts, 0..) |kind, count, i| if (kind.len > 0) {
             const label = try std.fmt.allocPrint(a, "{s} {d}", .{ kind, count });
             bar.with(.{ .size = .small, .on = c.tab == .kind and c.tab.kind == i }).button(label, c.press(setTab, i));
-        };
+        }
         for (saved, shown, 0..) |one, is, i| if (is) {
             bar.with(.{ .size = .small, .on = std.meta.activeTag(c.tab) == std.meta.activeTag(one[0]) }).button(one[1], c.press(setTab, saved_tab + @as(u64, i)));
-        };
+        }
     }
 
     const all_tab = std.math.maxInt(u64);

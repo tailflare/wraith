@@ -1,4 +1,4 @@
-//! What a game's Vulkan command buffers do, while it's counted, marked or taken.
+//! Follows a game's command buffers to count, mark or capture draws.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -31,22 +31,21 @@ const handleOf = Vulkan.handleOf;
 const slice = Vulkan.slice;
 const none = Frame.none;
 
-/// A binding of more textures than this is a table that shaders pick from.
+/// A binding with more textures than this is a table that shaders index into.
 const most_listed = 256;
 
 a: std.mem.Allocator,
 calls: Calls = .{},
 
-/// In only while there are `spots`.
+/// Hooked only while there are `spots`.
 sets: Sets = .{},
 
-/// Whether they're in.
 is_following: os.atomic.Value(bool) = .init(false),
 
-/// Command buffers can have what was noted while they were.
+/// Command buffers may still have what was recorded while hooked.
 is_noted: os.atomic.Value(bool) = .init(false),
 
-/// Shared by calls that are always heard, so what they note isn't emptied under them.
+/// Held shared by hooks that always run, so what they record isn't cleared meanwhile.
 settling: os.sync.RwLock = .{},
 
 /// This frame's, then the last one's.
@@ -58,104 +57,96 @@ last_dispatches: Counter = .init(0),
 
 taking: Taking,
 
-/// What one command buffer has set, and does.
 pub const List = struct {
-    /// For what follows, until it begins again.
+    /// For the fields below, reset when the command buffer begins again.
     arena: std.heap.ArenaAllocator,
 
     /// By `Kind`.
     bound: [3]Bound = @splat(.{}),
 
-    /// The taking it began in, 0 if none.
+    /// 0 for none.
     taken_in: u32 = 0,
 
-    /// What's drawn into, as each was set.
     targets: std.ArrayList([]const Target) = .empty,
 
-    /// The one that's set, or `none`.
+    /// In `targets`, or `none`.
     into: u32 = none,
 
-    /// The render pass it's in, 0 for none, and the part of it.
+    /// 0 for none.
     pass: u64 = 0,
 
     part: u32 = 0,
 
-    /// The pass's attachments.
     attached: []const Vulkan.Part = &.{},
 
-    /// This pass can only run other command buffers, so there are no marks in it.
+    /// This pass can only run other command buffers, so it has no marks inside.
     is_by_others: bool = false,
 
     commands: std.ArrayList(Noted) = .empty,
     textures: std.ArrayList(Read) = .empty,
 
-    /// The images the last draw read, while `reads_of` says whose `bound` it was by.
+    /// Images the last draw read. `reads_of` says which `bound` they're for.
     reads: std.ArrayList(u64) = .empty,
 
     reads_of: ?Kind = null,
 
-    /// The game's names for what it's in, the innermost last.
+    /// The game's group names, innermost last.
     names: std.ArrayList([]const u8) = .empty,
 
     clock: ?*Clock = null,
 
-    /// The clock's parts it has marks in, the last for the next ones. Not in `arena`.
+    /// Parts of the clock with its marks. New marks go in the last. Not in `arena`.
     marking: std.ArrayList(*Clock.Part) = .empty,
 
-    /// The first of those like the last, whose time's being told, or `none`.
+    /// The first command of the run being timed, or `none`. A run is alike commands in a row.
     run: u32 = none,
 
-    /// A mark for the next one, made before its pass, or `none`.
+    /// A mark for the next run, made before its pass, or `none`.
     start: u32 = none,
 
-    /// What its passes leave is copied.
     is_saving: bool = false,
 
-    /// The last command of the pass it's in, or `none`.
+    /// Of the current pass, or `none`.
     last: u32 = none,
 
-    /// The last that drew into all of what's still to be copied, or `none`.
+    /// The last command that drew into everything still to be copied, or `none`.
     due: u32 = none,
 
-    /// Made since that pass began.
     copies: std.ArrayList(Frame.Copy) = .empty,
 
-    /// What that pass wrote besides what it drew into, while that's still to be copied.
+    /// What the pass wrote besides its targets and is still to be copied.
     wrote: std.ArrayList(Target) = .empty,
 
-    /// What the render pass it's in resolves into.
     resolves: std.ArrayList(Read) = .empty,
 
-    /// The queue family it's for. Null if it isn't known.
+    /// The queue family it's for. Null if unknown.
     family: ?u32 = null,
 
-    /// The render pass it's in goes on in another command buffer.
+    /// Another command buffer continues it.
     is_suspending: bool = false,
 
-    /// What it copies into. Not in `arena`.
+    /// Our copies that it writes to. Not in `arena`.
     lent: std.ArrayList(*gpu.Shared) = .empty,
 
-    /// Where its draws write is added to it. There for as long as its commands can run.
+    /// Records which pixels its draws write. Held for as long as its commands can run.
     spots: ?*Spots = null,
 
-    /// All it has set, while where it draws is told.
     bindings: ?Bindings = null,
 
-    /// The pass it's in, where that's ours.
     passing: ?Passing = null,
 
-    /// Null for what can't be told of.
+    /// Null if pixels can't be recorded in this pass.
     onto: ?Onto = null,
 
-    /// The game's draws may not be done.
+    /// The game's draws may be skipped, as conditional rendering is on.
     is_conditional: bool = false,
 
-    /// The first that's set, and how many are.
+    /// The first, and how many are set.
     view: Point.Viewport = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 
     views: u32 = 0,
 
-    /// The game's counting what it draws, or filling buffers with it.
+    /// The game is counting what it draws, or filling buffers with it.
     is_counting: bool = false,
 
     pub fn init(a: std.mem.Allocator) List {
@@ -175,7 +166,7 @@ pub const List = struct {
         l.reads_of = null;
     }
 
-    /// `is_over` if its commands can't run any more.
+    /// `is_over` means its commands can't run any more.
     fn takeBack(l: *List, is_over: bool) void {
         // The gpu's device is gone before those whose commands aren't over
         for (l.lent.items) |x| x.release();
@@ -189,7 +180,6 @@ pub const List = struct {
         s.drop();
     }
 
-    /// As new, but for what it has marks in and copies into.
     fn empty(l: *List) void {
         l.letGo();
         _ = l.arena.reset(.retain_capacity);
@@ -210,7 +200,6 @@ pub const List = struct {
     }
 };
 
-/// What a pipeline's bound for.
 const Kind = enum(u2) {
     draws,
     computing,
@@ -227,15 +216,14 @@ const Kind = enum(u2) {
 };
 
 const Bound = struct {
-    /// A pipeline and no more, or shader objects by stage.
+    /// Just a pipeline, or shader objects by stage.
     parts: [Pipelines.max_stages]?*Pipeline = @splat(null),
 
     has_objects: bool = false,
 
-    /// `parts` as they're noted, till they change. In the list's arena.
+    /// `parts` in the form they're recorded, until they change. In the list's arena.
     program: ?[]const *const Program = null,
 
-    /// By number.
     sets: std.ArrayList(Set) = .empty,
 
     fn unbind(b: *Bound) void {
@@ -246,7 +234,7 @@ const Bound = struct {
         b.program = null;
     }
 
-    /// `p` is its own from here.
+    /// Takes ownership of `p`.
     fn put(b: *Bound, i: usize, p: ?*Pipeline) void {
         if (b.parts[i]) |old| old.drop();
         b.parts[i] = p;
@@ -272,7 +260,7 @@ const Set = union(enum) {
     none,
     set: u64,
 
-    /// What it was given with no set, in the list's arena.
+    /// Pushed descriptors, in the list's arena.
     pushed: std.ArrayList(Pushed),
 
     const Pushed = struct { place: Place, view: u64 };
@@ -284,19 +272,19 @@ const Target = struct {
     layer: u32,
     is_depth: bool,
 
-    /// What it's in once it's drawn, its stencil apart.
+    /// Its layout after the draw, then its stencil's.
     left: [2]Vulkan.Layout,
 };
 
-/// What the part of a pass it's in draws into, as large as the smallest.
+/// What the current subpass draws into, with the size of the smallest attachment.
 const Onto = struct { shape: Spots.Shape, depth: ?Spots.Depth, has_color: bool };
 
-/// A texture something reads, by its descriptor, which can be filled until the list's submitted.
+/// A texture that's read, by its descriptor. The game can fill that until the list is submitted.
 const Read = struct {
     at: At,
     it: W.DrawnTexture = .{ .handle = 0 },
 
-    /// Of an image that's written.
+    /// For an image that's written.
     layer: u32 = 0,
     layout: Vulkan.Layout = .VK_IMAGE_LAYOUT_GENERAL,
 
@@ -377,7 +365,7 @@ const Calls = hook.Group(*Uses, root.hooking, .{
     .vkCmdTraceRaysIndirect2KHR = Drawn("vkCmdTraceRaysIndirect2KHR", .rays, untold),
 });
 
-/// What our own draws have another of.
+/// State that our own draws change.
 const Sets = hook.Group(*Uses, root.hooking, .{
     .vkCmdSetDepthWriteEnable = Heard("vkCmdSetDepthWriteEnable", setsOne("depth")),
     .vkCmdSetStencilWriteMask = Heard("vkCmdSetStencilWriteMask", setsStencils),
@@ -393,7 +381,7 @@ const Sets = hook.Group(*Uses, root.hooking, .{
     .vkCmdBindDescriptorBuffersEXT = Heard("vkCmdBindDescriptorBuffersEXT", bindsBuffers),
 });
 
-/// Hears of the game's calls, after each.
+/// Runs `heard` after each call.
 fn Heard(comptime name: []const u8, comptime heard: anytype) type {
     return hook.Heard("uses " ++ name, *Uses, Vulkan.Of(name), struct {
         fn call(u: *Uses, a: anytype, _: void) void {
@@ -402,7 +390,7 @@ fn Heard(comptime name: []const u8, comptime heard: anytype) type {
     }.call);
 }
 
-/// As `Heard`, before each.
+/// Like `Heard`, with `heard` run before the call.
 fn Before(comptime name: []const u8, comptime heard: anytype) type {
     return hook.Around("uses " ++ name, *Uses, Vulkan.Of(name), struct {
         fn call(u: *Uses, original: anytype, a: anytype) void {
@@ -412,7 +400,7 @@ fn Before(comptime name: []const u8, comptime heard: anytype) type {
     }.call);
 }
 
-/// As `Before`, with ours begun in place of the game's if `heard` says so.
+/// Like `Before`, but skips the game's call if `heard` began our own pass instead.
 fn Begins(comptime name: []const u8, comptime heard: anytype) type {
     return hook.Around("uses " ++ name, *Uses, Vulkan.Of(name), struct {
         fn call(u: *Uses, original: anytype, a: anytype) void {
@@ -421,7 +409,7 @@ fn Begins(comptime name: []const u8, comptime heard: anytype) type {
     }.call);
 }
 
-/// `from` and `to` are the images: which argument each is, or its name in what's pointed to.
+/// `from` and `to` say where each image is: an argument's index, or a field's name in the info struct.
 fn Moves(comptime name: []const u8, comptime kind: W.DrawnKind, comptime from: anytype, comptime to: anytype) type {
     return Before(name, struct {
         fn heard(u: *Uses, a: anytype) void {
@@ -433,13 +421,13 @@ fn Moves(comptime name: []const u8, comptime kind: W.DrawnKind, comptime from: a
                 all[n] = .{ .at = .{ .image = handleOf(image) }, .it = .{ .handle = 0, .written = is_written } };
                 if (is_written) if (@TypeOf(at) == comptime_int) placeIn(&all[n], a[at + 1], slice(std.meta.Child(@typeInfo(@TypeOf(a[at + 3])).optional.child), a[at + 3], a[at + 2])) else placeIn(&all[n], a[1].?.dstImageLayout, slice(std.meta.Child(@typeInfo(@TypeOf(a[1].?.pRegions)).optional.child), a[1].?.pRegions, a[1].?.regionCount));
                 n += 1;
-            };
+            }
             u.note(a[0], l, .{ .it = .{ .kind = kind, .name = .from(name) } }, all[0..n]);
         }
     }.heard);
 }
 
-/// Where a copy goes in an image, the biggest level first.
+/// Where a copy writes in an image, taking its largest level.
 fn placeIn(r: *Read, layout: Vulkan.Layout, regions: anytype) void {
     r.layout = layout;
     for (regions, 0..) |*x, i| {
@@ -450,7 +438,7 @@ fn placeIn(r: *Read, layout: Vulkan.Layout, regions: anytype) void {
     }
 }
 
-/// Copies what's wanted before it's moved to another layout.
+/// Copies what's due before a barrier changes its layout.
 fn moves(comptime count: usize, comptime at: usize) fn (*Uses, anytype) void {
     return struct {
         fn heard(u: *Uses, a: anytype) void {
@@ -470,12 +458,12 @@ fn moves2(comptime count: ?usize, comptime at: usize) fn (*Uses, anytype) void {
 fn movesAll(u: *Uses, commands: Vk.VkCommandBuffer, barriers: anytype) void {
     if (barriers.len == 0) return;
     const l = u.whole(commands) orelse return;
-    // A pass is copied as it ends
+    // Inside a pass, it's copied when the pass ends
     if (l.isInPass()) return;
     for (barriers) |*b| if (Listed.isDue(l, handleOf(b.image))) return Listed.copyDue(u, commands, l);
 }
 
-/// `sizeOf` says how many of what, and how many times.
+/// `sizeOf` gives the count and the instance count.
 fn Drawn(comptime name: []const u8, comptime kind: W.DrawnKind, comptime sizeOf: anytype) type {
     return hook.Around("uses " ++ name, *Uses, Vulkan.Of(name), struct {
         fn call(u: *Uses, original: anytype, a: anytype) void {
@@ -501,7 +489,7 @@ fn groups(comptime first: usize) fn (anytype) [2]u32 {
     }.of;
 }
 
-/// Each draw's count is its second number, whichever kind it is.
+/// A draw's count is its second number, for every kind of draw.
 fn several(a: anytype) [2]u32 {
     var total: u32 = 0;
     const bytes: [*]const u8 = @ptrCast(a[2] orelse return .{ 0, a[3] });
@@ -522,7 +510,7 @@ pub fn watch(u: *Uses, device: Vk.VkDevice) void {
     Vulkan.findOn(device, &u.sets, u);
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(u: *Uses) bool {
     const is_clear = u.sets.close();
     if (!u.calls.close() or !is_clear) return false;
@@ -535,7 +523,7 @@ pub fn step(u: *Uses) void {
     u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     u.last_dispatches.store(u.dispatches.swap(0, .monotonic), .monotonic);
     {
-        // What's being submitted is with its queue by then
+        // Holding waits for submits under way to reach their queue
         const waits = u.taking.isOn();
         if (waits) u.of().hold();
         defer if (waits) u.of().carryOn();
@@ -551,7 +539,7 @@ fn enter(u: *Uses, sets: bool) void {
     if (sets) u.sets.enter(u) else _ = u.sets.leave();
 }
 
-/// Out until the next `step` that needs it. What command buffers have isn't known from here.
+/// Command buffers' state is unknown from then on.
 fn leave(u: *Uses) void {
     if (!u.is_noted.load(.monotonic)) return;
     _ = u.sets.leave();
@@ -572,15 +560,14 @@ fn eachList(u: *Uses, call: fn (*List) void) void {
     }
 }
 
-/// As `Taking.start`.
 pub fn take(u: *Uses, clock: ?*Clock, device: ?*gpu.vulkan.Device, with: With) error{ OutOfMemory, DeviceLost, Failed }!bool {
     if (u.taking.isAny()) return false;
-    // Before it starts, so all that a list in it sets is known
+    // Hook before it starts, so we see everything its lists set
     u.enter(with.spots);
     return u.taking.start(clock, device, with);
 }
 
-/// Nothing marks with the clock from here, though what's recorded still has it.
+/// Recorded command buffers still use it.
 pub fn dropClock(u: *Uses) void {
     u.taking.stop();
     u.leave();
@@ -596,24 +583,21 @@ pub fn dropClock(u: *Uses) void {
 
 // Command buffers
 
-/// Null for one begun before Wraith came.
 fn listOf(u: *Uses, commands: Vk.VkCommandBuffer) ?*List {
     return &(u.of().listOf(@backingInt(commands)) orelse return null).uses;
 }
 
-/// All it does is written down.
 pub fn isWhole(u: *Uses, l: *const List) bool {
     return u.taking.isOn() and l.taken_in == u.taking.number.load(.monotonic);
 }
 
-/// Null for one whose commands aren't written down.
 fn whole(u: *Uses, commands: Vk.VkCommandBuffer) ?*List {
     if (!u.taking.isOn()) return null;
     const l = u.listOf(commands) orelse return null;
     return if (u.isWhole(l)) l else null;
 }
 
-/// It has nothing in it from here.
+/// `commands` is empty from now on.
 pub fn begin(u: *Uses, given: *Vulkan.List, commands: Vk.VkCommandBuffer) void {
     const l = &given.uses;
     u.settling.lockShared();
@@ -623,7 +607,7 @@ pub fn begin(u: *Uses, given: *Vulkan.List, commands: Vk.VkCommandBuffer) void {
     if (!u.isFollowing()) return;
     l.empty();
     l.taken_in = u.taking.current();
-    // Another's can't be emptied in a render pass
+    // A secondary one can run in a render pass, where marks can't be reset
     if (l.taken_in == 0 or given.is_secondary) return;
     l.is_saving = u.taking.isSaving();
     l.spots = u.taking.holdSpots();
@@ -634,7 +618,7 @@ pub fn begin(u: *Uses, given: *Vulkan.List, commands: Vk.VkCommandBuffer) void {
     u.getMarks(l, commands, family);
 }
 
-/// It's freed. Under its shard's lock, so the clock's still there.
+/// The command buffer was freed. Call with its shard's lock held, so the clock still exists.
 pub fn gone(given: *Vulkan.List) void {
     giveMarks(&given.uses);
     given.uses.takeBack(true);
@@ -645,7 +629,7 @@ fn giveMarks(l: *List) void {
     l.marking.clearRetainingCapacity();
 }
 
-/// Room for more marks, outside a render pass.
+/// Gets room for more marks. Call outside a render pass.
 fn getMarks(u: *Uses, l: *List, commands: Vk.VkCommandBuffer, family: u32) void {
     const c = l.clock orelse return;
     _ = root.ours.enter();
@@ -667,7 +651,7 @@ fn note(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, it: Noted, textures: [
     const i: u32 = @intCast(l.commands.items.len - 1);
     l.last = i;
     if (!goes_on) {
-        // Cleared in the render pass, which ends with all it draws into
+        // A clear inside the render pass, whose end still covers all its targets
         if (l.due != none and it.it.kind == .clear and Listed.intoOf(l, &l.commands.items[l.due]).len > Listed.intoOf(l, &it).len) return;
         l.copies = .empty;
         l.wrote = .empty;
@@ -676,7 +660,6 @@ fn note(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, it: Noted, textures: [
     for (textures) |*r| if (u.writtenBy(r)) |t| Listed.addWrote(l, t) catch return lose(l);
 }
 
-/// Null for what isn't to be copied.
 fn writtenBy(u: *Uses, r: *const Read) ?Target {
     if (!r.it.written) return null;
     const it = u.readNow(r) orelse return null;
@@ -685,7 +668,7 @@ fn writtenBy(u: *Uses, r: *const Read) ?Target {
     return .{ .handle = it.handle, .level = 0, .layer = layer, .is_depth = false, .left = @splat(r.layout) };
 }
 
-/// Over `had`, if that can still be.
+/// Copies over `had` if possible.
 pub fn copyOf(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, s: *Taking.Saving, t: *const Target, had: ?*gpu.Shared, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     if (l.family) |x| if (x != s.device.family) return gpu.unsupported(why, .other_queue);
     const what = u.of().whatOf(t.handle) orelse return gpu.unsupported(why, .not_copyable);
@@ -704,11 +687,11 @@ fn ending(u: *Uses, original: anytype, a: anytype) Vk.VkResult {
     if (!root.isOurs()) if (u.listOf(a[0])) |l| {
         if (!l.isInPass()) Listed.copyDue(u, a[0], l);
         Listed.endRun(l, a[0]);
-    };
+    }
     return @call(.auto, original, a);
 }
 
-/// What others do is done here, in what this draws into.
+/// Adds their commands to this one, drawing into its targets.
 fn runsOthers(u: *Uses, a: anytype) void {
     const l = u.whole(a[0]) orelse return;
     for (slice(Vk.VkCommandBuffer, a[2], a[1])) |one| {
@@ -722,7 +705,7 @@ fn runsOthers(u: *Uses, a: anytype) void {
             u.note(a[0], l, n, other.textures.items[c.textures.first..][0..c.textures.count]);
         }
     }
-    // They aren't done till after this
+    // They only run after this call
     if (!l.isInPass()) l.due = none;
 }
 
@@ -741,7 +724,7 @@ fn endedName(u: *Uses, a: anytype) void {
     if (u.whole(a[0])) |l| _ = l.names.pop();
 }
 
-// What's bound
+// Bindings
 
 fn boundPipeline(u: *Uses, a: anytype) void {
     const l = u.listOf(a[0]) orelse return;
@@ -764,7 +747,6 @@ fn boundObjects(u: *Uses, a: anytype) void {
         const b = &l.bound[@backingInt(if (stage == .compute) Kind.computing else Kind.draws)];
         if (!b.has_objects) b.unbind();
         b.has_objects = true;
-        // None unbinds them
         const handle = if (i < shaders.len) handleOf(shaders[i]) else 0;
         b.put(@intCast(@backingInt(stage)), u.of().pipelines.findOld(handle, stage));
     }
@@ -800,7 +782,6 @@ fn gaveSets(l: *List, layout: Vk.VkPipelineLayout, first: u32, all: []const Vk.V
     b.bindsSets(layout, first, all, offsets) catch lose(l);
 }
 
-/// Descriptors a command buffer's given with no set.
 pub fn gave(u: *Uses, commands: Vk.VkCommandBuffer, point: Vk.VkPipelineBindPoint, layout: Vk.VkPipelineLayout, set: u32, writes: []const Vk.VkWriteDescriptorSet) void {
     if (point != .VK_PIPELINE_BIND_POINT_COMPUTE or writes.len == 0 or !u.isFollowing()) return;
     const l = u.listOf(commands) orelse return;
@@ -808,7 +789,7 @@ pub fn gave(u: *Uses, commands: Vk.VkCommandBuffer, point: Vk.VkPipelineBindPoin
     b.pushes(layout, set, writes) catch lose(l);
 }
 
-/// As `gave`, by a template.
+/// Like `gave`, through a template.
 pub fn gaveBy(u: *Uses, commands: Vk.VkCommandBuffer, point: Vk.VkPipelineBindPoint, layout: Vk.VkPipelineLayout, set: u32, entries: []const Vk.VkDescriptorUpdateTemplateEntry, data: [*]const u8) void {
     if (point != .VK_PIPELINE_BIND_POINT_COMPUTE or entries.len == 0 or !u.isFollowing()) return;
     const l = u.listOf(commands) orelse return;
@@ -852,7 +833,7 @@ fn conditions(comptime is_on: bool) fn (*Uses, anytype) void {
     }.heard;
 }
 
-/// Sets of ours would take these out, so nothing more's told.
+/// Our descriptor sets would unbind these, so stop recording pixels.
 fn bindsBuffers(u: *Uses, a: anytype) void {
     const l = u.listOf(a[0]) orelse return;
     if (l.bindings == null) return;
@@ -860,7 +841,7 @@ fn bindsBuffers(u: *Uses, a: anytype) void {
     log.debug("can't tell where a command buffer's draws write, as it has descriptor buffers", .{});
 }
 
-/// What's in one place of those given with no set. 0 for no view.
+/// `view` is 0 for none.
 pub fn pushed(u: *Uses, commands: Vk.VkCommandBuffer, point: Vk.VkPipelineBindPoint, set: u32, place: Place, view: u64) void {
     const l = u.listOf(commands) orelse return;
     u.settling.lockShared();
@@ -873,7 +854,7 @@ pub fn pushed(u: *Uses, commands: Vk.VkCommandBuffer, point: Vk.VkPipelineBindPo
     for (to.pushed.items) |*x| if (std.meta.eql(x.place, place)) {
         x.view = view;
         return;
-    };
+    }
     to.pushed.append(arena, .{ .place = place, .view = view }) catch lose(l);
 }
 
@@ -899,9 +880,9 @@ fn counts(comptime is_on: bool) fn (*Uses, anytype) void {
     }.heard;
 }
 
-// What's drawn into
+// Targets
 
-/// `is_by_others` is for what's in the pass.
+/// `is_by_others` means other command buffers draw the pass.
 fn getReady(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, is_by_others: bool) void {
     l.is_by_others = is_by_others;
     if (l.clock == null) return;
@@ -911,13 +892,13 @@ fn getReady(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, is_by_others: bool
     l.start = l.mark(commands);
 }
 
-/// From either kind of call.
+/// Takes either version of the call.
 fn isByOthers(contents: anytype) bool {
     const how = if (@TypeOf(contents) == Vk.VkSubpassContents) contents else contents.?.contents;
     return how == .VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS;
 }
 
-/// True if ours is begun in its place.
+/// True if we began our pass instead.
 fn beginsPass(u: *Uses, a: anytype) bool {
     const l = u.listOf(a[0]) orelse return false;
     Listed.copyDue(u, a[0], l);
@@ -950,7 +931,7 @@ fn intoPass(u: *Uses, l: *List, info: *const Vk.VkRenderPassBeginInfo) !void {
     };
     if (l.bindings != null and !l.is_by_others) if (made) |m| {
         l.passing = try .ofPass(l.arena.allocator(), m, info, l.attached);
-    };
+    }
     try u.intoPart(l);
 }
 
@@ -974,18 +955,18 @@ fn intoPart(u: *Uses, l: *List) !void {
             if (t.is_depth) depth = part else if (color == null) color = part;
             if (t.is_depth) if (l.passing) |*p| {
                 layouts = p.restOf(t.attachment);
-            };
+            }
             try u.addTarget(l, &all, part.*, t.is_depth, .{ end.all, end.stencil });
-        };
+        }
     }
     l.into = try Listed.addInto(l, all.items);
     l.onto = null;
     if (l.passing) |*p| if (!p.readsOwn(l.part)) {
         l.onto = u.ontoOf(color, depth, layouts);
-    };
+    }
 }
 
-/// `layouts` are the depth's outside the pass.
+/// `layouts` are the depth's layouts outside the pass.
 fn ontoOf(u: *Uses, color: ?*const Vulkan.Part, depth: ?*const Vulkan.Part, layouts: [2]Vulkan.Layout) ?Onto {
     const v = u.of();
     v.lock.lock();
@@ -1005,7 +986,7 @@ fn ontoOf(u: *Uses, color: ?*const Vulkan.Part, depth: ?*const Vulkan.Part, layo
         };
         if (is_first) out.shape = shape;
         is_first = false;
-        // Ours can't have them mixed
+        // Our pass can't mix sample counts
         if (out.shape.samples != shape.samples) return null;
         out.shape.width = @min(out.shape.width, shape.width);
         out.shape.height = @min(out.shape.height, shape.height);
@@ -1023,7 +1004,7 @@ fn ontoOf(u: *Uses, color: ?*const Vulkan.Part, depth: ?*const Vulkan.Part, layo
     return out;
 }
 
-/// `layout` is what it's left in.
+/// `layout` is the layout it's left in.
 fn addResolve(l: *List, part: *const Vulkan.Part, layout: Vulkan.Layout) !void {
     if (part.image == 0) return;
     try l.resolves.append(l.arena.allocator(), .{ .at = .{ .image = part.image }, .it = .{ .handle = 0, .level = part.at.baseMipLevel, .written = true }, .layer = part.at.baseArrayLayer, .layout = layout });
@@ -1074,7 +1055,7 @@ fn intoRendering(u: *Uses, l: *List, info: *const Vk.VkRenderingInfo) !void {
     }
     const depth: Vulkan.Part = if (info.pDepthAttachment) |t| v.partOf(t.imageView) else .{};
     const left: Vulkan.Layout = if (info.pDepthAttachment) |t| t.imageLayout else .VK_IMAGE_LAYOUT_UNDEFINED;
-    // Any other has them both in it
+    // Every other layout covers the stencil too
     const is_apart = left == .VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL or left == .VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
     try u.addTarget(l, &all, depth, true, .{ left, if (is_apart) .VK_IMAGE_LAYOUT_UNDEFINED else left });
     const stencil: Vulkan.Part = if (info.pStencilAttachment) |t| v.partOf(t.imageView) else .{};
@@ -1119,7 +1100,7 @@ fn clears(comptime name: []const u8, comptime is_depth: bool) fn (*Uses, anytype
                 noteIt(u, l, a);
                 @call(.auto, original, a);
                 return Listed.copyDue(u, a[0], l);
-            };
+            }
             @call(.auto, original, a);
         }
 
@@ -1139,7 +1120,7 @@ fn clearsTargets(u: *Uses, a: anytype) void {
 
 // Which pixels a draw writes
 
-/// None for what can't be told, as it's drawn in several places, counted, or in a pass that can't be stopped.
+/// Empty if the draw uses several viewports, is counted, or is in a pass that can't be stopped.
 fn spotsOf(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, original: anytype, a: anytype) Frame.Spots {
     if (l.bindings == null or l.is_counting or l.is_conditional) return .{};
     const b = &l.bound[@backingInt(Kind.draws)];
@@ -1175,7 +1156,7 @@ fn addSpots(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, passing: *const Pa
     const at = try s.placeOf(onto.shape, place, onto.depth);
     const ours = twin.spotOf(.{ .place = place, .samples = onto.shape.samples, .depth = if (onto.depth) |x| x.format else .VK_FORMAT_UNDEFINED }, at.pass) orelse return error.Unsupported;
     const d = s.device;
-    // So it isn't in what the draws before it take
+    // End the run, so this isn't in the earlier draws' time
     Listed.endRun(l, commands);
     passing.stop(d, commands, l.part);
     defer passing.goOn(d, commands, l.part);
@@ -1187,14 +1168,14 @@ fn addSpots(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, passing: *const Pa
         for (computes.parts) |part| if (part) |x| {
             var shader: Vk.VkShaderEXT = @fromBackingInt(@intCast(x.it.handle));
             d.fns.vkCmdBindShadersEXT(commands, 1, &stage, &shader);
-        };
+        }
     } else if (computes.parts[0]) |x| d.fns.vkCmdBindPipeline(commands, .VK_PIPELINE_BIND_POINT_COMPUTE, @fromBackingInt(@intCast(x.it.handle)));
     l.bindings.?.putBack(d, commands, twin.dynamic);
     if (l.marking.getLastOrNull()) |part| if (part.isLow()) u.getMarks(l, commands, part.family);
     return added;
 }
 
-// What's drawn
+// Draws
 
 fn drawn(u: *Uses, original: anytype, a: anytype, comptime what: W.DrawnKind, comptime name: []const u8, comptime sizeOf: anytype) void {
     const kind: Kind = switch (what) {
@@ -1207,7 +1188,7 @@ fn drawn(u: *Uses, original: anytype, a: anytype, comptime what: W.DrawnKind, co
     const b = &l.bound[@backingInt(kind)];
     for (b.parts) |p| if (p) |x| {
         _ = x.it.draws.fetchAdd(1, .monotonic);
-    };
+    }
     if (u.isWhole(l)) {
         const count, const instances = sizeOf(a);
         const spots: Frame.Spots = if (kind == .draws) u.spotsOf(a[0], l, original, a) else .{};
@@ -1238,7 +1219,7 @@ fn drawn(u: *Uses, original: anytype, a: anytype, comptime what: W.DrawnKind, co
     @call(.auto, original, a);
 }
 
-/// The images a draw reads, as its descriptors are now. One can be there twice.
+/// Read now, as descriptors can change. One can come twice.
 fn readsOf(u: *Uses, l: *List, kind: Kind) []const u64 {
     if (l.reads_of == kind) return l.reads.items;
     l.reads.clearRetainingCapacity();
@@ -1266,7 +1247,6 @@ const Noting = struct {
     }
 };
 
-/// Null for an image by itself.
 fn viewOf(u: *Uses, where: Read.At) ?Views.View {
     const views = &u.of().views;
     return switch (where) {
@@ -1285,7 +1265,7 @@ fn noteDrawn(u: *Uses, commands: Vk.VkCommandBuffer, l: *List, given: W.DrawnCom
     u.note(commands, l, n, all.items);
 }
 
-/// Gives `to` each descriptor that what's bound reads. True if its shaders may pick others.
+/// True if the shaders may also index others.
 fn eachRead(b: *const Bound, to: anytype) !bool {
     var picks = false;
     for (b.parts) |part| for ((part orelse continue).it.stages) |s| {
@@ -1307,13 +1287,13 @@ fn eachRead(b: *const Bound, to: anytype) !bool {
                 .pushed => |all| for (all.items) |p| if (p.place.binding == x.first and p.place.element < x.count) try to.add(.{ .at = .{ .view = p.view }, .it = it }),
             }
         }
-    };
+    }
     return picks;
 }
 
-// Giving them to the frame
+// Submitting
 
-/// `given` is about to be submitted. Null for one begun before Wraith came.
+/// `given` is about to be submitted. Null if it was begun before Wraith attached.
 pub fn ran(u: *Uses, queue: Vk.VkQueue, given: ?*Vulkan.List) void {
     if (!u.taking.isOn()) return;
     u.taking.lock.lock();
@@ -1324,16 +1304,16 @@ pub fn ran(u: *Uses, queue: Vk.VkQueue, given: ?*Vulkan.List) void {
     Listed.ran(u, f, queue, l, "vkQueueSubmit", if (l) |x| if (x.clock) |c| c.rate else 0 else 0);
 }
 
-/// What a submit waits for on other queues can only be waited for by it.
+/// Semaphores a submit waits on can only be waited on by that submit.
 pub const waits_first = false;
 
-/// An image as it is before what's being submitted, in what `sendReads` submits.
+/// As it is before the command buffers being submitted. `sendReads` submits the copies.
 pub fn copyRead(u: *Uses, on: *gpu.vulkan.Device, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     const v = u.of();
     const held = try v.borrow(u.a, @backingInt(on.device), handle) orelse return error.Failed;
     defer held.drop();
     const x = try on.share(null, held.texture, .{ .level = .{ .at = level }, .layer = layer }, null, why);
-    // It has to last till the copy's done
+    // The image has to live until the copy is done
     if (on.sending()) |sent| v.readBy(handle, sent);
     return x;
 }
@@ -1343,10 +1323,10 @@ pub fn sendReads(_: *Uses, on: *gpu.vulkan.Device) void {
     _ = on.send(&.{}) catch |err| log.debug("can't copy what a command buffer reads: {t}", .{err});
 }
 
-/// What `l` copied is let go of as its others are.
+/// Nothing to do: `l`'s copies are released with the rest.
 pub fn ranOn(_: *Uses, _: *List, _: *gpu.vulkan.Device) error{OutOfMemory}!void {}
 
-/// What something reads now. Under the textures' lock.
+/// As the descriptor shows now. Needs the textures' lock.
 pub fn readNow(u: *Uses, r: *const Read) ?W.DrawnTexture {
     var it = r.it;
     it.handle = if (r.at == .image) r.at.image else viewed: {
@@ -1357,7 +1337,7 @@ pub fn readNow(u: *Uses, r: *const Read) ?W.DrawnTexture {
     return it;
 }
 
-/// Under the textures' lock.
+/// Needs the textures' lock.
 pub fn aboutTarget(u: *Uses, image: u64) ?Listed.About {
     const what = u.of().knownAs(image) orelse return null;
     return .{ .width = what.width, .height = what.height, .format = Vulkan.nameOf(@fromBackingInt(@bitCast(what.format))) };

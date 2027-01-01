@@ -211,7 +211,7 @@ pub fn begin(a: Allocator, x: dyn.Value) dyn.fill.Error!void {
             for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) {
                 const at = try x.field(@intCast(i));
                 if (f.default) |d| try dyn.fill.fill(a, at, d) else try begin(a, at);
-            };
+            }
         },
         .array => for (0..@intCast(try x.len())) |i| try begin(a, try x.element(i)),
         else => {},
@@ -710,7 +710,7 @@ pub const Build = struct {
                     } else if (try b.aliasOf(f.attributes, y)) |alias| {
                         try w.print("{s} ({s})", .{ alias, try y.text() orelse "" });
                     } else try b.words(w, y);
-                };
+                }
             },
             else => try b.json(w, x),
         }
@@ -994,10 +994,10 @@ fn rangeIn(u: *const Unit, attributes: []const Unit.Attribute, whole: bool) Ui.R
     }
     if (u.attribute(attributes, "Wraith.Step")) |s| if (Field.number(s, 0)) |by| {
         out.step = by;
-    };
+    }
     if (u.attribute(attributes, "Wraith.Unit")) |x| if (Field.string(x, 0)) |text| {
         out.unit = .from(text);
-    };
+    }
     return out;
 }
 

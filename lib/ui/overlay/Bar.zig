@@ -176,7 +176,7 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?Pressed {
     // Another tile may have taken over after it
     if (listed) |l| if (b.listing == l[0].id) {
         if (b.list(w, all, l[0], l[1], o.place)) |id| pressed = .{ .tile = l[0].id, .window = id };
-    };
+    }
     if (named) |n| {
         const style = w.body(16);
         const wide = @ceil(style.width(n[0])) + 28;

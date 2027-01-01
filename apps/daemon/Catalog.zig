@@ -60,7 +60,7 @@ pub fn stateGames(d: *Daemon, a: std.mem.Allocator, list: []W.Install) error{Out
     const c = if (saved) |*c| c else return;
     for (list) |*install| if (install.added) if (install.game.optional()) |game| if (try stores.catalog.nameOf(a, c.games, game)) |name| {
         install.name = .from(name);
-    };
+    }
     const names: Names = try .of(a, c);
     for (list) |*install| {
         var engine = install.engine.get() orelse continue;
@@ -100,7 +100,7 @@ fn engineTags(d: *Daemon, a: std.mem.Allocator, saved: ?*const W.PluginIndex) er
     if (saved) |index| for (index.plugins.slice()) |*p| {
         const r = plugins.Index.pick(p, null) orelse continue;
         for (r.manifest.games.slice()) |*g| if (g.engine.optional() != null) try out.append(a, try catalog.essentials.tagOf(a, g));
-    };
+    }
     var found: std.ArrayList(plugins.Found) = .empty;
     if (placeOf(d, a)) |place| try plugins.scan(a, &d.unit, d.io(), place.plugins, false, &found) else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
     try plugins.scan(a, &d.unit, d.io(), try std.fs.path.join(a, &.{ d.options.bin, "plugins" }), false, &found);
@@ -250,7 +250,7 @@ pub fn hereOf(a: std.mem.Allocator, c: *const catalog.Catalog, install: W.Instal
         for (ids.items) |x| {
             if (std.mem.eql(u8, x, id)) break;
         } else try ids.append(a, id);
-    };
+    }
     return .{
         .exe = if (exe) |x| std.fs.path.basename(x) else "",
         .ids = ids.items,
@@ -335,7 +335,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .supersededBy = .from(null),
             .otherLevel = .from(try otherLevel(d, a, installed)),
         });
-    };
+    }
     for ([_][]const plugins.Found{ local.items, built.items }, [_]bool{ false, true }) |found, builtin| for (found) |f| {
         const def = switch (f.read) {
             .ok => |x| x,
@@ -366,7 +366,7 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .supersededBy = .from(null),
             .otherLevel = .from(try otherLevel(d, a, installed)),
         });
-    };
+    }
     // Which games it's for isn't known
     if (here == null) for (have) |*i| {
         if (!i.unread) continue;
@@ -391,10 +391,10 @@ fn available(d: *Daemon, a: std.mem.Allocator, out_a: std.mem.Allocator, game: ?
             .supersededBy = .from(null),
             .otherLevel = .from(level),
         });
-    };
+    }
     if (here != null) for (out.items) |*l| {
         l.supersededBy = .from(if (listing.standIn(out.items, l)) |by| try out_a.dupe(u8, by.manifest.plugin.title.slice()) else null);
-    };
+    }
     std.mem.sort(W.PluginListing, out.items, {}, listing.isBefore);
     return .from(out.items);
 }
@@ -673,7 +673,7 @@ fn asPluginGames(a: std.mem.Allocator, out_a: std.mem.Allocator, c: *const catal
             .features = .empty,
             .without = .empty,
         });
-    };
+    }
     return .from(out.items);
 }
 
@@ -724,7 +724,7 @@ fn usedOf(d: *Daemon, a: std.mem.Allocator, place: installs.Place) error{OutOfMe
         if (!record.isFrom(r.address)) continue;
         try out.append(a, r);
         break;
-    };
+    }
     return out.items;
 }
 

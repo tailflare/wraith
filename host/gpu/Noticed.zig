@@ -1,4 +1,4 @@
-//! What's known of each of the game's objects, until a notice in its private data says it's freed.
+//! What's known about the game's objects, until they're freed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,19 +6,18 @@ const notices = @import("Notice.zig");
 
 const Notice = notices.Notice;
 
-/// `Known` has `placed(k, by)`, once it's in its place, and `gone(k, by)`, as the object's freed or forgotten.
+/// `Known` has `placed(k, by)`, called once it's stored, and `gone(k, by)`, called when the object is freed or forgotten.
 pub fn Noticed(comptime IObject: type, comptime Known: type) type {
     return struct {
         const Self = @This();
 
         a: std.mem.Allocator,
 
-        /// For `all`. Shared is enough for what `Known` counts.
+        /// For `all`. A shared lock is enough to change `Known`'s counters.
         lock: os.sync.RwLock = .{},
 
         all: std.hash_map.Auto(usize, *One) = .empty,
 
-        /// How many notices there are.
         watching: os.atomic.Value(u32) = .init(0),
 
         clearing: notices.Clearing = .{},
@@ -32,7 +31,7 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
             return true;
         }
 
-        /// Takes the notices off, which frees each one here.
+        /// Takes the notices off, which frees the entries here.
         pub fn forget(x: *Self) void {
             x.lock.lock();
             defer x.lock.unlock();
@@ -43,7 +42,7 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
             x.all.clearRetainingCapacity();
         }
 
-        /// `known` is its own from here, and told it's gone if it fails.
+        /// Takes ownership of `known`, and calls its `gone` on failure.
         pub fn add(x: *Self, object: *IObject, known: Known) error{OutOfMemory}!void {
             const one = x.a.create(One) catch |err| {
                 var k = known;
@@ -58,16 +57,15 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
                 x.lock.lock();
                 defer x.lock.unlock();
                 const entry = try x.all.getOrPut(x.a, @intFromPtr(object));
-                // The same as another is that one
                 if (entry.found_existing) return;
                 entry.value_ptr.* = one;
                 one.known.placed(&one.notice);
             }
-            // It isn't known if it can't be told when it's freed
+            // Forgotten on failure, as we couldn't tell when it's freed
             _ = one.notice.put(object);
         }
 
-        /// Good for as long as the object is.
+        /// Valid while the object lives.
         pub fn find(x: *Self, handle: usize) ?*Known {
             x.lock.lockShared();
             defer x.lock.unlockShared();
@@ -80,7 +78,7 @@ pub fn Noticed(comptime IObject: type, comptime Known: type) type {
             if (!x.clearing.isHere()) {
                 x.lock.lock();
                 defer x.lock.unlock();
-                // Another can be at its address by now
+                // A new object may have its address by now
                 if (x.all.get(n.handle) == one) _ = x.all.remove(n.handle);
             }
             one.known.gone(n);

@@ -1,4 +1,4 @@
-//! Names for code addresses, from PDBs on disk through System32's dbghelp. No symbol server. The first lookup in a module reads its PDB, which can be slow.
+//! Names code from PDBs on disk, through System32's dbghelp. No symbol server. A module's first lookup reads its PDB, which can be slow.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -8,12 +8,12 @@ const F = sys.Win32.Foundation;
 const D = sys.Win32.System.Diagnostics.Debug;
 const Threading = sys.Win32.System.Threading;
 
-/// dbghelp isn't thread-safe, so every call into it has this.
+/// For every dbghelp call, as it isn't thread-safe.
 var lock: sync.Mutex = .{};
 
 var state: union(enum) { untried, failed, open: Session } = .untried;
 
-/// What `state` has open.
+/// `state`'s dbghelp handle.
 var this: F.HANDLE = undefined;
 
 const Fns = struct {
@@ -33,10 +33,10 @@ const Session = struct {
 
     fns: Fns,
 
-    /// Whose code it is, with rights to ask about it and read it. It outlives this.
+    /// Needs query and read rights. Must outlive this.
     process: F.HANDLE,
 
-    /// Modules it's been given, by base, with a hash of their path, so another's noticed there.
+    /// By base, with a hash of the path to notice another one there.
     given: std.hash_map.Auto(usize, u64) = .empty,
 
     fn open(a: std.mem.Allocator, process: F.HANDLE) ?Session {
@@ -44,7 +44,7 @@ const Session = struct {
         var fns: Fns = undefined;
         inline for (comptime std.meta.fieldNames(Fns)) |name| @field(fns, name) = @ptrFromInt(module.findExport(base, name) orelse return null);
         _ = fns.SymSetOptions(D.SYMOPT_UNDNAME | D.SYMOPT_DEFERRED_LOADS | D.SYMOPT_LOAD_LINES | D.SYMOPT_FAIL_CRITICAL_ERRORS | D.SYMOPT_NO_PROMPTS);
-        // Each module is passed when it's needed, so its PDB is found next to it
+        // Passed as needed, so each PDB is found beside it
         if (!sys.ok(fns.SymInitializeW(process, null, sys.of(false)))) return null;
         return .{ .a = a, .fns = fns, .process = process };
     }
@@ -54,7 +54,6 @@ const Session = struct {
         s.given.deinit(s.a);
     }
 
-    /// Has it know a module.
     fn give(s: *Session, a: std.mem.Allocator, base: usize, size: usize, path: []const u8) error{OutOfMemory}!void {
         const hash = std.hash.Wyhash.hash(0, path);
         if (s.given.get(base)) |old| {
@@ -88,12 +87,12 @@ const Session = struct {
             const path = std.mem.span(@as([*:0]const u16, @ptrCast(file)));
             const start = if (std.mem.findLastAny(u16, path, &.{ '\\', '/' })) |i| i + 1 else 0;
             w.print(" {f}:{d}", .{ std.unicode.fmtUtf16Le(path[start..]), line.LineNumber }) catch return error.OutOfMemory;
-        };
+        }
         return try out.toOwnedSlice();
     }
 };
 
-/// Describes the code at `at`, like `game.exe!update+0x12 main.zig:34`, with whatever is known, in `a`. Null outside any module.
+/// Like `game.exe!update+0x12 main.zig:34`, as far as known.
 pub fn describe(a: std.mem.Allocator, at: usize) error{OutOfMemory}!?[]u8 {
     const base = module.containingBase(at) orelse return null;
     const path = try module.pathOf(a, base);
@@ -109,7 +108,7 @@ pub fn describe(a: std.mem.Allocator, at: usize) error{OutOfMemory}!?[]u8 {
     return try std.fmt.allocPrint(a, "{s}+0x{x}", .{ name, at - base });
 }
 
-/// Uses its own handle, so a game using dbghelp with `GetCurrentProcess` keeps its session.
+/// Its own handle, as a game may use dbghelp with `GetCurrentProcess`.
 fn openThis() ?Session {
     const process = sys.opt(Threading.OpenProcess(.{ .PROCESS_QUERY_INFORMATION = true, .PROCESS_VM_READ = true }, sys.of(false), Threading.GetCurrentProcessId())) orelse return null;
     this = process;
@@ -119,14 +118,13 @@ fn openThis() ?Session {
     };
 }
 
-/// Another process's, as `describe`.
+/// Describes another process's code.
 pub const Remote = struct {
     session: Session,
 
-    /// Where one of its modules is, and its file.
     pub const Module = struct { base: usize, size: usize, name: []const u8, path: []const u8 };
 
-    /// `process` needs rights to ask about it and read it, and outlives this.
+    /// `process` needs query and read rights, and must outlive this.
     pub fn open(a: std.mem.Allocator, process: F.HANDLE) ?Remote {
         lock.lock();
         defer lock.unlock();
@@ -139,7 +137,6 @@ pub const Remote = struct {
         r.session.close();
     }
 
-    /// In `a`. Null if `at` has no name.
     pub fn describe(r: *Remote, a: std.mem.Allocator, at: usize, in: Module) error{OutOfMemory}!?[]u8 {
         lock.lock();
         defer lock.unlock();
@@ -148,7 +145,7 @@ pub const Remote = struct {
     }
 };
 
-/// Frees its symbols until the next `describe`.
+/// Until the next `describe`.
 pub fn release() void {
     lock.lock();
     defer lock.unlock();
@@ -159,7 +156,7 @@ pub fn release() void {
     state = .untried;
 }
 
-/// The call stack, innermost first, without the first `skip`. Uses only loaded unwind tables, so it reads no files and allocates nothing.
+/// Innermost first, without the first `skip`. Reads no files and allocates nothing.
 pub noinline fn callers(out: []usize, skip: u32) []usize {
     if (out.len == 0) return out;
     return out[0..D.RtlCaptureStackBackTrace(skip + 1, @intCast(out.len), @ptrCast(out.ptr), null)];

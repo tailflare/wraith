@@ -1,4 +1,4 @@
-//! Helpers for COM objects from skry-libs: checking results, getting other interfaces and reference counting.
+//! Helpers for skry-libs' COM objects.
 const sys = @import("sys.zig");
 const HRESULT = sys.Win32.Foundation.HRESULT;
 const IUnknown = sys.Win32.System.Com.IUnknown;
@@ -7,18 +7,17 @@ pub fn ok(hr: HRESULT) bool {
     return @backingInt(hr) >= 0;
 }
 
-/// As `0x887a0001`, for messages.
+/// For messages, like `0x887a0001`.
 pub fn code(hr: HRESULT) u32 {
     return @bitCast(@backingInt(hr));
 }
 
-/// `object` as a `T`, with a new reference, or null if it isn't one.
+/// With a new reference, or null if it isn't a `T`.
 pub fn query(comptime T: type, object: *anyopaque) ?*T {
     var out: *anyopaque = undefined;
     return if (ok(unknown(object).QueryInterface(@constCast(&T.IID), &out))) @ptrCast(@alignCast(out)) else null;
 }
 
-/// Whether `object` is a `T` too.
 pub fn is(comptime T: type, object: *anyopaque) bool {
     release(query(T, object) orelse return false);
     return true;

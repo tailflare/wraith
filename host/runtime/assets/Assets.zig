@@ -247,7 +247,7 @@ pub fn sourceOf(x: *Assets, plugin: []const u8, title: []const u8, options: W.As
         s.saves_names = made.saves_names;
         s.reads = made.reads;
         return @intCast(i);
-    };
+    }
     const i = std.math.cast(u16, x.sources.items.len) orelse return error.TooMany;
     const texts = x.texts.allocator();
     made.plugin = try texts.dupe(u8, plugin);
@@ -492,7 +492,7 @@ fn usedAt(x: *Assets, i: u32, outcome: W.AssetOutcome, only_checked: bool, repla
             last.count += 1;
             return 0;
         }
-    };
+    }
     const number = x.done.count;
     x.done.add(.{ .number = number, .at = now, .thread = thread, .asset = i, .outcome = outcome, .only_checked = only_checked, .replaced_by = by });
     return if (is_asked) ((@as(u64, i) + 1) << 32) | @as(u32, @truncate(number)) else 0;
@@ -514,7 +514,7 @@ pub fn finished(x: *Assets, source: u16, number: u64, outcome: W.AssetOutcome) v
         if (d.asset != i or d.outcome != .asked) return;
         d.outcome = outcome;
         d.took = os.time.nanos() -| d.at;
-    };
+    }
     const u = &x.uses.items[k.use];
     u.missing = outcome == .missing;
     went(u, outcome);
@@ -637,7 +637,7 @@ fn withName(x: *Assets, ids: []const W.AssetId, how: W.AssetNaming, saves: bool)
             both[1] = known.name;
             naming = if (known.is_saved) .saved else .used;
             all = &both;
-        };
+        }
     }
     return .{ .ids = try x.copyOf(all), .naming = naming };
 }
@@ -1081,7 +1081,7 @@ pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
     for (x.types.keys(), x.types.values()) |t, count| if (count > 0) {
         const name = x.words.at(t);
         try out.put(a, name, .{ .name = .from(name), .label = .from(name), .icon = .empty, .isShown = true, .isHandled = false, .count = count });
-    };
+    }
     // The newest last, so its say stands
     for (x.handlers.items) |h| for (h.types) |*one| {
         // Copied, as the handler can go
@@ -1090,7 +1090,7 @@ pub fn allTypes(x: *Assets, a: Allocator) error{OutOfMemory}![]W.AssetTypeInfo {
         const at = try out.getOrPut(a, name);
         const count = if (at.found_existing) at.value_ptr.count else 0;
         at.value_ptr.* = .{ .name = .from(name), .label = .from(label), .icon = .from(try a.dupe(u8, one.icon.slice())), .isShown = one.isShown, .isHandled = true, .count = count };
-    };
+    }
     const all = out.values();
     std.mem.sort(W.AssetTypeInfo, all, {}, struct {
         fn less(_: void, p: W.AssetTypeInfo, q: W.AssetTypeInfo) bool {

@@ -1,4 +1,4 @@
-//! Where the function holding some code starts.
+//! Finds the function that contains some code.
 
 const std = @import("std");
 
@@ -9,13 +9,13 @@ pub const Error = error{ NoFunction, Unreadable };
 /// How far back to look for padding without an unwind table.
 const max_back = 1 << 20;
 
-/// The start of the function containing `addr`, from the x64 unwind table, else guessed: aligned, after padding or a ret.
+/// From the x64 unwind table, or else a guess: aligned, after padding or a ret.
 pub fn startOf(memory: Memory, base: usize, addr: usize) Error!usize {
     if (try fromUnwind(memory, base, addr)) |start| return start;
     return fromPadding(memory, base, addr);
 }
 
-/// From the exception directory, or null if the module has none.
+/// Uses the exception directory. Null if the module has none.
 fn fromUnwind(memory: Memory, base: usize, addr: usize) Error!?usize {
     const nt = base + try load(memory, u32, base + 0x3C);
     if (try load(memory, u32, nt) != 0x4550) return null;
@@ -30,7 +30,7 @@ fn fromUnwind(memory: Memory, base: usize, addr: usize) Error!?usize {
     const size = try load(memory, u32, directories + 3 * 8 + 4);
     if (table == 0 or size < 12) return null;
     const rva: u32 = std.math.cast(u32, addr -% base) orelse return error.NoFunction;
-    // Sorted by where each starts
+    // Sorted by start address
     var lo: usize = 0;
     var hi: usize = size / 12;
     var entry: ?usize = null;
@@ -45,7 +45,7 @@ fn fromUnwind(memory: Memory, base: usize, addr: usize) Error!?usize {
         }
     }
     var at = entry orelse return error.NoFunction;
-    // A piece of a function split up by the compiler points back to the one before it
+    // A split function's part points to the one before it
     for (0..32) |_| {
         const unwind = try load(memory, u32, at + 8);
         if (unwind & 1 != 0) {
@@ -61,7 +61,7 @@ fn fromUnwind(memory: Memory, base: usize, addr: usize) Error!?usize {
     return error.NoFunction;
 }
 
-/// Back to a boundary after the int3s or nops between functions, or a ret ending the one before.
+/// Back to a boundary after int3s, NOPs or a ret.
 fn fromPadding(memory: Memory, base: usize, addr: usize) Error!usize {
     var at = addr & ~@as(usize, 15);
     const floor = if (addr - base > max_back) addr - max_back else base;
@@ -83,12 +83,12 @@ const tests = struct {
 
     test "a function in this module, from its unwind table" {
         if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
-        // Without one it's only a guess, which how the function before it ends can fool
+        // Without an unwind table it's a guess, which the function before can fool
         if (@sizeOf(usize) == 4) return error.SkipZigTest;
         const sys = @import("lib_os");
         const here = @intFromPtr(&startOf);
         const base = sys.module.containingBase(here).?;
-        // Well past its first instruction, it still finds where it starts
+        // Well past the first instruction
         const start = try startOf(.local, base, here + 16);
         try testing.expectEqual(here, start);
     }

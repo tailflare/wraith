@@ -213,14 +213,14 @@ fn takesKeys(x: *Painting, n: *const Node) void {
     if (n.on) if (x.l.state(n.id)) |k| if (!k.asked) {
         c.ImGui_SetKeyboardFocusHere();
         x.is_asking = true;
-    };
+    }
 }
 
 /// After it. It takes a frame or two, as its window may only just be opening.
 fn hasKeys(x: *Painting, n: *const Node) void {
     if (n.on and c.ImGui_GetIO().*.WantTextInput and c.ImGui_IsAnyItemActive()) if (x.l.state(n.id)) |k| {
         k.asked = true;
-    };
+    }
 }
 
 pub fn field(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "field")) void {

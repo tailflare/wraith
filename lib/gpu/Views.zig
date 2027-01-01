@@ -1,4 +1,4 @@
-//! Pictures of the game's textures, steps and frames, and of images, for our own windows. The game's device only copies into `Shared`, ours do the rest. Reference counted. Any thread.
+//! Pictures of the game's textures, steps and frames, and of images, for our own windows. The game's device only copies into `Shared`, and ours does the rest. Reference counted. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,32 +11,31 @@ const dxgi = @import("dxgi.zig");
 const Views = @This();
 const log = std.log.scoped(.graphics);
 
-/// How long one stays fresh after it was last drawn, in nanoseconds.
+/// How long a view keeps updating after it was last drawn, in nanoseconds.
 const wanted_for = 250 * std.time.ns_per_ms;
 const there_for = 3 * std.time.ns_per_s;
 
-/// How often a small one is copied again, and what failed is tried again.
+/// How often a small view is copied, and a failed one retried.
 const fresh_for = 500 * std.time.ns_per_ms;
 const again_after = std.time.ns_per_s;
 
-/// How long the game's thread gives them each frame. One's always copied.
+/// The game thread's time for copies each frame. One is always made.
 const most_time = std.time.ns_per_ms;
 
-/// How many of a view's copies the GPU can be at.
+/// Copies of a view in flight.
 const most_coming = 3;
 
 a: std.mem.Allocator,
 refs: os.atomic.RefCount(u32) = .init(1),
 reader: root.d3d11.Viewer.Reader = .{},
 
-/// For what follows, and what it says is under it in a `View`.
+/// Guards the fields below, and the ones `View` says.
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(*View) = .empty,
 
-/// Being given to the GPU now. The game's thread's.
+/// Being given to the GPU now. Only on the game's thread.
 sending: std.ArrayList(*Shared) = .empty,
 
-/// Of the finished frames.
 stats: Stats = .{},
 
 pub const Stats = struct {
@@ -47,11 +46,10 @@ pub const Stats = struct {
     cpu: u64 = 0,
 };
 
-/// How to show one.
 pub const Look = struct {
     level: u32 = 0,
 
-    /// A single one is grey, and it's solid without alpha.
+    /// One channel alone shows as grey. Without alpha it's opaque.
     channels: [4]bool = .{ true, true, true, false },
 
     /// In stops.
@@ -59,25 +57,25 @@ pub const Look = struct {
 
     flip: bool = false,
 
-    /// From its least as black to its most as white. Small depths and whole numbers always are.
+    /// From its lowest as black to its highest as white. Always on for small depths and whole numbers.
     stretch: bool = false,
 
-    /// Cuts off what's brighter than white, not tone mapped.
+    /// Cuts off anything brighter than white, without tone mapping.
     clip: bool = false,
 };
 
-/// What one is of, as the game's side knows them.
+/// What a view is of, as the game's side knows it.
 pub const Source = union(enum) {
-    /// One of the game's textures. Its last layer if it has fewer.
+    /// Its last layer if it has fewer.
     texture: struct { handle: u64, layer: u32 = 0 },
 
-    /// What a taken frame's step left.
+    /// What a step of a captured frame left.
     copy: struct { of: u32, number: u32 },
 
-    /// The finished frame, without our UI. Every one.
+    /// The finished frame, without our UI. Copied every frame.
     frame,
 
-    /// `Pixels`, which are always there.
+    /// `Pixels`, which are always ready.
     image,
 
     pub fn format(s: Source, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -90,7 +88,7 @@ pub const Source = union(enum) {
     }
 };
 
-/// What's in one, by channel, and the pixel that was last read. Null till it's known.
+/// Each channel's range, and the last pixel read. Null until known.
 pub const Told = struct {
     range: ?Range = null,
     pixel: ?struct { at: [2]u32, is: [4]f32 } = null,
@@ -98,15 +96,14 @@ pub const Told = struct {
     pub const Range = struct { least: [4]f32, most: [4]f32 };
 };
 
-/// One to draw, as `look` says.
 pub const Shown = struct {
     of: *View,
     look: Look = .{},
 
-    /// Which copy, if what's drawn over it has to be of the same. The newest otherwise.
+    /// If something drawn over it has to match. Null for the newest.
     copy: ?*Shared = null,
 
-    /// `Wraith.Ui.Picture`'s, which is only ever lent.
+    /// For `Wraith.Ui.Picture`, which is only ever lent this.
     pub fn drop(_: *Shown) void {}
 
     pub fn size(s: *const Shown) math.Vec2f {
@@ -114,19 +111,17 @@ pub const Shown = struct {
     }
 };
 
-/// A whole cube to draw, from its sides in order.
+/// A cube made from its sides, in order.
 pub const ShownCube = struct {
     sides: [6]*View,
     look: Look = .{},
     how: Cube = .{},
 
-    /// Shows each pixel.
     sharp: bool = false,
 
-    /// As `Shown`'s.
     pub fn drop(_: *ShownCube) void {}
 
-    /// It's as big as it's drawn, so this is only whether it's there.
+    /// It's made as big as it's drawn, so this only says if it's ready.
     pub fn size(s: *const ShownCube) math.Vec2f {
         var out: math.Vec2f = .zero;
         for (s.sides) |x| {
@@ -143,16 +138,16 @@ pub const Pixels = struct {
     levels: u32,
     bytes: []const u8,
 
-    /// What `bytes` are, and what it was before that.
+    /// Of `bytes`, and before they were converted.
     format: root.Format,
     was: root.Format,
 
-    /// Its last row is first.
+    /// Rows go from the bottom up.
     is_up: bool = false,
 
     frame: Shared.Frame = .{},
 
-    /// Told once `bytes` aren't used.
+    /// Called once `bytes` aren't used.
     held: View.Dropped,
 };
 
@@ -162,21 +157,21 @@ fn vec(size: [2]u32) math.Vec2f {
 
 /// Reference counted.
 pub const View = struct {
-    /// Whoever has it, and `of` until it's the last.
+    /// One for its holder, and one for `of` until it's the last.
     refs: os.atomic.RefCount(u32) = .init(2),
     of: *Views,
     source: Source,
 
-    /// The longest its picture is, in pixels, or 0 for a whole level.
+    /// The longest side in pixels, or 0 for a whole level.
     side: u32,
 
-    /// Which that is.
+    /// For a whole level.
     level: os.atomic.Value(u32) = .init(0),
 
-    /// When what draws it last did, in nanoseconds, 0 for never.
+    /// When it was last drawn, in nanoseconds. 0 for never.
     asked: os.atomic.Value(u64) = .init(0),
 
-    /// It isn't copied any more, as its texture is about to go.
+    /// Not copied any more, as its texture is about to go.
     is_frozen: os.atomic.Value(bool) = .init(false),
 
     /// An image's levels, and who has their bytes.
@@ -184,35 +179,33 @@ pub const View = struct {
 
     held: ?Dropped = null,
 
-    // Under the lock
+    // Guarded by `of.lock`
 
     there: ?*Shared = null,
 
-    /// The oldest first.
+    /// Oldest first.
     coming: std.ArrayList(*Shared) = .empty,
 
-    /// When it was last copied on the game's device, or that failed, and as which version.
+    /// When it was last copied or that failed, and the version it had.
     copied: u64 = 0,
     version: ?Version = null,
     copied_level: u32 = 0,
 
-    /// Why it isn't there.
     failure: ?Failure = null,
 
-    /// Whether ours couldn't open it.
+    /// Our device couldn't open it.
     is_foreign: bool = false,
 
-    /// By what draws it.
+    /// Set by whoever draws it.
     told: Told = .{},
 
     asking: Asks = .{},
 
-    /// Whoever holds the plugin's calls this once in place of `release`.
+    /// Called once when a plugin's holder drops it, instead of `release`.
     dropped: ?Dropped = null,
 
     pub const Dropped = struct { ctx: *anyopaque, func: *const fn (*anyopaque) void };
 
-    /// What to read of it: its ranges, and a pixel.
     pub const Asks = struct { range: bool = false, at: ?[2]u32 = null };
 
     pub fn asks(x: *const View) Asks {
@@ -221,7 +214,7 @@ pub const View = struct {
         return x.asking;
     }
 
-    /// What's known of its ranges, or its pixel `at`, and asks for that from here on.
+    /// Returns what's known, and asks for it from here on.
     pub fn getTold(x: *View, what: union(enum) { range, at: [2]u32 }) Told {
         x.of.lock.lock();
         defer x.of.lock.unlock();
@@ -238,7 +231,7 @@ pub const View = struct {
         x.told = what;
     }
 
-    /// It can't be opened on our device.
+    /// Our device can't open it.
     pub fn failedHere(x: *View, err: anyerror, shape: *const Shared.Shape) void {
         x.of.lock.lock();
         defer x.of.lock.unlock();
@@ -246,7 +239,6 @@ pub const View = struct {
         x.is_foreign = true;
     }
 
-    /// Why it isn't there.
     pub fn why(x: *const View) ?(Failure || error{OtherGpu}) {
         x.of.lock.lock();
         defer x.of.lock.unlock();
@@ -266,7 +258,7 @@ pub const View = struct {
         if (!x.refs.release()) return;
         x.letGo();
         for (x.image) |s| {
-            // One of ours may still have it
+            // Something of ours may still hold it
             s.forget();
             s.release();
         }
@@ -277,7 +269,7 @@ pub const View = struct {
         of.release();
     }
 
-    /// Of what's from the game's device.
+    /// Drops what came from the game's device.
     fn letGo(x: *View) void {
         if (x.there) |s| s.release();
         x.there = null;
@@ -285,7 +277,7 @@ pub const View = struct {
         x.coming.clearRetainingCapacity();
     }
 
-    /// Zero until it's there, which this asks for.
+    /// Zero until it's ready. Also asks for it.
     pub fn size(x: *View) math.Vec2f {
         const s = x.take() orelse {
             x.ask();
@@ -296,7 +288,7 @@ pub const View = struct {
         return vec(if (x.side == 0) of else root.fitted(of[0], of[1], x.side));
     }
 
-    /// The newest there is, for its caller to `release`.
+    /// The newest copy. The caller releases it.
     pub fn take(x: *View) ?*Shared {
         if (x.source == .image) {
             const s = x.image[@min(x.level.load(.monotonic), x.image.len - 1)];
@@ -311,7 +303,7 @@ pub const View = struct {
         return s;
     }
 
-    /// Has the newest that the GPU's done with be there. Under the lock.
+    /// Moves the newest finished copy into `there`. Under the lock.
     fn arrive(x: *View) void {
         while (x.coming.items.len != 0 and x.coming.items[0].hasArrived()) {
             if (x.there) |old| old.release();
@@ -319,7 +311,7 @@ pub const View = struct {
         }
     }
 
-    /// Call as it's drawn in one of our windows.
+    /// Call when it's drawn in one of our windows.
     pub fn ask(x: *View) void {
         x.asked.store(os.time.nanos(), .monotonic);
     }
@@ -339,7 +331,7 @@ pub const View = struct {
         if (x.failure != null) return now -| x.copied > again_after;
         if (x.source == .frame) return true;
         if (x.source == .copy) return x.there == null and x.coming.items.len == 0;
-        // Whole ones are as live as the frame
+        // Whole levels update as often as the frame
         if (x.side == 0 and x.there != null) return x.coming.items.len < most_coming;
         if (x.coming.items.len != 0) return false;
         return x.there == null or now -| x.copied > fresh_for;
@@ -349,7 +341,7 @@ pub const View = struct {
         return .{ .level = if (x.side == 0) .{ .at = x.level.load(.monotonic) } else .{ .for_side = x.side }, .layer = if (x.source == .texture) x.source.texture.layer else 0 };
     }
 
-    /// Logs each reason once, unless the game only freed it. Under the lock.
+    /// Logs each reason once, unless the game only freed the texture. Under the lock.
     fn fail(x: *View, now: u64, err: Failure, reason: ?root.Unsupported) void {
         x.copied = now;
         if (err != error.Gone and (x.failure == null or x.failure.? != err)) if (reason) |r| log.warn("can't show {f}: {f}", .{ x.source, r }) else log.warn("can't show {f}: {t}", .{ x.source, err });
@@ -367,7 +359,7 @@ pub fn retain(p: *Views) void {
     p.refs.retain();
 }
 
-/// The last is after `forget`.
+/// Call `forget` before the last one.
 pub fn release(p: *Views) void {
     if (!p.refs.release()) return;
     std.debug.assert(p.all.items.len == 0);
@@ -377,7 +369,7 @@ pub fn release(p: *Views) void {
     p.a.destroy(p);
 }
 
-/// Of `source`, no longer than `side` pixels, or a whole level for 0. The frame's is the same one for all.
+/// No longer than `side` pixels, or a whole level for 0. Everyone shares the frame's.
 pub fn view(p: *Views, source: Source, side: u32) error{OutOfMemory}!*View {
     if (source == .frame) {
         p.lock.lock();
@@ -385,7 +377,7 @@ pub fn view(p: *Views, source: Source, side: u32) error{OutOfMemory}!*View {
         for (p.all.items) |x| if (x.source == .frame and x.side == side) {
             x.retain();
             return x;
-        };
+        }
     }
     const x = try p.a.create(View);
     errdefer p.a.destroy(x);
@@ -397,12 +389,12 @@ pub fn view(p: *Views, source: Source, side: u32) error{OutOfMemory}!*View {
     return x;
 }
 
-/// Whether D3D11 has it, for `image`.
+/// D3D11 has this format.
 pub fn canShow(format: root.Format) bool {
     return dxgi.Seen.of(root.toDxgi(format) orelse return false) != null;
 }
 
-/// Of an image, which holds `pixels` if it's made. `Unsupported` for a format D3D11 doesn't have.
+/// Takes over `pixels` on success. `Unsupported` if D3D11 doesn't have the format.
 pub fn image(p: *Views, pixels: Pixels) error{ OutOfMemory, Unsupported }!*View {
     const as = root.toDxgi(pixels.format) orelse return error.Unsupported;
     const seen = dxgi.Seen.of(as) orelse return error.Unsupported;
@@ -427,7 +419,7 @@ pub fn image(p: *Views, pixels: Pixels) error{ OutOfMemory, Unsupported }!*View 
     return x;
 }
 
-/// Lets go of every one, before the last `release`.
+/// Drops every view. Call before the last `release`.
 pub fn forget(p: *Views) void {
     while (true) {
         const x = x: {
@@ -450,7 +442,7 @@ pub fn figures(p: *Views) Stats {
     return p.stats;
 }
 
-/// Whether any of the game's textures is being shown.
+/// For any of the game's textures.
 pub fn isShowing(p: *Views) bool {
     const now = os.time.nanos();
     p.lock.lock();
@@ -462,17 +454,17 @@ pub fn isShowing(p: *Views) bool {
 
 // On the thread the game draws on
 
-/// What a texture has in it. Null where a write could be missed.
+/// Of a texture's contents. Null where a write could be missed.
 pub const Version = struct { number: u64 = 0, writes: u32 = 0, heard: u32 = 0 };
 
-/// `Gone` is one the game has freed.
+/// `Gone` means the game freed the texture.
 const Failure = root.Error || error{Gone};
 
-/// One of the game's textures, and whether it draws into it. `frame` is for one with a camera's picture, and `holder` is the holder's own.
+/// `is_target` if the game draws into it, `frame` if it has a camera's picture. `holder` is for the holder's use.
 pub const Held = struct { what: root.Texture, version: ?Version, is_target: bool = false, is_up: bool = false, frame: ?Shared.Frame = null, holder: usize = 0 };
 
-/// Shows those that are done, and copies those that are due, once a frame before our UI is drawn on it.
-/// Nothing of the game's is submitted between `game.enter()` and `game.leave()`, and `game.hold` can give `error.NotYet` or `error.Gone`.
+/// Shows finished copies and makes the ones that are due. Call once a frame, before our UI is drawn on it.
+/// The game submits nothing between `game.enter()` and `game.leave()`. `game.hold` can give `error.NotYet` or `error.Gone`.
 pub fn step(p: *Views, game: anytype) void {
     p.tidy();
     const now = os.time.nanos();
@@ -490,7 +482,7 @@ fn isAnyDue(p: *Views, now: u64) bool {
 }
 
 fn failAll(p: *Views, now: u64, err: root.Error) void {
-    // The game resets or replaces it
+    // The game resets or replaces the device
     if (err == error.DeviceLost) return;
     p.lock.lock();
     defer p.lock.unlock();
@@ -504,7 +496,7 @@ fn copyDue(p: *Views, device: root.Device, game: anytype, now: u64) root.Error!v
     defer p.lock.unlock();
     defer p.sending.clearRetainingCapacity();
     const result = p.copyEach(device, game, now);
-    // Those before one that failed too
+    // Includes copies made before a failure
     if (p.sending.items.len != 0) {
         const at = try device.send(game.waits());
         for (p.sending.items) |s| device.sent(s, at);
@@ -513,7 +505,7 @@ fn copyDue(p: *Views, device: root.Device, game: anytype, now: u64) root.Error!v
 }
 
 fn copyEach(p: *Views, device: root.Device, game: anytype, now: u64) root.Error!void {
-    // Those there's nothing of yet first
+    // Views with nothing to show yet go first
     for ([_]bool{ true, false }) |is_new| for (p.all.items) |x| {
         if ((x.there == null) != is_new or !x.isDue(now)) continue;
         var why: root.Unsupported = .empty;
@@ -523,7 +515,7 @@ fn copyEach(p: *Views, device: root.Device, game: anytype, now: u64) root.Error!
             continue;
         };
         if (os.time.nanos() -| now > most_time) return;
-    };
+    }
 }
 
 fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, why: *root.Unsupported) Failure!void {
@@ -547,12 +539,12 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
             p.stats.cpu = os.time.nanos() -| now;
             break :frame s;
         },
-        // They aren't in `all`
+        // Images aren't in `all`
         .image => unreachable,
         .texture => |t| texture: {
             const held: Held = game.hold(t.handle) catch |err| {
                 if (err != error.Gone) return;
-                // A camera's picture goes on in another texture
+                // A camera's picture continues in another texture
                 if (x.there) |s| if (s.of.frame != null) return x.freeze();
                 return error.Gone;
             };
@@ -576,7 +568,6 @@ fn copyOne(p: *Views, device: root.Device, game: anytype, x: *View, now: u64, wh
     x.failure = null;
 }
 
-/// All of one of the game's textures. Null if that can't be had, or shown.
 fn whole(device: root.Device, game: anytype, handle: u64, why: *root.Unsupported) ?*Shared {
     const held: Held = game.hold(handle) catch return null;
     defer game.drop(held);
@@ -587,7 +578,7 @@ fn whole(device: root.Device, game: anytype, handle: u64, why: *root.Unsupported
     return null;
 }
 
-/// Shows those that are there, and lets go of those no one has or looks at.
+/// Takes finished copies, and drops views nobody holds and copies nobody looks at.
 fn tidy(p: *Views) void {
     const now = os.time.nanos();
     var i: usize = 0;
@@ -597,7 +588,7 @@ fn tidy(p: *Views) void {
         const x = p.all.items[i];
         if (x.refs.holders() == 1) {
             _ = p.all.swapRemove(i);
-            // It lets go of this, which its caller has too
+            // The caller still holds `p`
             x.release();
             continue;
         }
@@ -607,7 +598,7 @@ fn tidy(p: *Views) void {
     }
 }
 
-/// Before the game's device goes. Windows keep what they've drawn.
+/// Call before the game's device goes. Windows keep what they've drawn.
 pub fn letGo(p: *Views) void {
     p.lock.lock();
     defer p.lock.unlock();

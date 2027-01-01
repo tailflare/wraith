@@ -1,4 +1,4 @@
-//! A fixed-size temporary file, mapped a window at a time, for data too big for memory. Deleted when closed or the process ends. Only written parts use disk, and writes fault if it's full.
+//! A temporary file mapped a window at a time, for data too big for memory. Deleted on close or exit. Only written parts use disk. Writes fault if it's full.
 
 const Mapped = @This();
 
@@ -20,14 +20,14 @@ len: u64,
 
 pub const Error = error{ OpenFailed, TooBig };
 
-/// A file at `path`, replaced if it's there, of `len` bytes, all zero.
+/// `len` zero bytes, replacing any file there.
 pub fn create(a: std.mem.Allocator, path: []const u8, len: u64) Error!Mapped {
     const wide = std.unicode.wtf8ToWtf16LeAllocZ(a, path) catch return error.OpenFailed;
     defer a.free(wide);
     const file = FileSystem.CreateFileW(wide, @bitCast(F.GENERIC_ACCESS_RIGHTS{ .GENERIC_READ = true, .GENERIC_WRITE = true }), .{ .FILE_SHARE_READ = true, .FILE_SHARE_DELETE = true }, null, .CREATE_ALWAYS, .{ .FILE_ATTRIBUTE_TEMPORARY = true, .FILE_FLAG_DELETE_ON_CLOSE = true }, sys.none(F.HANDLE));
     if (file == F.INVALID_HANDLE_VALUE) return error.OpenFailed;
     errdefer _ = F.CloseHandle(file);
-    // Sparse, else Windows gives it all its disk space up front
+    // Sparse, else Windows allocates it all up front
     var returned: u32 = 0;
     _ = sys.Win32.System.IO.DeviceIoControl(file, sys.Win32.System.Ioctl.FSCTL_SET_SPARSE, null, 0, null, 0, &returned, null);
     const size = @max(len, 1);
@@ -36,13 +36,13 @@ pub fn create(a: std.mem.Allocator, path: []const u8, len: u64) Error!Mapped {
     return .{ .file = file, .mapping = mapping, .len = len };
 }
 
-/// Every `Window` on it is closed first.
+/// Close its `Window`s first.
 pub fn close(m: *Mapped) void {
     _ = F.CloseHandle(m.mapping);
     _ = F.CloseHandle(m.file);
 }
 
-/// One view of a file, moved when another part is needed. Use from one thread.
+/// One view, moved when another part is needed. One thread.
 pub const Window = struct {
     of: *const Mapped,
     base: u64 = 0,
@@ -89,7 +89,7 @@ const tests = struct {
         @memcpy(try w.at(len - 4, 4), "wxyz");
         try testing.expectEqualStrings("abcd", try w.at(10, 4));
         try testing.expectEqualStrings("wxyz", try w.at(len - 4, 4));
-        // Untouched, it reads zero
+        // Unwritten parts are zero
         try testing.expectEqual(0, (try w.at(len / 2, 1))[0]);
     }
 };

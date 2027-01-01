@@ -236,7 +236,7 @@ fn typeRows(r: *Rows, o: W.TypeOutline, at: ?usize, depth: u32, key: u64, big: b
     var finder: ?gaps.Finder = if (r.shows_gaps and o.kind == .structure) (if (o.size.get()) |size| .{ .size = size } else null) else null;
     if (finder) |*f| if (base.len > 0) if (r.outlines.get(r.group, r.source, base)) |b| if (b.is) |is| {
         _ = f.before(0, is.size.get() orelse 0);
-    };
+    }
     if (base.len > 0 and (o.kind == .object or o.kind == .structure)) {
         const k = keyOf(.{ key, @as([]const u8, "base") });
         if (try r.folded(.{ .key = k, .what = .base, .name = base, .type = "base", .at = at, .offset = 0, .slot = .{ .holds = .structure, .opens = base } }, depth, false)) {
@@ -365,7 +365,7 @@ fn slotRow(r: *Rows, row: Row, depth: u32) error{OutOfMemory}!void {
     if (s.pointer) if (at) |from| {
         at = values.word(r.api.memory(), from) catch return r.say(depth + 1, row.key, "Can't read it.");
         if (at == 0) return r.say(depth + 1, row.key, "Null.");
-    };
+    }
     if (try r.outlineOf(s.opens, depth + 1, row.key)) |o| try r.typeRows(o, at, depth + 1, row.key, s.big);
 }
 
@@ -452,7 +452,7 @@ fn named(r: *Rows, s: Slot, x: i64, a: std.mem.Allocator) []const u8 {
     if (s.holds == .flag) return if (x != 0) "true" else "false";
     if (s.opens.len > 0) for (r.members(s.opens)) |m| if (same(m.value.get() orelse continue, is, s)) {
         return std.fmt.allocPrint(a, "{s} ({d})", .{ m.name.slice(), is }) catch m.name.slice();
-    };
+    }
     return (if (s.holds == .unsigned) std.fmt.allocPrint(a, "{d}", .{@as(u64, @bitCast(is))}) else std.fmt.allocPrint(a, "{d}", .{is})) catch "";
 }
 
@@ -475,7 +475,7 @@ pub fn choices(r: *Rows, name: []const u8, a: std.mem.Allocator) error{OutOfMemo
     for (all) |m| if (m.kind == .member) {
         out[n] = .{ .value = m.value.get() orelse continue, .label = m.name };
         n += 1;
-    };
+    }
     return out[0..n];
 }
 

@@ -2,30 +2,29 @@
 
 const std = @import("std");
 
-/// The alignment of the block and each list in it.
 pub const alignment = 16;
 
 const Header = extern struct {
     magic: u64 = 0x7265_766f_646e_6168,
 
-    /// The whole block's.
+    /// Of the whole block.
     len: u64,
 };
 
-/// Then its name and its values, each padded to `alignment`.
+/// Followed by its name and values, each padded to `alignment`.
 const Piece = extern struct {
     tag: u64,
     name_len: u64,
     count: u64,
 
-    /// Its values' size in bytes.
+    /// Size of its values, in bytes.
     size: u64,
 };
 
 pub const Writer = struct {
     gpa: std.mem.Allocator,
 
-    /// All but the header.
+    /// Everything but the header.
     pieces: std.ArrayList(u8) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) Writer {
@@ -36,7 +35,7 @@ pub const Writer = struct {
         w.pieces.deinit(w.gpa);
     }
 
-    /// Pointers in `values` must be to things that outlive the writer, never into the block.
+    /// Pointers in `values` must outlive the writer, and never point into the block.
     pub fn put(w: *Writer, comptime T: type, name: []const u8, values: []const T) error{OutOfMemory}!void {
         const bytes = std.mem.sliceAsBytes(values);
         const piece: Piece = .{ .tag = comptime tagOf(T), .name_len = name.len, .count = values.len, .size = bytes.len };
@@ -51,12 +50,11 @@ pub const Writer = struct {
         w.pieces.appendNTimesAssumeCapacity(0, padded(bytes.len) - bytes.len);
     }
 
-    /// The block's size.
     pub fn size(w: *const Writer) usize {
         return @sizeOf(Header) + w.pieces.items.len;
     }
 
-    /// Writes the block, `size` long.
+    /// `block` must be `size` long.
     pub fn write(w: *const Writer, block: []align(alignment) u8) void {
         std.debug.assert(block.len == w.size());
         @memcpy(block[0..@sizeOf(Header)], std.mem.asBytes(&Header{ .len = block.len }));
@@ -64,11 +62,10 @@ pub const Writer = struct {
     }
 };
 
-/// What was left, good while its block is.
+/// Valid as long as its block.
 pub const Reader = struct {
     pieces: []align(alignment) const u8,
 
-    /// The block at `address`, or null if it isn't one.
     pub fn at(address: usize) ?Reader {
         if (address == 0 or address % alignment != 0) return null;
         const header: *const Header = @ptrFromInt(address);
@@ -77,7 +74,7 @@ pub const Reader = struct {
         return .{ .pieces = block[@sizeOf(Header)..] };
     }
 
-    /// The values left as `name`, if they're there as `T`s.
+    /// Null if missing, or if `T` changed.
     pub fn get(r: Reader, comptime T: type, name: []const u8) ?[]const T {
         comptime std.debug.assert(@alignOf(T) <= alignment);
         var rest = r.pieces;
@@ -97,7 +94,7 @@ pub const Reader = struct {
         return null;
     }
 
-    /// The first entry named `name`, for things there's only one of.
+    /// The first value, for things there's only one of.
     pub fn one(r: Reader, comptime T: type, name: []const u8) ?T {
         const values = r.get(T, name) orelse return null;
         return if (values.len == 0) null else values[0];
@@ -108,7 +105,7 @@ fn padded(n: usize) usize {
     return std.mem.alignForward(usize, n, alignment);
 }
 
-/// Changes when `T`'s size or its fields' names, offsets or types do. Type names don't count, as they can change between builds.
+/// Changes with `T`'s size and its fields' names, offsets and types. Type names don't count, as they vary between builds.
 fn tagOf(comptime T: type) u64 {
     @setEvalBranchQuota(1_000_000);
     var h: std.hash.Fnv1a_64 = .init();
@@ -129,7 +126,7 @@ fn feed(comptime h: *std.hash.Fnv1a_64, comptime T: type) void {
         .array => |a| feed(h, a.child),
         .optional => |o| feed(h, o.child),
         .@"enum" => |e| for (e.field_names, e.field_values) |name, v| h.update(std.fmt.comptimePrint("{s}={d}", .{ name, v })),
-        // Doesn't follow its pointers, which could loop
+        // Doesn't follow pointers, which could loop
         .pointer => |p| if (p.size == .slice or @typeInfo(p.child) == .@"fn") @compileError("a " ++ @typeName(T) ++ " would point to memory on the writer's side"),
         else => @compileError("a " ++ @typeName(T) ++ " can't be sent"),
     }
@@ -138,7 +135,7 @@ fn feed(comptime h: *std.hash.Fnv1a_64, comptime T: type) void {
 const tests = struct {
     const testing = std.testing;
 
-    /// A block of what `w` has, as the next would find it.
+    /// `w`'s block, as the next DLL would find it.
     fn blockOf(w: *const Writer) ![]align(alignment) u8 {
         const block = try testing.allocator.alignedAlloc(u8, .fromByteUnits(alignment), w.size());
         w.write(block);
@@ -171,7 +168,7 @@ const tests = struct {
     test "one whose type has changed isn't read, and the rest are" {
         var w: Writer = .init(testing.allocator);
         defer w.deinit();
-        // The same size, as a build before would have had
+        // The same size, but with other fields
         const Was = struct {
             const Size = struct { width: u32, height: u32 };
         };

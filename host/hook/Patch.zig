@@ -16,28 +16,24 @@ id: u64 = 0,
 address: usize,
 bytes: []u8,
 
-/// What was there, to put back.
 original: []u8,
 
 by: Hook.By = .{},
 
-/// As a hook's.
 library: ?os.Library = null,
 
 claimed: ?*mem.claims.Claim = null,
 
 pub const Options = struct {
-    /// A byte pattern or asm the code there has to be, see `expected`.
+    /// A byte pattern or asm the code there has to match, see `expected`.
     expect: ?[]const u8 = null,
 
-    /// NOPs out the rest of an instruction the bytes end inside of.
+    /// Fills the rest of an instruction the bytes end inside of with NOPs.
     pad: bool = false,
 
-    /// Names `expect`'s asm can use.
     resolver: ?intel.Resolver = null,
 };
 
-/// Writes `given` at `address`.
 pub fn create(address: usize, given: []const u8, options: Options, by: Hook.By) !*Patch {
     if (given.len == 0) return error.Empty;
     const len = if (options.pad) try instructionEnd(address, given.len) else given.len;
@@ -61,7 +57,7 @@ pub fn range(self: *const Patch) os.freeze.CodeRange {
     return .{ .start = self.address, .len = self.bytes.len };
 }
 
-/// Writes it in once no thread is in the bytes. Registry use, under its lock.
+/// Writes the bytes once no thread is executing there. Only for the registry, under its lock.
 pub fn apply(self: *Patch) !void {
     const unlocked = try os.memory.unlockCode(self.address, self.bytes.len);
     defer unlocked.lock();
@@ -71,7 +67,7 @@ pub fn apply(self: *Patch) !void {
     unlocked.write(self.address, self.bytes);
 }
 
-/// False if something else wrote over it, so its bytes stay. Registry use, under its lock.
+/// False if something else wrote over it, so its bytes stay. Only for the registry, under its lock.
 pub fn restore(self: *Patch) bool {
     const unlocked = os.memory.unlockCode(self.address, self.bytes.len) catch return false;
     defer unlocked.lock();
@@ -87,7 +83,7 @@ fn current(self: *const Patch) []const u8 {
     return p[0..self.bytes.len];
 }
 
-/// Null for one byte, which no thread sees half of, so the debugger can while it holds the game.
+/// Null for a single byte, which is written at once. So the debugger can patch while it holds the game.
 fn freeze(self: *const Patch) !?os.freeze.Frozen {
     if (self.bytes.len == 1) return null;
     return try os.freeze.threads(std.heap.page_allocator, .{ .executing = &.{self.range()} });
@@ -103,19 +99,16 @@ pub fn instructionEnd(address: usize, len: usize) !usize {
     return at;
 }
 
-/// `error.UnexpectedBytes` if the code at `address` isn't `expect`, see `expected`.
+/// `error.UnexpectedBytes` if the code doesn't match `expect`, see `expected`.
 pub fn checkExpect(address: usize, expect: ?[]const u8, resolver: ?intel.Resolver) !void {
     const text = expect orelse return;
     if (text.len == 0) return;
     _ = try expected(address, text, .{ .resolver = resolver });
 }
 
-/// What went wrong with an `expect`, for people.
 pub const ExpectProblem = struct {
-    /// Its asm didn't match.
     mismatch: intel.Mismatch,
 
-    /// Its asm didn't make sense.
     diagnostic: intel.Diagnostic,
 
     pub fn init(a: std.mem.Allocator) ExpectProblem {
@@ -131,11 +124,11 @@ pub const ExpectProblem = struct {
 pub const ExpectOptions = struct {
     problem: ?*ExpectProblem = null,
 
-    /// Names its asm can use. Modules without it.
+    /// Resolves names in the asm. Null only knows modules.
     resolver: ?intel.Resolver = null,
 };
 
-/// Bytes covered by a pattern like `89 83 ?? ??`, or asm like `cmp ecx, eax` matched in any encoding.
+/// How many bytes `text` covers: a pattern like `89 83 ?? ??`, or asm like `cmp ecx, eax` in any encoding.
 pub fn expected(address: usize, text: []const u8, options: ExpectOptions) !usize {
     if (isPattern(text)) {
         const gpa = registry.gpa;
@@ -167,7 +160,7 @@ pub fn expected(address: usize, text: []const u8, options: ExpectOptions) !usize
     return matched orelse error.UnexpectedBytes;
 }
 
-/// Only two-digit hex bytes and `?` or `??`.
+/// `text` has only two-digit hex bytes and `?` or `??`.
 fn isPattern(text: []const u8) bool {
     var any = false;
     var tokens = std.mem.tokenizeAny(u8, text, " \t");
@@ -183,15 +176,13 @@ pub const ReplaceOptions = struct {
     /// Bytes to replace, ending between instructions. 0 means what `expect` covers, or one instruction.
     size: usize = 0,
 
-    /// A byte pattern or asm the code there has to be, see `expected`.
     expect: ?[]const u8 = null,
 
     problem: ?*ExpectProblem = null,
 
-    /// Names `expect`'s asm can use.
     resolver: ?intel.Resolver = null,
 
-    /// Data the code reads. If it doesn't fit in place, it's placed near that.
+    /// Data the code reads. If the code doesn't fit in place, it's placed near this.
     reach: []const usize = &.{},
 };
 
@@ -199,10 +190,10 @@ pub const Replacement = union(enum) {
     /// The code fit in place.
     patch: *Patch,
 
-    /// It didn't, so it's an inject.
+    /// The code didn't fit, so it's an inject.
     hook: *Hook,
 
-    /// False if something may still be in its code, as `Hook.destroy`.
+    /// Like `Hook.destroy`.
     pub fn destroy(self: Replacement) bool {
         switch (self) {
             .patch => |p| p.destroy(),
@@ -212,7 +203,7 @@ pub const Replacement = union(enum) {
     }
 };
 
-/// Replaces code with what `code` builds: in place, or as an inject after `error.NeedsCave` or `error.TooLong`.
+/// Replaces code with what `code` builds: in place, or as an inject if that gives `error.NeedsCave` or `error.TooLong`.
 pub fn replace(address: usize, code: Hook.InjectBuild, options: ReplaceOptions, by: Hook.By) !Replacement {
     const size = try replaceSize(address, options);
     const gpa = registry.gpa;
@@ -223,7 +214,7 @@ pub fn replace(address: usize, code: Hook.InjectBuild, options: ReplaceOptions, 
     return .{ .hook = try Hook.createInject(address, code, .{ .replace = @intCast(size), .reach = options.reach }, by) };
 }
 
-/// Builds it in place into `buf`, padded with NOPs. False if it doesn't fit there.
+/// Builds the code for in place into `buf`, padded with NOPs. False if it doesn't fit.
 fn buildInPlace(address: usize, code: Hook.InjectBuild, size: usize, buf: []u8) !bool {
     if (size > buf.len) return false;
     const site: Hook.InjectSite = .{ .code = address, .original = null, .resume_at = address + size };
@@ -235,18 +226,16 @@ fn buildInPlace(address: usize, code: Hook.InjectBuild, size: usize, buf: []u8) 
     return true;
 }
 
-/// Data for `replaceAll` to place.
 pub const Data = struct {
     len: usize,
     alignment: usize = 16,
 };
 
-/// Code for `replaceAll`.
 pub const Code = struct {
     address: usize,
     build: Hook.InjectBuild,
 
-    /// Replaces code like `replace`. Null injects before it, like `Hook.createInject`.
+    /// Replaces code like `replace`. If null, injects before it, like `Hook.createInject`.
     replace: ?ReplaceOptions = null,
 };
 
@@ -254,20 +243,18 @@ pub const AllOptions = struct {
     /// What the data should be near, if no code uses it. See `Placement.Group.near`.
     near: usize = 0,
 
-    /// Data placed before that the code reads.
+    /// Placed earlier, and read by the code.
     reach: []const usize = &.{},
 };
 
-/// What went wrong in `replaceAll`, if something did.
 pub const Failure = struct {
-    /// The code that failed. Null if there was no room for it all.
+    /// Index of the code that failed. Null if there was no room for everything together.
     index: ?usize = null,
 
-    /// Bytes it all needed in one spot.
     bytes: usize = 0,
 };
 
-/// Places `data` and the code that reads it in reach of each other, or neither. Trial builds get an empty `data_out`.
+/// Places `data` and the code that reads it in reach of each other, or nothing. Trial builds get an empty `data_out`.
 pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, by: Hook.By, data_out: []mem.Placement, code_out: []Replacement, failure: *Failure) !void {
     std.debug.assert(data_out.len == data.len and code_out.len == code.len);
     const gpa = registry.gpa;
@@ -289,7 +276,6 @@ pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, b
         const r = c.replace orelse continue;
         sizes[i] = try replaceSize(c.address, r);
     }
-    // Room for the biggest built in place
     var biggest: usize = 1;
     for (sizes) |n| biggest = @max(biggest, n);
     const buf = try gpa.alloc(u8, biggest);
@@ -302,7 +288,7 @@ pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, b
         if (outside[i] and sizes[i] > asm_.relocate.max_stolen_bytes) return error.TooLong;
     }
 
-    // Code in place may not reach data placed far away, so it moves out and it's all placed again
+    // Code in place may not reach data placed far away. Then it moves out, and everything is placed again
     var count: usize = 0;
     while (true) {
         count = data.len;
@@ -338,7 +324,7 @@ pub fn replaceAll(data: []const Data, code: []const Code, options: AllOptions, b
         freeAll(placed[0..count], data_out);
     }
 
-    // Placements from `next` on aren't anyone's yet
+    // Nobody owns the placements from `next` on yet
     var next = data.len;
     var made: usize = 0;
     errdefer {
@@ -370,13 +356,13 @@ fn freeAll(placed: []mem.Placement, data_out: []mem.Placement) void {
     for (data_out) |*d| d.* = .{ .tier = .anywhere };
 }
 
-/// What `options` says to replace, after checking `expect`, and that it ends between instructions.
+/// Checks `expect`, and that the size ends between instructions.
 pub fn replaceSize(address: usize, options: ReplaceOptions) !usize {
     var size = options.size;
     if (options.expect) |text| if (text.len > 0) {
         const covered = try expected(address, text, .{ .problem = options.problem, .resolver = options.resolver });
         if (size == 0) size = covered;
-    };
+    }
     if (size == 0) size = (asm_.insn.decode(address) catch return error.DisassemblyFailed).len;
     if (try instructionEnd(address, size) != size) return error.SplitsInstruction;
     return size;

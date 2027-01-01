@@ -1,4 +1,4 @@
-//! Shaders' code by its hash, for as long as a pipeline has it.
+//! Shader code by its hash, for as long as a pipeline uses it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,7 +9,7 @@ const Shaders = @This();
 
 a: std.mem.Allocator,
 
-/// For what follows, and how many have each.
+/// Guards `all` and each `Code.has`.
 lock: os.sync.Mutex = .{},
 
 all: std.hash_map.Auto(u64, *Code) = .empty,
@@ -24,13 +24,12 @@ pub const Code = struct {
     bytes: []const u8,
     format: W.ShaderTarget,
 
-    /// Null if it doesn't say.
     bindings: ?[]const bytecode.Binding,
 
-    /// A bit for each target it writes color in. Null if it doesn't say.
+    /// A bit for each target it writes color to. Null if the code doesn't say.
     outputs: ?u8,
 
-    /// For another to drop.
+    /// Adds a reference. `drop` it after.
     pub fn hold(c: *Code) *Code {
         c.of.lock.lock();
         defer c.of.lock.unlock();
@@ -53,13 +52,13 @@ pub const Code = struct {
     }
 };
 
-/// Once nothing has any.
+/// Every `Code` has to be dropped first.
 pub fn deinit(s: *Shaders) void {
     std.debug.assert(s.all.count() == 0);
     s.all.deinit(s.a);
 }
 
-/// What `bytes` are, copied if they're new. The caller's to drop.
+/// Copies `bytes` if they're new. The caller drops it.
 pub fn take(s: *Shaders, bytes: []const u8) error{OutOfMemory}!*Code {
     const hash = std.hash.XxHash3.hash(0, bytes);
     if (s.find(hash)) |c| return c;
@@ -79,7 +78,6 @@ pub fn take(s: *Shaders, bytes: []const u8) error{OutOfMemory}!*Code {
             return c;
         }
         entry.value_ptr.*.has += 1;
-        // Another thread was first
         defer {
             if (bindings) |b| s.a.free(b);
             s.a.free(copy);
@@ -96,7 +94,7 @@ fn formatOf(code: []const u8) W.ShaderTarget {
     return if (std.mem.startsWith(u8, code, "DXBC")) .dxbc else .glsl;
 }
 
-/// The caller's to drop.
+/// The caller drops it.
 pub fn find(s: *Shaders, hash: u64) ?*Code {
     s.lock.lock();
     defer s.lock.unlock();

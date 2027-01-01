@@ -1,30 +1,29 @@
-//! As `Noticed`, by handle, for what holds no private data. Whoever hears one freed says so.
+//! Like `Noticed`, for objects without private data. The caller reports when one is freed.
 
 const std = @import("std");
 const os = @import("lib_os");
 
-/// `Known` is told as `Noticed`'s is. `Handle` is an address, or its number.
+/// `Known` is used as in `Noticed`. `Handle` is an address or a number.
 pub fn Released(comptime Handle: type, comptime Known: type) type {
     return struct {
         const Self = @This();
 
         a: std.mem.Allocator,
 
-        /// For what follows.
+        /// Guards the fields below.
         lock: os.sync.RwLock = .{},
 
         all: std.hash_map.Auto(Handle, *One) = .empty,
 
-        /// Of the last that was added.
         last: u64 = 0,
 
         pub const One = struct {
             known: Known,
 
-            /// Another with its handle has another.
+            /// Unique, as handles are reused.
             number: u64,
 
-            /// The game has no reference, but it lives for as long as it's set.
+            /// The game released it, but it lives while it's still set.
             is_released: bool = false,
         };
 
@@ -46,7 +45,7 @@ pub fn Released(comptime Handle: type, comptime Known: type) type {
             x.a.destroy(one);
         }
 
-        /// `known` is its own from here, and told it's gone if it fails.
+        /// Takes ownership of `known`, and calls its `gone` on failure.
         pub fn add(x: *Self, handle: Handle, known: Known) error{OutOfMemory}!void {
             var its = known;
             errdefer its.gone(null);
@@ -56,7 +55,6 @@ pub fn Released(comptime Handle: type, comptime Known: type) type {
             defer x.lock.unlock();
             const entry = try x.all.getOrPut(x.a, handle);
             if (entry.found_existing) {
-                // Another thread was first
                 if (!entry.value_ptr.*.is_released) {
                     its.gone(null);
                     return x.a.destroy(one);
@@ -69,21 +67,20 @@ pub fn Released(comptime Handle: type, comptime Known: type) type {
             one.known.placed(null);
         }
 
-        /// Good for as long as the object is.
+        /// Valid while the object lives.
         pub fn find(x: *Self, handle: Handle) ?*Known {
             x.lock.lockShared();
             defer x.lock.unlockShared();
             return &(x.all.get(handle) orelse return null).known;
         }
 
-        /// Which one is at `handle`, 0 for none.
+        /// 0 for none.
         pub fn numberOf(x: *Self, handle: Handle) u64 {
             x.lock.lockShared();
             defer x.lock.unlockShared();
             return (x.all.get(handle) orelse return 0).number;
         }
 
-        /// The game let go of the one with `number`.
         pub fn released(x: *Self, handle: Handle, number: u64) void {
             x.lock.lock();
             defer x.lock.unlock();
@@ -91,7 +88,7 @@ pub fn Released(comptime Handle: type, comptime Known: type) type {
             if (one.number == number) one.is_released = true;
         }
 
-        /// Forgets those that are let go of, but for what's `set`.
+        /// Forgets released objects that aren't in `set`.
         pub fn sweep(x: *Self, set: []const Handle) void {
             x.lock.lock();
             defer x.lock.unlock();
@@ -124,7 +121,6 @@ const tests = struct {
         const at = 16;
         try x.add(at, .{ .drops = &drops });
         const first = x.numberOf(at);
-        // The same again
         try x.add(at, .{ .drops = &drops });
         try testing.expectEqual(first, x.numberOf(at));
         try testing.expectEqual(1, drops);
@@ -133,7 +129,7 @@ const tests = struct {
         try testing.expect(x.find(at) != null);
         try x.add(at, .{ .drops = &drops });
         try testing.expect(x.numberOf(at) != first);
-        // It was the first that was
+        // This releases the first one, not the new one
         x.released(at, first);
         x.sweep(&.{});
         try testing.expect(x.find(at) != null);

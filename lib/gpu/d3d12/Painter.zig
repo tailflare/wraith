@@ -1,4 +1,4 @@
-//! Draws on D3D12 frames, by lists of ours on the game's queue right before it's shown.
+//! Draws on D3D12 frames, with our own lists on the game's queue.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,6 @@ const made = d3d12.made;
 const move = d3d12.move;
 const Painter = @This();
 
-/// How many textures a heap has.
 const heap_size = 256;
 
 const copied_to: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_COPY_DEST = true };
@@ -32,18 +31,18 @@ device: *Device,
 signature: *D.ID3D12RootSignature,
 targets: *D.ID3D12DescriptorHeap,
 
-/// For a target of `format`.
+/// For targets of `format`.
 pipeline: ?*D.ID3D12PipelineState = null,
 
 format: FORMAT = .DXGI_FORMAT_UNKNOWN,
 
-/// By one less than their `drawing.Texture`, as in `heaps`.
+/// By `drawing.Texture` minus one, like `heaps`.
 textures: std.ArrayList(Place) = .empty,
 
 heaps: std.ArrayList(*D.ID3D12DescriptorHeap) = .empty,
 increment: u32,
 
-/// Being recorded, with what it reads, until the next `send`.
+/// Being recorded until the next `send`, with what it reads.
 commands: ?Device.Commands = null,
 
 filled: std.ArrayList(Device.Buffer) = .empty,
@@ -51,11 +50,10 @@ filled: std.ArrayList(Device.Buffer) = .empty,
 const Place = struct {
     texture: ?*D.ID3D12Resource,
 
-    /// What the fence comes to once it can be used again.
+    /// The fence value that frees it.
     free: u64 = 0,
 };
 
-/// `on` has the game's handles.
 pub fn init(a: std.mem.Allocator, on: anytype) Failure!Painter {
     const d: *Device = try .create(a, @ptrFromInt(on.device), @ptrFromInt(on.queue));
     errdefer d.release();
@@ -70,7 +68,7 @@ pub fn init(a: std.mem.Allocator, on: anytype) Failure!Painter {
     };
 }
 
-/// The shaders' constants, a texture, and how it's sampled.
+/// For the shaders' constants, a texture and its sampler.
 fn signatureOn(device: *D.ID3D12Device) Failure!*D.ID3D12RootSignature {
     const At = root.shaders.dxil.psListAt;
     var range: D.D3D12_DESCRIPTOR_RANGE = .{ .RangeType = .D3D12_DESCRIPTOR_RANGE_TYPE_SRV, .NumDescriptors = 1, .BaseShaderRegister = At.tex };
@@ -83,7 +81,6 @@ fn signatureOn(device: *D.ID3D12Device) Failure!*D.ID3D12RootSignature {
     return d3d12.signatureOf(device, &desc);
 }
 
-/// After its textures are destroyed.
 pub fn deinit(p: *Painter) void {
     const d = p.device;
     p.discard();
@@ -98,7 +95,7 @@ pub fn deinit(p: *Painter) void {
     d.release();
 }
 
-/// Waits till the GPU has none of the game's buffers, before they're resized.
+/// Waits for the GPU to finish with the game's buffers. Call before they're resized.
 pub fn letGo(p: *Painter) void {
     _ = p.device.settle();
 }
@@ -110,7 +107,6 @@ fn list(p: *Painter) Failure!*IList {
     return p.commands.?.list;
 }
 
-/// Runs what's been recorded.
 fn send(p: *Painter) Failure!void {
     const c = p.commands orelse return;
     p.commands = null;
@@ -120,7 +116,7 @@ fn send(p: *Painter) Failure!void {
         errdefer c.deinit();
         try check(c.list.Close());
     }
-    // It may be running even if this fails, and then nothing's used again
+    // It may be running even if this fails, so nothing is used again
     done = std.math.maxInt(u64);
     done = try p.device.submit(c);
 }
@@ -140,13 +136,13 @@ fn giveBack(p: *Painter, done: u64) void {
     p.filled.clearRetainingCapacity();
 }
 
-/// To be written now, and read by what's recorded.
+/// A buffer to fill now, for the recorded commands to read.
 fn fill(p: *Painter, size: u64) Failure!struct { resource: *D.ID3D12Resource, bytes: [*]u8 } {
     const d = p.device;
     try p.filled.ensureUnusedCapacity(d.a, 1);
     const b = try d.takeBuffer(.write, size);
     p.filled.appendAssumeCapacity(b);
-    // Never read from
+    // We never read it
     var none: D.D3D12_RANGE = .{};
     var out: *anyopaque = undefined;
     try check(b.resource.Map(0, &none, &out));
@@ -155,7 +151,6 @@ fn fill(p: *Painter, size: u64) Failure!struct { resource: *D.ID3D12Resource, by
 
 // Textures
 
-/// From full size on, each level half the last.
 pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
     const d = p.device;
     var heap: D.D3D12_HEAP_PROPERTIES = .{ .Type = .D3D12_HEAP_TYPE_DEFAULT };
@@ -170,7 +165,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     return at + 1;
 }
 
-/// One that no frame still draws with.
+/// A place no frame still draws with.
 fn place(p: *Painter) Failure!usize {
     for (p.textures.items, 0..) |t, i| if (t.texture == null and p.device.isDone(t.free)) return i;
     const d = p.device;
@@ -185,7 +180,7 @@ fn place(p: *Painter) Failure!usize {
     return at;
 }
 
-/// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+/// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
 pub fn update(p: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     const it = p.textures.items[@intCast(texture - 1)].texture.?;
     const l = try p.list();
@@ -210,7 +205,7 @@ pub fn destroy(p: *Painter, texture: drawing.Texture) void {
     at.* = .{ .texture = null, .free = p.device.sent };
 }
 
-/// Frees it once the GPU's done, with what's recorded sent first, as that can have it.
+/// Frees it once the GPU is done. Sends what's recorded first, as that may use it.
 fn forget(p: *Painter, texture: *D.ID3D12Resource) void {
     p.send() catch {};
     p.device.retire(texture);
@@ -218,7 +213,6 @@ fn forget(p: *Painter, texture: *D.ID3D12Resource) void {
 
 // Drawing
 
-/// Over the frame about to be shown.
 pub fn draw(p: *Painter, on: anytype, f: drawing.Frame) Failure!void {
     const d = p.device;
     const target = try d3d12.backOf(@ptrFromInt(on.swapChain));

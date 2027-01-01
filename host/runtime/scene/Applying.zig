@@ -311,13 +311,13 @@ fn putAll(d: *Applying, g: *Going) error{OutOfMemory}!void {
             p.to = null;
             if (err == error.NotFound and p.what == .holding) try d.wait(w, p, g.round) else s.cantPut(w, p, err);
         };
-    };
+    }
     for (g.puts.items) |*p| if (p.to != null) {
         if (p.what == .set) s.wrote(p.kind, p.entity);
         if (p.what != .holding) continue;
         const now = try p.by.?.now(a, p.entity) orelse continue;
         try d.enter(.{ .kind = p.kind, .entity = p.entity }, &p.by.?.handle.component, p.was, now, g.round);
-    };
+    }
     if (d.comesOff()) for (g.puts.items) |p| if (p.to != null and p.what == .holding) try d.see(g, p.entity);
 }
 
@@ -359,7 +359,7 @@ fn wanted(d: *Applying, a: Allocator, p: *Put) error{OutOfMemory}!?dyn.Value {
                 p.what = .{ .holding = h };
                 s.wrote(p.kind, p.entity);
                 return d.wanted(a, p);
-            };
+            }
             return to;
         },
         .stays => |x| return try x.on(a, c, try w.now(a, p.entity) orelse return null),
@@ -527,7 +527,7 @@ fn takeOne(d: *Applying, g: *Going, x: Taken) error{OutOfMemory}!void {
     if (!x.was.holds(to)) if (try hold(x.key, c, to)) |y| {
         e.was.unref();
         e.was = y;
-    };
+    }
     const made = try hold(x.key, c, left) orelse return;
     if (e.left) |y| y.unref();
     e.left = made;

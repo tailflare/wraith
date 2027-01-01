@@ -1,11 +1,11 @@
-//! The C and C++ libraries we build from source: Zydis, Lua, QuickJS, libvorbis, libopus, vgmstream and Dear ImGui.
+//! C and C++ libraries built from source.
 
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
 const common = @import("common.zig");
 const T = common.T;
 
-/// A C header as Zig, its structs' fields zero unless given.
+/// Struct fields default to zero.
 fn translate(t: T, header: std.Build.LazyPath) Translator {
     return .init(t.b, t.b.dependency("translate_c", .{}), .{ .c_source_file = header, .target = t.target, .optimize = t.optimize, .default_init = true });
 }
@@ -47,7 +47,7 @@ pub fn zydis(t: T) *std.Build.Module {
     return tc.mod;
 }
 
-/// Lua 5.5's core and libraries, without lua.c, luac.c, onelua.c or linit.c, so the runtime opens only what it wants.
+/// Without lua.c, luac.c, onelua.c and linit.c. The runtime picks the libraries.
 pub fn lua(t: T) *std.Build.Module {
     const b = t.b;
     const src = b.dependency("lua", .{});
@@ -69,14 +69,14 @@ pub fn lua(t: T) *std.Build.Module {
             "ltm.c",      "lundump.c", "lvm.c",     "lzio.c",     "lauxlib.c",  "lbaselib.c", "lcorolib.c", "ldblib.c",
             "lmathlib.c", "loslib.c",  "lstrlib.c", "ltablib.c",  "lutf8lib.c",
         },
-        // It leans on wrapping integer maths in places
+        // Lua relies on wrapping math
         .flags = &.{ "-std=gnu99", "-fno-sanitize=undefined", "-D_CRT_SECURE_NO_WARNINGS" },
     });
     tc.mod.linkLibrary(lib);
     return tc.mod;
 }
 
-/// QuickJS's engine, without its own libraries for files and the OS.
+/// Without its file and OS libraries.
 pub fn quickjs(t: T) *std.Build.Module {
     const b = t.b;
     const src = b.dependency("quickjs", .{});
@@ -84,7 +84,7 @@ pub fn quickjs(t: T) *std.Build.Module {
     tc.addIncludePath(src.path("."));
     const lib = b.addLibrary(.{ .name = "quickjs", .linkage = .static, .root_module = t.cModule() });
     lib.root_module.addIncludePath(src.path("."));
-    // It does what UBSan hates, like tagged pointers and unaligned reads
+    // QuickJS has tagged pointers and unaligned reads
     const flags: []const []const u8 = &.{ "-DQUICKJS_NG_BUILD", "-D_GNU_SOURCE", "-fno-sanitize=undefined", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0601", "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_DEPRECATE" };
     lib.root_module.addCSourceFiles(.{ .root = src.path("."), .files = &.{ "libregexp.c", "libunicode.c", "dtoa.c" }, .flags = flags });
     // It includes quickjs.c
@@ -93,7 +93,7 @@ pub fn quickjs(t: T) *std.Build.Module {
     return tc.mod;
 }
 
-/// vgmstream, for games' own sound formats, libvorbis, which it uses too, and libopus. Without what else it can use: FFmpeg, mpg123, CELT and Speex.
+/// vgmstream, libvorbis and libopus. Without FFmpeg, mpg123, CELT and Speex.
 pub fn audio(t: T) *std.Build.Module {
     const b = t.b;
     const vgmstream = b.dependency("vgmstream", .{}).path("src");
@@ -109,7 +109,7 @@ pub fn audio(t: T) *std.Build.Module {
     );
     const tc = translate(t, header);
     const lib = b.addLibrary(.{ .name = "audio", .linkage = .static, .root_module = t.cModule() });
-    // Even in a debug build, where decoding ahead is too slow otherwise
+    // Decoding ahead is too slow in debug builds
     if (t.optimize == .debug) lib.root_module.optimize = .safe;
     for ([_]std.Build.LazyPath{ vgmstream, vorbis.path("include"), ogg.path("include") }) |dir| {
         tc.addIncludePath(dir);
@@ -117,7 +117,7 @@ pub fn audio(t: T) *std.Build.Module {
     }
     tc.addIncludePath(opus.path("include"));
     lib.root_module.addIncludePath(vorbis.path("lib"));
-    // They lean on wrapping integer maths, and assert what a damaged file can say
+    // They rely on wrapping math, and assert on damaged files
     const flags = &[_][]const u8{ "-w", "-DNDEBUG", "-fno-sanitize=undefined" };
     lib.root_module.addCSourceFiles(.{ .root = ogg.path("src"), .files = &.{ "bitwise.c", "framing.c" }, .flags = flags });
     lib.root_module.addCSourceFiles(.{
@@ -125,7 +125,7 @@ pub fn audio(t: T) *std.Build.Module {
         .files = &.{ "analysis.c", "bitrate.c", "block.c", "codebook.c", "envelope.c", "floor0.c", "floor1.c", "info.c", "lookup.c", "lpc.c", "lsp.c", "mapping0.c", "mdct.c", "psy.c", "registry.c", "res0.c", "sharedbook.c", "smallft.c", "synthesis.c", "vorbisfile.c", "window.c" },
         .flags = flags,
     });
-    // On its own, as it has headers of the same names as libvorbis'
+    // Its header names clash with libvorbis'
     const opus_lib = b.addLibrary(.{ .name = "opus", .linkage = .static, .root_module = t.cModule() });
     opus_lib.root_module.optimize = lib.root_module.optimize;
     for ([_][]const u8{ "include", "celt", "silk", "silk/float" }) |dir| opus_lib.root_module.addIncludePath(opus.path(dir));
@@ -138,12 +138,12 @@ pub fn audio(t: T) *std.Build.Module {
     return tc.mod;
 }
 
-/// libopus' with floats, in plain C. Look at its `_sources.mk` files when it's updated.
+/// The float build in plain C. Check its `_sources.mk` when updating.
 fn opusFiles(b: *std.Build) []const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "src", "celt", "silk", "silk/float" }) |dir| {
         for (common.filesUnder(b, b.dependency("libopus", .{}).package.root, dir, ".c")) |file| {
-            // Those further in are for some processors, for fixed point, or tests
+            // For specific CPUs, fixed point or tests
             if (std.mem.indexOfAny(u8, file, "/\\") != null or std.mem.endsWith(u8, file, "_demo.c") or std.mem.endsWith(u8, file, "_compare.c") or std.mem.eql(u8, file, "mini_kfft.c")) continue;
             files.append(b.allocator, b.pathJoin(&.{ dir, file })) catch @panic("out of memory");
         }
@@ -151,7 +151,7 @@ fn opusFiles(b: *std.Build) []const []const u8 {
     return files.items;
 }
 
-/// All of vgmstream's but the decoders whose licenses don't allow it. Look for new ones when it's updated.
+/// Without decoders whose licenses don't allow it. Check for new ones when updating.
 fn vgmstreamFiles(b: *std.Build) []const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     next: for (common.filesUnder(b, b.dependency("vgmstream", .{}).package.root, "src", ".c")) |file| {
@@ -164,7 +164,7 @@ fn vgmstreamFiles(b: *std.Build) []const []const u8 {
 
 const imgui_flags: []const []const u8 = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti" };
 
-/// Dear ImGui and dear_bindings' C API over it, built as `lib/imgui/imgui_config.h` says. No backends.
+/// With dear_bindings' C API. No backends.
 pub fn imgui(t: T) *std.Build.Module {
     const b = t.b;
     const src = b.dependency("imgui", .{});
@@ -175,16 +175,15 @@ pub fn imgui(t: T) *std.Build.Module {
 
     const lib = b.addLibrary(.{ .name = "imgui", .linkage = .static, .root_module = t.cModule() });
     const m = lib.root_module;
-    // Even in a debug build, whose windows are too slow otherwise
+    // ImGui is too slow in debug builds
     m.optimize = if (t.optimize == .debug) .safe else t.optimize;
     m.link_libcpp = t.libCpp();
     for ([_]std.Build.LazyPath{ b.path("lib/imgui"), src.path("."), bindings.path(".") }) |dir| m.addIncludePath(dir);
     m.addCMacro("IMGUI_USER_CONFIG", "\"imgui_config.h\"");
-    // The demo too, which dcimgui wraps
+    // dcimgui wraps the demo too
     m.addCSourceFiles(.{ .root = src.path("."), .files = &.{ "imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imgui_demo.cpp" }, .flags = imgui_flags });
     m.addCSourceFiles(.{ .root = bindings.path("."), .files = &.{"dcimgui.cpp"}, .flags = imgui_flags });
     m.addCSourceFiles(.{ .root = b.path("lib/imgui"), .files = &.{"context.cpp"}, .flags = imgui_flags });
-    // Its clipboard
     m.linkSystemLibrary("user32", .{});
 
     tc.mod.linkLibrary(lib);

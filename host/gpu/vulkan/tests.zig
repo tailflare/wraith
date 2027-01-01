@@ -1,4 +1,4 @@
-//! What's recorded of our own Vulkan device, as if it were a game's.
+//! Tests recording on our own Vulkan device, as if it were a game's.
 
 const std = @import("std");
 const Vk = @import("vulkan").Vulkan;
@@ -30,7 +30,6 @@ fn handlesOf(g: *V.Game) W.VulkanDevice {
     return out;
 }
 
-/// One that's running before it's recorded.
 const Game = struct {
     game: V.Game,
     observer: *Observer,
@@ -40,7 +39,7 @@ const Game = struct {
         return g.initOn(try V.gameOrSkip(V.Game.srgb));
     }
 
-    /// Its command buffers can have names in them.
+    /// Its command buffers can have names.
     fn initNamed(g: *Game) !void {
         return g.initOn(V.Game.createOn(.{ .names = true }, V.Game.srgb, &V.sharing) catch return error.SkipZigTest);
     }
@@ -89,7 +88,6 @@ const Game = struct {
     }
 };
 
-/// A command buffer of the game's, recorded in when it likes and run when it likes.
 const Work = struct {
     game: *V.Game,
     commands: Vk.VkCommandBuffer,
@@ -106,7 +104,7 @@ const Work = struct {
         return w;
     }
 
-    /// For others to run in `pass`.
+    /// A secondary command buffer, run by others inside `pass`.
     fn within(g: *V.Game, pass: Vk.VkRenderPass) !Work {
         const w: Work = try .as(g, .VK_COMMAND_BUFFER_LEVEL_SECONDARY);
         try w.end();
@@ -185,7 +183,6 @@ test "an image's layout is what the last command buffer run left it in, whicheve
     defer first.deinit();
     const second: Work = try .init(&g.game);
     defer second.deinit();
-    // Recorded the other way round
     second.move(t.image, color, 1, Vk.VK_REMAINING_MIP_LEVELS, written, shown);
     first.move(t.image, color, 0, 3, unknown, written);
     try testing.expectEqual(unknown, g.layout(t, 1));
@@ -196,7 +193,6 @@ test "an image's layout is what the last command buffer run left it in, whicheve
     try testing.expectEqual(shown, g.layout(t, 1));
     try testing.expectEqual(shown, g.layout(t, 2));
 
-    // It has nothing in it once it's begun again, but for what others do in it
     const inner: Work = try .as(&g.game, .VK_COMMAND_BUFFER_LEVEL_SECONDARY);
     defer inner.deinit();
     inner.move(t.image, color, 0, 1, written, general);
@@ -225,7 +221,6 @@ test "an image's read in whatever layout each level's in, and is as it was after
     w.clear(t.image, 1, written, .{ 0, 0, 1, 1 });
     w.move(t.image, color, 1, 1, written, shown);
     try w.run();
-    // Twice, as the second uses the first's memory again
     for (0..2) |_| {
         const x = try g.read(t, .{});
         defer testing.allocator.free(x.pixels);
@@ -350,7 +345,7 @@ test "an image, or its memory, can be freed while it's read, and can't be read a
         const reading = (try g.start(t, .{})).?;
         defer reading.drop();
         if (is_memory) fns.vkFreeMemory(g.game.device, t.memory, null) else fns.vkDestroyImage(g.game.device, t.image, null);
-        // Its end waited for that
+        // Freeing it waited for the copy
         try g.device.step();
         try testing.expect(reading.isDone());
         const x = try reading.settled(testing.allocator, .{ .vulkan = g.device });
@@ -390,14 +385,13 @@ fn replace(seen: *root.Textures, one: *?*Replaced.One, on: bool, handle: u64) !v
     one.* = try seen.replaced.add(handle, source);
 }
 
-/// Has a shader read `view` through what the game can give it by.
 const Given = struct {
     game: *V.Game,
     layout: Vk.VkPipelineLayout,
     sampler: Vk.VkSampler,
     view: Vk.VkImageView,
 
-    /// None pushes them instead.
+    /// Null to push them instead.
     set: ?Vk.VkDescriptorSet,
 
     template: ?Vk.VkDescriptorUpdateTemplate = null,
@@ -441,7 +435,7 @@ const Given = struct {
 };
 
 test "a texture is replaced in the sets it's put in, and in what's pushed" {
-    // What sets are written by besides Vulkan 1.0's
+    // Extensions for writing sets in ways Vulkan 1.0 doesn't have
     var game = V.Game.createWith(V.Game.srgb, &.{ Vk.VK_KHR_DESCRIPTOR_UPDATE_TEMPLATE_EXTENSION_NAME, Vk.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME }) catch return error.SkipZigTest;
     var is_there = true;
     defer if (is_there) game.destroy();
@@ -452,7 +446,7 @@ test "a texture is replaced in the sets it's put in, and in what's pushed" {
     defer if (one) |x| v.seen.replaced.remove(x);
     try replaceIn(v, &game, &one);
 
-    // Ours goes with its device
+    // Our texture goes with its device
     try testing.expect(one != null and one.?.ready(false) != null);
     game.destroy();
     is_there = false;
@@ -461,7 +455,6 @@ test "a texture is replaced in the sets it's put in, and in what's pushed" {
     try testing.expectEqual(0, v.views.leaving.items.len);
 }
 
-/// Ends with `one` in place of a texture.
 fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
     const device = game.device;
     const fns = &game.fns;
@@ -474,7 +467,6 @@ fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
     try game.fillImage(texture, 1, .{ 0, 0, 1, 1 }, shown);
     var given: Given = .{ .game = game, .layout = undefined, .sampler = undefined, .view = undefined, .set = null };
     var look: Vk.VkImageViewCreateInfo = .{ .image = texture.image, .viewType = .VK_IMAGE_VIEW_TYPE_2D, .format = .VK_FORMAT_R8G8B8A8_SRGB, .subresourceRange = .{ .aspectMask = .{ .VK_IMAGE_ASPECT_COLOR_BIT = true }, .levelCount = 1, .layerCount = 1 } };
-    // Known from the first view on, with no frame yet
     try V.check(fns.vkCreateImageView(device, &look, null, &given.view));
     defer fns.vkDestroyImageView(device, given.view, null);
     try testing.expectEqual(1, views.views.count());
@@ -488,7 +480,7 @@ fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
         .{ .binding = 1, .descriptorType = .VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 1, .stageFlags = .{ .VK_SHADER_STAGE_FRAGMENT_BIT = true } },
         .{ .binding = 2, .descriptorType = .VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 1, .stageFlags = .{ .VK_SHADER_STAGE_FRAGMENT_BIT = true } },
     };
-    // The second is for what's pushed
+    // The second is for push descriptors
     var set_layouts: [2]Vk.VkDescriptorSetLayout = undefined;
     var layouts: [2]Vk.VkPipelineLayout = undefined;
     var pipelines: [2]Vk.VkPipeline = undefined;
@@ -504,7 +496,7 @@ fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
         fns.vkDestroyPipeline(device, pipeline, null);
         fns.vkDestroyPipelineLayout(device, layout, null);
         fns.vkDestroyDescriptorSetLayout(device, set_layout, null);
-    };
+    }
 
     const Info = Vk.VkDescriptorImageInfo;
     var entries = [_]Vk.VkDescriptorUpdateTemplateEntry{
@@ -532,12 +524,10 @@ fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
     try V.check(fns.vkCreateDescriptorPool(device, &pool_info, null, &pool));
     var sets: [2]Vk.VkDescriptorSet = undefined;
 
-    // All but `no` and what's pushed are to new sets
     const How = enum { no, write, copy, template, push, push_template };
     const Turn = struct { is_replaced: bool = false, how: How = .no, wants_ours: bool = false };
     for ([_]Turn{
         .{ .how = .write },
-        // It's in the set already
         .{ .is_replaced = true, .wants_ours = true },
         .{ .is_replaced = true, .how = .write, .wants_ours = true },
         .{},
@@ -595,7 +585,6 @@ fn replaceIn(v: *Vulkan, game: *V.Game, one: *?*Replaced.One) !void {
     try testing.expectEqual(0, views.pools.count());
 }
 
-/// Marks, counts and takes draws that read `image`, by a set and then by what's pushed.
 fn useIn(v: *Vulkan, game: *V.Game, pass: Vk.VkRenderPass, pipelines: *const [2]Vk.VkPipeline, layouts: *const [2]Vk.VkPipelineLayout, given: *Given, image: u64) !void {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -651,7 +640,6 @@ fn shaderOf(v: *Vulkan, a: std.mem.Allocator, handle: u64, stage: W.ShaderStage)
     return error.NotSeen;
 }
 
-/// Over what's in an RGBA8 image that's `shown`.
 fn passOver(game: *V.Game) !Vk.VkRenderPass {
     var target: Vk.VkAttachmentDescription = .{ .format = .VK_FORMAT_R8G8B8A8_UNORM, .samples = .{ .VK_SAMPLE_COUNT_1_BIT = true }, .loadOp = .VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = .VK_ATTACHMENT_STORE_OP_STORE, .stencilLoadOp = .VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = .VK_ATTACHMENT_STORE_OP_DONT_CARE, .initialLayout = shown, .finalLayout = shown };
     var at: Vk.VkAttachmentReference = .{ .attachment = 0, .layout = .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
@@ -662,7 +650,6 @@ fn passOver(game: *V.Game) !Vk.VkRenderPass {
     return pass;
 }
 
-/// A layout for shaders that read nothing.
 fn emptyLayout(game: *V.Game) !Vk.VkPipelineLayout {
     var info: Vk.VkPipelineLayoutCreateInfo = .{};
     var layout: Vk.VkPipelineLayout = undefined;
@@ -679,7 +666,7 @@ test "a compute pipeline's shader, till it's destroyed" {
     const fns = &g.game.fns;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    // main() {}, as a compute shader
+    // main() {} as a compute shader
     var words = [_]u32{
         0x07230203, 0x00010000, 0,          5,          0,
         0x00020011, 1,          0x0003000E, 0,          1,
@@ -725,12 +712,12 @@ test "a marked Vulkan pipeline is drawn flat, or not at all" {
     const layout = try emptyLayout(game);
     defer fns.vkDestroyPipelineLayout(game.device, layout, null);
 
-    // The game's own is `psFlat` with its ones as quarters
+    // The game's shader is `psFlat` with each 1 changed to 0.25
     var pixel: [gpu.shaders.spirv.psFlat.len]u8 align(4) = undefined;
     @memcpy(&pixel, gpu.shaders.spirv.psFlat);
     for (std.mem.bytesAsSlice(u32, &pixel)) |*word| if (word.* == 0x3F800000) {
         word.* = 0x3E800000;
-    };
+    }
     const pipeline = try game.makePipeline(testing.allocator, pass, layout, gpu.shaders.spirv.vsWhole, &pixel);
     defer fns.vkDestroyPipeline(game.device, pipeline, null);
     const handle = Vulkan.handleOf(pipeline);
@@ -747,7 +734,7 @@ test "a marked Vulkan pipeline is drawn flat, or not at all" {
         if (how) |x| {
             try testing.expectEqual(if (x == .highlight) [3]u8{ 255, 0, 255 } else [3]u8{ 0, 255, 0 }, rgb);
         } else {
-            // An sRGB target has it lighter
+            // It comes out lighter in an sRGB target
             try testing.expect(rgb[0] > 0x30 and rgb[0] < 0xA0 and rgb[1] == 0 and rgb[2] == rgb[0]);
             if (plain) |first| try testing.expectEqual(first, rgb);
             plain = rgb;
@@ -758,7 +745,6 @@ test "a marked Vulkan pipeline is drawn flat, or not at all" {
     }
 }
 
-/// A clear of `into`'s second level and two passes that draw into it, one by others.
 fn recordNamed(game: *V.Game, pass: Vk.VkRenderPass, pipeline: Vk.VkPipeline, target: Vk.VkFramebuffer, into: V.Image) !void {
     const fns = &game.fns;
     var port: Vk.VkViewport = .{ .width = 32, .height = 16, .maxDepth = 1 };
@@ -823,7 +809,7 @@ test "a frame's commands, with those of command buffers that others run, and how
     const clock: *gpu.vulkan.Clock = try .create(g.device);
     _ = root.ours.leave();
     defer clock.destroy();
-    // Which queues a pool's for is only known from when it's made
+    // We only know a pool's queue family if we saw it made
     const older = game.pool;
     var info: Vk.VkCommandPoolCreateInfo = .{ .flags = .{ .VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT = true }, .queueFamilyIndex = handlesOf(game).queueFamily };
     try V.check(fns.vkCreateCommandPool(game.device, &info, null, &game.pool));
@@ -832,7 +818,7 @@ test "a frame's commands, with those of command buffers that others run, and how
         game.pool = older;
     }
 
-    // Begun before it's asked for, so the first frame isn't whole
+    // Recorded before the capture starts, so the first frame is incomplete
     const early: Work = try .init(game);
     defer early.deinit();
     try testing.expect(try v.uses.take(clock, g.device, .{}));
@@ -880,7 +866,6 @@ test "a frame's commands, with those of command buffers that others run, and how
     try testing.expectEqual(2, f.programs.items[with.program].shaders.len);
     try testing.expect(with.state != null);
 
-    // By others or not
     var copies = try v.uses.taking.copies(f);
     defer copies.deinit(testing.allocator);
     try testing.expectEqual(0xFF00FF, try left(g.device, &copies, f, 0, Vulkan.handleOf(into.image)) & 0xFFFFFF);
@@ -895,7 +880,6 @@ test "what a Vulkan image has as each pass that draws into it ends" {
     const into = try game.makeImage(.VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 2, .{});
     defer game.freeImage(into);
     const Draws = struct {
-        /// The other level's cleared in its own pass, between the first's.
         fn go(on: *V.Game, i: V.Image) !void {
             const w: Work = try .init(on);
             defer w.deinit();
@@ -904,7 +888,6 @@ test "what a Vulkan image has as each pass that draws into it ends" {
             w.clear(i.image, 0, written, .{ 0, 1, 0, 1 });
             w.clear(i.image, 1, written, .{ 0, 0, 1, 1 });
             try w.run();
-            // It can still be run
             try w.submit();
         }
     };
@@ -914,7 +897,6 @@ test "what a Vulkan image has as each pass that draws into it ends" {
     const f = v.uses.taking.taken().?;
     defer f.destroy();
     try f.finish(&.{});
-    // The first run's last is one with the second's first
     try testing.expectEqual(5, f.passes.len);
     var copies = try v.uses.taking.copies(f);
     defer copies.deinit(testing.allocator);
@@ -945,7 +927,6 @@ test "what a Vulkan image has as each pass that copies into it ends" {
             w.move(from.image, color, 0, 1, general, general);
             var region: Vk.VkImageCopy = .{ .srcSubresource = .{ .aspectMask = color, .layerCount = 1 }, .dstSubresource = .{ .aspectMask = color, .layerCount = 1 }, .extent = .{ .width = 8, .height = 8, .depth = 1 } };
             game.fns.vkCmdCopyImage(w.commands, from.image, general, into.image, written, 1, &region);
-            // The first's moved on, and the last ends with the commands
             if (i == 0) {
                 w.move(into.image, color, 0, 1, written, shader);
                 w.move(into.image, color, 0, 1, shader, written);
@@ -975,7 +956,6 @@ test "what a Vulkan frame reads is copied as each submit finds it" {
     defer game.freeImage(from);
     const into = try game.makeImage(.VK_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, .{});
     defer game.freeImage(into);
-    // Filled before the frame, read by two submits, then changed
     for (0..4) |i| {
         if (i == 1) try testing.expect(try v.uses.take(null, g.device, .{}));
         const w: Work = try .init(game);
@@ -1036,7 +1016,7 @@ test "what's drawn with no render pass is marked and taken too" {
     @memcpy(&pixel, gpu.shaders.spirv.psFlat);
     for (std.mem.bytesAsSlice(u32, &pixel)) |*word| if (word.* == 0x3F800000) {
         word.* = 0;
-    };
+    }
     const pipeline = try game.makePipeline(testing.allocator, @fromBackingInt(0), layout, gpu.shaders.spirv.vsWhole, &pixel);
     defer fns.vkDestroyPipeline(game.device, pipeline, null);
     defer root.mark(null);
@@ -1066,7 +1046,6 @@ test "what's drawn with no render pass is marked and taken too" {
 
 const Way = enum { pass, parts, rendering };
 
-/// A game with a depth, and what draws into it.
 const Layers = struct {
     const depth_format: Vk.VkFormat = .VK_FORMAT_D32_SFLOAT_S8_UINT;
     const size: Vk.VkExtent2D = .{ .width = 70, .height = 6 };
@@ -1081,7 +1060,6 @@ const Layers = struct {
     layout: Vk.VkPipelineLayout,
     pipelines: [4]Vk.VkPipeline = undefined,
 
-    /// What's drawn into, its depth, and what it's resolved into.
     images: [3]V.Image = undefined,
 
     views: [3]Vk.VkImageView = undefined,
@@ -1110,7 +1088,6 @@ const Layers = struct {
             try V.check(fns.vkCreateImageView(game.device, &look, null, view));
         }
         if (way != .rendering) try l.makePass();
-        // The depth of the top two rows. Then behind those with a stencil of 8 where it was 7, all in front, and as near
         for (&l.pipelines, [_]bool{ false, true, false, true }, [_]Vk.VkCompareOp{ .VK_COMPARE_OP_ALWAYS, .VK_COMPARE_OP_EQUAL, .VK_COMPARE_OP_EQUAL, .VK_COMPARE_OP_EQUAL }, [_]Vk.VkStencilOp{ .VK_STENCIL_OP_KEEP, .VK_STENCIL_OP_INCREMENT_AND_CLAMP, .VK_STENCIL_OP_KEEP, .VK_STENCIL_OP_KEEP }, 0..) |*to, has_pixel, compare, op, i| {
             to.* = try l.makePipeline(has_pixel, compare, op, if (way == .parts and i >= 2) 1 else 0);
         }
@@ -1253,7 +1230,6 @@ test "which of a Vulkan frame's draws wrote each pixel, with all else as it woul
         if (case[0] == .rendering and !fns.has(.vkCmdBeginRenderingKHR)) continue;
         var l: Layers = try .init(game, case[0], case[1]);
         defer l.deinit();
-        // The game computes too, with a set and pipeline from before it draws
         const Spots = gpu.vulkan.Spots;
         const black = try game.makeImage(.VK_FORMAT_R8_UNORM, 8, 8, 1, .{});
         defer game.freeImage(black);
@@ -1299,7 +1275,6 @@ test "which of a Vulkan frame's draws wrote each pixel, with all else as it woul
         const lists = v.uses.taking.takeLists().?;
         defer lists.release();
 
-        // The game's own came out as they would have
         try theirs.spots.finish();
         const ran = try readShared(g.device, theirs.spots.lists.it.?);
         defer testing.allocator.free(ran.pixels);
@@ -1312,7 +1287,7 @@ test "which of a Vulkan frame's draws wrote each pixel, with all else as it woul
         }
         try testing.expectEqual(Layers.only_read, g.layout(l.images[1], 0).?);
 
-        // Blocks of the first two, then blocks of one tile and all of another
+        // Blocks for the first two, then blocks in one tile and all of another
         try expectSpots(g.device, lists, f, .{ 70, 6 }, &.{ .{ 0, 0 }, .{ 39, 1 }, .{ 39, 2 }, .{ 40, 5 }, .{ 69, 5 }, .{ 70, 0 }, .{ 0, 6 } }, &.{
             &.{ true, true, false, false, false, false, false },
             &.{ false, false, true, false, false, false, false },

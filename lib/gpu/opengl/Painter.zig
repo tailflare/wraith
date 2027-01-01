@@ -1,4 +1,4 @@
-//! Draws on OpenGL frames with 1.1's fixed functions, in a context of ours. No HDR.
+//! Draws on OpenGL frames with 1.1's fixed functions, in our own context. No HDR.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -15,7 +15,6 @@ const gl = calls.gl;
 on: Context,
 separate: ?calls.FnOf("glBlendFuncSeparate"),
 
-/// `handles` are the game's.
 pub fn init(_: std.mem.Allocator, handles: anytype) Failure!Painter {
     const on: Context = try .create(handles);
     errdefer on.destroy();
@@ -29,10 +28,9 @@ pub fn deinit(p: *Painter) void {
     p.on.destroy();
 }
 
-/// It holds none of the game's.
+/// It holds nothing of the game's.
 pub fn letGo(_: *Painter) void {}
 
-/// From full size on, each level half the last.
 pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
     const before = try p.on.enter();
     defer before.restore();
@@ -45,7 +43,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     filter(if (levels.len > 1) Gl.GL_LINEAR_MIPMAP_LINEAR else Gl.GL_LINEAR, Gl.GL_LINEAR);
     set(Gl.GL_TEXTURE_WRAP_S, Gl.GL_CLAMP_TO_EDGE);
     set(Gl.GL_TEXTURE_WRAP_T, Gl.GL_CLAMP_TO_EDGE);
-    // Else it needs every level down to one pixel
+    // Otherwise it needs every level down to one pixel
     if (levels.len > 1) set(Gl.GL_TEXTURE_MAX_LEVEL, @intCast(levels.len - 1));
     spaceRows(0);
     for (levels, 0..) |l, i| gl("glTexImage2D")(Gl.GL_TEXTURE_2D, @intCast(i), Gl.GL_RGBA8, @intCast(l.width), @intCast(l.height), 0, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, @constCast(l.data));
@@ -53,7 +51,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     return texture;
 }
 
-/// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+/// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
 pub fn update(p: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     const before = try p.on.enter();
     defer before.restore();
@@ -75,19 +73,18 @@ fn set(name: u32, to: i32) void {
     gl("glTexParameteri")(Gl.GL_TEXTURE_2D, name, to);
 }
 
-/// How the bound texture is drawn smaller and bigger than it is.
+/// For the bound texture.
 fn filter(smaller: i32, bigger: i32) void {
     set(Gl.GL_TEXTURE_MIN_FILTER, smaller);
     set(Gl.GL_TEXTURE_MAG_FILTER, bigger);
 }
 
-/// How many pixels each row is from the last, or 0 for the image's width.
+/// Pixels from one row to the next, or 0 for the image's width.
 fn spaceRows(length: u32) void {
     gl("glPixelStorei")(Gl.GL_UNPACK_ALIGNMENT, 1);
     gl("glPixelStorei")(Gl.GL_UNPACK_ROW_LENGTH, @intCast(length));
 }
 
-/// Over the frame about to be shown.
 pub fn draw(p: *Painter, handles: anytype, f: drawing.Frame) Failure!void {
     p.on.aim(handles);
     const before = try p.on.enter();
@@ -96,7 +93,7 @@ pub fn draw(p: *Painter, handles: anytype, f: drawing.Frame) Failure!void {
     p.setPipeline(&f);
     defer gl("glBindTexture")(Gl.GL_TEXTURE_2D, 0);
     for (f.lists) |l| {
-        // Each on its own, as indices can't be offset in 1.1
+        // One list at a time, as 1.1 can't offset indices
         const one: drawing.Frame = .{ .lists = &.{l}, .origin = f.origin, .scale = f.scale, .width = f.width, .height = f.height };
         var draws = one.draws();
         while (draws.next()) |d| {
@@ -107,7 +104,7 @@ pub fn draw(p: *Painter, handles: anytype, f: drawing.Frame) Failure!void {
                 gl("glGetTexParameteriv")(Gl.GL_TEXTURE_2D, Gl.GL_TEXTURE_MIN_FILTER, &smaller);
                 filter(Gl.GL_NEAREST, Gl.GL_NEAREST);
             }
-            // It's the texture's, so it's put back for what else draws it
+            // The texture's own setting, so put it back
             defer if (d.sharp) filter(smaller, Gl.GL_LINEAR);
             const first: *Vertex = @constCast(&l.vertices[d.vertex]);
             gl("glVertexPointer")(2, Gl.GL_FLOAT, @sizeOf(Vertex), &first.pos);
@@ -119,7 +116,7 @@ pub fn draw(p: *Painter, handles: anytype, f: drawing.Frame) Failure!void {
     try calls.check();
 }
 
-/// Straight alpha over, textures by their vertices' colours, and nothing else.
+/// Straight alpha blending, with textures multiplied by the vertex color.
 fn setPipeline(p: *const Painter, f: *const drawing.Frame) void {
     gl("glViewport")(0, 0, @intCast(f.width), @intCast(f.height));
     for ([_]u32{ Gl.GL_LIGHTING, Gl.GL_CULL_FACE, Gl.GL_DEPTH_TEST, Gl.GL_STENCIL_TEST, Gl.GL_ALPHA_TEST, Gl.GL_FOG }) |name| calls.turn(name, false);
@@ -132,7 +129,7 @@ fn setPipeline(p: *const Painter, f: *const drawing.Frame) void {
         gl("glMatrixMode")(matrix);
         gl("glLoadIdentity")();
     }
-    // Y down, as the vertices are
+    // Y goes down, like the vertices
     const x: f64 = f.origin[0];
     const y: f64 = f.origin[1];
     gl("glOrtho")(x, x + @as(f64, @floatFromInt(f.width)) / f.scale, y + @as(f64, @floatFromInt(f.height)) / f.scale, y, -1, 1);

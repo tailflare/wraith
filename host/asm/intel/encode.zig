@@ -9,7 +9,7 @@ const Instruction = root.Instruction;
 const Register = root.Register;
 
 pub const Encoded = struct {
-    /// One instruction, or a far branch, which takes a few.
+    /// A far branch takes a few.
     bytes: [max_encoded]u8,
 
     len: u8,
@@ -80,7 +80,7 @@ fn farBranch(insn: *const Instruction, address: usize) ?Encoded {
         @memcpy(out.bytes[0..call.len], &call);
         at = call.len;
     } else if (name[0] == 'j') {
-        // The opposite short jcc skips the far jmp. A rel8 of 0 to read its opcode
+        // The opposite jcc skips the far jmp. Encode it with rel8 0 for its opcode
         var short = insn.*;
         short.operands[0] = .{ .imm = .number(@bitCast(@as(u64, address +% 2))) };
         const e = encodeExact(&short, address, .{}) catch return null;
@@ -153,7 +153,7 @@ fn encodeExact(insn: *const Instruction, address: usize, options: Options) error
         }
     }
 
-    // Zydis wants exact operands, so try options in order and the first that encodes wins
+    // Zydis wants exact operands, so try each in order
     var sizes_buf: [guessed_sizes.len + 1]u16 = undefined;
     const sizes: []const u16 = sizes: {
         const i = mem_index orelse break :sizes &.{0};
@@ -202,7 +202,7 @@ fn encodeExact(insn: *const Instruction, address: usize, options: Options) error
             keepXchg(insn, &out);
             return out;
         }
-    };
+    }
     return error.CannotEncode;
 }
 

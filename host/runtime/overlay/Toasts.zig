@@ -73,7 +73,7 @@ fn forget(t: *Toasts, id: u32) void {
     for (t.staying.items, 0..) |x, i| if (x.id == id) {
         _ = t.staying.swapRemove(i);
         return;
-    };
+    }
 }
 
 /// As `things`' plugin unloads: its toasts that stay go, and the rest have their time.

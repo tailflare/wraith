@@ -184,7 +184,7 @@ fn renamed(a: Allocator, source: []const u8, to: []const u8, why: *[]const u8) E
             end = next.end;
         }
         return std.mem.concat(a, u8, &.{ source[0..from], to, source[end..] });
-    };
+    }
     why.* = folders.file_name ++ " needs a namespace line to be renamed";
     return error.NotAPlugin;
 }
@@ -219,7 +219,7 @@ fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]con
             for (sets, items.items, 0..) |set, item, i| for (item.kind.targets.tags, 0..) |tag, at| {
                 defer n += 1;
                 if (std.mem.eql(u8, tag.name, g.name.slice()) and std.mem.eql(u8, set.name, g.family.slice())) break :find .{ i, .{ .is = &all[n], .tag = tag, .text = tagText(source, item, at) } };
-            };
+            }
             for (sets, 0..) |set, i| if (std.mem.eql(u8, set.name, g.family.slice())) break :find .{ i, null };
             break :find .{ 0, null };
         };

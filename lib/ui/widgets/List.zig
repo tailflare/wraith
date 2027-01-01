@@ -210,7 +210,7 @@ fn found(l: List, a: std.mem.Allocator, text: []const u8) ![]const usize {
     for (0..ranking.worst + 1) |rank| for (ranks, 0..) |one, i| if (one == @as(u32, @intCast(rank))) {
         out[n] = i;
         n += 1;
-    };
+    }
     return out[0..n];
 }
 

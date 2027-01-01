@@ -63,7 +63,7 @@ pub fn over(d: *Documents, a: std.mem.Allocator, to: Shared.Over) !void {
     if (!to.new) if (d.typed.find(to)) |p| {
         try p.show(to);
         return p.in.focus();
-    };
+    }
     d.typed.ask(try d.typed.free(a, try Typed.nameOf(a, to)), Tree.shortOf(to.name), to);
 }
 
@@ -110,7 +110,7 @@ pub fn none(shared: *Shared, a: std.mem.Allocator, ui: Ui.View) !void {
     for (shared.api.project().list("", "")) |path| if (!Shared.isWraiths(path.slice())) {
         const copy = try a.dupe(u8, path.slice());
         ui.command(copy, &.{}, try handlers.press(a, openFile, .{ shared, copy }));
-    };
+    }
 }
 
 /// What to show when nothing is open. What to do about it goes in what's returned.

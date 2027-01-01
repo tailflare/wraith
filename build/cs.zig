@@ -7,7 +7,7 @@ const T = common.T;
 
 const LazyPath = std.Build.LazyPath;
 
-/// .NET's runtime id for `t`, if dotnet publishes NativeAOT for it here.
+/// Null if dotnet can't publish NativeAOT here.
 pub fn runtimeId(t: T) ?[]const u8 {
     const b = t.b;
     if (!isHere(t)) return null;
@@ -40,10 +40,10 @@ fn archOf(t: T) []const u8 {
     };
 }
 
-/// What .NET ships: one with long support, as the game's has to be it or newer.
+/// Long-term support, as the game's .NET must be this or newer.
 const dotnet_version = "10.0.16";
 
-/// The .NET runtime for `t`, downloaded with Microsoft's script into `dotnet/<arch>`. Null where that can't run.
+/// Downloaded with Microsoft's script. Null where it can't run.
 pub fn runtime(t: T) ?LazyPath {
     const b = t.b;
     if (b.graph.host.result.os.tag != .windows or t.target.result.os.tag != .windows) return null;
@@ -70,7 +70,7 @@ pub fn dll(t: T, dir: []const u8, project: []const u8, name: []const u8, files: 
     const copied = b.addWriteFiles();
     for (common.filesIn(b, dir, "")) |f| if (std.fs.path.dirname(f) == null) {
         _ = copied.addCopyFile(b.path(b.pathJoin(&.{ dir, f })), f);
-    };
+    }
     for (files) |f| _ = copied.addCopyFile(f[1], f[0]);
     const run = b.addSystemCommand(&.{ "dotnet", "build" });
     run.addFileArg(copied.getDirectory().path(b, b.fmt("{s}.csproj", .{project})));

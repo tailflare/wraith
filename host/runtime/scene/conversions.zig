@@ -29,7 +29,7 @@ pub fn find(name: []const u8) ?usize {
     inline for (@typeInfo(all).@"struct".decl_names) |x| if (std.mem.eql(u8, name, "Wraith." ++ x)) {
         const f: @field(W, x ++ "_fn") = &@field(all, x);
         return @intFromPtr(f);
-    };
+    }
     return null;
 }
 

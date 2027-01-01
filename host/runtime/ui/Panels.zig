@@ -145,7 +145,7 @@ pub const Panel = struct {
                 if (was_closed) if (p.closed) |*f| if (f.enter()) {
                     defer f.leave();
                     f.invoke(.{});
-                };
+                }
             }
             if (p.work.cmpxchgStrong(.running, .none, .acq_rel, .monotonic) == null) break;
             p.work.store(.running, .release);

@@ -409,7 +409,7 @@ fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     while (all.next()) |g| for (g.file.defined.entries, 0..) |x, j| if (x.parent == g.index) {
         if (!t.isHidden(g.file, j)) return false;
         any = true;
-    };
+    }
     return any or f.plugin.len > 0;
 }
 
@@ -517,7 +517,7 @@ fn providersOf(t: *const Tweaks, a: Allocator, e: *const Definition.Entry) error
     for (e.provided) |name| next: for (try all.list(a, name)) |x| {
         for (out.items) |had| if (std.mem.eql(u8, had.slice(), x.title.slice())) continue :next;
         try out.append(a, x.title);
-    };
+    }
     return out.items;
 }
 
@@ -563,7 +563,7 @@ fn valuesIn(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![]const
         const now = try t.valueOf(a, x.file, id, v) orelse continue;
         const field = try t.fieldOf(a, id, &v.field);
         try out.append(a, try field.info(a, now, !t.saved.hasValue(id, v.field.name), .game));
-    };
+    }
     return out.items;
 }
 
@@ -655,7 +655,7 @@ pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
         if (on) while (all.next()) |y| {
             var at = y.entry().parent;
             while (at) |p| : (at = y.file.defined.entries[p].parent) y.file.states[p].again();
-        };
+        }
         for (ids.items) |x_id| if (on) try t.turnOn(x_id, by) else t.turnOff(x_id);
     }
     t.moved();
@@ -785,7 +785,7 @@ pub fn allOff(t: *Tweaks, path: ?[]const u8) void {
             s.clear();
             s.is_asked = false;
             t.turnOff(e.id);
-        };
+        }
         if (path == null) t.forgetOn();
     }
     t.moved();
@@ -859,7 +859,7 @@ pub fn set(t: *Tweaks, id: []const u8, name: []const u8, to: ?W.SettingValue) Er
                 _ = at.value_ptr.map.orderedRemove(v.field.name);
                 if (there) |l| try refill(x.file.live.?.a, l, null);
             }
-        };
+        }
         if (!any and name.len > 0) return error.NotFound;
     }
     if (at.value_ptr.map.count() == 0) _ = all.values.map.orderedRemove(id);
@@ -943,7 +943,7 @@ pub fn wanted(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, o
     const f = t.fileOf(path) orelse return false;
     for (entries, out) |e, *is| if (f.defined.named(e.id)) |i| {
         is.* = t.isWanted(f, i);
-    };
+    }
     return t.isAnyWanted(f);
 }
 
@@ -995,7 +995,7 @@ pub fn setUp(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, up
         for (entries, up) |e, is| if (f.defined.named(e.id)) |i| {
             any = any or f.states[i].is_up != is;
             f.states[i].is_up = is;
-        };
+        }
     }
     if (any) t.moved();
 }
@@ -1099,7 +1099,7 @@ pub fn removeAttachment(t: *Tweaks, x: *Attachment) void {
         // Another that's attached later doesn't run what was asked of this one
         if (!t.isAttached(x.id)) if (t.find(x.id)) |f| if (f.entry().is_handle) {
             f.state().is_asked = false;
-        };
+        }
     }
     t.moved();
     t.wakeFor(x.id);
@@ -1165,7 +1165,7 @@ pub fn leave(t: *Tweaks, things: *const Things, bell: *Bell) error{OutOfMemory}!
         for (t.attached.items) |x| if (x.thing.things == things) {
             x.leaving = bell;
             if (x.told) try ids.append(arena.allocator(), try arena.allocator().dupe(u8, x.id));
-        };
+        }
     }
     if (ids.items.len == 0) return;
     t.moved();

@@ -194,7 +194,7 @@ fn takeItems(v: *ToolViews, got: anyerror![]const W.AssetItem) !void {
     v.items_of = part.asset;
     if (part.item.get()) |id| if (v.itemOf(id) == null) {
         v.problem = "It isn't in there any more.";
-    };
+    }
 }
 
 fn again(v: *ToolViews) void {
@@ -289,7 +289,7 @@ fn take(v: *ToolViews, subject: W.Subject) error{OutOfMemory}!void {
 pub fn renamed(v: *ToolViews, name: []const u8) void {
     if (v.subject) |*subject| if (subject.* == .named) {
         subject.named.name = .from(v.arena.allocator().dupe(u8, name) catch return);
-    };
+    }
 }
 
 /// What plugins name it by.
@@ -298,7 +298,7 @@ pub fn typeOf(x: W.Asset) []const u8 {
     for (x.ids.slice()) |id| if (id.kind == .path) {
         const extension = std.fs.path.extension(id.text.slice());
         if (extension.len > 1) return extension[1..];
-    };
+    }
     return "";
 }
 
@@ -311,7 +311,7 @@ pub fn follow(v: *ToolViews) bool {
     for (v.all.items) |o| if (o.isShown()) {
         std.hash.autoHash(&h, o.id);
         h.update(o.title);
-    };
+    }
     if (v.current()) |o| std.hash.autoHash(&h, .{ o.id, o.changes() });
     std.hash.autoHash(&h, v.asking != null);
     h.update(v.problem);
@@ -380,7 +380,7 @@ fn putTabs(v: *ToolViews, row: Ui.View, now: *const Added.Open) error{OutOfMemor
     for (v.all.items) |o| if (o.isShown()) {
         if (o == now) at = @intCast(titles.items.len);
         try titles.append(room.arena.allocator(), .from(o.title));
-    };
+    }
     if (titles.items.len < 2) return;
     const place = row.with(.{ .key = .from("tabs") });
     v.thing.ref();
@@ -403,7 +403,7 @@ fn tabAt(v: *const ToolViews, tab: u32) ?*Added.Open {
     for (v.all.items) |o| if (o.isShown()) {
         if (i == tab) return o;
         i += 1;
-    };
+    }
     return null;
 }
 

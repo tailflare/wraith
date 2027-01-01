@@ -247,5 +247,5 @@ fn keys(x: *Painting, n: *const Node) void {
     var it = n.first;
     while (it) |one| : (it = one.next) if (one.what == .command and one.enabled) {
         if (x.w.hears(one.what.command.keys, .{ .typing = typing, .escaped = x.escaped })) x.say(one, .clicked);
-    };
+    }
 }

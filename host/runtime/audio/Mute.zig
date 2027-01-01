@@ -45,7 +45,7 @@ pub fn install(m: *Mute) !void {
     const options: hook.Hook.Options = .{ .direct = true, .by = .{ .name = "Wraith" } };
     for (at.release) |address| if (address != 0) {
         _ = try Release.add(m, address, options);
-    };
+    }
     if (at.object_buffer != 0) {
         _ = try EndUpdating.add(m, at.end_updating, options);
         _ = try ObjectBuffer.add(m, at.object_buffer, options);

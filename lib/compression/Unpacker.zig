@@ -1,4 +1,4 @@
-//! Decompresses part of a `Source`, from any offset. Going back starts it again.
+//! Decompresses part of a `Source`, from any offset. Going back starts over.
 
 const std = @import("std");
 const compression = @import("root.zig");
@@ -9,10 +9,10 @@ const Unpacker = @This();
 
 pub const Error = compression.Error || Source.Error;
 
-/// What a zip says a file is.
+/// From the zip.
 pub const Expected = struct { size: u64, crc: u32 };
 
-/// A zstd block has to fit.
+/// Must fit a zstd block.
 const input_size = 256 << 10;
 
 a: Allocator,
@@ -22,7 +22,6 @@ end: ?u64 = null,
 format: compression.Format,
 expected: ?Expected = null,
 
-/// Once it's started.
 state: ?*State = null,
 
 const State = struct {
@@ -40,9 +39,9 @@ pub fn deinit(u: *Unpacker) void {
     u.state = null;
 }
 
-/// How much it read, less than `into` only at the end.
+/// Returns less than `into` only at the end.
 pub fn read(u: *Unpacker, offset: u64, into: []u8) Error!usize {
-    // What's left of it isn't at any offset
+    // After an error, its position means nothing
     errdefer u.deinit();
     if (u.state) |s| if (offset < s.at) u.deinit();
     const s = u.state orelse try u.start();
@@ -72,7 +71,6 @@ fn start(u: *Unpacker) Error!*State {
     return s;
 }
 
-/// Some of what's next, or null at the end.
 fn next(u: *Unpacker, s: *State) Error!?[]const u8 {
     const some = s.decoder.reader().peekGreedy(1) catch |err| switch (err) {
         error.EndOfStream => {

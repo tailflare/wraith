@@ -1,4 +1,4 @@
-//! Where threads stop: breakpoints and ends of steps. Exceptions read them inside `reading`, without locks or allocating.
+//! Breakpoints and ends of steps. Exceptions read them inside `reading`, without locks or allocations.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,7 +19,7 @@ const int3: u8 = 0xCC;
 
 pub const Error = error{ OutOfMemory, AlreadyPatched, NoneFree, CantInstall, InvalidAddress };
 
-/// Code with breakpoints. Stays writable, as changing protection each time would race with others.
+/// Stays writable, as changing protection would race with others.
 const Page = struct {
     start: usize,
     unlocked: os.memory.Unlocked,
@@ -34,15 +34,14 @@ const Site = struct {
     /// Keeps hooks and other patches off it.
     patch: *hook.Patch,
 
-    /// The original byte.
     original: atomic.Value(u8),
 
     users: u32 = 1,
 
-    /// Off as it's put in and taken out, while a thread that hits it tries again.
+    /// Off while added or removed. Threads that hit it try again.
     on: atomic.Value(bool) = .init(false),
 
-    /// No other's, even at the same address later.
+    /// Never reused.
     id: u32,
 
     /// Threads running the original instruction before the `int3` goes back.
@@ -59,7 +58,7 @@ const Site = struct {
 const Point = struct {
     address: usize,
 
-    /// Only for whoever has `changing`.
+    /// Only with `changing` held.
     at: union(enum) { nowhere, site: *Site, slot: registers.Slot } = .nowhere,
 
     on: atomic.Value(bool) = .init(false),
@@ -93,7 +92,7 @@ const Breakpoint = struct {
 const Landing = struct {
     thread: u32,
 
-    /// Only at this call depth, not in a deeper call with a lower stack pointer.
+    /// Only at this depth. Deeper calls have a lower stack pointer.
     sp: usize,
 
     mode: W.StopMode,
@@ -176,7 +175,6 @@ pub fn remove(address: usize) void {
     take(breakpointAt(address) orelse return);
 }
 
-/// Every one of `owner`'s.
 pub fn removeAll(owner: *const anyopaque) void {
     changing.lock();
     defer changing.unlock();
@@ -203,7 +201,7 @@ pub fn land(address: usize, thread: u32, sp: usize, mode: W.StopMode) Error!void
     link(Point, &points, p);
 }
 
-/// Frees the landings that are done, or all of them.
+/// Only finished ones, unless `all`.
 pub fn sweep(all: bool) void {
     changing.lock();
     defer changing.unlock();
@@ -242,7 +240,7 @@ pub fn list(a: std.mem.Allocator) error{OutOfMemory}![]W.Breakpoint {
             .hits = b.hits.load(.monotonic),
             .plugin = .from(try a.dupe(u8, b.plugin)),
         });
-    };
+    }
     std.mem.sort(W.Breakpoint, out.items, {}, struct {
         fn before(_: void, x: W.Breakpoint, y: W.Breakpoint) bool {
             return x.address < y.address;
@@ -268,7 +266,7 @@ fn unlink(comptime T: type, first: *atomic.Value(?*T), one: *T) void {
     while (at.load(.acquire)) |x| : (at = &x.next) if (x == one) {
         at.store(one.next.load(.acquire), .seq_cst);
         return reading.settle();
-    };
+    }
 }
 
 fn take(p: *Point) void {
@@ -300,13 +298,13 @@ fn slotFor(p: *Point) Error!registers.Slot {
     return registers.take(.{ .address = p.address, .len = 1, .when = .execute, .ctx = p, .hit = onRegister });
 }
 
-/// `drop` it.
+/// Made if needed. Release it with `drop`.
 fn siteFor(address: usize) Error!*Site {
     var it = sites.load(.acquire);
     while (it) |s| : (it = s.next.load(.acquire)) if (s.address == address) {
         s.users += 1;
         return s;
-    };
+    }
     const page = try pageOf(address);
     errdefer leavePage(page);
     var there: [1]u8 = undefined;
@@ -339,7 +337,7 @@ fn drop(s: *Site) void {
     // It'll finish soon, unless it's blocked in a system call
     var tries: u32 = 0;
     while (s.passing.load(.seq_cst) != 0 and tries < 200) : (tries += 1) os.thread.sleepMs(1);
-    // The patch only puts back what it wrote
+    // The patch only undoes its own bytes
     s.put(int3);
     s.patch.destroy();
     unlink(Site, &sites, s);
@@ -352,7 +350,7 @@ fn pageOf(address: usize) Error!*Page {
     for (pages.items) |p| if (p.start == start) {
         p.users += 1;
         return p;
-    };
+    }
     try pages.ensureUnusedCapacity(gpa, 1);
     const p = try gpa.create(Page);
     errdefer gpa.destroy(p);
@@ -381,7 +379,7 @@ pub fn hide(address: usize, out: []u8) void {
         const byte = &out[s.address - address];
         // Being passed, it's there already
         if (byte.* == int3) byte.* = s.original.load(.seq_cst);
-    };
+    }
 }
 
 /// Writes `bytes` at `address`, under any `int3` there. False if it can't be written.
@@ -407,14 +405,12 @@ pub fn write(address: usize, bytes: []const u8) bool {
     }
 }
 
-/// Whether one of our `int3`s is there.
 pub fn isSite(address: usize) bool {
     reading.enter();
     defer reading.leave();
     return siteAt(address) != null;
 }
 
-/// Whether any thread still has to restore an `int3`.
 pub fn isPassing() bool {
     reading.enter();
     defer reading.leave();
@@ -452,7 +448,7 @@ fn arrive(ctx: *const context.CONTEXT, via: Via) ?stops.Why {
                 if (via != .step and b.kind.load(.monotonic) != theirs) continue;
                 if (games) if (b.hit()) |w| {
                     why = w;
-                };
+                }
             },
             .landing => |*l| {
                 if (l.thread != me or context.sp(ctx) < l.sp or l.done.swap(true, .acq_rel)) continue;
@@ -464,7 +460,6 @@ fn arrive(ctx: *const context.CONTEXT, via: Via) ?stops.Why {
     return why;
 }
 
-/// Null if there isn't one there.
 fn isOn(address: usize) ?bool {
     reading.enter();
     defer reading.leave();
@@ -496,7 +491,7 @@ pub fn broke(ctx: *context.CONTEXT, nested: bool) bool {
         os.thread.yield();
         return true;
     }
-    // Another thread put it back before this one was past it
+    // Another thread restored it first
     const again = passed == at;
     go(ctx, if (nested or again) null else arrive(ctx, .site), null);
     return true;
@@ -508,7 +503,7 @@ fn retry(ctx: *context.CONTEXT) void {
     context.trap(ctx, stepping != null);
 }
 
-/// A breakpoint on a debug register. It can't stop in here.
+/// It can't stop the thread here.
 fn onRegister(_: *anyopaque, e: *exceptions.Event) void {
     pending = arrive(e.ctx, .register);
 }
@@ -578,14 +573,14 @@ fn leave(ctx: *context.CONTEXT) void {
                 passed_site = s.id;
             }
             s.put(s.original.load(.seq_cst));
-        };
+        }
         var it = points.load(.seq_cst);
         while (it) |p| : (it = p.next.load(.acquire)) if (p.address == at and p.on.load(.acquire)) context.passOnce(ctx);
     }
     if (passed != 0 or stepping != null) context.trap(ctx, true);
 }
 
-/// The `int3` this thread's past, unless it's been taken out since.
+/// Unless it was removed meanwhile.
 fn putBack() void {
     const at = passed;
     passed = 0;

@@ -1,4 +1,4 @@
-//! What a game's D3D12 lists do, while it's counted, marked or taken.
+//! Follows a game's D3D12 lists to count, mark or capture draws.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -35,22 +35,21 @@ const Handle = D.D3D12_CPU_DESCRIPTOR_HANDLE;
 const log = std.log.scoped(.render);
 const Uses = @This();
 
-/// An array of textures bigger than this is a table that shaders pick from.
+/// A texture array larger than this is a table that shaders index into.
 const most_listed = 256;
 
 a: std.mem.Allocator,
 calls: Calls = .{},
 
-/// In only while there are `spots`.
+/// Hooked only while there are `spots`.
 sets: Sets = .{},
 
-/// Whether they're in.
 is_following: os.atomic.Value(bool) = .init(false),
 
-/// By a part of a list's address, so threads rarely wait for each other.
+/// Picked by a list's address, so threads rarely wait for each other.
 shards: [64]Shard = @splat(.{}),
 
-/// Shared by what's heard even while these aren't, so its list isn't freed under it.
+/// Held shared by hooks that always run, so their list isn't freed meanwhile.
 settling: os.sync.RwLock = .{},
 
 /// This frame's, then the last one's.
@@ -62,7 +61,7 @@ last_dispatches: Counter = .init(0),
 
 taking: Taking,
 
-/// Render passes that are done without, which have to end that way too.
+/// Render passes we replaced with plain targets, which we also have to end.
 passes: Counter = .init(0),
 
 const Shard = struct {
@@ -70,84 +69,78 @@ const Shard = struct {
     lists: std.hash_map.Auto(usize, *List) = .empty,
 };
 
-/// What one list has set, and does. On one thread at once.
+/// What a list has set and does. Used by one thread at a time.
 const List = struct {
-    /// For what follows, until it begins again.
+    /// Reset when the list begins again.
     arena: std.heap.ArenaAllocator,
 
     pipeline: ?*Pipelines.Pipeline = null,
 
-    /// The taking it began in, 0 if none.
+    /// 0 for none.
     taken_in: u32 = 0,
 
-    /// Draws' and computing's.
+    /// For draws, then for compute.
     bound: [2]Bound = .{ .{}, .{} },
 
-    /// What's drawn into, as each was set.
     targets: std.ArrayList([]const Target) = .empty,
 
-    /// The one that's set, or `none`.
+    /// In `targets`, or `none`.
     into: u32 = none,
 
     commands: std.ArrayList(Noted) = .empty,
     textures: std.ArrayList(Read) = .empty,
 
-    /// What the last draw read, while `reads_of` says whose `bound` it was by.
+    /// Textures the last draw read. `reads_of` says which `bound` they're for.
     reads: std.ArrayList(u64) = .empty,
 
     reads_of: ?u1 = null,
 
-    /// The game's names for what it's in, the innermost last.
+    /// The game's group names, innermost last.
     names: std.ArrayList([]const u8) = .empty,
 
     clock: ?*Clock = null,
 
-    /// The first of those like the last, whose time's being told, or `none`.
+    /// The first of a run of alike commands being timed, or `none`.
     run: u32 = none,
 
-    /// What its passes leave is copied.
     is_saving: bool = false,
 
-    /// The last command of the pass it's in, or `none`.
+    /// Of the current pass, or `none`.
     last: u32 = none,
 
-    /// `last`, while that's still to be copied after, or `none`.
+    /// The same as `last` while the pass still has to be copied, or `none`.
     due: u32 = none,
 
-    /// Made since that pass began.
     copies: std.ArrayList(Frame.Copy) = .empty,
 
-    /// What that pass wrote besides what it drew into, while that's still to be copied.
+    /// What the pass wrote besides its targets and is still to be copied.
     wrote: std.ArrayList(Target) = .empty,
 
-    /// Nothing can be copied here, in a render pass or a bundle that hasn't run yet.
+    /// Nothing can be copied now: it's in a render pass, or a bundle that hasn't run yet.
     is_closed: bool = false,
 
-    /// The render pass it's in goes on in another list.
+    /// The current render pass continues in another list.
     is_suspending: bool = false,
 
     lent: ?*Lent.To = null,
 
-    /// The first that's set, and how many are.
+    /// The first, and how many are set.
     view: Point.Viewport = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 
     views: u32 = 0,
 
-    /// What it draws goes into buffers too.
+    /// Draws also write to stream output buffers.
     fills: bool = false,
 
-    /// Where which pixels it writes go, if that's wanted.
     spots: ?*Spots = null,
 
-    /// All it has set, while there are `spots`.
     bindings: ?Bindings = null,
 
     target_copies: ?Bindings.Copies = null,
 
-    /// What the render pass it's in resolves as it ends.
     resolves: []const Resolve = &.{},
 
-    /// Its render pass is done without.
+    /// We replaced its render pass with plain targets.
     is_without: bool = false,
 
     fn deinit(l: *List) void {
@@ -176,7 +169,7 @@ const List = struct {
 const Bound = struct {
     signature: ?*RootSignature = null,
 
-    /// Where shaders have each parameter's table, 0 for none.
+    /// The GPU address of each root parameter's table, 0 for none.
     tables: [64]u64 = @splat(0),
 
     fn set(b: *Bound, r: ?*RootSignature) void {
@@ -193,13 +186,13 @@ pub const Target = struct {
     is_read_only: bool = false,
     is_layered: bool = false,
 
-    /// What it has to be for that.
+    /// How it was written, which decides the state it has to be in.
     how: enum { drawn, copied, resolved, unordered } = .drawn,
 };
 
 const Resolve = D.D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_PARAMETERS;
 
-/// A texture something reads, by its descriptor, which can be filled until the list's submitted.
+/// A texture that's read, by its descriptor. The game can fill that until the list is submitted.
 const Read = struct { slot: usize = 0, resource: usize = 0, layer: u32 = 0, it: W.DrawnTexture };
 
 const Noted = Listed.Noted;
@@ -239,14 +232,14 @@ const Calls = hook.Group(*Uses, root.hooking, .{
     .ExecuteBundle = Before(IList, "ExecuteBundle", runsBundle),
     .DrawInstanced = Drawn(IList, "DrawInstanced", .draw),
     .DrawIndexedInstanced = Drawn(IList, "DrawIndexedInstanced", .draw),
-    // What it does is the signature's to say, which can't be asked
+    // What it does depends on the signature, which we can't read
     .ExecuteIndirect = Drawn(IList, "ExecuteIndirect", .unknown),
     .Dispatch = Drawn(IList, "Dispatch", .dispatch),
     .DispatchRays = Drawn(IList4, "DispatchRays", .rays),
     .DispatchMesh = Drawn(D.ID3D12GraphicsCommandList6, "DispatchMesh", .draw),
 });
 
-/// What else a list sets, for `Bindings`.
+/// Calls that set other state, for `Bindings`.
 const Sets = hook.Group(*Uses, root.hooking, .{
     .SetDescriptorHeaps = Of(IList, "SetDescriptorHeaps", setHeaps),
     .SetGraphicsRoot32BitConstant = Of(IList, "SetGraphicsRoot32BitConstant", setArgument(0, .constant)),
@@ -266,7 +259,7 @@ fn FnOf(comptime I: type, comptime name: []const u8) type {
     return @typeInfo(@FieldType(I.VTable, name)).pointer.child;
 }
 
-/// Hears of the game's calls, after each.
+/// Runs `heard` after each call.
 fn Of(comptime I: type, comptime name: []const u8, comptime heard: anytype) type {
     return hook.Heard("uses " ++ @typeName(I) ++ name, *Uses, FnOf(I, name), struct {
         fn call(u: *Uses, a: anytype, result: anytype) void {
@@ -275,7 +268,7 @@ fn Of(comptime I: type, comptime name: []const u8, comptime heard: anytype) type
     }.call);
 }
 
-/// As `Of`, before each.
+/// Like `Of`, with `heard` run before the call.
 fn Before(comptime I: type, comptime name: []const u8, comptime heard: anytype) type {
     return hook.Around("uses " ++ @typeName(I) ++ name, *Uses, FnOf(I, name), struct {
         fn call(u: *Uses, original: anytype, a: anytype) @typeInfo(FnOf(I, name)).@"fn".return_type.? {
@@ -285,7 +278,7 @@ fn Before(comptime I: type, comptime name: []const u8, comptime heard: anytype) 
     }.call);
 }
 
-/// Has `heard` call it, or do what it would.
+/// Like `Of`, but `heard` makes the call itself, or does its work.
 fn Instead(comptime I: type, comptime name: []const u8, comptime heard: anytype) type {
     return hook.Around("uses " ++ @typeName(I) ++ name, *Uses, FnOf(I, name), struct {
         fn call(u: *Uses, original: anytype, a: anytype) void {
@@ -308,7 +301,7 @@ pub fn of(u: *Uses) *D3D12 {
     return @alignCast(@fieldParentPtr("uses", u));
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(u: *Uses) bool {
     u.taking.stop();
     if (u.passes.load(.seq_cst) != 0) return false;
@@ -317,7 +310,7 @@ pub fn close(u: *Uses) bool {
     return true;
 }
 
-/// What lists have isn't known once they're not followed. With the hooks out.
+/// Their state is unknown without the hooks. Call with the hooks out.
 fn forget(u: *Uses) void {
     u.settling.lock();
     defer u.settling.unlock();
@@ -333,16 +326,14 @@ fn forget(u: *Uses) void {
     }
 }
 
-/// Out until the next `step` that needs it.
 pub fn leave(u: *Uses) void {
-    // They end in here too
+    // The hooks also end these
     if (u.passes.load(.seq_cst) != 0) return;
     u.is_following.store(false, .monotonic);
     _ = u.sets.leave();
     if (u.calls.leave()) u.forget();
 }
 
-/// Where a list's functions are, by `list`.
 pub fn findList(u: *Uses, list: *anyopaque) void {
     u.findIn(&u.sets, IList, list, Sets.names);
     u.findIn(&u.calls, IList, list, .{
@@ -372,7 +363,7 @@ pub fn step(u: *Uses) void {
     u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     u.last_dispatches.store(u.dispatches.swap(0, .monotonic), .monotonic);
     {
-        // What's being submitted is with its queue by then
+        // Holding waits for submits under way to reach their queue
         const waits = u.taking.isOn();
         if (waits) u.of().hold();
         defer if (waits) u.of().carryOn();
@@ -387,17 +378,16 @@ fn enter(u: *Uses, sets: bool) void {
     if (sets) u.sets.enter(u) else _ = u.sets.leave();
 }
 
-// Taking a frame
+// Capturing a frame
 
-/// As `Taking.start`.
 pub fn take(u: *Uses, clock: ?*Clock, device: ?*gpu.d3d12.Device, with: With) error{ OutOfMemory, DeviceLost, Failed }!bool {
     if (u.taking.isAny()) return false;
-    // Before it starts, so all that a list in it sets is known
+    // Hook before it starts, so we see everything its lists set
     u.enter(with.spots);
     return u.taking.start(clock, device, with);
 }
 
-/// Nothing marks with the clock from here, though what's recorded still has it.
+/// Recorded lists still use it.
 pub fn dropClock(u: *Uses) void {
     u.taking.stop();
     u.leave();
@@ -409,7 +399,6 @@ fn shardOf(u: *Uses, list: usize) *Shard {
     return &u.shards[@as(usize, @truncate(std.hash.int(@as(u64, list)))) % u.shards.len];
 }
 
-/// Null if it isn't known.
 fn find(u: *Uses, list: anytype) ?*List {
     const s = u.shardOf(@intFromPtr(list));
     s.lock.lock();
@@ -417,7 +406,7 @@ fn find(u: *Uses, list: anytype) ?*List {
     return s.lists.get(@intFromPtr(list));
 }
 
-/// As `find`, noting a new one.
+/// Like `find`, but adds a new one.
 fn at(u: *Uses, list: anytype) ?*List {
     const s = u.shardOf(@intFromPtr(list));
     s.lock.lock();
@@ -432,19 +421,18 @@ fn at(u: *Uses, list: anytype) ?*List {
     return l;
 }
 
-/// All it does is written down.
 pub fn isWhole(u: *Uses, l: *const List) bool {
     return u.taking.isOn() and l.taken_in == u.taking.number.load(.monotonic);
 }
 
-/// Null for one whose commands aren't written down.
+/// Null if its commands aren't recorded.
 fn whole(u: *Uses, list: anytype) ?*List {
     if (!u.taking.isOn()) return null;
     const l = u.find(list) orelse return null;
     return if (u.isWhole(l)) l else null;
 }
 
-/// A new list, or one that's empty again.
+/// Call when a list is made or reset.
 pub fn begin(u: *Uses, list: *IList, pipeline: ?*D.ID3D12PipelineState) void {
     u.settling.lockShared();
     defer u.settling.unlockShared();
@@ -463,7 +451,7 @@ pub fn begin(u: *Uses, list: *IList, pipeline: ?*D.ID3D12PipelineState) void {
             l.is_saving = u.taking.isSaving();
         },
         .D3D12_COMMAND_LIST_TYPE_COMPUTE => l.clock = u.taking.getClock(),
-        // What it sets, the list that runs it has after
+        // The list that runs a bundle keeps what the bundle set
         .D3D12_COMMAND_LIST_TYPE_BUNDLE => l.bindings = .{ .a = l.arena.allocator() },
         else => {},
     };
@@ -484,7 +472,6 @@ fn reset(u: *Uses, a: anytype, hr: HRESULT) void {
     if (com.ok(hr)) u.begin(@ptrCast(a[0]), a[2]);
 }
 
-/// All of it but its commands is as new.
 fn cleared(u: *Uses, a: anytype, _: void) void {
     const l = u.at(a[0]) orelse return;
     l.letGo();
@@ -506,7 +493,7 @@ fn setRoot(comptime which: usize) fn (*Uses, anytype, void) void {
             const b = &l.bound[which];
             const handle: usize = @intFromPtr(a[1]);
             if (l.bindings) |*x| x.setRoot(which, a[1]);
-            // The same one again leaves its tables
+            // Setting the same signature again keeps its tables
             if (b.signature) |x| if (x.notice.handle == handle) return;
             b.set(u.of().pipelines.findRoot(handle));
             l.reads_of = null;
@@ -555,7 +542,7 @@ fn setConstants(comptime which: u1) fn (*Uses, anytype, void) void {
     }.heard;
 }
 
-// Where it's drawn to
+// Viewports
 
 fn setViews(u: *Uses, a: anytype, _: void) void {
     const l = u.at(a[0]) orelse return;
@@ -567,18 +554,18 @@ fn setViews(u: *Uses, a: anytype, _: void) void {
 fn setBuffers(u: *Uses, a: anytype, _: void) void {
     const l = u.at(a[0]) orelse return;
     const views = @as(?[*]const D.D3D12_STREAM_OUTPUT_BUFFER_VIEW, @ptrCast(a[3])) orelse return;
-    // Any other slot's are left
+    // Other slots keep their buffers
     if (a[1] == 0) l.fills = false;
     for (views[0..a[2]]) |*v| l.fills = l.fills or v.SizeInBytes != 0;
 }
 
 // Which pixels a draw writes
 
-/// None for what can't be told, as it's drawn in several places, fills buffers, or can't be left.
+/// Empty if the draw uses several viewports, fills buffers, or can't be undone.
 fn spotsOf(u: *Uses, list: *IList, l: *List, original: anytype, a: anytype) Frame.Spots {
     const s = l.spots orelse return .{};
     if (l.views != 1 or l.fills or l.into == none or l.is_closed) return .{};
-    // So it isn't in what the draws before it take
+    // End the run, so this isn't in the earlier draws' time
     Listed.endRun(l, list);
     const it = u.addSpots(list, l, s, original, a) catch |err| {
         if (err != error.Unsupported) log.debug("can't tell where a draw writes: {t}", .{err});
@@ -596,7 +583,7 @@ fn addSpots(u: *Uses, list: *IList, l: *List, s: *Spots, original: anytype, a: a
         depth = t;
     } else if (color == null) {
         color = t;
-    };
+    }
     const shape = shapeOf(color orelse depth orelse return error.Unsupported) orelse return error.Unsupported;
     const device = s.device;
     const Again = struct {
@@ -625,7 +612,7 @@ fn addSpots(u: *Uses, list: *IList, l: *List, s: *Spots, original: anytype, a: a
     return s.add(list, holder, shape, ours, p.firstOutput(), if (l.bindings.?.has_depth) l.target_copies.?.depthAt() else null, again);
 }
 
-/// Has what a list uses last for as long as it can be run.
+/// Keeps objects a list uses alive for as long as it can run.
 const Holder = struct {
     u: *Uses,
     l: *List,
@@ -639,7 +626,6 @@ const Holder = struct {
     }
 };
 
-/// Null for what isn't a 2D texture.
 fn shapeOf(t: *const Target) ?Spots.Shape {
     const desc = @as(*D.ID3D12Resource, @ptrFromInt(t.handle)).GetDesc();
     if (desc.Dimension != .D3D12_RESOURCE_DIMENSION_TEXTURE2D) return null;
@@ -653,7 +639,7 @@ fn shapeOf(t: *const Target) ?Spots.Shape {
     };
 }
 
-/// What `t` shows of a depth, with its stencil if that's tested. In `l`'s arena.
+/// Includes stencil if that's tested. Allocated in `l`'s arena.
 fn partsOf(u: *Uses, list: *IList, l: *List, t: *const Target, from: *D.ID3D12Resource, layers: u32, stencil: bool) gpu.Error![]const Spots.Part {
     const desc = from.GetDesc();
     const has_stencil = switch (desc.Format) {
@@ -669,11 +655,11 @@ fn partsOf(u: *Uses, list: *IList, l: *List, t: *const Target, from: *D.ID3D12Re
         var why: gpu.Unsupported = .not_2d;
         const state = u.of().stateIn(list, from, desc.MipLevels, &one, of_it);
         parts[plane * layers + layer] = .{ .from = one.level + (one.layer + of_it.at * of_it.layers) * desc.MipLevels, .to = @intCast(plane * layers + layer), .way = try .of(.copy, state, &why) };
-    };
+    }
     return parts;
 }
 
-// What's drawn into
+// Targets
 
 fn setTargets(u: *Uses, a: anytype, _: void) void {
     const l = u.at(a[0]) orelse return;
@@ -696,7 +682,7 @@ fn intoViews(u: *Uses, l: *List, count: u32, first: ?*D.D3D12_CPU_DESCRIPTOR_HAN
     l.into = try Listed.addInto(l, all.items);
 }
 
-/// So they can be set again. The game's descriptors can be others by then.
+/// To set them again later, as the game may change its own by then.
 fn copyTargets(_: *Uses, l: *List, count: u32, first: ?[*]const Handle, is_run: bool, depth: ?Handle) void {
     const s = l.spots orelse return;
     const device = s.device.device;
@@ -726,12 +712,12 @@ fn beginPass(u: *Uses, original: anytype, a: anytype) void {
     @call(.auto, original, a);
 }
 
-/// Sets the pass's targets as if it weren't one, as little can be done inside it. False if it has to stay one.
+/// Sets a pass's targets without beginning it, as little is allowed inside one. False if it has to stay a pass.
 fn goWithout(u: *Uses, l: *List, a: anytype) error{OutOfMemory}!bool {
-    // One that goes on in another list has to be a pass in both
+    // A pass that continues in another list has to be one in both
     if (l.spots == null or l.is_suspending or a[4].D3D12_RENDER_PASS_FLAG_RESUMING_PASS or a[1] > Spots.most_targets) return false;
     const targets = targetsOf(a);
-    // Counted before it's looked at, so the hooks stay for its end
+    // Counted before the check, so the hooks stay until its end
     _ = u.passes.fetchAdd(1, .seq_cst);
     if (!u.isWhole(l)) {
         _ = u.passes.fetchSub(1, .seq_cst);
@@ -750,7 +736,7 @@ fn goWithout(u: *Uses, l: *List, a: anytype) error{OutOfMemory}!bool {
     for (targets) |*t| if (t.BeginningAccess.Type == .D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR) {
         var color = t.BeginningAccess.Anonymous.Clear.ClearValue.Anonymous.Color;
         list.ClearRenderTargetView(t.cpuDescriptor, &color[0], 0, null);
-    };
+    }
     if (a[3]) |d| {
         const clear = &d.DepthBeginningAccess;
         const stencil = &d.StencilBeginningAccess;
@@ -764,7 +750,6 @@ fn targetsOf(a: anytype) []const D.D3D12_RENDER_PASS_RENDER_TARGET_DESC {
     return if (a[2]) |first| @as([*]const D.D3D12_RENDER_PASS_RENDER_TARGET_DESC, @ptrCast(first))[0..a[1]] else &.{};
 }
 
-/// What the render pass that `a` begins resolves as it ends.
 fn resolvesOf(arena: std.mem.Allocator, a: anytype) error{OutOfMemory}![]const Resolve {
     var all: std.ArrayList(Resolve) = .empty;
     for (targetsOf(a)) |*t| try addResolve(arena, &all, &t.EndingAccess);
@@ -784,7 +769,6 @@ fn addResolve(arena: std.mem.Allocator, all: *std.ArrayList(Resolve), ending: *c
     try all.append(arena, r);
 }
 
-/// Ends one that `goWithout` began.
 fn endWithout(u: *Uses, list: *IList, l: *List, resolved: []const Resolve) void {
     u.copyDue(list, l);
     _ = root.ours.enter();
@@ -843,7 +827,7 @@ fn endPass(u: *Uses, original: anytype, a: anytype) void {
     u.copyDue(list, l);
     if (u.isWhole(l)) for (l.resolves) |*r| for (partsResolved(r)) |*p| {
         u.note(list, l, .{ .it = .{ .kind = .resolve, .name = .from("EndRenderPass") } }, &.{ read(r.pSrcResource), writtenAt(r.pDstResource, p.DstSubresource) });
-    };
+    }
     l.resolves = &.{};
 }
 
@@ -865,7 +849,7 @@ fn addName(_: *Uses, l: *List, kind: u32, data: ?*anyopaque, size: u32) !void {
             };
         },
         1 => try arena.dupe(u8, std.mem.trimEnd(u8, bytes, &.{0})),
-        // PIX's own, which only it reads
+        // PIX's own format, which only PIX reads
         else => "",
     };
     try l.names.append(arena, name);
@@ -875,7 +859,7 @@ fn endedEvent(u: *Uses, a: anytype, _: void) void {
     if (u.whole(a[0])) |l| _ = l.names.pop();
 }
 
-// What's done
+// Commands
 
 fn note(u: *Uses, list: *IList, l: *List, n: Noted, textures: []const Read) void {
     u.tryNote(list, l, n, textures) catch lose(l);
@@ -894,7 +878,6 @@ fn tryNote(u: *Uses, list: *IList, l: *List, n: Noted, textures: []const Read) !
     l.due = l.last;
 }
 
-/// Null for what isn't to be copied.
 fn writtenBy(u: *Uses, kind: W.DrawnKind, r: *const Read) ?Target {
     if (!r.it.written) return null;
     const it = u.readNow(r) orelse return null;
@@ -902,7 +885,7 @@ fn writtenBy(u: *Uses, kind: W.DrawnKind, r: *const Read) ?Target {
     const d = u.of();
     d.lock.lock();
     defer d.lock.unlock();
-    // Not a buffer
+    // Skip buffers
     if (!d.textures.contains(@intCast(it.handle))) return null;
     return .{ .handle = @intCast(it.handle), .level = 0, .layer = if (r.slot == 0) r.layer else (u.of().views.at(r.slot) orelse return null).layer, .how = switch (kind) {
         .copy => .copied,
@@ -911,14 +894,13 @@ fn writtenBy(u: *Uses, kind: W.DrawnKind, r: *const Read) ?Target {
     } };
 }
 
-/// Copies what the pass it's in has drawn, unless nothing can be here.
+/// Does nothing where copying isn't possible.
 fn copyDue(u: *Uses, list: *IList, l: *List) void {
     if (!l.is_closed) Listed.copyDue(u, list, l);
 }
 
-/// Over `had`, if that can still be.
 pub fn copyOf(u: *Uses, list: *IList, l: *List, s: *Taking.Saving, t: *const Target, had: ?*gpu.Shared, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
-    // The game has it, as it's drawing into it
+    // The game is drawing into it, so it's alive
     const texture: *D.ID3D12Resource = @ptrFromInt(t.handle);
     const state = u.of().stateIn(list, texture, texture.GetDesc().MipLevels, t, .{});
     const it: gpu.Texture = .{ .handle = t.handle, .states = .{ .all = state } };
@@ -929,12 +911,11 @@ pub fn copyOf(u: *Uses, list: *IList, l: *List, s: *Taking.Saving, t: *const Tar
     return x;
 }
 
-/// Whether what's to be copied has `resource`.
 fn isDue(l: *const List, resource: anytype) bool {
     return Listed.isDue(l, @intFromPtr(resource));
 }
 
-/// Copies what's wanted before it's something else.
+/// Copies what's due before a barrier changes its state.
 fn moved(u: *Uses, a: anytype) void {
     const l = u.find(a[0]) orelse return;
     if (l.due == none) return;
@@ -1030,16 +1011,16 @@ fn resolvesRegion(u: *Uses, a: anytype) void {
     u.moves(a[0], .resolve, "ResolveSubresourceRegion", &.{ read(a[5]), writtenAt(a[1], a[2]) });
 }
 
-/// A bundle's commands are this list's, and draw into what this does.
+/// Adds a bundle's commands to this list, drawing into its targets.
 fn runsBundle(u: *Uses, a: anytype) void {
     const l = u.whole(a[0]) orelse return;
     const bundle = u.whole(a[1]) orelse {
-        // What it sets isn't known, so nothing can be put back after
+        // We don't know what it sets, so we can't put the state back after
         if (l.spots) |s| s.drop();
         l.spots = null;
         return u.note(@ptrCast(a[0]), l, .{ .it = .{ .kind = .unknown, .name = .from("ExecuteBundle") }, .targets = l.into }, &.{});
     };
-    // It hasn't run yet
+    // The bundle hasn't run yet
     const was_closed = l.is_closed;
     l.is_closed = true;
     defer l.is_closed = was_closed;
@@ -1055,10 +1036,10 @@ fn follow(u: *Uses, l: *List, bundle: *const List) void {
         if (from.signature) |x| if (to.signature != x) {
             _ = x.has.fetchAdd(1, .monotonic);
             to.set(x);
-        };
+        }
         for (&to.tables, from.tables) |*table, x| if (x != 0) {
             table.* = x;
-        };
+        }
     }
     if (l.bindings) |*b| if (bundle.bindings) |*x| b.follow(x) catch lose(l);
 }
@@ -1096,7 +1077,7 @@ fn drawn(u: *Uses, original: anytype, a: anytype, comptime kind: W.DrawnKind, co
         if (u.noteDrawn(list, x, it, computes)) {
             x.commands.items[x.commands.items.len - 1].spots = spots;
         } else |_| lose(x);
-    };
+    }
     const marked = root.getMarked();
     const reads: []const u64 = if (p != null and (root.counting.load(.monotonic) or (marked != null and marked.?.what == .texture))) u.readsOf(l.?, p.?, computes) else &.{};
     if (reads.len != 0) u.of().seen.drewWith(reads);
@@ -1124,7 +1105,7 @@ fn flatOf(list: *IList, p: *Pipelines.Pipeline) ?*D.ID3D12PipelineState {
     return p.flatOn(device);
 }
 
-/// The textures a draw with `p` reads now. Some can be 0, or there twice.
+/// Read now, as descriptors can change. Some can be 0, or come twice.
 fn readsOf(u: *Uses, l: *List, p: *Pipelines.Pipeline, computes: bool) []const u64 {
     const which = @intFromBool(computes);
     if (l.reads_of == which) return l.reads.items;
@@ -1163,11 +1144,11 @@ fn noteDrawn(u: *Uses, list: *IList, l: *List, given: W.DrawnCommand, computes: 
     try u.tryNote(list, l, n, all.items);
 }
 
-/// Gives `to` each descriptor `p`'s shaders read by `b`. True if they pick others themselves.
+/// True if the shaders also index others themselves.
 fn eachRead(u: *Uses, p: *Pipelines.Pipeline, b: *const Bound, to: anytype) !bool {
     const signature = b.signature orelse return false;
     var picks = signature.is_direct;
-    // Most are in the same table as the one before
+    // Most are in the same table as the previous one
     var table: u64 = 0;
     var run: Views.Run = undefined;
     for (p.it.stages) |s| {
@@ -1197,9 +1178,9 @@ fn eachRead(u: *Uses, p: *Pipelines.Pipeline, b: *const Bound, to: anytype) !boo
     return picks;
 }
 
-// Giving them to the frame
+// Submitting
 
-/// Before they are, so what a taken frame copies is there by its mark.
+/// Called before the submit, so copies are ready by the frame's mark.
 pub fn submits(u: *Uses, a: anytype) void {
     if (!u.taking.isOn()) return;
     var rate: u64 = 0;
@@ -1213,10 +1194,10 @@ pub fn submits(u: *Uses, a: anytype) void {
     }
 }
 
-/// What the game's submit waits for on other queues has been waited for before it.
+/// The game's queue has already waited for other queues before its submit.
 pub const waits_first = true;
 
-/// A texture as it is before what's being submitted, in what `sendReads` runs.
+/// As it is before the lists being submitted. `sendReads` runs the copies.
 pub fn copyRead(u: *Uses, on: *gpu.d3d12.Device, handle: u64, level: u32, layer: u32, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
     const held = try u.of().borrow(u.a, handle) orelse return error.Failed;
     defer held.drop();
@@ -1228,12 +1209,12 @@ pub fn sendReads(_: *Uses, on: *gpu.d3d12.Device) void {
     _ = on.send() catch |err| log.debug("can't copy what a list reads: {t}", .{err});
 }
 
-/// What `l` uses of ours stays till that queue's done too.
+/// Keeps what `l` uses of ours until that queue is done too.
 pub fn ranOn(_: *Uses, l: *List, on: *gpu.d3d12.Device) error{OutOfMemory}!void {
     if (l.lent) |to| try to.ranOn(on);
 }
 
-/// What something reads now. Under the textures' lock.
+/// The texture a descriptor shows now. Needs the textures' lock.
 pub fn readNow(u: *Uses, r: *const Read) ?W.DrawnTexture {
     var it = r.it;
     it.handle = if (r.slot == 0) r.resource else viewed: {
@@ -1244,7 +1225,7 @@ pub fn readNow(u: *Uses, r: *const Read) ?W.DrawnTexture {
     return it;
 }
 
-/// Under the textures' lock.
+/// Needs the textures' lock.
 pub fn aboutTarget(u: *Uses, resource: u64) ?Listed.About {
     const x = u.of().textures.get(@intCast(resource)) orelse return null;
     return .{ .width = @intCast(x.width), .height = x.height, .format = gpu.dxgi.nameOf(x.format) };

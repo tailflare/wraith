@@ -1,4 +1,4 @@
-//! A copy of a game's texture or frame that its device and ours both have, the only way out of the game's. Reference counted. Any thread.
+//! A copy of a game's texture or frame that its device and ours both have. Nothing else leaves the game's device. Reference counted. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,7 +9,7 @@ const Shaders = @import("wraith_gpu_shaders").Wraith.Gpu.Shaders;
 
 const Shared = @This();
 
-/// How long one's there for another use, in nanoseconds.
+/// How long a free one can be reused, in nanoseconds.
 const spare_for = std.time.ns_per_s;
 
 var last_turn: os.atomic.Value(u32) = .init(0);
@@ -17,19 +17,19 @@ var last_number: os.atomic.Value(u32) = .init(0);
 
 a: std.mem.Allocator,
 
-/// Its device's, and those of whoever reads it.
+/// One for its device, and one for each reader.
 refs: os.atomic.RefCount(u32) = .init(1),
 
 shape: Shape,
 
-/// Another's handle can be the same, but not its turn.
+/// Never repeats, unlike the handle.
 turn: u32,
 
-/// What ours opens it by, an NT handle or Direct3D's own. 0 for one that's in memory.
+/// For our device, an NT handle or Direct3D's own. 0 if it's in memory.
 handle: usize = 0,
 is_nt: bool = false,
 
-/// Which copy it has. No two have the same.
+/// Different for every copy.
 number: u32 = 0,
 
 of: Of = undefined,
@@ -37,21 +37,21 @@ of: Of = undefined,
 state: os.atomic.Value(State) = .init(.coming),
 done: os.sync.Signal = .{},
 
-/// For what follows.
+/// Guards `memory` and `fenced`.
 lock: os.sync.Mutex = .{},
 
 /// Its bytes, where the API can't share it. Null once the game's device is gone.
 memory: ?Memory = null,
 
-/// Once this is `at`, it's there. Null where only the game's thread can tell.
+/// Ready once this reaches `at`. Null where only the game's thread can tell.
 fenced: ?struct { by: Fence, at: u64 } = null,
 
-/// Tells how far a game's GPU got, on any thread. Holds what it's of.
+/// Tells how far a game's GPU got, on any thread. Holds a reference.
 pub const Fence = union(enum) {
     d3d11: *os.sys.Win32.Graphics.Direct3D11.ID3D11Fence,
     d3d12: *os.sys.Win32.Graphics.Direct3D12.ID3D12Fence,
 
-    /// Its submits' numbers.
+    /// By the numbers of its submits.
     vulkan: *root.vulkan.Device,
 
     fn hold(f: Fence) void {
@@ -68,7 +68,7 @@ pub const Fence = union(enum) {
         }
     }
 
-    /// False for a lost device's, which says all's done.
+    /// False for a lost device, whose fence says everything is done.
     fn isAt(f: Fence, at: u64) bool {
         const reached = switch (f) {
             .vulkan => |x| return x.isAt(at),
@@ -78,12 +78,12 @@ pub const Fence = union(enum) {
     }
 };
 
-/// Whether it's all there. `gone` if its device went first.
+/// `gone` if its device went first.
 pub const State = enum(u8) { coming, ready, gone };
 
 pub const Memory = struct { bytes: [*]const u8, row: u32 };
 
-/// Any other like it can be used in its place.
+/// Ones of the same shape can replace each other.
 pub const Shape = struct {
     /// In pixels, or whole blocks of them.
     size: [2]u32,
@@ -92,13 +92,13 @@ pub const Shape = struct {
     samples: u32 = 1,
     quality: u32 = 0,
 
-    /// The game's own format, by D3D8 and D3D9's number, for one that's in memory with its bytes.
+    /// The game's D3D8 or D3D9 format, if its bytes are in memory.
     native: u32 = 0,
 
-    /// A D3D8 one's size in pixels, where that isn't whole blocks.
+    /// A D3D8 texture's size in pixels, if it isn't whole blocks.
     part: ?[2]u32 = null,
 
-    /// How much memory it takes, about.
+    /// Roughly.
     pub fn bytes(s: *const Shape) u64 {
         const f = root.fromDxgi(s.format) orelse return 0;
         const block = f.block() orelse return 0;
@@ -108,43 +108,42 @@ pub const Shape = struct {
     }
 };
 
-/// What's been copied.
+/// What was copied.
 pub const Of = struct {
-    /// Of the level, which is one of `levels` of a texture `full` big.
+    /// Of the level, one of `levels` in a texture of size `full`.
     size: [2]u32,
     full: [2]u32,
     level: u32 = 0,
     levels: u32 = 1,
 
-    /// As the game has it. Null for one that isn't known.
+    /// The game's format.
     format: ?root.Format,
 
-    /// What its bytes are.
     form: dxgi.Form,
 
-    /// How shaders read it, and what they do with that.
+    /// How shaders read it, and how they convert that.
     view: root.Dxgi,
     unpack: Shaders.Unpack = .none,
 
-    /// Its last row is first.
+    /// Rows go from the bottom up.
     is_up: bool = false,
 
     frame: ?Frame = null,
 
-    /// `level` of a texture, or its last, as Direct3D has it.
+    /// `level`, or the texture's last one, as in Direct3D.
     pub fn init(format: root.Dxgi, full: [2]u32, levels: u32, level: u32) error{Unsupported}!Of {
         const as = dxgi.Seen.of(format) orelse return error.Unsupported;
         const form = dxgi.Form.of(format) orelse return error.Unsupported;
         return .{ .size = sizeOf(full, level), .full = full, .level = level, .levels = levels, .format = form.format(), .form = form, .view = as.view };
     }
 
-    /// In its texture's pixels.
+    /// In the texture's pixels.
     pub fn shape(o: *const Of, format: root.Dxgi, samples: u32) Shape {
         const block = o.form.format().block().?;
         return .{ .size = .{ std.mem.alignForward(u32, o.size[0], block.width), std.mem.alignForward(u32, o.size[1], block.height) }, .format = format, .samples = samples };
     }
 
-    /// The shape of a copy D3D11 opens by an NT handle. Formats it can't are carried by whole numbers.
+    /// For a copy D3D11 opens by an NT handle. Formats it can't open are carried as whole numbers.
     pub fn carry(o: *Of) Shape {
         const block = o.form.format().block().?;
         var out = o.shape(o.view, 1);
@@ -168,13 +167,13 @@ pub const Of = struct {
             .DXGI_FORMAT_R9G9B9E5_SHAREDEXP => .{ .DXGI_FORMAT_R32_UINT, .none },
             else => .{ if (block.bytes == 16 or dxgi.isBlocks(o.view)) .DXGI_FORMAT_R16G16B16A16_UINT else o.view, .none },
         };
-        // Some take a few of the carrier's texels
+        // Some take several of the carrier's texels
         out.size[0] *= switch (block.bytes) {
             16 => 2,
             12 => 3,
             else => 1,
         };
-        // Its stencil isn't with it
+        // The stencil isn't copied
         if (o.form == .depth32) {
             o.form = .{ .plain = .r32_sfloat };
             o.view = out.format;
@@ -183,7 +182,7 @@ pub const Of = struct {
         return out;
     }
 
-    /// It only has red or alpha, which is shown as grey.
+    /// The channel to show as grey, if it only has red or alpha.
     pub fn grey(o: *const Of) enum(u32) { none, red, alpha } {
         const name = @tagName(o.format orelse return .none);
         if (name[0] == 'a' and std.mem.startsWith(u8, name, "a8_")) return .alpha;
@@ -191,7 +190,7 @@ pub const Of = struct {
         return if (std.mem.eql(u8, colors, "bc4") or (name[0] == 'r' and std.mem.findAny(u8, colors, "gba") == null)) .red else .none;
     }
 
-    /// Whether it's a depth or whole numbers, which are mostly black or white as they are.
+    /// A depth or whole numbers, which look mostly black or white as they are.
     pub fn isData(o: *const Of) bool {
         const format = o.format orelse return false;
         if (format == .r32_sfloat or format == .r16_unorm) return true;
@@ -199,24 +198,23 @@ pub const Of = struct {
         return info.numeric == .uint or info.numeric == .sint;
     }
 
-    /// Whether 1 is white and it's linear, so it can be brighter.
+    /// Linear with 1 as white, so it can go brighter than white.
     pub fn isHdr(o: *const Of) bool {
         const info = (o.format orelse return false).info() orelse return false;
         return o.grey() == .none and (info.numeric == .ufloat or info.numeric == .sfloat);
     }
 };
 
-/// How a finished frame's shown, and where it was seen from.
+/// How a finished frame is shown, and where its camera was.
 pub const Frame = struct {
     output: root.drawing.Output = .srgb,
 
-    /// Its SDR white in nits, for HDR.
+    /// SDR white in nits, for HDR.
     white: f32 = 80,
 
     /// When it was copied, in nanoseconds.
     at: u64 = 0,
 
-    /// Null if no one knows.
     seen: ?Seen = null,
 
     pub const Seen = struct {
@@ -226,25 +224,24 @@ pub const Frame = struct {
     };
 };
 
-/// Which part of a texture.
 pub const Part = struct {
     level: union(enum) {
         at: u32,
 
-        /// The smallest that isn't smaller than so many pixels.
+        /// The smallest level at least this long.
         for_side: u32,
 
-        /// The biggest level of at most so many pixels, or the last. A few up if it isn't whole blocks.
+        /// The biggest level up to this size, or the last. Goes up a few if it isn't whole blocks.
         within: u32,
     } = .{ .at = 0 },
 
-    /// Of an array, or how deep.
+    /// Of an array, or the depth in a 3D texture.
     layer: u32 = 0,
 
-    /// Its own bytes are wanted. Only D3D8 and D3D9 have a slower way for that.
+    /// Wants the exact bytes, which D3D8 and D3D9 have a slower way for.
     is_exact: bool = false,
 
-    /// In a texture `size` big.
+    /// In a texture of `size`.
     pub fn levelOf(p: Part, size: [2]u32, levels: u32) u32 {
         return switch (p.level) {
             .at => |l| @min(l, @max(levels, 1) - 1),
@@ -269,17 +266,16 @@ pub fn retain(x: *Shared) void {
 
 pub fn release(x: *Shared) void {
     if (!x.refs.release()) return;
-    // One that's ready can be opened for as long as someone has it
+    // A ready one can be opened for as long as someone holds it
     if (x.is_nt) _ = os.sys.Win32.Foundation.CloseHandle(@fromBackingInt(@bitCast(x.handle)));
     x.a.destroy(x);
 }
 
-/// Whether all of it's there to be read.
 pub fn isReady(x: *const Shared) bool {
     return x.state.load(.acquire) == .ready;
 }
 
-/// As `isReady`, asking the GPU itself where that can be done here.
+/// Like `isReady`, but asks the GPU where this thread can.
 pub fn hasArrived(x: *Shared) bool {
     if (x.isReady()) return true;
     x.lock.lock();
@@ -297,24 +293,24 @@ fn unfence(x: *Shared) void {
     x.fenced = null;
 }
 
-/// False if it isn't after `ms`, or won't be.
+/// False if it isn't ready in time, or never will be.
 pub fn wait(x: *Shared, ms: u32) bool {
     if (x.state.load(.acquire) == .coming) {
         _ = x.done.wait(ms);
-        // Others may wait too
+        // Others may be waiting too
         if (x.state.load(.acquire) != .coming) x.done.set();
     }
     return x.isReady();
 }
 
-/// One of ours, that owns `handle` from here. For its caller to `finish` and `release`.
+/// One of our own, which takes over `handle`. The caller calls `finish` and `release`.
 pub fn create(a: std.mem.Allocator, shape: Shape, of: Of, handle: usize) error{OutOfMemory}!*Shared {
     const x = try a.create(Shared);
     x.* = .{ .a = a, .shape = shape, .turn = last_turn.fetchAdd(1, .monotonic) +% 1, .handle = handle, .is_nt = true, .number = last_number.fetchAdd(1, .monotonic) +% 1, .of = of };
     return x;
 }
 
-/// One that's there, of bytes that last until `forget`. For its caller to `release`.
+/// Ready at once, over bytes that last until `forget`. The caller releases it.
 pub fn lent(a: std.mem.Allocator, shape: Shape, of: Of, memory: Memory) error{OutOfMemory}!*Shared {
     const x = try create(a, shape, of, 0);
     x.is_nt = false;
@@ -323,7 +319,7 @@ pub fn lent(a: std.mem.Allocator, shape: Shape, of: Of, memory: Memory) error{Ou
     return x;
 }
 
-/// What it was lent is about to go.
+/// Call before the lent bytes go.
 pub fn forget(x: *Shared) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -335,7 +331,7 @@ pub fn finish(x: *Shared, state: State) void {
     x.done.set();
 }
 
-/// A game device's, used again once free. `Device` makes them, numbers what the GPU's been given with `mark()`, and says what's done with `reached()`.
+/// A game device's copies, used again once free. `Device` numbers the GPU's work with `mark()`, and says how far it got with `reached()`.
 pub fn Shares(comptime Device: type) type {
     return struct {
         const Self = @This();
@@ -347,13 +343,12 @@ pub fn Shares(comptime Device: type) type {
             it: *Shared,
             held: Device.Held,
 
-            /// The device's, where it has one.
             fence: ?Fence,
 
-            /// The mark after what's copied into it. Null till that's been given to the GPU.
+            /// The mark after its copy. Null until the GPU has it.
             sent: ?u64 = null,
 
-            /// When only the device had it, in nanoseconds.
+            /// When its last reader let go, in nanoseconds.
             freed: u64 = 0,
 
             fn isFree(o: *const One) bool {
@@ -361,7 +356,7 @@ pub fn Shares(comptime Device: type) type {
             }
         };
 
-        /// One for its caller to copy `of` into, then `sent`. Any thread its API allows.
+        /// The caller copies `of` into it, then calls `sent`. Any thread its API allows.
         pub fn take(s: *Self, d: *Device, shape: Shape, of: Of) root.Failure!*One {
             s.lock.lock();
             defer s.lock.unlock();
@@ -398,7 +393,6 @@ pub fn Shares(comptime Device: type) type {
             return o;
         }
 
-        /// What `x` is there. Null if it's another device's.
         pub fn find(s: *Self, x: *const Shared) ?*One {
             s.lock.lock();
             defer s.lock.unlock();
@@ -407,12 +401,12 @@ pub fn Shares(comptime Device: type) type {
             } else null;
         }
 
-        /// `x`'s commands are with the GPU by mark `at`.
+        /// The GPU has `x`'s commands by mark `at`.
         pub fn sent(s: *Self, x: *const Shared, at: u64) void {
             const o = s.find(x) orelse return;
             o.sent = at;
             const by = o.fence orelse return;
-            // Only `arrived` gives what's in memory
+            // Only `arrived` fills in the ones in memory
             if (o.it.handle == 0) return;
             o.it.lock.lock();
             defer o.it.lock.unlock();
@@ -421,7 +415,7 @@ pub fn Shares(comptime Device: type) type {
             o.it.fenced = .{ .by = by, .at = at };
         }
 
-        /// Has `x` read now, waiting for the GPU, for an API whose `arrived` can.
+        /// Waits for the GPU and reads `x` now, for an API whose `arrived` can.
         pub fn arrive(s: *Self, d: *Device, x: *const Shared) root.Failure!void {
             const o = s.find(x) orelse return;
             try d.arrived(o.it, &o.held);
@@ -439,7 +433,7 @@ pub fn Shares(comptime Device: type) type {
             while (i < s.all.items.len) {
                 const o = s.all.items[i];
                 if (!o.it.isReady()) {
-                    // Whoever had it copied didn't want it after all
+                    // It was dropped before its copy was sent
                     if (o.sent == null and o.isFree()) {
                         marked = marked orelse try d.mark();
                         o.sent = marked;
@@ -452,7 +446,7 @@ pub fn Shares(comptime Device: type) type {
                         defer o.it.lock.unlock();
                         o.it.unfence();
                         o.it.finish(.ready);
-                    };
+                    }
                 } else if (!o.isFree()) o.freed = now else if (now -| o.freed > spare_for) {
                     s.free(d, o);
                     _ = s.all.swapRemove(i);
@@ -475,7 +469,7 @@ pub fn Shares(comptime Device: type) type {
             d.a.destroy(o);
         }
 
-        /// Before the device goes. Those that are ready can still be opened, but not read from memory.
+        /// Call before the device goes. Ready ones can still be opened, but not read from memory.
         pub fn deinit(s: *Self, d: *Device) void {
             for (s.all.items) |o| s.free(d, o);
             s.all.deinit(d.a);
@@ -483,15 +477,15 @@ pub fn Shares(comptime Device: type) type {
     };
 }
 
-/// Numbers what the GPU's given, for an API that has no fence.
+/// Numbers the GPU's work, for an API without fences.
 pub fn Marks(comptime Device: type, comptime Mark: type) type {
     return struct {
         const Self = @This();
 
-        /// The oldest first.
+        /// Oldest first.
         waiting: std.ArrayList(Mark) = .empty,
 
-        /// The number of the last there was, and the last that's reached.
+        /// The last mark made, and the last one reached.
         last: u64 = 0,
         done: u64 = 0,
 
@@ -522,7 +516,7 @@ const tests = struct {
         const small: Part = .{ .level = .{ .within = 64 } };
         try std.testing.expectEqual(4, small.levelOf(.{ 1024, 512 }, 11));
         try std.testing.expectEqual(1, small.levelOf(.{ 1024, 512 }, 2));
-        // 8 of 1000 is 125
+        // 1000 / 8 is 125, which isn't whole blocks
         try std.testing.expectEqual(1, small.levelOf(.{ 1000, 1000 }, 10));
     }
 };

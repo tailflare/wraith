@@ -1,5 +1,3 @@
-//! Tests what's shared of a D3D12 game's textures.
-
 const std = @import("std");
 const os = @import("lib_os");
 const Game = @import("lib_devices").Game;
@@ -22,7 +20,6 @@ const written: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_COPY_DEST = tr
 const target: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_RENDER_TARGET = true };
 const depth: D.D3D12_RESOURCE_STATES = .{ .D3D12_RESOURCE_STATE_DEPTH_WRITE = true };
 
-/// The game, and what makes its textures.
 const Maker = struct {
     game: *Game,
     device: *d3d12.Device,
@@ -47,7 +44,7 @@ const Maker = struct {
         return d3d12.made(Resource, D.ID3D12Device.CreateCommittedResource, .{ m.device.device, &heap, D.D3D12_HEAP_FLAGS{}, @constCast(desc), state, null });
     }
 
-    /// `bytes` has each part's rows with no gaps. As shaders read it, unless it's a depth.
+    /// `bytes` has each part's rows with no gaps. Left ready for shaders, unless it's a depth.
     fn filled(m: *Maker, desc: *const D.D3D12_RESOURCE_DESC, bytes: []const u8) !*Resource {
         const texture = try m.make(desc, written);
         errdefer com.release(texture);
@@ -75,7 +72,7 @@ const Maker = struct {
         return texture;
     }
 
-    /// One with samples whose halves are `values`, as `Viewing.pixels` has them, in its last layer.
+    /// Multisampled, with `values` in halves of the last layer, like `Viewing.pixels`.
     fn sampled(m: *Maker, format: root.Dxgi, as: root.Dxgi, layers: u16, values: [2][4]f32) !*Resource {
         const is_depth = std.mem.startsWith(u8, dxgi.nameOf(as), "D");
         var desc = flat(format);
@@ -112,7 +109,7 @@ const Maker = struct {
         return texture;
     }
 
-    /// The bytes of a part, which can be any there is. For the caller to free.
+    /// The caller frees them.
     fn bytesOf(m: *Maker, texture: *Resource, state: D.D3D12_RESOURCE_STATES, part: root.Shared.Part) !root.Read {
         const device = m.v.device.?;
         var why: root.Unsupported = .empty;
@@ -134,11 +131,11 @@ const Maker = struct {
     }
 };
 
-/// Where each part's bytes are, but for the stencil's.
+/// Where each part's bytes are, without the stencil.
 const Parts = struct {
     all: []One,
 
-    /// Of all the bytes, and in a buffer.
+    /// `size` is without gaps, `room` in a buffer.
     size: usize,
     room: u64,
 
@@ -174,7 +171,7 @@ fn isStencilled(format: root.Dxgi) bool {
     return form == .depth24 or form == .depth32;
 }
 
-/// Bytes for `desc`, which a depth can have. For the caller to free.
+/// Random bytes that are valid in a depth. The caller frees them.
 fn bytesFor(m: *Maker, desc: *const D.D3D12_RESOURCE_DESC) ![]u8 {
     const parts: Parts = try .of(m, desc);
     defer parts.deinit();
@@ -196,7 +193,7 @@ test "a D3D12 game's textures in every format it can have, to the bit" {
     var failed: usize = 0;
     var done: usize = 0;
     for (std.enums.values(root.Dxgi)) |format| {
-        // Only a view is one of these
+        // These are only for views
         if (format == .DXGI_FORMAT_X32_TYPELESS_G8X24_UINT or format == .DXGI_FORMAT_X24_TYPELESS_G8_UINT) continue;
         if (!m.supports(format).D3D12_FORMAT_SUPPORT1_TEXTURE2D or dxgi.Seen.of(format) == null or dxgi.Form.of(format) == null) continue;
         everyByte(&m, format) catch |err| {
@@ -259,7 +256,7 @@ test "a D3D12 game's textures, solid, with depths and whole numbers stretched" {
     defer a.free(b5551);
     const b4444 = try Viewing.pixels(u16, .{ 0xF800, 0xF04F });
     defer a.free(b4444);
-    // A block of one color each, whose picks are all of the first
+    // Blocks of one color, which every pixel picks
     const blocks = try a.alloc(u64, 64 * 32);
     defer a.free(blocks);
     for (blocks, 0..) |*b, i| b.* = if ((i % 64 >= 32) != (i / 64 < 16)) 0x001F else 0xF800;
@@ -295,7 +292,7 @@ test "a D3D12 game's textures, solid, with depths and whole numbers stretched" {
     }
 }
 
-/// What's told of the last pixel of `texture`.
+/// The value read for the last pixel.
 fn lastOf(m: *Maker, texture: *Resource) ![4]f32 {
     m.v.picture.deinit();
     const x = try m.v.views.view(.{ .texture = .{ .handle = @intFromPtr(texture) } }, 0);
@@ -328,14 +325,14 @@ test "what a D3D12 texture's pixel is, where whole numbers carry it" {
         .{ .DXGI_FORMAT_R32G32B32A32_UINT, std.mem.sliceAsBytes(&[4]u32{ 5, 70000, 7, 65536 }), .{ 5, 70000, 7, 65536 } },
         .{ .DXGI_FORMAT_R32G32B32A32_SINT, std.mem.sliceAsBytes(&[4]i32{ -5, 70000, -7, 1 }), .{ -5, 70000, -7, 1 } },
         .{ .DXGI_FORMAT_A8_UNORM, &.{51}, .{ 0, 0, 0, 0.2 } },
-        // The last pixel has the second green
+        // The last pixel uses the second green
         .{ .DXGI_FORMAT_R8G8_B8G8_UNORM, &.{ 255, 0, 51, 102 }, .{ 1, 0.4, 0.2, 1 } },
         .{ .DXGI_FORMAT_G8R8_G8B8_UNORM, &.{ 0, 255, 102, 51 }, .{ 1, 0.4, 0.2, 1 } },
         // 894, 384 and 639, with an alpha of 3
         .{ .DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM, std.mem.sliceAsBytes(&[1]u32{894 | (384 << 10) | (639 << 20) | (3 << 30)}), .{ 1, 0, 0.5, 1 } },
-        // Blocks that are all green, opaque in the first
+        // All green, the first block opaque
         .{ .DXGI_FORMAT_BC3_UNORM, &.{ 255, 255, 0, 0, 0, 0, 0, 0, 0xE0, 0x07, 0xE0, 0x07, 0, 0, 0, 0 }, .{ 0, 1, 0, 1 } },
-        // 1, 0.5 and 0.25, with 2 to the power of 16 - 24
+        // 1, 0.5 and 0.25, with an exponent of 16 - 24
         .{ .DXGI_FORMAT_R9G9B9E5_SHAREDEXP, std.mem.sliceAsBytes(&[1]u32{256 | (128 << 9) | (64 << 18) | (16 << 27)}), .{ 1, 0.5, 0.25, 1 } },
     }) |c| {
         errdefer std.debug.print("{t}\n", .{c[0]});
@@ -379,7 +376,7 @@ test "a D3D12 game's multisampled textures, colors, whole numbers and depths" {
         m.v.texture.states = .{ .all = .{ .access = @bitCast(state) } };
         try m.v.check(.{ .source = @intFromPtr(texture), .want = c[3], .is_data = std.meta.eql(c[3], ends) });
     }
-    // Its numbers are in the last layer
+    // The values are in the last layer
     for ([_]struct { root.Dxgi, D.D3D12_RESOURCE_STATES }{ .{ .DXGI_FORMAT_R32G32_FLOAT, target }, .{ .DXGI_FORMAT_D32_FLOAT, depth }, .{ .DXGI_FORMAT_D24_UNORM_S8_UINT, depth } }) |c| {
         errdefer std.debug.print("{t}\n", .{c[0]});
         const texture = try m.sampled(c[0], c[0], 3, as_depths);
@@ -430,7 +427,7 @@ test "every level, layer and slice of a D3D12 game's textures" {
             const p = &parts.all[level + if (is_deep) 0 else layer * 5];
             const size = p.row * p.rows;
             try testing.expectEqualSlices(u8, bytes[p.at + (if (is_deep) layer * size else 0) ..][0..size], got.pixels);
-        };
+        }
     }
 }
 
@@ -455,7 +452,7 @@ test "copies of a D3D12 game's textures are used again, and freed once no one ha
             defer x.release();
             device.sent(x, try device.send(&.{}));
         }
-        // One that's never sent
+        // Never sent
         (try device.share(what, .{}, &why)).release();
         try game.present();
     }
@@ -469,7 +466,7 @@ test "copies of a D3D12 game's textures are used again, and freed once no one ha
         try testing.expect(os.time.nanos() < until);
         try device.step();
     }
-    // Only the game has it now
+    // Only the game holds it now
     com.addRef(texture);
     try testing.expectEqual(1, texture.Release());
 }

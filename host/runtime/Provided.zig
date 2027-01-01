@@ -250,7 +250,7 @@ fn sideOf(a: std.mem.Allocator, plugin: *Plugin, T: Skry.TypeId, why: *[]const u
     for (c.sources.libraries) |l| if (std.mem.eql(u8, l.name, library)) {
         const has = l.unit orelse break;
         return .{ .name = l.name, .unit = has, .variant = try variantLike(a, u, seen.variant, has) orelse return fail(a, why, "{s} doesn't support this game", .{library}) };
-    };
+    }
     return fail(a, why, "{s} can't read {s}", .{ plugin.id, library });
 }
 

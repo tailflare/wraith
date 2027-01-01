@@ -221,7 +221,7 @@ fn filters(p: *Declarations, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.reading) return which.with(.{ .key = .from("note"), .tone = .quiet }).text("Reading...");
     for (p.listed.sources.items) |s| if (s.problem.len > 0) {
         return which.with(.{ .key = .from("note"), .tone = .warning }).text(units.say(a, "{s}: {s}", .{ s.info.title.slice(), s.problem }));
-    };
+    }
 }
 
 fn setSearch(p: *Declarations, to: []const u8) void {

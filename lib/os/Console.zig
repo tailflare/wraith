@@ -10,12 +10,12 @@ const Console = @This();
 
 out: F.HANDLE,
 
-/// The process's original handles, restored when ours closes. Null if it had a console, which is left alone.
+/// Original handles, restored on close. Null if it had a console, which is left alone.
 was: ?[std_handles.len]F.HANDLE,
 
 const std_handles = [_]C.STD_HANDLE{ .STD_INPUT_HANDLE, .STD_OUTPUT_HANDLE, .STD_ERROR_HANDLE };
 
-/// Titled `title`. Closing it and Ctrl+C are disabled, as they'd end the process, but closing a terminal tab still does.
+/// Disables Ctrl+C and the close button, which would end the process. Closing a terminal tab still does.
 pub fn open(title: [:0]const u16) error{Unexpected}!Console {
     var was: [std_handles.len]F.HANDLE = undefined;
     for (std_handles, &was) |which, *h| h.* = C.GetStdHandle(which);
@@ -33,12 +33,12 @@ pub fn open(title: [:0]const u16) error{Unexpected}!Console {
         _ = C.SetConsoleTitleW(title);
         if (sys.opt(C.GetConsoleWindow())) |w| if (sys.opt(Wm.GetSystemMenu(w, sys.of(false)))) |menu| {
             _ = Wm.DeleteMenu(menu, Wm.SC_CLOSE, .{});
-        };
+        }
     }
     return .{ .out = out, .was = if (ours) was else null };
 }
 
-/// Closes the window too, if it's ours.
+/// Also closes the window, if it's ours.
 pub fn close(c: Console) void {
     _ = F.CloseHandle(c.out);
     if (c.was) |was| free(was);
@@ -50,7 +50,7 @@ fn free(was: [std_handles.len]F.HANDLE) void {
     for (std_handles, was) |which, h| _ = C.SetStdHandle(which, h);
 }
 
-/// UTF-8. Blocks while the console's paused, as when text's being selected.
+/// UTF-8. Blocks while paused, like when text is selected.
 pub fn write(c: Console, text: []const u8) void {
     var left = text;
     while (left.len > 0) {

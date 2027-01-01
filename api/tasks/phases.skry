@@ -5,7 +5,7 @@ trait ProvidedPhase: Skry.Owned {
     /// Whether this provider is active. The newest is. Any thread.
     fn held() bool;
 
-    /// Starts the phase on this thread, which waits for its callbacks. Does nothing unless `held`.
+    /// Starts the phase on this thread, and waits for its callbacks. Does nothing unless `held`.
     fn begin() void;
 
     /// Ends it, and runs callbacks that come after.
@@ -15,18 +15,18 @@ trait ProvidedPhase: Skry.Owned {
 /// A `Pipeline` with fields, whose rounds this plugin starts. Any thread.
 trait ProvidedPipeline<T>: Skry.Owned {
     /// Starts a round on this thread, beside any others, with the phases nobody provides.
-    /// What `context` points at has to last until `end`.
+    /// What `context` points at must last until `end`.
     ///
     ///     skinning.begin(.{ .entity = entity });
     fn begin(context: T) void;
 
-    /// Ends the newest round of it on this thread.
+    /// Ends this thread's newest round.
     fn end() void;
 }
 
-/// Work for a phase that runs once at its next round, however often it's asked for before then.
+/// Work that runs once at a phase's next round, however often it's asked for.
 trait AskedWork: Skry.Owned {
-    /// Any thread. Asked for as it runs, it runs again in the next round.
+    /// Any thread. Asked for while running, it runs again next round.
     fn ask() void;
 }
 
@@ -34,7 +34,7 @@ trait AskedWork: Skry.Owned {
 enum When {
     before,
 
-    /// As it starts.
+    /// As the phase starts.
     on,
 
     after,
@@ -52,7 +52,6 @@ struct PipelineInfo {
 
     after: string,
 
-    /// How many rounds have started.
     rounds: u64,
 
     /// The most rounds that have run at once. 1 for one without fields.
@@ -65,7 +64,6 @@ struct PipelineInfo {
     phases: []const PhaseInfo,
 }
 
-/// A `Phase`, whoever declares it.
 struct PhaseInfo {
     /// In full, like `Wraith.Update`.
     name: string,
@@ -81,7 +79,6 @@ struct PhaseInfo {
     /// The plugin that provides it, by id. Empty for none.
     provider: string,
 
-    /// How many times it has run.
     runs: u64,
 
     /// When it last started, in milliseconds since the round began, and how long it took.
@@ -89,11 +86,11 @@ struct PhaseInfo {
 
     took: f64,
 
-    /// What plugins have there, in the order of `When`.
+    /// In the order of `When`.
     work: []const PhaseWork,
 }
 
-/// What one plugin has at one place in a `Phase`.
+/// One plugin's work at one place in a `Phase`.
 struct PhaseWork {
     /// By id.
     plugin: string,
@@ -114,16 +111,16 @@ trait Phases {
     /// Calls `work` before each `T`, until the result is dropped. Null if `T` isn't a `Phase`.
     fn before<T: struct>(work: fn() void) ?Skry.Owned;
 
-    /// As `before`, as each `T` starts.
+    /// As `before`, when each `T` starts.
     fn on<T: struct>(work: fn() void) ?Skry.Owned;
 
-    /// As `before`, once each `T` is over.
+    /// As `before`, after each `T` ends.
     fn after<T: struct>(work: fn() void) ?Skry.Owned;
 
     /// Runs posted work once, at the next `T`, before its callbacks. Null if `T` isn't a `Phase`, or its `Pipeline` has fields.
     fn queue<T: struct>(when: When) ?Skry.Queue;
 
-    /// `work` for the next `T` after each time it's asked for. Null as for `queue`.
+    /// Runs `work` at the next `T` after each `ask`. Null as for `queue`.
     ///
     ///     refresh = phases.whenAsked<Update>(after, reload);
     ///     refresh.ask();
@@ -135,7 +132,7 @@ trait Phases {
     /// Lets this plugin start rounds of the `Pipeline` `T`. Null if it has no fields.
     fn providePipeline<T: struct>() ?ProvidedPipeline<T>;
 
-    /// What the `Pipeline` `T`'s round on this thread is for. Null outside of one.
+    /// What this thread's round of the `Pipeline` `T` is for. Null outside one.
     ///
     ///     if (phases.context<Skinning>()) |x| pose(x.entity);
     fn context<T: struct>() ?T;
@@ -143,7 +140,7 @@ trait Phases {
     /// How many rounds of the `Pipeline` `T` have started. Only goes up.
     fn rounds<T: struct>() u64;
 
-    /// Whether this is the thread the `Pipeline` `T` last ran on, or is running a round of one with fields. Several pipelines can share one.
+    /// Whether the `Pipeline` `T` last ran on this thread, or has a round here if it has fields. Several can share a thread.
     fn isOn<T: struct>() bool;
 
     /// Every pipeline with its phases, in the order they run.

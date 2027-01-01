@@ -365,7 +365,7 @@ pub fn delete(s: *Scene, e: W.EntityId, by: *History.Pending) Error!void {
         for (s.kinds.values()) |k| if (k != s.created_ones and k != kind) {
             if (k.edits.get(e)) |x| try by.note(.{ .system = &s.games, .of = .{ .component = .{ .kind = k, .entity = e } } }, .{ .before = x.to, .after = x.from }, false);
             if ((k.newest() orelse continue).kind == .state and k.wasSet(e) != null) try s.change(k, e, null, by);
-        };
+        }
         try s.change(kind, e, null, by);
         try by.note(.{ .system = &s.state, .of = .{ .component = .{ .kind = s.created_ones, .entity = e } } }, .{ .before = s.created_ones.values.get(e), .after = null }, false);
         s.drop(e);
@@ -422,7 +422,7 @@ fn fromOf(s: *Scene, things: *Things, e: W.EntityId) error{OutOfMemory}!?From {
         for (s.kinds.values()) |k| if (k.maker()) |m| if (m.given.func.describe.table != null) {
             try makers.append(s.a, m);
             m.thing.ref();
-        };
+        }
     }
     for (makers.items) |m| {
         var x: Describing = .{ .maker = m, .entity = e };

@@ -281,7 +281,7 @@ const tests = struct {
         for (gamepads(s)) |pad| if (pad) |p| {
             try testing.expect(Readings.covers(@intFromPtr(p.vtbl.GetCurrentReading)));
             _ = p.Release();
-        };
+        }
     }
 };
 

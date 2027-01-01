@@ -4,23 +4,23 @@ const std = @import("std");
 
 pub const Kind = enum { shader, unordered, constants, sampler };
 
-/// Registers a shader declares, D3D9's samplers as `shader`, or a binding of the Vulkan set `space`.
+/// D3D9's samplers are `shader`. Vulkan's are bindings of the set `space`.
 pub const Binding = struct {
     kind: Kind,
     space: u32 = 0,
     first: u32,
 
-    /// The last of them, or `open`.
+    /// The last register, or `open`.
     last: u32,
 
     /// How many descriptors a Vulkan binding has, or `open`.
     count: u32 = 1,
 
-    /// It picks from as many as there are.
+    /// An array with no fixed size.
     pub const open = std.math.maxInt(u32);
 };
 
-/// Its parts, each of which starts with a name.
+/// Each part starts with a name.
 const Parts = struct {
     code: []const u8,
     count: usize,
@@ -51,14 +51,14 @@ fn word(bytes: []const u8, at: usize) ?u32 {
     return std.mem.readInt(u32, bytes[at..][0..4], .little);
 }
 
-/// Both kinds are in the same container, and can't be in one pipeline.
+/// DXBC and DXIL share a container, but can't be in one pipeline.
 pub fn isDxil(code: []const u8) bool {
     var parts = Parts.init(code) orelse return false;
     while (parts.next()) |p| if (std.mem.eql(u8, p.name, "DXIL")) return true;
     return false;
 }
 
-/// Null if it doesn't say, as a library of several doesn't.
+/// Null if it doesn't say, like a library of several shaders.
 pub fn bindingsOf(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}!?[]Binding {
     if (isSpirv(code)) return try Spirv.bindings(a, code);
     if (isOld(code)) return try sampled(a, code);
@@ -70,12 +70,12 @@ pub fn bindingsOf(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}!?[]
     return null;
 }
 
-/// A bit for each target a DXBC, DXIL or SPIR-V shader writes color in. Null if it doesn't say.
+/// A bit for each target it writes color to. Null if it doesn't say, as with D3D9's.
 pub fn outputsOf(code: []const u8) ?u8 {
     if (isSpirv(code)) return Spirv.outputs(code);
     var parts = Parts.init(code) orelse return null;
     while (parts.next()) |p| {
-        // Each entry's size, and where its name is in that
+        // Each entry's size, and where its name is
         const size: usize, const name: usize = if (std.mem.eql(u8, p.name, "OSGN")) .{ 24, 0 } else if (std.mem.eql(u8, p.name, "OSG5")) .{ 28, 4 } else if (std.mem.eql(u8, p.name, "OSG1")) .{ 32, 4 } else continue;
         var out: u8 = 0;
         for (0..word(p.data, 0) orelse return null) |i| {
@@ -96,7 +96,7 @@ pub fn isOld(code: []const u8) bool {
     return code.len % 4 == 0 and version >> 16 >= 0xFFFE;
 }
 
-/// What an old one samples, which it declares from 2.0. Before then pixel shaders name each as they do.
+/// Declared from 2.0 on. Before that, pixel shaders name each sampler when using it.
 fn sampled(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}![]Binding {
     const version = word(code, 0).?;
     const is_pixel = version >> 16 == 0xFFFF;
@@ -112,7 +112,7 @@ fn sampled(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}![]Binding 
             at += ((token >> 16) & 0x7FFF) * 4;
         } else if (declares) {
             const register = word(code, at + 4) orelse 0;
-            // Its kind is in two places
+            // The kind is split over two places
             const kind = ((register >> 28) & 7) | ((register >> 8) & 0x18);
             if (op == 0x1F and kind == 10) found |= @as(u32, 1) << @intCast(register & 0x1F);
             at += ((token >> 24) & 0xF) * 4;
@@ -121,7 +121,7 @@ fn sampled(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}![]Binding 
                 0x42...0x46, 0x48, 0x4A, 0x4C, 0x4D, 0x52, 0x53 => found |= @as(u32, 1) << @intCast(first & 0x1F),
                 else => {},
             };
-            // Only what an instruction is with has its top bit, but a constant's values can be anything
+            // An instruction's operands have the top bit set, but a constant's values can be anything
             if (op == 0x51) at += 5 * 4 else while ((word(code, at) orelse 0) >> 31 != 0) at += 4;
         }
     }
@@ -158,12 +158,12 @@ fn validated(a: std.mem.Allocator, data: []const u8) error{OutOfMemory}!?[]Bindi
     return try out.toOwnedSlice(a);
 }
 
-/// DXBC's declarations, which come before what runs.
+/// DXBC's declarations, which come before the code.
 fn declared(a: std.mem.Allocator, data: []const u8) error{OutOfMemory}!?[]Binding {
     const words = data.len / 4;
     var out: std.ArrayList(Binding) = .empty;
     errdefer out.deinit(a);
-    // Its version and length are first
+    // The version and length come first
     var at: usize = 2;
     while (at < words) {
         const op = word(data, at * 4).?;
@@ -186,7 +186,7 @@ fn declared(a: std.mem.Allocator, data: []const u8) error{OutOfMemory}!?[]Bindin
 
 fn declaration(code: []const u8, kind: Kind) ?Binding {
     var at: usize = 4;
-    // Each of these has more words while its top bit's set
+    // More words follow while the top bit is set
     var before = word(code, 0).?;
     while (before >> 31 != 0) : (at += 4) before = word(code, at) orelse return null;
     const operand = word(code, at) orelse return null;
@@ -194,7 +194,7 @@ fn declaration(code: []const u8, kind: Kind) ?Binding {
     before = operand;
     while (before >> 31 != 0) : (at += 4) before = word(code, at) orelse return null;
     const first = word(code, at) orelse return null;
-    // Shader model 5.1 gives an id, then its range, and its space last
+    // Shader model 5.1 gives an id, then the range, with the space last
     if ((operand >> 20) & 3 != 3) return .{ .kind = kind, .first = first, .last = first };
     return .{ .kind = kind, .space = word(code, code.len - 4).?, .first = word(code, at + 4) orelse return null, .last = word(code, at + 8) orelse return null };
 }
@@ -209,7 +209,7 @@ const Spirv = struct {
     /// Where each id is made, in words, or 0.
     made: []u32,
 
-    /// Its header's length, in words.
+    /// Of the header, in words.
     const start = 5;
 
     const Op = enum(u16) {
@@ -228,7 +228,7 @@ const Spirv = struct {
         _,
     };
 
-    /// What's said of a variable.
+    /// A variable's decorations.
     const Said = struct { set: u32 = 0, binding: ?u32 = null, is_read_only: bool = false };
 
     const Each = struct {
@@ -245,7 +245,7 @@ const Spirv = struct {
         }
     };
 
-    /// Every variable's, though in a module of several shaders one may never read some.
+    /// In a module of several shaders, one may not use all of these.
     fn bindings(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}![]Binding {
         const made = try a.alloc(u32, @min(word(code, 12).?, code.len / 4));
         defer a.free(made);
@@ -257,7 +257,7 @@ const Spirv = struct {
         errdefer out.deinit(a);
         var each: Each = .{ .code = code };
         while (each.next()) |i| switch (i.op) {
-            // What's said comes before all that's made, and types before variables
+            // Decorations come first, and types before variables
             .decorate => if (i.words >= 3) {
                 const entry = try said.getOrPut(a, s.get(i.at + 1));
                 if (!entry.found_existing) entry.value_ptr.* = .{};
@@ -282,7 +282,7 @@ const Spirv = struct {
         return out.toOwnedSlice(a);
     }
 
-    /// Null for one with no pixel shader. An array's by its first.
+    /// Null without a pixel shader. An array counts as its first target.
     fn outputs(code: []const u8) ?u8 {
         const s: Spirv = .{ .code = code, .made = &.{} };
         var out: u8 = 0;
@@ -295,7 +295,7 @@ const Spirv = struct {
                 const place = s.get(i.at + 3);
                 if (i.words < 4 or s.get(i.at + 2) != 30 or place >= 8) continue;
                 const id = s.get(i.at + 1);
-                // Its name's among these, but no id is likely in one
+                // These words include its name, but an id is unlikely to match one
                 const is_its = for (3..pixel.words) |n| {
                     if (s.get(pixel.at + n) == id) break true;
                 } else false;
@@ -307,7 +307,7 @@ const Spirv = struct {
         return out;
     }
 
-    /// Whether variable `id`, somewhere after `from`, is one.
+    /// `id` is declared somewhere after `from`.
     fn isOutput(s: *const Spirv, from: Each, id: u32) bool {
         var each = from;
         while (each.next()) |i| switch (i.op) {
@@ -318,7 +318,7 @@ const Spirv = struct {
         return false;
     }
 
-    /// 0 past its end.
+    /// 0 past the end.
     fn get(s: *const Spirv, i: usize) u32 {
         return word(s.code, i * 4) orelse 0;
     }
@@ -332,13 +332,13 @@ const Spirv = struct {
         return .{ if (where == 0) @fromBackingInt(0) else @fromBackingInt(@intCast(s.get(where) & 0xFFFF)), where };
     }
 
-    /// What a variable of type `pointer` is, and how many. Null for a buffer.
+    /// `pointer` is the variable's type. Null for a buffer.
     fn typeOf(s: *const Spirv, pointer: u32, is_read_only: bool) ?struct { Kind, u32 } {
         var op, var where = s.madeAt(pointer);
         if (op != .type_pointer) return null;
         var count: u32 = 1;
         var id = s.get(where + 3);
-        // An id's always made of older ones, so it ends
+        // Ids are only made from older ones, so this ends
         while (true) {
             const last = where;
             op, where = s.madeAt(id);
@@ -352,7 +352,7 @@ const Spirv = struct {
                 .type_sampled_image => {},
                 .type_sampler => return .{ .sampler, count },
                 .type_image => {
-                    // A buffer's texels
+                    // A texel buffer
                     if (s.get(where + 3) == 5) return null;
                     const is_written = s.get(where + 7) == 2 and s.get(where + 3) != 6 and !is_read_only;
                     return .{ if (is_written) .unordered else .shader, count };
@@ -367,7 +367,6 @@ const Spirv = struct {
 const tests = struct {
     const testing = std.testing;
 
-    /// A container of one part.
     fn container(comptime name: *const [4]u8, comptime data: []const u32) [44 + data.len * 4]u8 {
         var out: [44 + data.len * 4]u8 = @splat(0);
         out[0..4].* = "DXBC".*;
@@ -418,7 +417,7 @@ const tests = struct {
         try expectBindings(&.{}, &container("PSV0", &.{ 4, 0, 0 }));
         try expectBindings(null, &container("DXIL", &.{0}));
         try expectBindings(null, "short");
-        // Cut off anywhere, it's never read past
+        // Cut off anywhere, it's never read past the end
         const whole = container("PSV0", &.{ 4, 0, 2, 24, 3, 2, 4, 6, 0, 0, 7, 0, 0, 0, 0, 0 });
         for (0..whole.len) |n| if (try bindingsOf(testing.allocator, whole[0..n])) |x| testing.allocator.free(x);
     }
@@ -442,7 +441,7 @@ const tests = struct {
     test "what a shader reads, from SPIR-V" {
         const bytes = std.mem.sliceAsBytes(&[_]u32{
             0x07230203, 0x00010300, 0,          32,         0,
-            // Set 1's binding 4, and what's only read in 5
+            // Set 1's binding 4, then a read only 5
             0x00040047, 20,         34,         1,          0x00040047,
             20,         33,         4,          0x00040047, 21,
             33,         5,          0x00030047, 21,         24,
@@ -455,7 +454,7 @@ const tests = struct {
             0x00090019, 4,          2,          1,          0,
             0,          0,          2,          4,          0x0003001B,
             5,          3,
-            // 3 of the first with samplers, and any number of samplers
+            // 3 of the first with samplers, then samplers without a count
                      0x00040015, 6,          32,
             0,          0x0004002B, 6,          7,          3,
             0x0004001C, 8,          5,          7,          0x0002001A,
@@ -463,7 +462,7 @@ const tests = struct {
             11,         0,          8,          0x00040020, 12,
             0,          4,          0x00040020, 13,         0,
             10,
-            // The last has nothing said of it
+            // The last one has no decorations
                     0x0004003B, 11,         20,         0,
             0x0004003B, 12,         21,         0,          0x0004003B,
             12,         22,         0,          0x0004003B, 13,

@@ -1,5 +1,3 @@
-//! Locks, and a signal threads wait on.
-
 const std = @import("std");
 const atomic = @import("lib_atomic");
 const sys = @import("sys.zig");
@@ -7,7 +5,7 @@ const time = @import("time.zig");
 const Threading = sys.Win32.System.Threading;
 const Native = sys.Win32.System.Native;
 
-/// A slim reader/writer lock, used exclusively. Needs no init or deinit, and isn't recursive.
+/// Exclusive and not recursive. Needs no init.
 pub const Mutex = struct {
     srw: Threading.SRWLOCK = .{},
 
@@ -15,7 +13,6 @@ pub const Mutex = struct {
         Threading.AcquireSRWLockExclusive(&m.srw);
     }
 
-    /// Never waits. False if it's locked.
     pub fn tryLock(m: *Mutex) bool {
         return @backingInt(Threading.TryAcquireSRWLockExclusive(&m.srw)) != 0;
     }
@@ -25,11 +22,11 @@ pub const Mutex = struct {
     }
 };
 
-/// Windows' slim reader/writer lock. Unlock on the thread that locked, and don't lock it shared twice.
+/// Unlock on the thread that locked, and don't lock it shared twice.
 pub const RwLock = struct {
     srw: Threading.SRWLOCK = .{},
 
-    /// How many wait to lock it exclusively. Windows lets one that keeps taking it shared go first, for seconds.
+    /// Waiting to lock exclusively. Windows can let a thread that keeps locking shared go first, for seconds.
     waiting: atomic.Value(u32) = .init(0),
 
     pub fn lock(l: *RwLock) void {
@@ -39,7 +36,6 @@ pub const RwLock = struct {
         _ = l.waiting.fetchSub(1, .monotonic);
     }
 
-    /// Never waits. False if it's locked.
     pub fn tryLock(l: *RwLock) bool {
         return @backingInt(Threading.TryAcquireSRWLockExclusive(&l.srw)) != 0;
     }
@@ -52,7 +48,7 @@ pub const RwLock = struct {
         Threading.AcquireSRWLockShared(&l.srw);
     }
 
-    /// Never waits. False if it's locked exclusively, or one waits to.
+    /// False if locked exclusively, or one waits to.
     pub fn tryLockShared(l: *RwLock) bool {
         if (l.waiting.load(.monotonic) != 0) return false;
         return @backingInt(Threading.TryAcquireSRWLockShared(&l.srw)) != 0;
@@ -69,11 +65,11 @@ pub const Signal = struct {
 
     pub fn set(s: *Signal) void {
         if (s.state.swap(1, .release) == 1) return;
-        // Only the address, as the waiter can go once it sees the swap
+        // Only the address, as the waiter may be gone after the swap
         Native.RtlWakeAddressSingle(&s.state.raw);
     }
 
-    /// False if it timed out. Null waits for good.
+    /// False if timed out. Null waits forever.
     pub fn wait(s: *Signal, timeout_ms: ?u32) bool {
         const deadline = if (timeout_ms) |ms| time.nanos() + @as(u64, ms) * std.time.ns_per_ms else null;
         var unset: u32 = 0;

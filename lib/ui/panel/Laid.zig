@@ -139,7 +139,7 @@ pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
         l.cornered(p, &tools);
         r.y += Toolbar.along_h;
         r.h = @max(r.h - Toolbar.along_h, 1);
-    };
+    }
     var painting: Painting = .{ .l = l, .p = p, .w = w, .view = r, .over = false };
     // It has the keyboard once its dock does
     const focused = p.docked and c.ImGui_IsWindowFocused(0) and !c.ImGui_IsAnyItemActive();
@@ -195,7 +195,7 @@ pub fn commands(l: *Laid, p: *Panel, m: *Menu) void {
     if (l.used) |id| if (tree.find(id)) |n| {
         over.list(&painting, Painting.inner(n), m);
         if (tree.root.commands) m.line();
-    };
+    }
     over.list(&painting, &tree.root, m);
 }
 

@@ -1,4 +1,4 @@
-//! Adds which pixels draws write to `Lists`, on a device of ours, for an API without compute shaders. On one thread.
+//! Adds which pixels draws write to `Lists`, on our own device, for APIs without compute shaders. One thread only.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,7 +15,7 @@ const Lists = root.Lists;
 const check = dxgi.check;
 const Adder = @This();
 
-/// How many draws a canvas has.
+/// Draws per canvas.
 pub const channels = 4;
 
 on: d3d11.drawing.On,
@@ -24,19 +24,19 @@ spots: *d3d11.Spots,
 viewer: Viewer,
 pack: *D.ID3D11ComputeShader,
 
-/// Those that aren't added yet, or that the GPU still reads. The oldest first.
+/// Canvases not yet added, or still read by the GPU. Oldest first.
 canvases: std.ArrayList(Canvas) = .empty,
 
 const Canvas = struct {
     it: *Shared,
 
-    /// The depth before, where `it` is one after its only draw.
+    /// The depth before the draw, if `it` is the one after.
     before: ?*Shared = null,
 
     adding: [channels]Lists.Adding,
     count: usize,
 
-    /// The mark after they're added.
+    /// The mark after it was added.
     added: ?u64 = null,
 
     fn isReady(c: *const Canvas) bool {
@@ -91,21 +91,21 @@ pub fn clear(x: *Adder) Failure!void {
     try x.spots.clear();
 }
 
-/// Has `it` added once it's ready, whose first channels have `adding`. Owns it unless it fails.
+/// Adds it once it's ready. `adding` is for its first channels. Takes over `it` unless this fails.
 pub fn give(x: *Adder, it: *Shared, adding: []const Lists.Adding) error{OutOfMemory}!void {
     const c = try x.canvases.addOne(x.device.a);
     c.* = .{ .it = it, .adding = undefined, .count = adding.len };
     @memcpy(c.adding[0..adding.len], adding);
 }
 
-/// Has what a draw wrote of a depth added, from that after it and `before`. Owns them unless it fails.
+/// Adds what a draw wrote to a depth once they're ready. Takes over both unless this fails.
 pub fn compare(x: *Adder, it: *Shared, before: *Shared, adding: Lists.Adding) error{OutOfMemory}!void {
     const c = try x.canvases.addOne(x.device.a);
     c.* = .{ .it = it, .before = before, .adding = undefined, .count = 1 };
     c.adding[0] = adding;
 }
 
-/// Why Direct3D says our device is lost, 0 if it isn't.
+/// Direct3D's reason for losing our device, 0 if it isn't lost.
 pub fn lostBy(x: *const Adder) u32 {
     return com.code(x.on.device.GetDeviceRemovedReason());
 }
@@ -117,12 +117,12 @@ pub fn oldest(x: *const Adder) ?*Shared {
     } else null;
 }
 
-/// Adds those that are ready, and lets go of those it's done with.
+/// Adds the ready ones, and drops the ones the GPU is done with.
 pub fn step(x: *Adder) root.Error!void {
     for (x.canvases.items) |*c| if (c.added == null and c.isReady()) {
         try x.add(c);
         c.added = try x.device.send();
-    };
+    }
     const reached = try x.device.reached();
     while (x.canvases.items.len != 0) {
         const c = &x.canvases.items[0];
@@ -133,7 +133,7 @@ pub fn step(x: *Adder) root.Error!void {
 }
 
 fn add(x: *Adder, c: *const Canvas) root.Error!void {
-    // Opening another can move this one
+    // Opening the other one can move this
     const texture = (try x.viewer.open(x.device.a, c.it)).texture;
     if (c.before) |b| {
         const old = (try x.viewer.open(x.device.a, b)).texture;
@@ -152,7 +152,7 @@ fn add(x: *Adder, c: *const Canvas) root.Error!void {
     }
 }
 
-/// Gives the lists what's been added, once `step` has added all of them.
+/// Gives the lists the result. Call once `step` has added everything.
 pub fn finish(x: *Adder) root.Error!void {
     const lists = x.spots.lists;
     const reading = try x.device.readAll(x.spots.texture, .{ .plain = .r32_uint }, try lists.room.size());

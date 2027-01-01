@@ -118,7 +118,7 @@ test "a component is read from the game's objects by their Maps, and only what d
     for (infos) |x| if (std.mem.eql(u8, x.name.slice(), "Example.Lens")) {
         for (x.values.slice()) |v| try testing.expect(!std.mem.eql(u8, v.name.slice(), "gone") and !std.mem.eql(u8, v.name.slice(), "near"));
         try testing.expect(x.canSet and x.values.len == 4);
-    };
+    }
 
     // The rest stays as the game has it, exactly
     f.view.at[1] = 0.1;

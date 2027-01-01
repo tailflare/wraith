@@ -26,7 +26,7 @@ trait LivePicture: Skry.Owned {
     /// Shows or hides one of this plugin's world drawings. The player's choice in `drawings` wins.
     fn show(drawing: WorldDrawing, on: bool) void;
 
-    /// Whether it's drawn on top, by the player's choice or the last `show`.
+    /// True if it's drawn, by the player's choice or the last `show`.
     fn isShown(drawing: WorldDrawing) bool;
 
     /// Adds a checkbox to `menu` for each world drawing, so the player can show or hide it. Saved.
@@ -34,16 +34,16 @@ trait LivePicture: Skry.Owned {
 
     fn stats() LiveStats;
 
-    /// Shows the camera `control` moves, where `Cameras.canShow`. Null for only the game's frame.
+    /// Shows the camera `control` moves, if `Cameras.canShow`. Null for the game's frame.
     fn setControl(control: ?CameraControl) void;
 
-    /// Draws it in the middle of `room`, as big as fits, or why there's nothing yet and returns null. Cameras are 16:9.
+    /// Draws it in the middle of `room`, as big as fits. Returns null and draws why if there's nothing yet. Cameras are 16:9.
     fn fit(draw: Ui.Draw, room: Math.Vec2f) ?DrawnPicture;
 
-    /// Flies its camera while the right button's held on it, and moves it closer with the wheel. Call it each frame with the mouse from `fit`.
+    /// Flies its camera while right-dragged, and moves it closer with the wheel. Call it each frame with the mouse from `fit`.
     fn fly(mouse: Ui.Area) void;
 
-    /// Adds a list to pick the camera from. `add` is for its last choice, New camera, which null leaves out. Nothing where `Cameras.canShow` is false.
+    /// Adds a camera list. `add` handles its last choice, New camera, and null leaves it out. Nothing unless `Cameras.canShow`.
     fn cameras(ui: Ui.View, add: ?fn() void) void;
 }
 
@@ -54,24 +54,22 @@ struct LivePictureSettings {
     drawings: string = "",
 }
 
-/// How a frame gets from the game to who draws it.
 enum LiveWay {
-    /// In a texture both can use, so it never leaves the graphics card.
+    /// In a shared texture, so it never leaves the GPU.
     shared_texture,
 
-    /// Through memory, as the game's graphics API can't share it. Slower.
+    /// Through memory, if the game's graphics API can't share. Slower.
     memory,
 }
 
-/// What live pictures cost the game, which all of them share.
+/// What all live pictures together cost the game.
 struct LiveStats {
     /// Frames copied.
     copied: u64,
 
-    /// Frames that weren't, as every place for one was still being read.
+    /// Frames skipped, as every buffer was still being read.
     missed: u64,
 
-    /// Null until there's a picture.
     way: ?LiveWay,
 
     /// How long the last copy took on the game's render thread, in seconds.

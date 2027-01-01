@@ -1,4 +1,4 @@
-//! Rust plugins, built by rustc for Windows' MSVC triple, as plugin authors build them there.
+//! Builds Rust plugins with rustc for MSVC.
 
 const std = @import("std");
 const T = @import("common.zig").T;
@@ -8,7 +8,7 @@ const LazyPath = std.Build.LazyPath;
 pub const Target = struct {
     triple: []const u8,
 
-    /// `rustc`'s own, as crates only go with those of the same one.
+    /// Crates only work with others from the same rustc.
     version: []const u8,
 };
 
@@ -38,7 +38,7 @@ pub const Crate = struct {
     /// `rlib`, or `cdylib` for a plugin.
     kind: []const u8 = "rlib",
 
-    /// Crates it uses, by name, each an rlib.
+    /// Names and rlibs.
     deps: []const struct { []const u8, LazyPath } = &.{},
 };
 
@@ -52,7 +52,7 @@ pub fn crate(t: T, target: Target, c: Crate) LazyPath {
         run.addPrefixedFileArg(b.fmt("{s}=", .{dep[0]}), dep[1]);
         run.addPrefixedDirectoryArg("-Ldependency=", dep[1].dirname());
     }
-    // So it's built again by a new one
+    // A new rustc rebuilds it
     run.addArgs(&.{ "-C", b.fmt("metadata={x}", .{std.hash.Wyhash.hash(0, target.version)}) });
     run.addFileArg(c.root);
     run.addArg("-o");

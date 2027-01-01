@@ -1,4 +1,4 @@
-//! What the passes of a taken frame left, on the GPU. Only read back for whoever asks.
+//! What the passes of a taken frame drew, on the GPU. Only read back on request.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,26 +11,26 @@ const Lists = lib_gpu.Lists;
 const Saved = @This();
 const gpa = usage.heap.named("render");
 
-/// `why` is for `error.Unsupported`.
+/// `why` explains `error.Unsupported`.
 pub const One = struct {
     it: lib_gpu.Error!*Shared,
     why: Reads.Unsupported,
 
-    /// The game's own texture, while that's still what was copied.
+    /// The game's texture, while it still has what was copied.
     live: ?Live = null,
 };
 
 pub const Live = struct { handle: u64, version: lib_gpu.Views.Version };
 
-/// Every one there is, whose copies go with the game's device.
+/// Every `Saved`. Their copies go with the game's device.
 pub const List = struct {
     lock: os.sync.Mutex = .{},
     all: std.DoublyLinkedList = .{},
 
-    /// Of the last one.
+    /// The last id given.
     last: u32 = 0,
 
-    /// Before the game's device goes.
+    /// Call before the game's device is destroyed.
     pub fn letGo(l: *List) void {
         l.lock.lock();
         defer l.lock.unlock();
@@ -56,7 +56,7 @@ pub const List = struct {
         return null;
     }
 
-    /// A step's copy, for its caller to `release`. Any thread.
+    /// A step's copy, for the caller to `release`. Any thread.
     pub fn get(l: *List, id: u32, number: u32, why: *Reads.Unsupported) lib_gpu.Error!*Shared {
         l.lock.lock();
         defer l.lock.unlock();
@@ -74,12 +74,11 @@ pub const List = struct {
     }
 };
 
-/// The number of the finished frame's copy.
 pub const finished = @import("host_gpu").Frame.none - 1;
 
 list: *List,
 
-/// No other has had it.
+/// Never reused.
 id: u32 = 0,
 
 node: std.DoublyLinkedList.Node = .{},
@@ -89,12 +88,12 @@ node: std.DoublyLinkedList.Node = .{},
 /// By their numbers in the frame's commands.
 all: std.hash_map.Auto(u32, One) = .empty,
 
-/// Which draws wrote each pixel, if it was taken with them. They stay as the device goes.
+/// Which draws wrote each pixel, if taken. Outlives the device.
 spots: ?*Lists = null,
 
 is_gone: bool = false,
 
-/// With room for so many copies. `spots` are its own unless it fails.
+/// Room for `copies`. Owns `spots` unless it fails.
 pub fn create(list: *List, copies: u32, spots: ?*Lists) error{OutOfMemory}!*Saved {
     const s = try gpa.create(Saved);
     errdefer gpa.destroy(s);
@@ -112,19 +111,18 @@ pub fn create(list: *List, copies: u32, spots: ?*Lists) error{OutOfMemory}!*Save
 /// Under the list's lock.
 fn dropAll(s: *Saved) void {
     var it = s.all.valueIterator();
-    while (it.next()) |x| if (x.it) |copied| copied.release() else |_| {};
+    while (it.next()) |x| if (x.it) |copied| copied.release() else |_| {}
     s.all.clearRetainingCapacity();
     s.is_gone = true;
 }
 
-/// Whether there's one with this number, even if it couldn't be copied. Any thread.
+/// True even if it couldn't be copied. Any thread.
 pub fn has(s: *Saved, number: u32) bool {
     s.list.lock.lock();
     defer s.list.lock.unlock();
     return s.all.contains(number);
 }
 
-/// How much memory they take.
 pub fn bytes(s: *Saved) u64 {
     s.list.lock.lock();
     defer s.list.lock.unlock();
@@ -134,7 +132,7 @@ pub fn bytes(s: *Saved) u64 {
     return sum;
 }
 
-/// Leaves no step's with a side longer than `side`, where that can be. Waits for the GPU.
+/// Shrinks step copies with a side over `side`, where possible. Waits for the GPU.
 pub fn shrink(s: *Saved, reader: *lib_gpu.d3d11.Viewer.Reader, side: u32) lib_gpu.Failure!void {
     var numbers: std.ArrayList(u32) = .empty;
     defer numbers.deinit(gpa);
@@ -164,7 +162,7 @@ pub fn shrink(s: *Saved, reader: *lib_gpu.d3d11.Viewer.Reader, side: u32) lib_gp
     defer s.list.lock.unlock();
     for (numbers.items, whole.items, small) |n, was, now| {
         if (now == was) continue;
-        // They went with the game's device
+        // Dropped with the game's device
         const one = s.all.getPtr(n) orelse {
             now.release();
             continue;
@@ -188,7 +186,7 @@ pub fn destroy(s: *Saved) void {
     gpa.destroy(s);
 }
 
-/// One of them, for its caller to `release`. Any thread.
+/// One copy, for the caller to `release`. Any thread.
 pub fn get(s: *Saved, number: u32, why: *Reads.Unsupported) lib_gpu.Error!*Shared {
     s.list.lock.lock();
     defer s.list.lock.unlock();

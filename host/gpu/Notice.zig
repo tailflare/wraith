@@ -1,4 +1,4 @@
-//! Tells when one of the game's Direct3D objects is freed, by private data on it that's released with it.
+//! Tells when a game's Direct3D object is freed, through private data released with it.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,15 +20,14 @@ const key: Guid = .{ .data1 = 0x2f9d4e18, .data2 = 0x7b63, .data3 = 0x4ac1, .dat
 /// How many threads are in a tag's `Release`.
 var telling: os.atomic.Value(u32) = .init(0);
 
-/// Part of what's known of an object. Its `gone` is told as the object's freed, or by `takeOff`.
+/// Calls `gone` when the object is freed, or by `takeOff`.
 pub const Notice = struct {
-    /// One is its maker's, till `drop`, and one the tag's.
+    /// One for its maker until `drop`, and one for the tag.
     references: os.atomic.Value(u32) = .init(1),
 
-    /// What it's on.
     handle: usize,
 
-    /// Told once nothing has it, and frees it.
+    /// Called when the last reference is dropped. Must free the notice.
     gone: *const fn (n: *Notice) void,
 
     tag: os.atomic.Value(?*Tag) = .init(null),
@@ -39,23 +38,23 @@ pub const Notice = struct {
         if (n.references.fetchSub(1, .acq_rel) == 1) n.gone(n);
     }
 
-    /// False if it can't be. `object` has to stay alive meanwhile.
+    /// `object` has to stay alive during the call.
     pub fn put(n: *Notice, object: anytype) bool {
         const t = Tag.create(n) orelse return false;
         _ = n.references.fetchAdd(1, .monotonic);
         var guid = key;
-        // D3D9's flag for data that has references
+        // 1 is D3D9's flag for reference-counted data
         const hr = if (comptime isOld(@TypeOf(object))) object.SetPrivateData(&guid, &t.base, @sizeOf(*IUnknown), 1) else object.SetPrivateDataInterface(&guid, &t.base);
-        // The object has its own by now
+        // The object has its own reference by now
         _ = t.Release();
         if (!com.ok(hr)) return false;
         n.tag.store(t, .seq_cst);
-        // Taken off meanwhile
+        // `takeOff` was called meanwhile
         if (n.is_off.load(.seq_cst)) n.letGo();
         return true;
     }
 
-    /// Without touching the object, which can be half freed on another thread. Call under the lock `gone` takes.
+    /// Doesn't touch the object, which may be half freed. Call with the lock `gone` takes.
     pub fn takeOff(n: *Notice) void {
         n.is_off.store(true, .seq_cst);
         n.letGo();
@@ -63,14 +62,14 @@ pub const Notice = struct {
 
     fn letGo(n: *Notice) void {
         const t = n.tag.swap(null, .seq_cst) orelse return;
-        // One that's being told is on its way here itself
+        // If the tag is being released, that thread drops the notice
         if (t.leave()) n.drop();
     }
 };
 
-/// What the object holds. It outlives Wraith if the object does, so Windows frees it then.
+/// Private data on the object. If it outlives Wraith, Windows frees it.
 const Tag = extern struct {
-    /// First, as D3D is given this.
+    /// Must be first, as D3D gets a pointer to this.
     base: IUnknown = .{ .vtbl = &IUnknown.Impl(Tag).vtable },
 
     references: os.atomic.Value(u32) = .init(1),
@@ -79,22 +78,21 @@ const Tag = extern struct {
 
     notice: *Notice,
 
-    /// With nothing of ours in it.
+    /// Used once the notice is off. Has none of our code.
     after: IUnknown.VTable,
 
-    /// In the process's heap, freed by its last `Release`.
+    /// Allocated with `LocalAlloc`, freed by its last `Release`.
     fn create(n: *Notice) ?*Tag {
         const free = os.module.lazy("kernel32.dll", "LocalFree", *const anyopaque) orelse return null;
         const size = os.module.lazy("kernel32.dll", "LocalSize", *const anyopaque) orelse return null;
         const memory: usize = @bitCast(@backingInt(Memory.LocalAlloc(.{}, @sizeOf(Tag))));
         if (memory == 0) return null;
         const t: *Tag = @ptrFromInt(memory);
-        // Only `Release` is called on it by then
         t.* = .{ .notice = n, .after = .{ .QueryInterface = @ptrCast(size), .AddRef = @ptrCast(size), .Release = @ptrCast(free) } };
         return t;
     }
 
-    /// True if it's no longer its notice's. The object frees it, so it's not to be used after.
+    /// Detaches it from its notice. If true, the object frees the tag, so don't use it after.
     fn leave(t: *Tag) bool {
         if (t.is_over.swap(true, .acq_rel)) return false;
         @atomicStore(*const IUnknown.VTable, &t.base.vtbl, &t.after, .release);
@@ -125,18 +123,18 @@ const Tag = extern struct {
     }
 };
 
-/// D3D9's objects have other functions for it.
+/// D3D9's objects have other functions for private data.
 pub fn isOld(comptime T: type) bool {
     return @hasDecl(@typeInfo(T).pointer.child, "FreePrivateData");
 }
 
-/// Takes one off `object`, which has to stay alive meanwhile.
+/// `object` has to stay alive during the call.
 pub fn clear(object: anytype) void {
     var guid = key;
     _ = object.SetPrivateDataInterface(&guid, null);
 }
 
-/// Takes notices off, under the lock their `gone` takes, so nothing listed is freed yet.
+/// Takes all notices off, with the lock `gone` takes held, so nothing listed is freed yet.
 pub const Clearing = struct {
     thread: os.atomic.Value(u32) = .init(0),
 
@@ -148,13 +146,13 @@ pub const Clearing = struct {
         c.thread.store(0, .monotonic);
     }
 
-    /// Whether `gone` is told by `takeOff`, which holds its lock and empties its list.
+    /// This thread is taking all notices off, and empties the list itself.
     pub fn isHere(c: *const Clearing) bool {
         return c.thread.load(.monotonic) == os.thread.currentId();
     }
 };
 
-/// Waits for those being told on other threads. False if some are left, logged as `what`.
+/// Waits for `gone` calls on other threads. Logs `what` if some are left.
 pub fn waitFor(count: *const os.atomic.Value(u32), what: []const u8) bool {
     for (0..patience) |_| {
         if (count.load(.acquire) == 0 and telling.load(.acquire) == 0) return true;

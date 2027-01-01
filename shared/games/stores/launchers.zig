@@ -24,7 +24,7 @@ fn setUp(arena: std.mem.Allocator, io: std.Io, places: stores.Places) stores.Err
         const game_dir = files.trimDir(config.GamePath orelse continue);
         if (!std.fs.path.isAbsolute(game_dir)) continue;
         try out.append(arena, .{ .known = g, .exe = exe, .game_dir = game_dir });
-    };
+    }
     return out.items;
 }
 

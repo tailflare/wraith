@@ -94,6 +94,6 @@ fn usedIn(f: Facts, what: Used) !void {
         for (uses) |u| if (u.of == of) {
             row.with(.{ .key = .from(units.say(f.a, "{d}", .{i})), .size = .small, .on = t.pass == i, .tip = .from(t.steps[i].name) }).button(units.say(f.a, "Step {d}", .{i + 1}), try press(f.a, Rendering.pickPass, .{ &Shared.of(f.common).rendering, @as(?u32, i) }));
             break;
-        };
+        }
     }
 }

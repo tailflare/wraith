@@ -1,4 +1,4 @@
-//! Reads a D3D8 or D3D9 depth buffer, which neither can copy, by a draw against it for each of its 16 highest bits.
+//! Reads a D3D8 or D3D9 depth buffer, which can't be copied, with a draw against it for each of its 16 highest bits.
 
 const os = @import("lib_os");
 const root = @import("../root.zig");
@@ -9,7 +9,7 @@ const check = d3d9.check;
 const n = d3d9.n;
 const Failure = root.Failure;
 
-/// ps_1_3: tex t0, texm3x2pad t1, t0, texm3x2depth t2, t0, then mov r0, c0. The depth is t1 dot what's known.
+/// ps_1_3: tex t0, texm3x2pad t1, t0, texm3x2depth t2, t0, then mov r0, c0. The depth is t1 dot the known bits.
 const shader = [_]u32{ 0xFFFF0103, 0x00000042, 0xB00F0000, 0x00000047, 0xB00F0001, 0xB0E40000, 0x00000054, 0xB00F0002, 0xB0E40000, 0x00000001, 0x800F0000, 0xA0E40000, 0x0000FFFF };
 
 const Vertex = extern struct {
@@ -20,15 +20,15 @@ const Vertex = extern struct {
     u: f32,
     v: f32,
 
-    /// By the known high byte, the low one, and 1.
+    /// Multiplied by the known high byte, the low byte, and 1.
     by: [3]f32,
     one: [3]f32 = .{ 0, 0, 1 },
 };
 
-/// Draws `depth` on `sum`: the high byte in red, the low one in green, and 1 in blue. Its caller puts the device's state back.
+/// Draws the high byte in red, the low one in green, and 1 in blue. The caller puts the device's state back.
 pub fn draw(comptime D: type, d: anytype, depth: anytype, sum: @TypeOf(depth), width: u32, height: u32) Failure!void {
     const is_8 = @TypeOf(d) != *os.sys.Win32.Graphics.Direct3D9.IDirect3DDevice9;
-    // Sizes 2, 3 and 3
+    // Texture coordinates of sizes 2, 3 and 3
     const format = D.D3DFVF_XYZRHW | D.D3DFVF_TEX3 | (1 << 18) | (1 << 20);
 
     var known: if (is_8) *D.IDirect3DTexture8 else *D.IDirect3DTexture9 = undefined;
@@ -78,12 +78,12 @@ pub fn draw(comptime D: type, d: anytype, depth: anytype, sum: @TypeOf(depth), w
         const began = com.ok(d.BeginScene());
         defer if (began) {
             _ = d.EndScene();
-        };
+        }
         try check(d.DrawPrimitiveUP(.D3DPT_TRIANGLESTRIP, 2, &corners, @sizeOf(Vertex)));
     }
 }
 
-/// Adds to what's there wherever it's no deeper than what's in the buffer.
+/// Adds wherever this is no deeper than the buffer.
 fn setStates(comptime D: type, d: anytype, comptime is_8: bool) void {
     for ([_]struct { D.D3DRENDERSTATETYPE, u32 }{
         .{ .D3DRS_FILLMODE, n(D.D3DFILLMODE.D3DFILL_SOLID) },

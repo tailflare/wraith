@@ -1,4 +1,4 @@
-//! Draws on D3D9 frames with its fixed functions, by the game's own device. No HDR.
+//! Draws on D3D9 frames with fixed functions. No HDR.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,13 +16,12 @@ const Painter = @This();
 
 device: *D.IDirect3DDevice9,
 
-/// Its default pool survives a reset, and it has no managed one.
+/// The default pool survives a reset, and there's no managed one.
 is_ex: bool,
 
 state: State = .{},
 buffers: d3d9.buffers.Buffers(D, "9", State.Vertex, State.Vertex.format) = .{},
 
-/// `on` has the game's handles.
 pub fn init(_: std.mem.Allocator, on: anytype) Failure!Painter {
     const device: *D.IDirect3DDevice9 = @ptrFromInt(on.device);
     const ex = com.query(D.IDirect3DDevice9Ex, device);
@@ -30,18 +29,16 @@ pub fn init(_: std.mem.Allocator, on: anytype) Failure!Painter {
     return .{ .device = device, .is_ex = ex != null };
 }
 
-/// After its textures are destroyed.
 pub fn deinit(p: *Painter) void {
     p.letGo();
 }
 
-/// Of all in its default pool, which a reset fails with any of.
+/// Frees what's in the default pool, or a reset fails.
 pub fn letGo(p: *Painter) void {
     p.state.letGo();
     p.buffers.letGo();
 }
 
-/// From full size on, each level half the last.
 pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Texture {
     var texture: *D.IDirect3DTexture9 = undefined;
     try check(p.device.CreateTexture(levels[0].width, levels[0].height, @intCast(levels.len), if (p.is_ex) n(D.D3DUSAGE_DYNAMIC) else 0, .D3DFMT_A8R8G8B8, if (p.is_ex) .D3DPOOL_DEFAULT else .D3DPOOL_MANAGED, &texture, null));
@@ -50,7 +47,7 @@ pub fn create(p: *Painter, levels: []const drawing.Pixels) Failure!drawing.Textu
     return @intFromPtr(texture);
 }
 
-/// `pixels` is `at`'s top left, each row `pitch` bytes after the last.
+/// `pixels` starts at the top left of `at`, rows `pitch` bytes apart.
 pub fn update(_: *Painter, texture: drawing.Texture, at: drawing.Region, pixels: [*]const u8, pitch: u32) Failure!void {
     return d3d9.buffers.fill(D, textureOf(texture), 0, at, pixels, pitch);
 }
@@ -63,7 +60,6 @@ fn textureOf(texture: drawing.Texture) *D.IDirect3DTexture9 {
     return @ptrFromInt(@as(usize, @intCast(texture)));
 }
 
-/// Over the frame about to be shown.
 pub fn draw(p: *Painter, on: anytype, f: drawing.Frame) Failure!void {
     const d = p.device;
     // Lost until the game resets it
@@ -80,7 +76,7 @@ pub fn draw(p: *Painter, on: anytype, f: drawing.Frame) Failure!void {
     const began = com.ok(d.BeginScene());
     defer if (began) {
         _ = d.EndScene();
-    };
+    }
     var draws = f.draws();
     while (draws.next()) |one| {
         var rect: os.sys.Win32.Foundation.RECT = .{ .left = one.cut[0], .top = one.cut[1], .right = one.cut[2], .bottom = one.cut[3] };
@@ -91,7 +87,6 @@ pub fn draw(p: *Painter, on: anytype, f: drawing.Frame) Failure!void {
     }
 }
 
-/// Shows its biggest level's pixels as squares, or blends between pixels and levels.
 fn filter(p: *Painter, sharp: bool) void {
     const at: D.D3DTEXTUREFILTERTYPE = if (sharp) .D3DTEXF_POINT else .D3DTEXF_LINEAR;
     for ([_]struct { D.D3DSAMPLERSTATETYPE, D.D3DTEXTUREFILTERTYPE }{ .{ .D3DSAMP_MINFILTER, at }, .{ .D3DSAMP_MAGFILTER, at }, .{ .D3DSAMP_MIPFILTER, if (sharp) .D3DTEXF_NONE else at } }) |s| _ = p.device.SetSamplerState(0, s[0], n(s[1]));

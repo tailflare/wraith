@@ -1,4 +1,4 @@
-//! What TypeScript makes of the types JS plugins get. Without npm it isn't tested.
+//! Checks JS plugins' types with TypeScript. Skipped without npm.
 
 const std = @import("std");
 const common = @import("common.zig");
@@ -31,7 +31,7 @@ pub fn addTests(b: *std.Build, tests: common.Tests, sdk: *std.Build.Step.Compile
     _ = script.addCopyDirectory(out, "types", .{});
     const check = b.addSystemCommand(&.{ "node", dir ++ "/node_modules/typescript/bin/tsc", "-p" });
     check.addDirectoryArg(script.getDirectory());
-    // Shows its errors and fails the step
+    // Show its errors
     check.stdio = .inherit;
     check.step.dependOn(&install.step);
     tests.dependOn(&check.step);

@@ -193,7 +193,7 @@ pub fn discover(arena: std.mem.Allocator, io: std.Io, places: Places) Error![]W.
     if (places.added) |file| for (try added.read(arena, io, file)) |game| {
         if (!files.exists(io, game.exe)) continue;
         try addOnce(arena, &out, try addedInstall(arena, io, game, places));
-    };
+    }
     std.mem.sort(W.Install, out.items, {}, byName);
     return out.items;
 }

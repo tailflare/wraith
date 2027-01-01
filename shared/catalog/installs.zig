@@ -313,7 +313,7 @@ fn put(a: Allocator, io: std.Io, place: Place, found: Found, essential: bool, ch
     if (was) |w| if (w.record) |x| if (std.mem.eql(u8, x.version, version) and std.ascii.eqlIgnoreCase(x.sha256, r.sha256.slice())) {
         if (x.essential == keep_essential and x.isFrom(found.address)) return;
         return writeRecord(a, io, w.folder, record, why);
-    };
+    }
 
     const cwd = std.Io.Dir.cwd();
     cwd.createDirPath(io, place.downloads) catch |err| return why.fail("can't make {s}: {t}", .{ place.downloads, err });
@@ -343,7 +343,7 @@ pub fn needing(a: Allocator, all: []const Installed, id: []const u8) error{OutOf
             } else std.mem.eql(u8, i.id, id);
             if (!listed) try out.append(a, i);
             break;
-        };
+        }
         if (next == out.items.len) return out.items;
         of = out.items[next].id;
         next += 1;

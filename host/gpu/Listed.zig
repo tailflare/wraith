@@ -1,4 +1,4 @@
-//! Writes down what a game's list does until it's run. `l` is the API's own of one, and `u` its `Uses`.
+//! Records a game's command list until it's run. `l` is the API's list type, and `u` its `Uses`.
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
@@ -12,7 +12,6 @@ const none = Frame.none;
 pub const Noted = struct {
     it: W.DrawnCommand,
 
-    /// Its place in the list's `targets`, or `none`.
     targets: u32 = none,
 
     textures: Frame.Span = .{},
@@ -21,7 +20,6 @@ pub const Noted = struct {
     begin: u32 = none,
     end: u32 = none,
 
-    /// As `Frame.Command` has it.
     copies: []const Frame.Copy = &.{},
 
     spots: Frame.Spots = .{},
@@ -31,22 +29,21 @@ pub const Noted = struct {
     }
 };
 
-/// What's known of a target.
 pub const About = struct { width: u32, height: u32, format: []const u8 };
 
-/// It's out of memory, so what's written down isn't all of it.
+/// Out of memory, so the recording is incomplete.
 pub fn lose(l: anytype) void {
     l.taken_in = 0;
 }
 
-/// A place for `all`, in its arena.
+/// `all` must be in the list's arena.
 pub fn addInto(l: anytype, all: std.meta.Elem(@TypeOf(l.targets.items))) !u32 {
     if (all.len == 0) return none;
     try l.targets.append(l.arena.allocator(), all);
     return @intCast(l.targets.items.len - 1);
 }
 
-/// Before it's done, so what `l.mark(list)` marks is where it starts.
+/// Call before the command runs, so `l.mark(list)` marks its start.
 pub fn note(l: anytype, list: anytype, given: Noted, textures: []const std.meta.Elem(@TypeOf(l.textures.items))) !void {
     const arena = l.arena.allocator();
     var n = given;
@@ -70,28 +67,25 @@ pub fn endRun(l: anytype, list: anytype) void {
     l.run = none;
 }
 
-/// What `n` draws into, if it does.
 pub fn intoOf(l: anytype, n: *const Noted) std.meta.Elem(@TypeOf(l.targets.items)) {
     return if (n.targets != none and (n.it.kind == .draw or n.it.kind == .clear)) l.targets.items[n.targets] else &.{};
 }
 
-/// Whether `n` is in the last one's pass.
 pub fn goesOn(l: anytype, n: *const Noted) bool {
     if (l.last == none) return false;
     const was = &l.commands.items[l.last];
     return Frame.goesOn(was.it.kind, intoOf(l, was), n.it.kind, intoOf(l, n));
 }
 
-/// Has `t` copied as the pass it's in ends.
+/// Has `t` copied when its pass ends.
 pub fn addWrote(l: anytype, t: std.meta.Elem(@TypeOf(l.wrote.items))) !void {
     for (l.wrote.items) |*x| if (x.handle == t.handle) {
         x.* = t;
         return;
-    };
+    }
     try l.wrote.append(l.arena.allocator(), t);
 }
 
-/// Whether what's to be copied has `handle`.
 pub fn isDue(l: anytype, handle: u64) bool {
     if (l.due == none) return false;
     for (intoOf(l, &l.commands.items[l.due])) |*t| if (t.handle == handle) return true;
@@ -99,7 +93,7 @@ pub fn isDue(l: anytype, handle: u64) bool {
     return false;
 }
 
-/// Copies what its pass has written, which is copied over if the pass goes on.
+/// Copies what the pass has written. If it goes on, later copies replace these.
 pub fn copyDue(u: anytype, list: anytype, l: anytype) void {
     if (l.due == none) return;
     const n = &l.commands.items[l.due];
@@ -112,7 +106,7 @@ pub fn copyDue(u: anytype, list: anytype, l: anytype) void {
     const s = if (u.taking.saving) |*x| x else return;
     _ = root.ours.enter();
     defer _ = root.ours.leave();
-    // So copying isn't in its time
+    // Don't count the copying
     endRun(l, list);
     for (into) |*t| if (!isTested(t)) copyOne(u, list, l, s, t) catch return lose(l);
     for (l.wrote.items) |*t| copyOne(u, list, l, s, t) catch return lose(l);
@@ -120,7 +114,7 @@ pub fn copyDue(u: anytype, list: anytype, l: anytype) void {
     n.copies = l.arena.allocator().dupe(Frame.Copy, l.copies.items) catch return lose(l);
 }
 
-/// Whether it's a depth that's only tested against, so it's copied as what's read is.
+/// A depth that's only tested against, so it's copied like a read texture.
 fn isTested(t: anytype) bool {
     return @hasField(@TypeOf(t.*), "is_read_only") and t.is_read_only;
 }
@@ -143,7 +137,7 @@ fn copyOne(u: anytype, list: anytype, l: anytype, s: anytype, t: anytype) !void 
     l.copies.appendAssumeCapacity(.{ .handle = t.handle, .level = t.level, .layer = t.layer, .number = s.add(u.a, copy) });
 }
 
-/// Adds what `given` does to the frame, as it's run on `queue`. Under the taking's lock.
+/// Adds what `given` does to the frame, as it's run on `queue`. Call with the capture's lock held.
 pub fn ran(u: anytype, f: *Frame, queue: anytype, given: anytype, call: []const u8, rate: u64) void {
     if (given) |l| if (u.isWhole(l)) {
         const on = if (u.taking.saving != null) u.taking.deviceOn(queue) catch return lost(u, f, call) else null;
@@ -152,30 +146,29 @@ pub fn ran(u: anytype, f: *Frame, queue: anytype, given: anytype, call: []const 
         if (give(u, f, l, rate)) return copyReads(u, f, on orelse return, first) catch {
             f.missed += 1;
         } else |_| {}
-    };
+    }
     lost(u, f, call);
 }
 
-/// What's run isn't known.
 fn lost(_: anytype, f: *Frame, call: []const u8) void {
     f.missed += 1;
     f.commands.append(f.arena.allocator(), .{ .it = .{ .kind = .unknown, .name = .from(call) } }) catch {};
 }
 
-/// Before the game's are run, as what they read can be written by others since.
+/// Before the game's lists run, as others may have written what they read.
 fn copyReads(u: anytype, f: *Frame, on: anytype, first: usize) error{OutOfMemory}!void {
     const s = &u.taking.saving.?;
     if (s.device != on) {
         if (!@TypeOf(u.*).waits_first) return;
-        // Ones that only compute can't copy in every state. The device's queue has waited for what it reads of these
+        // Compute queues can't copy in every state. The device's queue has waited for what it reads of these
         if (!on.canDraw()) for (f.commands.items[first..]) |*c| {
             for (f.textures.items[c.textures.first..][0..c.textures.count]) |*t| if (t.written) {
                 _ = s.fresh.remove(t.handle);
-            };
+            }
             if (c.targets != none) for (f.targets.items[c.targets]) |*t| {
                 _ = s.fresh.remove(t.handle);
-            };
-        };
+            }
+        }
         if (!on.canDraw()) return;
     }
     _ = root.ours.enter();
@@ -205,7 +198,6 @@ fn give(u: anytype, f: *Frame, l: anytype, rate: u64) !void {
     for (into, l.targets.items) |*to, all| {
         const targets = try a.alloc(W.DrawnTarget, all.len);
         for (targets, all) |*x, *t| {
-            // A swap chain's can be unknown
             const about: About = u.aboutTarget(t.handle) orelse .{ .width = 0, .height = 0, .format = "" };
             x.* = .{ .handle = t.handle, .size = .{ .width = 0, .height = 0 }, .level = t.level, .layer = t.layer, .format = .from(about.format), .depth = t.is_depth };
             const level: u5 = @intCast(@min(t.level, 31));

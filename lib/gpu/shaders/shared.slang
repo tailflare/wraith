@@ -1,4 +1,4 @@
-// What the rest share: `shared.skry`, color encoding, and a triangle over all of a target.
+// Shared by the others: `shared.skry`, color encoding, and a triangle that fills the target
 
 #pragma once
 
@@ -29,7 +29,7 @@ float3 fromPq(float3 c)
     return pow(max(e - 0.8359375, 0.0) / (18.8515625 - 18.6875 * e), 1.0 / 0.1593017578125);
 }
 
-// Linear, with what's brighter than white brought under it, by one curve so its hue stays
+// Brings linear colors under white with one curve, which leaves the hue
 float3 toneMapped(float3 c)
 {
     const float knee = 0.8;
@@ -40,7 +40,6 @@ float3 toneMapped(float3 c)
     return c * ((knee + (1.0 - knee) * over / (over + 1.0 - knee)) / brightest);
 }
 
-// What pixel shaders are given
 struct PsIn
 {
     float4 pos : SV_POSITION;
@@ -48,14 +47,14 @@ struct PsIn
     float2 uv : TEXCOORD0;
 };
 
-// One triangle over all of the target
+// One triangle over the whole target
 [shader("vertex")]
 PsIn vsWhole(uint i : SV_VertexID)
 {
     PsIn o;
     o.uv = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);
     float y = 1 - o.uv.y * 2;
-    // Its clip space has y down
+    // Vulkan's clip space has y down
     __target_switch
     {
     case spirv: y = -y; break;

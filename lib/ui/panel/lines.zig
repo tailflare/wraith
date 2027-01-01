@@ -37,7 +37,7 @@ pub fn paint(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "li
         s.next = page.next;
         if (page.lines.len == 0) break;
         for (page.lines.slice()) |*one| s.lines.add(.of(one));
-    };
+    }
     const any = s.lines.all.items.len > 0;
     s.lines.drawWhole(x.w, r, v.none, null);
     if (any and s.lines.all.items.len == 0) x.say(n, .clicked);

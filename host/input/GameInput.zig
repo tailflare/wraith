@@ -93,7 +93,7 @@ const SourceState = struct {
         if (!known) if (std.mem.indexOfScalar(?*G.IGameInputDevice, &self.devices, null)) |free| {
             self.devices[free] = device;
             return;
-        };
+        }
         _ = device.Release();
     }
 
@@ -101,7 +101,7 @@ const SourceState = struct {
         const self: *SourceState = @ptrCast(@alignCast(ctx));
         for (self.devices) |d| if (d) |device| {
             _ = device.Release();
-        };
+        }
         _ = self.gi.Release();
         self.allocator.destroy(self);
     }

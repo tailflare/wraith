@@ -444,7 +444,7 @@ pub fn panels(s: *Added, a: Allocator, tool: []const u8) error{OutOfMemory}![]co
     for (s.all.items) |k| if (k.what == .panel and k.isIn(tool)) {
         k.thing.ref();
         out.appendAssumeCapacity(k);
-    };
+    }
     return out.items;
 }
 

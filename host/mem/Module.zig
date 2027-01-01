@@ -16,12 +16,10 @@ base: usize,
 pub const Section = sys.module.Section;
 pub const Sections = sys.module.Sections;
 
-/// The host exe.
 pub fn main() Module {
     return .{ .base = sys.module.mainBase() };
 }
 
-/// The module this is linked into.
 pub fn self() Module {
     return .{ .base = sys.module.selfBase() };
 }
@@ -34,7 +32,7 @@ pub fn containing(addr: usize) !Module {
     return .{ .base = sys.module.containingBase(addr) orelse return error.ModuleNotFound };
 }
 
-/// In `a`, as `path` is.
+/// Allocated with `a`.
 pub fn name(m: Module, a: std.mem.Allocator) error{OutOfMemory}!?[]u8 {
     return sys.module.nameOf(a, m.base);
 }
@@ -47,7 +45,6 @@ pub fn size(m: Module) !usize {
     return sys.module.imageSize(m.base);
 }
 
-/// Null if it has none.
 pub fn entryPoint(m: Module) !?usize {
     return sys.module.entryPoint(m.base);
 }
@@ -65,7 +62,7 @@ pub fn section(m: Module, name_: []const u8) !Range {
     return .{ .start = s.start, .len = s.len };
 }
 
-/// Its code, whatever that section's called.
+/// Whatever its name.
 pub fn code(m: Module) !Range {
     const s = try sys.module.code(m.base) orelse return error.NoCode;
     return .{ .start = s.start, .len = s.len };

@@ -1,4 +1,4 @@
-// Pictures of shared textures, on our device. `TEXEL` is what one's read as, `SAMPLED` for one with samples.
+// Pictures of shared textures, on our device. `TEXEL` is the type read, and `SAMPLED` is for multisampled ones
 
 #include "shared.slang"
 
@@ -39,7 +39,7 @@ float4 unpacked(uint4 c)
     }
 }
 
-// All of one as it is, in a texture of ours as big
+// Copies it unchanged, to a target of the same size
 [shader("pixel")]
 float4 psPlain(PsIn i) : SV_Target
 {
@@ -70,7 +70,7 @@ float4 psPlain(PsIn i) : SV_Target
 }
 
 #ifndef SAMPLED
-// Two texels of 16 bits a channel, as one of 32
+// Joins two 16 bit texels into one of 32 bits
 [shader("pixel")]
 uint4 psJoin(PsIn i) : SV_Target
 {
@@ -90,20 +90,19 @@ Texture2D tex : register(t1);
 StructuredBuffer<Range> ranges : register(t2);
 RWStructuredBuffer<Range> ranging : register(u0);
 
-// In the same order as the floats are
+// In the floats' order
 uint ordered(float x)
 {
     uint u = asuint(x);
     return (u & 0x80000000u) != 0 ? ~u : u | 0x80000000u;
 }
 
-// As `ordered`, back
 float unordered(uint x)
 {
     return asfloat((x & 0x80000000u) != 0 ? x & 0x7FFFFFFFu : ~x);
 }
 
-// The average of what's under a pixel
+// The average of the texels under a pixel
 float4 under(float2 pos)
 {
     float4 sum = 0;
@@ -112,13 +111,13 @@ float4 under(float2 pos)
         {
             float2 at = (floor(pos) + (float2(x, y) + 0.5) / float(look.points)) * look.size / look.to;
             float4 c = tex.Load(int3(int2(min(at, look.size - 1.0)), 0));
-            // What isn't a number is black
+            // NaN is black
             sum += select((asuint(c) & 0x7FFFFFFFu) > 0x7F800000u, 0.0, c);
         }
     return sum / float(look.points * look.points);
 }
 
-// A smaller one as it is
+// A smaller copy
 [shader("pixel")]
 float4 psSmaller(PsIn i) : SV_Target { return under(i.pos.xy); }
 
@@ -165,7 +164,7 @@ float4 psLook(PsIn i) : SV_Target
 groupshared uint least[4];
 groupshared uint most[4];
 
-// The least of each channel, then the most, but for what isn't a number
+// The lowest and highest of each channel, without NaN and infinity
 [shader("compute")]
 [numthreads(rangeThreads, rangeThreads, 1)]
 void csRanges(uint3 id : SV_DispatchThreadID, uint n : SV_GroupIndex)
@@ -183,7 +182,7 @@ void csRanges(uint3 id : SV_DispatchThreadID, uint n : SV_GroupIndex)
         float4 c = tex.Load(int3(id.xy, 0));
         for (uint i = 0; i < 4; i++)
         {
-            // All its exponent's bits are set
+            // NaN or infinity
             if ((asuint(c[i]) & 0x7F800000u) == 0x7F800000u)
                 continue;
             InterlockedMin(least[i], ordered(c[i]));
@@ -207,7 +206,7 @@ float3 wayOf(float3 d)
     return d.x * around.right.xyz + d.y * around.up.xyz + d.z * around.ahead.xyz;
 }
 
-// A whole cube, as `Cube.zig` finds what's under a pixel
+// A whole cube, matching `Cube.zig`
 [shader("pixel")]
 float4 psAround(PsIn i) : SV_Target
 {

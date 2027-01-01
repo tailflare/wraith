@@ -583,7 +583,7 @@ fn timingsIn(c: Cli, all: []const W.TimingUsage, within: u32, depth: usize) !voi
         try c.out.splatByteAll(' ', 2 * depth);
         try c.out.print("{s: <20}{d: >9.2} ms{d: >9.2} ms{d: >7.2} ms{d: >10}\n", .{ name, ms(t.total), ms(t.longest), ms(t.last), t.calls });
         if (t.id != 0) try timingsIn(c, all, t.id, depth + 1);
-    };
+    }
 }
 
 fn orElse(text: wraith.skry.String, other: []const u8) []const u8 {

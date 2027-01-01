@@ -90,7 +90,7 @@ pub const Held = struct {
         if (control.asKey()) |k| if (dikOfKey(k)) |dik| {
             if (self.keys.isSet(dik)) into.keys.set(dik);
             self.keys.unset(dik);
-        };
+        }
     }
 };
 

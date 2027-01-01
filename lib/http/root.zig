@@ -329,7 +329,7 @@ pub const Call = struct {
         for (c.headers) |h| if (std.ascii.eqlIgnoreCase(h.name, "Content-Encoding")) return;
         for (c.headers) |h| if (std.ascii.eqlIgnoreCase(h.name, "Content-Length")) {
             c.size = std.fmt.parseInt(u64, h.value, 10) catch null;
-        };
+        }
     }
 
     /// For what was just asked of it, if that `began`.

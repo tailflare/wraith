@@ -116,7 +116,7 @@ fn read(x: *Commands) !Now {
     var now: Now = .{ .any = picks.len > 0, .can_fly = active != null and c.isPossible() };
     for (picks) |pick| if (!pose.isCamera(v, pick.entity) and hasPlace(scene, v, pick)) {
         now.things = true;
-    };
+    }
     now.active = picks.len == 1 and active == picks[0].entity;
     const shows = scene.components(W.ActiveCameraOverride);
     now.instead = shows.read(v, W.game_entity) != null;
@@ -130,10 +130,10 @@ fn read(x: *Commands) !Now {
     if (x.waiting) |key| x.pickAdded(scene, v, key);
     for (v.types()) |*t| if (t.canMake) {
         now.makes = std.hash.Wyhash.hash(now.makes, t.name.slice());
-    };
+    }
     for (try x.actions.topsOf(scene, v, picks)) |top| if (scene.components(W.Created).read(v, top) != null or scene.components(W.AddedCamera).read(v, top) != null) {
         now.made = true;
-    };
+    }
     return now;
 }
 
@@ -176,7 +176,7 @@ pub fn adding(x: *Commands, menu: Ui.View, comptime before: []const u8) void {
         const label = std.mem.concat(one.arena.allocator(), u8, &.{ before, one.label }) catch return one.drop();
         if (before.len > 0) label[before.len] = std.ascii.toLower(label[before.len]);
         menu.with(.{ .key = t.name, .icon = t.icon, .tip = t.help }).command(label, &.{}, .owned(one, Making.run, Making.drop));
-    };
+    }
 }
 
 /// A kind to add.

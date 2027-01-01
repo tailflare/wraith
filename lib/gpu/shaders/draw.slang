@@ -1,4 +1,4 @@
-// What we draw on a game's frame: our UI, and what's marked.
+// Our UI on a game's frame, and highlights
 
 #include "shared.slang"
 
@@ -10,14 +10,14 @@ Texture2D tex : register(t0);
 [[vk::binding(2)]]
 SamplerState smp : register(s0);
 
-// For targets blended in linear light, where much more shows through something dark
+// For blending in linear light, where more shows through dark colors
 float alphaFor(float4 c)
 {
     float dark = 1.0 - toLinear(1.0 - saturate(c.aaa)).x;
     return lerp(dark, c.a, saturate((max(c.r, max(c.g, c.b)) - 0.1) * 4.0));
 }
 
-// sRGB-encoded SDR to what the frame holds
+// Encodes sRGB SDR for the frame
 float4 convert(float4 c)
 {
     if (frame.output == Output.srgb)
@@ -56,7 +56,7 @@ float4 psList(PsIn i) : SV_Target
     return convert(i.col * tex.Sample(smp, i.uv));
 }
 
-// For what's marked
+// For highlights
 [shader("pixel")]
 float4 psFlat() : SV_Target
 {

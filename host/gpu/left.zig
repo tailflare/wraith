@@ -1,11 +1,11 @@
-//! For tests of what a frame's passes leave, and which draws wrote its pixels.
+//! Test helpers for what a frame's passes wrote, and which draws wrote its pixels.
 
 const std = @import("std");
 const os = @import("lib_os");
 const gpu = @import("lib_gpu");
 const root = @import("root.zig");
 
-/// The first pixel of what `handle` had as `f`'s `pass` ended. Each copy can be had once.
+/// As `pass` ended. Each copy can only be read once.
 pub fn left(device: anytype, copies: anytype, f: *const root.Frame, pass: usize, handle: u64) !u32 {
     _ = root.ours.enter();
     defer _ = root.ours.leave();
@@ -21,7 +21,7 @@ pub fn left(device: anytype, copies: anytype, f: *const root.Frame, pass: usize,
     return std.mem.readInt(u32, got.pixels[0..4], .little);
 }
 
-/// What's in `x`, once it's been sent.
+/// Call once `x` has been sent.
 pub fn read(device: anytype, x: *gpu.Shared) !gpu.Read {
     if (!x.isReady()) {
         const at = if (@TypeOf(device) == *gpu.vulkan.Device) try device.send(&.{}) else try device.send();
@@ -34,10 +34,10 @@ pub fn read(device: anytype, x: *gpu.Shared) !gpu.Read {
     return reader.read(std.testing.allocator, std.testing.allocator, x);
 }
 
-/// Pixels of a target 70 by 6, the last two past it.
+/// Pixels in a 70 by 6 target. The last two are outside it.
 pub const spots = [_][2]u32{ .{ 0, 0 }, .{ 39, 1 }, .{ 39, 2 }, .{ 40, 5 }, .{ 69, 5 }, .{ 70, 0 }, .{ 0, 6 } };
 
-/// Which are written by draws of: the top two rows, the left 40 columns behind that, all in front, and all as near.
+/// Written by drawing the top two rows, the left 40 columns behind them, everything in front, and everything at the same depth.
 pub const wrote = [_][]const bool{
     &.{ true, true, false, false, false, false, false },
     &.{ false, false, true, false, false, false, false },
@@ -45,7 +45,7 @@ pub const wrote = [_][]const bool{
     &.{ false, false, false, false, false, false, false },
 };
 
-/// Whether each of `f`'s draws wrote each of `at`, in targets of `size`. One with none in `wanted` can't be told.
+/// Checks which of the pixels `at` each of `f`'s draws wrote. An empty list in `wanted` means the draw can't be recorded.
 pub fn expectSpots(device: anytype, lists: *gpu.Lists, f: *const root.Frame, size: [2]u32, at: []const [2]u32, wanted: []const []const bool, entries: ?u32) !void {
     const testing = std.testing;
     _ = root.ours.enter();
@@ -70,7 +70,7 @@ pub fn expectSpots(device: anytype, lists: *gpu.Lists, f: *const root.Frame, siz
             }
             try testing.expectEqual(size, c.spots.size);
             try testing.expectEqual(wanted[draw][n], its.isSet(c.spots.draw));
-        };
+        }
         try testing.expectEqual(wanted.len, draw);
     }
 }

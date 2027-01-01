@@ -1,5 +1,3 @@
-//! Threads of our own, and this one: its id, and sleeping.
-
 const std = @import("std");
 const builtin = @import("builtin");
 const atomic = @import("lib_atomic");
@@ -11,27 +9,26 @@ const Native = sys.Win32.System.Native;
 const F = sys.Win32.Foundation;
 const Information = sys.Win32.System.SystemInformation;
 
-/// Stack size for our threads, as the game's default can be too small. No more than needed, as it takes space near the game's code.
+/// The game's default can be too small. No bigger, as it takes space near the game's code.
 pub const stack_reserve: usize = if (builtin.cpu.arch == .x86) 2 << 20 else 4 << 20;
 
 /// Joined or detached once.
 pub const Thread = struct {
     handle: F.HANDLE,
 
-    /// Waits for it to end.
     pub fn join(t: Thread) void {
         _ = Threading.WaitForSingleObject(t.handle, Threading.INFINITE);
         t.detach();
     }
 
-    /// False if it's still running after `ms`. Else it's joined.
+    /// False if still running, else it's joined.
     pub fn joinWithin(t: Thread, ms: u32) bool {
         if (Threading.WaitForSingleObject(t.handle, ms) != .WAIT_OBJECT_0) return false;
         t.detach();
         return true;
     }
 
-    /// What it's waiting on a drive for fails, if it is.
+    /// Fails any disk I/O it's blocked on.
     pub fn cancelIo(t: Thread) void {
         _ = sys.Win32.System.IO.CancelSynchronousIo(t.handle);
     }
@@ -41,8 +38,7 @@ pub const Thread = struct {
     }
 };
 
-/// Runs `function(ctx)` on a new thread. `ctx` is a pointer or `{}`, and `name` shows in debuggers.
-/// The stack is committed as it's used, unlike `std.Thread`'s. Safe under the loader lock, as it doesn't wait for the start.
+/// `ctx` is a pointer or `{}`. Commits stack as it's used, unlike `std.Thread`. Safe in the loader lock, as it doesn't wait for the start.
 pub fn spawn(comptime name: []const u8, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) error{SystemResources}!Thread {
     const C = @TypeOf(ctx);
     const Entry = struct {
@@ -56,16 +52,15 @@ pub fn spawn(comptime name: []const u8, ctx: anytype, comptime function: fn (@Ty
     const param: ?*anyopaque = if (C == void) null else @ptrCast(ctx);
     const handle = Threading.CreateThread(null, stack_reserve, Entry.run, param, .{ .STACK_SIZE_PARAM_IS_A_RESERVATION = true }, null);
     const t: Thread = .{ .handle = sys.opt(handle) orelse return error.SystemResources };
-    // It does without, if it can't have one
+    // The name is optional
     _ = Threading.SetThreadDescription(t.handle, std.unicode.utf8ToUtf16LeStringLiteral(name));
     return t;
 }
 
-/// Threads made by `spawn`, or that `enlist`, by their id's hash. Not thread-local, as hooks ask before a new thread has any.
+/// Our threads, by a hash of their id. Not thread-local, as hooks ask before a new thread has any.
 var spawned: [1024 + reach]atomic.Value(u32) = @splat(.init(0));
 const reach = 16;
 
-/// A thread's place among ours.
 pub const Enlisted = struct {
     slot: ?*atomic.Value(u32),
 
@@ -74,30 +69,30 @@ pub const Enlisted = struct {
     }
 };
 
-/// Has this thread be one of ours, if `spawn` didn't make it, until it leaves.
+/// Makes this thread ours until it leaves, if `spawn` didn't.
 pub fn enlist() Enlisted {
     return .{ .slot = list(currentId()) };
 }
 
-/// Null with no room left, and then it isn't known as ours.
+/// Null without room, and then it isn't known as ours.
 fn list(id: u32) ?*atomic.Value(u32) {
     for (near(id)) |*slot| if (slot.load(.monotonic) == 0 and slot.cmpxchgStrong(0, id, .acq_rel, .monotonic) == null) return slot;
     return null;
 }
 
 fn near(id: u32) *[reach]atomic.Value(u32) {
-    // Windows' ids are multiples of 4
+    // Ids are multiples of 4
     return spawned[(id >> 2) % (spawned.len - reach) ..][0..reach];
 }
 
-/// Whether this thread's ours, from `spawn` or `enlist`.
+/// From `spawn` or `enlist`.
 pub fn isOurs() bool {
     const id = currentId();
     for (near(id)) |*slot| if (slot.load(.monotonic) == id) return true;
     return false;
 }
 
-/// Ends this thread with no DLL or TLS callbacks, which can crash in a game that isn't set up yet. Leaks what they'd free.
+/// No DLL or TLS callbacks, which can crash before the game is set up. Leaks what they'd free.
 pub fn endQuietly(code: u32) noreturn {
     const id = currentId();
     for (near(id)) |*slot| if (slot.load(.monotonic) == id) slot.store(0, .release);
@@ -105,7 +100,7 @@ pub fn endQuietly(code: u32) noreturn {
     unreachable;
 }
 
-/// What `sleepMs` calls, like `time.counter`.
+/// Called by `sleepMs`. Like `time.counter`.
 pub var sleep: atomic.Value(*const fn (u32, i32) callconv(.winapi) u32) = .init(realSleep);
 
 pub fn realSleep(ms: u32, _: i32) callconv(.winapi) u32 {
@@ -113,12 +108,12 @@ pub fn realSleep(ms: u32, _: i32) callconv(.winapi) u32 {
     return 0;
 }
 
-/// Blocks this thread, for polling when there's nothing to wait on.
+/// For polling, with nothing to wait on.
 pub fn sleepMs(ms: u32) void {
     _ = sleep.load(.monotonic)(ms, 0);
 }
 
-/// Blocks this thread for exactly `ns`, asleep for all but the end.
+/// Sleeps, then spins at the end.
 pub fn waitNanos(ns: u64) void {
     // How late the timer can be
     const early = std.time.ns_per_ms;
@@ -140,32 +135,31 @@ pub fn sleepNanos(ns: u64) void {
     _ = Threading.WaitForSingleObject(h, Threading.INFINITE);
 }
 
-/// Lets another ready thread run first.
 pub fn yield() void {
     _ = Threading.SwitchToThread();
 }
 
-/// Whether this one's loading or unloading a DLL. It can't wait for others, as they'd wait for it to load one.
+/// Then it can't wait for others, as they may need to load one.
 pub fn isInLoader() bool {
-    // `LoadOwner` in the TEB's `SameTebFlags`, from before the lock's taken
+    // `LoadOwner` in `SameTebFlags`, set before the lock is taken
     const flags: *align(1) const u16 = @ptrFromInt(@intFromPtr(std.os.windows.teb()) + if (@sizeOf(usize) == 8) 0x17ee else 0xfca);
     if (flags.* & 0x1000 != 0) return true;
     return @intFromPtr(std.os.windows.peb().LoaderLock.OwningThread) == currentId();
 }
 
 pub fn currentId() u32 {
-    // From the TEB, so it's no call a game could have hooked
+    // From the TEB, as a game could hook the call
     return std.os.windows.GetCurrentThreadId();
 }
 
-/// The start address of a thread, or this one for null. 0 if unknown.
+/// Null for this thread. 0 if unknown.
 pub fn startOf(handle: ?F.HANDLE) usize {
     var start: usize = 0;
     const status = Native.NtQueryInformationThread(handle orelse Threading.GetCurrentThread(), .ThreadQuerySetWin32StartAddress, &start, @sizeOf(usize), null);
     return if (status == F.STATUS_SUCCESS) start else 0;
 }
 
-/// The name the process gave it, else `Main` for the exe's first thread, else empty. Only allocates the result, so it's safe while other threads are frozen.
+/// Unnamed, `Main` for the exe's first thread, else empty. Only allocates the result, so it's safe with threads frozen.
 pub fn nameOf(a: std.mem.Allocator, id: u32) error{OutOfMemory}![]u8 {
     const h = sys.opt(Threading.OpenThread(.{ .THREAD_QUERY_INFORMATION = true, .THREAD_QUERY_LIMITED_INFORMATION = true }, F.FALSE, id)) orelse return &.{};
     defer _ = F.CloseHandle(h);
@@ -192,26 +186,25 @@ fn nameIn(a: std.mem.Allocator, h: F.HANDLE) error{OutOfMemory}![]u8 {
     return if (startOf(h) == entry) a.dupe(u8, "Main") else &.{};
 }
 
-/// Whether this thread has thread-locals. Windows' loader threads never do, and others don't until they've started.
+/// Windows' loader threads never do, and others not until they've started.
 pub fn hasLocals() bool {
     const at: *const volatile usize = @ptrCast(&std.os.windows.teb().ThreadLocalStoragePointer);
     return at.* != 0;
 }
 
-/// The top of this thread's stack, or its fiber's.
+/// Or its fiber's.
 pub fn stackBase() usize {
     return @intFromPtr(std.os.windows.teb().NtTib.StackBase);
 }
 
-/// This process's threads, one after another. `deinit` it.
 pub const Each = struct {
     last: F.HANDLE = sys.none(F.HANDLE),
 
     pub const Found = struct {
-        /// Where it started. 0 if that can't be told.
+        /// 0 if unknown.
         start: usize,
 
-        /// The used part of its stack, or its fiber's. Empty if it's ending.
+        /// The used part, or its fiber's. Empty if it's ending.
         stack: struct { start: usize, len: usize },
     };
 
@@ -241,7 +234,7 @@ pub const Each = struct {
         /// From `nameOf`.
         name: []u8,
 
-        /// How long it's run on a CPU, in nanoseconds, and been there, in milliseconds.
+        /// CPU time in nanoseconds, and age in milliseconds.
         cpu: u64,
         age: u64,
         priority: i32,
@@ -265,7 +258,7 @@ pub const Each = struct {
         };
     }
 
-    /// 100 ns each.
+    /// In 100 ns.
     fn ticksOf(t: F.FILETIME) u64 {
         return (@as(u64, t.dwHighDateTime) << 32) | t.dwLowDateTime;
     }
@@ -276,7 +269,7 @@ pub const Each = struct {
     }
 };
 
-/// A depth counter per thread. Avoids thread-locals, as games and drivers use almost all the slots.
+/// Per-thread depth. Not thread-local, as games and drivers use almost all the slots.
 pub const Count = struct {
     slots: [64]Slot = @splat(.{}),
 
@@ -286,7 +279,7 @@ pub const Count = struct {
         return if (c.mine()) |s| s.count else 0;
     }
 
-    /// The count after. Past 64 threads at once it's always 1.
+    /// The new count. Always 1 past 64 threads.
     pub fn enter(c: *Count) u32 {
         const s = c.mine() orelse for (&c.slots) |*s| {
             if (s.thread.load(.monotonic) == 0 and s.thread.cmpxchgStrong(0, currentId(), .acquire, .monotonic) == null) break s;
@@ -295,7 +288,6 @@ pub const Count = struct {
         return s.count;
     }
 
-    /// The count after.
     pub fn leave(c: *Count) u32 {
         const s = c.mine() orelse return 0;
         s.count -= 1;
@@ -416,7 +408,7 @@ const tests = struct {
             if (at -% f.stack.start >= f.stack.len) continue;
             seen.* = true;
             if (seen == &both[0]) try std.testing.expectEqual(image, @import("module.zig").containingBase(f.start));
-        };
+        }
         try std.testing.expectEqual([2]bool{ true, true }, both);
     }
 };

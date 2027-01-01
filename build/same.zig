@@ -1,4 +1,4 @@
-//! Fails with its third argument unless the files its first two name hold the same.
+//! Fails with its third argument if the first two files differ.
 
 const std = @import("std");
 

@@ -17,14 +17,14 @@ const gpa = usage.heap.named("render");
 
 thing: Things.Thing,
 
-/// Only the first, unless it's a whole cube.
+/// Only the first is set, unless it's a whole cube.
 of: [6]?*Views.View,
 
 pub fn create(things: *Things, source: Views.Source) error{ OutOfMemory, Closing }!W.TextureView {
     return createOf(things, &.{source});
 }
 
-/// Of one or six, which are its from here, even if it fails.
+/// Owns `views`, one or six, even if it fails.
 pub fn createWith(things: *Things, views: []const *Views.View) error{ OutOfMemory, Closing }!W.TextureView {
     var of: [6]?*Views.View = @splat(null);
     for (views, of[0..views.len]) |x, *to| to.* = x;
@@ -56,14 +56,13 @@ fn first(v: *const TextureView) *Views.View {
     return v.of[0].?;
 }
 
-/// Null if it isn't a whole cube.
 fn sides(v: *const TextureView) ?[6]*Views.View {
     var out: [6]*Views.View = undefined;
     for (v.of, &out) |of, *to| to.* = of orelse return null;
     return out;
 }
 
-/// It's only drawn while a window shows it, so there's nothing to stop.
+/// Nothing to stop, as it's only drawn while a window shows it.
 fn end(_: *Things.Thing) void {}
 
 fn destroy(t: *Things.Thing) void {
@@ -86,7 +85,7 @@ pub fn info(v: *TextureView) skry.Opt(W.ViewInfo) {
             side.ask();
             all = false;
         }
-    };
+    }
     const x = if (all) of.take() orelse return .none else return .none;
     defer x.release();
     const w = &x.of;
@@ -101,7 +100,7 @@ pub fn draw(v: *TextureView, on: Ui.Draw, at: math.Vec2f, size: math.Vec2f, look
 pub fn drawCube(v: *TextureView, on: Ui.Draw, at: math.Vec2f, size: math.Vec2f, look: W.ImageEdit, how: W.CubeLook, sharp: bool) void {
     if (!(size.x > 0 and size.y > 0)) return;
     var shown: Views.ShownCube = .{ .sides = v.sides() orelse return, .look = lookOf(look), .how = cubeOf(&how, size, look.isFlipped), .sharp = sharp };
-    // It's drawn as big as it is there
+    // The cube is rendered at `size`, so nothing is scaled
     on.picture(.from(&shown), at, size, 0xFFFFFFFF, true);
 }
 
@@ -134,7 +133,7 @@ pub fn range(v: *TextureView) skry.Opt(W.ViewRange) {
     var least: [4]f32 = @splat(std.math.inf(f32));
     var most: [4]f32 = @splat(-std.math.inf(f32));
     var all = true;
-    // Each is asked for
+    // Ask for every side
     for (v.of) |of| {
         const r = (of orelse break).getTold(.range).range orelse {
             all = false;

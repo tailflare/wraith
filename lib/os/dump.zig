@@ -10,7 +10,6 @@ const Threading = sys.Win32.System.Threading;
 
 pub const Error = error{ Unavailable, CantOpenProcess, BadPath, CantOpenFile, DumpFailed };
 
-/// An exception in the dumped process, which the dump stops at.
 pub const At = struct {
     thread: u32,
 
@@ -18,7 +17,7 @@ pub const At = struct {
     pointers: usize,
 };
 
-/// `pid` into `path`.
+/// Dumps `pid` to `path`.
 pub fn writeOf(a: std.mem.Allocator, pid: u32, path: []const u8) Error!void {
     const process = sys.opt(Threading.OpenProcess(.{ .PROCESS_QUERY_INFORMATION = true, .PROCESS_VM_READ = true }, sys.of(false), pid)) orelse return error.CantOpenProcess;
     defer _ = F.CloseHandle(process);
@@ -52,7 +51,7 @@ const tests = struct {
         defer a.free(path);
         const cmd = (try processes.envAlloc(a, "ComSpec")).?;
         defer a.free(cmd);
-        // It says when it's running, then waits on the pipe till it's killed
+        // Says when it's running, then waits to be killed
         var both = try pipe.pair(a);
         defer both.ours.deinit();
         defer both.theirs.close();

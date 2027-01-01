@@ -1,4 +1,4 @@
-//! What an OpenGL game makes, until it's deleted. A shader is known by its program.
+//! What an OpenGL game makes, until it's deleted. Shaders are listed by their program.
 
 const std = @import("std");
 const Gl = @import("opengl").OpenGL;
@@ -26,7 +26,7 @@ const procOf = calls.procOf;
 const targetOf = Bindings.targetOf;
 const Wgl = os.sys.Win32.Graphics.OpenGL;
 
-/// The context last looked at.
+/// The last context hooked.
 known: os.atomic.Value(usize) = .init(0),
 
 asks: Asks = .{},
@@ -34,18 +34,17 @@ makes: Makes = .{},
 uses: Uses,
 programs: Programs,
 
-/// Its textures, as they're listed and replaced.
+/// For listing and replacing.
 seen: Textures,
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
 names: StringPool,
 
-/// What compiled shaders given to the driver are, as it won't give them back.
+/// Code of precompiled shaders, as the driver won't give it back.
 binaries: std.hash_map.Auto(u32, *Shaders.Code) = .empty,
 
-/// Programs that are deleted once nothing has them current.
 leaving: std.ArrayList(u32) = .empty,
 
 const Asks = hook.Group(*Recorder, root.hooking, .{
@@ -94,7 +93,6 @@ const Makes = hook.Group(*Recorder, root.hooking, .{
     .glDeleteProgramsARB = Of("glDeleteProgramsARB", goneAssembly),
 });
 
-/// What the game can also call one of ours by.
 const older = .{
     .{ "glTexImage3DEXT", "glTexImage3D" },
     .{ "glTexSubImage3DEXT", "glTexSubImage3D" },
@@ -143,7 +141,7 @@ pub fn init(a: std.mem.Allocator) Recorder {
     return .{ .seen = seen, .programs = .init(a), .uses = .init(a), .names = .init(a) };
 }
 
-/// What `opengl32.dll`, at `base`, has itself.
+/// Hooks the functions `opengl32.dll`, at `base`, exports.
 pub fn find(r: *Recorder, base: usize) void {
     inline for (Asks.names) |name| if (os.module.findExport(base, name)) |at| r.asks.find(r, name, at);
     inline for (Makes.names) |name| if (comptime isExported(name)) if (os.module.findExport(base, name)) |at| r.makes.find(r, name, at);
@@ -155,13 +153,13 @@ pub fn enter(r: *Recorder) void {
     r.makes.enter(r);
 }
 
-/// Until `enter`, and forgets what it knows.
+/// Unhooks until `enter`, and forgets what it knows.
 pub fn leave(r: *Recorder) void {
     _ = r.asks.leave();
     _ = r.makes.leave();
     r.uses.dropClock();
     r.forget();
-    // What's found and bound is looked for again
+    // So functions and bindings are looked up again
     r.known.store(0, .release);
 }
 
@@ -176,7 +174,7 @@ fn forget(r: *Recorder) void {
     r.leaving.clearRetainingCapacity();
 }
 
-/// False if a call never left.
+/// False if a call is stuck.
 pub fn close(r: *Recorder) bool {
     var is_clear = r.asks.close();
     if (!r.makes.close()) is_clear = false;
@@ -193,12 +191,12 @@ pub fn close(r: *Recorder) bool {
     return true;
 }
 
-/// Each frame, on the thread that shows it, with the game's `context` current.
+/// Called each frame on the thread that shows it, with the game's `context` current.
 pub fn step(r: *Recorder, context: usize) void {
     if (r.known.swap(context, .acq_rel) != context) {
-        // Ours went with the last one
+        // Our textures went with the last context
         r.seen.replaced.letGo(false);
-        // Those it asked for before Wraith came
+        // Functions the game looked up before Wraith attached
         inline for (Makes.names) |name| if (comptime !isExported(name)) r.makes.find(r, name, @intFromPtr(procOf(name)));
         inline for (Uses.names) |name| if (comptime !isExported(name)) r.uses.find(name, @intFromPtr(procOf(name)));
         r.uses.moved(context);
@@ -212,27 +210,27 @@ pub fn step(r: *Recorder, context: usize) void {
     r.seen.endFrame();
 }
 
-/// Every one it's seen, in `a`. Any thread.
+/// Allocated with `a`. Any thread.
 pub fn listShaders(r: *Recorder, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenShader {
     return r.programs.list(a);
 }
 
-/// A shader's, by its hash, for the caller to drop. Null if it wasn't recorded.
+/// The caller drops it.
 pub fn findCode(r: *Recorder, hash: u64) ?*Shaders.Code {
     return r.programs.shaders.find(hash);
 }
 
-/// The game's context is only used on its own thread, as ours is.
+/// Nothing to do: the game's context is only used on its own thread, and so is ours.
 pub fn hold(_: *Recorder) void {}
 
 pub fn carryOn(_: *Recorder) void {}
 
-/// Any it makes another way needs one of these first.
+/// Every other way to make a context needs one of these first.
 fn madeContext(r: *Recorder, _: anytype, context: Wgl.HGLRC) void {
     if (os.sys.opt(context) != null and !root.isOurs()) r.seen.saw_device.store(true, .monotonic);
 }
 
-/// The game asked where one is, usually before it calls it at all.
+/// The game looked up a function, usually before its first call to it.
 fn asked(r: *Recorder, a: anytype, found: anytype) void {
     const at = @intFromPtr(found orelse return);
     if (calls.isMissing(at) or root.isOurs()) return;
@@ -242,7 +240,7 @@ fn asked(r: *Recorder, a: anytype, found: anytype) void {
     inline for (older) |pair| if (std.mem.eql(u8, name, pair[0])) return r.findOne(pair[1], at);
 }
 
-/// Some are in both.
+/// Some names are in both groups.
 fn findOne(r: *Recorder, comptime name: []const u8, at: usize) void {
     if (comptime Makes.has(name)) r.makes.find(r, name, at);
     if (comptime Uses.has(name)) r.uses.find(name, at);
@@ -250,12 +248,11 @@ fn findOne(r: *Recorder, comptime name: []const u8, at: usize) void {
 
 // Textures
 
-/// The one that's bound for `t`.
 fn boundAt(t: *const Bindings.Target) u32 {
     return integer(t.binding);
 }
 
-/// Its first level, given `size`. A 1D array's second, and a 2D array's third, is its layers.
+/// `size` is the first level's. A 1D array's height and a 2D array's depth are its layers.
 fn whatOf(r: *Recorder, handle: u64, t: *const Bindings.Target, size: [3]u32, format: u32) W.SeenTexture {
     const layers: u32 = switch (t.target) {
         Gl.GL_TEXTURE_1D_ARRAY => size[1],
@@ -274,14 +271,14 @@ fn whatOf(r: *Recorder, handle: u64, t: *const Bindings.Target, size: [3]u32, fo
     };
 }
 
-/// `args` from `at` on, as far as `dims`.
+/// `dims` numbers of `args`, starting at `at`.
 fn sizeAt(comptime dims: usize, comptime at: usize, args: anytype) [3]u32 {
     var out: [3]u32 = @splat(1);
     inline for (0..dims) |i| out[i] = @intCast(@max(args[at + i], 0));
     return out;
 }
 
-/// `glTexImage*`, whose size is at `at` and pixels at `pixels`.
+/// `glTexImage*`, with the size at argument `at` and the pixels at `pixels`.
 fn sized(comptime dims: usize, comptime at: usize, comptime pixels: usize) fn (*Recorder, anytype, void) void {
     return struct {
         fn heard(r: *Recorder, a: anytype, _: void) void {
@@ -308,7 +305,7 @@ fn level(r: *Recorder, target: u32, number: i32, format: u32, size: [3]u32, give
         if (given) r.seen.wrote(handle);
         return;
     }
-    // The smallest can come first
+    // The smallest level can come first
     var whole = size;
     const dims: usize = switch (t.target) {
         Gl.GL_TEXTURE_1D, Gl.GL_TEXTURE_1D_ARRAY => 1,
@@ -320,7 +317,7 @@ fn level(r: *Recorder, target: u32, number: i32, format: u32, size: [3]u32, give
     it.levels = @as(u32, by) + 1;
     if (had) |x| if (std.meta.eql(x[0].size, it.size)) {
         it.levels = @max(it.levels, x[0].levels);
-    };
+    }
     it.writes = @intFromBool(given);
     r.note(it);
 }
@@ -329,7 +326,7 @@ fn note(r: *Recorder, it: W.SeenTexture) void {
     if (!root.isDrivers(r.seen.a)) r.seen.sized(it);
 }
 
-/// `glTexStorage*` and multisampled ones, whose second is its levels or samples.
+/// `glTexStorage*` and multisampled textures, whose second argument is the levels or samples.
 fn stored(comptime dims: usize, comptime second: enum { levels, bound }) fn (*Recorder, anytype, void) void {
     return struct {
         fn heard(r: *Recorder, a: anytype, _: void) void {
@@ -341,7 +338,7 @@ fn stored(comptime dims: usize, comptime second: enum { levels, bound }) fn (*Re
     }.heard;
 }
 
-/// As `stored`, for a texture given by name.
+/// Like `stored`, for a texture given by name.
 fn storedNamed(comptime dims: usize, comptime has_levels: bool) fn (*Recorder, anytype, void) void {
     return struct {
         fn heard(r: *Recorder, a: anytype, _: void) void {
@@ -353,7 +350,7 @@ fn storedNamed(comptime dims: usize, comptime has_levels: bool) fn (*Recorder, a
     }.heard;
 }
 
-/// What `texture` is, if the driver can be asked by name.
+/// Null if the driver can't be asked by name.
 fn targetNamed(texture: u32) ?*const Bindings.Target {
     var target: i32 = 0;
     (procOf("glGetTextureParameteriv") orelse return null)(texture, Gl.GL_TEXTURE_TARGET, &target);
@@ -368,7 +365,6 @@ fn deepenedNamed(r: *Recorder, a: anytype, _: void) void {
     r.deepen(a[0]);
 }
 
-/// It has all its levels now.
 fn deepen(r: *Recorder, texture: u32) void {
     const what, _ = r.seen.describe(texture) orelse return;
     const most = @max(what.size.width, what.size.height, what.depth, 1);
@@ -376,7 +372,7 @@ fn deepen(r: *Recorder, texture: u32) void {
     r.seen.wrote(texture);
 }
 
-/// To what's drawn into, with the texture at `at`.
+/// Attached to a framebuffer, with the texture at argument `at`.
 fn attached(comptime at: usize) fn (*Recorder, anytype, void) void {
     return struct {
         fn heard(r: *Recorder, a: anytype, _: void) void {
@@ -397,7 +393,7 @@ pub fn sliceOf(first: ?*u32, count: i32) []const u32 {
     return if (first) |p| @as([*]const u32, @ptrCast(p))[0..@intCast(@max(count, 0))] else &.{};
 }
 
-/// Whether it's known, noting one that was made before Wraith came. As ours.
+/// Adds a texture made before Wraith attached. False if unknown. Call marked as ours.
 pub fn see(r: *Recorder, texture: u32) bool {
     if (texture == 0) return false;
     if (r.seen.knows(texture)) return true;
@@ -405,14 +401,14 @@ pub fn see(r: *Recorder, texture: u32) bool {
     return r.seen.knows(texture);
 }
 
-/// Asks the driver, which can only be of one that's bound or by newer names.
+/// Asks the driver, which needs the texture bound or newer functions that take a name.
 fn describe(r: *Recorder, texture: u32) void {
     const place = r.uses.bindings.placeOf(texture);
     const t = if (place) |p| targetOf(p.target).? else targetNamed(texture) orelse return;
     const theirs = boundAt(t);
     gl("glBindTexture")(t.target, texture);
     defer gl("glBindTexture")(t.target, theirs);
-    // A cube's is of its faces
+    // A cube is asked about through its faces
     const face: u32 = if (t.target == Gl.GL_TEXTURE_CUBE_MAP) Gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X else t.target;
     const ask = struct {
         fn ask(of: u32, at: i32, name: u32) u32 {
@@ -422,7 +418,7 @@ fn describe(r: *Recorder, texture: u32) void {
         }
     }.ask;
     const size = [3]u32{ ask(face, 0, Gl.GL_TEXTURE_WIDTH), @max(ask(face, 0, Gl.GL_TEXTURE_HEIGHT), 1), if (r.uses.bindings.version >= 12) @max(ask(face, 0, Gl.GL_TEXTURE_DEPTH), 1) else 1 };
-    // Only named so far
+    // It only has a name so far
     if (size[0] == 0) return;
     var it = r.whatOf(texture, t, size, ask(face, 0, Gl.GL_TEXTURE_INTERNAL_FORMAT));
     const most = switch (t.target) {
@@ -440,7 +436,7 @@ fn isDepth(format: u32) bool {
     };
 }
 
-/// The formats games mostly use. Any other's its number, as OpenGL has many names for most.
+/// The formats games use most. Others are shown by number, as OpenGL has many names for most.
 const formats = .{
     "GL_RGB",                                 "GL_RGBA",                          "GL_RGB8",                          "GL_RGBA8",                         "GL_SRGB8",                               "GL_SRGB8_ALPHA8",
     "GL_RGB5_A1",                             "GL_RGBA4",                         "GL_RGB565",                        "GL_RGB10_A2",                      "GL_R11F_G11F_B10F",                      "GL_RGB9_E5",
@@ -455,16 +451,16 @@ const formats = .{
 
 const Name = @FieldType(W.SeenTexture, "format");
 
-/// Lasts as long as this does.
+/// Valid as long as this is.
 pub fn nameOf(r: *Recorder, format: u32) Name {
     inline for (formats) |name| if (format == @field(Gl, name)) return .from(name[3..]);
-    // How many channels, as OpenGL 1 had it
+    // OpenGL 1 gave the number of channels
     if (format <= 4) return .from(([_][]const u8{ "", "1", "2", "3", "4" })[format]);
     var buf: [16]u8 = undefined;
     return r.intern(std.fmt.bufPrint(&buf, "0x{X}", .{format}) catch unreachable);
 }
 
-/// Lasts as long as this does.
+/// Valid as long as this is.
 pub fn intern(r: *Recorder, name: []const u8) Name {
     r.lock.lock();
     defer r.lock.unlock();
@@ -516,16 +512,15 @@ fn linked(r: *Recorder, a: anytype, _: void) void {
 
 const stage_count = std.enums.values(W.ShaderStage).len;
 
-/// Asks the driver for its shaders, which it has as long as they're attached.
+/// Asks the driver for the program's shaders, which it has while they're attached.
 fn describeProgram(r: *Recorder, program: u32) !void {
     const a = r.seen.a;
     const get = procOf("glGetAttachedShaders") orelse return;
     const about = procOf("glGetShaderiv") orelse return;
     var count: i32 = 0;
     (procOf("glGetProgramiv") orelse return)(program, Gl.GL_ATTACHED_SHADERS, &count);
-    // Deleted, or made before Wraith came
+    // Shaders deleted, or the program was made before Wraith attached
     if (count <= 0) return r.programs.put(program, &.{.{ .stage = null, .code = null }});
-    // A stage can be of several
     const shaders = try a.alloc(u32, @intCast(count));
     defer a.free(shaders);
     get(program, count, &count, &shaders[0]);
@@ -551,13 +546,12 @@ fn describeProgram(r: *Recorder, program: u32) !void {
         p.* = .{ .stage = stage, .code = if (c.items.len == 0) null else try r.programs.shaders.take(c.items) };
         made += 1;
     }
-    // From here it drops them itself
+    // From here the program drops them
     const all = parts[0..made];
     made = 0;
     return r.programs.put(program, if (all.len == 0) &.{.{ .stage = null, .code = null }} else all);
 }
 
-/// What `shader` was compiled from, after what `out` has.
 fn addCode(r: *Recorder, out: *std.ArrayList(u8), shader: u32) !void {
     {
         r.lock.lock();
@@ -575,7 +569,7 @@ fn addCode(r: *Recorder, out: *std.ArrayList(u8), shader: u32) !void {
     out.items.len -= to.len - @as(usize, @intCast(std.math.clamp(len, 0, size)));
 }
 
-/// Its stages aren't told, only that it's this one.
+/// A loaded binary, whose stages we can't tell.
 fn loadedProgram(r: *Recorder, a: anytype, _: void) void {
     const code = r.programs.shaders.take(bytesOf(a[2] orelse return, a[3])) catch return;
     r.stays(a[0]);
@@ -593,7 +587,7 @@ fn madeProgram(r: *Recorder, a: anytype, program: u32) void {
     r.programs.put(program, &.{.{ .stage = stageOf(a[0]), .code = code }}) catch {};
 }
 
-/// One that's current stays until it isn't.
+/// A current program stays until it isn't current.
 fn goneProgram(r: *Recorder, a: anytype, _: void) void {
     if (a[0] == 0) return;
     if (gone: {
@@ -606,14 +600,13 @@ fn goneProgram(r: *Recorder, a: anytype, _: void) void {
     }) r.programs.gone(a[0]);
 }
 
-/// Another has its number now.
+/// A new program has this number, so don't forget it later.
 fn stays(r: *Recorder, program: u32) void {
     r.lock.lock();
     defer r.lock.unlock();
     if (std.mem.findScalar(u32, r.leaving.items, program)) |i| _ = r.leaving.swapRemove(i);
 }
 
-/// Those that aren't current anymore.
 fn forgetPrograms(r: *Recorder) void {
     r.lock.lock();
     defer r.lock.unlock();
@@ -627,7 +620,7 @@ fn forgetPrograms(r: *Recorder) void {
     }
 }
 
-/// Has the program known, with what it samples. An assembly one's bound for `target`. As ours.
+/// Adds the program and what it samples. An assembly program must be bound for `target`. Call marked as ours.
 pub fn seeProgram(r: *Recorder, handle: u64, target: u32) !void {
     if (handle == 0) return;
     if (r.programs.knows(handle) == .no) {
@@ -662,7 +655,7 @@ fn madeAssembly(r: *Recorder, a: anytype, _: void) void {
     r.programs.put(Programs.assembly + @as(u64, @intCast(program)), &.{.{ .stage = assemblyStage(a[0]), .code = code }}) catch {};
 }
 
-/// Of the one that's bound for `target`.
+/// For the assembly program bound for `target`.
 fn describeAssembly(r: *Recorder, handle: u64, target: u32) !void {
     const a = r.seen.a;
     var len: i32 = 0;

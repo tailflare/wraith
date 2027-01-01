@@ -19,7 +19,6 @@ pub const count = 4;
 /// Before an instruction runs, or just after one uses the memory. The CPU can't watch only reads.
 pub const When = enum(u2) { execute = 0b00, write = 0b01, access = 0b11 };
 
-/// What one register's on.
 pub const On = struct {
     address: usize,
 
@@ -46,7 +45,7 @@ pub const On = struct {
     }
 };
 
-/// The most of `size` bytes from `address` one register covers.
+/// How many of the `size` bytes one register can cover.
 pub fn lengthFor(address: usize, size: usize) u8 {
     var len: u8 = @sizeOf(usize);
     while (len > 1) : (len /= 2) if (size >= len and address % len == 0) return len;
@@ -56,18 +55,16 @@ pub fn lengthFor(address: usize, size: usize) u8 {
 var lock: os.sync.Mutex = .{};
 var taken: [count]?On = @splat(null);
 
-// Read in the exception, which can't lock
+// Read in the exception handler, which can't lock
 var hearing: [count]atomic.Value(?*const On) = @splat(.init(null));
 
-/// What each was last set to, as a hit can still arrive while it's removed.
+/// The last address of each, as a hit can arrive after it's removed.
 var last: [count]atomic.Value(usize) = @splat(.init(0));
 
 var control: atomic.Value(usize) = .init(0);
 
-/// When they were last put on threads or taken off.
 var changed: atomic.Value(u64) = .init(0);
 
-/// Calls to `hit` under way.
 var calls: atomic.Value(u32) = .init(0);
 
 pub const Slot = u2;
@@ -90,7 +87,7 @@ pub fn take(on: On) error{ NoneFree, CantInstall }!Slot {
     return @intCast(i);
 }
 
-/// Once nothing's in its `hit`, so never from there.
+/// Waits for running `hit` calls, so never call this from one.
 pub fn release(slot: Slot) void {
     {
         lock.lock();
@@ -104,14 +101,13 @@ pub fn release(slot: Slot) void {
     exceptions.letGo();
 }
 
-/// How many are taken.
 pub fn inUse() u32 {
     lock.lock();
     defer lock.unlock();
     var n: u32 = 0;
     for (taken) |t| if (t != null) {
         n += 1;
-    };
+    }
     return n;
 }
 
@@ -120,7 +116,7 @@ pub fn settle() void {
     while (calls.load(.seq_cst) != 0) os.thread.yield();
 }
 
-/// Our thread that ticks them, while there are any.
+/// Calls `tick` while any register is taken.
 const ticking = struct {
     const every_ms = 20;
 
@@ -163,14 +159,14 @@ const ticking = struct {
     }
 };
 
-/// Applies them to new threads right away. Cheap if there aren't any.
+/// Sets the registers on new threads. Cheap if there are none.
 pub fn refresh() void {
     lock.lock();
     defer lock.unlock();
     apply();
 }
 
-/// Whether `e` was for one of them, which are told.
+/// Calls `hit` for each register that raised `e`.
 pub fn raised(e: *exceptions.Event) bool {
     var ours = false;
     for (0..count) |i| {
@@ -180,18 +176,18 @@ pub fn raised(e: *exceptions.Event) bool {
         if (at == 0 or at != last[i].load(.seq_cst)) continue;
         ours = true;
         e.debug.status &= ~bit;
-        // `release` waits for this, or it's seen it gone
+        // Either `release` waits for this, or we see the register is gone
         _ = calls.fetchAdd(1, .seq_cst);
         defer _ = calls.fetchSub(1, .seq_cst);
         const on = hearing[i].load(.seq_cst) orelse continue;
-        // Or it'd hit again when it continues
+        // Otherwise it hits again on continuing
         if (on.when == .execute) context.passOnce(e.ctx);
         if (!e.nested) on.hit(on.ctx, e);
     }
     return ours;
 }
 
-/// Whether `e` is a hit from before the thread's registers last changed. Unhandled, it would crash.
+/// `e` is from before the thread's registers last changed. Unhandled, it would crash.
 pub fn isLate(e: *const exceptions.Event) bool {
     if (e.debug.status & 0xF != 0) return false;
     for (&last) |*l| if (l.load(.seq_cst) == e.ip()) return true;
@@ -199,19 +195,19 @@ pub fn isLate(e: *const exceptions.Event) bool {
     return at != 0 and os.time.nanos() -| at < std.time.ns_per_s;
 }
 
-/// The registers a thread should have now, as one in an exception handler continues with its old ones.
+/// One in an exception handler would continue with its old registers.
 pub fn current() exceptions.DebugRegisters {
     var r: exceptions.DebugRegisters = .{ .control = control.load(.acquire) };
     for (&r.address, &last, 0..) |*a, *l, i| a.* = if ((r.control >> @intCast(i * 2)) & 1 != 0) l.load(.acquire) else 0;
     return r;
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn apply() void {
     var word: usize = 0;
     for (&taken, 0..) |*t, i| if (t.*) |on| {
         word |= on.control(i);
-    };
+    }
     if (word != control.load(.monotonic)) changed.store(os.time.nanos(), .seq_cst);
     control.store(word, .release);
     const now = current();
@@ -229,7 +225,7 @@ fn apply() void {
     }
 }
 
-/// The enable bits, and each one's type and length. The rest can have any value.
+/// The enable bits, types and lengths. Other bits can have any value.
 const meant: usize = 0xFFFF_00FF;
 
 fn set(thread: F.HANDLE, other: bool, now: *const exceptions.DebugRegisters) void {
@@ -242,7 +238,7 @@ fn set(thread: F.HANDLE, other: bool, now: *const exceptions.DebugRegisters) voi
     if (other and Threading.SuspendThread(thread) == std.math.maxInt(u32)) return;
     defer if (other) {
         _ = Threading.ResumeThread(thread);
-    };
+    }
     ctx.ContextFlags = context.debug_flags;
     now.put(&ctx);
     _ = Debug.SetThreadContext(thread, &ctx);
@@ -329,7 +325,7 @@ const tests = struct {
         try testing.expect(isLate(&e));
         e.debug.status = 1;
         try testing.expect(!isLate(&e));
-        // Anywhere else only just after they've changed
+        // Elsewhere, a hit is only late just after a change
         context.setIpOf(&cpu, 0x1000);
         context.write(&ctx, &cpu);
         e.debug.status = 0;

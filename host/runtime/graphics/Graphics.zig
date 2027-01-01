@@ -508,7 +508,7 @@ fn settle(g: *Graphics, things: ?*Things, device: ?*const W.Frame) void {
             }
             d.thing.unref();
         } else if (device) |x| if (!d.attached) d.tell(.{ .attach = x });
-    };
+    }
 }
 
 /// Takes `things`' ended renderers off the list.

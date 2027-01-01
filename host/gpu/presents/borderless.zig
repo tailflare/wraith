@@ -8,7 +8,6 @@ const presents = @import("root.zig");
 const log = std.log.scoped(.presents);
 const sys = os.sys;
 
-/// `api`'s namespace.
 fn Of(comptime api: presents.Api) type {
     return switch (api) {
         .d3d8 => sys.Win32.Graphics.Direct3D8,
@@ -17,7 +16,7 @@ fn Of(comptime api: presents.Api) type {
     };
 }
 
-/// Makes `params` windowed, and its window, else `focus`, borderless at that size. False if unchanged.
+/// Makes `params` windowed, and its window, or else `focus`, borderless at that size. False if unchanged.
 pub fn rewrite(comptime api: presents.Api, params: *Of(api).D3DPRESENT_PARAMETERS, focus: ?window.Handle) bool {
     const D = Of(api);
     if (sys.ok(params.Windowed) or !presents.fullscreen.get().borderless) return false;
@@ -30,14 +29,14 @@ pub fn rewrite(comptime api: presents.Api, params: *Of(api).D3DPRESENT_PARAMETER
         params.BackBufferFormat = .D3DFMT_X8R8G8B8;
         const vsync = params.FullScreen_PresentationInterval != D.D3DPRESENT_INTERVAL_IMMEDIATE;
         params.FullScreen_PresentationInterval = 0;
-        // Windowed, only this swap effect waits for vsync, which some games are paced by
+        // In a window only this swap effect waits for vsync, which some games use for pacing
         if (vsync and params.MultiSampleType == .D3DMULTISAMPLE_NONE) {
             params.SwapEffect = .D3DSWAPEFFECT_COPY_VSYNC;
             params.BackBufferCount = 1;
         }
     } else switch (params.BackBufferFormat) {
         .D3DFMT_X8R8G8B8, .D3DFMT_A8R8G8B8 => {},
-        // Others take converting, which not every device does
+        // Other formats need converting, which not every device does
         else => params.BackBufferFormat = .D3DFMT_UNKNOWN,
     }
     _ = window.makeBorderless(w, params.BackBufferWidth, params.BackBufferHeight, .{});

@@ -1,4 +1,4 @@
-//! Makes the shortest unique signature for an address, or for code pointing to it. What changes between builds is `??`.
+//! The shortest unique signature for an address, or code pointing to it. Bytes that change between builds are `??`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,13 +19,13 @@ pub const Options = struct {
     /// Shorter ones match by chance after an update.
     min_len: usize = 3,
 
-    /// The minimum number of fixed bytes, as those make it unique.
+    /// Fixed bytes make it unique.
     min_fixed: usize = 0,
 
-    /// Longest it tries, since longer ones break sooner.
+    /// Longer signatures break sooner.
     max_len: usize = 256,
 
-    /// Code pointing at it to try. Past that, the first ones found.
+    /// References to try. Past that, only the first found.
     max_refs: usize = 2000,
 
     /// On x86, also match code with the address in it, like `push offset text`. For finding uses, not signatures.
@@ -36,7 +36,6 @@ pub const Options = struct {
 
     cancel: ?Cancel = null,
 
-    /// How many addresses were tried, to show progress.
     progress: ?*Atomic(u32) = null,
 };
 
@@ -50,7 +49,6 @@ pub const Found = struct {
     /// Null bytes are wildcards.
     pattern: []const ?u8,
 
-    /// Where it matches.
     at: usize,
 
     /// Empty when it's at the address itself.
@@ -60,10 +58,10 @@ pub const Found = struct {
     places: usize,
 };
 
-/// Past this many matches, scans again with a longer pattern instead of saving them.
+/// Past this many, scans again with a longer pattern.
 const max_hits = 4096;
 
-/// `code` is a module's code as it sits at `base`. Null if nothing unique fits.
+/// `code` is a module's code as loaded at `base`. Null if nothing unique fits.
 pub fn make(arena: std.mem.Allocator, code: []const u8, base: usize, target: usize, options: Options) !?Found {
     const refs = try references(arena, code, base, target, options);
     var starts: std.ArrayList(usize) = .empty;
@@ -87,13 +85,12 @@ pub fn make(arena: std.mem.Allocator, code: []const u8, base: usize, target: usi
             .resolve = if (direct) &.{} else &.{.rip},
             .places = starts.items.len,
         };
-        // Nothing beats the shortest possible
         if (len == options.min_len) break;
     }
     return best;
 }
 
-/// Code that points at `target`, in order. Skips conditional branches, they're rarely wanted.
+/// In order. Skips conditional branches, which are rarely wanted.
 pub fn references(arena: std.mem.Allocator, code: []const u8, base: usize, target: usize, options: Options) ![]usize {
     var out: std.ArrayList(usize) = .empty;
     if (code.len < 5) return out.items;
@@ -115,7 +112,7 @@ pub fn references(arena: std.mem.Allocator, code: []const u8, base: usize, targe
     return out.items;
 }
 
-/// Where the instruction holding a 4-byte field at `q` starts, if it points at `target`.
+/// `q` is a 4-byte field. Null if it doesn't point at `target`.
 fn startOf(code: []const u8, base: usize, q: usize, target: usize, immediates: bool, mode: insn.Mode) ?usize {
     // `fild [x]` without its first byte is `add eax, x`
     if (immediates and mode == .x86) if (startOf(code, base, q, target, false, mode)) |s| return s;
@@ -123,7 +120,7 @@ fn startOf(code: []const u8, base: usize, q: usize, target: usize, immediates: b
     while (back <= @min(q, insn.max_len - 4)) : (back += 1) {
         const s = q - back;
         if (!pointsAt(code, base, s, back, target, immediates, mode)) continue;
-        // Take its prefixes too, like REX.W. Branches have none, so a byte before one isn't theirs
+        // With prefixes like REX.W. Branches have none, so the byte before isn't theirs
         const flow = (insn.layoutIn(code[s..@min(code.len, s + insn.max_len)], mode) catch unreachable).flow;
         if (flow == .call or flow == .jump) return s;
         var start = s;
@@ -134,7 +131,7 @@ fn startOf(code: []const u8, base: usize, q: usize, target: usize, immediates: b
     return null;
 }
 
-/// Whether the instruction at `start` points to `target`, or contains it on x86.
+/// On x86, true if it has the address in it too.
 pub fn refersAt(code: []const u8, base: usize, start: usize, target: usize) bool {
     if (start < base or start - base >= code.len) return false;
     const s = start - base;
@@ -152,7 +149,7 @@ fn pointsAt(code: []const u8, base: usize, s: usize, field_offset: usize, target
         if (f.offset == field_offset and f.size == 4) break true;
     } else false;
     if (!has_field) return false;
-    // x86 code also has plain addresses, like `push offset text` or `mov eax, offset text`
+    // x86 also uses absolute addresses, like `push offset text`
     if (immediates and mode == .x86 and std.mem.readInt(u32, bytes[field_offset..][0..4], .little) == target) return true;
     const to = insn.toStaticAddressIn(bytes, base + s, mode) catch return false;
     return to == target;
@@ -165,7 +162,7 @@ fn isLegacyPrefix(b: u8) bool {
     };
 }
 
-/// Adds instructions from `start` until the pattern is unique. Null at `limit`, a function's end or bad code.
+/// Adds instructions until the pattern is unique. Null at `limit`, the function's end or bad code.
 fn grow(arena: std.mem.Allocator, code: []const u8, counts: *const [256]u32, start: usize, options: Options, limit: usize, buf: []?u8, hits: *std.ArrayList(usize)) !?usize {
     var n: usize = 0;
     var pos = start;
@@ -208,7 +205,7 @@ fn fixedIn(p: pattern.Pattern) usize {
     return n;
 }
 
-/// Collects matches, searching for the rarest byte. False if there are too many.
+/// Searches for the pattern's rarest byte. False if there are too many.
 fn collect(arena: std.mem.Allocator, code: []const u8, counts: *const [256]u32, p: pattern.Pattern, hits: *std.ArrayList(usize)) !bool {
     hits.clearRetainingCapacity();
     var anchor: usize = 0;
@@ -239,7 +236,7 @@ pub const Made = struct {
     found: Found,
 };
 
-/// For this process. Scans the module's code as it was before any hooks, if there's a copy.
+/// Scans the module's code from before hooks, if there's a copy.
 pub fn forAddress(arena: std.mem.Allocator, target: usize, options: Options) !?Made {
     const module = try Module.containing(target);
     const section = try os.module.codeAt(module.base, target) orelse return error.NoCode;
@@ -345,7 +342,7 @@ const tests = struct {
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
         const c = code();
-        // The first mov, nothing calls it and it matches the others
+        // Nothing calls the first mov, and it matches others
         try testing.expectEqual(null, try make(arena.allocator(), &c, base, base, .{}));
     }
 
@@ -354,7 +351,6 @@ const tests = struct {
         defer arena.deinit();
         const target = @intFromPtr(&uniqueCode);
         const made = (try forAddress(arena.allocator(), target, .{})).?;
-        // Found where it says, and the sig gets back to it
         try testing.expectEqual(target, try made.sig.locate("made").unwrap());
     }
 

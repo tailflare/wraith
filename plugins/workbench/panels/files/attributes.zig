@@ -109,7 +109,7 @@ fn arguments(a: std.mem.Allocator, part: *const W.SyntaxPart, p: Place, value: ?
             its.name = .from(nameAt(p.of, i));
         }
         try out.append(a, its);
-    };
+    }
     if (was == null) if (value) |v| try out.append(a, .{ .name = .from(if (p.at == out.items.len and !anyNamed(out.items)) "" else p.name), .value = v });
     return out.items;
 }
@@ -163,7 +163,7 @@ fn list(a: std.mem.Allocator, to: []const u8) error{OutOfMemory}![]const u8 {
             try out.append(a, letter);
         }
         try out.append(a, '"');
-    };
+    }
     try out.appendSlice(a, " }");
     return out.items;
 }

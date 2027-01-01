@@ -69,7 +69,7 @@ fn load(_: void) void {
     const switched = sys.ok(Contexts.ActivateActCtx(sys.none(F.HANDLE), &cookie));
     defer if (switched) {
         _ = Contexts.DeactivateActCtx(0, cookie);
-    };
+    }
     run() catch |err| return log(.OPEN_ALWAYS, "Wraith didn't load: {t}", .{err});
     log(.OPEN_ALWAYS, "{s}", .{if (EntryGate.timedOut()) "Wraith loaded, but the game didn't wait for it" else "Wraith loaded"});
 }

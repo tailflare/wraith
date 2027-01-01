@@ -5,10 +5,10 @@ const atomic = @import("lib_atomic");
 const sys = @import("sys.zig");
 const Performance = sys.Win32.System.Performance;
 
-/// Counts per second, fixed since boot: 0 until first read.
+/// Per second. 0 until read.
 var frequency: atomic.Value(u64) = .init(0);
 
-/// The functions used to read the counter and ticks. Set these when hooking them for the game, so our own reads skip the hook.
+/// How we read time. Set when hooking them for the game, so our reads skip the hook.
 pub var counter: atomic.Value(*const fn (*i64) callconv(.winapi) i32) = .init(realCounter);
 pub var tick_count: atomic.Value(*const fn () callconv(.winapi) u64) = .init(realTicks);
 
@@ -21,7 +21,7 @@ pub fn realTicks() callconv(.winapi) u64 {
     return sys.Win32.System.SystemInformation.GetTickCount64();
 }
 
-/// Nanoseconds since boot, for timing and deadlines.
+/// Since boot, for timing and deadlines.
 pub fn nanos() u64 {
     var f = frequency.load(.monotonic);
     if (f == 0) {
@@ -36,14 +36,13 @@ pub fn nanos() u64 {
     return @intCast(@as(u128, c) * std.time.ns_per_s / f);
 }
 
-/// Milliseconds since boot, as window messages have them, though theirs are 32 bits.
+/// Since boot, as in window messages, though theirs are 32 bits.
 pub fn ticks() u64 {
     return tick_count.load(.monotonic)();
 }
 
 pub const Local = struct { year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8, millisecond: u16 };
 
-/// The day and the time on it where the player is.
 pub fn local() Local {
     var now: sys.Win32.Foundation.SYSTEMTIME = undefined;
     sys.Win32.System.SystemInformation.GetLocalTime(&now);
@@ -60,7 +59,7 @@ pub fn unix() i64 {
     return ofFile(now);
 }
 
-/// `at`, from `unix`, in local time.
+/// `at` is from `unix`.
 pub fn localOf(at: i64) i64 {
     const n: u64 = @intCast(at * 10_000 + unix_start);
     var time: sys.Win32.Foundation.FILETIME = .{ .dwLowDateTime = @truncate(n), .dwHighDateTime = @intCast(n >> 32) };

@@ -220,7 +220,7 @@ pub fn deliver(i: *Input) void {
         for (i.observers.items) |h| i.tell(h, frame);
         for (events) |*e| if (e.input.to == .mode or e.input.to == .binding) if (i.owners.get(e.owner)) |h| {
             e.input.plugin = .from(h.thing.things.id);
-        };
+        }
         for (events) |*e| for ([_]Owner{ e.owner, e.also }) |owner| if (i.owners.get(owner)) |h| i.tell(h, frame);
     }
     for (i.telling.items) |h| {
@@ -279,7 +279,7 @@ fn onRouted(ctx: *anyopaque, e: *const Router.Event) void {
     if (e.owner == Router.ours) if (taking) |t| {
         t.* = e.input;
         return;
-    };
+    }
     i.queue.post(e.*);
 }
 
@@ -311,7 +311,7 @@ fn rebound(i: *Input) void {
     for (i.contexts.items) |c| if (c.enabled) for (c.bindings.items) |b| for (b.chords) |chord| {
         const at = chord.control.index();
         bits[at / 64] |= @as(u64, 1) << @intCast(at % 64);
-    };
+    }
     for (&i.bound, bits) |*word, v| word.store(v, .release);
 }
 
@@ -324,7 +324,7 @@ pub fn keysChanged(i: *Input) void {
         const now = c.thing.things.settings.store.keysOf(i.a, k) catch &.{};
         i.a.free(b.chords);
         b.chords = now;
-    };
+    }
     i.rebound();
 }
 
@@ -622,7 +622,7 @@ const Turn = struct {
         for ([_]?*Mode{ t.lost, t.got }, [_]bool{ false, true }) |who, has| if (who) |m| {
             m.changed.call(.{has});
             m.hearer.thing.unref();
-        };
+        }
     }
 };
 
@@ -656,7 +656,7 @@ fn listHolds(i: *Input, a: std.mem.Allocator) error{OutOfMemory}![]W.InputHold {
             for (c.bindings.items) |b| for (b.chords) |chord| {
                 if (chords.written().len > 0) chords.writer.writeAll(", ") catch return error.OutOfMemory;
                 chords.writer.print("{f}", .{chord}) catch return error.OutOfMemory;
-            };
+            }
             var h = blank;
             h.kind = .context;
             h.plugin = .from(try a.dupe(u8, c.thing.things.id));
@@ -718,7 +718,7 @@ fn settle(i: *Input) Turn {
     if (was) |m| if (std.mem.indexOfScalar(*Mode, i.modes.items, m) != null) {
         m.hearer.thing.ref();
         t.lost = m;
-    };
+    }
     if (best) |m| {
         m.hearer.thing.ref();
         t.got = m;
@@ -860,7 +860,7 @@ const Context = struct {
         try things.add(&c.thing);
         // UI ones first, then the newest
         var at: usize = 0;
-        if (!ui) while (at < i.contexts.items.len and i.contexts.items[at].ui) : (at += 1) {};
+        if (!ui) while (at < i.contexts.items.len and i.contexts.items[at].ui) : (at += 1) {}
         i.contexts.insertAssumeCapacity(at, c);
         return c;
     }
@@ -1053,7 +1053,7 @@ fn settleRumble(i: *Input, pad: u8) void {
     var newest: ?lib.Sender.Vibration = null;
     for (i.rumbles.items) |r| if (r.pad == pad) {
         newest = r.motors;
-    };
+    }
     _ = i.hooked.?.sender.rumble(pad, newest);
 }
 

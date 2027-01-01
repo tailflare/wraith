@@ -1,4 +1,4 @@
-//! Our state on a game's context, swapped for the game's while we draw. A D3D10 device allows D3D11 calls no other way.
+//! Our state on a game's context, swapped in while we draw. A D3D10 device allows D3D11 calls no other way.
 
 const os = @import("lib_os");
 const root = @import("../root.zig");
@@ -12,11 +12,11 @@ const State = @This();
 context: *D.ID3D11DeviceContext1,
 state: *D.ID3DDeviceContextState,
 
-/// Null where the game only draws on one thread. D3D10's can on any.
+/// Null where the game only draws on one thread. D3D10 games can draw on any.
 lock: ?*D.ID3D11Multithread,
 
 pub fn init(device: *D.ID3D11Device, context: *D.ID3D11DeviceContext) Failure!State {
-    // Windows 7's, without what keeps its state
+    // A plain Windows 7 can't swap state
     const newer = com.query(D.ID3D11Device1, device) orelse return error.Failed;
     defer com.release(newer);
     const of = com.query(D.ID3D11DeviceContext1, context) orelse return error.Failed;
@@ -35,7 +35,7 @@ pub fn deinit(s: *const State) void {
     com.release(s.context);
 }
 
-/// Gives the game's, for `leave`.
+/// Returns the game's state, for `leave`.
 pub fn enter(s: *const State) *D.ID3DDeviceContextState {
     if (s.lock) |l| l.Enter();
     var theirs: *D.ID3DDeviceContextState = undefined;
@@ -44,7 +44,7 @@ pub fn enter(s: *const State) *D.ID3DDeviceContextState {
 }
 
 pub fn leave(s: *const State, theirs: *D.ID3DDeviceContextState) void {
-    // Ours would hold its buffers
+    // Or ours would hold its buffers
     s.context.ClearState();
     s.context.SwapDeviceContextState(theirs, null);
     com.release(theirs);

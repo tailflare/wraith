@@ -1,4 +1,4 @@
-// For what D3D9 can't copy into a shared texture as it is. `FROM` is what it's in.
+// For what D3D9 can't copy into a shared texture directly. `FROM` is its type
 
 #include "shared.slang"
 
@@ -24,7 +24,7 @@ Place vsCorner(Corner v)
     return { float4(v.pos, 1), v.at };
 }
 
-// A level, for a target as big
+// Draws a level on a target of the same size
 [shader("pixel")]
 float4 psCopy(Place i) : SV_Target
 {

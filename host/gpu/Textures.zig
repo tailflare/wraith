@@ -1,4 +1,4 @@
-//! The textures a game has made, how it uses them, and what's shown in their place.
+//! The textures a game made, how it uses them, and what's shown in their place.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,49 +14,42 @@ const IUnknown = os.sys.Win32.System.Com.IUnknown;
 
 a: std.mem.Allocator,
 
-/// Frames shown.
 frame: Counter = .init(1),
 
-/// For what follows. Shared is enough for counting.
+/// Guards the fields below. A shared lock is enough for counting.
 lock: os.sync.RwLock = .{},
 
 all: std.hash_map.Auto(u64, Texture) = .empty,
 
-/// Of the last that was made.
 last_number: u64 = 0,
 
-/// Draws with each are counted.
 tells_draws: os.atomic.Value(bool) = .init(false),
 
-/// One with no references is being freed, as D3D12's are. D3D11's can still be bound.
+/// A texture with no references is being freed, as in D3D12. In D3D11 it can still be bound.
 is_counted: bool = false,
 
-/// Draws say what's used, as nothing's bound by itself, as with D3D12.
+/// Draws say which textures are used, as in D3D12, where none are bound separately.
 by_draw: bool = false,
 
-/// What's drawn into has its last row first, as with OpenGL.
+/// Targets have their last row first, as in OpenGL.
 draws_up: bool = false,
 
-/// What's shown in place of them.
 replaced: Replaced,
 
-/// The game's device was made with us there.
 saw_device: os.atomic.Value(bool) = .init(false),
 
-/// Goes up as one's found to be one or another.
 identified: Counter = .init(0),
 
-/// Whether they're replaced by what they are, so each has to be seen as it's filled.
+/// Textures are replaced by their id, so each has to be read once it's filled.
 pub var matching: os.atomic.Value(bool) = .init(false);
 
-/// The game's have their last row first, but for cubes.
+/// The game stores textures last row first, except cubes.
 pub var flipped: os.atomic.Value(bool) = .init(false);
 
-/// How often something's used.
 pub const Used = struct {
     times: Counter = .init(0),
 
-    /// The frame, 0 for never.
+    /// 0 for never.
     last: Counter = .init(0),
 
     /// This frame's, then the last one's.
@@ -69,7 +62,7 @@ pub const Used = struct {
         u.last.store(frame, .monotonic);
     }
 
-    /// 0 for this frame and the one before, as this one may only have begun.
+    /// 0 for the last two frames, as this one may have just begun.
     pub fn idle(u: *const Used, frame: u32) ?u32 {
         const last = u.last.load(.monotonic);
         return if (last == 0) null else frame -| last -| 1;
@@ -79,40 +72,38 @@ pub const Used = struct {
         u.last_draws.store(u.draws.swap(0, .monotonic), .monotonic);
     }
 
-    /// Null if they aren't counted.
     pub fn drawn(u: *const Used, is_told: bool) ?u32 {
         return if (is_told and root.counting.load(.monotonic)) u.last_draws.load(.monotonic) else null;
     }
 };
 
-/// Its counts are here, not in `what`.
+/// The counts are here, not in `what`.
 const Texture = struct {
     what: W.SeenTexture,
     used: Used = .{},
     writes: Counter,
 
-    /// Another made at its address has another.
+    /// Unique, as addresses are reused.
     number: u64,
 
-    /// What tells when it's freed, of its recorder's.
+    /// The recorder's object that reports when it's freed.
     notice: ?*anyopaque = null,
 
-    /// It can't be told when it's freed.
+    /// We can't tell when it's freed.
     unsure: bool = false,
 
     /// The frame it was made or last written in.
     changed: Counter,
 
-    /// What it was with `id_writes`, null if it couldn't be read.
+    /// Its id at `id_writes`. Null if it couldn't be read.
     id: ?W.TextureId = null,
 
     id_writes: ?u32 = null,
 
-    /// It was read late enough that it's surely filled.
+    /// It was read late enough to be surely filled.
     is_sure: bool = false,
 };
 
-/// One in `in`, for `Noticed` to tell of.
 pub const Listed = struct {
     in: *Textures,
     what: W.SeenTexture,
@@ -136,7 +127,6 @@ pub fn deinit(x: *Textures) void {
     x.all.deinit(x.a);
 }
 
-/// The game's frame is over.
 pub fn endFrame(x: *Textures) void {
     _ = x.frame.fetchAdd(1, .monotonic);
     if (!x.tells_draws.load(.monotonic) or !root.counting.load(.monotonic)) return;
@@ -146,7 +136,7 @@ pub fn endFrame(x: *Textures) void {
     while (it.next()) |t| t.used.endFrame();
 }
 
-/// One draw had these bound. 0 is none, and one can be there twice.
+/// Counts a draw for each of these. 0 is none, and one can come twice.
 pub fn drewWith(x: *Textures, bound: []const u64) void {
     if (!root.counting.load(.monotonic)) return;
     x.lock.lockShared();
@@ -160,7 +150,7 @@ pub fn drewWith(x: *Textures, bound: []const u64) void {
     }
 }
 
-/// Replaces any with the same handle, which has been freed. `writes` is how often it's been written so far.
+/// Replaces a freed one with the same handle. `writes` counts its writes.
 pub fn made(x: *Textures, what: W.SeenTexture) void {
     if (what.handle == 0) return;
     x.replaced.gone(what.handle);
@@ -169,13 +159,13 @@ pub fn made(x: *Textures, what: W.SeenTexture) void {
     x.all.put(x.a, what.handle, x.textureOf(what)) catch {};
 }
 
-/// Under `lock`.
+/// Needs `lock`.
 fn textureOf(x: *Textures, what: W.SeenTexture) Texture {
     x.last_number += 1;
     return .{ .what = what, .writes = .init(what.writes), .number = x.last_number, .changed = .init(x.frame.load(.monotonic)) };
 }
 
-/// Which texture is at `handle`. 0 if that can't be replaced.
+/// 0 if it can't be replaced.
 pub fn numberOf(x: *Textures, handle: u64) u64 {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -183,7 +173,7 @@ pub fn numberOf(x: *Textures, handle: u64) u64 {
     return if (whether(t) == .yes) t.number else 0;
 }
 
-/// As `made`, for one that can be given its size again, which keeps its counts.
+/// Like `made`, for a texture whose size can be set again. Keeps its counts.
 pub fn sized(x: *Textures, what: W.SeenTexture) void {
     if (what.handle == 0) return;
     x.lock.lock();
@@ -200,7 +190,7 @@ pub fn sized(x: *Textures, what: W.SeenTexture) void {
     } else entry.value_ptr.* = x.textureOf(what);
 }
 
-/// It has at least `levels`, for one that's given them one by one.
+/// For textures that get their levels one by one.
 pub fn deepen(x: *Textures, handle: u64, levels: u32) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -208,7 +198,6 @@ pub fn deepen(x: *Textures, handle: u64, levels: u32) void {
     t.what.levels = @max(t.what.levels, levels);
 }
 
-/// It's drawn into.
 pub fn isTarget(x: *Textures, handle: u64) void {
     {
         x.lock.lockShared();
@@ -222,7 +211,6 @@ pub fn isTarget(x: *Textures, handle: u64) void {
     t.what.target = true;
 }
 
-/// It's used as a cube.
 pub fn isCube(x: *Textures, handle: u64) void {
     {
         x.lock.lockShared();
@@ -249,7 +237,7 @@ pub fn gone(x: *Textures, handle: u64) void {
     _ = x.all.remove(handle);
 }
 
-/// All of them, as if they were freed.
+/// Forgets all textures, as if they were freed.
 pub fn forget(x: *Textures) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -258,7 +246,7 @@ pub fn forget(x: *Textures) void {
     x.all.clearRetainingCapacity();
 }
 
-/// `by` says when it's freed, or nothing does.
+/// Null if nothing reports when it's freed.
 pub fn watched(x: *Textures, handle: u64, by: ?*anyopaque) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -267,7 +255,7 @@ pub fn watched(x: *Textures, handle: u64, by: ?*anyopaque) void {
     t.unsure = by == null;
 }
 
-/// As `gone`, unless another's been made at the same address.
+/// Like `gone`, unless a new texture was made at the same address.
 pub fn freed(x: *Textures, handle: u64, by: *const anyopaque) void {
     {
         x.lock.lock();
@@ -281,7 +269,7 @@ pub fn freed(x: *Textures, handle: u64, by: *const anyopaque) void {
 
 pub const Replaceable = enum { yes, freed, not_flat };
 
-/// Whether something can be shown in place of it, which takes knowing when it's freed.
+/// Replacing needs knowing when it's freed.
 pub fn canReplace(x: *Textures, handle: u64) Replaceable {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -302,7 +290,6 @@ pub const Held = struct {
     }
 };
 
-/// Null if it's been freed, or that can't be told.
 pub fn hold(x: *Textures, handle: u64) ?Held {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -310,12 +297,11 @@ pub fn hold(x: *Textures, handle: u64) ?Held {
     if (t.unsure) return null;
     if (t.notice == null) return .{ .object = null };
     const object: *IUnknown = @ptrFromInt(@as(usize, @intCast(handle)));
-    // One being freed on another thread waits for the lock to say so
+    // A thread freeing it waits for the lock to report that
     if (object.AddRef() == 1 and x.is_counted) return null;
     return .{ .object = object };
 }
 
-/// False if it isn't known.
 pub fn used(x: *Textures, handle: u64) bool {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -324,7 +310,7 @@ pub fn used(x: *Textures, handle: u64) bool {
     return true;
 }
 
-/// Nothing for one that isn't known, like a buffer.
+/// Does nothing for an unknown one, like a buffer.
 pub fn wrote(x: *Textures, handle: u64) void {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -333,35 +319,31 @@ pub fn wrote(x: *Textures, handle: u64) void {
     t.changed.store(x.frame.load(.monotonic), .monotonic);
 }
 
-/// How often it's been written. Null for one that isn't known, like a buffer.
 pub fn writesOf(x: *Textures, handle: u64) ?u32 {
     x.lock.lockShared();
     defer x.lock.unlockShared();
     return (x.all.getPtr(handle) orelse return null).writes.load(.monotonic);
 }
 
-/// Whether `writes` has all that changes it.
 pub fn tellsWrites(what: *const W.SeenTexture) bool {
     return !what.target and !what.storage;
 }
 
-/// Whether its last row is first.
 pub fn isFlipped(x: *const Textures, what: *const W.SeenTexture) bool {
     if (!flipped.load(.monotonic)) return false;
     const is_cube = what.shape == .cube or (what.layers > 1 and what.layers % 6 == 0 and what.size.width == what.size.height);
     return !is_cube and (!what.target or x.draws_up);
 }
 
-/// A texture as it is now.
 pub const Version = struct { handle: u64, number: u64, writes: u32 };
 
-/// Frames without a write till one's taken as filled.
+/// Frames without a write until a texture counts as filled.
 const settled = 2;
 
-/// As `settled`, where writes aren't all seen, or are done some time after.
+/// Like `settled`, for when some writes aren't seen or happen later.
 const surely_settled = 60;
 
-/// Adds those that are filled and haven't been read since to `out`, if `isWanted`.
+/// Adds filled textures that weren't read since, if `isWanted`.
 pub fn listUnread(x: *Textures, a: std.mem.Allocator, out: *std.ArrayList(Version), ctx: anytype, comptime isWanted: fn (@TypeOf(ctx), *const W.SeenTexture) bool) error{OutOfMemory}!void {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -377,7 +359,6 @@ pub fn listUnread(x: *Textures, a: std.mem.Allocator, out: *std.ArrayList(Versio
     }
 }
 
-/// Null if it isn't known.
 pub fn describe(x: *Textures, handle: u64) ?struct { W.SeenTexture, Version } {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -385,7 +366,7 @@ pub fn describe(x: *Textures, handle: u64) ?struct { W.SeenTexture, Version } {
     return .{ t.what, .{ .handle = handle, .number = t.number, .writes = t.writes.load(.monotonic) } };
 }
 
-/// What was read of `at`, null if it can't be.
+/// `id` is null if it couldn't be read.
 pub fn identify(x: *Textures, at: Version, id: ?W.TextureId) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -393,7 +374,7 @@ pub fn identify(x: *Textures, at: Version, id: ?W.TextureId) void {
     if (t.number != at.number) return;
     t.id = id;
     t.id_writes = at.writes;
-    // The GPU does the rest's copies some time after they're noted
+    // In other cases the GPU makes the copies some time after they're recorded
     const is_seen = at.writes != 0 and x.tells_draws.load(.monotonic) and !x.by_draw;
     t.is_sure = is_seen or x.frame.load(.monotonic) -| t.changed.load(.monotonic) >= surely_settled;
     _ = x.identified.fetchAdd(1, .release);
@@ -403,7 +384,6 @@ fn idOf(t: *const Texture) ?W.TextureId {
     return if (t.id_writes == t.writes.load(.monotonic)) t.id else null;
 }
 
-/// Whether the texture `at` was of still has `id`.
 pub fn hasId(x: *Textures, at: Version, id: W.TextureId) bool {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -411,17 +391,15 @@ pub fn hasId(x: *Textures, at: Version, id: W.TextureId) bool {
     return t.number == at.number and std.meta.eql(idOf(t), id);
 }
 
-/// Adds those that have `id` and can be replaced to `out`.
 pub fn listWith(x: *Textures, a: std.mem.Allocator, out: *std.ArrayList(Version), id: W.TextureId) error{OutOfMemory}!void {
     x.lock.lockShared();
     defer x.lock.unlockShared();
     var it = x.all.valueIterator();
     while (it.next()) |t| if (whether(t) == .yes and std.meta.eql(idOf(t), id)) {
         try out.append(a, .{ .handle = t.what.handle, .number = t.number, .writes = t.writes.load(.monotonic) });
-    };
+    }
 }
 
-/// In `a`.
 pub fn list(x: *Textures, a: std.mem.Allocator) error{OutOfMemory}![]W.SeenTexture {
     x.lock.lockShared();
     defer x.lock.unlockShared();
@@ -496,7 +474,6 @@ const tests = struct {
         flipped.store(true, .monotonic);
         defer flipped.store(false, .monotonic);
         try testing.expect(x.isFlipped(&flat) and !x.isFlipped(&target) and !x.isFlipped(&cube));
-        // One D3D12 doesn't say is a cube
         cube = flat;
         cube.layers = 6;
         try testing.expect(!x.isFlipped(&cube));
@@ -520,7 +497,6 @@ const tests = struct {
         try testing.expectEqual(2, t.writes);
         try testing.expectEqual(1, t.uses);
         try testing.expectEqual(1, t.idle.get());
-        // Another at the same address
         x.made(.{ .handle = 16, .shape = .cube, .size = .{ .width = 8, .height = 8 } });
         try testing.expectEqual(0, (try x.list(a))[0].uses);
         x.gone(16);

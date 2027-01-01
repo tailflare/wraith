@@ -112,7 +112,7 @@ pub fn deinit(g: *GameFiles) bool {
     var clear = true;
     for (&s.hooks.values) |*h| if (h.swap(null, .acq_rel)) |x| {
         if (!x.destroy()) clear = false;
-    };
+    }
     if (!clear) return false;
     active.store(null, .release);
     g.state = null;
@@ -392,7 +392,7 @@ const tests = struct {
         defer if (!done) {
             _ = g.deinit();
             _ = hook.deinit();
-        };
+        }
         try testing.expect(g.isHooked());
         const r = &g.state.?.record;
 

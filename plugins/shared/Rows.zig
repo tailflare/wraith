@@ -170,7 +170,7 @@ pub fn Rows(comptime Row: type) type {
                 const to = try within.getOrPut(a, row.under);
                 if (!to.found_existing) to.value_ptr.* = .empty;
                 try to.value_ptr.append(a, row);
-            };
+            }
             for (flat.items) |row| if (!there.contains(row.under)) s.place(&within, row, 0);
         }
 
@@ -230,7 +230,7 @@ pub fn Rows(comptime Row: type) type {
                 if (@hasDecl(Row, "part")) if (row.part(column)) |part| {
                     ui.with(.{ .grow = 1 }).bar(part);
                     continue;
-                };
+                }
                 if (@hasDecl(Row, "put")) if (row.put(column, ui)) continue;
                 ui.with(.{ .tip = .from(if (@hasDecl(Row, "tip")) row.tip(column, s.said.allocator()) else ""), .tone = row.tone(column), .icon = .from(if (@hasDecl(Row, "icon")) row.icon(column) else "") }).text(row.text(column, s.said.allocator()));
             }

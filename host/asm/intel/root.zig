@@ -118,7 +118,7 @@ pub const Mnemonic = struct {
     }
 };
 
-/// Names get looked up when assembling.
+/// Names are looked up when assembling.
 pub const Value = struct {
     name: ?[]const u8 = null,
     offset: i64 = 0,
@@ -129,7 +129,7 @@ pub const Value = struct {
 };
 
 pub const Mem = struct {
-    /// In bytes. 0 means work it out.
+    /// In bytes. 0 is automatic.
     size: u16 = 0,
 
     segment: ?Register = null,
@@ -173,7 +173,7 @@ pub const Instruction = struct {
 
     zeroing: bool = false,
 
-    /// Starts with a `wait`, as `fstsw` does over `fnstsw`
+    /// Like `fstsw`, unlike `fnstsw`
     waits: bool = false,
 
     operands: [max_operands]Operand = undefined,
@@ -257,7 +257,7 @@ pub const Mismatch = struct {
     }
 };
 
-/// Whether `code` disassembles to `expected`, like `cmp ecx, eax; cmovl ax, cx`, in any encoding. Returns its length, or null with `mismatch`.
+/// `code` disassembles to `expected`, in any encoding, like `cmp ecx, eax; cmovl ax, cx`. Returns its length, or null with `mismatch`.
 pub fn expectAt(gpa: std.mem.Allocator, expected: []const u8, code: []const u8, address: usize, resolver: ?Resolver, diagnostic: ?*Diagnostic, mismatch: *Mismatch) Error!?usize {
     var block: Block = .init(gpa);
     defer block.deinit();

@@ -27,7 +27,7 @@ const Tests = common.Tests;
 pub fn build(b: *std.Build) void {
     common.info = .read(b);
     const release = b.option(bool, "release", "Build what ships") orelse false;
-    // Its CPU named, else dependencies are built for this machine's, unlike the rest
+    // Name the CPU, or dependencies target this machine's
     const main: T = .{ .b = b, .target = b.standardTargetOptions(.{ .default_target = .{ .cpu_arch = .x86_64, .os_tag = .windows } }), .optimize = b.standardOptimizeOption(.{}), .release = release };
     const tests: Tests = .init(b);
     _ = b.step("dist", "Build the release's folders into zig-out/dist, and wraith-package into zig-out/tools");
@@ -39,7 +39,7 @@ pub fn build(b: *std.Build) void {
     const host: Layers = .init(.{ .b = b, .target = b.graph.host, .optimize = .debug }, v);
     v.shaders_compiled = v.compileShaders(b.addExecutable(.{ .name = "shaders", .root_module = host.t.module("build/shaders.zig", .{ .shared_shaders = host.shared.shaders, .wraith = host.api }) }));
     const layers: Layers = .init(main, v);
-    // Tested once, as they don't depend on the game's bitness
+    // Once, as bitness doesn't matter
     tests.add(&layers.shared.all());
     tests.add(&.{layers.tools()});
 
@@ -47,16 +47,16 @@ pub fn build(b: *std.Build) void {
     for (builtins) |id| {
         const folder = b.fmt("plugins/{s}", .{id});
         const to = b.fmt("bin/plugins/{s}", .{id});
-        // The plugin's `.skb` and those it's built with, for the site's reference
+        // For the site's reference
         const skb, const name = v.pluginSkb(folder);
         common.shipFolder(b, skb, to);
         const skb_name = b.fmt("{s}.skb", .{name});
         common.distStep(b).dependOn(&b.addInstallFileWithDir(skb.path(b, skb_name), .{ .custom = "dist/docs/api" }, skb_name).step);
-        // Skip folders that belong to something else
+        // Subfolders belong to something else
         for (common.filesIn(b, folder, ".skry")) |file| if (std.fs.path.dirname(file) == null) {
             common.shipFile(b, b.path(b.fmt("{s}/{s}", .{ folder, file })), to);
             shipped.append(b.allocator, b.fmt("{s}/{s}", .{ id, file })) catch @panic("out of memory");
-        };
+        }
     }
     common.onlySkry(b, "bin/plugins", shipped.items);
     common.shipFile(b, b.path("plugins/managed/wraith-clr.runtimeconfig.json"), "bin/plugins/managed");
@@ -85,14 +85,14 @@ pub fn build(b: *std.Build) void {
     } else compat.dependOn(&b.addFail("api-compat needs -Dlast").step);
     js.addTests(b, tests, typesTool(.{ .b = b, .target = b.graph.host, .optimize = .safe }, v, "js"), v.example.skb.path(b, "deps"));
 
-    // The installed `wraith.exe`, so it starts the daemon from beside it
+    // It starts the daemon next to it
     const run = std.Build.Step.Run.create(b, "run wraith");
     run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "wraith.exe" } });
     run.step.dependOn(b.getInstallStep());
     run.addPassthruArgs();
     run.stdio = .inherit;
     b.step("run", "Build and run wraith.exe. Pass arguments after --").dependOn(&run.step);
-    // What `wraith new` makes, built with the installed CLI and SDK
+    // Tests `wraith new`'s projects, using the installed SDK
     const new_test = b.addRunArtifact(b.addExecutable(.{ .name = "test-new", .root_module = b.createModule(.{ .root_source_file = b.path("tests/new/main.zig"), .target = b.graph.host }) }));
     new_test.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "wraith.exe" } });
     _ = new_test.addOutputDirectoryArg("projects");
@@ -105,7 +105,7 @@ pub fn build(b: *std.Build) void {
         common.ship(b, tool, b.fmt("bin/plugins/{s}", .{id}));
         tests.add(&.{tool.root_module});
     }
-    // How Wraith's UI looks, outside a game
+    // Shows Wraith's UI outside a game
     const demo_root = main.module("apps/ui-demo/main.zig", .{ .lib_imgui = layers.lib.imgui, .lib_ui = layers.lib.ui, .lib_math = layers.lib.math, .lib_gpu = layers.lib.gpu, .lib_os = layers.lib.os, .lib_picker = layers.lib.picker, .lib_view = layers.lib.view, .wraith_ui = layers.lib.ui_types });
     demo_root.addImport("shared_resources", layers.shared.resources);
     const demo = b.addRunArtifact(b.addExecutable(.{ .name = "ui-demo", .root_module = demo_root }));
@@ -116,19 +116,19 @@ pub fn build(b: *std.Build) void {
 
     const daemon_tests = addApp(layers, tests, "wraith-daemon", "apps/daemon/main.zig", "Wraith daemon").tested;
 
-    // The daemon's boot tests get each runtime, beside a fake game at its bitness
+    // Each runtime and a fake game of its bitness, for the daemon's tests
     const boot: Boot = .{ .files = b.addWriteFiles(), .options = b.addOptions() };
     installInGame(layers, tests, boot);
 
-    // A 64-bit daemon gets into 32-bit games with the 32-bit runtime, installed beside it
+    // 32-bit games need the 32-bit runtime too
     if (main.target.result.cpu.arch == .x86_64) installInGame(.init(main.x86(), v), tests, boot);
-    // What a plugin's built with, for the fake plugin's `deps`
+    // For the fake plugin's `deps`
     boot.options.addOptionPath("wraith_skb", v.example.skb.path(b, "deps/Wraith.skb"));
     daemon_tests.addImport("test_boot", boot.options.createModule());
     daemon_tests.addImport("lib_devices", layers.lib.devices);
 }
 
-/// Script language `id`'s types tool, `wraith-<id>-sdk.exe`, beside the plugin that runs it.
+/// `wraith-<id>-sdk.exe`, next to its runtime plugin.
 fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
     const b = t.b;
     const shared = t.module("shared/script/sdk.zig", .{ .skry_lang = v.dyn(t).lang });
@@ -137,10 +137,9 @@ fn typesTool(t: T, v: Skry, id: []const u8) *std.Build.Step.Compile {
     return b.addExecutable(.{ .name = b.fmt("wraith-{s}-sdk", .{id}), .root_module = root });
 }
 
-/// Plugins that ship with Wraith, each in `plugins/<id>`, its code `wraith-<id>_<arch>.dll`.
+/// Ship with Wraith. Each is `plugins/<id>`, built as `wraith-<id>_<arch>.dll`.
 const builtins = [_][]const u8{ "shell", "studio", "sounds", "workbench", "managed", "lua", "js" };
 
-/// An app into `bin`, and its tests, giving their module.
 const App = struct { exe: *std.Build.Step.Compile, tested: *std.Build.Module };
 
 fn addApp(l: Layers, tests: Tests, name: []const u8, path: []const u8, description: []const u8) App {
@@ -153,15 +152,15 @@ fn addApp(l: Layers, tests: Tests, name: []const u8, path: []const u8, descripti
     return .{ .exe = exe, .tested = tested };
 }
 
-/// The runtimes in one folder, each beside a fake game at its bitness, for the daemon's tests to boot.
+/// Runtimes and fake games, for the daemon's boot tests.
 const Boot = struct {
     files: *std.Build.Step.WriteFile,
 
-    /// `game_<arch>`, `game_dxgi_<arch>` and `fake_<arch>`, the paths of each game and of the fake plugin in Zig.
+    /// Paths: `game_<arch>`, `game_dxgi_<arch>` and `fake_<arch>`.
     options: *std.Build.Step.Options,
 };
 
-/// Installs what runs at the game's bitness: the runtime, helper and proxies. Boot tests get them too, with a fake game.
+/// The runtime, helper and proxies, at the game's bitness.
 fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
     const b = l.t.b;
     const arch = l.t.arch();
@@ -178,19 +177,19 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
     boot.options.addOptionPath(b.fmt("game_{s}", .{arch}), boot.files.addCopyFile(game.getEmittedBin(), b.fmt("game_{s}.exe", .{arch})));
     boot.options.addOptionPath(b.fmt("game_dxgi_{s}", .{arch}), boot.files.addCopyFile(game_dxgi.getEmittedBin(), b.fmt("game_dxgi_{s}.exe", .{arch})));
 
-    // Each `.def` in `apps/proxy/x64` is a proxy, and `x86` has the same
+    // Each `.def` is a proxy. `x86` has the same files
     for (common.filesIn(b, "apps/proxy/x64", ".def")) |def| {
         const dll = def[0 .. def.len - ".def".len];
         const file = b.fmt("wraith_{s}_{s}", .{ dll, arch });
         const proxy = l.t.library(file, l.proxy(dll));
-        // Keeps Windows' ordinals on its exports
+        // Same ordinals as Windows
         proxy.root_module.addObjectFile(b.path(b.fmt("apps/proxy/{s}/{s}.def", .{ arch, dll })));
         common.addResources(b, proxy, b.fmt("Wraith {s} proxy", .{dll}), null);
         common.ship(b, proxy, "bin/proxies");
         _ = boot.files.addCopyFile(proxy.getEmittedBin(), b.fmt("proxies/{s}.dll", .{file}));
     }
 
-    // Crash reports and dumps, from outside the game, at its bitness
+    // Writes crash reports from outside, at the game's bitness
     const helper = b.addExecutable(.{ .name = b.fmt("wraith-helper_{s}", .{arch}), .root_module = l.helper() });
     common.addResources(b, helper, "Wraith helper", b.path("shared/resources/wraith.manifest"));
     common.ship(b, helper, "bin/utils");
@@ -221,7 +220,7 @@ fn installInGame(l: Layers, tests: Tests, boot: Boot) void {
 
     for (l.lib.all()) |m| tests.addAs(m, .{ .alone = m == l.lib.window });
     const runtime_tests = l.runtime();
-    // .NET stays in a process for good, so plugins in Wraith's .NET are tested in another process
+    // .NET never unloads, so these get their own process
     const dotnet_tests = l.runtimeFrom("host/runtime/tests_dotnet.zig");
     const test_plugins = testPlugins(l, plugins, fake_zig, mono, fakeRuntime(l.t, "il2cpp", "GameAssembly"), dotnet);
     const clr_game = cs.dll(l.t, "tests/fakes/clr", "Game", "Assembly-CSharp", &.{});
@@ -252,21 +251,21 @@ fn fakeGame(l: Layers, name: []const u8, imports_dxgi: bool) *std.Build.Step.Com
     return game;
 }
 
-/// A fake C# runtime with a small game in it, `tests/fakes/<id>.zig`, as `name`.dll.
+/// A fake C# runtime with a small game: `tests/fakes/<id>.zig` as `name`.dll.
 fn fakeRuntime(t: T, id: []const u8, name: []const u8) *std.Build.Step.Compile {
     const m = t.module(t.b.fmt("tests/fakes/{s}.zig", .{id}), .{});
     m.link_libc = true;
     return t.library(name, m);
 }
 
-/// Plugins for the runtime's tests: the built-in ones, and a fake one in each language.
+/// The built-ins, and a fake in each language.
 fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *std.Build.Step.Compile, mono: *std.Build.Step.Compile, il2cpp: *std.Build.Step.Compile, dotnet: ?std.Build.LazyPath) *std.Build.Module {
     const b = l.t.b;
     const v = l.v;
     const options = b.addOptions();
     for (builtins, plugins) |id, p| options.addOptionPath(id, p.getEmittedBin());
     options.addOptionPath("zig", zig.getEmittedBin());
-    // What every fake's built with, for its `deps`
+    // For every fake plugin's `deps`
     options.addOptionPath("wraith_skb", v.example.skb.path(b, "deps/Wraith.skb"));
 
     // Found by name, so it needs its own folder
@@ -318,7 +317,7 @@ fn testPlugins(l: Layers, plugins: [builtins.len]*std.Build.Step.Compile, zig: *
     return options.createModule();
 }
 
-/// What the fake in C# is built with beside its project.
+/// Added to the fake C# plugin's project.
 fn fakeCs(v: Skry) [9]cs.File {
     return .{
         .{ "Fake.cs", v.b.path("tests/plugins/cs/Fake.cs") },

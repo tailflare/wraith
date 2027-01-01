@@ -1,8 +1,8 @@
 namespace Wraith;
 
-/// Limits the game's frame rate, with frames evenly apart in real time. Any thread.
+/// Limits the game's frame rate, with evenly spaced frames. Any thread.
 trait Pacing {
-    /// Until it's dropped. The lowest limit applies, the player's included. `fps` has to be above 0.
+    /// Until dropped. The lowest applies, the player's included. `fps` must be above 0.
     fn limit(fps: f64) ?Skry.Owned;
 
     /// The limit that applies, if any.
@@ -11,15 +11,15 @@ trait Pacing {
     /// Makes frames wait where the plugin says, not just before they're presented. The newest applies, until dropped.
     fn point() ?PacePoint;
 
-    /// With a limit, starts each frame as late as it can and still be on time, so its input is newer. Frames can be less even if the graphics card is slow. Until dropped. Does nothing while there's a `point`.
+    /// With a limit, starts each frame as late as it can, so its input is newer. Less even if the GPU is slow. Until dropped. Does nothing with a `point`.
     fn startLate() ?Skry.Owned;
 
-    /// Lets at most `frames` wait for the graphics card, from 1 to 3, for less input lag. The lowest applies, the player's included, until dropped. Only on D3D9, D3D10 and D3D11.
+    /// Lets at most `frames` wait for the GPU, from 1 to 3, for less input lag. The lowest applies, the player's included, until dropped. Only on D3D9, D3D10 and D3D11.
     fn queue(frames: u32) ?Skry.Owned;
 }
 
-/// Where a game's frames wait, for a game that's better held up somewhere else.
+/// Where frames wait, for games better held up somewhere else.
 trait PacePoint: Skry.Owned {
-    /// Holds up this thread till the next frame's time, if there's a limit. Call it once a frame, in a hook.
+    /// Holds up this thread until the next frame's time, if limited. Call once a frame, in a hook.
     fn wait() void;
 }

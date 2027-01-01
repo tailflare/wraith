@@ -1,4 +1,4 @@
-//! What a game's D3D8 or D3D9 device does, while it's counted, marked or taken.
+//! Follows a game's D3D8 or D3D9 device to count, mark or capture draws.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,7 +18,7 @@ const With = @import("../Taking.zig").With;
 const n = gpu.d3d9.n;
 const HRESULT = os.sys.Win32.Foundation.HRESULT;
 
-/// D3D8 has none, as it has no queries.
+/// Unused in D3D8, which has no queries.
 const Clock = gpu.d3d9.Clock;
 
 const Counter = os.atomic.Value(u32);
@@ -40,7 +40,7 @@ pub fn Uses(comptime which: api.Which) type {
         a: std.mem.Allocator,
         calls: Calls = .{},
 
-        /// The game's, once it's shown a frame, for the thread that does.
+        /// Set once a frame was shown. Only for the thread that shows frames.
         device: ?*IDevice = null,
 
         /// This frame's, then the last one's.
@@ -48,16 +48,15 @@ pub fn Uses(comptime which: api.Which) type {
 
         last_draws: Counter = .init(0),
 
-        /// It has none.
+        /// Always 0, as there's no compute.
         last_dispatches: Counter = .init(0),
 
-        /// What's marked is drawn with this.
+        /// Marked draws use this.
         flat: Marks.Flat = .{},
 
-        /// Its lock is for what follows too.
+        /// Its lock also guards the fields below.
         taking: Taking,
 
-        /// Its device's.
         direct: Direct = .{},
 
         const Direct = @import("../Direct.zig").Direct(Self, Taking, void);
@@ -107,7 +106,7 @@ pub fn Uses(comptime which: api.Which) type {
             return @typeInfo(@FieldType(I.VTable, name)).pointer.child;
         }
 
-        /// Hears of the game's calls, before each.
+        /// Runs `heard` before each call.
         fn Before(comptime I: type, comptime name: []const u8, comptime heard: anytype) type {
             return Around(@typeName(I) ++ name, FnOf(I, name), heard);
         }
@@ -145,7 +144,7 @@ pub fn Uses(comptime which: api.Which) type {
             return @alignCast(@fieldParentPtr("uses", u));
         }
 
-        /// False if a call never left.
+        /// False if a call is stuck.
         pub fn close(u: *Self) bool {
             if (!u.calls.close()) return false;
             u.taking.stop();
@@ -179,18 +178,18 @@ pub fn Uses(comptime which: api.Which) type {
             u.calls.enter(u);
         }
 
-        /// Where the DLL at `base` has the game name what it draws.
+        /// Hooks the functions in the DLL at `base` that games name draws with.
         pub fn findNames(u: *Self, base: usize) void {
             inline for (.{ "D3DPERF_BeginEvent", "D3DPERF_EndEvent" }) |name| if (os.module.findExport(base, name)) |at| u.calls.find(u, name, at);
         }
 
-        /// Each kind of texture is filled by its own.
+        /// Each kind of texture has its own unlock function.
         pub fn findUnlock(u: *Self, it: *X.ITexture) void {
             switch (it.GetType()) {
                 .D3DRTYPE_TEXTURE => {
                     const t: *X.IFlat = @ptrCast(it);
                     u.calls.find(u, "UnlockTexture", @intFromPtr(t.vtbl.UnlockRect));
-                    // By its levels too
+                    // It can also be filled through its levels
                     var level: *ISurface = undefined;
                     if (!com.ok(t.GetSurfaceLevel(0, &level))) return;
                     defer com.release(level);
@@ -206,9 +205,8 @@ pub fn Uses(comptime which: api.Which) type {
             u.calls.find(u, "UnlockSurface", @intFromPtr(surface.vtbl.UnlockRect));
         }
 
-        // Taking a frame
+        // Capturing a frame
 
-        /// As `Taking.start`.
         pub fn take(u: *Self, clock: ?*Clock, device: ?*Its.Device, with: With) gpu.Failure!bool {
             if (u.taking.isAny()) return false;
             u.forget();
@@ -218,21 +216,21 @@ pub fn Uses(comptime which: api.Which) type {
             return true;
         }
 
-        /// Nothing uses the clock or the device it's given from here.
+        /// Stops all use of the clock and device it was given.
         pub fn dropClock(u: *Self) void {
             u.taking.stop();
             _ = u.calls.leave();
             u.forget();
         }
 
-        /// What's been noted for a frame that isn't taken now.
+        /// Drops what was recorded for a frame no longer being captured.
         fn forget(u: *Self) void {
             u.taking.lock.lock();
             defer u.taking.lock.unlock();
             u.direct.clear(u.a);
         }
 
-        /// The frame that's being taken, if `device` is what shows it. Under `taking.lock`.
+        /// Null if `device` doesn't show the frame being captured. Needs `taking.lock`.
         fn directOf(u: *Self, device: *IDevice) ?*Direct {
             if (!u.taking.isOn() or u.device != device) return null;
             u.direct.frame = u.taking.frame orelse return null;
@@ -240,7 +238,7 @@ pub fn Uses(comptime which: api.Which) type {
         }
 
         pub fn copyOf(u: *Self, s: *Taking.Saving, _: void, t: *const W.DrawnTarget, why: *gpu.Unsupported) gpu.Error!*gpu.Shared {
-            // It's only for that one
+            // The device can only be used on that thread
             if (os.thread.currentId() != s.thread) return error.Failed;
             const held = u.of().seen.hold(t.handle) orelse return error.Failed;
             defer held.drop();
@@ -266,7 +264,7 @@ pub fn Uses(comptime which: api.Which) type {
             u.direct.pop(u.a);
         }
 
-        // What's drawn into
+        // Targets
 
         fn setsTarget(u: *Self, a: anytype) void {
             if (!root.counting.load(.monotonic)) return;
@@ -274,13 +272,12 @@ pub fn Uses(comptime which: api.Which) type {
             if (d.seeSurface(a[a.len - 1] orelse return)) |at| _ = d.seen.used(at.handle);
         }
 
-        /// Both at once, as D3D8 has it.
         fn setsTargets(u: *Self, a: anytype) void {
             if (!root.counting.load(.monotonic)) return;
             const d = u.of();
             for ([_]?*ISurface{ a[1], a[2] }) |surface| if (d.seeSurface(surface orelse continue)) |at| {
                 _ = d.seen.used(at.handle);
-            };
+            }
         }
 
         fn targetOf(d: *Recorder, surface: *ISurface, is_depth: bool) ?W.DrawnTarget {
@@ -300,7 +297,7 @@ pub fn Uses(comptime which: api.Which) type {
 
         const Targets = [most_targets + 1]W.DrawnTarget;
 
-        /// What's drawn into now, in `out`: its colors, its depth, or both.
+        /// The targets set now, written to `out`: colors, depth, or both.
         fn intoNow(d: *Recorder, device: *IDevice, out: *Targets, colors: bool, depth: bool) []const W.DrawnTarget {
             var count: usize = 0;
             if (colors) for (0..most_targets) |i| {
@@ -308,7 +305,7 @@ pub fn Uses(comptime which: api.Which) type {
                 defer com.release(surface);
                 out[count] = targetOf(d, surface, false) orelse continue;
                 count += 1;
-            };
+            }
             var surface: *ISurface = undefined;
             if (depth and com.ok(device.GetDepthStencilSurface(&surface))) {
                 defer com.release(surface);
@@ -320,9 +317,8 @@ pub fn Uses(comptime which: api.Which) type {
             return out[0..count];
         }
 
-        // What's done besides drawing
+        // Commands other than draws
 
-        /// A command that isn't a draw.
         fn moves(u: *Self, on: anytype, it: W.DrawnCommand, targets: []const W.DrawnTarget, read: ?Place, written: ?Place) void {
             u.taking.lock.lock();
             defer u.taking.lock.unlock();
@@ -389,7 +385,7 @@ pub fn Uses(comptime which: api.Which) type {
         }
 
         fn unlocked(u: *Self, comptime I: type, it: *I) void {
-            // Its code can be shared with another kind's
+            // Different kinds can share the function's code
             const kind: D.D3DRESOURCETYPE = switch (I) {
                 ISurface => .D3DRTYPE_SURFACE,
                 X.IFlat => .D3DRTYPE_TEXTURE,
@@ -397,7 +393,7 @@ pub fn Uses(comptime which: api.Which) type {
                 else => .D3DRTYPE_CUBETEXTURE,
             };
             if (X.is_8 and I == ISurface) {
-                // D3D8's doesn't say what it is, but no other has it
+                // Only D3D8 surfaces have this interface
                 const surface = com.query(ISurface, it) orelse return;
                 defer com.release(surface);
                 _ = u.wroteSurface(surface);
@@ -409,12 +405,12 @@ pub fn Uses(comptime which: api.Which) type {
 
         // Drawing
 
-        /// What a draw is with, asked for each time, as a state block can change it all. With references.
+        /// Read for each draw, as a state block can change it all. Holds references.
         const Bound = struct {
             vertex: X.Vertex,
             pixel: X.Pixel,
 
-            /// In that order, null for Direct3D's own.
+            /// Vertex, then pixel. Null for fixed-function.
             programs: [2]?*Program = @splat(null),
 
             fn now(d: *Recorder, device: *IDevice) Bound {
@@ -432,7 +428,7 @@ pub fn Uses(comptime which: api.Which) type {
                 return handle != 0 and (X.handleOf(.vertex, b.vertex) == handle or X.handleOf(.pixel, b.pixel) == handle);
             }
 
-            /// Shader model 3's only go with each other.
+            /// The vertex shader is model 3, which only works with a model 3 pixel shader.
             fn isNewer(b: *const Bound) bool {
                 if (X.is_8) return false;
                 const p = b.programs[0] orelse return false;
@@ -440,11 +436,11 @@ pub fn Uses(comptime which: api.Which) type {
                 return code.bytes.len >= 4 and std.mem.readInt(u32, code.bytes[0..4], .little) & 0xFFFF >= 0x0300;
             }
 
-            /// Gives `to` each texture it samples, which can be there twice.
+            /// Some may come twice.
             fn eachTexture(b: *const Bound, d: *Recorder, device: *IDevice, to: anytype) !void {
                 if (X.handleOf(.pixel, b.pixel) == 0) {
                     for (0..8) |stage| {
-                        // Direct3D's own stops at the first that does nothing. A pure device doesn't say.
+                        // The fixed-function pipeline stops at the first disabled stage. A pure device can't be asked
                         var op: u32 = 0;
                         if (com.ok(device.GetTextureStageState(@intCast(stage), .D3DTSS_COLOROP, &op)) and op == n(D.D3DTEXTUREOP.D3DTOP_DISABLE)) break;
                         try giveOne(d, device, .pixel, @intCast(stage), to);
@@ -456,7 +452,7 @@ pub fn Uses(comptime which: api.Which) type {
             fn giveStage(d: *Recorder, device: *IDevice, comptime stage: W.ShaderStage, program: ?*Program, to: anytype) !void {
                 const count = if (stage == .pixel) X.pixel_stages else X.vertex_stages;
                 const code = if (program) |p| p.stages[0].code else null;
-                // All of them if it doesn't say
+                // Use every stage if the code doesn't say
                 const its = (if (code) |c| c.bindings else null) orelse {
                     for (0..count) |i| try giveOne(d, device, stage, @intCast(i), to);
                     return;
@@ -471,7 +467,6 @@ pub fn Uses(comptime which: api.Which) type {
             }
         };
 
-        /// Every texture a draw has.
         const Handles = struct {
             all: [X.stages.len]u64 = undefined,
             len: usize = 0,
@@ -523,8 +518,8 @@ pub fn Uses(comptime which: api.Which) type {
                     defer shown.putBack(device);
                     return @call(.auto, original, a);
                 }
-            };
-            // Something ours can't be in place of
+            }
+            // Ours can't replace the texture here
             const flat = u.flat.takeShader(device, b.isNewer()) orelse return @call(.auto, original, a);
             defer X.drop(flat);
             _ = device.SetPixelShader(flat);
@@ -534,7 +529,7 @@ pub fn Uses(comptime which: api.Which) type {
 
         fn countOf(device: *IDevice, a: anytype, comptime name: []const u8) W.DrawnCommand {
             const is_indexed = comptime std.mem.startsWith(u8, name, "DrawIndexed");
-            // Its last arguments are the user's own vertices and indices
+            // The last arguments are the game's own vertices and indices
             const primitives: u32 = if (comptime std.mem.eql(u8, name, "DrawPrimitive")) a[3] else if (comptime std.mem.eql(u8, name, "DrawIndexedPrimitive")) a[if (X.is_8) 5 else 6] else if (is_indexed) a[4] else a[2];
             var it: W.DrawnCommand = .{ .kind = .draw, .name = .from(name), .instances = 1 };
             const kind: D.D3DPRIMITIVETYPE = a[1];
@@ -551,7 +546,6 @@ pub fn Uses(comptime which: api.Which) type {
             return it;
         }
 
-        /// Draws it once more.
         fn Again(comptime Original: type, comptime Args: type) type {
             return struct {
                 original: Original,
@@ -579,8 +573,7 @@ pub fn Uses(comptime which: api.Which) type {
             for (b.programs) |p| if (p) |x| {
                 parts[count] = x;
                 count += 1;
-            };
-            // Its pixel shader, if it has one
+            }
             if (count != 0) it.pipeline = parts[count - 1].handle;
             const first = f.textures.items.len;
             try b.eachTexture(d, device, Noting{ .f = f });
@@ -589,14 +582,13 @@ pub fn Uses(comptime which: api.Which) type {
             c.program = try f.programOf(parts[0..count]);
             c.state = stateOf(device);
             if (u.taking.spots) |s| {
-                // So it isn't in what the draws before it take
+                // End the run, so this isn't in the earlier draws' time
                 l.endRun(u, {});
                 c.spots = spotsOf(s, device, again);
             }
             l.time(u, {});
         }
 
-        /// None for what can't be told.
         fn spotsOf(s: *Spots, device: *IDevice, again: anytype) Frame.Spots {
             _ = root.ours.enter();
             defer _ = root.ours.leave();
@@ -605,12 +597,12 @@ pub fn Uses(comptime which: api.Which) type {
                 return .{};
             };
             var v: (if (X.is_8) D.D3DVIEWPORT8 else D.D3DVIEWPORT9) = .{};
-            // A pure device doesn't say
+            // A pure device can't be asked
             if (!com.ok(device.GetViewport(&v))) v = .{ .Width = it.width, .Height = it.height };
             return .{ .draw = it.draw, .size = .{ it.width, it.height }, .view = .{ .x = @floatFromInt(v.X), .y = @floatFromInt(v.Y), .width = @floatFromInt(v.Width), .height = @floatFromInt(v.Height) } };
         }
 
-        /// Null for a pure device, which doesn't say.
+        /// Null for a pure device, which can't be asked.
         fn stateOf(device: *IDevice) ?W.DrawState {
             const get = struct {
                 fn get(on: *IDevice, what: D.D3DRENDERSTATETYPE) ?u32 {
@@ -621,7 +613,7 @@ pub fn Uses(comptime which: api.Which) type {
             const cull = get(device, .D3DRS_CULLMODE) orelse return null;
             const tests = (get(device, .D3DRS_ZENABLE) orelse return null) != 0;
             return .{
-                // The way round is what's culled, and clockwise is the front
+                // D3D9 names the winding it culls, and clockwise is the front
                 .cull = if (cull == n(D.D3DCULL.D3DCULL_CW)) .front else if (cull == n(D.D3DCULL.D3DCULL_CCW)) .back else .none,
                 .wireframe = get(device, .D3DRS_FILLMODE) == n(D.D3DFILLMODE.D3DFILL_WIREFRAME),
                 .depth = if (tests) .from(Program.comparisonOf(@bitCast(get(device, .D3DRS_ZFUNC) orelse 0))) else .none,

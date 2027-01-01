@@ -63,20 +63,20 @@ fn read(x: *Actions) !Now {
     const all = x.picks();
     for (all) |pick| if (above(scene, v, pick) != null) {
         now.above = true;
-    };
+    }
     const tops = try x.topsOf(scene, v, all);
     x.readFrozen(v, tops, &now);
     for (v.edits()) |one| if (isUnder(scene, v, one.entity, tops)) {
         now.edited = true;
         break;
-    };
+    }
     if (scene.components(W.SkeletonOverride).applied() == .yes) for (v.having(W.Skeleton)) |one| {
         if (std.mem.findScalar(W.EntityId, tops, pose.topOf(scene, v, one)) == null) continue;
         for (pose.bonesOf(scene, v, one)) |b| if (b.parent.get() != null and b.rest.get() != null) {
             now.can_rest = true;
             break;
-        };
-    };
+        }
+    }
     return now;
 }
 

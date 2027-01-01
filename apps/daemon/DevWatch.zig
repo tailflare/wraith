@@ -85,7 +85,7 @@ pub fn run(w: *DevWatch) void {
             .lost => |key| {
                 for (w.folders.items) |*f| if (f.key == key) {
                     f.key = null;
-                };
+                }
                 w.changed_at = os.time.nanos();
             },
             .stopped => if (w.moved.swap(false, .acq_rel)) {
@@ -98,7 +98,7 @@ pub fn run(w: *DevWatch) void {
         if (w.changed_at) |at| if (after -| at >= settle_ns) {
             w.changed_at = null;
             w.check(true);
-        };
+        }
         if (w.anyUnwatched() and after -| w.checked_at >= check_ns) {
             w.follow();
             w.check(true);
@@ -187,7 +187,7 @@ fn check(w: *DevWatch, act: bool) void {
     for (rebuilt.items) |id| if (how.reloadsOf(id)) {
         log.info("reloading dev plugin {s}, as it was rebuilt", .{id});
         restart.append(a, id) catch return;
-    };
+    }
     if (!moved and restart.items.len == 0) return;
     _ = w.d.reloadWith(.{ .some = restart.items }, null);
 }

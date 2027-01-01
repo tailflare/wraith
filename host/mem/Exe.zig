@@ -1,4 +1,4 @@
-//! An exe or DLL from its file, laid out at its preferred base like in Ghidra. For signatures without the game running.
+//! An exe or DLL from its file, at its preferred base like in Ghidra. For signatures without the game running.
 
 const Exe = @This();
 
@@ -17,17 +17,17 @@ const classes = @import("classes.zig");
 const scans = @import("scans.zig");
 const sig_maker = @import("sig_maker.zig");
 
-/// Its file's, like `game.exe`.
+/// Like `game.exe`.
 name: []const u8,
 
-/// All of it, from its headers on, with zeros where nothing's in the file.
+/// From the headers on. Zero where the file has no data.
 bytes: []const u8,
 
 base: usize,
 sections: []const coff.SectionHeader,
 mode: insn.Mode,
 
-/// `file` is all of it. What this holds is in `arena`.
+/// `file` is the whole file. Allocated in `arena`.
 pub fn read(arena: std.mem.Allocator, name: []const u8, file: []const u8) !Exe {
     if (file.len < 0x40 or !std.mem.startsWith(u8, file, "MZ")) return error.NotAnExe;
     var c = try coff.Coff.init(file, false);
@@ -42,7 +42,7 @@ pub fn read(arena: std.mem.Allocator, name: []const u8, file: []const u8) !Exe {
     for (sections) |s| size = @max(size, @as(usize, s.virtual_address) + @max(s.virtual_size, s.size_of_raw_data));
     const bytes = try arena.alloc(u8, size);
     @memset(bytes, 0);
-    // Its headers too, as they say where the unwind table is
+    // The headers say where the unwind table is
     const headers = @min(file.len, sections[0].pointer_to_raw_data, sections[0].virtual_address);
     @memcpy(bytes[0..headers], file[0..headers]);
     for (sections) |s| {
@@ -63,13 +63,13 @@ pub fn section(e: *const Exe, name: []const u8) ?refs.Data {
     return null;
 }
 
-/// As `lib_os.module.code` has it.
+/// Same as `lib_os.module.code`.
 fn codeSection(e: *const Exe) ?*const coff.SectionHeader {
     var first: ?*const coff.SectionHeader = null;
     for (e.sections) |*s| if (s.flags.MEM_EXECUTE) {
         if (std.mem.eql(u8, s.getName() orelse "", ".text")) return s;
         if (first == null) first = s;
-    };
+    }
     return first;
 }
 
@@ -77,7 +77,7 @@ fn part(e: *const Exe, s: *const coff.SectionHeader) refs.Data {
     return .{ .bytes = e.bytes[s.virtual_address..][0..s.virtual_size], .base = e.base + s.virtual_address };
 }
 
-/// The shortest unique sig for `target`, or for code pointing at it. Null if nothing's unique.
+/// The shortest for `target`, or for code pointing at it. Null if none is unique.
 pub fn make(e: *const Exe, arena: std.mem.Allocator, target: usize, options: sig_maker.Options) !?sig_maker.Made {
     const where = e.codeSection() orelse return error.NoCode;
     const code = e.part(where);
@@ -85,7 +85,7 @@ pub fn make(e: *const Exe, arena: std.mem.Allocator, target: usize, options: sig
     o.mode = e.mode;
     const found = try sig_maker.make(arena, code.bytes, code.base, target, o) orelse return null;
     var sig: Sig = .{ .pattern = try scans.formatAlloc(arena, found.pattern), .resolve = found.resolve, .section = "" };
-    // It's unique in the code, but data can have the same bytes
+    // Unique in the code, but data can have the same bytes
     if ((try e.scan(arena, sig)).count != 1) sig.section = where.getName() orelse return null;
     return .{ .sig = sig, .found = found };
 }
@@ -97,7 +97,6 @@ pub const Scanned = struct {
     at: Address,
 };
 
-/// How many times `sig` matches.
 pub fn scan(e: *const Exe, arena: std.mem.Allocator, sig: Sig) !Scanned {
     var count: usize = 0;
     var first: usize = 0;
@@ -124,7 +123,7 @@ pub fn scan(e: *const Exe, arena: std.mem.Allocator, sig: Sig) !Scanned {
     return .{ .count = count, .at = if (e.steps(first, sig.resolve)) |at| .at(at) else |err| .fail(err) };
 }
 
-/// The code that uses `text`, a full string, in order.
+/// `text` must be a full string. In address order.
 pub fn uses(e: *const Exe, arena: std.mem.Allocator, text: []const u8) ![]const usize {
     const code = e.part(e.codeSection() orelse return error.NoCode);
     return refs.findIn(arena, code.bytes, code.base, try e.data(arena), text, std.math.maxInt(usize), e.mode);
@@ -149,7 +148,6 @@ pub fn inOneFunction(e: *const Exe, all: []const usize) bool {
     return true;
 }
 
-/// Where the function that has `at` starts.
 pub fn functionOf(e: *const Exe, at: usize) !usize {
     return functions.startOf(.{ .context = @constCast(e), .vtable = &.{ .read = readMemory } }, e.base, at);
 }
@@ -166,7 +164,7 @@ fn readMemory(context: ?*anyopaque, address: usize, out: []u8) Memory.Error!void
     @memcpy(out, from[0..out.len]);
 }
 
-/// As `Address` takes them in the game, at either bitness.
+/// As `Address` would in the game, at either bitness.
 fn steps(e: *const Exe, start: usize, all: []const Sig.Step) !usize {
     var at = start;
     for (all) |step| {
@@ -188,7 +186,7 @@ fn steps(e: *const Exe, start: usize, all: []const Sig.Step) !usize {
     return at;
 }
 
-/// What `Location.eval` needs to resolve text in an exe, and what it found on the way.
+/// Resolves `Location.eval` text in an exe, and records what was found.
 pub const Lookup = struct {
     exe: *const Exe,
     arena: std.mem.Allocator,
@@ -196,11 +194,10 @@ pub const Lookup = struct {
     /// Each sig's, in order.
     scans: std.ArrayList(Seen) = .empty,
 
-    /// A name it doesn't know, which only the game running would.
+    /// A name that needs the game running.
     unknown: ?[]const u8 = null,
 
     pub const Seen = struct {
-        /// As written.
         text: []const u8,
 
         result: union(enum) {
@@ -235,7 +232,7 @@ pub const Lookup = struct {
         if (sig.module) |m| if (!std.ascii.eqlIgnoreCase(m, l.exe.name)) {
             try l.scans.append(l.arena, .{ .text = text, .result = .{ .elsewhere = try l.arena.dupe(u8, m) } });
             return .fail(error.ModuleNotFound);
-        };
+        }
         const s = try l.exe.scan(l.arena, sig);
         try l.scans.append(l.arena, .{ .text = text, .result = .{ .scanned = s } });
         return if (s.count > 1 and !sig.first_match) .fail(error.PatternNotUnique) else s.at;
@@ -247,7 +244,6 @@ const tests = struct {
     const Location = @import("Location.zig");
     const Module = @import("root.zig").Module;
 
-    /// This test's own.
     fn this(a: std.mem.Allocator) !Exe {
         const path = (try Module.main().path(a)).?;
         return read(a, std.fs.path.basename(path), try std.Io.Dir.cwd().readFileAlloc(testing.io, path, a, .unlimited));
@@ -273,9 +269,9 @@ const tests = struct {
         try testing.expectEqual(1, l.scans.items[0].result.scanned.count);
         try testing.expectEqual(e.base + 0x10, try Location.eval(try std.fmt.allocPrint(a, "\"{s}\" + 0x10", .{e.name}), .{ .symbols = l.symbols() }, null));
 
-        // x86 has no unwind table, so where a function starts is a guess there
+        // x86 has no unwind table, so starts are a guess
         if (@sizeOf(usize) == 8) {
-            // Not written whole, else this is a use of it too
+            // Split, or this string would count too
             const found = try Location.eval("Str(\"wraith exe" ++ " file 51c2\", Function)", .{ .symbols = l.symbols() }, null);
             try testing.expectEqual(target, found);
         }

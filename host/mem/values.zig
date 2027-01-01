@@ -1,4 +1,4 @@
-//! Value types for searches, parsing and printing them, and comparing many at once with vectors.
+//! Value types for searches: parsing, printing and comparing many at once.
 
 const std = @import("std");
 const pattern = @import("pattern.zig");
@@ -7,12 +7,12 @@ const W = @import("wraith").Wraith;
 pub const Kind = W.ValueKind;
 pub const Compare = W.SearchCompare;
 
-/// Whether it's a valid value, as the functions here need one.
+/// The functions here need a valid value.
 pub fn known(x: anytype) bool {
     return std.enums.tagName(@TypeOf(x), x) != null;
 }
 
-/// A number's size. Text and bytes depend on what's searched for.
+/// Null for text and bytes, which depend on the search.
 pub fn sizeOf(kind: Kind) ?usize {
     return switch (kind) {
         .i8, .u8 => 1,
@@ -27,7 +27,6 @@ fn isFloat(kind: Kind) bool {
     return kind == .f32 or kind == .f64;
 }
 
-/// Its alignment in memory.
 pub fn alignmentOf(kind: Kind) usize {
     return sizeOf(kind) orelse if (kind == .utf16) 2 else 1;
 }
@@ -48,7 +47,7 @@ fn Type(comptime kind: Kind) type {
     };
 }
 
-/// How many values it takes.
+/// Values the compare needs.
 pub fn given(c: Compare) u2 {
     return switch (c) {
         .equal, .notEqual, .bigger, .smaller, .increasedBy, .decreasedBy => 1,
@@ -57,7 +56,7 @@ pub fn given(c: Compare) u2 {
     };
 }
 
-/// Whether it compares with the value from the last pass.
+/// With the last pass's value.
 pub fn needsBefore(c: Compare) bool {
     return switch (c) {
         .changed, .unchanged, .increased, .decreased, .increasedBy, .decreasedBy => true,
@@ -74,7 +73,7 @@ pub fn suits(c: Compare, kind: Kind) bool {
 
 pub const Error = error{ InvalidValue, Overflow, TooLong, Empty };
 
-/// A number parsed from text. Floats match by the decimals given, so `1.5` matches what shows as `1.5`.
+/// Floats match by the decimals typed, so `1.5` matches what shows as `1.5`.
 pub const Operand = struct {
     int: i128 = 0,
     value: f64 = 0,
@@ -104,12 +103,12 @@ pub fn parseOperand(kind: Kind, text: []const u8) Error!Operand {
     return .{ .int = n, .value = @floatFromInt(n) };
 }
 
-/// The most bytes `text` can be found as, for sizing buffers before it's parsed.
+/// The most bytes `text` can be as a value.
 pub fn sizeBound(kind: Kind, text: []const u8) usize {
     return sizeOf(kind) orelse @max(1, text.len * 2);
 }
 
-/// Parses text or a pattern into bytes, `null` for a wildcard, allocated with `a`.
+/// `null` is a wildcard. Allocated with `a`.
 pub fn parsePattern(a: std.mem.Allocator, kind: Kind, text: []const u8) (Error || std.mem.Allocator.Error)![]?u8 {
     switch (kind) {
         .text => {
@@ -141,7 +140,7 @@ pub fn parsePattern(a: std.mem.Allocator, kind: Kind, text: []const u8) (Error |
     }
 }
 
-/// `bytes` with a big endian number's turned round, in `room`.
+/// Byte-swaps big endian numbers into `room`.
 pub fn turned(kind: Kind, big: bool, bytes: []const u8, room: *[8]u8) []const u8 {
     const size = sizeOf(kind) orelse return bytes;
     if (!big or bytes.len < size) return bytes;
@@ -150,7 +149,6 @@ pub fn turned(kind: Kind, big: bool, bytes: []const u8, room: *[8]u8) []const u8
     return room[0..size];
 }
 
-/// `bytes` as `kind` shows them.
 pub fn format(kind: Kind, bytes: []const u8, buf: []u8) []const u8 {
     switch (kind) {
         inline .i8, .u8, .i16, .u16, .i32, .u32, .i64, .u64 => |k| {
@@ -163,7 +161,7 @@ pub fn format(kind: Kind, bytes: []const u8, buf: []u8) []const u8 {
             if (bytes.len < @sizeOf(T)) return "?";
             const Bits = @Int(.unsigned, @bitSizeOf(T));
             const v: T = @bitCast(std.mem.readInt(Bits, bytes[0..@sizeOf(T)], .little));
-            // All its digits are no use to anyone past these
+            // Too many digits to read, so use an exponent
             const size = @abs(v);
             if (size != 0 and (size < 1e-5 or size >= 1e15)) return std.fmt.bufPrint(buf, "{e}", .{v}) catch "?";
             return std.fmt.bufPrint(buf, "{d}", .{v}) catch "?";
@@ -199,7 +197,6 @@ pub fn format(kind: Kind, bytes: []const u8, buf: []u8) []const u8 {
     }
 }
 
-/// One compare, its operands parsed.
 pub const Test = struct {
     kind: Kind,
     compare: Compare,
@@ -211,10 +208,9 @@ pub const Test = struct {
 
     ignore_case: bool = false,
 
-    /// Numbers are stored big endian.
     big: bool = false,
 
-    /// How many bytes a value takes.
+    /// In bytes.
     pub fn size(t: Test) usize {
         return sizeOf(t.kind) orelse t.pattern.len;
     }
@@ -232,12 +228,12 @@ pub fn narrow(t: Test, now: []const u8, before: []const u8, stride: usize, bits:
     };
 }
 
-/// Values `now` holds at `stride`, a whole one each.
+/// Whole values in `now_len` bytes, `stride` apart.
 pub fn slots(now_len: usize, size: usize, stride: usize) usize {
     return if (now_len < size) 0 else (now_len - size) / stride + 1;
 }
 
-/// The words `bits` needs for `n` values.
+/// For `bits` of `n` values.
 pub fn words(n: usize) usize {
     return (n + 63) / 64;
 }
@@ -248,7 +244,7 @@ fn lanes(comptime T: type) comptime_int {
     return @min(64, std.math.floorPowerOfTwo(usize, suggested));
 }
 
-/// Values as they are in memory, turned round if they're `big`.
+/// Byte-swapped if they're `big`.
 fn load(comptime T: type, comptime L: usize, comptime big: bool, bytes: *const [L * @sizeOf(T)]u8) @Vector(L, T) {
     const raw: @Vector(L, @Int(.unsigned, @bitSizeOf(T))) = @bitCast(bytes.*);
     return @bitCast(if (big) @byteSwap(raw) else raw);
@@ -264,7 +260,7 @@ fn narrowAs(comptime T: type, comptime c: Compare, comptime big: bool, t: Test, 
         var mask: u64 = 0;
         const from = w * 64;
         if (stride == size and from + 64 <= n) {
-            // A word of packed values, a vector at a time
+            // 64 packed values, one vector at a time
             const L = lanes(T);
             inline for (0..64 / L) |g| {
                 const at = (from + g * L) * size;
@@ -288,16 +284,16 @@ fn narrowAs(comptime T: type, comptime c: Compare, comptime big: bool, t: Test, 
     return found;
 }
 
-/// Like `pattern.matches`, with letters matched in either case.
+/// Can ignore case, unlike `pattern.matches`.
 fn matchAt(p: []const ?u8, bytes: []const u8, ignore_case: bool) bool {
     if (!ignore_case) return pattern.matches(bytes[0..p.len], p);
     for (p, bytes[0..p.len]) |want, got| if (want) |w| {
         if (std.ascii.toLower(w) != std.ascii.toLower(got)) return false;
-    };
+    }
     return true;
 }
 
-/// Where `t.pattern` is next at or after `pos`: the sig scan's `pattern.find`, unless case is ignored.
+/// Uses `pattern.find` from sig scans unless case is ignored.
 fn findFrom(t: Test, now: []const u8, pos: usize) ?usize {
     if (!t.ignore_case) return pattern.find(now, t.pattern, pos);
     const a = for (t.pattern, 0..) |b, i| {
@@ -355,7 +351,6 @@ fn findPattern(t: Test, now: []const u8, stride: usize, n: usize, bits: []u64) u
         if (hit % stride != 0) continue;
         const i = hit / stride;
         if (i >= n) break;
-        // Words before this one are done
         while (word < i / 64) : (word += 1) {
             bits[word] &= hits;
             found += @popCount(bits[word]);
@@ -371,7 +366,6 @@ fn findPattern(t: Test, now: []const u8, stride: usize, n: usize, bits: []u64) u
     return found;
 }
 
-/// A compare's operands as `T`, and the compare itself on vectors of them.
 fn Ops(comptime T: type) type {
     const float = @typeInfo(T) == .float;
     const Bits = @Int(.unsigned, @bitSizeOf(T));
@@ -394,7 +388,7 @@ fn Ops(comptime T: type) type {
             return @select(bool, x, y, @as(@Vector(L, bool), @splat(false)));
         }
 
-        /// Whether `x` matches the typed value as displayed. If it has fewer digits than that, it must be equal.
+        /// As displayed. If `x` is less precise than what was typed, it must be equal.
         fn same(comptime L: usize, x: @Vector(L, T), o: @This()) @Vector(L, bool) {
             const V = @Vector(L, T);
             const exact = x == @as(V, @splat(o.a));
@@ -453,7 +447,6 @@ const tests = struct {
         try testing.expectEqual(@as(u64, 1) << 2, bits[1]);
 
         bits = .{ ~@as(u64, 0), ~@as(u64, 0) };
-        // Odd ones went down by one
         try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreased }, now_bytes, before_bytes, 4, &bits));
         try testing.expectEqual(35, narrow(.{ .kind = .u32, .compare = .decreasedBy, .a = try parseOperand(.u32, "1") }, now_bytes, before_bytes, 4, &bits));
         try testing.expectEqual(0, narrow(.{ .kind = .u32, .compare = .unchanged }, now_bytes, before_bytes, 4, &bits));

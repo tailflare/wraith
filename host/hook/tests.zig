@@ -1,5 +1,3 @@
-//! Tests hooks on local functions.
-
 const std = @import("std");
 const builtin = @import("builtin");
 const asm_ = @import("host_asm");
@@ -12,7 +10,6 @@ const testing = std.testing;
 
 const x86 = builtin.cpu.arch == .x86;
 
-/// Nothing's left, in the registry or in the code.
 pub fn finish() void {
     if (!registry.deinit()) @panic("hooks left");
 }
@@ -23,7 +20,7 @@ pub fn gone(h: *Hook) void {
 
 pub const SubFn = fn (i32, i32) callconv(.c) i32;
 
-// `noinline` plus an asm barrier, or optimized builds fold the call
+// `noinline` and an asm barrier, or optimized builds fold the call
 pub noinline fn subTarget(a: i32, b: i32) callconv(.c) i32 {
     return opaqueOf(a) - opaqueOf(b);
 }
@@ -40,7 +37,6 @@ inline fn opaqueOf(v: anytype) @TypeOf(v) {
     return x;
 }
 
-/// A detour over an `i32` pair that changes what its original gives.
 pub fn Changing(comptime change: fn (i32) i32) type {
     return struct {
         pub var original: usize = 0;
@@ -92,7 +88,6 @@ test "a disabled hook passes calls on, keeping its place in the chain" {
     try testing.expectEqual(14, subTarget(10, 3));
     b.setEnabled(false);
     try testing.expectEqual(7, subTarget(10, 3));
-    // Still under b, not newest
     a.setEnabled(true);
     b.setEnabled(true);
     try testing.expectEqual(214, subTarget(10, 3));
@@ -109,7 +104,7 @@ test "the newest hook wraps the older ones, and any can go" {
     try testing.expectEqual(7 + 100 - 1, subTarget(10, 3));
     gone(c);
     try testing.expectEqual(107, subTarget(10, 3));
-    // Back on top, like a reloaded plugin's
+    // Newest, like a reloaded plugin's hook
     const b2 = try Times2.on(@intFromPtr(&subTarget));
     try testing.expectEqual(214, subTarget(10, 3));
     gone(a);
@@ -157,8 +152,6 @@ test "overlapping another target is refused" {
     _ = try Plus100.on(@intFromPtr(&subTarget));
     try testing.expectError(error.AlreadyHooked, Plus100.on(@intFromPtr(&subTarget) + 1));
 }
-
-// Every kind of argument, on the stack too
 
 const Many = fn (i32, f64, i64, f32, u8, f64, i32, f32, i64) callconv(.c) f64;
 
@@ -230,7 +223,7 @@ test "stdcall's arguments come off the stack once" {
     try testing.expectEqual(321, popping(1, 2, 3));
 }
 
-/// How far ESP moves over pushing three args and calling stdcall `f`, which pops them.
+/// How far ESP moves calling stdcall `f`, which pops its three arguments.
 fn drift(f: usize) i32 {
     if (!x86) unreachable;
     return asm volatile (
@@ -247,7 +240,7 @@ fn drift(f: usize) i32 {
         : .{ .esi = true, .ecx = true, .edx = true, .memory = true });
 }
 
-// Registers a function may change but a caller built with it can know it doesn't
+// Registers a function may change, but its caller may know it doesn't
 
 comptime {
     asm (if (x86)
@@ -351,14 +344,14 @@ test "a thread with no thread-locals, as Windows loads DLLs on, goes straight on
 
 // Tasks
 
-/// Passes calls on itself, changing thread state in between, like a task runner would.
+/// Changes thread state around each call, as a task runner would.
 const FakeRunner = struct {
     runs: u32 = 0,
 
     fn run(ctx: *anyopaque, _: ?*const Hook.Owner, arg: *anyopaque, call: *const fn (*anyopaque) void) void {
         const r: *FakeRunner = @ptrCast(@alignCast(ctx));
         r.runs += 1;
-        // A hook hit while handing off runs straight, not through here again
+        // Hooks hit while handing off run directly
         _ = subTarget(1, 1);
         std.os.windows.teb().LastErrorValue = @fromBackingInt(1234);
         call(arg);
@@ -467,7 +460,6 @@ test "one going waits for the calls in it, which finish as it was" {
     try testing.expectEqual(7, subTarget(10, 3));
 }
 
-/// Parked, then takes out another hook before it's done.
 const Taking = struct {
     var original: usize = 0;
     var other: *Hook = undefined;
@@ -547,7 +539,6 @@ const Theirs = struct {
         return @as(*const SubFn, @ptrFromInt(original))(a, b) + 1000;
     }
 
-    /// Where jumps from `at` lead now.
     fn followed(at: usize) usize {
         const code: [*]const u8 = @ptrFromInt(at);
         const next = switch (code[0]) {
@@ -564,7 +555,7 @@ const Theirs = struct {
         return followed(next);
     }
 
-    /// Moves at least `len` bytes of what's at `at`. Jumps are made to where they lead now, as some do, like Dalamud's.
+    /// Moves `len` bytes or more, retargeting jumps as Dalamud's hooks do.
     fn on(at: usize, len: usize) !Theirs {
         const page = (try os.memory.allocNear(at, 256)).?;
         errdefer os.memory.free(page);
@@ -604,7 +595,6 @@ test "someone else's hook in our stub still runs once ours is gone" {
         try testing.expectEqual(1107, subTarget(10, 3));
         gone(h);
         try testing.expectEqual(1007, subTarget(10, 3));
-        // Nothing of ours is needed, so we can unload
         try testing.expect(registry.deinit());
         try testing.expectEqual(1007, subTarget(10, 3));
         try theirs.off();
@@ -675,7 +665,7 @@ test "a pointer someone else took over still goes through where our hook was" {
     Theirs.original = ours;
     slot = @intFromPtr(&Theirs.detour);
     try testing.expectEqual(1107, call.*(10, 3));
-    // Over theirs, so the one under it can't just be skipped
+    // Over theirs, so the hook under it can't be skipped
     const over = try Hook.createSlot(@intFromPtr(&slot), @intFromPtr(&Times2.detour), .{ .original = &Times2.original });
     gone(h);
     try testing.expectEqual(2014, call.*(10, 3));
@@ -683,7 +673,6 @@ test "a pointer someone else took over still goes through where our hook was" {
     try testing.expectEqual(1007, call.*(10, 3));
     try testing.expect(registry.deinit());
     try testing.expectEqual(1007, call.*(10, 3));
-    // Put back, so it can go
     slot = ours;
     finish();
     try testing.expectEqual(@intFromPtr(&subTarget), slot);
@@ -819,7 +808,6 @@ fn firstArg(cpu: *asm_.Cpu) *if (x86) u32 else u64 {
     return if (x86) @ptrFromInt(cpu.esp + 4) else &cpu.rcx;
 }
 
-/// What ran, in order.
 const Order = struct {
     var ran: [8]u8 = undefined;
     var n: usize = 0;
@@ -847,7 +835,7 @@ test "a mid hook changes registers, and chains with fn hooks, newest first" {
     try testing.expectEqual(42, midTarget(5));
     const over = try Hook.createFn(@intFromPtr(&midTarget), @intFromPtr(&Order.detour), .{ .original = &Order.original });
     Order.n = 0;
-    // The fn hook's newer, so it runs first, and its original is the mid hook
+    // The function hook is newer, and its original is the mid hook
     try testing.expectEqual(84, midTarget(5));
     try testing.expectEqualStrings("fm", Order.ran[0..Order.n]);
     gone(mid);
@@ -883,7 +871,7 @@ test "a mid hook leaves the game's maths registers be" {
     if (!x86 and !avx) return error.SkipZigTest;
     _ = try Hook.createMid(@intFromPtr(&midTarget), .{ .ctx = undefined, .call = clearsMaths }, 0, .{});
     if (x86) {
-        // 1 + 1, with the first on the FPU over the call
+        // The first is on the FPU stack during the call
         var out: i32 = 0;
         asm volatile (
             \\fld1

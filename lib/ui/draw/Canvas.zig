@@ -378,7 +378,7 @@ fn grabbed(v: *Canvas, id: u64, away: ?f32) Ui.Grab {
     const key: Key = .{ .canvas = v.id, .id = id, .of = .grab };
     if (away) |d| if (v.over and v.clip.has(mouse())) {
         if (g.nearest == null or d <= g.nearest.?.distance) g.nearest = .{ .key = key, .distance = d };
-    };
+    }
     const held = std.meta.eql(g.held, key);
     if (held) g.drawn = true;
     const over = std.meta.eql(g.hovered, key);
@@ -616,7 +616,7 @@ const tests = struct {
         var lit: u32 = 0;
         for (0..20) |y| for (0..80) |x| {
             lit += @intFromBool(p.at(x, y) > 0);
-        };
+        }
         try testing.expect(lit > 40);
     }
 
@@ -649,8 +649,8 @@ const tests = struct {
                 left += 1;
             } else {
                 right += 1;
-            };
-        };
+            }
+        }
         try testing.expectEqual(0, left);
         try testing.expect(right > 5);
     }
@@ -673,7 +673,7 @@ const tests = struct {
                 for (t.got, 0..) |g, i| if (g.hovered) {
                     std.debug.assert(out == null);
                     out = i;
-                };
+                }
                 return out;
             }
         };

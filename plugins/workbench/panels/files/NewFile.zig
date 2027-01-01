@@ -160,7 +160,7 @@ fn folders(n: *const NewFile, a: std.mem.Allocator) ![]const []const u8 {
         for (all.items) |one| {
             if (std.mem.eql(u8, one, path[0..i])) break;
         } else try all.append(a, path[0..i]);
-    };
+    }
     return all.items;
 }
 

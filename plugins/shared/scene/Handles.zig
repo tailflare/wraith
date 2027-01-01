@@ -191,7 +191,7 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
         const one = under orelse continue;
         if (on) |was| if (@abs(was.dot(one)) < 1 - 1e-5) {
             is_alike = false;
-        };
+        }
         on = one;
     }
     const metre = view.worldOf(W.game_entity).unitsPerMetre;
@@ -243,7 +243,7 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
             try h.places.append(h.a, .{ .position = base.transformPoint(c.target), .rotation = turn, .scale = .one });
             return base.rotation();
         }
-    };
+    }
     const edits = pose.editsOf(scene, view, x.entity);
     const start = pose.transformOf(worlds[x.bones[0]]);
     const first = h.grips.items.len;
@@ -276,7 +276,7 @@ fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.
     if (parent.bone.get()) |id| if (pose.indexOf(pose.bonesOf(scene, view, parent.entity), id)) |i| {
         const worlds = pose.worldsOf(scene, view, parent.entity);
         if (i < worlds.len) return worlds[i].rotation();
-    };
+    }
     return (scene.components(W.Transform).read(view, parent.entity) orelse return .identity).rotation;
 }
 

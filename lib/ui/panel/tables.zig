@@ -73,7 +73,7 @@ pub fn paint(x: *Painting, n: *Node, r: Rect, v: *const Tree.Rowed) void {
         s.table.picks.these(picks);
         s.table.show = s.table.picks.at;
         s.told = s.table.picks.version;
-    };
+    }
 
     // A value being typed has the keyboard
     var t: Table = .open(x.w, "table", r, v.columns, &s.table, v.keys, .{ .size = sizeOf(n, v), .shapes = v.shapes, .drags = if (v.dragged.table == null) .none else if (takes(v.shapes)) .anywhere else .siblings, .takes_keys = !x.is_asking and !x.w.isTyping(null), .empty = v.empty, .marked = n.marked, .lit = v.lit });
@@ -116,7 +116,7 @@ pub fn paint(x: *Painting, n: *Node, r: Rect, v: *const Tree.Rowed) void {
         for (v.keys) |key| if (count < keys.len and s.table.picks.has(key)) {
             keys[count] = key;
             count += 1;
-        };
+        }
         x.say(n, .{ .keys = keys[0..count] });
         s.told = s.table.picks.version;
     }

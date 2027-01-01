@@ -1,9 +1,8 @@
 namespace Wraith;
 
-/// The explanation says where, or which module.
+/// The explanation names the address or module.
 error MemoryError { Unreadable, Unwritable, NotFound }
 
-/// A loaded exe or DLL.
 struct Module {
     /// Like `game.exe`.
     name: string,
@@ -11,7 +10,7 @@ struct Module {
     base: usize,
     size: usize,
 
-    /// Its file, whole.
+    /// The full path of its file.
     path: string,
 }
 
@@ -26,20 +25,19 @@ struct MemoryRegion {
     /// The module containing it, like `game.exe`, or empty.
     module: string,
 
-    /// Its section there, like `.text`, else empty.
+    /// Its section, like `.text`, or empty.
     section: string,
 }
 
-/// Addresses from `start`, `size` of them.
 struct AddressRange { start: usize, size: usize }
 
 /// What a value is: a number, text, or bytes like `48 8B ?? 05`.
 enum ValueKind { i8, u8, i16, u16, i32, u32, i64, u64, f32, f64, text, utf16, bytes }
 
-/// How bytes are text. All but the first three are older Asian games'.
+/// All but the first three are for older Asian games.
 enum TextEncoding { utf8, latin1, cp1252, shiftJis, gbk, big5, eucKr }
 
-/// How a `utf8` or `cstring` field's text is written, like `Encoding(shiftJis)`.
+/// The encoding of a `utf8` or `cstring` field, like `Encoding(shiftJis)`.
 [On(field, static)]
 attribute Encoding { encoding: TextEncoding }
 
@@ -48,7 +46,7 @@ enum CodeSource { live, snapshot, disk }
 
 /// The game's memory. Bad addresses are errors, not crashes, and small reads are cheap. Any thread.
 trait Memory {
-    /// Fills `into` from `address`, all of it or an error.
+    /// Fills all of `into`, or fails.
     fn read(address: usize, into: []u8) MemoryError!void;
 
     /// Only for writable memory. Use `Code` to change code.
@@ -83,31 +81,30 @@ trait Memory {
     /// UTF-16 up to a 0, or `most` units.
     fn readText16(address: usize, most: u32) MemoryError!string;
 
-    /// As UTF-8, up to a 0.
+    /// Converts to UTF-8, up to a 0.
     fn decode(bytes: []const u8, encoding: TextEncoding) MemoryError!string;
 
-    /// `Unwritable` if it can't have one of the characters. No 0 after.
+    /// `Unwritable` if the encoding lacks a character. Adds no 0.
     fn encode(text: string, encoding: TextEncoding) MemoryError![]const u8;
 
-    /// With a 0 after.
+    /// Adds a 0.
     fn writeText(address: usize, text: string) MemoryError!void;
 
-    /// As UTF-16, with a 0 after.
+    /// As UTF-16. Adds a 0.
     fn writeText16(address: usize, text: string) MemoryError!void;
 
     /// As much of `size` bytes as can be read. The first disk read waits for the exe to load.
     fn readAvailable(address: usize, size: u32, source: CodeSource) []const u8;
 
-    /// Whether all of it can be read now. It may be gone by the time it's read.
+    /// Whether all of it can be read now. That can change before you read it.
     fn isReadable(address: usize, size: usize) bool;
 
     /// Reads a pointer and adds an offset, for each of `offsets`: `[[start] + a] + b` for two.
     fn follow(start: usize, offsets: []const isize) MemoryError!usize;
 
-    /// The region `address` is in.
     fn regionAt(address: usize) MemoryError!MemoryRegion;
 
-    /// Every readable region, or every committed one with `all`. Only from `module` unless it's empty.
+    /// Every readable region, or every committed one with `all`. An empty `module` is all.
     fn regions(module: string, all: bool) MemoryError![]const MemoryRegion;
 
     /// The game's exe.
@@ -119,15 +116,14 @@ trait Memory {
     /// By file name, like `engine.dll`.
     fn module(name: string) MemoryError!Module;
 
-    /// The module containing `address`.
     fn moduleAt(address: usize) MemoryError!Module;
 
     /// The address of export `name` in `module`, following forwards.
     fn exported(module: string, name: string) MemoryError!usize;
 
-    /// The first of `names` loaded, suspending till one is. Null if cancelled.
+    /// Suspends until one of `names` loads, and returns it. Null if cancelled.
     [Parks] fn awaitModule(names: []const string) ?Module;
 
-    /// Every range with no memory in it, nor any reserved, by start.
+    /// Ranges neither used nor reserved, by start.
     fn freeRanges() []const AddressRange;
 }

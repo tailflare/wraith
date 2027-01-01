@@ -162,14 +162,14 @@ const Scanner = struct {
                 try s.add(i, kind);
                 if (e.len == 1 and r.len == 1) s.escaped_end = true;
                 return s.add(if (e.len == 1) escapeLen(r) else e.len, .escape);
-            };
+            }
             if (text.code) |c| if (std.mem.startsWith(u8, r, c[0]) and s.state.len < State.deepest) {
                 try s.add(i, kind);
                 try s.add(c[0].len, .escape);
                 s.state.push(.{ .what = .code, .text = text });
                 s.before = .other;
                 return;
-            };
+            }
             if (endLen(text, in.count, r)) |n| {
                 try s.add(i + n, kind);
                 s.state.pop();
@@ -189,7 +189,7 @@ const Scanner = struct {
             if (x.end == null or s.state.len == State.deepest) return s.add(t.len, .comment);
             try s.add(n, .comment);
             return s.state.push(.{ .what = .comment, .text = x, .count = @intCast(n - x.begin.len) });
-        };
+        }
         if (s.before == .start and is.directives.len > 0 and std.mem.startsWith(u8, t, is.directives)) {
             s.before = .other;
             return s.add(is.directives.len + wordLen(t[is.directives.len..], ""), .keyword);
@@ -198,10 +198,10 @@ const Scanner = struct {
             if (is.named.len > 0) if (quotedLen(x, t)) |all| if (startsPast(t[all..], is.named)) {
                 s.before = .value;
                 return s.add(all, .attribute);
-            };
+            }
             try s.add(n, .string);
             return s.state.push(.{ .text = x, .count = @intCast(n - x.begin.len) });
-        };
+        }
         if (std.ascii.isDigit(c) or (c == '.' and t.len > 1 and std.ascii.isDigit(t[1]) and s.before != .value)) {
             s.before = .value;
             return s.add(numberLen(t), .number);
@@ -211,7 +211,7 @@ const Scanner = struct {
         if (is.regexes and c == '/' and s.before != .value) if (regexLen(t)) |r| {
             s.before = .value;
             return s.add(r, .string);
-        };
+        }
         try s.sign(t);
     }
 
@@ -229,7 +229,7 @@ const Scanner = struct {
                 s.before = .other;
                 return s.add(name.len, .keyword);
             }
-        };
+        }
         const first = is.instructions and before == .start;
         if (first and std.mem.startsWith(u8, next, ":")) return s.add(name.len, .function);
         s.before = .value;
@@ -238,7 +238,7 @@ const Scanner = struct {
             s.said_code = std.mem.eql(u8, name, "code");
             if (k == .keyword) s.before = if (first) .start else if (s.l.types_after.contains(name)) .type else .other;
             return s.add(name.len, k);
-        };
+        }
         if (first) return s.add(name.len, .keyword);
         const capital = std.ascii.isUpper(name[0]);
         const kind: Kind = if (before == .attribute and (s.attributes == null or (next.len > 0 and std.mem.findScalar(u8, "(],", next[0]) != null)))

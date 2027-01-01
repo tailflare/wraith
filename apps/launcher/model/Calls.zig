@@ -144,7 +144,7 @@ pub fn step(c: *Calls) bool {
         _ = c.all.orderedRemove(i);
         x.does.end(x, true);
         return true;
-    };
+    }
     return false;
 }
 

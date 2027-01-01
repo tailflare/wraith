@@ -1,4 +1,4 @@
-// Lists of the draws that wrote each block of pixels and each tile of blocks, the last first. `Lists.zig` lays them out
+// Lists the draws that wrote each block of pixels and each tile of blocks, last first. Laid out by `Lists.zig`
 
 #include "shared.slang"
 
@@ -22,7 +22,6 @@ Picture drawn : register(t0);
 Picture before : register(t1);
 #endif
 
-// Any of its words
 [[vk::binding(3)]]
 RWTexture2D<uint> into : register(u0);
 
@@ -43,7 +42,7 @@ bool isWritten(int4 at)
 #if defined(DEPTH)
     return drawn.Load(at) != before.Load(at);
 #elif defined(CHANNEL)
-    // Less than 1 if any of its samples were
+    // Under 1 if any sample was written
     return drawn.Load(at.xyw)[lists.channel] < 1;
 #else
     return drawn.Load(at) < 0.5;
@@ -70,7 +69,7 @@ void add(uint head, uint bits)
     into[place(first + 2)] = lists.draw;
 }
 
-// Adds a draw to the lists of the blocks it wrote, or of the whole tile. It wrote where `drawn` is 0, or `DEPTH` isn't as in `before`
+// Adds a draw to the blocks it wrote, or to the whole tile. It wrote where `drawn` is 0, or where the depth differs from `before`
 [shader("compute")]
 [numthreads(tileWidth, tileHeight, 1)]
 void csSpots(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint n : SV_GroupIndex)
@@ -86,7 +85,6 @@ void csSpots(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint n : 
         if (any(at >= uint2(lists.width, lists.height)))
             continue;
 #ifdef SAMPLED
-        // Any of its samples
         bool is_written = false;
         for (uint s = 0; s < lists.samples; s++)
             is_written = is_written || isWritten(int3(at, 0), s);

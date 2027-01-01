@@ -1,5 +1,3 @@
-//! Lists, starts and ends processes, and reads this one's environment.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 const pipe = @import("pipe.zig");
@@ -7,7 +5,6 @@ const F = sys.Win32.Foundation;
 const ToolHelp = sys.Win32.System.Diagnostics.ToolHelp;
 const Threading = sys.Win32.System.Threading;
 
-/// An environment variable of this process's. Null if it isn't set.
 pub fn envAlloc(gpa: std.mem.Allocator, name: []const u8) error{ OutOfMemory, Unexpected }!?[]u8 {
     var name_buf: [256:0]u16 = undefined;
     const n = std.unicode.utf8ToUtf16Le(&name_buf, name) catch return error.Unexpected;
@@ -18,7 +15,7 @@ pub fn envAlloc(gpa: std.mem.Allocator, name: []const u8) error{ OutOfMemory, Un
     return try std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..len]);
 }
 
-/// This process's memory, as Windows counts it.
+/// In bytes, as Windows counts it.
 pub const Memory = struct { working_set: u64 = 0, peak_working_set: u64 = 0, private: u64 = 0 };
 
 pub fn memory() Memory {
@@ -28,7 +25,7 @@ pub fn memory() Memory {
     return .{ .working_set = c.WorkingSetSize, .peak_working_set = c.PeakWorkingSetSize, .private = c.PrivateUsage };
 }
 
-/// Every process running, as of `init`.
+/// As of `init`.
 pub const Processes = struct {
     snap: F.HANDLE,
     entry: ToolHelp.PROCESSENTRY32W = .{ .dwSize = @sizeOf(ToolHelp.PROCESSENTRY32W) },
@@ -39,7 +36,7 @@ pub const Processes = struct {
         pid: u32,
         parent: u32,
 
-        /// Its exe's file name. Valid until the next `next`.
+        /// The exe's name. Valid until the next `next`.
         name: []const u8,
     };
 
@@ -60,14 +57,14 @@ pub const Processes = struct {
     }
 };
 
-/// The modules `pid` has loaded, as of `init`, 32 and 64-bit both.
+/// As of `init`, both 32 and 64-bit.
 pub const Modules = struct {
     snap: F.HANDLE,
     entry: ToolHelp.MODULEENTRY32W = .{ .dwSize = @sizeOf(ToolHelp.MODULEENTRY32W) },
     started: bool = false,
     name: [256 * 3]u8 = undefined,
 
-    /// Fails for processes we can't read, or still starting.
+    /// Fails if `pid` can't be read or is still starting.
     pub fn init(pid: u32) error{Unexpected}!Modules {
         return .{ .snap = try snapshot(.{ .TH32CS_SNAPMODULE = true, .TH32CS_SNAPMODULE32 = true }, pid) };
     }
@@ -76,7 +73,7 @@ pub const Modules = struct {
         _ = F.CloseHandle(m.snap);
     }
 
-    /// Its file name. Valid until the next `next`.
+    /// The file name. Valid until the next call.
     pub fn next(m: *Modules) ?[]const u8 {
         const found = if (m.started) ToolHelp.Module32NextW(m.snap, &m.entry) else ToolHelp.Module32FirstW(m.snap, &m.entry);
         m.started = true;
@@ -85,14 +82,14 @@ pub const Modules = struct {
     }
 };
 
-/// Its Windows session. Services run in 0.
+/// Services run in 0.
 pub fn sessionOf(pid: u32) error{Unexpected}!u32 {
     var session: u32 = 0;
     if (!sys.ok(sys.Win32.System.RemoteDesktop.ProcessIdToSessionId(pid, &session))) return error.Unexpected;
     return session;
 }
 
-/// A window someone would see: visible, unowned, not a tool window.
+/// Visible, unowned, and not a tool window.
 pub const Window = struct { pid: u32, title: []const u8 };
 
 fn isSeen(window: F.HWND) bool {
@@ -102,7 +99,6 @@ fn isSeen(window: F.HWND) bool {
     return !style.WS_EX_TOOLWINDOW;
 }
 
-/// Whether process `pid` has one.
 pub fn hasWindow(pid: u32) bool {
     const W = sys.Win32.UI.WindowsAndMessaging;
     const Search = struct {
@@ -122,7 +118,7 @@ pub fn hasWindow(pid: u32) bool {
     return s.found;
 }
 
-/// Every one on this desktop, front first. `arena` keeps their titles.
+/// Front first, with titles in `arena`.
 pub fn windowsAlloc(arena: std.mem.Allocator) error{OutOfMemory}![]Window {
     const W = sys.Win32.UI.WindowsAndMessaging;
     const Collect = struct {
@@ -143,12 +139,12 @@ pub fn windowsAlloc(arena: std.mem.Allocator) error{OutOfMemory}![]Window {
             if (!isSeen(window)) return;
             var pid: u32 = 0;
             _ = W.GetWindowThreadProcessId(window, &pid);
-            // Another process's is read without asking it, so one that hangs doesn't hang us
+            // Without asking its process, so a hung one doesn't hang us
             var room: usize = 256;
             const title = while (true) : (room *= 2) {
                 const wide = try c.arena.alloc(u16, room);
                 const n: usize = @intCast(@max(0, W.GetWindowTextW(window, &wide[0], @intCast(room))));
-                // If there are more, it still fills what fits
+                // May be cut short, so try more room
                 if (n + 1 < room) break wide[0..n];
             };
             try c.found.append(c.arena, .{ .pid = pid, .title = try std.unicode.wtf16LeToWtf8Alloc(c.arena, title) });
@@ -160,27 +156,25 @@ pub fn windowsAlloc(arena: std.mem.Allocator) error{OutOfMemory}![]Window {
     return c.found.items;
 }
 
-/// A process this one started.
 pub const Spawned = struct {
     pid: u32,
     handle: F.HANDLE,
 
-    /// Its first thread, set if it started paused.
+    /// Set if it started paused.
     thread: ?F.HANDLE = null,
 
-    /// Lets one started paused go.
+    /// Resumes one started paused.
     pub fn go(s: Spawned) void {
         if (s.thread) |t| _ = Threading.ResumeThread(t);
     }
 
-    /// What it exited with, null while it runs.
     pub fn exitCode(s: Spawned) ?u32 {
         var code: u32 = 0;
         if (Threading.WaitForSingleObject(s.handle, 0) != .WAIT_OBJECT_0 or !sys.ok(Threading.GetExitCodeProcess(s.handle, &code))) return null;
         return code;
     }
 
-    /// Ends it and waits for it.
+    /// And waits for it.
     pub fn kill(s: Spawned) void {
         _ = Threading.TerminateProcess(s.handle, 1);
         _ = Threading.WaitForSingleObject(s.handle, std.math.maxInt(u32));
@@ -193,25 +187,24 @@ pub const Spawned = struct {
 };
 
 pub const SpawnOptions = struct {
-    /// Without our console, and carrying on once we've gone.
+    /// No console, and outlives us.
     detached: bool = false,
 
-    /// Where it starts. Ours if null.
+    /// Null for ours.
     cwd: ?[]const u8 = null,
 
-    /// Paused before any of its code runs, until `go`.
+    /// Until `go`.
     paused: bool = false,
 
-    /// Its stdin and stdout, the only handle of ours it inherits. None if null.
+    /// The only handle of ours it inherits.
     stdio: ?pipe.End = null,
 
-    /// Set in its environment, on top of ours.
     env: []const Variable = &.{},
 };
 
 pub const Variable = struct { name: []const u8, value: []const u8 };
 
-/// Our environment with `more` in it, as Windows takes one.
+/// Ours with `more`, as Windows takes one.
 fn environment(gpa: std.mem.Allocator, more: []const Variable) error{ OutOfMemory, Unexpected }![:0]u16 {
     const Environment = sys.Win32.System.Environment;
     const ours: [*:0]const u16 = @ptrCast(Environment.GetEnvironmentStringsW() orelse return error.Unexpected);
@@ -234,7 +227,7 @@ fn environment(gpa: std.mem.Allocator, more: []const Variable) error{ OutOfMemor
         const text = std.unicode.wtf8ToWtf16LeAlloc(gpa, part) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
         defer gpa.free(text);
         try out.appendSlice(gpa, text);
-    };
+    }
     return out.toOwnedSliceSentinel(gpa, 0);
 }
 
@@ -249,7 +242,7 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     }
     const exe_w = try sys.wide(gpa, exe) orelse return error.NotFound;
     defer gpa.free(exe_w);
-    // It may write to the command line, so it gets its own copy
+    // Windows may write to it, so it gets a copy
     const cmd_w = try sys.wide(gpa, cmd.items) orelse return error.Unexpected;
     defer gpa.free(cmd_w);
     const cwd_w = if (options.cwd) |d| try sys.wide(gpa, d) orelse return error.NotFound else null;
@@ -265,7 +258,7 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     var handles: [1]F.HANDLE = undefined;
     if (options.stdio) |end| {
         handles = .{end.handle};
-        // Made inheritable this late so no other new process gets it
+        // As late as possible, so no other process inherits it
         if (!sys.ok(F.SetHandleInformation(end.handle, 1, .{ .HANDLE_FLAG_INHERIT = true }))) return error.Unexpected;
         listed = sys.ok(Threading.InitializeProcThreadAttributeList(list, 1, 0, &size));
         if (!listed or !sys.ok(Threading.UpdateProcThreadAttribute(list, 0, Threading.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, @ptrCast(&handles), @sizeOf(@TypeOf(handles)), null, null))) return error.Unexpected;
@@ -289,8 +282,7 @@ pub fn spawn(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8, 
     return .{ .pid = pi.dwProcessId, .handle = pi.hProcess, .thread = pi.hThread };
 }
 
-/// Starts `exe` as administrator, hidden. Windows asks the player first, over the window in front, and this waits for the answer.
-/// `Declined` if they say no.
+/// As administrator, hidden. Waits for the player's answer, `Declined` if it's no.
 pub fn spawnElevated(gpa: std.mem.Allocator, exe: []const u8, args: []const []const u8) error{ OutOfMemory, NotFound, Declined, Unexpected }!Spawned {
     var line: std.ArrayList(u8) = .empty;
     defer line.deinit(gpa);
@@ -319,13 +311,13 @@ pub fn spawnElevated(gpa: std.mem.Allocator, exe: []const u8, args: []const []co
     return .{ .pid = Threading.GetProcessId(info.hProcess), .handle = info.hProcess };
 }
 
-/// Ends this process now, running none of its shutdown code.
+/// Runs no shutdown code.
 pub fn abort(code: u32) noreturn {
     _ = Threading.TerminateProcess(Threading.GetCurrentProcess(), code);
     unreachable;
 }
 
-/// Opens `target`, a link like `steam://rungameid/1` or a file, as the shell would.
+/// A file, or a link like `steam://rungameid/1`, as the shell would.
 pub fn open(gpa: std.mem.Allocator, target: []const u8) error{ OutOfMemory, NotFound, Unexpected }!void {
     const w = try sys.wide(gpa, target) orelse return error.NotFound;
     defer gpa.free(w);
@@ -335,7 +327,7 @@ pub fn open(gpa: std.mem.Allocator, target: []const u8) error{ OutOfMemory, NotF
     if (got <= 32) return if (got == 2 or got == 3) error.NotFound else error.Unexpected;
 }
 
-/// Opens the folder containing `path`, with it selected.
+/// Selected in its folder.
 pub fn showFile(gpa: std.mem.Allocator, path: []const u8) error{ OutOfMemory, NotFound, Unexpected }!void {
     const args = try std.fmt.allocPrint(gpa, "/select,\"{s}\"", .{path});
     defer gpa.free(args);
@@ -346,7 +338,6 @@ pub fn showFile(gpa: std.mem.Allocator, path: []const u8) error{ OutOfMemory, No
     if (got <= 32) return error.Unexpected;
 }
 
-/// The full path of `pid`'s exe.
 pub fn imagePathAlloc(gpa: std.mem.Allocator, pid: u32) error{ OutOfMemory, Unexpected }![]u8 {
     const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_QUERY_LIMITED_INFORMATION = true }, sys.of(false), pid)) orelse return error.Unexpected;
     defer _ = F.CloseHandle(h);
@@ -356,7 +347,7 @@ pub fn imagePathAlloc(gpa: std.mem.Allocator, pid: u32) error{ OutOfMemory, Unex
     return std.unicode.wtf16LeToWtf8Alloc(gpa, buf[0..len]);
 }
 
-/// Ends `pid` and waits for it. False if it can't.
+/// And waits for it. False if it can't.
 pub fn kill(pid: u32) bool {
     const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_TERMINATE = true, .PROCESS_SYNCHRONIZE = true }, sys.of(false), pid)) orelse return false;
     defer _ = F.CloseHandle(h);
@@ -365,21 +356,21 @@ pub fn kill(pid: u32) bool {
     return true;
 }
 
-/// Whether `pid` ends within `ms`, or has already. One we can't open counts as ended.
+/// One we can't open counts as ended.
 pub fn exitsWithin(pid: u32, ms: u32) bool {
     const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_SYNCHRONIZE = true }, sys.of(false), pid)) orelse return true;
     defer _ = F.CloseHandle(h);
     return @backingInt(Threading.WaitForSingleObject(h, ms)) == 0;
 }
 
-/// Whether nothing runs as `pid`. One we can't open is there.
+/// One we can't open counts as running.
 pub fn isGone(pid: u32) bool {
     const h = sys.opt(Threading.OpenProcess(.{ .PROCESS_SYNCHRONIZE = true }, sys.of(false), pid)) orelse return F.GetLastError() == .ERROR_INVALID_PARAMETER;
     defer _ = F.CloseHandle(h);
     return @backingInt(Threading.WaitForSingleObject(h, 0)) == 0;
 }
 
-/// As the C runtime splits a command line back into arguments.
+/// Quotes it for the C runtime to split.
 fn appendQuoted(gpa: std.mem.Allocator, out: *std.ArrayList(u8), arg: []const u8) error{OutOfMemory}!void {
     if (arg.len > 0 and std.mem.indexOfAny(u8, arg, " \t\"") == null) return out.appendSlice(gpa, arg);
     try out.append(gpa, '"');
@@ -399,7 +390,7 @@ fn appendQuoted(gpa: std.mem.Allocator, out: *std.ArrayList(u8), arg: []const u8
 }
 
 fn snapshot(flags: ToolHelp.CREATE_TOOLHELP_SNAPSHOT_FLAGS, pid: u32) error{Unexpected}!F.HANDLE {
-    // It fails while the process is loading or freeing a DLL
+    // Fails while it loads or frees a DLL
     for (0..100) |_| {
         const snap = ToolHelp.CreateToolhelp32Snapshot(flags, pid);
         if (@backingInt(snap) != @backingInt(F.INVALID_HANDLE_VALUE)) return snap;
@@ -481,7 +472,7 @@ const tests = struct {
     test "a process given more in its environment" {
         const cmd = (try envAlloc(testing.allocator, "ComSpec")).?;
         defer testing.allocator.free(cmd);
-        // Ours is still there, but for what's given in its place
+        // Ours stay unless replaced
         const check = "if \"%WRAITH_EXAMPLE%\"==\"12 3\" if \"%os%\"==\"other\" if defined SystemRoot exit 7";
         const s = try spawn(testing.allocator, cmd, &.{ "/s", "/c", check }, .{ .detached = true, .env = &.{ .{ .name = "WRAITH_EXAMPLE", .value = "12 3" }, .{ .name = "os", .value = "other" } } });
         defer s.close();

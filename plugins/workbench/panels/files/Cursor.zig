@@ -161,7 +161,7 @@ pub fn typed(x: *Cursor, which: attributes.Which, to: []const u8) void {
 fn unseen(x: *const Cursor) bool {
     for (x.parts) |*p| for (p.attributes.slice()) |*one| for ([_][]const u8{ "Tweak", "Group" }) |said| {
         if (std.mem.eql(u8, attributes.shortOf(one.name.slice()), said)) return true;
-    };
+    }
     return false;
 }
 
@@ -182,7 +182,7 @@ fn declared(x: *Cursor, a: std.mem.Allocator, path: []const u8) ?One {
         }
         for ([_][]const u8{ private, Listing.project }) |source| for ((x.from.listed.find(source) orelse continue).all) |*one| {
             if (std.mem.eql(u8, one.name.slice(), p.name.slice()) and std.mem.eql(u8, one.file.slice(), path)) return .{ .source = source, .name = p.name.slice() };
-        };
+        }
     }
     return null;
 }

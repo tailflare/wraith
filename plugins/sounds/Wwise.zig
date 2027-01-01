@@ -138,7 +138,7 @@ fn inAssets(w: *Wwise, sound: u64) Error!?Skry.Blob {
     for (assets.get(found)) |one| for (one.ids.slice()) |id| {
         if (id.kind != .path or !std.ascii.eqlIgnoreCase(std.fs.path.basenamePosix(id.text.slice()), file)) continue;
         return assets.read(one.number) catch |err| return w.o.failed(err);
-    };
+    }
     return null;
 }
 

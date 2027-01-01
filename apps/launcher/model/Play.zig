@@ -136,7 +136,7 @@ fn heardSteps(p: *Play, answer: ?Calls.Answer(@TypeOf(C.Daemon.starting(undefine
             _ => return,
         };
         p.m.changed();
-    };
+    }
 }
 
 /// Closes the question without an answer.
@@ -273,7 +273,7 @@ fn heardIn(p: *Play, answer: ?C.Injected) void {
     if (answer) |in| if (p.starting) |s| if (p.m.sessionOf(s.id) == null) {
         p.settled();
         p.entered = if (p.m.a.dupe(u8, s.id)) |id| .{ .id = id, .pid = in.pid } else |_| null;
-    };
+    }
     p.started();
     if (answer != null and p.m.prefs.saved.trayWhilePlaying) p.m.front.hide(p.m.front.ctx);
 }
@@ -420,7 +420,7 @@ fn heardExes(p: *Play, answer: ?Calls.Answer(@TypeOf(C.Daemon.exes(undefined, un
     // The player's own pick might not be one of them
     if (e.chosen) |c| if (!has(e, c)) {
         e.other = c;
-    };
+    }
     p.m.changed();
 }
 

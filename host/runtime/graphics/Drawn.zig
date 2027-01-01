@@ -1,4 +1,4 @@
-//! `Wraith.DrawnFrame`: a frame of the game's that was taken, for a plugin.
+//! `Wraith.DrawnFrame`: a captured frame of the game, for a plugin.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -30,16 +30,16 @@ pub const Taken = skry.Result(W.CaptureError, W.DrawnFrame);
 thing: Things.Thing,
 frame: *host_gpu.Frame,
 
-/// Null if it was taken without.
+/// Null if taken without.
 saved: ?*Saved,
 
-/// Whether its spots' lists hadn't room for all of them.
+/// The spot lists overflowed.
 is_full: bool,
 
-/// Its picture's size, then those of what's stretched to it.
+/// The picture's size, then each size stretched to it.
 shapes: []const math.Size,
 
-/// The game's next frame that's whole, by a task of the plugin's.
+/// The next whole frame, in a task of the plugin.
 pub fn take(things: *Things, how: W.FrameTaking) Skry.Promise(Taken) {
     return jobs.later(things.tasks, Taken, null, .{ things, how }, struct {
         fn work(of: *Things, with: W.FrameTaking, _: std.mem.Allocator) Taken {
@@ -53,7 +53,7 @@ fn taken(things: *Things, how: W.FrameTaking) W.CaptureError.Error!W.DrawnFrame 
     try start(things, how, null);
     var x = try wait(things, how);
     var is_full = false;
-    // Its spots' lists were too short
+    // Too little room, so take another frame
     while (needed(things, &x) catch |err| {
         dropTaken(&x);
         return err;
@@ -78,14 +78,14 @@ fn taken(things: *Things, how: W.FrameTaking) W.CaptureError.Error!W.DrawnFrame 
     return create(things, x.frame, x.saved, is_full, shapes) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
 }
 
-/// How many each draw wrote.
+/// Counts pixels each draw wrote.
 fn tellPixels(x: *const Reads.Taken) error{OutOfMemory}!void {
     const lists = (x.saved orelse return).spots orelse return;
     const all = try lists.pixels(gpa);
     defer gpa.free(all);
     for (x.frame.given, x.frame.commands.items) |*to, *c| if (c.spots.draw < all.len) {
         to.pixels = .from(all[c.spots.draw]);
-    };
+    }
 }
 
 /// In the frame's arena.
@@ -121,7 +121,7 @@ fn dropTaken(x: *const Reads.Taken) void {
     x.frame.destroy();
 }
 
-/// How much room its spots' lists need, if they had too little.
+/// For the spot lists. Null if they had enough.
 fn needed(things: *Things, x: *const Reads.Taken) W.CaptureError.Error!?lib_gpu.Lists.Room {
     const s = x.saved orelse return null;
     const lists = s.spots orelse return null;
@@ -129,7 +129,7 @@ fn needed(things: *Things, x: *const Reads.Taken) W.CaptureError.Error!?lib_gpu.
     return lists.needed();
 }
 
-/// With `room` for spots, if it's to have more than the last.
+/// `room` is for spot lists, if they need more now.
 fn start(things: *Things, how: W.FrameTaking, room: ?lib_gpu.Lists.Room) W.CaptureError.Error!void {
     const g = &things.display.graphics;
     while (true) {
@@ -137,17 +137,16 @@ fn start(things: *Things, how: W.FrameTaking, room: ?lib_gpu.Lists.Room) W.Captu
         const before = g.reads.spots_room;
         if (room) |x| g.reads.spots_room = .{ .heads = @max(before.heads, x.heads), .entries = @max(before.entries, x.entries) };
         const started = Reads.startTaking(g, how);
-        // The frames after can't have it either
+        // Later frames can't get that much
         _ = started catch {
             g.reads.spots_room = before;
         };
         Phases.hop(things.tasks.fibers, null) catch {};
-        // Another's is first
+        // Another is being taken
         if (started catch |err| return failed(things.tasks.runtime, err)) return;
     }
 }
 
-/// The frame that was started.
 fn wait(things: *Things, how: W.FrameTaking) W.CaptureError.Error!Reads.Taken {
     const g = &things.display.graphics;
     const r = things.tasks.runtime;
@@ -177,7 +176,7 @@ fn failed(r: rt.Runtime, err: Reads.Error) W.CaptureError.Error {
     };
 }
 
-/// `frame` and `saved` are its own from here, and gone if it fails.
+/// Owns `frame` and `saved`, even if it fails.
 fn create(things: *Things, frame: *host_gpu.Frame, saved: ?*Saved, is_full: bool, shapes: []const math.Size) error{ OutOfMemory, Closing }!W.DrawnFrame {
     errdefer {
         if (saved) |s| s.destroy();
@@ -190,7 +189,7 @@ fn create(things: *Things, frame: *host_gpu.Frame, saved: ?*Saved, is_full: bool
     return .from(d);
 }
 
-/// Stays until none of its plugin's code runs, as it may be in use.
+/// Freed after the plugin's code, which may use it.
 fn end(_: *Things.Thing) void {}
 
 fn destroy(t: *Things.Thing) void {
@@ -271,22 +270,22 @@ fn spotted(d: *Drawn, at: math.Vec2f, a: std.mem.Allocator) W.CaptureError.Error
     const points = a.alloc(host_gpu.Point, d.shapes.len) catch return rt.explain(r, error.Failed, "out of memory", .{});
     for (points, d.shapes) |*p, shape| p.* = .of(at.x, at.y, shape);
     const all = ask(s, d.frame, points, d.is_full, a) catch return rt.explain(r, error.Failed, "out of memory", .{});
-    // Each is only of one shape
+    // Each command only draws to one
     const out = all[0..d.frame.commands.items.len];
     for (all[out.len..], out.len..) |drew, i| if (drew != .unknown) {
         out[i % out.len] = drew;
-    };
+    }
     return out;
 }
 
-/// Which of `f`'s commands wrote each of `points`: all of them for the first, then the next. In `a`.
+/// Which commands wrote each point, in `a`. All for one point, then the next.
 fn ask(s: *const Saved, f: *const host_gpu.Frame, points: []const host_gpu.Point, is_full: bool, a: std.mem.Allocator) error{OutOfMemory}![]W.Drew {
     const count = f.commands.items.len;
     const out = try a.alloc(W.Drew, count * points.len);
     errdefer a.free(out);
     @memset(out, .unknown);
     const lists = s.spots orelse return out;
-    // What wrote each pixel that's asked for
+    // Draws that wrote each pixel asked for
     var known: std.array_hash_map.Auto(lib_gpu.Lists.Place, std.DynamicBitSetUnmanaged) = .empty;
     defer {
         for (known.values()) |*x| x.deinit(gpa);
@@ -311,7 +310,7 @@ fn ask(s: *const Saved, f: *const host_gpu.Frame, points: []const host_gpu.Point
             break :new known.getPtr(place).?;
         };
         to.* = if (c.spots.draw < wrote.bit_length and wrote.isSet(c.spots.draw)) .yes else if (is_full) .unknown else .no;
-    };
+    }
     return out;
 }
 
@@ -359,7 +358,7 @@ pub fn read(d: *Drawn) Skry.Promise(Images.Captured) {
     }.work);
 }
 
-/// All of the game's own texture, while that's still what was copied. Null if it isn't.
+/// The game's texture in full. Null if it no longer matches the copy.
 fn readLive(things: *Things, s: *Saved, number: u32) W.CaptureError.Error!?W.Image {
     const g = &things.display.graphics;
     try Images.enterFrame(things);
@@ -376,7 +375,7 @@ fn readCopy(d: *Drawn, number: u32) W.CaptureError.Error!W.Image {
     const things = d.thing.things;
     const r = things.tasks.runtime;
     const s = d.saved orelse return rt.explain(r, error.Failed, "this frame was taken without pictures", .{});
-    // It couldn't even be written down
+    // Out of memory even to record it
     if (number == host_gpu.Frame.none) return rt.explain(r, error.Failed, "out of memory", .{});
     var why: Reads.Unsupported = .not_2d;
     const g = &things.display.graphics;

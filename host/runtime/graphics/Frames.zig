@@ -1,4 +1,4 @@
-//! `Wraith.Graphics` for one plugin.
+//! A plugin's `Wraith.Graphics`.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -18,7 +18,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 
-/// A plugin's `Things`, as its `Wraith.Graphics`.
+/// A plugin's `Things`, for its `Wraith.Graphics`.
 pub const Drawing = opaque {
     fn things(d: *Drawing) *Things {
         return @ptrCast(@alignCast(d));

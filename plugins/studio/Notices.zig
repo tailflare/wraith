@@ -52,7 +52,7 @@ pub fn follow(n: *Notices) bool {
     var now: u8 = 0;
     inline for (lines, 0..) |l, i| if (!@field(n.closed, l[0]) and l[1](scene)) {
         now |= 1 << i;
-    };
+    }
     return n.now.swap(now, .acq_rel) != now;
 }
 
@@ -71,7 +71,7 @@ pub fn build(n: *Notices, ui: Ui.View) void {
     inline for (lines, 0..) |l, i| if (now & (1 << i) != 0) {
         const is_last = now >> i == 1;
         row.with(.{ .key = .from(l[0]), .tone = .soft }).text(if (is_last) l[2] else l[2] ++ ",");
-    };
+    }
     row.with(.{ .key = .from("hide"), .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button("", .init(n, close));
 }
 
@@ -81,7 +81,7 @@ fn close(n: *Notices) void {
     var now = n.api.settings().of(Studio.ClosedNotices).get();
     inline for (lines, 0..) |l, i| if (shown & (1 << i) != 0) {
         @field(now, l[0]) = true;
-    };
+    }
     n.api.settings().of(Studio.ClosedNotices).set(now);
 }
 

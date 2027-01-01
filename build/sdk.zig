@@ -1,15 +1,15 @@
-//! The SDK: what a plugin builds against, in `sdk/` in each install and zipped on its own as `sdk-<version>.zip`.
-//! `wraith sdk` makes a project's bindings from it.
+//! The SDK that plugins build against: `sdk/` in each install, and zipped as `sdk-<version>.zip`.
+//! `wraith sdk` uses it to make a project's bindings.
 //!
-//! - `skb/`: the `.skb` of each library plugins use, the API's among them.
-//! - `zig/`: what Zig plugins need besides: `lib/math`, which they get `Wraith.Math` as, `skry_rt_zig` to await with,
-//!   `wraith_sdk/` and the `build.zig` their bindings build with.
-//! - `c/` and `cpp/`: `wraith_sdk`, C and C++ plugins' heap and locks, and Skry's `skry_rt.hpp`, to make and await
-//!   promises with.
-//! - `rust/`: `wraith_sdk`, Rust plugins' heap, locks and export.
-//! - `cs/`: `wraith_sdk`, C# plugins' context, scheduler and lock, `Wraith.props` and Skry's `skry_rt.cs`.
-//! - `native/`: `wraith.cmake`, what C and C++ plugins built with CMake include.
-//! - `new/`, and each language's and build's `new/`: the projects `wraith new` makes.
+//! - `skb/`: the `.skb` of each library plugins use, including the API.
+//! - `zig/`: what else Zig plugins need: `lib/math`, used as `Wraith.Math`, `skry_rt_zig` for awaiting,
+//!   `wraith_sdk/` and the `build.zig` for their bindings.
+//! - `c/` and `cpp/`: `wraith_sdk`, with the heap and locks for C and C++ plugins, and Skry's `skry_rt.hpp`, for making
+//!   and awaiting promises.
+//! - `rust/`: `wraith_sdk`, with the heap, locks and export for Rust plugins.
+//! - `cs/`: `wraith_sdk`, with the context, scheduler and lock for C# plugins, `Wraith.props` and Skry's `skry_rt.cs`.
+//! - `native/`: `wraith.cmake`, included by C and C++ plugins that build with CMake.
+//! - `new/`, and `new/` for each language and build: the projects `wraith new` makes.
 
 const std = @import("std");
 const common = @import("common.zig");
@@ -26,7 +26,7 @@ pub fn add(b: *std.Build, v: Skry) void {
     for ([_][]const u8{ ".zig", ".tmpl", ".cmake", ".c", ".h", ".cpp", ".rs", ".toml", ".cs", ".props" }) |ext| for (common.filesIn(b, "sdk", ext)) |path| {
         if (hidden(path)) continue;
         file(b, b.path(b.pathJoin(&.{ "sdk", path })), std.fs.path.dirname(path) orelse "", std.fs.path.basename(path));
-    };
+    }
 }
 
 /// In a folder like `.zig-cache`, which an editor may have made.

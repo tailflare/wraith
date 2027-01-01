@@ -395,7 +395,7 @@ fn size(columns: []const Column, state: *State, wides: []const f32, i: usize, to
     var shown: f32 = 0;
     if (sized) for (was, 0..) |one, k| if (state.shows(columns, k)) {
         shown += one;
-    };
+    }
     for (columns, wides, was, 0..) |one, wide, *of, k| {
         // Hidden ones get the share they'd have had
         of.* = if (state.shows(columns, k)) wide else if (sized) of.* / shown * sum else one.part / parts * sum;
@@ -445,7 +445,7 @@ fn hear(t: *Table, high: f32) void {
     } else if (t.state.picking and c.ImGui_IsItemActive() and c.ImGui_IsMouseDragging(0, -1) and !io.*.KeyCtrl) if (t.over) |i| {
         // Only when the mouse moves, not when rows move under it
         if (picks.at != t.keys[i]) picks.click(t.keys, i, false, true);
-    };
+    }
     if (!c.ImGui_IsWindowFocused(0) or io.*.WantTextInput) return;
     const page: isize = @trunc(@max(t.view.h / t.m.row - 1, 1));
     const all = std.math.maxInt(isize);
@@ -461,7 +461,7 @@ fn hear(t: *Table, high: f32) void {
     if (c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false) and !under) picks.clear();
     if (c.ImGui_IsKeyPressedEx(c.ImGuiKey_Enter, false)) if (picks.at) |k| if (picks.has(k)) {
         t.opened = std.mem.findScalar(u64, t.keys, k);
-    };
+    }
 }
 
 fn reveal(t: *Table, i: usize) void {

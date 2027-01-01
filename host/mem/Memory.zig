@@ -1,4 +1,4 @@
-//! Memory to read and write, this process or anything implementing `VTable`.
+//! Memory of this process, or through a `VTable`.
 
 const Memory = @This();
 
@@ -16,10 +16,9 @@ pub const Error = error{
 };
 
 pub const VTable = struct {
-    /// All of `out`, or none of it on error.
+    /// On error, `out` is unchanged.
     read: *const fn (context: ?*anyopaque, address: usize, out: []u8) Error!void,
 
-    /// Null if the memory can't be written.
     write: ?*const fn (context: ?*anyopaque, address: usize, bytes: []const u8) Error!void = null,
 
     /// In place, or null. Optional, lets scans skip copying.
@@ -56,13 +55,13 @@ pub fn write(self: Memory, address: usize, bytes: []const u8) Error!void {
     return f(self.context, address, bytes);
 }
 
-/// Null past the last one, or if it can't be walked.
+/// Null after the last one, or if regions can't be listed.
 pub fn regionFrom(self: Memory, address: usize) ?Region {
     const f = self.vtable.region_from orelse return null;
     return f(self.context, address);
 }
 
-/// Faster when the memory can skip re-checking.
+/// Can skip checks when the range is inside one region.
 pub fn readInRegion(self: Memory, address: usize, out: []u8) Error!void {
     const f = self.vtable.read_in_region orelse return self.read(address, out);
     return f(self.context, address, out);
@@ -72,7 +71,6 @@ pub fn canWalk(self: Memory) bool {
     return self.vtable.region_from != null;
 }
 
-/// Only good until the memory changes or gets unmapped.
 pub fn direct(self: Memory, address: usize, len: usize) ?[]const u8 {
     const f = self.vtable.direct orelse return null;
     return f(self.context, address, len);
@@ -90,7 +88,7 @@ pub fn store(self: Memory, comptime T: type, address: usize, value: T) Error!voi
     return self.write(address, std.mem.asBytes(&value));
 }
 
-/// Uses `probe`, which checks the memory first until it's installed.
+/// Until `probe` is installed, this checks the memory first.
 fn localRead(_: ?*anyopaque, address: usize, out: []u8) Error!void {
     if (!probe.read(address, out)) return error.Unreadable;
 }

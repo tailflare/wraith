@@ -149,11 +149,11 @@ fn list(o: *One) error{OutOfMemory}!skry.ConstSlice(Ui.Choice) {
     const names = o.value.has();
     for (names) |name| for (view.havingNamed(name.slice())) |entity| {
         (try counts.getOrPutValue(a, entity, 0)).value_ptr.* += 1;
-    };
+    }
     var out: std.ArrayList(Ui.Choice) = .empty;
     for (view.entities()) |*one| if (names.len == 0 or counts.get(one.entity) == names.len) {
         try out.append(a, .{ .value = @bitCast(@backingInt(one.entity)), .label = .from(try a.dupe(u8, one.name.slice())) });
-    };
+    }
     return .from(out.items);
 }
 

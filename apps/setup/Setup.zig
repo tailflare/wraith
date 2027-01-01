@@ -102,7 +102,7 @@ pub fn install(a: std.mem.Allocator, io: std.Io, c: Choices, report: Report, why
     }
     if (c.places.desktop) |folder| if (c.on_desktop) {
         os.shell.shortcut(a, try std.fs.path.join(a, &.{ folder, shortcut_name }), entry, about) catch return why.fail("the desktop shortcut can't be made", .{});
-    };
+    }
     if (c.places.path and c.on_path) try setOnPath(a, try i.cliDir(a), true, why);
     return version;
 }

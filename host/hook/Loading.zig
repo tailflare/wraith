@@ -1,4 +1,4 @@
-//! Holds a thread that has loaded a DLL until ours is in it.
+//! Holds a thread that just loaded a DLL until our hooks are in it.
 const os = @import("lib_os");
 const Heard = @import("Method.zig").Heard;
 
@@ -7,7 +7,7 @@ const Loading = @This();
 const Load = fn (path: ?[*:0]const u16, flags: ?*u32, name: *const anyopaque, module: *?*anyopaque) callconv(.winapi) i32;
 const Within = fn () callconv(.winapi) u8;
 
-/// `LdrLoadDll`, which every other way to load one calls.
+/// `LdrLoadDll`, which every other way to load a DLL calls.
 const Loads = Heard("loading", *const Within, Load, loaded);
 
 pub fn start() !Loading {
@@ -18,13 +18,13 @@ pub fn start() !Loading {
     return .{};
 }
 
-/// Once nothing's told of loads. False if a call never left.
+/// Call once nobody watches DLL loads. False if a call is still in the hook.
 pub fn stop(_: Loading) bool {
     return Loads.remove();
 }
 
 fn loaded(within: *const Within, _: anytype, _: i32) void {
-    // Whoever tells of it needs the loader lock, which this has in a `DllMain`
+    // Reporting a load needs the loader lock, which this thread holds in a `DllMain`
     if (os.thread.isOurs() or within() != 0) return;
     os.Loads.settle();
 }

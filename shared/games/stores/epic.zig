@@ -74,7 +74,7 @@ pub fn art(arena: std.mem.Allocator, io: std.Io, places: stores.Places, namespac
         for (kinds) |kind| for (x.keyImages) |i| {
             if (!std.mem.eql(u8, i.type, kind) or !std.mem.startsWith(u8, i.url, "https://") or !isMd5(i.md5)) continue;
             return .{ .url = i.url, .md5 = try std.ascii.allocLowerString(arena, i.md5) };
-        };
+        }
     }
     return null;
 }

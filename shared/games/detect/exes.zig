@@ -19,7 +19,7 @@ pub fn list(arena: std.mem.Allocator, io: std.Io, dir: []const u8, store_exe: ?[
     try walk(arena, io, dir, 0, &found);
     if (store_exe) |s| for (found.items) |*e| {
         e.store = os.path.same(s, e.path.slice());
-    };
+    }
     std.mem.sort(W.Exe, found.items, {}, storeThenBiggest);
     return found.items;
 }

@@ -1,10 +1,8 @@
-//! This PC.
-
 const std = @import("std");
 const sys = @import("sys.zig");
 const Info = sys.Win32.System.SystemInformation;
 
-/// Its name, like `DESKTOP-ABC123`, in `gpa`.
+/// Like `DESKTOP-ABC123`.
 pub fn name(gpa: std.mem.Allocator) error{ OutOfMemory, Unexpected }![]u8 {
     var len: u32 = 0;
     _ = Info.GetComputerNameExW(.ComputerNamePhysicalDnsHostname, null, &len);

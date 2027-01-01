@@ -158,7 +158,7 @@ pub fn follow(t: *Taken) void {
     defer if (t.then_at) |at| {
         t.then_at = null;
         t.look(at);
-    };
+    }
     const frame = got catch |err| return t.problem.set(t.a, Shared.whyFrom(t.api, err)) catch {};
     t.show(frame) catch {
         t.clear();
@@ -251,11 +251,11 @@ fn show(t: *Taken, frame: W.DrawnFrame) !void {
         const drew = try a.alloc(W.Drew, commands.len);
         @memset(drew, .unknown);
         try t.drewIt(drew);
-    };
+    }
     // The same one again, unless it's of something else
     if (was) |had| for (t.places, 0..) |p, i| if (std.meta.eql(p, had)) {
         t.pass = @intCast(i);
-    };
+    }
     t.pickUsual();
 }
 

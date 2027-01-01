@@ -1,4 +1,4 @@
-//! Copies of ours that the game's lists copy into, for as long as a list can be run.
+//! Our copies that the game's lists write to, held for as long as a list can run.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,32 +14,29 @@ const Lent = @This();
 
 a: std.mem.Allocator,
 
-/// For `all`.
 lock: os.sync.Mutex = .{},
 
 all: std.ArrayList(*To) = .empty,
 
-/// How many notices there are.
 watching: os.atomic.Value(u32) = .init(0),
 
 clearing: notices.Clearing = .{},
 
-/// What one list has. Only the thread that records it uses it.
+/// What one list uses. Only for the thread recording the list.
 pub const To = struct {
-    /// On the list.
     notice: Notice,
 
     of: *Lent,
 
-    /// One reference is its own.
+    /// Holds a reference.
     device: *Device,
 
     copies: std.ArrayList(*gpu.Shared) = .empty,
 
-    /// All it uses, as the copies' textures go with the device otherwise.
+    /// Every object it uses, as the copies' textures would otherwise go with the device.
     held: std.ArrayList(*anyopaque) = .empty,
 
-    /// For other queues it ran on, with a reference to each.
+    /// For other queues it ran on. Holds a reference to each.
     others: std.ArrayList(*Device) = .empty,
 
     pub fn ranOn(t: *To, on: *Device) error{OutOfMemory}!void {
@@ -48,17 +45,17 @@ pub const To = struct {
         _ = on.refs.fetchAdd(1, .monotonic);
     }
 
-    /// Once there's `room` for it.
+    /// Call `room` first.
     pub fn lend(t: *To, copy: *gpu.Shared) void {
         copy.retain();
         t.copies.appendAssumeCapacity(copy);
         for (t.device.objectsOf(copy)) |x| if (x) |object| {
             com.addRef(object);
             t.held.appendAssumeCapacity(object);
-        };
+        }
     }
 
-    /// For any object, that it may have already.
+    /// Does nothing if it's held already.
     pub fn hold(t: *To, object: *anyopaque) error{OutOfMemory}!void {
         if (std.mem.findScalar(*anyopaque, t.held.items, object) != null) return;
         try t.held.append(t.of.a, object);
@@ -66,7 +63,7 @@ pub const To = struct {
     }
 };
 
-/// What `list` has, with room for one more. `had` is from since it was last reset.
+/// With room for one more copy. `had` is its `To` since the last reset, if any.
 pub fn room(l: *Lent, list: *IList, had: ?*To, device: *Device) error{ OutOfMemory, Failed }!*To {
     const t = had orelse try l.start(list, device);
     try t.copies.ensureUnusedCapacity(l.a, 1);
@@ -91,7 +88,7 @@ fn start(l: *Lent, list: *IList, device: *Device) error{ OutOfMemory, Failed }!*
     return if (t.notice.put(list)) t else error.Failed;
 }
 
-/// `list` is empty from here.
+/// `list` is empty from now on.
 pub fn begin(l: *Lent, list: *IList) void {
     if (l.watching.load(.monotonic) == 0) return;
     {
@@ -104,7 +101,7 @@ pub fn begin(l: *Lent, list: *IList) void {
     notices.clear(list);
 }
 
-/// False if some are still being let go of. What lists have stays.
+/// False if some are still being released. What lists hold isn't freed.
 pub fn close(l: *Lent) bool {
     {
         l.lock.lock();
@@ -119,7 +116,7 @@ pub fn close(l: *Lent) bool {
     return true;
 }
 
-/// As the list's freed or reset, or its notice taken off.
+/// Called when the list is freed or reset, or its notice taken off.
 fn gone(n: *Notice) void {
     const t: *To = @alignCast(@fieldParentPtr("notice", n));
     const l = t.of;
@@ -129,7 +126,7 @@ fn gone(n: *Notice) void {
         defer l.lock.unlock();
         if (std.mem.findScalar(*To, l.all.items, t)) |i| _ = l.all.swapRemove(i);
     }
-    // It may have been run again after they were marked
+    // The list may have run again after they were marked
     if (!is_closing) {
         for (t.others.items) |on| {
             for (t.held.items) |x| com.addRef(x);

@@ -10,13 +10,12 @@ const Sig = @import("Sig.zig");
 pub const Env = struct {
     symbols: Symbols = .none,
 
-    /// For `[x]`. Without it they can't be read.
     memory: ?Memory = null,
 
     /// Looked up before `symbols`, like a tweak's own names.
     scope: Symbols = .none,
 
-    /// What text starting with + or - is relative to. Without it a leading - is just negative.
+    /// For text starting with + or -. Without it, a leading - is negative.
     base: ?usize = null,
 
     /// Set if it read memory (`[x]`), so the answer holds only now.
@@ -25,10 +24,9 @@ pub const Env = struct {
 
 pub const Error = error{ NoAddress, InvalidAddress, UnknownName, Unreadable, NotFound };
 
-/// The error, in plain words.
 pub const Problem = @import("host_asm").Message;
 
-/// Where `text` is now. Follows pointers and scans, so ask again later if things move.
+/// Follows pointers and scans, so ask again if things move.
 pub fn eval(text: []const u8, env: Env, problem: ?*Problem) Error!usize {
     var p: Parser = .{ .text = text, .env = env, .problem = problem };
     p.skip();
@@ -43,7 +41,7 @@ pub fn eval(text: []const u8, env: Env, problem: ?*Problem) Error!usize {
     return v;
 }
 
-/// Follows `offsets` from `start`, reading a pointer then adding each one, Cheat Engine style.
+/// Reads a pointer before adding each offset, like Cheat Engine.
 pub fn follow(memory: Memory, start: usize, offsets: []const isize) Memory.Error!usize {
     var at = start;
     for (offsets) |offset| {
@@ -67,7 +65,6 @@ pub fn parseNumber(t: []const u8) ?usize {
     return parseUnsigned(usize, t) catch null;
 }
 
-/// `parseNumber` for any unsigned int.
 pub fn parseUnsigned(comptime T: type, t: []const u8) std.fmt.ParseIntError!T {
     if (t.len > 1 and std.ascii.isDigit(t[0]) and (t[t.len - 1] == 'h' or t[t.len - 1] == 'H')) return std.fmt.parseInt(T, t[0 .. t.len - 1], 16);
     if (t.len > 2 and t[0] == '0' and (t[1] == 'x' or t[1] == 'X')) return std.fmt.parseInt(T, t[2..], 16);
@@ -184,7 +181,7 @@ const Parser = struct {
         while (self.at < self.text.len) : (self.at += 1) {
             const ch = self.text[self.at];
             if (isNameChar(ch)) continue;
-            // `Class:Method`, as C# methods are named, and `Class::name` for engine calls. Not `fs:[...]`
+            // `Class:Method` for C# methods, or `Class::name` for engine calls. Not `fs:[...]`
             if (ch == ':' and self.at > start and self.at + 1 < self.text.len) {
                 if (isNameStart(self.text[self.at + 1]) or self.text[self.at + 1] == '.') {
                     member = true;
@@ -195,10 +192,10 @@ const Parser = struct {
                     continue;
                 }
             }
-            // `Class:Method(Type, Type)`, one of several
+            // Picks an overload, like `Class:Method(Type, Type)`
             if (ch == '(' and member) if (std.mem.indexOfScalarPos(u8, self.text, self.at, ')')) |end| {
                 self.at = end + 1;
-            };
+            }
             break;
         }
         return self.text[start..self.at];
@@ -234,7 +231,7 @@ const Parser = struct {
 
     const Finds = enum { bytes, text, class };
 
-    /// Parses `Sig("48 8B ??", ...)` with its steps, `Str("text", ...)` for code that uses that text, or `Class("name", ...)` for a C++ class's table.
+    /// `Sig(...)` with its steps, `Str("text", ...)` for code that uses the text, or `Class("name", ...)` for a C++ class's table.
     fn sig(self: *Parser, start: usize, by: Finds) Error!usize {
         try self.expect('(');
         const first = try self.string();
@@ -243,7 +240,7 @@ const Parser = struct {
             .text => .{ .refers = first, .section = "" },
             .class => .{ .class = first, .section = "" },
         };
-        // On the stack for the usual few, past that on pages
+        // On the stack for the usual few steps, more go on pages
         var buf: [Sig.usual_steps * @sizeOf(Sig.Step)]u8 align(@alignOf(Sig.Step)) = undefined;
         var room: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);
         const a = room.allocator();

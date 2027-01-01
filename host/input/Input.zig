@@ -278,7 +278,7 @@ pub fn destroy(self: *Input) bool {
     }
     inline for (.{ &self.dinput, &self.gaming, &self.game_input }) |api| if (api.load(.acquire)) |a| {
         if (!a.destroy(self.allocator)) clear = false;
-    };
+    }
     inline for (.{ KeyState, KeyboardState, GetCursor, CursorPos, CursorShape, CursorShown, Clip, RawData, RawBuffer, PadState, PadKeystroke, PadMotors }) |Of| {
         if (!Of.remove()) clear = false;
     }
