@@ -14,10 +14,10 @@ const log = std.log.scoped(.ui);
 
 const Shown = @This();
 
-/// How often it's asked what its display is like, which takes a while.
+/// How often to ask about the display, as it's slow.
 const look_again = 2 * std.time.ns_per_s;
 
-/// Its widgets, each frame.
+/// Draws the widgets each frame.
 pub const Draw = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque, s: *Surface) void,
@@ -27,23 +27,23 @@ window: native.Handle,
 surface: Surface,
 on: ?Gpu = null,
 
-/// When its last frame was, in nanoseconds.
+/// When the last frame was, in nanoseconds.
 last: u64 = 0,
 
 shape: c.ImGuiMouseCursor = c.ImGuiMouseCursor_Arrow,
 caret: ?Surface.Caret = null,
 
-/// It sets the cursor and where the IME is. If not, whoever has the window does, from its surface.
+/// Sets the cursor and the IME's place. If not, the window's owner does.
 follows: bool = true,
 
-/// How solid its ground is, if the window's clear.
+/// Of the background, if the window is clear.
 opacity: f32 = 1,
 
-/// Its display blends windows in linear light, as of `looked`, in nanoseconds.
+/// The display blends in linear light, as of `looked`, in nanoseconds.
 linear: bool = false,
 looked: u64 = 0,
 
-/// Its GPU's trouble has been logged.
+/// A GPU failure was logged.
 complained: bool = false,
 
 const Gpu = struct {
@@ -56,14 +56,14 @@ pub fn init(a: std.mem.Allocator, window: native.Handle, options: Surface.Option
     return .{ .window = window, .surface = try .init(a, options) };
 }
 
-/// Call before its window is gone.
+/// Call before the window is gone.
 pub fn deinit(s: *Shown) void {
     s.letGo();
     s.surface.deinit();
     s.* = undefined;
 }
 
-/// Makes `shown` for `window`, on its thread. From any other.
+/// Makes `shown` on `window`'s thread. Call from another.
 pub fn start(shown: *?Shown, a: std.mem.Allocator, thread: *native.Thread, window: native.Handle, options: Surface.Options) !void {
     const Make = struct {
         shown: *?Shown,
@@ -84,7 +84,7 @@ pub fn start(shown: *?Shown, a: std.mem.Allocator, thread: *native.Thread, windo
     if (make.failed) |err| return err;
 }
 
-/// Undoes `start`, before its window is gone. From any thread but the window's.
+/// Call before the window is gone, not from its thread.
 pub fn stop(shown: *?Shown, thread: *native.Thread) void {
     thread.run(shown, struct {
         fn go(x: *?Shown) void {
@@ -94,7 +94,7 @@ pub fn stop(shown: *?Shown, thread: *native.Thread) void {
     }.go) catch {};
 }
 
-/// Each of the window's messages. A result is what its proc returns.
+/// For each window message. A result is what its proc returns.
 pub fn message(s: *Shown, m: *const native.Message) ?isize {
     return messages.give(&s.surface, m);
 }
@@ -104,7 +104,7 @@ pub fn frame(s: *Shown, draw: Draw) bool {
     return s.drawn(draw) and s.show();
 }
 
-/// Draws a frame. False if it has no size.
+/// False if it has no size.
 pub fn drawn(s: *Shown, draw: Draw) bool {
     const size = native.clientSize(s.window);
     if (size.width == 0 or size.height == 0) return false;
@@ -128,10 +128,10 @@ pub fn drawn(s: *Shown, draw: Draw) bool {
     return true;
 }
 
-/// How long it waits for the display to take a frame.
+/// Longest wait for the display to take a frame.
 const longest_ms = 100;
 
-/// Shows the frame, then waits until the next can be. Returns false without waiting if it's hidden.
+/// Waits until the next frame can be shown. False without waiting if it's hidden.
 pub fn show(s: *Shown) bool {
     const on = if (s.on) |*on| on else return false;
     const shown = on.screen.present(true) catch |err| {
@@ -167,7 +167,7 @@ fn startGpu(window: native.Handle, size: math.Size) !Gpu {
     return .{ .device = device, .drawer = drawer, .screen = try .init(device, window, .{ .width = size.width, .height = size.height, .clear = native.isClear(window) }) };
 }
 
-/// Frees its GPU resources until its next frame.
+/// Frees GPU resources until the next frame.
 pub fn letGo(s: *Shown) void {
     if (s.on) |*on| {
         s.surface.release(&on.drawer);
@@ -178,7 +178,7 @@ pub fn letGo(s: *Shown) void {
     s.on = null;
 }
 
-/// Updates the cursor even if the mouse doesn't move, and moves the IME to the caret.
+/// Updates the cursor even if the mouse is still, and moves the IME to the caret.
 fn follow(s: *Shown) void {
     const shape = s.surface.cursor();
     if (shape != s.shape and c.ImGui_IsMousePosValid(null)) messages.showCursor(shape);

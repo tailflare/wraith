@@ -1,4 +1,4 @@
-//! The game's input: a router that decides who gets each press, and hooks on every input API.
+//! The game's input: a router for each press, and hooks on every input API.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -25,12 +25,12 @@ pub const padBitOf = controls.padBitOf;
 pub const members = controls.members;
 pub const max_pads = controls.max_pads;
 
-/// Who gets an input, assigned by the caller. `Router` has a few built in.
+/// Assigned by callers. `Router` has a few built in.
 pub const Owner = u16;
 
-/// Where and when an input happened. See `Wraith.InputEvent`.
+/// See `Wraith.InputEvent`.
 pub const Origin = struct {
-    /// An `HWND`, 0 for controllers.
+    /// An `HWND`. 0 for controllers.
     window: usize = 0,
 
     time: u32 = 0,
@@ -38,10 +38,10 @@ pub const Origin = struct {
     ours: bool = false,
 };
 
-/// How our hooks go in. Games call these many times a frame, too often for each to be a task.
+/// Games call these many times a frame, too often for tasks.
 pub const hooking: hook.Hook.Options = .{ .by = .{ .name = "Wraith" }, .direct = true };
 
-/// Our own reads, which every gate lets through. Each thread's, and nests.
+/// Our own reads pass every gate. Per thread, and nests.
 pub const bypass = struct {
     var depth: os.thread.Count = .{};
 

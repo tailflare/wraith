@@ -1,4 +1,4 @@
-//! `Wraith.Toasts`: short notes over the game, each going by itself, or with its plugin if it stays.
+//! `Wraith.Toasts`: short notes over the game. Each times out, or goes with its plugin if it stays.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,10 +11,10 @@ const Toasts = @This();
 
 a: std.mem.Allocator,
 
-/// As drawn. Ones pushed before the first frame wait here.
+/// Toasts pushed before the first frame wait here.
 drawn: kit.Toasts,
 
-/// For what follows.
+/// For the fields below.
 lock: os.sync.Mutex = .{},
 
 staying: std.ArrayList(Staying) = .empty,
@@ -26,7 +26,7 @@ pub fn init(a: std.mem.Allocator) Toasts {
     return .{ .a = a, .drawn = .init(a) };
 }
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(t: *Toasts) void {
     t.drawn.deinit();
     t.staying.deinit(t.a);
@@ -63,7 +63,7 @@ fn dismiss(t: *Toasts, id: u32) void {
     t.drawn.dismiss(id);
 }
 
-/// Whether it goes away with its plugin.
+/// Tracks a toast that stays, to go with its plugin.
 fn stay(t: *Toasts, things: *Things, id: u32, toast: Ui.Toast) error{OutOfMemory}!void {
     t.forget(id);
     if (toast.seconds <= 0) try t.staying.append(t.a, .{ .id = id, .things = things });
@@ -76,7 +76,7 @@ fn forget(t: *Toasts, id: u32) void {
     }
 }
 
-/// As `things`' plugin unloads: its toasts that stay go, and the rest have their time.
+/// Call when `things`' plugin unloads. Only its toasts that stay go now.
 pub fn leave(t: *Toasts, things: *Things) void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -88,7 +88,7 @@ pub fn leave(t: *Toasts, things: *Things) void {
     }
 }
 
-/// A plugin's `Things`, as its `Wraith.Toasts`.
+/// A plugin's `Things`, for its `Wraith.Toasts`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
         return @ptrCast(@alignCast(x));

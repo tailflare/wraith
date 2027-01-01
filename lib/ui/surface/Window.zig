@@ -1,4 +1,4 @@
-//! A UI window with its own frame and thread, for programs. For someone else's window, use `Shown`.
+//! A UI window with its own frame and thread, for programs. For another window, use `Shown`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,38 +16,35 @@ const Window = @This();
 pub const Options = struct {
     title: []const u8,
 
-    /// Before the display's scale, as much of it as fits, in its middle.
+    /// Before display scale. Shrinks to fit, in the middle.
     width: u32,
     height: u32,
     icon: native.Icon = .{},
     surface: Surface.Options,
 
-    /// In its surface's `room`.
     draw: Shown.Draw,
 
-    /// What its banner says, if anything.
     banner: []const u8 = "",
 
     color: ?paint.Color = null,
     buttons: []const ui_frame.Button = &.{ .minimize, .maximize, .close },
 
-    /// Over every other window.
+    /// Above all other windows.
     topmost: bool = false,
 
-    /// Taking the keyboard as it shows.
+    /// Takes the keyboard when shown.
     activate: bool = true,
 
-    /// It's shown as it opens.
     visible: bool = true,
 
-    /// Each of its messages before it's handled, on its thread. A result is what its proc returns.
+    /// Gets messages before they're handled, on the window's thread. A result is what its proc returns.
     events: ?native.Window.Events = null,
 };
 
-/// How long it waits between frames no one can see.
+/// Between frames while it can't be seen.
 const idle_ms = 50;
 
-/// Keeps it drawing while the player moves or sizes it, as Windows' own loop runs then.
+/// Draws while the player moves or resizes it, as Windows runs its own loop then.
 const sizing_timer: usize = 0x5752_4149;
 
 a: std.mem.Allocator,
@@ -59,19 +56,19 @@ color: ?paint.Color,
 buttons: []const ui_frame.Button,
 events: ?native.Window.Events,
 
-/// How solid its ground is. Any thread.
+/// Of the background. Any thread.
 opacity: os.atomic.Value(f32) = .init(1),
 
 closed: os.sync.Signal = .{},
 
-// Its thread's
+// For the window's thread
 shown: ?Shown = null,
 framing: bool = false,
 
-/// How active it looks.
+/// How active it looks, from 0 to 1.
 lit: f32 = 0,
 
-/// `options`' words outlive it.
+/// Text in `options` must outlive it.
 pub fn open(a: std.mem.Allocator, options: Options) !*Window {
     const w = try a.create(Window);
     errdefer a.destroy(w);
@@ -87,7 +84,7 @@ pub fn open(a: std.mem.Allocator, options: Options) !*Window {
     return w;
 }
 
-/// Draws the first frame while hidden, so the window never shows empty. Fails if the GPU can't.
+/// Draws the first frame while hidden, so it never shows empty. Fails if the GPU can't.
 pub fn prepare(w: *Window) !void {
     const First = struct {
         w: *Window,
@@ -104,12 +101,12 @@ pub fn prepare(w: *Window) !void {
     if (!first.drawn) return error.CantDraw;
 }
 
-/// Waits until the player closes it, which hides it.
+/// Until the player closes it, which hides it.
 pub fn wait(w: *Window) void {
     _ = w.closed.wait(null);
 }
 
-/// On any thread but the window's.
+/// Not from the window's thread.
 pub fn close(w: *Window) void {
     Shown.stop(&w.shown, w.thread);
     w.on.destroy();
@@ -119,7 +116,7 @@ pub fn close(w: *Window) void {
 
 fn frame(ctx: *anyopaque) u32 {
     const w: *Window = @ptrCast(@alignCast(ctx));
-    // Its timer can come while it's drawing
+    // The timer can fire while drawing
     if (w.framing) return idle_ms;
     w.framing = true;
     defer w.framing = false;
@@ -133,7 +130,6 @@ fn frame(ctx: *anyopaque) u32 {
     return if (shown.frame(.{ .ctx = w, .func = paintAll })) 0 else idle_ms;
 }
 
-/// Paints its frame and its contents.
 fn paintAll(ctx: *anyopaque, s: *Surface) void {
     const w: *Window = @ptrCast(@alignCast(ctx));
     const ui = &s.ui;
@@ -203,7 +199,7 @@ const tests = struct {
             _ = p.frames.fetchAdd(1, .release);
         }
 
-        /// Waits for `count` more.
+        /// Waits for `count` more frames.
         fn after(p: *Page, count: u32) !void {
             const from = p.frames.load(.acquire);
             for (0..1000) |_| {
@@ -224,7 +220,7 @@ const tests = struct {
         w.on.show(false);
         try page.after(2);
 
-        // Not through its proc, as Windows would say the real mouse isn't there
+        // Skips its proc, as Windows would say the real mouse isn't there
         const Mouse = struct {
             w: *Window,
             msg: u32 = 0,

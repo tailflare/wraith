@@ -16,9 +16,9 @@ const x86 = builtin.cpu.arch == .x86;
 
 pub const Api = enum { d3d8, d3d9, d3d10, d3d11, d3d12, opengl, vulkan };
 
-/// What `gpu.read` and `render.Painter` take, named as they name them.
+/// Named as `gpu.read` and `render.Painter` name them.
 pub const Handles = union(Api) {
-    /// Windows only has it for x86
+    /// Windows only has it for x86.
     d3d8: if (x86) Of(d3d8.Device) else noreturn,
 
     d3d9: Of(d3d9.Device),
@@ -43,7 +43,7 @@ on: union(Api) {
     vulkan: vulkan.Game,
 },
 
-/// In its own hidden window.
+/// Makes its own hidden window.
 pub fn create(api: Api) !Game {
     var g: Game = .{ .on = switch (api) {
         .d3d8 => if (x86) .{ .d3d8 = try .create(null) } else return error.NoD3D8,
@@ -79,7 +79,7 @@ pub fn handles(g: *Game) Handles {
     };
 }
 
-/// Resizes its back buffers to its window.
+/// To the window's size.
 pub fn fit(g: *Game) !void {
     const to = window.clientSize(g.handle());
     const done = switch (g.on) {
@@ -91,7 +91,7 @@ pub fn fit(g: *Game) !void {
     if (!done) return error.NotResized;
 }
 
-/// Its next frame begun, every pixel `color`.
+/// Starts a frame with every pixel `color`.
 pub fn paint(g: *Game, color: [4]f32) !void {
     switch (g.on) {
         .vulkan => |*device| {
@@ -112,7 +112,7 @@ pub fn read(g: *Game, a: std.mem.Allocator) ![]u8 {
 /// Shows the frame `paint` began.
 pub fn present(g: *Game) !void {
     switch (g.on) {
-        // Its device is lost, like when the display changes, until it can be reset
+        // The device is lost, like when the display changes, until it can be reset
         inline .d3d8, .d3d9 => |device| if (!device.present()) g.fit() catch {},
         .opengl => |device| if (!device.swap()) return error.NotShown,
         .vulkan => |*device| _ = try device.show(),
@@ -120,7 +120,7 @@ pub fn present(g: *Game) !void {
     }
 }
 
-/// The current frame as `T`, which is `render.Shown`. Good until the next.
+/// `T` is `render.Shown`. Valid until the next frame.
 pub fn shown(g: *Game, comptime T: type) T {
     const size = window.clientSize(g.handle());
     return .{ .size = .{ size.width, size.height }, .waits = if (g.on == .vulkan) g.on.vulkan.waited() else &.{} };

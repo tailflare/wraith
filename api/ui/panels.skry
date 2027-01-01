@@ -6,30 +6,30 @@ struct PanelOptions {
 
     title: string,
 
-    /// By name, like `camera`.
+    /// Like `camera`.
     icon: string = "",
 
-    /// As it first opens, its title and edges too.
+    /// When first opened, title and edges included.
     size: Math.Size = { width: 460, height: 420 },
 
     least: Math.Size = { width: 220, height: 130 },
 
-    /// Always its `size`.
+    /// It can't be resized.
     fixed: bool = false,
 
-    /// As `Panel.setOpen` would.
+    /// As with `Panel.setOpen`.
     open: bool = false,
 
     /// No padding at the edges.
     flush: bool = false,
 
-    /// Smaller controls, closer together, as a tool's panels have.
+    /// Smaller controls, closer together, like a tool's panels.
     small: bool = false,
 
     /// As `BarTile.order`.
     order: i32 = 0,
 
-    /// Its tile's only on the bar while it's open.
+    /// Its tile is only on the bar while it's open.
     whileOpen: bool = false,
 }
 
@@ -45,23 +45,22 @@ trait Panel: Skry.Owned {
 
 /// A panel in a window over the game, sized by its contents, without its title. In pixels at 100% display scale.
 trait OverlayPanel: Panel {
-    /// Where its contents are, from the top left of the game. Null while it's closed.
+    /// Its contents' area, from the game's top left. Null while closed.
     fn rect() ?Math.Rect;
 
-    /// Sizes it from its top left, now or as it opens.
+    /// Keeps its top left. Now, or when it opens.
     fn setSize(size: Math.Size) void;
 
-    /// Moves it too.
     fn setRect(rect: Math.Rect) void;
 
-    /// Drawn for its icon, in the theme's colours, so white on clear suits it best. Null puts `icon` back. It can be dropped after.
+    /// Replaces its icon, in the theme's colours, so white on clear is best. Null puts `icon` back. It can be dropped after.
     fn setPicture(picture: ?Ui.Picture) void;
 
-    /// Marks its tile till the player looks at it.
+    /// Marks its tile until the player looks at it.
     fn notify() void;
 }
 
-/// Where a strip is, in the middle of that edge of the game.
+/// The edge of the game it's at, in the middle.
 enum StripPlace { top, bottom }
 
 struct StripOptions {
@@ -70,7 +69,7 @@ struct StripOptions {
 
     place: StripPlace = bottom,
 
-    /// In pixels at 100% display scale. Its height is its content's.
+    /// In pixels at 100% display scale. Its height fits its content.
     width: u32 = 640,
 
     open: bool = true,
@@ -82,19 +81,19 @@ struct DialogOptions {
 
     title: string,
 
-    /// In pixels at 100% display scale. Its height is its content's.
+    /// In pixels at 100% display scale. Its height fits its content.
     width: u32 = 480,
 
     open: bool = true,
 }
 
 trait Panels {
-    /// A window over the game with a tile on the bar. Opening it brings the bar up, till it's closed. `build` runs in a task, now and after each change, and `closed` in one each time the player closes it.
+    /// A window over the game with a tile on the bar. Opening it shows the bar until it's closed. `build` runs in a task, now and after each change, and so does `closed` when the player closes it.
     fn add(options: PanelOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?OverlayPanel;
 
     /// UI at an edge of the game, with no title. Shows without the bar, and only gets the mouse while there's a cursor.
     fn strip(options: StripOptions, build: fn(ui: Ui.View) void) ?Panel;
 
-    /// A dialog over the game, which hides the bar till it's closed. The game gets no input until it's closed. `closed` is as for `add`.
+    /// A dialog over the window in use, or else the game. It hides the bar and the game gets no input until it's closed. `closed` is as for `add`.
     fn dialog(options: DialogOptions, build: fn(ui: Ui.View) void, closed: ?fn() void) ?Panel;
 }

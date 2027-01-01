@@ -1,4 +1,4 @@
-//! Hides DirectInput 8's keyboard and mouse from the game. Custom mouse formats are hidden whole while any button is.
+//! Hides DirectInput 8's keyboard and mouse. Custom mouse formats are hidden whole while any button is.
 
 const DInput = @This();
 
@@ -39,7 +39,7 @@ fn kindOf(device: *Device) Kind {
     };
 }
 
-/// A DIK code's key: its scan code, with 0x80 for E0.
+/// DIK codes are scan codes, with 0x80 for E0.
 pub fn keyOfDik(dik: u8) ?Ui.Key {
     const scan: u32 = (dik & 0x7F) | (if (dik & 0x80 != 0) @as(u32, 0xE000) else 0);
     const vk = Keyboard.MapVirtualKeyW(scan, .MAPVK_VSC_TO_VK_EX);
@@ -53,7 +53,6 @@ pub fn dikOfKey(key: Ui.Key) ?u8 {
     return (scan.code & 0x7F) | (if (scan.extended) @as(u8, 0x80) else 0);
 }
 
-/// Windows' system mouse or keyboard, through either interface.
 const Probe = struct {
     di: *D.IDirectInput8W,
     device: *Device,
@@ -76,7 +75,7 @@ const Probe = struct {
     }
 };
 
-/// What the game was told is held: mouse buttons by `DIMOFS_BUTTON` index, keys by DIK code.
+/// What the game thinks is held. Buttons by `DIMOFS_BUTTON` index, keys by DIK code.
 pub const Held = struct {
     buttons: std.StaticBitSet(8) = .empty,
     keys: std.StaticBitSet(256) = .empty,
@@ -96,12 +95,11 @@ pub const Held = struct {
 
 router: *const Router,
 
-/// Guards the rest.
 lock: os.sync.Mutex = .{},
 
 held: Held = .{},
 
-/// Releases for its next `GetDeviceData`.
+/// Releases for the next `GetDeviceData`.
 pending: Held = .{},
 
 /// Once the DLL's loaded.
@@ -122,7 +120,7 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*DInput {
     return self;
 }
 
-/// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+/// Waits for running calls. False if one never finished, and nothing is freed.
 pub fn destroy(self: *DInput, allocator: std.mem.Allocator) bool {
     if (!unhook()) return false;
     allocator.destroy(self);
@@ -134,14 +132,13 @@ fn unhook() bool {
     return Data.remove() and state;
 }
 
-/// The game's told `control`'s up on its next buffered read, if it thought it held.
+/// The next buffered read releases `control`, if it's held.
 pub fn release(self: *DInput, control: Control) void {
     self.lock.lock();
     defer self.lock.unlock();
     self.held.take(control, &self.pending);
 }
 
-/// What to hide, checked on every read.
 pub const Gate = struct {
     router: *const Router,
 
@@ -151,7 +148,7 @@ pub const Gate = struct {
         return !g.sees(.key(k), down);
     }
 
-    /// By `DIMOFS_BUTTON` index. The first five are ours, in the same order.
+    /// The first five `DIMOFS_BUTTON` are ours, in order.
     fn button(g: Gate, index: usize, down: bool) bool {
         if (input.bypass.active()) return false;
         if (index >= 5) return !g.router.gameHas(.mouse);
@@ -162,7 +159,7 @@ pub const Gate = struct {
         return !input.bypass.active() and !g.router.gameHas(.mouse);
     }
 
-    /// A press goes by who'd get it, a release by who had it.
+    /// A press goes by who would get it, a release by who had it.
     fn sees(g: Gate, control: Control, down: bool) bool {
         return if (down) g.router.gameSees(control) else g.router.gameHad(control);
     }
@@ -247,7 +244,7 @@ fn hidesEvent(kind: Kind, event: []const u8, gate: Gate) bool {
     };
 }
 
-/// Keeps the rest in order. How many are left.
+/// Keeps the order. Returns how many are left.
 pub fn filterEvents(kind: Kind, events: []u8, object_size: u32, count: u32, gate: Gate) u32 {
     var left: u32 = 0;
     for (0..count) |i| {
@@ -269,7 +266,7 @@ fn observe(held: *Held, kind: Kind, event: []const u8) void {
     }
 }
 
-/// Adds up events for `pending` as room allows. The new count.
+/// Adds `pending` releases while there's room. Returns the new count.
 pub fn appendReleases(pending: *Held, kind: Kind, events: []u8, object_size: u32, count: u32, capacity: u32) u32 {
     var n = count;
     const sequence = if (count != 0) eventField(events[(count - 1) * object_size ..], 3) else 0;
@@ -329,7 +326,7 @@ const tests = struct {
         _ = r.press(.{}, .mouseButton(.right), true, false);
         r.capture(.keyboard, 1);
         r.capture(.mouse, 1);
-        // Nobody holds the right button now, and the rest would go to the capture
+        // The capture gets everything but the right button
         stripState(.mouse, &state, .{ .router = &r });
         try testing.expectEqualSlices(u8, &@as([20]u8, @splat(0)), &state);
         r.capture(.mouse, Router.game);

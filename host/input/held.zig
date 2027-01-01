@@ -1,4 +1,4 @@
-//! Keys a window was told are held, so it can be told they're released when the input is taken away.
+//! What a window thinks is held, to release when its input is taken away.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,22 +9,21 @@ const messages = @import("messages.zig");
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 const Message = window.Message;
 
-/// A message for the window, sent as its own would be.
+/// The same message Windows would send.
 pub const Up = struct { msg: u32, wparam: usize, lparam: isize };
 
 pub const Held = struct {
     keys: input.KeySet = .empty,
 
-    /// Each held key's down, which its up copies.
+    /// Each press, to build its release from.
     downs: input.ForKeys(struct { vk: u8 = 0, sys: bool = false, lparam: isize = 0 }) = @splat(.{}),
 
     /// A bit per `MouseButton`.
     buttons: u8 = 0,
 
-    /// Where the cursor was last, as a mouse message's lParam.
     mouse_lparam: isize = 0,
 
-    /// A message about to go to the window.
+    /// For messages about to go to the window.
     pub fn observe(self: *Held, m: *const Message) void {
         switch (m.msg) {
             M.WM_KEYDOWN, M.WM_SYSKEYDOWN, M.WM_KEYUP, M.WM_SYSKEYUP => {
@@ -36,7 +35,7 @@ pub const Held = struct {
             M.WM_MOUSEMOVE => self.mouse_lparam = m.lparam,
             else => {
                 var t: messages.Translator = .{};
-                // Text, the wheel and the rest aren't held
+                // Text and the wheel can't be held
                 const p = switch (t.translate(m) orelse return) {
                     .press => |p| p,
                     else => return,
@@ -49,7 +48,7 @@ pub const Held = struct {
         }
     }
 
-    /// The message telling the window `control`'s up, if it thinks it's held. It's forgotten.
+    /// The release to send if `control` is held.
     pub fn take(self: *Held, control: input.Control) ?Up {
         if (control.asKey()) |key| {
             const i = input.keyIndex(key);

@@ -1,4 +1,4 @@
-//! A picture of a UI without a window, to see how it looks or compare it.
+//! Draws a UI to a picture without a window, to check or compare it.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -14,19 +14,19 @@ pub const Options = struct {
     surface: Surface.Options,
     draw: Shown.Draw,
 
-    /// How many are drawn first, a sixtieth of a second apart.
+    /// Drawn before the picture, at 60 a second.
     frames: u32 = 120,
 
-    /// Where the mouse is for the last `hovered` frames, and what it presses.
+    /// The mouse's place for the last `hovered` frames, and what it presses.
     mouse: ?math.Vec2f = null,
     hovered: u32 = 40,
     press: ?Surface.Button = null,
 
-    /// Held down and dragged to here instead.
+    /// Holds and drags to here instead.
     drag: ?math.Vec2f = null,
 };
 
-/// Into `path`, as a BMP.
+/// Saves a BMP to `path`.
 pub fn shoot(a: std.mem.Allocator, io: std.Io, path: []const u8, o: Options) !void {
     const w: u32 = @intFromFloat(@as(f32, @floatFromInt(o.width)) * o.scale);
     const h: u32 = @intFromFloat(@as(f32, @floatFromInt(o.height)) * o.scale);
@@ -60,7 +60,7 @@ pub fn shoot(a: std.mem.Allocator, io: std.Io, path: []const u8, o: Options) !vo
     try writeBmp(io, path, w, h, pixels);
 }
 
-/// `pixels` BGRA, from the top left.
+/// `pixels` are BGRA, from the top left.
 fn writeBmp(io: std.Io, path: []const u8, w: u32, h: u32, pixels: []const u8) !void {
     var buf: [4096]u8 = undefined;
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});

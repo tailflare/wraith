@@ -1,4 +1,4 @@
-//! Native windows: subclassing others, making our own on their own threads, tray icons and single instances. Generic.
+//! Native windows: subclassing others, making our own on their threads, tray icons and single instances.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -25,23 +25,21 @@ pub const display = @import("display.zig");
 
 pub const Handle = F.HWND;
 
-/// A display, where it is on the screen.
 pub const Monitor = struct {
     area: Rect,
 
-    /// Less the taskbar and docked bars.
+    /// Without the taskbar and docked bars.
     work: Rect,
 
-    /// Windows' scale for it, 1 at 96 DPI.
+    /// 1 at 96 DPI.
     dpi_scale: f32,
     primary: bool,
     handle: Gdi.HMONITOR,
 };
 
-/// One window message.
 pub const Message = struct { window: Handle, msg: u32, wparam: usize, lparam: isize };
 
-/// Sees a window's messages. A result eats one, and is what its proc returns.
+/// Sees a window's messages. A result eats one, and is what the proc returns.
 pub const Handler = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque, m: *const Message) ?isize,
@@ -55,22 +53,20 @@ pub fn lparam(v: isize) F.LPARAM {
     return @fromBackingInt(v);
 }
 
-/// The thread that owns `window`, which its messages run on.
 pub fn threadOf(window: Handle) u32 {
     return W.GetWindowThreadProcessId(window, null);
 }
 
-/// Runs it through the window proc and waits.
+/// Waits for the window proc.
 pub fn send(window: Handle, msg: u32, w: usize, l: isize) isize {
     return @backingInt(W.SendMessageW(window, msg, wparam(w), lparam(l)));
 }
 
-/// Queues it. False if the queue's full or the window's gone.
+/// Doesn't wait. False if the queue is full or the window is gone.
 pub fn post(window: Handle, msg: u32, w: usize, l: isize) bool {
     return sys.ok(W.PostMessageW(window, msg, wparam(w), lparam(l)));
 }
 
-/// What Windows does with a message nobody handles.
 pub fn defaultProc(m: *const Message) isize {
     return @backingInt(W.DefWindowProcW(m.window, m.msg, wparam(m.wparam), lparam(m.lparam)));
 }
@@ -84,7 +80,7 @@ pub fn pump() void {
     }
 }
 
-/// A window's long, its proc or user data: `SetWindowLongPtrW`, `SetWindowLongW` on x86.
+/// `SetWindowLongPtrW`, or `SetWindowLongW` on x86.
 pub fn setLong(window: Handle, index: W.WINDOW_LONG_PTR_INDEX, value: isize) isize {
     if (@import("builtin").cpu.arch == .x86) return W.SetWindowLongW(window, index, value);
     return W.SetWindowLongPtrW(window, index, value);
@@ -105,7 +101,7 @@ pub fn clientSize(window: Handle) Size {
     return .{ .width = @intCast(@max(0, rect.right - rect.left)), .height = @intCast(@max(0, rect.bottom - rect.top)) };
 }
 
-/// Invisible, for tests and for finding things out. `destroy` it, from this thread.
+/// For tests and for probing Windows. `destroy` it from this thread.
 pub fn createHidden() error{CreateWindowFailed}!Handle {
     return createHiddenAs(.{});
 }
@@ -140,7 +136,7 @@ pub fn dpiScale(window: Handle) f32 {
     return if (dpi == 0) 1 else @as(f32, @floatFromInt(dpi)) / 96;
 }
 
-/// How a window was before `makeBorderless`, for `restoreShape`.
+/// The state before `makeBorderless`, for `restoreShape`.
 pub const Shape = struct { style: i32 = 0, ex_style: i32 = 0, rect: Rect = .{} };
 
 pub const Borderless = struct {
@@ -148,7 +144,7 @@ pub const Borderless = struct {
     overhang: bool = false,
 };
 
-/// Makes it borderless with a `width` by `height` client area on its current monitor. Covers the monitor if that big or 0, else centres. Doesn't wait for a busy owner thread. Returns its previous state.
+/// Borderless with a `width` by `height` client area on its monitor. Covers the monitor if that big or 0, else centres. Doesn't wait for a busy owner thread. Returns the previous state.
 pub fn makeBorderless(window: Handle, width: u32, height: u32, how: Borderless) Shape {
     var was: Shape = .{};
     var outer: F.RECT = .{};
@@ -171,7 +167,7 @@ pub fn makeBorderless(window: Handle, width: u32, height: u32, how: Borderless) 
     return was;
 }
 
-/// As `Borderless.overhang`, for one that covers its monitor exactly without a frame. False for any other.
+/// `Borderless.overhang`, for a window that covers its monitor without a frame. False for others.
 pub fn overhang(window: Handle) bool {
     var info: Gdi.MONITORINFO = .{ .cbSize = @sizeOf(Gdi.MONITORINFO) };
     if (!sys.ok(Gdi.GetMonitorInfoW(Gdi.MonitorFromWindow(window, .MONITOR_DEFAULTTONEAREST), &info))) return false;
@@ -181,13 +177,13 @@ pub fn overhang(window: Handle) bool {
     return true;
 }
 
-/// Where it is on the screen, with its frame.
+/// On the screen, with its frame.
 pub fn outerRect(window: Handle) Rect {
     var rect: F.RECT = .{};
     return if (sys.ok(W.GetWindowRect(window, &rect))) rectOf(rect) else .{};
 }
 
-/// Back as `makeBorderless` found it. Doesn't wait either.
+/// Undoes `makeBorderless`. Doesn't wait either.
 pub fn restoreShape(window: Handle, shape: Shape) void {
     if (shape.style == 0) return;
     _ = W.SetWindowLongW(window, .GWL_STYLE, shape.style);
@@ -199,7 +195,7 @@ fn place(window: Handle, r: Rect) void {
     _ = W.SetWindowPos(window, sys.none(Handle), r.x, r.y, @intCast(r.width), @intCast(r.height), .{ .SWP_NOZORDER = true, .SWP_NOACTIVATE = true, .SWP_DRAWFRAME = true, .SWP_ASYNCWINDOWPOS = true });
 }
 
-/// Its client area on the screen.
+/// The client area on the screen.
 pub fn screenRect(window: Handle) Rect {
     var rect: F.RECT = .{};
     if (!sys.ok(W.GetClientRect(window, &rect))) return .{};
@@ -208,21 +204,20 @@ pub fn screenRect(window: Handle) Rect {
     return .{ .x = at.x, .y = at.y, .width = @intCast(@max(0, rect.right - rect.left)), .height = @intCast(@max(0, rect.bottom - rect.top)) };
 }
 
-/// A point in its client area, on the screen.
+/// From the client area.
 pub fn toScreen(window: Handle, at: Point) Point {
     var p: F.POINT = .{ .x = at.x, .y = at.y };
     _ = Gdi.ClientToScreen(window, &p);
     return .{ .x = p.x, .y = p.y };
 }
 
-/// Where it is on the screen.
 pub fn cursor() Point {
     var p: F.POINT = .{};
     _ = W.GetCursorPos(&p);
     return .{ .x = p.x, .y = p.y };
 }
 
-/// Whatever's under the cursor, any process's.
+/// From any process.
 pub fn underCursor() ?Handle {
     var p: F.POINT = .{};
     if (!sys.ok(W.GetCursorPos(&p))) return null;
@@ -241,16 +236,16 @@ pub fn isTopmost(window: Handle) bool {
     return @as(W.WINDOW_EX_STYLE, @bitCast(W.GetWindowLongW(window, .GWL_EXSTYLE))).WS_EX_TOPMOST;
 }
 
-/// Doesn't wait for a busy thread that owns it.
+/// Doesn't wait for a busy owner thread.
 const raise: W.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOACTIVATE = true, .SWP_ASYNCWINDOWPOS = true };
 
-/// Puts `window` on top without activating it, topmost if `over` is. For an active one. Undo with `leaveFront`.
+/// Raises the active `window` without activating it, and topmost if `over` is. Undo with `leaveFront`.
 pub fn bringToFront(window: Handle, over: ?Handle) void {
     const topmost = if (over) |o| isTopmost(o) else false;
     if (topmost) toTop(window) else _ = W.SetWindowPos(window, W.HWND_TOP, 0, 0, 0, 0, raise);
 }
 
-/// `window` over every other, the topmost too, without activating it.
+/// Above every other window, even topmost ones, without activating it.
 pub fn toTop(window: Handle) void {
     // After a key press elsewhere, Windows ignores `HWND_TOPMOST` unless it's in front of our others
     if (!isTopmost(window)) _ = W.SetWindowPos(window, W.HWND_TOP, 0, 0, 0, 0, raise);
@@ -272,11 +267,11 @@ pub fn bringOver(windows: []const Handle, over: Handle) void {
         if (topmost and !isTopmost(w)) toTop(w);
         _ = W.SetWindowPos(w, above orelse W.HWND_TOP, 0, 0, 0, 0, raise);
     }
-    // There's no window above to follow, so put it below them
+    // Nothing above to follow, so put `over` below them
     if (above == null and windows.len > 0) _ = W.SetWindowPos(over, windows[0], 0, 0, 0, 0, raise);
 }
 
-/// The one just above it.
+/// The window just above this one.
 fn before(window: Handle) ?Handle {
     return sys.opt(W.GetWindow(window, .GW_HWNDPREV));
 }
@@ -285,11 +280,10 @@ fn before(window: Handle) ?Handle {
 pub fn leaveFront(window: Handle, behind: ?Handle) void {
     _ = W.SetWindowPos(window, W.HWND_NOTOPMOST, 0, 0, 0, 0, raise);
     const b = behind orelse return;
-    // Put after a topmost one, like the taskbar, it'd be topmost too
+    // After a topmost window, like the taskbar, it'd be topmost too
     if (!isTopmost(b)) _ = W.SetWindowPos(window, b, 0, 0, 0, 0, raise);
 }
 
-/// Whether `window` is above `other`.
 pub fn isAbove(window: Handle, other: Handle) bool {
     var at: ?Handle = window;
     while (at) |w| : (at = before(w)) if (w == other) return false;
@@ -311,7 +305,7 @@ pub fn placeIme(window: Handle, caret: Caret) void {
     _ = Ime.ImmSetCandidateWindow(context, &candidates);
 }
 
-/// Gives `window` its own taskbar group, `id` like `Example.Tools`, or null for the process's. Windows wants it set back to null before it's destroyed.
+/// `id` like `Example.Tools`, or null for the process's. Windows wants it back to null before the window is destroyed.
 pub fn setAppId(window: Handle, id: ?[]const u8) void {
     var wide: [128:0]u16 = undefined;
     const store = propertiesOf(window) orelse return;
@@ -328,7 +322,7 @@ pub fn setAppId(window: Handle, id: ?[]const u8) void {
     if (os.com.ok(store.SetValue(&key, &value))) _ = store.Commit();
 }
 
-/// Its taskbar group, as `setAppId` set it, into `buf`. Null for the process's.
+/// From `setAppId`, in `buf`. Null for the process's.
 pub fn appId(window: Handle, buf: []u8) ?[]const u8 {
     const store = propertiesOf(window) orelse return null;
     defer _ = store.Release();
@@ -349,23 +343,22 @@ fn propertiesOf(window: Handle) ?*Properties.IPropertyStore {
     return @ptrCast(@alignCast(out));
 }
 
-/// Whether the player turned off Windows' own animations.
 pub fn isMotionReduced() bool {
     var animates = sys.of(true);
     return sys.ok(W.SystemParametersInfoW(.SPI_GETCLIENTAREAANIMATION, 0, &animates, .{})) and !sys.ok(animates);
 }
 
-/// A dark title bar, as Windows 10 20H1 and later draw.
+/// Needs Windows 10 20H1 or later.
 pub fn setDarkTitle(window: Handle, dark: bool) void {
     var on = sys.of(dark);
     _ = sys.Win32.Graphics.Dwm.DwmSetWindowAttribute(window, @intCast(@backingInt(sys.Win32.Graphics.Dwm.DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE)), &on, @sizeOf(F.BOOL));
 }
 
-/// Removes Windows' own border, shadow and round corners, for windows with a drawn frame.
+/// Removes Windows' border, shadow and round corners, for windows that draw their own.
 pub fn leaveFrame(window: Handle) void {
     const Dwm = sys.Win32.Graphics.Dwm;
     const none: u32 = 0xFFFFFFFE;
-    // Windows ignores ones it doesn't know
+    // Windows ignores attributes it doesn't know
     for ([_]Dwm.DWMWINDOWATTRIBUTE{ .DWMWA_NCRENDERING_POLICY, .DWMWA_WINDOW_CORNER_PREFERENCE, .DWMWA_BORDER_COLOR }, [_]u32{
         @intCast(@backingInt(Dwm.DWMNCRENDERINGPOLICY.DWMNCRP_DISABLED)),
         @intCast(@backingInt(Dwm.DWM_WINDOW_CORNER_PREFERENCE.DWMWCP_DONOTROUND)),
@@ -376,19 +369,19 @@ pub fn leaveFrame(window: Handle) void {
     }
 }
 
-/// See-through where its drawing is clear, using DirectComposition. Can't be changed later.
+/// See-through where nothing is drawn. Can't be changed later.
 pub fn isClear(window: Handle) bool {
     return @as(W.WINDOW_EX_STYLE, @bitCast(W.GetWindowLongW(window, .GWL_EXSTYLE))).WS_EX_NOREDIRECTIONBITMAP;
 }
 
 /// Sets the cursor to one of Windows' `IDC_`s, or null to hide it. Call on `WM_SETCURSOR`.
 pub fn showCursor(id: ?u32) void {
-    // By number, as an odd one can't be a pointer to text
+    // By number, as an odd one isn't a valid pointer to text
     const load: *const fn (?*anyopaque, usize) callconv(.winapi) W.HCURSOR = @ptrCast(W.LoadCursorW);
     _ = W.SetCursor(if (id) |i| load(null, i) else sys.none(W.HCURSOR));
 }
 
-/// Whether a cursor's picture has nothing in it, as games that draw their own may set.
+/// Games that draw their own cursor may set a blank one.
 pub fn isBlankCursor(shown: W.HCURSOR) bool {
     const icon: W.HICON = @bitCast(shown);
     var info: W.ICONINFO = .{};
@@ -398,7 +391,7 @@ pub fn isBlankCursor(shown: W.HCURSOR) bool {
     }
     var mask: Gdi.BITMAP = .{};
     if (Gdi.GetObjectW(@bitCast(info.hbmMask), @sizeOf(Gdi.BITMAP), &mask) == 0) return false;
-    // With no colours, the mask has two pictures, one above the other
+    // Without colours, the mask has two images, one above the other
     const height = if (sys.isNull(info.hbmColor)) @divTrunc(mask.bmHeight, 2) else mask.bmHeight;
     if (mask.bmWidth <= 0 or height <= 0) return false;
 
@@ -424,7 +417,7 @@ pub fn isBlankCursor(shown: W.HCURSOR) bool {
     return true;
 }
 
-/// A window's icon: big for Alt+Tab, small for its title bar and the taskbar. Its owner destroys it.
+/// Big for Alt+Tab, small for the title bar and taskbar. The owner destroys it.
 pub const Icon = struct {
     big: ?W.HICON = null,
     small: ?W.HICON = null,
@@ -445,9 +438,9 @@ pub const Icon = struct {
     }
 };
 
-/// `width` by `height` before the primary display's scale, as much of it as fits, in its middle.
+/// In the middle of the primary display, scaled by its DPI and cut to fit.
 pub fn centred(width: u32, height: u32) Rect {
-    // It's at the origin
+    // The primary display is at the origin
     const primary = monitorAt(.{ .x = 0, .y = 0 });
     const area = primary.work;
     const w = @min(scaled(width, primary.dpi_scale), area.width);
@@ -455,14 +448,14 @@ pub fn centred(width: u32, height: u32) Rect {
     return .{ .x = area.x + @as(i32, @intCast((area.width - w) / 2)), .y = area.y + @as(i32, @intCast((area.height - h) / 2)), .width = w, .height = h };
 }
 
-/// `r`, or in view on the nearest display if its top can't be reached or it's too big for them.
+/// `r`, moved into view if it's too big or its top can't be reached.
 pub fn fitted(a: std.mem.Allocator, r: Rect) error{OutOfMemory}!Rect {
     const all = try monitors(a);
     defer a.free(all);
     return fittedIn(all, r);
 }
 
-/// How much of a window's top has to be seen for it to be moved by.
+/// How much of the top must be visible to drag it.
 const least_top: Size = .{ .width = 100, .height = 16 };
 
 fn fittedIn(all: []const Monitor, r: Rect) Rect {
@@ -502,7 +495,7 @@ fn overlap(a: Rect, b: Rect) Rect {
     return .{ .x = x, .y = y, .width = @intCast(@max(@min(endOf(a.x, a.width), endOf(b.x, b.width)) - x, 0)), .height = @intCast(@max(@min(endOf(a.y, a.height), endOf(b.y, b.height)) - y, 0)) };
 }
 
-/// How far, across and down.
+/// Across plus down.
 fn apart(a: Rect, b: Rect) u64 {
     const x = @max(b.x - endOf(a.x, a.width), a.x - endOf(b.x, b.width), 0);
     const y = @max(b.y - endOf(a.y, a.height), a.y - endOf(b.y, b.height), 0);
@@ -517,13 +510,13 @@ fn scaled(n: u32, by: f32) u32 {
     return std.math.lossyCast(u32, @as(f32, @floatFromInt(n)) * by);
 }
 
-/// The display `at` is on, or the primary.
+/// The display at `at`, or the primary.
 pub fn monitorAt(at: Point) Monitor {
     const usual: Rect = .{ .width = 1920, .height = 1080 };
     return monitorOf(Gdi.MonitorFromPoint(.{ .x = at.x, .y = at.y }, .MONITOR_DEFAULTTOPRIMARY)) orelse .{ .area = usual, .work = usual, .dpi_scale = 1, .primary = true, .handle = sys.none(Gdi.HMONITOR) };
 }
 
-/// Every display, the primary first, in `a`.
+/// The primary first, in `a`.
 pub fn monitors(a: std.mem.Allocator) error{OutOfMemory}![]Monitor {
     var list: MonitorList = .{ .a = a };
     errdefer list.all.deinit(a);
@@ -570,14 +563,14 @@ const tests = struct {
         const expect = std.testing.expectEqual;
         for ([_]Rect{
             .{ .x = 100, .y = 100, .width = 800, .height = 600 },
-            // Partly off
+            // Partly off the screen
             .{ .x = -500, .y = 900, .width = 800, .height = 600 },
             .{ .x = 200, .y = 0, .width = 3000, .height = 1000 },
         }) |r| try expect(r, fittedIn(&all, r));
-        // That display's gone
+        // The display is gone
         try expect(Rect{ .x = 1120, .y = 100, .width = 800, .height = 600 }, fittedIn(all[0..1], .{ .x = 2500, .y = 100, .width = 800, .height = 600 }));
         try expect(Rect{ .x = 0, .y = 0, .width = 1920, .height = 1040 }, fittedIn(all[0..1], .{ .x = 200, .y = 0, .width = 3000, .height = 1200 }));
-        // Its top's above them
+        // Above every display
         try expect(Rect{ .x = 2000, .y = 0, .width = 800, .height = 600 }, fittedIn(&all, .{ .x = 2000, .y = -300, .width = 800, .height = 600 }));
     }
 
@@ -619,7 +612,7 @@ const tests = struct {
         leaveFront(w, null);
         pump();
         try std.testing.expect(!isTopmost(w));
-        // Over one that isn't, it stays out
+        // Not topmost if `over` isn't
         bringToFront(w, null);
         pump();
         try std.testing.expect(!isTopmost(w));
@@ -630,7 +623,7 @@ const tests = struct {
         const f24 = 0x87;
         Keys.keybd_event(f24, 0, .{}, 0);
         Keys.keybd_event(f24, 0, .{ .KEYEVENTF_KEYUP = true }, 0);
-        // Till Windows has seen it
+        // Wait until Windows has handled it
         os.thread.sleepMs(50);
         const w = try createClear();
         defer destroy(w);
@@ -655,7 +648,7 @@ const tests = struct {
         defer destroy(first);
         const second = try createClear();
         defer destroy(second);
-        // Asked again, as it may have been raised since, they keep their order
+        // The order stays the same when called again
         for ([_]bool{ false, true, true, false }) |topmost| {
             try setTopmost(over, topmost);
             if (!topmost) for ([_]Handle{ first, second }) |w| leaveFront(w, over);
@@ -707,7 +700,7 @@ const tests = struct {
         defer _ = W.DestroyCursor(dot);
         try std.testing.expect(!isBlankCursor(dot));
 
-        // As Baldur's Gate 3's is
+        // Like Baldur's Gate 3's cursor
         var colours: [21 * 21]u32 = @splat(0);
         var mask: [21 * 4]u8 = @splat(0xFF);
         for ([_]u32{ 0, 0xFFFFFFFF }) |first| {

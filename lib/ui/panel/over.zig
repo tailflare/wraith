@@ -1,4 +1,4 @@
-//! What floats over a panel or beside it: its dialog, asides and commands.
+//! Dialogs, asides and commands.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -14,7 +14,7 @@ const Vec2f = @import("lib_math").Vec2f;
 const Rect = @import("../draw/paint.zig").Rect;
 const Node = Tree.Node;
 
-/// In a window over all the others, so nothing else is used while it's there.
+/// Over everything, and blocks it.
 pub fn dialog(x: *Painting, n: *Node) void {
     const k = x.l.state(n.id) orelse return;
     // It'd be over the game with no way to answer it
@@ -22,7 +22,7 @@ pub fn dialog(x: *Painting, n: *Node) void {
     if (n.what.dialog.title.len == 0) return sheet(x, n, k);
     var name: [40]u8 = undefined;
     const id = std.fmt.bufPrintSentinel(&name, "dialog {x}", .{n.id ^ @intFromPtr(x.p)}, 0) catch unreachable;
-    const wide = Dialog.room(if (n.width > 0) n.width else 560);
+    const wide = Dialog.room(if (n.width > 0) n.width else 560, null);
     const high = @ceil((Layout{ .l = x.l, .w = x.w }).down(n, 0, 0, wide));
     const d: Dialog = .open(x.w, id, &k.shown, .{ .title = n.what.dialog.title, .alarm = n.tone == .danger, .closable = n.what.dialog.closed.table != null, .wide = wide, .high = high });
     defer d.close(x.w);
@@ -36,10 +36,10 @@ pub fn dialog(x: *Painting, n: *Node) void {
     x.close(held, high);
 }
 
-/// Without a title it's only its contents, near the top, and a click elsewhere closes it too.
+/// Without a title: near the top, and a click elsewhere closes it.
 fn sheet(x: *Painting, n: *Node, k: anytype) void {
     const told = x.unanswered(n) != null;
-    // `shown` moves by itself for one with a key
+    // `shown` animates by itself for keyed nodes
     if (!k.asked) _ = c.ImGui_OpenPopup(over_all, 0);
     k.asked = true;
     if (!c.ImGui_IsPopupOpen(over_all, 0)) return if (!told) x.say(n, .clicked);
@@ -64,7 +64,7 @@ fn sheet(x: *Painting, n: *Node, k: anytype) void {
     if (!told and c.ImGui_IsKeyPressedEx(c.ImGuiKey_Escape, false)) x.say(n, .clicked);
 }
 
-/// In a window beside the panel, level with `top`, which it slides out from.
+/// Beside the panel, level with `top`.
 pub fn aside(x: *Painting, n: *Node, top: f32) void {
     const k = x.l.state(n.id) orelse return;
     if (x.w.through) return;
@@ -98,7 +98,7 @@ pub fn aside(x: *Painting, n: *Node, top: f32) void {
     _ = c.ImGui_Begin(id, null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings | c.ImGuiWindowFlags_NoScrollWithMouse);
     defer c.ImGui_End();
     c.ImGui_PopStyleVarEx(2);
-    // A click behind it that doesn't close it would put that in front
+    // Else a click behind would cover it
     c.wraith_to_front();
     const back = x.w.p;
     defer x.w.p = back;
@@ -108,7 +108,7 @@ pub fn aside(x: *Painting, n: *Node, top: f32) void {
     if (alpha < 1) x.w.p.dim(under, alpha);
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(n.id))));
     defer c.ImGui_PopID();
-    // One in it has Escape first
+    // Its popups get Escape first
     const is_covered = c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup);
     const room = r.inset(pad);
     const high = (Layout{ .l = x.l, .w = x.w }).down(n, 0, 0, room.w);
@@ -132,14 +132,14 @@ pub fn aside(x: *Painting, n: *Node, top: f32) void {
 
 const over_all = "over all";
 
-/// A sheet that isn't described any more.
+/// Closes a sheet that's gone from the build.
 pub fn shut() void {
     if (!c.ImGui_IsPopupOpen(over_all, 0) or !Widgets.popup(over_all, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, 0)) return;
     c.ImGui_CloseCurrentPopup();
     c.ImGui_EndPopup();
 }
 
-/// Commands under the mouse, by shortcut or right click. The panel's own shortcuts work wherever the mouse is.
+/// By shortcut or right click, under the mouse. The panel's shortcuts work anywhere.
 pub fn commands(x: *Painting, tree: *Tree) void {
     if (hears()) {
         keys(x, &tree.root);
@@ -156,12 +156,11 @@ pub fn commands(x: *Painting, tree: *Tree) void {
     if (!Menu.show(x.w, "menu", menu.at, 140, .{ .ctx = &of, .func = Commands.all })) x.l.menu = null;
 }
 
-/// Whether it gets the keyboard.
 fn hears() bool {
     return c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows);
 }
 
-/// The contents of `n`, in a popup under `r` once that's opened it.
+/// `n`'s contents, under `r` once opened.
 pub fn popup(x: *Painting, n: *Node, r: Rect, width: f32) void {
     if (!c.ImGui_IsPopupOpen("sheet", 0)) return;
     const pad = 8;
@@ -176,7 +175,7 @@ pub fn popup(x: *Painting, n: *Node, r: Rect, width: f32) void {
     x.close(held, high);
 }
 
-/// The menu of `n`'s commands, once it's opened, under `r`. Their keys work while it's shut.
+/// `n`'s commands, under `r` once opened. Shortcuts work while it's closed.
 pub fn opened(x: *Painting, n: *const Node, r: Rect) void {
     const button = n.joined orelse n;
     const left = r.x + button.at.x - n.at.x;
@@ -188,7 +187,7 @@ fn showMenu(x: *Painting, n: *const Node, at: Vec2f, least: f32) bool {
     return Menu.show(x.w, "commands", at, least, .{ .ctx = &of, .func = Commands.all, .big = n.size == .big });
 }
 
-/// A menu in a title bar. Opens on press, or on hover while another is open. Its shortcuts work with the bar's.
+/// In a title bar. Opens on press, or on hover while another is open.
 pub fn dropped(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) void {
     const is_open = c.ImGui_IsPopupOpen("commands", 0);
     const mouse = c.ImGui_GetIO().*.MousePos;
@@ -197,7 +196,7 @@ pub fn dropped(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) void 
     if (showMenu(x, n, .{ .x = r.x, .y = r.bottom() + 1 }, 200)) x.l.dropping = true;
 }
 
-/// Handles the keys of every command in `n`, wherever the keyboard is.
+/// Every shortcut in `n`, wherever the keyboard is.
 pub fn hear(x: *Painting, n: *const Node) void {
     if (!n.enabled) return;
     if (n.commands) keys(x, n);
@@ -219,7 +218,7 @@ const Commands = struct {
     }
 };
 
-/// The right click menu of `n`. An editor's commands come after its parents'.
+/// `n`'s right click menu. An editor's commands come after its parents'.
 fn clicked(x: *Painting, n: *const Node, m: *Menu) void {
     const root = &x.p.tree.?.root;
     if (n.what == .editor and root.commands) {
@@ -229,7 +228,6 @@ fn clicked(x: *Painting, n: *const Node, m: *Menu) void {
     list(x, n, m);
 }
 
-/// Adds the commands in `n` to `m`.
 pub fn list(x: *Painting, n: *const Node, m: *Menu) void {
     if (n.what == .editor) return editors.commands(x, n, m);
     var it = n.first;

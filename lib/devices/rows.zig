@@ -1,5 +1,3 @@
-//! Pixels read back.
-
 const std = @import("std");
 
 /// Copies `height` rows of `width` four-byte pixels, `pitch` bytes apart, without the gaps. Swaps red and blue if `bgra`.

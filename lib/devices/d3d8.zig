@@ -15,10 +15,10 @@ pub const Device = struct {
     d3d: *D.IDirect3D8,
     device: *D.IDirect3DDevice8,
 
-    /// What windowed back buffers have to be, the desktop's.
+    /// The desktop's, which windowed back buffers must have.
     format: D.D3DFORMAT,
 
-    /// Uses `dll`, or the loaded `d3d8.dll`, or Windows'.
+    /// Uses `dll`, else the loaded `d3d8.dll`, else Windows' own.
     pub fn create(dll: ?usize) !Device {
         const w = try window.createHidden();
         errdefer window.destroy(w);
@@ -27,7 +27,7 @@ pub const Device = struct {
         return d;
     }
 
-    /// For `w`, which it leaves be. On the GPU, or the reference device.
+    /// `w` stays the caller's. On the GPU, or the reference device if there's none.
     pub fn createOn(w: window.Handle, dll: ?usize) !Device {
         const base = dll orelse os.module.findBase("d3d8.dll") orelse try os.module.systemBase("d3d8.dll");
         const make: D.Direct3DCreate8_fn = @ptrFromInt(os.module.findExport(base, "Direct3DCreate8") orelse return error.NoD3D8);
@@ -51,12 +51,10 @@ pub const Device = struct {
         if (d.owns_window) window.destroy(d.window);
     }
 
-    /// For `gpu.read` and `render.Painter`.
     pub fn handles(d: Device) struct { device: usize } {
         return .{ .device = @intFromPtr(d.device) };
     }
 
-    /// Every pixel of its next frame `color`.
     pub fn paint(d: Device, color: [4]f32) !void {
         var argb: u32 = 0;
         for ([_]usize{ 3, 0, 1, 2 }) |i| argb = (argb << 8) | @as(u32, @intFromFloat(@round(color[i] * 255)));
@@ -80,7 +78,7 @@ pub const Device = struct {
         return rows.copied(a, @ptrCast(locked.pBits.?), @intCast(locked.Pitch), desc.Width, desc.Height, true);
     }
 
-    /// Through whatever's hooked it.
+    /// Goes through any hooks.
     pub fn present(d: Device) bool {
         return com.ok(d.device.Present(null, null, sys.none(window.Handle), null));
     }
@@ -92,7 +90,6 @@ pub const Device = struct {
     }
 };
 
-/// Windowed on `w`.
 pub fn paramsFor(w: window.Handle, width: u32, height: u32, format: D.D3DFORMAT) D.D3DPRESENT_PARAMETERS {
     return .{
         .BackBufferWidth = width,

@@ -1,4 +1,4 @@
-//! Windows.Gaming.Input: reads pads when there's no XInput, and hides readings from the game. Hooks each pad as it shows up.
+//! Windows.Gaming.Input. Reads pads without XInput, and hides input from the game. Hooks each pad as it appears.
 
 const Gaming = @This();
 
@@ -23,10 +23,9 @@ const log = std.log.scoped(.input);
 pub const dll = "windows.gaming.input.dll";
 pub const Reading = G.GamepadReading;
 
-/// Where a trigger counts as pressed.
 const trigger_threshold = 0.12;
 
-/// The button's bit in its readings. Triggers are analog, and there's no guide button.
+/// Triggers are analog, and there's no guide button.
 fn maskOf(b: Ui.PadButton) u32 {
     const flags: G.GamepadButtons = switch (b) {
         .a => .{ .A = true },
@@ -66,7 +65,7 @@ pub fn padOf(r: Reading) Pad {
     return p;
 }
 
-/// Hidden buttons come out up, and hidden axes at rest. `buttons` is a bit per `PadButton`.
+/// Hidden buttons read as up, and axes as at rest. `buttons` has a bit per `PadButton`.
 pub fn strip(r: *Reading, buttons: u32, axes: bool) void {
     var mask: u32 = 0;
     for (input.members(Ui.PadButton)) |b| {
@@ -78,7 +77,7 @@ pub fn strip(r: *Reading, buttons: u32, axes: bool) void {
     if (buttons & input.padBitOf(.rightTrigger) != 0) r.RightTrigger = 0;
 }
 
-/// The buttons to hide from the game. Pads can't be told apart here, so a capture hides them on all.
+/// Pads can't be told apart here, so a capture hides them on all.
 pub fn hiddenOf(router: *const Router) u32 {
     var hidden: u32 = 0;
     for (input.members(Ui.PadButton)) |b| {
@@ -89,7 +88,7 @@ pub fn hiddenOf(router: *const Router) u32 {
     return hidden;
 }
 
-/// The gamepad statics, with a reference. The thread must have WinRT initialized. Null if there's none.
+/// With a reference. Needs WinRT initialized on this thread.
 fn statics() ?*G.IGamepadStatics {
     const name = G.Gamepad;
     var header: WinRT.HSTRING_HEADER = .{};
@@ -101,13 +100,13 @@ fn statics() ?*G.IGamepadStatics {
     return @ptrCast(@alignCast(out));
 }
 
-/// Initializes WinRT on this thread for `statics`. True if it needs `RoUninitialize`.
+/// True if it needs `RoUninitialize`.
 fn initialize() bool {
     const init = WinRT.RoInitialize_find() orelse return false;
     return com.ok(init(.RO_INIT_MULTITHREADED));
 }
 
-/// Each gamepad there is, with a ref, and null past them.
+/// Connected gamepads with references, then nulls.
 fn gamepads(s: *G.IGamepadStatics) [input.max_pads]?*G.IGamepad {
     var out: [input.max_pads]?*G.IGamepad = @splat(null);
     var list: *G.IVectorView_Gamepad = undefined;
@@ -126,8 +125,6 @@ fn fill(list: *G.IVectorView_Gamepad, out: []?*G.IGamepad) void {
     }
 }
 
-// The source
-
 const SourceState = struct {
     allocator: std.mem.Allocator,
     statics: ?*G.IGamepadStatics = null,
@@ -135,7 +132,7 @@ const SourceState = struct {
 
     fn read(ctx: *anyopaque, out: *[input.max_pads]?Pad) void {
         const self: *SourceState = @ptrCast(@alignCast(ctx));
-        // On the poll thread, which WinRT needs initialized, and its end undoes
+        // WinRT has to be initialized on this thread. Its exit undoes it
         if (!self.tried) {
             self.tried = true;
             _ = initialize();
@@ -157,15 +154,12 @@ const SourceState = struct {
     }
 };
 
-/// Fails without the DLL.
 pub fn source(allocator: std.mem.Allocator) !Pads.Source {
     _ = os.module.systemBase(dll) catch return error.NoGamingInput;
     const self = try allocator.create(SourceState);
     self.* = .{ .allocator = allocator };
     return .{ .ctx = self, .read = SourceState.read, .deinit = SourceState.deinit, .which = .gamingInput };
 }
-
-// The gate
 
 const Lists = Method(getGamepads);
 const Readings = Method(getCurrentReading);
@@ -177,12 +171,12 @@ fn vibrate(pad: *G.IGamepad, v: G.GamepadVibration) void {
 
 router: *const Router,
 
-/// Held to add to `Readings` and `Vibrations`, as gamepads turn up.
+/// Held while adding gamepads.
 lock: os.sync.Mutex = .{},
 
 motors: Motors(G.IGamepad, G.GamepadVibration, vibrate),
 
-/// Hooks the game's gamepad list, and the gamepads there are. Once the DLL's loaded.
+/// Call once the DLL is loaded.
 pub fn create(allocator: std.mem.Allocator, router: *const Router) !*Gaming {
     const initialized = initialize();
     defer if (initialized) WinRT.RoUninitialize();
@@ -192,12 +186,12 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*Gaming {
     errdefer allocator.destroy(self);
     self.* = .{ .router = router, .motors = .{ .a = allocator } };
     _ = try Lists.add(self, @intFromPtr(s.vtbl.get_Gamepads), input.hooking);
-    // The game may have its list already
+    // The game may already have its list
     self.learn(gamepads(s));
     return self;
 }
 
-/// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+/// Waits for running calls. False if one never finished, and nothing is freed.
 pub fn destroy(self: *Gaming, allocator: std.mem.Allocator) bool {
     const lists = Lists.remove();
     self.lock.lock();
@@ -210,7 +204,6 @@ pub fn destroy(self: *Gaming, allocator: std.mem.Allocator) bool {
     return true;
 }
 
-/// Hooks the readings and motors of `pads`, letting go of each.
 fn learn(self: *Gaming, pads: [input.max_pads]?*G.IGamepad) void {
     self.lock.lock();
     defer self.lock.unlock();
@@ -243,7 +236,7 @@ fn putVibration(self: *Gaming, original: MethodOf("IGamepad", "put_Vibration"), 
     self.motors.lock.lock();
     defer self.motors.lock.unlock();
     const out = self.motors.heard(pad, v);
-    // It can go on through XInput, which we hook too
+    // This may call XInput, which we hook too
     input.bypass.begin();
     defer input.bypass.end();
     return original(pad, out);
@@ -273,7 +266,7 @@ const tests = struct {
         const self = create(testing.allocator, &router) catch return error.SkipZigTest;
         defer testing.expect(self.destroy(testing.allocator)) catch @panic("a call never left a hook");
         try testing.expectEqual(1, Lists.count());
-        // The call goes through the hook, with or without controllers
+        // Goes through the hook even without controllers
         const initialized = initialize();
         defer if (initialized) WinRT.RoUninitialize();
         const s = statics().?;

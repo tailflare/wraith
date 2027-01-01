@@ -21,13 +21,13 @@ const wheel_bit: u16 = M.RI_MOUSE_WHEEL;
 const hwheel_bit: u16 = M.RI_MOUSE_HWHEEL;
 const move_absolute: u16 = 0x01;
 
-/// What either read returns having failed.
+/// Returned by either read on failure.
 pub const failed = std.math.maxInt(u32);
 
 pub const GetData = Raw.GetRawInputData_fn;
 pub const GetBuffer = Raw.GetRawInputBuffer_fn;
 
-/// How records are laid out where they're read.
+/// Depends on the function that reads them.
 pub const Layout = struct {
     header: usize,
 
@@ -51,7 +51,7 @@ pub const native: Layout = if (builtin.cpu.arch == .x86) .{ .header = 16, .align
 /// Room for the largest record in either layout.
 pub const max_size = wide.mouseSize();
 
-/// `GetRawInputBuffer`'s, which is 64-bit's under WOW64.
+/// The 64-bit one under WOW64.
 pub fn bufferLayout() Layout {
     if (builtin.cpu.arch != .x86) return native;
     const Cached = struct {
@@ -69,7 +69,7 @@ pub fn bufferLayout() Layout {
     return if (wow) wide else native;
 }
 
-/// A `WM_INPUT`'s record into `buf`, given its lParam.
+/// `handle` is a `WM_INPUT`'s lParam.
 pub fn read(get: GetData, handle: isize, buf: *align(8) [max_size]u8) ?[]u8 {
     var size: u32 = buf.len;
     const len = get(@fromBackingInt(handle), .RID_INPUT, buf, &size, @intCast(native.header));
@@ -81,7 +81,7 @@ pub fn kindOf(record: []const u8) u32 {
     return std.mem.readInt(u32, record[0..4], .little);
 }
 
-/// A `GetRawInputBuffer` read's records.
+/// From `GetRawInputBuffer`.
 pub const Records = struct {
     data: [*]u8,
     left: u32,
@@ -99,7 +99,7 @@ pub const Records = struct {
 
 pub const KeyRecord = struct { key: Ui.Key, up: bool };
 
-/// A keyboard record's key, else null.
+/// Null if not from a keyboard.
 pub fn keyOf(record: []const u8, l: Layout) ?KeyRecord {
     if (record.len < l.keyboardSize() or kindOf(record) != keyboard_kind) return null;
     const h = l.header;
@@ -110,13 +110,12 @@ pub fn keyOf(record: []const u8, l: Layout) ?KeyRecord {
     return .{ .key = key, .up = flags & key_break != 0 };
 }
 
-/// Leaves a keyboard record saying nothing: an unknown key, which games skip.
+/// An unknown key, which games skip.
 pub fn blankKey(record: []u8, l: Layout) void {
     std.mem.writeInt(u16, record[l.header..][0..2], 0xFF, .little); // KEYBOARD_OVERRUN_MAKE_CODE
     std.mem.writeInt(u16, record[l.header + 6 ..][0..2], 0xFF, .little);
 }
 
-/// What a mouse record says.
 pub const MouseRecord = struct {
     /// A bit per `MouseButton`.
     down: u8 = 0,
@@ -152,7 +151,6 @@ pub fn mouseOf(record: []const u8, l: Layout) ?MouseRecord {
     return m;
 }
 
-/// What to take out of a mouse record.
 pub const MouseHide = struct {
     /// A bit per `MouseButton`.
     buttons: u8 = 0,
@@ -186,7 +184,7 @@ pub fn stripMouse(record: []u8, l: Layout, hide: MouseHide) void {
     }
 }
 
-/// Keeps the records `keep` says to, packed and aligned. How many are left.
+/// Keeps records `passes` accepts, packed and aligned. Returns how many.
 pub fn compact(data: [*]u8, count: u32, l: Layout, ctx: anytype, comptime passes: fn (@TypeOf(ctx), []u8) bool) u32 {
     var records: Records = .{ .data = data, .left = count, .layout = l };
     var write: usize = 0;
@@ -201,20 +199,19 @@ pub fn compact(data: [*]u8, count: u32, l: Layout, ctx: anytype, comptime passes
     return left;
 }
 
-/// A key record's, less its up bit.
+/// Without its up bit.
 pub const Fields = struct { vk: u16 = 0, make: u16 = 0, flags: u16 = 0 };
 
-/// What a reader was last told is held, to release it.
 pub const Held = struct {
     keys: input.KeySet = .empty,
 
-    /// Each held key's record fields, for its release.
+    /// The fields to send with each key's release.
     fields: input.ForKeys(Fields) = @splat(.{}),
 
     /// A bit per `MouseButton`.
     buttons: u8 = 0,
 
-    /// From a record about to go to the game.
+    /// For records about to go to the game.
     pub fn observe(self: *Held, record: []const u8, l: Layout) void {
         if (record.len < l.header) return;
         const h = l.header;
@@ -238,7 +235,7 @@ pub const Held = struct {
         }
     }
 
-    /// Moves `control` into `into` if it's held, to release it.
+    /// Moves `control` to `into` if held, to release it.
     pub fn take(self: *Held, control: input.Control, into: *Held) void {
         if (control.asKey()) |k| {
             const i = input.keyIndex(k);
@@ -258,7 +255,6 @@ pub const Held = struct {
         return self.keys.count() == 0 and self.buttons == 0;
     }
 
-    /// Writes the next release record to `out`. Null when there are no more.
     pub fn nextRelease(self: *Held, out: *align(8) [max_size]u8, l: Layout) ?[]const u8 {
         if (self.buttons != 0) {
             const r = out[0..l.mouseSize()];
@@ -272,7 +268,7 @@ pub const Held = struct {
         return r;
     }
 
-    /// Adds releases after `used` bytes of `buffer` while there's room. Returns how many.
+    /// After `used` bytes, while there's room. Returns how many.
     pub fn appendReleases(self: *Held, buffer: []u8, used: usize, l: Layout) u32 {
         var offset = std.mem.alignForward(usize, used, l.alignment);
         var added: u32 = 0;
@@ -404,7 +400,7 @@ const tests = struct {
             try testing.expect(keyOf(up, l).?.up);
             try testing.expectEqual(null, release.nextRelease(&buf, l));
 
-            // Into a buffer the game's half filled: what doesn't fit waits
+            // The game's records half fill the buffer. What doesn't fit waits
             var pending: Held = .{ .buttons = 0b001 };
             pending.keys.set(input.keyIndex(.s));
             pending.keys.set(input.keyIndex(.w));

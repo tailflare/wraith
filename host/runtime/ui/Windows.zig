@@ -28,50 +28,47 @@ const Atomic = os.atomic.Value;
 const Handle = window.Handle;
 const literal = std.unicode.utf8ToUtf16LeStringLiteral;
 
-/// How long to reuse the monitor list.
+/// For the monitor list, in milliseconds.
 const monitors_ms = 1000;
 
 a: std.mem.Allocator,
 input: *Input,
 
-/// For starting `thread`.
+/// Guards starting `thread`.
 lock: os.sync.Mutex = .{},
 thread: ?*window.Thread = null,
 
-/// Held for `all` and their titles, and never while waiting for a window's thread.
+/// Guards `all` and the titles. Never held while waiting for a window's thread.
 all_lock: os.sync.Mutex = .{},
 
-/// Every window, oldest first.
+/// Oldest first.
 all: std.ArrayList(*Window) = .empty,
 
-/// Tools' frames.
 loops: ToolLoops,
 
 monitors_lock: os.sync.Mutex = .{},
 monitors: std.ArrayList(W.Monitor) = .empty,
 monitors_at: u64 = 0,
 
-/// One of our windows was told the monitors changed.
 monitors_stale: Atomic(bool) = .init(true),
 
-/// Who has the mouse, if anyone. It's hidden over our windows then.
+/// The cursor is hidden over our windows while this is set.
 held: Atomic(?*HeldMouse) = .init(null),
 
-/// The docked tool that's in use.
 front: Front = .{},
 
 pub const Front = struct {
     lock: os.sync.Mutex = .{},
     tool: ?*Docked = null,
 
-    /// Whether `x` has the focus. False once it's ending.
+    /// Pass false once it's ending.
     pub fn say(f: *Front, x: *Docked, focused: bool) void {
         f.lock.lock();
         defer f.lock.unlock();
         if (focused) f.tool = x else if (f.tool == x) f.tool = null;
     }
 
-    /// With a reference.
+    /// Returns a reference.
     pub fn take(f: *Front) ?*Docked {
         f.lock.lock();
         defer f.lock.unlock();
@@ -81,7 +78,7 @@ pub const Front = struct {
     }
 };
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(s: *Windows) void {
     if (s.thread) |t| t.stop();
     s.all.deinit(s.a);
@@ -104,41 +101,41 @@ pub fn icon() window.Icon {
 pub const Sink = struct {
     ctx: *anyopaque,
 
-    /// Its input, instead of `Input`'s observers.
+    /// Skips `Input`'s observers.
     input: *const fn (ctx: *anyopaque, e: *const W.InputEvent) void,
 
-    /// Each before anything else. A result eats it.
+    /// Called first for each message. A result stops it there.
     message: *const fn (ctx: *anyopaque, m: *const window.Message) ?isize,
 
-    /// The tool's main window, for its others. It gets the focus as one closes.
+    /// Set for a tool's other windows. Gets the focus when one closes.
     main: ?Handle = null,
 };
 
-/// A window, which its holder can have after it's closed. Then it does nothing.
+/// Its holder can keep it after it closes, but it does nothing then.
 pub const Window = struct {
     thing: Things.Thing,
     windows: *Windows,
     sink: ?Sink,
 
-    /// For `owned`. Nothing waits for its thread under it.
+    /// Guards `owned`. Never held while waiting for the window's thread.
     lock: os.sync.Mutex = .{},
     on: ?*window.Window = null,
     cursor: Atomic(W.CursorShape) = .init(.arrow),
 
-    /// Under `all_lock`.
+    /// Guarded by `all_lock`.
     title: std.ArrayList(u8) = .empty,
 
-    /// Its thread's.
+    /// Only on its thread.
     translator: lib.messages.Translator = .{},
 
-    /// Made hidden on `t`, for the caller to give `things`.
+    /// Hidden, on `t`. The caller adds it to `things`.
     pub fn create(s: *Windows, things: *Things, shape: W.WindowShape, t: *window.Thread, sink: ?Sink) !*Window {
         const w = try s.a.create(Window);
         errdefer s.a.destroy(w);
         w.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .windows = s, .sink = sink };
         const o: *window.Window = try .create(s.a, t, shapeOf(shape), .{ .ctx = w, .func = onMessage });
         errdefer o.destroy();
-        // Ours before it can be shown or present
+        // Before it can be shown or present
         try presents.our_windows.add(s.a, o.handle);
         errdefer presents.our_windows.remove(s.a, o.handle);
         try s.input.addWindow(o.handle, sink != null);
@@ -150,7 +147,6 @@ pub const Window = struct {
         return w;
     }
 
-    /// It's destroyed, if it hasn't been.
     pub fn close(w: *Window) void {
         w.windows.forget(w);
         const o = mine: {
@@ -174,14 +170,13 @@ pub const Window = struct {
         w.windows.a.destroy(w);
     }
 
-    /// Null once it's closed.
     pub fn hwnd(w: *Window) ?Handle {
         w.lock.lock();
         defer w.lock.unlock();
         return if (w.on) |o| o.handle else null;
     }
 
-    /// In `id`'s taskbar group. On its own thread.
+    /// Puts it in `id`'s taskbar group. Its own thread only.
     pub fn setAppId(w: *Window, id: []const u8) void {
         w.lock.lock();
         defer w.lock.unlock();
@@ -230,7 +225,7 @@ pub const Window = struct {
     }
 
     pub fn show(w: *Window, activate: bool) void {
-        // In front of the game before it's seen, as activating it doesn't put it over a topmost one
+        // Before it shows, as activating it doesn't put it over a topmost game
         w.windows.input.windowShown(w.hwnd() orelse return);
         w.lock.lock();
         defer w.lock.unlock();
@@ -250,7 +245,7 @@ pub const Window = struct {
     }
 
     pub fn isFocused(w: *Window) bool {
-        // The truth, which the game's told otherwise
+        // The real focus, as the game is told otherwise
         lib.bypass.begin();
         defer lib.bypass.end();
         w.lock.lock();
@@ -296,7 +291,7 @@ pub const Window = struct {
     pub fn setCursor(w: *Window, shape: W.CursorShape) void {
         if (w.cursor.swap(shape, .acq_rel) == shape) return;
         const h = w.hwnd() orelse return;
-        // Now, rather than as the mouse next moves
+        // Without waiting for the mouse to move
         if (underCursor() == h) _ = window.post(h, M.WM_SETCURSOR, valueOf(h), M.HTCLIENT);
     }
 
@@ -322,8 +317,8 @@ pub const Window = struct {
         const i = w.windows.input;
         if (w.sink) |s| if (s.message(s.ctx, m)) |result| return result;
         switch (m.msg) {
-            M.WM_ACTIVATE => if (m.wparam & 0xFFFF != M.WA_INACTIVE) i.windowActivated(m.window),
-            // lParam's the thread taking over
+            M.WM_ACTIVATE => if (m.wparam & 0xFFFF != M.WA_INACTIVE) i.windowActivated(m.window, m.wparam & 0xFFFF == M.WA_CLICKACTIVE),
+            // lParam is the thread taking over
             M.WM_ACTIVATEAPP => if (m.wparam == 0) i.windowsDeactivated(@truncate(@as(usize, @bitCast(m.lparam)))),
             M.WM_SETCURSOR => if (m.lparam & 0xFFFF == M.HTCLIENT) {
                 applyCursor(if (w.windows.held.load(.acquire) != null) .none else w.cursor.load(.acquire));
@@ -395,7 +390,7 @@ fn forget(s: *Windows, w: *Window) void {
     _ = s.all.orderedRemove(i);
 }
 
-/// What `Wraith.Windows.shown` has, in `a`.
+/// Allocated in `a`.
 fn shown(s: *Windows, a: std.mem.Allocator) error{OutOfMemory}![]W.ShownWindow {
     const front = lib.Focus.foreground();
     s.all_lock.lock();
@@ -451,27 +446,27 @@ pub fn list(s: *Windows, a: std.mem.Allocator) error{OutOfMemory}![]W.Monitor {
     return a.dupe(W.Monitor, s.monitors.items);
 }
 
-/// The mouse as it is. Any thread.
+/// Any thread.
 pub fn mouseNow() W.MouseState {
-    // Ours, which the gates let through
+    // Ours, so the gates let it through
     lib.bypass.begin();
     defer lib.bypass.end();
     var p: F.POINT = .{};
     _ = M.GetCursorPos(&p);
-    // Polls are of the physical buttons
+    // Polling gives the physical buttons
     var vks = lib.messages.button_vks;
     if (M.GetSystemMetrics(.SM_SWAPBUTTON) != 0) std.mem.swap(u8, &vks[0], &vks[1]);
     var down: u8 = 0;
     for (lib.members(Ui.MouseButton), vks) |b, vk| if (K.GetAsyncKeyState(vk) < 0) {
         down |= lib.bitOf(b);
     }
-    // A null or blank cursor's hidden too, as some games hide it that way
+    // A null or blank cursor counts too, as some games hide it that way
     var info: M.CURSORINFO = .{ .cbSize = @sizeOf(M.CURSORINFO) };
     const visible = sys.ok(M.GetCursorInfo(&info)) and @backingInt(info.flags) & @backingInt(M.CURSORINFO_FLAGS.CURSOR_SHOWING) != 0 and !sys.isNull(info.hCursor) and !isBlank(info.hCursor);
     return .{ .at = .{ .x = p.x, .y = p.y }, .visible = visible, .buttons = @bitCast(down) };
 }
 
-/// The last cursors looked at, as looking is slow.
+/// The last cursors checked, as checking is slow.
 var last_blank: Atomic(usize) = .init(0);
 var last_drawn: Atomic(usize) = .init(0);
 
@@ -484,7 +479,6 @@ fn isBlank(cursor: M.HCURSOR) bool {
     return blank;
 }
 
-/// A plugin's `Things`, as its `Wraith.Windows`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
         return @ptrCast(@alignCast(x));

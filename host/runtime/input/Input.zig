@@ -31,10 +31,8 @@ const Router = lib.Router;
 const Handle = window.Handle;
 const devices = lib.members(W.InputDevice);
 
-/// `fn(event: InputEvent) void`, as the API hands it over.
 const Handler = @typeInfo(@TypeOf(W.Input.observe)).@"fn".param_types[1].?;
 
-/// `fn(active: bool) void`.
 const Changed = @typeInfo(@TypeOf(W.Input.pushMode)).@"fn".param_types[2].?;
 
 a: std.mem.Allocator,
@@ -42,30 +40,29 @@ a: std.mem.Allocator,
 /// Null until `start`, or if hooking failed.
 hooked: ?*lib.Input = null,
 
-/// Where tasks go to be on the game window's thread.
+/// Runs tasks on the game window's thread.
 window_thread: WindowThread,
 
-/// Routes our own windows' input while nothing's hooked.
+/// For our own windows while nothing's hooked.
 unhooked: Router,
 
-/// For what follows. Never taken under `contexts_lock` or the router's.
+/// For the fields below. Never taken under `contexts_lock` or the router's.
 lock: os.sync.Mutex = .{},
 
-/// Whoever has an owner's id.
 owners: std.hash_map.Auto(Owner, *Hearer) = .empty,
 
 next_owner: Owner = 1,
 observers: std.ArrayList(*Hearer) = .empty,
 
-/// Pushed, the newest last, which counts.
+/// Newest last. Only the newest counts.
 modes: std.ArrayList(*Mode) = .empty,
 
 active: ?*Mode = null,
 
-/// Who has each of `devices`, as the router was last told.
+/// Holder of each of `devices`, as the router was last told.
 holders: [devices.len]Owner = @splat(Router.game),
 
-/// What the active mode says of the cursor, read each frame without `lock`.
+/// The active mode's cursor, read each frame without `lock`.
 cursor: Atomic(bool) = .init(false),
 
 hold: Atomic(bool) = .init(false),
@@ -78,78 +75,76 @@ contexts: std.ArrayList(*Context) = .empty,
 /// A bit for each `Control` bound in an active context, so most presses skip `contexts_lock`.
 bound: [(Control.count + 63) / 64]Atomic(u64) = @splat(.init(0)),
 
-/// Routed input for the next frame.
+/// For the next frame.
 queue: Swapped(Router.Event, 8192),
 
-/// The list `deliver` goes through, reused. Render thread only.
+/// Reused by `deliver`. Render thread only.
 telling: std.ArrayList(*Hearer) = .empty,
 
-/// Our windows, for focus.
 ours_lock: os.sync.Mutex = .{},
 
 ours: std.ArrayList(Handle) = .empty,
 
-/// The ones that belong to tools.
+/// Our windows that belong to tools.
 tools: std.ArrayList(Handle) = .empty,
 
-/// Which text box has the keyboard. `typing_lock` is taken inside the router's lock, and takes no others.
+/// The focused text box. `typing_lock` is taken inside the router's lock, and takes no others.
 typing_game: Atomic(W.TextBox) = .init(.none),
 
 typing_lock: os.sync.Mutex = .{},
 typing_ours: std.array_hash_map.Auto(usize, W.TextBox) = .empty,
 
-/// Frames delivered, and the first a `pauseBindings` doesn't cover.
+/// Frames delivered. `pauseBindings` ends at frame `paused_until`.
 delivered: Atomic(u64) = .init(0),
 
 paused_until: Atomic(u64) = .init(0),
 
-/// Frames to be shown before the game's told it's lost focus, 0 when it's not losing it.
+/// Frames left before telling the game it lost focus, or 0.
 losing: Atomic(u32) = .init(0),
 
 game_mouse: Things.Newest(W.GameMouse, unheardMouse),
 pads_withheld: Things.Newest(bool, unheard),
 
-/// What plugins run the controllers' motors at.
 rumbles: std.ArrayList(*Rumble) = .empty,
 
-/// Who has every motor stopped, guarded by `stops_lock`.
+/// Any of these stops every motor. Under `stops_lock`.
 stops: std.ArrayList(*RumbleStop) = .empty,
 stops_lock: os.sync.Mutex = .{},
 
-/// Other UIs over the game, guarded by `others_lock`.
+/// Other UIs over the game. Under `others_lock`.
 others: std.ArrayList(*OtherUi) = .empty,
 others_lock: os.sync.Mutex = .{},
 
-/// From our drawing of a frame till it's shown, so what's drawn meanwhile is over ours.
+/// Our frame is drawn but not shown yet, so drawing now goes over it.
 presenting: Atomic(bool) = .init(false),
 
-/// Our overlay goes over `others`, and not under. Guarded by `others_lock`, like the next four.
+/// Our overlay goes over `others`, else under. Under `others_lock`, like the next four.
 is_over: bool = true,
 
-/// Our overlay's drawn in this frame already, before one of `others`.
+/// Our overlay is already drawn this frame, before one of `others`.
 is_drawn: bool = false,
 
-/// It's to be drawn after the last of `others`.
+/// Our overlay is still to be drawn, after the last of `others`.
 is_owed: bool = false,
 
 was_dragging: bool = false,
 
-/// Frames left for one of `others` to say a press is on it. One over a window that wasn't in front only hears of the mouse after.
+/// Frames left for one of `others` to claim a press. Over a window that wasn't in front, it only hears of the mouse after.
 press_left: u8 = 0,
 
-/// Our overlay's last frame, null with nothing to draw. Guarded by the render lock.
+/// Our overlay's last frame, null if it was empty. Under the render lock.
 built: ?Built = null,
 
 /// One of `others` has the mouse. Changed under `lock`.
 other_has_mouse: Atomic(bool) = .init(false),
 
-/// The value of `pads_withheld` when modes last changed. Guarded by `lock`.
+/// `pads_withheld` when modes last changed. Under `lock`.
 pads_game: bool = false,
 
-/// The last window that couldn't be attached to, so it isn't tried each frame. The render thread's.
+/// The last window we couldn't attach to, so it isn't retried each frame. Render thread only.
 refused: ?Handle = null,
 
-/// Set while one of our windows routes its own input, so it gets events back instead of queuing them.
+/// Set while one of our windows routes its own input, to get events back instead of queuing them.
 threadlocal var taking: ?*?W.InputEvent = null;
 
 fn unheard(_: ?bool) void {}
@@ -169,10 +164,10 @@ pub fn init(i: *Input, a: std.mem.Allocator, fibers: *Fibers) void {
     i.window_thread.init(fibers, &i.hooked);
 }
 
-/// Hooks what the game reads input through.
+/// Hooks the game's input.
 pub fn start(i: *Input) void {
-    // Tests don't use real controllers, as their sticks would add events
-    i.hooked = lib.Input.create(i.a, .{ .ctx = i, .event = onRouted, .claim = claim, .isOurs = isOursAt, .losing = gameLosing, .run = runTasks }, .{ .pads = !builtin.is_test }) catch |err| {
+    // Real controllers would add stick events to tests
+    i.hooked = lib.Input.create(i.a, .{ .ctx = i, .event = onRouted, .claim = claim, .isOurs = isOursAt, .isTool = isToolWindow, .losing = gameLosing, .run = runTasks }, .{ .pads = !builtin.is_test }) catch |err| {
         return log.warn("can't share input with the game: {t}", .{err});
     };
 }
@@ -197,12 +192,10 @@ pub fn deinit(i: *Input) bool {
     return true;
 }
 
-/// Where everything's routed.
 pub fn router(i: *Input) *Router {
     return if (i.hooked) |h| &h.router else &i.unhooked;
 }
 
-/// What the game presents to, once it's seen.
 pub fn gameWindow(i: *const Input) ?Handle {
     return if (i.hooked) |h| h.gameWindow() else null;
 }
@@ -213,7 +206,6 @@ fn focus(i: *const Input) ?*lib.Focus {
 
 // Frames, on the render thread
 
-/// The game presents to `w`.
 pub fn attach(i: *Input, w: Handle) void {
     const h = i.hooked orelse return;
     if (h.gameWindow() == w or i.refused == w or os.sys.isNull(w)) return;
@@ -224,7 +216,7 @@ pub fn attach(i: *Input, w: Handle) void {
     i.window_thread.attached();
 }
 
-/// Call at the start of a frame. Sends queued input to observers and its receivers.
+/// Sends queued input to observers and its receivers. Call at the start of a frame.
 pub fn deliver(i: *Input) void {
     const frame = i.delivered.fetchAdd(1, .acq_rel) + 1;
     if (i.hooked) |h| {
@@ -234,7 +226,7 @@ pub fn deliver(i: *Input) void {
         const held = i.hold.load(.acquire);
         h.wantCursor(if (held) .hidden else if (i.cursor.load(.acquire) or h.isBehind()) .shown else .game);
         h.holdCursor(held and h.isInFront());
-        // Focus steps toward what it should be each frame
+        // Focus moves a step each frame
         if (h.focus) |f| f.tick();
     }
     i.withholdPads(i.pads_withheld.get() orelse false);
@@ -259,7 +251,7 @@ pub fn deliver(i: *Input) void {
     }
 }
 
-/// Gives the mouse to another UI that's over ours, or takes it back. Not in the middle of a drag.
+/// Gives the mouse to another UI over ours, or takes it back. Never during a drag.
 fn settleOthers(i: *Input) void {
     const has = has: {
         i.others_lock.lock();
@@ -291,7 +283,6 @@ fn settleOthers(i: *Input) void {
     turn.tell();
 }
 
-/// Our overlay goes over other UIs.
 pub fn raise(i: *Input) void {
     i.others_lock.lock();
     defer i.others_lock.unlock();
@@ -299,7 +290,7 @@ pub fn raise(i: *Input) void {
     i.press_left = 0;
 }
 
-/// Our overlay's frame is built. Whether to draw it now, or `OtherUi` has or will.
+/// Our overlay's frame is built. False if `OtherUi` draws it.
 pub fn drawsNow(i: *Input) bool {
     i.others_lock.lock();
     defer i.others_lock.unlock();
@@ -311,14 +302,13 @@ pub fn drawsNow(i: *Input) bool {
 
 pub const Built = struct { ctx: *anyopaque, draw: *const fn (ctx: *anyopaque) void };
 
-/// Tests set it to stand for a button that's down.
+/// Fakes a held mouse button.
 var dragging_for_tests = false;
 
 pub fn setDraggingForTests(on: bool) void {
     dragging_for_tests = on;
 }
 
-/// A mouse button's really down.
 fn isDragging() bool {
     if (builtin.is_test) return dragging_for_tests;
     lib.bypass.begin();
@@ -328,14 +318,13 @@ fn isDragging() bool {
     } else false;
 }
 
-/// The cursor's over a window of ours.
 fn isUnderOurs(i: *Input) bool {
     lib.bypass.begin();
     defer lib.bypass.end();
     return i.isOurs(window.underCursor() orelse return false);
 }
 
-/// No mode has the controllers while `on`.
+/// While `on`, no mode gets the controllers.
 fn withholdPads(i: *Input, on: bool) void {
     const turn = turn: {
         i.lock.lock();
@@ -355,7 +344,7 @@ fn tell(i: *Input, h: *Hearer, frame: u64) void {
     h.thing.ref();
 }
 
-/// A frame's been shown.
+/// Call once a frame has been shown.
 pub fn shown(i: *Input) void {
     i.presenting.store(false, .release);
     {
@@ -366,15 +355,15 @@ pub fn shown(i: *Input) void {
     }
     const left = i.losing.load(.acquire);
     if (left == 0) return;
-    // Another focus loss meanwhile starts this again
+    // Losing focus again meanwhile restarts this
     if (i.losing.cmpxchgStrong(left, left - 1, .acq_rel, .monotonic) == null and left == 1) if (i.focus()) |f| f.letGo();
 }
 
-/// Delays telling the game it lost focus until a frame has been shown, as it may stop drawing then. On its window's thread.
+/// Shows a frame before telling the game it lost focus, as it may stop drawing then. On its window's thread.
 fn gameLosing(ctx: *anyopaque) void {
     const i: *Input = @ptrCast(@alignCast(ctx));
     i.queue.post(.{ .owner = Router.nobody, .input = .{ .what = .of(.focusLost), .to = .nobody, .time = @truncate(os.time.ticks()), .source = .messages } });
-    // Twice, so a frame starts after the event's queued
+    // Two, so a whole frame starts after the event is queued
     if (i.delivered.load(.acquire) != 0) return i.losing.store(2, .release);
     if (i.focus()) |f| f.letGo();
 }
@@ -428,12 +417,12 @@ fn rebound(i: *Input) void {
     for (&i.bound, bits) |*word, v| word.store(v, .release);
 }
 
-/// A key setting changed, so update the bindings that use it.
+/// Call when a key setting changes.
 pub fn keysChanged(i: *Input) void {
     i.contexts_lock.lock();
     defer i.contexts_lock.unlock();
     for (i.contexts.items) |c| for (c.bindings.items) |b| if (b.key) |k| {
-        // Without the room for them, it has none
+        // Out of memory leaves it without keys
         const now = c.thing.things.settings.store.keysOf(i.a, k) catch &.{};
         i.a.free(b.chords);
         b.chords = now;
@@ -446,6 +435,13 @@ fn isOursAt(ctx: *anyopaque, w: Handle) bool {
     return i.isOurs(w);
 }
 
+fn isToolWindow(ctx: *anyopaque, w: Handle) bool {
+    const i: *Input = @ptrCast(@alignCast(ctx));
+    i.ours_lock.lock();
+    defer i.ours_lock.unlock();
+    return std.mem.findScalar(Handle, i.tools.items, w) != null;
+}
+
 // Our own windows. Any thread
 
 pub fn isOurs(i: *Input, w: Handle) bool {
@@ -454,7 +450,7 @@ pub fn isOurs(i: *Input, w: Handle) bool {
     return std.mem.indexOfScalar(Handle, i.ours.items, w) != null;
 }
 
-/// Keeps the game active while `w` is.
+/// Keeps the game active while `w` is active.
 pub fn addWindow(i: *Input, w: Handle, is_tool: bool) error{OutOfMemory}!void {
     i.ours_lock.lock();
     defer i.ours_lock.unlock();
@@ -463,9 +459,9 @@ pub fn addWindow(i: *Input, w: Handle, is_tool: bool) error{OutOfMemory}!void {
     if (is_tool) i.tools.appendAssumeCapacity(w);
 }
 
-/// Before it's destroyed. `main` is its tool's main window, if it's another of a tool's.
+/// Call before it's destroyed. `main` is the tool's main window, if `w` is another of its windows.
 pub fn removeWindow(i: *Input, w: Handle, main: ?Handle) void {
-    // While it's still ours
+    // While `w` is still ours
     if (i.focus()) |f| f.ourWindowClosing(w, main);
     i.setTypingIn(w, .none);
     i.ours_lock.lock();
@@ -482,14 +478,13 @@ fn isToolAt(i: *Input, origin: *const lib.Origin) bool {
     return false;
 }
 
-/// Sets the state of any text box focused in it.
 pub fn setTypingIn(i: *Input, w: Handle, box: W.TextBox) void {
     i.typing_lock.lock();
     defer i.typing_lock.unlock();
     if (box == .none) _ = i.typing_ours.swapRemove(valueOf(w)) else i.typing_ours.put(i.a, valueOf(w), box) catch {};
 }
 
-/// What a text box is doing where `origin` was sent.
+/// The text box state of the window `origin` was sent to.
 fn typingAt(i: *Input, origin: *const lib.Origin) W.TextBox {
     if (!origin.ours) return i.typing_game.load(.acquire);
     i.typing_lock.lock();
@@ -497,16 +492,16 @@ fn typingAt(i: *Input, origin: *const lib.Origin) W.TextBox {
     return i.typing_ours.get(origin.window) orelse .none;
 }
 
-pub fn windowActivated(i: *Input, w: Handle) void {
-    if (i.focus()) |f| f.ourWindowActivated(w);
+pub fn windowActivated(i: *Input, w: Handle, clicked: bool) void {
+    if (i.focus()) |f| f.ourWindowActivated(w, clicked);
 }
 
-/// About to show, activated or not.
+/// Call when `w` is about to show, activated or not.
 pub fn windowShown(i: *Input, w: Handle) void {
     if (i.focus()) |f| f.ourWindowShown(w);
 }
 
-/// Our window lost the focus to one of `thread`'s, from `WM_ACTIVATEAPP`'s lParam.
+/// Focus went to a window of `thread`, from `WM_ACTIVATEAPP`'s lParam.
 pub fn windowsDeactivated(i: *Input, thread: u32) void {
     if (i.focus()) |f| f.ourWindowsDeactivated(thread);
 }
@@ -537,31 +532,31 @@ fn valueOf(w: Handle) usize {
 
 // Who hears what
 
-/// Something of a plugin's that hears input: an observer, a mode or a binding.
+/// A plugin's observer, mode or binding.
 const Hearer = struct {
     thing: Things.Thing,
     input: *Input,
     handler: Things.Callback(Handler),
 
-    /// Whose events it hears, or `nobody` for them all.
+    /// Whose events it hears, or `nobody` for all.
     owner: Owner = Router.nobody,
 
-    /// What its plugin's handlers take.
+    /// Times its plugin's handlers.
     time: *usage.timing.Record,
 
     /// The last frame `deliver` listed it in.
     told: u64 = 0,
 
-    /// Presses it's heard, a futex for `Binding.next`.
+    /// Presses heard, a futex for `Binding.next`.
     presses: Atomic(u32) = .init(0),
 
-    /// Its holder's reference, and that of whatever lists it.
+    /// Has two references, for its holder and its list.
     fn init(i: *Input, things: *Things, handler: Handler, end: *const fn (*Things.Thing) void, destroy: *const fn (*Things.Thing) void) error{OutOfMemory}!Hearer {
         const time = try usage.timing.find(things.id, .input, "");
         return .{ .time = time, .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .input = i, .handler = .init(things, handler) };
     }
 
-    /// Gives it a new owner. Returned by `retire`. Call with `lock` held.
+    /// Gives it a new owner id, until `retire`. Under `lock`.
     fn register(h: *Hearer) error{OutOfMemory}!void {
         const i = h.input;
         if (i.owners.count() >= std.math.maxInt(Owner) - 3) return error.OutOfMemory;
@@ -571,7 +566,7 @@ const Hearer = struct {
         i.next_owner +%= 1;
     }
 
-    /// Releases its owner. Keys it held stay hidden until they're released. Call with `lock` held.
+    /// Keys it held stay hidden until they're released. Under `lock`.
     fn retire(h: *Hearer) void {
         _ = h.input.owners.remove(h.owner);
         if (h.input.hooked) |x| x.drop(h.owner) else h.input.unhooked.drop(h.owner);
@@ -579,7 +574,7 @@ const Hearer = struct {
 
     const Round = struct { hearer: *Hearer, events: []const Router.Event };
 
-    /// Handles the ones in `events` that are for it, in one go.
+    /// Handles its events in `events`, in one go.
     fn hear(h: *Hearer, events: []const Router.Event) void {
         if (h.handler.enter()) h.thing.things.tasks.runTimed(Round{ .hearer = h, .events = events }, inside);
     }
@@ -600,7 +595,6 @@ const Hearer = struct {
         if (pressed > 0) h.wake(pressed);
     }
 
-    /// Whatever waits on `presses` sees them.
     fn wake(h: *Hearer, pressed: u32) void {
         _ = h.presses.fetchAdd(pressed, .acq_rel);
         h.thing.things.tasks.futexWake(&h.presses.raw, std.math.maxInt(u32));
@@ -645,7 +639,6 @@ const Observer = struct {
     }
 };
 
-/// A mode on the stack.
 const Mode = struct {
     hearer: Hearer,
 
@@ -703,7 +696,7 @@ const Mode = struct {
         return @alignCast(@fieldParentPtr("hearer", t.as(Hearer)));
     }
 
-    /// The one before counts again, and is told. It isn't itself.
+    /// The previous mode counts again and is told. This one isn't.
     fn end(t: *Things.Thing) void {
         const m = of(t);
         const i = m.hearer.input;
@@ -726,7 +719,7 @@ const Mode = struct {
     }
 };
 
-/// Who to tell after unlocking, each with a reference.
+/// Modes to tell after unlocking, each with a reference.
 const Turn = struct {
     lost: ?*Mode = null,
     got: ?*Mode = null,
@@ -739,7 +732,7 @@ const Turn = struct {
     }
 };
 
-/// What `Api.holds` gives, in `a`.
+/// For `Api.holds`, allocated with `a`.
 fn listHolds(i: *Input, a: std.mem.Allocator) error{OutOfMemory}![]W.InputHold {
     var out: std.ArrayList(W.InputHold) = .empty;
     const blank: W.InputHold = .{ .kind = .mode, .plugin = .empty, .mode = .none, .ui = false, .active = false, .gameMouse = .none, .chords = .empty };
@@ -827,7 +820,7 @@ fn settle(i: *Input) Turn {
     if (best == was) return .{};
     i.active = best;
     var t: Turn = .{};
-    // Still pushed, so a newer one came
+    // Still pushed, so a newer mode replaced it
     if (was) |m| if (std.mem.indexOfScalar(*Mode, i.modes.items, m) != null) {
         m.hearer.thing.ref();
         t.lost = m;
@@ -842,7 +835,7 @@ fn settle(i: *Input) Turn {
 const Binding = struct {
     hearer: Hearer,
 
-    /// Any of these triggers it. Empty while its key setting is. Guarded by `contexts_lock`.
+    /// Any of these triggers it. Empty while its key setting is. Under `contexts_lock`.
     chords: []const lib.Chord,
 
     key: ?Store.Key,
@@ -852,7 +845,7 @@ const Binding = struct {
     held: bool,
     passthrough: bool,
 
-    /// Listing it, null once it isn't. Under `contexts_lock`.
+    /// Null once unlisted. Under `contexts_lock`.
     context: ?*Context,
 
     /// Ended, so `next` gives up.
@@ -890,7 +883,7 @@ const Binding = struct {
         return b;
     }
 
-    /// Whether it takes its chord where a text box is doing that.
+    /// Whether it takes its chord while a text box is in state `box`.
     fn hearsIn(b: *const Binding, box: W.TextBox) bool {
         return switch (box) {
             .none => true,
@@ -971,7 +964,7 @@ const Context = struct {
         defer i.contexts_lock.unlock();
         try i.contexts.ensureUnusedCapacity(i.a, 1);
         try things.add(&c.thing);
-        // UI ones first, then the newest
+        // UI contexts first, then the newest
         var at: usize = 0;
         if (!ui) while (at < i.contexts.items.len and i.contexts.items[at].ui) : (at += 1) {}
         i.contexts.insertAssumeCapacity(at, c);
@@ -1018,7 +1011,7 @@ const Context = struct {
         c.thing.drop();
     }
 
-    /// Its bindings go with it.
+    /// Ends its bindings too.
     fn end(t: *Things.Thing) void {
         const c = t.as(Context);
         const i = c.input;
@@ -1046,7 +1039,7 @@ const Context = struct {
     }
 };
 
-/// A key or mouse button a plugin holds down for the game.
+/// A key or button a plugin holds down for the game.
 const Press = struct {
     thing: Things.Thing,
     sender: *lib.Sender,
@@ -1080,7 +1073,7 @@ const Press = struct {
     }
 };
 
-/// A plugin's say on a controller's motors.
+/// A plugin's rumble on one controller.
 const Rumble = struct {
     thing: Things.Thing,
     input: *Input,
@@ -1123,7 +1116,7 @@ const Rumble = struct {
     }
 };
 
-/// Every motor stopped, while there's one.
+/// Stops every motor while it exists.
 const RumbleStop = struct {
     thing: Things.Thing,
     input: *Input,
@@ -1161,23 +1154,23 @@ const RumbleStop = struct {
     }
 };
 
-/// Something else's UI over the game. Its fields are guarded by `others_lock`.
+/// Another UI over the game. Under `others_lock`.
 pub const OtherUi = struct {
     thing: Things.Thing,
     input: *Input,
 
-    /// It's drawn since our last frame.
+    /// Drawn since our last frame.
     has_drawn: bool = false,
 
-    /// It draws between our drawing and the frame being shown.
+    /// Draws after us, before the frame is shown.
     is_after: bool = false,
 
-    /// It did in the last frame, so it should in this one.
+    /// It drew last frame, so it should in this one.
     is_awaited: bool = false,
 
     is_under_mouse: bool = false,
 
-    /// What it was last told, which stays through a drag.
+    /// What it was last told. Doesn't change during a drag.
     has_mouse: bool = true,
 
     pub fn create(things: *Things) error{ OutOfMemory, Closing }!*OtherUi {
@@ -1215,7 +1208,7 @@ pub const OtherUi = struct {
             o.has_drawn = true;
             o.is_after = i.presenting.load(.acquire);
             o.is_under_mouse = is_under_mouse;
-            // One that draws after ours has it under already
+            // A UI that draws after ours is over it already
             if (i.is_over or o.is_after or i.is_drawn) return;
             i.is_drawn = true;
         }
@@ -1259,7 +1252,7 @@ pub const OtherUi = struct {
     }
 };
 
-/// The newest's, or the game's own without one. Under `lock`.
+/// The newest rumble counts, else the game's. Under `lock`.
 fn settleRumble(i: *Input, pad: u8) void {
     var newest: ?lib.Sender.Vibration = null;
     for (i.rumbles.items) |r| if (r.pad == pad) {
@@ -1277,10 +1270,10 @@ fn codeOf(err: (lib.Sender.Error || error{ OutOfMemory, Closing, NoPad })) W.Inp
     };
 }
 
-/// How long a `tap` is, over a frame at 30 fps.
+/// Length of a `tap`, over a frame at 30 fps.
 const tap_ms = 50;
 
-/// A plugin's `Things`, as its `Wraith.Input`.
+/// A plugin's `Things`, for its `Wraith.Input`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
         return @ptrCast(@alignCast(x));

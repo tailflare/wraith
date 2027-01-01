@@ -1,4 +1,4 @@
-//! Routes the game's input and hides what it doesn't own. One per process.
+//! Routes the game's input and hides what isn't its. One per process.
 
 const Input = @This();
 
@@ -40,28 +40,29 @@ const Owner = input.Owner;
 const bypass = input.bypass;
 const log = std.log.scoped(.input);
 
-/// The host's side.
 pub const Listener = struct {
     ctx: *anyopaque,
 
-    /// Everything routed, the game's included, in order, under the router's lock: queue it.
+    /// Every routed event in order, the game's too. Under the router's lock, so only queue it.
     event: *const fn (ctx: *anyopaque, event: *const Router.Event) void,
 
-    /// Takes presses before captures do. Any thread, often: keep it cheap.
+    /// Takes presses before captures do. Called often, on any thread, so keep it cheap.
     claim: ?*const fn (ctx: *anyopaque, control: Control, mods: Ui.Mods, origin: *const Origin) ?Router.Claimed = null,
 
-    /// Whether a window is one of ours. Any thread.
+    /// Any thread.
     isOurs: ?*const fn (ctx: *anyopaque, window: Handle) bool = null,
 
-    /// The game is losing focus. Tell observers, then call `Focus.letGo()` a frame later. Null tells the game now. Window thread.
+    /// Tools' windows don't stay in front of the game. Any thread.
+    isTool: ?*const fn (ctx: *anyopaque, window: Handle) bool = null,
+
+    /// Tell observers, then call `Focus.letGo()` a frame later. Null tells the game at once. Window thread.
     losing: ?*const fn (ctx: *anyopaque) void = null,
 
-    /// `post(.run)`'s got to the window thread.
+    /// For `post(.run)`, on the window thread.
     run: ?*const fn (ctx: *anyopaque) void = null,
 };
 
 pub const Options = struct {
-    /// Poll controllers on a separate thread.
     pads: bool = true,
 };
 
@@ -69,47 +70,46 @@ allocator: std.mem.Allocator,
 listener: Listener,
 router: Router,
 
-/// Posted to the game's window to run what must run on its thread.
+/// Runs work on the game window's thread.
 task_msg: u32,
 
-/// The game's window, an `HWND`, or 0 until attached.
+/// An `HWND`, or 0 until attached.
 game_window: Atomic(isize) = .init(0),
 
-/// How many messages that has taken.
+/// Messages `game_window` has received.
 messages_taken: Atomic(u64) = .init(0),
 
-/// Guards `attached`.
 lock: os.sync.Mutex = .{},
 
 attached: ?*Attached = null,
 
-/// Where the game's told the cursor is while it hasn't the mouse, as x << 32 | y.
+/// Where the game thinks the cursor is without the mouse, as x << 32 | y.
 cursor: Atomic(u64) = .init(0),
 
-/// The clip area the game asked for while its mouse was taken, to restore later.
+/// The clip area the game asked for without the mouse, to restore later.
 clip_lock: os.sync.Mutex = .{},
 
 game_clip: ?F.RECT = null,
 
-/// The game window's thread, or 0 until attached.
+/// 0 until attached.
 window_thread: Atomic(u32) = .init(0),
 
-/// The wanted cursor state over the game. Applied on its window's thread.
+/// Applied on the game window's thread.
 cursor_want: Atomic(CursorWant) = .init(.game),
 
-/// What the window thread has applied, its `ShowCursor` count, and what the game asked for meanwhile.
+/// What the window thread applied, and what the game asked for meanwhile.
 cursor_applied: CursorWant = .game,
 
 cursor_count: i32 = 0,
 game_cursor: GameCursor = .{},
 
-/// Where the cursor was when locked, to restore later. Render thread only.
+/// Where the cursor was when locked. Render thread only.
 held_from: ?math.Point = null,
 
-/// When raw input last told of the mouse moving, in `os.time.ticks`.
+/// Last raw mouse movement, in `os.time.ticks`.
 raw_moved: Atomic(u64) = .init(0),
 
-/// Game-side releases for the window thread, a bit per `Control` index.
+/// Releases to send the game, a bit per `Control` index. Window thread.
 releases: [release_words]Atomic(u64) = @splat(.init(0)),
 
 /// A fake release record being sent. `GetRawInputData` finds it by address. Window thread.
@@ -123,10 +123,10 @@ buffer_lock: os.sync.Mutex = .{},
 buffer_held: raw.Held = .{},
 buffer_pending: raw.Held = .{},
 
-/// What games read input through beside user32, hooked as each loads.
+/// Hooks input APIs other than user32 as their DLLs load.
 loads: ?*os.Loads = null,
 
-/// Each is null until its DLL is loaded and hooked.
+/// Null until the DLL is loaded and hooked.
 dinput: Atomic(?*DInput) = .init(null),
 
 gaming: Atomic(?*Gaming) = .init(null),
@@ -136,7 +136,6 @@ focus: ?*Focus = null,
 ime: ?*Ime = null,
 sender: Sender = .{},
 
-/// Guards `motors_stopped`, which an API that loads later goes by.
 motors_lock: os.sync.Mutex = .{},
 motors_stopped: bool = false,
 
@@ -155,22 +154,18 @@ pub const PadState = Method(xinputGetState);
 const PadKeystroke = Method(xinputGetKeystroke);
 const PadMotors = Method(xinputSetState);
 
-/// What runs on the window thread, as `task_msg`'s wParam.
+/// Work for the window thread, as `task_msg`'s wParam.
 pub const Task = enum(usize) {
     release,
     ime,
     focus,
 
-    /// `Listener.run`.
     run,
 
-    /// Removes our timer from the window before releasing it.
     leave,
 
-    /// `cursor_want` changed.
     cursor,
 
-    /// The game moved the cursor it's told of.
     moved,
 
     _,
@@ -178,7 +173,6 @@ pub const Task = enum(usize) {
 
 /// The cursor state over the game.
 pub const CursorWant = enum(u8) {
-    /// Leave it to the game.
     game,
 
     /// The arrow, whatever the game says.
@@ -188,7 +182,7 @@ pub const CursorWant = enum(u8) {
     hidden,
 };
 
-/// What the game asked of its window thread's cursor while that wasn't its own.
+/// What the game asked for while we had its cursor.
 const GameCursor = struct {
     /// Its `ShowCursor` count as it'd be.
     count: i32 = 0,
@@ -197,14 +191,12 @@ const GameCursor = struct {
     set: bool = false,
 };
 
-/// The game's window, and what its thread keeps.
 pub const Attached = struct {
     input: *Input,
     handle: Handle,
     subclass: *window.Subclass = undefined,
     translator: messages.Translator = .{},
 
-    /// What its messages and `WM_INPUT`s told it is held.
     held: Held = .{},
 
     raw_held: raw.Held = .{},
@@ -221,7 +213,7 @@ const loadable = blk: {
     break :blk t;
 };
 
-/// Hooks the game's input APIs. Attach it to the game's window once that's known.
+/// Call `attach` once the game's window is known.
 pub fn create(allocator: std.mem.Allocator, listener: Listener, options: Options) !*Input {
     const user32 = os.module.findBase("user32.dll") orelse return error.User32NotLoaded;
     const self = try allocator.create(Input);
@@ -263,7 +255,7 @@ pub fn create(allocator: std.mem.Allocator, listener: Listener, options: Options
     return self;
 }
 
-/// Gives everything back to the game, detaches and waits for running calls. False if a call is stuck, and then it stays.
+/// Gives everything back and waits for running calls. False if one is stuck, and nothing is freed.
 pub fn destroy(self: *Input) bool {
     if (self.pads) |p| p.stop();
     if (self.loads) |l| l.destroy();
@@ -289,7 +281,7 @@ pub fn destroy(self: *Input) bool {
     return clear;
 }
 
-/// Reads `handle`'s messages from now on, instead of the previous window's. Any thread.
+/// Replaces the previous window. Any thread.
 pub fn attach(self: *Input, handle: Handle) !void {
     self.lock.lock();
     defer self.lock.unlock();
@@ -305,7 +297,7 @@ pub fn attach(self: *Input, handle: Handle) !void {
     if (self.cursor_want.load(.acquire) != .game) _ = self.post(.cursor);
 }
 
-/// Detaches from the game's window. False if its handler never left. Any thread.
+/// False if its message handler is still running. Any thread.
 pub fn detach(self: *Input) bool {
     self.lock.lock();
     defer self.lock.unlock();
@@ -314,12 +306,12 @@ pub fn detach(self: *Input) bool {
 
 fn detachLocked(self: *Input) bool {
     const a = self.attached orelse return true;
-    // Waited for, but not long, as its thread may be hung or waiting on this one
+    // Its thread may be hung or waiting on this one
     _ = M.SendMessageTimeoutW(a.handle, self.task_msg, window.wparam(@backingInt(Task.leave)), window.lparam(0), .{ .SMTO_ABORTIFHUNG = true }, leave_ms, null);
     self.attached = null;
     self.game_window.store(0, .release);
     self.window_thread.store(0, .release);
-    // A handler still running keeps it, leaked
+    // A running handler still uses it, so leak it
     if (!a.subclass.uninstall()) return false;
     self.allocator.destroy(a);
     return true;
@@ -327,30 +319,29 @@ fn detachLocked(self: *Input) bool {
 
 const leave_ms = 500;
 
-/// The game's window, if attached.
 pub fn gameWindow(self: *const Input) ?Handle {
     return sys.opt(@as(Handle, @fromBackingInt(self.game_window.load(.acquire))));
 }
 
-/// Gives `device` to `owner`, like `Router.capture`. The game's cursor freezes while it doesn't have the mouse.
+/// The game's cursor freezes without the mouse. See `Router.capture`.
 pub fn capture(self: *Input, device: W.InputDevice, owner: Owner) void {
     const had = self.router.gameHas(.mouse);
     self.router.capture(device, owner);
     self.mouseMoved(had);
 }
 
-/// `owner`'s gone, as `Router.drop`.
+/// See `Router.drop`.
 pub fn drop(self: *Input, owner: Owner) void {
     const had = self.router.gameHas(.mouse);
     self.router.drop(owner);
     self.mouseMoved(had);
 }
 
-/// Releases mouse buttons that are really up, as we can miss their releases. Call each frame.
+/// Releases buttons that are really up, as releases can be missed. Call each frame.
 pub fn settleButtons(self: *Input) void {
     bypass.begin();
     defer bypass.end();
-    // Polls of a button's code are of the physical one
+    // Polls read the physical button
     var vks = messages.button_vks;
     if (M.GetSystemMetrics(.SM_SWAPBUTTON) != 0) std.mem.swap(u8, &vks[0], &vks[1]);
     for (input.members(Ui.MouseButton), vks) |b, vk| {
@@ -360,7 +351,7 @@ pub fn settleButtons(self: *Input) void {
     }
 }
 
-/// Reports the cursor while the game hasn't the mouse, as its own mouse hook can drop moves. Call each frame.
+/// The game's mouse hook can drop moves while it lacks the mouse. Call each frame.
 pub fn settleCursor(self: *Input) void {
     if (self.router.gameHas(.mouse) or self.cursor_want.load(.acquire) == .hidden) return;
     const handle = self.gameWindow() orelse return;
@@ -375,7 +366,7 @@ pub fn settleCursor(self: *Input) void {
     _ = self.router.cursor(origin, at, screenOf(handle, at));
 }
 
-/// Says whether one of our windows has the focus, which frees the mouse and gives it the keyboard. Any thread.
+/// With focus, our window gets the keyboard and the mouse is freed. Any thread.
 pub fn setOursFocused(self: *Input, on: bool) void {
     const had = self.router.gameHas(.mouse);
     if (self.router.ours_focused.swap(on, .acq_rel) == on) return;
@@ -391,16 +382,16 @@ fn mouseMoved(self: *Input, had: bool) void {
     } else if (!had and has) self.restoreClip();
 }
 
-/// The cursor over the game is as `want` says, from its window's thread's next turn. Any thread.
+/// The window thread applies it later. Any thread.
 pub fn wantCursor(self: *Input, want: CursorWant) void {
     if (self.cursor_want.swap(want, .acq_rel) == want) return;
     _ = self.post(.cursor);
 }
 
-/// Raw input told of a move this lately, so the cursor's is the same one.
+/// A move this soon after raw input's is the same one.
 const move_echo_ms = 250;
 
-/// While `on`, keeps the cursor centered and turns its movement into mouse moves. Call each frame, on the render thread.
+/// Centers the cursor and turns its movement into mouse moves. Call each frame, on the render thread.
 pub fn holdCursor(self: *Input, on: bool) void {
     if (!on and self.held_from == null) return;
     const handle = self.gameWindow() orelse return;
@@ -427,7 +418,7 @@ pub fn holdCursor(self: *Input, on: bool) void {
     var inside: F.RECT = .{ .left = corners[0].x, .top = corners[0].y, .right = corners[1].x, .bottom = corners[1].y };
     _ = M.ClipCursor(&inside);
     if (at.x != middle.x or at.y != middle.y) _ = M.SetCursorPos(middle.x, middle.y);
-    // It's only now in the middle, so it's not moved from there
+    // Just centered, so nothing to measure yet
     if (self.held_from == null) {
         self.held_from = at;
         return;
@@ -435,19 +426,17 @@ pub fn holdCursor(self: *Input, on: bool) void {
     self.movedFrom(.{ .x = middle.x, .y = middle.y }, at);
 }
 
-/// Whether the game's window is active, not another program or one of our windows.
 pub fn isInFront(self: *const Input) bool {
     const handle = self.gameWindow() orelse return false;
     const front = Focus.foreground() orelse return false;
     return front == handle or window.isChild(front, handle);
 }
 
-/// Whether another window's active, ours or another program's. Not while Windows switches, when none is.
+/// Another program's window or ours is active. False while Windows switches.
 pub fn isBehind(self: *const Input) bool {
     return self.gameWindow() != null and Focus.foreground() != null and !self.isInFront();
 }
 
-/// Pub for tests.
 pub fn movedFrom(self: *Input, from: math.Point, to: math.Point) void {
     const now = os.time.ticks();
     if (now -% self.raw_moved.load(.acquire) < move_echo_ms) return;
@@ -456,7 +445,7 @@ pub fn movedFrom(self: *Input, from: math.Point, to: math.Point) void {
     if (to.y != from.y) _ = self.router.axis(origin, .mouseAxis(.moveY), @floatFromInt(to.y - from.y));
 }
 
-/// Where the cursor really is in the game window's client area, null without one. Any thread.
+/// The real position in the window's client area. Any thread.
 pub fn cursorInWindow(self: *const Input) ?math.Point {
     const handle = self.gameWindow() orelse return null;
     const at = realCursor() orelse return null;
@@ -465,7 +454,7 @@ pub fn cursorInWindow(self: *const Input) ?math.Point {
     return .{ .x = p.x, .y = p.y };
 }
 
-/// Runs `task` on the game's window thread. False without a window.
+/// False without a window.
 pub fn post(self: *Input, task: Task) bool {
     const handle = self.gameWindow() orelse return false;
     return window.post(handle, self.task_msg, @backingInt(task), 0);
@@ -483,7 +472,7 @@ fn onEvent(ctx: *anyopaque, event: *const Router.Event) void {
     }
 }
 
-/// The game's lost `control` mid-press: each API it heard it through tells it it's up.
+/// Sends the release through each API it heard the press from.
 fn releaseForGame(self: *Input, control: Control) void {
     if (control.device() == .pad) return; // read as state, so a gate's enough
     if (self.dinput.load(.acquire)) |d| d.release(control);
@@ -497,17 +486,15 @@ fn releaseForGame(self: *Input, control: Control) void {
     _ = self.post(.release);
 }
 
-/// What of a raw record the game sees, routing it.
+/// What the game sees of a raw record.
 pub const Seen = union(enum) { all, none, some: raw.MouseHide };
 
-/// Tests set it to stand for the window under the cursor.
 var under_cursor_for_tests: ?Handle = null;
 
 pub fn setUnderCursorForTests(w: ?Handle) void {
     under_cursor_for_tests = w;
 }
 
-/// Whose a click at the real cursor is.
 const Under = enum { game, ours, other };
 
 fn underCursor(self: *const Input) Under {
@@ -522,20 +509,19 @@ fn underCursor(self: *const Input) Under {
     return .other;
 }
 
-/// Pub for tests.
 pub fn routeRecord(self: *Input, origin: Origin, record: []const u8, l: raw.Layout) Seen {
     switch (raw.kindOf(record)) {
         raw.keyboard_kind => {
             const k = raw.keyOf(record, l) orelse return if (self.router.gameHas(.keyboard)) .all else .none;
-            // Raw input also sees keys typed in our windows, which get their own. A held key's release still counts
+            // Our windows get keys as messages. A held key's release still counts
             if (!k.up and self.router.ours_focused.load(.acquire)) return .none;
             return if (self.router.press(origin, .key(k.key), !k.up, false)) .all else .none;
         },
         raw.mouse_kind => {
             const m = raw.mouseOf(record, l) orelse return .all;
             var hide: raw.MouseHide = .{};
-            // Raw input sees clicks on any window. Ours gets its own itself, and other programs' are left to the game.
-            // Releases always count, for presses made before the cursor moved.
+            // Raw input sees clicks on any window. Ours come as messages, and other programs' are left to the game.
+            // Releases always count, as the cursor may have moved since the press.
             const pressing = m.down != 0 or m.wheel != 0 or m.hwheel != 0;
             const under: Under = if (pressing) self.underCursor() else .game;
             const ours = under == .ours;
@@ -543,7 +529,7 @@ pub fn routeRecord(self: *Input, origin: Origin, record: []const u8, l: raw.Layo
             const game_has = self.router.gameHas(.mouse);
             for (input.members(Ui.MouseButton)) |b| {
                 const bit = input.bitOf(b);
-                // Only if it was pressed, as routing it presses it
+                // Only if pressed, as routing presses it
                 if (m.down & bit != 0 and (if (away) !game_has else ours or !self.router.press(origin, .mouseButton(b), true, false))) hide.buttons |= bit;
                 if (m.up & bit != 0 and !self.router.press(origin, .mouseButton(b), false, false)) hide.buttons |= bit;
             }
@@ -558,7 +544,7 @@ pub fn routeRecord(self: *Input, origin: Origin, record: []const u8, l: raw.Layo
             if (m.dy != 0) _ = self.router.axis(origin, .mouseAxis(.moveY), @floatFromInt(m.dy));
             hide.motion = !self.router.gameHas(.mouse);
             if (hide.motion) hide.wheel = true;
-            // Parts the record doesn't have can't be seen anyway
+            // The game can't see what the record doesn't have
             const present: u8 = m.down | m.up;
             if (hide.buttons | ~present == 0xFF and hide.motion) return .none;
             return if (hide.none()) .all else .{ .some = hide };
@@ -567,7 +553,7 @@ pub fn routeRecord(self: *Input, origin: Origin, record: []const u8, l: raw.Layo
     }
 }
 
-/// Removes anything the game mustn't see from a record it reads, based on earlier routing.
+/// Removes what routing hid from the game.
 fn stripRecord(self: *const Input, record: []u8, l: raw.Layout) void {
     switch (raw.kindOf(record)) {
         raw.keyboard_kind => {
@@ -627,7 +613,7 @@ fn onMessage(ctx: *anyopaque, m: *const Message) ?isize {
     }
     if (m.msg == M.WM_INPUT) return self.rawInput(a, m);
 
-    // It's locked, so this only comes from resetting its position
+    // Only from recentering the locked cursor
     if (m.msg == M.WM_MOUSEMOVE and self.cursor_want.load(.acquire) == .hidden and !self.router.gameHas(.mouse)) return 0;
 
     const origin: Origin = .{ .window = windowOf(m.window), .time = @bitCast(M.GetMessageTime()), .source = .messages };
@@ -652,12 +638,12 @@ fn onMessage(ctx: *anyopaque, m: *const Message) ?isize {
     return self.stripped(a, m);
 }
 
-/// Whether it's where the game's told the cursor is, so a move there is one it made itself.
+/// The game thinks the cursor is at `at`, so this is its own move.
 fn isFrozen(self: *const Input, at: math.Point) bool {
     return !self.router.gameHas(.mouse) and std.meta.eql(at, unpack(self.cursor.load(.acquire)));
 }
 
-/// Tells the game of its own cursor move, as Windows would. SDL's only knows where it is by this.
+/// Tells the game of its own cursor move, as Windows would. SDL needs it.
 fn tellMoved(self: *Input, a: *Attached) void {
     if (self.router.gameHas(.mouse)) return;
     const at = unpack(self.cursor.load(.acquire));
@@ -684,7 +670,7 @@ fn swallowed(m: *const Message) isize {
     return 0;
 }
 
-/// A mouse message without held buttons and modifiers the game doesn't own, as SDL treats those as presses.
+/// SDL treats held buttons and modifiers as presses, so leave out what isn't the game's.
 fn stripped(self: *Input, a: *Attached, m: *const Message) ?isize {
     if (m.msg < M.WM_MOUSEMOVE or m.msg > M.WM_MOUSEHWHEEL) return null;
     const hidden: u32 = @bitCast(sys.Win32.System.SystemServices.MODIFIERKEYS_FLAGS{
@@ -724,7 +710,7 @@ fn rawInput(self: *Input, a: *Attached, m: *const Message) ?isize {
     return null;
 }
 
-/// Sends releases for keys the window lost while held, through each API it uses.
+/// Releases keys the game lost while held, through each API it uses.
 fn replay(self: *Input, a: *Attached) void {
     for (&self.releases, 0..) |*word, w| {
         var bits = word.swap(0, .acq_rel);
@@ -744,7 +730,7 @@ fn replay(self: *Input, a: *Attached) void {
     }
 }
 
-/// Applies the wanted cursor, on the window thread. Keeps the game's `ShowCursor` count right when giving it back.
+/// Window thread. Restores the game's `ShowCursor` count when giving it back.
 fn applyCursor(self: *Input) void {
     const want = self.cursor_want.load(.acquire);
     if (want == self.cursor_applied) return;
@@ -773,7 +759,6 @@ fn applyCursor(self: *Input) void {
     window.showCursor(if (want == .shown) M.IDC_ARROW else null);
 }
 
-/// Whether the game's cursor changes are held back.
 fn holdsCursor(self: *const Input) bool {
     return !bypass.active() and self.cursor_applied != .game and os.thread.currentId() == self.window_thread.load(.acquire);
 }
@@ -792,7 +777,6 @@ fn realCursor() ?math.Point {
     return if (sys.ok(M.GetCursorPos(&p))) .{ .x = p.x, .y = p.y } else null;
 }
 
-/// Whether the game mustn't see `vk` held.
 fn hidesVk(self: *const Input, vk: i32) bool {
     if (vk < 0 or vk > 255 or bypass.active()) return false;
     // Windows.Gaming.Input's gamepad keys
@@ -812,7 +796,7 @@ fn getKeyboardState(self: *Input, original: K.GetKeyboardState_fn, state: *u8) F
     const result = original(state);
     if (!sys.ok(result) or bypass.active()) return result;
     for (@as(*[256]u8, @ptrCast(state)), 0..) |*key, vk| {
-        // The rest says whether it's toggled
+        // The low bit says if the key is toggled
         if (key.* & 0x80 != 0 and self.hidesVk(@intCast(vk))) key.* &= 0x01;
     }
     return result;
@@ -926,7 +910,7 @@ fn getRawInputBuffer(self: *Input, original: raw.GetBuffer, data: ?*RawInput.RAW
     return left + self.buffer_pending.appendReleases(buffer[0..capacity], records.offset, l);
 }
 
-// Hooks each API when it loads, on the `loads` thread
+// On the `loads` thread, as each DLL loads
 
 fn hookDInput(ctx: *anyopaque, _: usize) void {
     hookApi(DInput, ctx, "dinput", "DirectInput 8");
@@ -943,7 +927,7 @@ fn hookGameInput(ctx: *anyopaque, _: usize) void {
 fn hookApi(comptime Api: type, ctx: *anyopaque, comptime field: []const u8, comptime name: []const u8) void {
     const self: *Input = @ptrCast(@alignCast(ctx));
     const made = Api.create(self.allocator, &self.router) catch |err| {
-        // Its DLL's there without it, so the game has none either
+        // The DLL exists without GameInput, and then the game has none
         if (err == error.NoGameInput) return;
         return log.warn("can't hide " ++ name ++ " from the game: {t}", .{err});
     };
@@ -959,7 +943,7 @@ fn hookImm(ctx: *anyopaque, base: usize) void {
     if (self.ime) |i| i.hookAt(base);
 }
 
-/// Once per DLL. Some forward to another's code, which gets one hook.
+/// Once per DLL. Some forward to another DLL, which gets one hook.
 fn hookXInput(ctx: *anyopaque, base: usize) void {
     const self: *Input = @ptrCast(@alignCast(ctx));
     for ([_]?usize{ os.module.findExport(base, "XInputGetState"), os.module.findOrdinal(base, xinput.get_state_ex_ordinal) }) |target| {
@@ -972,7 +956,7 @@ fn hookXInput(ctx: *anyopaque, base: usize) void {
     _ = PadKeystroke.add(self, keystroke, input.hooking) catch |err| log.warn("can't hide controller keystrokes from the game: {t}", .{err});
 }
 
-/// Stops every controller's motors, or runs them as they were last set. Any thread.
+/// Stops all motors, or restores the game's values. Any thread.
 pub fn stopMotors(self: *Input, on: bool) void {
     self.motors_lock.lock();
     defer self.motors_lock.unlock();
@@ -985,7 +969,7 @@ fn xinputSetState(self: *Input, original: Sender.SetState, user: u32, vibration:
     return self.sender.gameSets(original, user, vibration);
 }
 
-/// Hidden pads stay connected but at rest, so games don't ask for them back.
+/// Hidden pads stay connected, or games ask to reconnect them.
 fn xinputGetState(self: *Input, original: xinput.GetState, user: u32, state: *xinput.State) u32 {
     const result = original(user, state);
     if (result != xinput.success or bypass.active() or user >= input.max_pads) return result;
@@ -997,7 +981,7 @@ fn xinputGetState(self: *Input, original: xinput.GetState, user: u32, state: *xi
     return result;
 }
 
-/// Hidden keystrokes are read and dropped, so they don't all arrive later.
+/// Read and dropped, or they'd all arrive later.
 fn xinputGetKeystroke(self: *Input, original: xinput.GetKeystroke, user: u32, reserved: u32, keystroke: *xinput.Keystroke) u32 {
     for (0..64) |_| {
         const result = original(user, reserved, keystroke);
@@ -1006,7 +990,6 @@ fn xinputGetKeystroke(self: *Input, original: xinput.GetKeystroke, user: u32, re
     return xinput.empty;
 }
 
-/// Pub for tests.
 pub fn hidesKeystroke(self: *const Input, k: *const xinput.Keystroke) bool {
     const b = xinput.buttonOfKeystroke(k.VirtualKey) orelse return !self.router.gameHas(.pad);
     if (k.UserIndex >= input.max_pads) return !self.router.gameHas(.pad);

@@ -1,4 +1,4 @@
-//! Draws the bar, windows and toasts on each frame. On the render thread.
+//! Draws the bar, windows and toasts on each frame. Render thread only.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -26,13 +26,12 @@ const Screen = @This();
 
 const log = std.log.scoped(.overlay);
 
-/// For the system's fonts, read once.
+/// For reading the system's fonts once.
 const io = std.Io.Threaded.global_single_threaded.io();
 
-/// What a frame of it is spent on.
+/// Parts of a frame that are timed.
 const Scope = enum { windows, bar, toasts, rendering };
 
-/// What it shows.
 over: *Overlay,
 
 a: std.mem.Allocator,
@@ -45,17 +44,17 @@ surface: kit.Surface,
 windows: kit.Windows,
 bar: kit.Bar,
 
-/// A dialog's up, which hides the bar.
+/// A dialog is open, which hides the bar.
 modal: os.atomic.Value(bool) = .init(false),
 
-/// The first time in a game.
+/// Shown the first time in a game.
 peek: ?kit.Peek = null,
 
 devices: Devices,
 viewports: Viewports,
 input: Input = .{},
 
-/// For what picks keys in its windows.
+/// Picks keys for its windows.
 picker: Picker,
 
 // Inputs
@@ -69,31 +68,30 @@ mice: Skry.Owned = .none,
 /// For `look` and `game_mouse`.
 lock: os.sync.Mutex = .{},
 
-/// The player's settings.
 look: W.OverlaySettings,
 
-/// How they say the game uses the mouse.
+/// How the player says the game uses the mouse.
 game_mouse: W.GameMouseSaid,
 
-/// Its scale, but not while something's dragged, like what sets it.
+/// Unchanged during a drag, which may be what sets it.
 scale: f32,
 
-/// The tiles on the bar, made each frame.
+/// The bar's tiles, made each frame.
 all: Tiles = .{},
 
-/// When its last frame was, in nanoseconds, or 0 if there was nothing to draw.
+/// When the last frame was drawn, in nanoseconds, or 0 if it was empty.
 last: u64 = 0,
 
-/// Its trouble drawing has been logged.
+/// A drawing error was logged.
 complained: bool = false,
 
-/// The bar or a dialog was up in the last frame.
+/// The bar or a dialog was open last frame.
 was_up: bool = false,
 
-/// Plugins' panels' tiles are this and their ids.
+/// Added to a panel's id for its tile's.
 const panel_tiles = 1 << 31;
 
-/// By order, then as they came, and those that are only there while they're open after the rest.
+/// By order, then oldest first. Tiles only there while open come last.
 const Tiles = struct {
     all: std.ArrayList(kit.Bar.Tile) = .empty,
     orders: std.ArrayList(i64) = .empty,
@@ -120,12 +118,12 @@ const Tiles = struct {
     }
 };
 
-/// Runs in a task of Wraith's own plugin entry, with its `api`. Don't move `over` after this.
+/// Runs in a task of Wraith's own plugin, with its `api`. Don't move `over` after this.
 pub fn open(over: *Overlay, api: W.Api) !*Screen {
     var making: Making = .{ .over = over, .api = api };
     api.tasks().blocking(.init(&making, Making.run));
     const o = try making.result;
-    // From here it's the render thread's, which frees it
+    // The render thread owns and frees it from here
     o.drawing = api.graphics().render(.from(o));
     if (o.drawing.table == null) return error.Closing;
     o.begin() catch |err| {
@@ -135,7 +133,7 @@ pub fn open(over: *Overlay, api: W.Api) !*Screen {
     return o;
 }
 
-/// On a thread that may block, as it reads the system's fonts.
+/// Runs on a thread that may block, as it reads the system's fonts.
 const Making = struct {
     over: *Overlay,
     api: W.Api,
@@ -186,7 +184,7 @@ fn make(over: *Overlay, api: W.Api) !*Screen {
     return o;
 }
 
-/// All but its surface.
+/// Frees all but its surface.
 fn free(o: *Screen) void {
     o.windows.deinit();
     o.bar.deinit();
@@ -249,7 +247,7 @@ fn inputChanged(o: *Screen, to: W.InputSettings) void {
     showButtons(to);
 }
 
-/// In a task. Its end is `drop`, between frames.
+/// Call in a task. `drop` ends it, between frames.
 pub fn close(o: *Screen) void {
     o.looks.drop();
     o.mice.drop();
@@ -319,7 +317,7 @@ fn frame(o: *Screen) void {
     if (f.size.width == 0 or f.size.height == 0) return;
     o.draw(&f, opened) catch |err| {
         o.failed(err);
-        // The mouse and keyboard aren't taken for what can't be seen
+        // Don't take input for what can't be seen
         o.input.rest();
         return;
     };
@@ -327,7 +325,7 @@ fn frame(o: *Screen) void {
 }
 
 fn failed(o: *Screen, err: anyerror) void {
-    // A lost device is the game's to make again, and then we're told
+    // The game remakes a lost device, and we're told
     if (err != error.DeviceLost and !o.complained) log.err("can't draw over the game: {t}", .{err});
     o.complained = true;
 }
@@ -336,7 +334,7 @@ fn router(o: *const Screen) *Router {
     return &o.over.place.?.lifetime.things.display.input;
 }
 
-/// The last frame, at another UI's turn. Under the render lock.
+/// Draws our last frame at another UI's turn. Under the render lock.
 fn drawBuilt(ctx: *anyopaque) void {
     const o: *Screen = @ptrCast(@alignCast(ctx));
     const f = o.api.graphics().frame() orelse return;
@@ -387,7 +385,7 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     const drawn = if (uploaded) |_| (if (o.router().drawsNow()) o.drawOn(device) else {}) else |err| err;
     o.viewports.after();
     o.leave(.rendering, rendering);
-    // Once nothing of theirs is held
+    // Once no locks are held
     if (hit) |x| {
         if (x.tile >= panel_tiles) o.over.panels.press(&o.windows, x.tile - panel_tiles) else {
             o.over.bar.change(.window, .player);
@@ -405,14 +403,13 @@ fn leave(o: *const Screen, what: Scope, entered: W.Entered) void {
     o.scopes.get(what).leave(entered);
 }
 
-/// Returns what was pressed on the bar.
 fn paint(o: *Screen, opened: bool) ?kit.Bar.Pressed {
     const w = &o.surface.ui;
     const look = o.looksNow();
     w.theme = o.themes.of(look.theme.get() orelse o.api.theme()).*;
     const size = o.surface.io.DisplaySize;
     const r: Rect = .{ .x = 0, .y = 0, .w = size.x, .h = size.y };
-    // Drawings without their own window, which the mouse goes through
+    // Drawings without a window, which the mouse goes through
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(size, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowViewport(c.ImGui_GetMainViewport().*.ID);
@@ -422,7 +419,7 @@ fn paint(o: *Screen, opened: bool) ?kit.Bar.Pressed {
     if (!hidden) {
         o.paintOver(w, r, .under);
         const dialogs = o.enter(.windows);
-        o.over.panels.drawDialogs(w);
+        o.over.panels.drawDialogs(w, &o.windows);
         o.leave(.windows, dialogs);
     }
     c.ImGui_End();
@@ -439,7 +436,7 @@ fn paint(o: *Screen, opened: bool) ?kit.Bar.Pressed {
     const toasts = o.enter(.toasts);
     var room = r;
     if (o.peek) |*p| {
-        // They've found it
+        // The player found the bar
         if (opened) p.leave();
         p.draw(w, room);
         if (look.toasts == if (p.is_left) Ui.ToastPlace.bottomLeft else .bottomRight) room.h -= kit.Peek.high;
@@ -448,13 +445,12 @@ fn paint(o: *Screen, opened: bool) ?kit.Bar.Pressed {
     o.over.toasts.drawn.draw(w, room, look.toasts, o.bar.base.rect);
     o.leave(.toasts, toasts);
     o.paintOver(w, r, .over);
-    // Before it's clicked, so the game isn't told
+    // Before the click, so the game doesn't get it
     const grabs = &w.canvases.grabs;
     if (grabs.hovered != null or grabs.held != null) c.ImGui_SetNextFrameWantCaptureMouse(true);
     return hit;
 }
 
-/// Clear of the bar.
 fn drawStrips(o: *Screen, w: *kit.Widgets, all: Rect) void {
     const entered = o.enter(.windows);
     defer o.leave(.windows, entered);
@@ -469,7 +465,7 @@ fn drawStrips(o: *Screen, w: *kit.Widgets, all: Rect) void {
     o.over.panels.drawStrips(w, r, o.input.on);
 }
 
-/// Draws plugins' overlays over the whole game. They get the mouse where none of our windows are.
+/// Plugins' overlays cover the whole game, and get the mouse where none of our windows are.
 fn paintOver(o: *Screen, w: *kit.Widgets, r: Rect, layer: W.OverlayLayer) void {
     const ids = o.over.layers.in(w.scratch(), layer) catch return;
     if (ids.len == 0) return;
@@ -496,7 +492,7 @@ fn looksNow(o: *Screen) W.OverlaySettings {
 fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPlace) !?kit.Bar.Pressed {
     const b = &o.over.bar;
     const panels = o.over.panels.all.items;
-    // Their labels are the tiles' own
+    // Borrows the tiles' labels
     b.lock.lock();
     defer b.lock.unlock();
     o.all.clear();
@@ -521,7 +517,7 @@ fn tileOf(o: *const Screen, x: *PanelWindows.Window, page: *kit.Windows.Page) ki
     return .{ .id = panel_tiles + x.id, .label = page.title, .icon = page.of.icon, .picture = page.of.picture, .state = .{ .open = page.frame != null, .focused = focused, .attention = x.notifies.load(.acquire) } };
 }
 
-// Its windows off the game, for `viewports`
+// Our windows outside the game, for `viewports`
 
 fn of(ctx: *anyopaque) *Screen {
     return @ptrCast(@alignCast(ctx));

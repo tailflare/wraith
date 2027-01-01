@@ -11,7 +11,7 @@ const F = sys.Win32.Foundation;
 const W = sys.Win32.UI.WindowsAndMessaging;
 const Threading = sys.Win32.System.Threading;
 
-/// Runs between messages, like drawing frames. Returns how many milliseconds to wait before the next.
+/// Runs between messages. Returns milliseconds until the next.
 pub const Frame = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque) u32,
@@ -21,7 +21,7 @@ pub const Options = struct {
     /// Shows in debuggers.
     name: []const u8 = "Wraith windows",
 
-    /// Its windows' icon, which it takes, even if it fails to start.
+    /// The thread frees it, even if it fails to start.
     icon: root.Icon = .{},
 
     frame: ?Frame = null,
@@ -32,7 +32,6 @@ pub const Task = struct {
     func: *const fn (ctx: *anyopaque) void,
 };
 
-/// The class of all our windows.
 pub const class_name = std.unicode.utf8ToUtf16LeStringLiteral("WraithWindow");
 
 const wm_tasks = W.WM_APP + 1;
@@ -41,18 +40,18 @@ const wm_stop = W.WM_APP + 2;
 allocator: std.mem.Allocator,
 handle: F.HANDLE,
 
-/// Message-only, there to be posted to.
+/// Message-only, for posting tasks to.
 control: F.HWND,
 
 id: u32,
 
-/// user32's `DefWindowProcW`, used as the class's proc because ours goes with this module.
+/// user32's, for the class, as our proc unloads with this module.
 default_proc: W.WNDPROC,
 
 /// The process's, as a class can't belong to a module that may unload.
 instance: F.HINSTANCE,
 
-/// What its windows show, destroyed as it stops.
+/// Destroyed when the thread stops.
 icon: root.Icon = .{},
 
 frame: ?Frame,
@@ -62,7 +61,7 @@ lock: os.sync.Mutex = .{},
 
 tasks: std.ArrayList(Task) = .empty,
 
-/// The last list that was run, emptied, for its room to be used again.
+/// The last list run, to reuse its memory.
 spare: std.ArrayList(Task) = .empty,
 
 stopped: bool = false,
@@ -75,7 +74,7 @@ const Start = struct {
     fn run(param: *anyopaque) callconv(.winapi) u32 {
         const s: *Start = @ptrCast(@alignCast(param));
         const t = s.thread;
-        // So what it draws isn't taken for the game's
+        // So its drawing isn't taken for the game's
         const listed = os.thread.enlist();
         defer listed.leave();
         const control = sys.opt(W.CreateWindowExW(.{}, class_name, null, .{}, 0, 0, 0, 0, W.HWND_MESSAGE, sys.none(W.HMENU), t.instance, null));
@@ -95,7 +94,7 @@ const Start = struct {
             }
             return 0;
         };
-        // Every message waiting, then a frame, so input never waits behind frames
+        // Every waiting message goes before a frame, so input never waits
         while (true) {
             while (sys.ok(W.PeekMessageW(&m, sys.none(F.HWND), 0, 0, .{ .PM_REMOVE = true }))) {
                 if (m.message == W.WM_QUIT) return 0;
@@ -152,7 +151,7 @@ pub fn start(allocator: std.mem.Allocator, options: Options) !*Thread {
     return t;
 }
 
-/// Runs what's queued, then ends the thread and waits for it. Any windows left on it are destroyed.
+/// Runs what's queued, then waits for the thread to end. Destroys windows left on it.
 pub fn stop(t: *Thread) void {
     _ = root.post(t.control, wm_stop, 0, 0);
     waitAnswering(t.handle);
@@ -182,13 +181,13 @@ pub fn post(t: *Thread, ctx: anytype, comptime func: fn (@TypeOf(ctx)) void) err
         defer t.lock.unlock();
         if (t.stopped) return error.Stopped;
         try t.tasks.append(t.allocator, .{ .ctx = @ptrCast(@constCast(ctx)), .func = Wrap.call });
-        // Only the first since it ran needs waking
+        // Only the first task needs to wake the thread
         if (t.tasks.items.len > 1) return;
     }
     if (!root.post(t.control, wm_tasks, 0, 0)) return error.Stopped;
 }
 
-/// Runs `func(ctx)` on the thread and waits, straight away if this is it.
+/// Runs directly if this is the thread.
 pub fn run(t: *Thread, ctx: anytype, comptime func: fn (@TypeOf(ctx)) void) error{ OutOfMemory, Stopped }!void {
     if (t.isCurrent()) return func(ctx);
     const Call = struct {
@@ -222,7 +221,7 @@ fn runTasks(t: *Thread) void {
         batch.clearRetainingCapacity();
         t.lock.lock();
         defer t.lock.unlock();
-        // A task that pumps messages can have run more tasks in the middle of these, leaving their list
+        // A task that pumps messages may have left another list in `spare`
         if (t.spare.capacity == 0) t.spare = batch else batch.deinit(t.allocator);
     }
 }
@@ -267,7 +266,7 @@ const tests = struct {
             }
         }.go);
         try std.testing.expectEqual(100, ran);
-        // One being filled and one being run
+        // One list filling and one running
         try std.testing.expect(counting.allocations - made <= 2);
     }
 

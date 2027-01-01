@@ -1,4 +1,4 @@
-//! XInput: reading a pad in our terms, and hiding parts of one from the game.
+//! XInput: reads pads, and hides parts of them from the game.
 const os = @import("lib_os");
 const input = @import("root.zig");
 const Pad = @import("Pads.zig").Pad;
@@ -22,18 +22,17 @@ pub const empty = @backingInt(Error.ERROR_EMPTY);
 /// Every DLL games get XInput from, newest first.
 pub const dll_names = [_][]const u8{ "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll", "xinput1_2.dll", "xinput1_1.dll", "xinputuap.dll" };
 
-/// `XInputGetStateEx`, which has no name: `XInputGetState` plus the guide button.
+/// `XInputGetStateEx`, exported without a name. Adds the guide button.
 pub const get_state_ex_ordinal = 100;
 
 pub const slots = 4;
 
-/// `XInputGetStateEx`'s guide button, which the header doesn't have.
+/// `XInputGetStateEx`'s guide button, missing from the header.
 const guide = 0x0400;
 
-/// Where a trigger counts as pressed.
 const trigger_threshold = 30;
 
-/// The button's bit in its state. Triggers are analog, so they have none.
+/// Triggers are analog, so they have none.
 fn maskOf(b: Ui.PadButton) u16 {
     const flags: X.XINPUT_GAMEPAD_BUTTON_FLAGS = switch (b) {
         .a => .{ .XINPUT_GAMEPAD_A = true },
@@ -75,7 +74,7 @@ fn stick(value: i16) f32 {
     return @max(-1, @as(f32, @floatFromInt(value)) / 32767);
 }
 
-/// Hidden buttons come out up, and hidden axes at rest. `buttons` is a bit per `PadButton`.
+/// Hidden buttons read as up, and axes as at rest. `buttons` has a bit per `PadButton`.
 pub fn strip(g: *Gamepad, buttons: u32, axes: bool) void {
     var mask: u16 = 0;
     for (input.members(Ui.PadButton)) |b| {
@@ -87,7 +86,7 @@ pub fn strip(g: *Gamepad, buttons: u32, axes: bool) void {
     if (buttons & input.padBitOf(.rightTrigger) != 0) g.bRightTrigger = 0;
 }
 
-/// `XInputGetKeystroke`'s. Stick directions have no button, so they're null.
+/// Null for stick directions.
 pub fn buttonOfKeystroke(vk: X.XINPUT_VIRTUAL_KEY) ?Ui.PadButton {
     return switch (vk) {
         .VK_PAD_A => .a,
@@ -110,7 +109,7 @@ pub fn buttonOfKeystroke(vk: X.XINPUT_VIRTUAL_KEY) ?Ui.PadButton {
     };
 }
 
-/// `XInputGetStateEx` from the newest DLL there is, or `XInputGetState` without it.
+/// `XInputGetStateEx` from the newest DLL, or else `XInputGetState`.
 pub fn find() ?GetState {
     for (dll_names) |name| {
         const base = os.module.systemBase(name) catch continue;
@@ -120,7 +119,7 @@ pub fn find() ?GetState {
     return null;
 }
 
-/// `XInputSetState` from the newest DLL there is.
+/// From the newest DLL.
 pub fn findSet() ?X.XInputSetState_fn {
     for (dll_names) |name| {
         const base = os.module.systemBase(name) catch continue;

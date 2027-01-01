@@ -1,4 +1,4 @@
-//! A panel in a separate window, for programs. Built and drawn on the window's thread.
+//! A panel in its own window, for programs. Built and drawn on the window's thread.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -21,7 +21,7 @@ pub const Options = struct {
     icon: native.Icon = .{},
     surface: Surface.Options,
 
-    /// Describes it. Dropped with the window.
+    /// Dropped with the window.
     build: Tree.Build,
 };
 
@@ -29,10 +29,10 @@ a: std.mem.Allocator,
 window: *Window = undefined,
 panel: *Panel = undefined,
 
-/// The window's there, so a change can wake it.
+/// The window exists, so changes can wake it.
 up: os.atomic.Value(bool) = .init(false),
 
-/// Shown and taking the keyboard. `options`' words outlive it.
+/// Shows it and takes the keyboard. Text in `options` must outlive it.
 pub fn open(a: std.mem.Allocator, options: Options) !*PanelWindow {
     const p = try a.create(PanelWindow);
     errdefer a.destroy(p);
@@ -55,7 +55,7 @@ pub fn open(a: std.mem.Allocator, options: Options) !*PanelWindow {
     return p;
 }
 
-/// On any thread but the window's.
+/// Not from the window's thread.
 pub fn close(p: *PanelWindow) void {
     p.up.store(false, .release);
     p.window.close();
@@ -63,12 +63,12 @@ pub fn close(p: *PanelWindow) void {
     p.a.destroy(p);
 }
 
-/// Whether the player's closed it, which hides it.
+/// The player closed it, which hides it.
 pub fn closed(p: *PanelWindow) bool {
     return p.window.closed.wait(0);
 }
 
-/// Above the rest, as it's asked for again.
+/// To the front.
 pub fn raise(p: *PanelWindow) void {
     p.window.on.show(true);
     native.toTop(p.window.on.handle);
@@ -79,7 +79,7 @@ fn wake(ctx: *anyopaque) void {
     if (p.up.load(.acquire)) p.window.thread.post(p, woken) catch {};
 }
 
-/// Its next frame builds it again.
+/// The next frame rebuilds it.
 fn woken(_: *PanelWindow) void {}
 
 fn draw(ctx: *anyopaque, s: *Surface) void {

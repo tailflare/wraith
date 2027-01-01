@@ -1,4 +1,4 @@
-//! What the game last set its controllers' motors to, so they can be stopped and given back.
+//! The game's last motor values, so motors can be stopped and restored.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,7 +6,7 @@ const input = @import("root.zig");
 
 const log = std.log.scoped(.input);
 
-/// `set` runs `Object`'s motors at a `Value`, whose default is still.
+/// `set` runs an `Object`'s motors. The default `Value` stops them.
 pub fn Motors(comptime Object: type, comptime Value: type, comptime set: fn (*Object, Value) void) type {
     return struct {
         const Self = @This();
@@ -20,7 +20,7 @@ pub fn Motors(comptime Object: type, comptime Value: type, comptime set: fn (*Ob
 
         a: std.mem.Allocator,
 
-        /// Held while they're set, so the last one's what they run at.
+        /// Held while setting motors, so the last value wins.
         lock: os.sync.Mutex = .{},
 
         stopped: bool = false,
@@ -31,7 +31,7 @@ pub fn Motors(comptime Object: type, comptime Value: type, comptime set: fn (*Ob
             m.all.deinit(m.a);
         }
 
-        /// What to set in place of the game's `value`. Under `lock`.
+        /// Saves the game's `value` and returns what to set. Under `lock`.
         pub fn heard(m: *Self, object: *Object, value: Value) Value {
             m.save(object, value) catch |err| log.warn("can't give the game its vibration back later: {t}", .{err});
             return if (m.stopped) .{} else value;

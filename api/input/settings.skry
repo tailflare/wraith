@@ -14,7 +14,6 @@ enum GameMouseSaid {
     point,
 }
 
-/// Whose buttons Wraith shows for a controller.
 enum ControllerButtons {
     [Label("Xbox")]
     xbox,

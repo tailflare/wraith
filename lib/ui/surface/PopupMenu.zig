@@ -1,4 +1,4 @@
-//! A menu in a window at the mouse, for things without one, like a tray icon. Has a thread, until something is chosen or the player clicks elsewhere.
+//! A menu in a window at the mouse, for things without one, like a tray icon. Has its own thread, until something is chosen or the player clicks elsewhere.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,13 +16,13 @@ const PopupMenu = @This();
 pub const Options = struct {
     surface: Surface.Options,
 
-    /// Goes through its commands on its thread.
+    /// Called on the menu's thread.
     source: Menu.Source,
 
-    /// On its thread, once it's gone from the screen, to be closed from another.
+    /// Called on the menu's thread once it's hidden. Close it from another.
     gone: Gone,
 
-    /// How wide it is at least.
+    /// Minimum width.
     least: f32 = 160,
 };
 
@@ -38,13 +38,13 @@ gone: Gone,
 least: f32,
 at: math.Point,
 
-/// It's gone from the screen.
+/// No longer on screen.
 left: os.atomic.Value(bool) = .init(false),
 
-// Its thread's
+// For the menu's thread
 shown: ?Shown = null,
 
-/// Measured on the first draw, then drawn in a window of that size, then shown.
+/// Measured on the first draw, sized to fit, then shown.
 stage: enum { measuring, sized, open } = .measuring,
 
 size: math.Vec2f = .{ .x = 1, .y = 1 },
@@ -56,16 +56,16 @@ pub fn open(a: std.mem.Allocator, options: Options) !*PopupMenu {
     m.* = .{ .a = a, .thread = undefined, .on = undefined, .source = options.source, .gone = options.gone, .least = options.least, .at = native.cursor() };
     m.thread = try .start(a, .{ .name = "Menu", .frame = .{ .ctx = m, .func = frame } });
     errdefer m.thread.stop();
-    // Where it'll be, for its display's scale
+    // Where it'll be, to get that display's scale
     m.on = try .create(a, m.thread, .{ .x = m.at.x, .y = m.at.y, .width = 8, .height = 8, .topmost = true }, .{ .ctx = m, .func = onMessage });
     errdefer m.on.destroy();
     try Shown.start(&m.shown, m.a, m.thread, m.on.handle, options.surface);
     return m;
 }
 
-/// On any thread but the menu's.
+/// Not from the menu's thread.
 pub fn close(m: *PopupMenu) void {
-    // Before the window goes, so losing the focus as it does isn't leaving
+    // Before the window goes, so losing the focus then doesn't count as leaving
     m.left.store(true, .release);
     Shown.stop(&m.shown, m.thread);
     m.on.destroy();
@@ -128,7 +128,6 @@ fn paint(ctx: *anyopaque, s: *Surface) void {
 fn onMessage(ctx: *anyopaque, _: *native.Window, msg: *const native.Message) ?isize {
     const m: *PopupMenu = @ptrCast(@alignCast(ctx));
     switch (msg.msg) {
-        // Clicked away from
         M.WM_ACTIVATE => if (msg.wparam & 0xFFFF == M.WA_INACTIVE and m.stage == .open) m.leave(),
         M.WM_KEYDOWN => if (msg.wparam == @backingInt(os.sys.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_ESCAPE)) m.leave(),
         else => {},
@@ -140,7 +139,7 @@ fn pixels(size: math.Vec2f, scale: f32) math.Size {
     return .{ .width = @intFromFloat(@ceil(size.x * scale)), .height = @intFromFloat(@ceil(size.y * scale)) };
 }
 
-/// Down and right of `at`, or up and left of it where there isn't the room, as Windows' are.
+/// Down and right of `at`, or up and left without room, like Windows' menus.
 fn placed(at: math.Point, size: math.Size, area: math.Rect) math.Rect {
     return .{ .x = along(at.x, size.width, area.x, area.width), .y = along(at.y, size.height, area.y, area.height), .width = size.width, .height = size.height };
 }

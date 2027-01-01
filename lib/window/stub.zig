@@ -1,4 +1,4 @@
-//! WNDPROC stub `Subclass` copies per window. Only the copies run.
+//! The stub `Subclass` copies per window. Only the copies run.
 
 const builtin = @import("builtin");
 
@@ -6,7 +6,7 @@ pub const Slot = enum(usize) { handler, context, original, forward, active };
 
 const Template = struct { start: *const anyopaque, slots: *const anyopaque, end: *const anyopaque };
 
-// Each starts aligned like its slots, so offsets are the same in every copy.
+// Aligned like the slots, so offsets are the same in every copy.
 
 pub const template: Template = switch (builtin.cpu.arch) {
     .x86_64 => .{ .start = &x64.wraith_wndproc_x64_start, .slots = &x64.wraith_wndproc_x64_slots, .end = &x64.wraith_wndproc_x64_end },

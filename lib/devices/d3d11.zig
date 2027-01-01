@@ -26,7 +26,7 @@ pub const SwapChain = struct {
         return s;
     }
 
-    /// For `w`, which it leaves be. On the GPU, or WARP without one.
+    /// `w` stays the caller's. On the GPU, or WARP if there's none.
     pub fn createOn(w: window.Handle) !SwapChain {
         const make = os.module.lazy("d3d11.dll", "D3D11CreateDeviceAndSwapChain", D.D3D11CreateDeviceAndSwapChain_fn) orelse return error.NoD3D11;
         var desc = dxgi.descFor(w);
@@ -45,7 +45,6 @@ pub const SwapChain = struct {
         if (s.owns_window) window.destroy(s.window);
     }
 
-    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, context: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .context = @intFromPtr(s.context), .swapChain = @intFromPtr(s.swap_chain) };
     }
@@ -56,7 +55,7 @@ pub const SwapChain = struct {
         return @ptrCast(@alignCast(out));
     }
 
-    /// Its next frame's, for the caller to release.
+    /// For the next frame. The caller releases it.
     pub fn target(s: SwapChain) !*D.ID3D11RenderTargetView {
         const texture = try s.back();
         defer com.release(texture);
@@ -64,7 +63,6 @@ pub const SwapChain = struct {
         return if (com.ok(s.device.CreateRenderTargetView(@ptrCast(texture), null, &out))) out else error.NoTarget;
     }
 
-    /// Every pixel of its next frame `color`.
     pub fn paint(s: SwapChain, color: [4]f32) !void {
         const into = try s.target();
         defer com.release(into);
@@ -92,7 +90,7 @@ pub const SwapChain = struct {
         return rows.copied(a, @ptrCast(m.pData.?), m.RowPitch, desc.Width, desc.Height, false);
     }
 
-    /// Through whatever's hooked it.
+    /// Goes through any hooks.
     pub fn present(s: SwapChain) void {
         _ = s.swap_chain.Present(0, .{});
     }

@@ -1,4 +1,4 @@
-//! One of our windows, on a `Thread`. Set its state from any thread. Only creating and destroying wait. Messages go to `Events` first.
+//! One of our windows, on a `Thread`. Set its state from any thread. Only creating and destroying wait. `Events` sees messages first.
 
 const Window = @This();
 
@@ -16,33 +16,29 @@ const HiDpi = sys.Win32.UI.HiDpi;
 const Handle = root.Handle;
 const Message = root.Message;
 
-/// Where it is and how it looks.
 pub const Shape = struct {
-    /// Its client area, in screen pixels.
+    /// The client area, in screen pixels.
     x: i32 = 0,
     y: i32 = 0,
     width: u32 = 1,
     height: u32 = 1,
 
-    /// A title bar and border.
     decorated: bool = false,
 
-    /// Its frame is drawn by its owner, so the client area covers all of it, and it's `clear`. Moved by its `grips` and sized by its edges. Decorated ones only.
+    /// The client area covers the whole window, and it's `clear`. Moved by `grips` and sized by its edges. Needs `decorated`.
     drawn_frame: bool = false,
 
     taskbar: bool = false,
     topmost: bool = false,
 
-    /// Another of our windows, which it stays above and minimizes with.
+    /// Stays above this window of ours, and minimizes with it.
     owner: ?Handle = null,
 
-    /// Clicking it doesn't activate it.
     no_activate: bool = false,
 
-    /// The mouse goes through it.
     click_through: bool = false,
 
-    /// See-through where its drawing is clear, using DirectComposition. Can't be changed later.
+    /// See-through where nothing is drawn. Can't be changed later.
     clear: bool = false,
 
     fn styles(s: Shape) struct { W.WINDOW_STYLE, W.WINDOW_EX_STYLE } {
@@ -53,7 +49,6 @@ pub const Shape = struct {
         return .{ style, ex };
     }
 
-    /// The whole window's, frame included.
     fn frame(s: Shape) F.RECT {
         const style, const ex = s.styles();
         var rect: F.RECT = .{ .left = s.x, .top = s.y, .right = s.x + @as(i32, @intCast(s.width)), .bottom = s.y + @as(i32, @intCast(s.height)) };
@@ -70,12 +65,12 @@ pub const Shape = struct {
     }
 };
 
-/// What happened to it since it was last asked, by the player or Windows.
+/// By the player or Windows, since the last check.
 pub const Changes = bitpack struct(u8) {
     moved: bool = false,
     resized: bool = false,
 
-    /// Its close button, or Alt+F4. The window stays until it's destroyed.
+    /// The close button or Alt+F4. The window stays until it's destroyed.
     close: bool = false,
 
     _: u5 = 0,
@@ -84,7 +79,7 @@ pub const Changes = bitpack struct(u8) {
 pub const Events = struct {
     ctx: *anyopaque,
 
-    /// Each message, on its thread, before it's handled. A result eats it and is what the proc returns.
+    /// Runs on the window's thread, before the message is handled. A result eats it and is what the proc returns.
     func: *const fn (ctx: *anyopaque, window: *Window, m: *const Message) ?isize,
 };
 
@@ -107,33 +102,32 @@ lock: os.sync.Mutex = .{},
 
 want: State = .{},
 
-/// Its next title.
 title: ?[:0]const u16 = null,
 
 focusing: bool = false,
 
-/// Where the IME's windows go next.
+/// Where to put the IME's windows next.
 caret: ?root.Caret = null,
 
-/// Where in its client area it's moved by, if its frame is drawn.
+/// Parts of the client area that move the window, if its frame is drawn.
 grips: std.ArrayList(math.Rect) = .empty,
 
 queued: os.atomic.Value(bool) = .init(false),
 changes: os.atomic.Value(u8) = .init(0),
 
-// Its thread's
+// Used by the window's thread
 have: State = .{},
 
-/// We're moving it ourselves, so that isn't reported as a change.
+/// We're moving it, so that isn't reported as a change.
 applying: bool = false,
 
-/// The mouse is tracked for leaving.
+/// Waiting for `WM_MOUSELEAVE`.
 tracked: bool = false,
 
-/// Buttons held, while it has the mouse.
+/// Held while the mouse is captured.
 buttons: Buttons = .{},
 
-/// It has a separate taskbar group, which Windows wants removed before it's destroyed.
+/// Windows wants its taskbar group removed before it's destroyed.
 grouped: bool = false,
 
 const Buttons = bitpack struct(u8) {
@@ -145,7 +139,7 @@ const Buttons = bitpack struct(u8) {
     _: u3 = 0,
 };
 
-/// Made hidden.
+/// Starts hidden.
 pub fn create(allocator: std.mem.Allocator, thread: *Thread, shape: Shape, events: Events) !*Window {
     const o = try allocator.create(Window);
     errdefer allocator.destroy(o);
@@ -165,7 +159,7 @@ pub fn create(allocator: std.mem.Allocator, thread: *Thread, shape: Shape, event
     return o;
 }
 
-/// Runs what's queued for it first. It's gone when this returns.
+/// Runs its queued tasks first. It's gone when this returns.
 pub fn destroy(o: *Window) void {
     o.thread.run(o, unmake) catch {};
     o.grips.deinit(o.allocator);
@@ -173,7 +167,7 @@ pub fn destroy(o: *Window) void {
     o.allocator.destroy(o);
 }
 
-/// Puts it in `id`'s taskbar group, like `root.setAppId`, until it's destroyed. Waits for its thread.
+/// Like `root.setAppId`, until it's destroyed. Waits for its thread.
 pub fn setAppId(o: *Window, id: []const u8) void {
     const Call = struct {
         o: *Window,
@@ -196,7 +190,7 @@ pub fn setShape(o: *Window, shape: Shape) void {
     }.f, .{shape});
 }
 
-/// Where its client area is on the screen.
+/// The client area, in screen pixels.
 pub fn setRect(o: *Window, r: math.Rect) void {
     o.update(struct {
         fn f(w: *State, to: math.Rect) void {
@@ -220,7 +214,7 @@ pub fn setTitle(o: *Window, title: []const u8) void {
     o.queueApply();
 }
 
-/// 0 clear to 1 opaque.
+/// 0 is clear, 1 opaque.
 pub fn setAlpha(o: *Window, alpha: f32) void {
     o.update(struct {
         fn f(w: *State, a: f32) void {
@@ -229,7 +223,6 @@ pub fn setAlpha(o: *Window, alpha: f32) void {
     }.f, .{alpha});
 }
 
-/// Activating it only if `activate`.
 pub fn show(o: *Window, activate: bool) void {
     o.update(struct {
         fn f(w: *State, a: bool) void {
@@ -247,7 +240,7 @@ pub fn hide(o: *Window) void {
     }.f, .{});
 }
 
-/// Brings it to the front and activates it, as Windows allows.
+/// If Windows allows.
 pub fn focus(o: *Window) void {
     {
         o.lock.lock();
@@ -257,7 +250,7 @@ pub fn focus(o: *Window) void {
     o.queueApply();
 }
 
-/// Puts the IME's windows at a text caret in its client area, soon after.
+/// At a text caret in the client area. Doesn't wait.
 pub fn placeCaret(o: *Window, caret: root.Caret) void {
     {
         o.lock.lock();
@@ -267,7 +260,6 @@ pub fn placeCaret(o: *Window, caret: root.Caret) void {
     o.queueApply();
 }
 
-/// Changes since the last call.
 pub fn takeChanges(o: *Window) Changes {
     return @bitCast(o.changes.swap(0, .acq_rel));
 }
@@ -280,7 +272,7 @@ pub fn isMinimized(o: *const Window) bool {
     return sys.ok(W.IsIconic(o.handle));
 }
 
-/// Soon after.
+/// Doesn't wait.
 pub fn minimize(o: *Window) void {
     o.thread.post(o, struct {
         fn go(w: *Window) void {
@@ -289,7 +281,7 @@ pub fn minimize(o: *Window) void {
     }.go) catch {};
 }
 
-/// Maximizes it on its monitor, or restores it, soon after.
+/// On its monitor. Doesn't wait.
 pub fn setMaximized(o: *Window, on: bool) void {
     const Go = struct {
         fn up(w: *Window) void {
@@ -307,10 +299,10 @@ pub fn isMaximized(o: *const Window) bool {
     return sys.ok(W.IsZoomed(o.handle));
 }
 
-/// What its title bar's buttons do, when they're drawn. Its `events` hear it as they'd hear Windows'.
+/// Title bar buttons, for windows that draw their own. `events` sees the same messages as from Windows'.
 pub const Button = enum { minimize, maximize, restore, close };
 
-/// Soon after.
+/// Doesn't wait.
 pub fn press(o: *Window, button: Button) void {
     _ = root.post(o.handle, W.WM_SYSCOMMAND, switch (button) {
         .minimize => W.SC_MINIMIZE,
@@ -347,7 +339,7 @@ fn note(o: *Window, c: Changes) void {
     _ = o.changes.fetchOr(@bitCast(c), .acq_rel);
 }
 
-// Its thread
+// On the window's thread
 
 fn make(o: *Window) bool {
     var s = o.want.shape;
@@ -364,7 +356,7 @@ fn make(o: *Window) bool {
     o.have = .{ .shape = s };
     if (s.hasDrawnFrame()) {
         root.leaveFrame(hwnd);
-        // Measured before its proc was ours
+        // Windows measured it before our proc was set
         _ = W.SetWindowPos(hwnd, sys.none(F.HWND), 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOZORDER = true, .SWP_NOACTIVATE = true, .SWP_DRAWFRAME = true });
     }
     return true;
@@ -405,7 +397,7 @@ fn apply(o: *Window) void {
         _ = root.setLong(hwnd, .GWL_STYLE, @as(i32, @bitCast(style)));
         _ = root.setLong(hwnd, .GWL_EXSTYLE, @as(i32, @bitCast(ex)));
         if (ws.hasDrawnFrame()) root.leaveFrame(hwnd);
-        // Windows measures its client area from its current frame
+        // Windows measures the client area from the current frame
         have.shape.decorated = ws.decorated;
         have.shape.drawn_frame = ws.drawn_frame;
     }
@@ -416,7 +408,7 @@ fn apply(o: *Window) void {
         const rect = ws.frame();
         var flags: W.SET_WINDOW_POS_FLAGS = .{ .SWP_NOACTIVATE = true, .SWP_NOZORDER = !topmost_changed };
         if (restyled) flags = flags.with(W.SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
-        // First, as `toTop` does
+        // Clear it first, like `toTop`
         if (topmost_changed and ws.topmost) _ = W.SetWindowPos(hwnd, W.HWND_NOTOPMOST, 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOACTIVATE = true });
         const after = if (!topmost_changed) sys.none(F.HWND) else if (ws.topmost) W.HWND_TOPMOST else W.HWND_NOTOPMOST;
         _ = W.SetWindowPos(hwnd, after, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, flags);
@@ -428,7 +420,7 @@ fn apply(o: *Window) void {
         have.alpha = want.alpha;
     }
     if (want.visible and !have.visible) {
-        // `SW_SHOWNA` would put it behind the active window, whatever it's been raised over
+        // `SW_SHOWNA` would put it behind the active window, even if raised
         const still: W.SET_WINDOW_POS_FLAGS = .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOZORDER = true, .SWP_NOACTIVATE = true, .SWP_SHOWWINDOW = true };
         if (want.activate) _ = W.ShowWindow(hwnd, .SW_SHOW) else _ = W.SetWindowPos(hwnd, sys.none(F.HWND), 0, 0, 0, 0, still);
         have.visible = true;
@@ -438,7 +430,6 @@ fn apply(o: *Window) void {
         have.visible = false;
     }
     if (focus_now) {
-        // Restored first, if it was minimized
         if (sys.ok(W.IsIconic(hwnd))) _ = W.ShowWindow(hwnd, .SW_RESTORE);
         _ = W.BringWindowToTop(hwnd);
         _ = W.SetForegroundWindow(hwnd);
@@ -446,7 +437,7 @@ fn apply(o: *Window) void {
     if (caret) |c| root.placeIme(hwnd, c);
 }
 
-/// Moved away from where it was set to. Later changes don't move it back.
+/// Later changes don't move it back from where the player or Windows put it.
 fn put(o: *Window, c: Changes) void {
     if (!o.isMinimized()) {
         const r = root.screenRect(o.handle);
@@ -478,11 +469,11 @@ fn windowProc(hwnd: F.HWND, msg: u32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi
             o.note(.{ .close = true });
             return @fromBackingInt(0);
         },
-        // Alt alone or F10, which would wait for a menu there isn't
+        // Alt alone or F10 would wait for a menu that isn't there
         W.WM_SYSCOMMAND => if (@backingInt(w) & 0xFFF0 == W.SC_KEYMENU) return @fromBackingInt(0),
         W.WM_MOVE => if (!o.applying) o.put(.{ .moved = true }),
         W.WM_SIZE => if (!o.applying) o.put(.{ .resized = true }),
-        // Moved to a monitor of another scale: the size Windows suggests
+        // Another monitor's scale, so use the size Windows suggests
         W.WM_DPICHANGED => {
             const r: *const F.RECT = @ptrFromInt(@as(usize, @bitCast(@backingInt(l))));
             _ = W.SetWindowPos(hwnd, sys.none(F.HWND), r.left, r.top, r.right - r.left, r.bottom - r.top, .{ .SWP_NOZORDER = true, .SWP_NOACTIVATE = true });
@@ -494,13 +485,12 @@ fn windowProc(hwnd: F.HWND, msg: u32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi
             if (o.have.shape.hasDrawnFrame()) return @fromBackingInt(@intCast(o.hit(l)));
         },
         W.WM_NCCALCSIZE => if (o.have.shape.hasDrawnFrame()) {
-            // Both that it can be start with one. All of it, but a border's off the screen while it's maximized
+            // Both forms of `l` start with a `RECT`. A maximized window's border is off the screen
             const r: *F.RECT = @ptrFromInt(@as(usize, @bitCast(@backingInt(l))));
             const by = if (o.isMaximized()) o.border() else 0;
             r.* = .{ .left = r.left + by, .top = r.top + by, .right = r.right - by, .bottom = r.bottom - by };
             return @fromBackingInt(0);
         },
-        // There's none to paint
         W.WM_NCPAINT => if (o.have.shape.hasDrawnFrame()) return @fromBackingInt(0),
         W.WM_MOUSEMOVE => if (!o.tracked) {
             var track: Mouse.TRACKMOUSEEVENT = .{ .cbSize = @sizeOf(Mouse.TRACKMOUSEEVENT), .dwFlags = .{ .TME_LEAVE = true }, .hwndTrack = hwnd };
@@ -515,13 +505,13 @@ fn windowProc(hwnd: F.HWND, msg: u32, w: F.WPARAM, l: F.LPARAM) callconv(.winapi
     return W.DefWindowProcW(hwnd, msg, w, l);
 }
 
-/// How much of it is off the screen on each side while it's maximized.
+/// How much is off the screen on each side while maximized.
 fn border(o: *const Window) i32 {
     const dpi = HiDpi.GetDpiForWindow(o.handle);
     return HiDpi.GetSystemMetricsForDpi(.SM_CYSIZEFRAME, dpi) + HiDpi.GetSystemMetricsForDpi(.SM_CXPADDEDBORDER, dpi);
 }
 
-/// Which part of a window with a drawn frame is at a screen position.
+/// The part of a drawn frame at a screen position.
 fn hit(o: *Window, l: F.LPARAM) u32 {
     const at = @backingInt(l);
     const r = root.screenRect(o.handle);
@@ -536,12 +526,12 @@ fn hit(o: *Window, l: F.LPARAM) u32 {
     return W.HTCLIENT;
 }
 
-/// In pixels at 100% scale: the resize border, the corners, and the cut off bottom right corner, which also resizes.
+/// At 100% scale: the border, the corners, and the cut off bottom right corner.
 const reach = 5;
 const corner = 14;
 pub const cut = 30;
 
-/// The edge or corner at `x`, `y` of one `w` by `h`, or null in its middle.
+/// Null in the middle.
 fn edgeAt(x: i32, y: i32, w: i32, h: i32, scale: f32) ?u32 {
     const near: i32 = @intFromFloat(@round(reach * scale));
     const turn: i32 = @intFromFloat(@round(corner * scale));
@@ -555,7 +545,7 @@ fn edgeAt(x: i32, y: i32, w: i32, h: i32, scale: f32) ?u32 {
     return if (left) W.HTLEFT else if (right) W.HTRIGHT else null;
 }
 
-/// Keeps the mouse while a button's held, so a drag that leaves it still ends here.
+/// While a button is held, so a drag that leaves the window still ends here.
 fn capture(o: *Window, msg: u32, w: usize) void {
     const was = o.buttons;
     const b = &o.buttons;
@@ -630,7 +620,7 @@ const tests = struct {
         try testing.expectEqual(1, heard.moves);
         try testing.expect(sys.ok(W.IsWindow(o.handle)));
 
-        // The IME's windows go to the caret, from its thread
+        // Done on the window's thread
         o.placeCaret(.{ .at = .{ .x = 12, .y = 34 }, .line_height = 16 });
         const Read = struct {
             o: *Window,
@@ -645,7 +635,7 @@ const tests = struct {
         };
         var read: Read = .{ .o = o };
         try t.run(&read, Read.go);
-        // None where IMM's off
+        // Null when IMM is off
         if (read.form) |form| {
             try testing.expectEqual(12, form.ptCurrentPos.x);
             try testing.expectEqual(34, form.ptCurrentPos.y);

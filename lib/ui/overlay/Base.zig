@@ -1,4 +1,4 @@
-//! The background for bars. Drawn in front, and glitches in and out.
+//! A bar's background. Glitches in and out.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -11,7 +11,7 @@ const Base = @This();
 
 comes: Glitch = .{},
 
-/// Where it is, while it's shown.
+/// While it's shown.
 rect: ?Rect = null,
 
 const Opened = struct { mark: paint.Mark, back: paint.Painter };
@@ -39,7 +39,7 @@ pub fn open(b: *Base, w: *Widgets, id: [*:0]const u8, r: Rect) Opened {
     c.wraith_to_front();
     const back = w.p;
     w.p = w.painter(c.ImGui_GetWindowDrawList().?);
-    // Its glow and tooltips are outside it
+    // The glow and tooltips go past it
     c.ImDrawList_PushClipRectFullScreen(w.p.list);
     return .{ .mark = w.p.mark(), .back = back };
 }

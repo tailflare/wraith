@@ -1,4 +1,4 @@
-//! Player input for the overlay: all of it with the bar open, or only what's over it if the game uses a pointer. On the render thread.
+//! Player input for the overlay: all of it with the bar open, or only what's over it if the game uses a pointer. Render thread only.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -16,7 +16,7 @@ const Input = @This();
 
 input: W.Input = .none,
 
-/// The host's, for who's over whom.
+/// The host's, to know who is over what.
 router: *Router = undefined,
 
 windows: W.Windows = .none,
@@ -24,36 +24,36 @@ surface: *kit.Surface = undefined,
 viewports: *Viewports = undefined,
 pages: *kit.Windows = undefined,
 
-/// It takes a key before the surface hears it.
+/// Takes keys before the surface.
 picker: *Picker = undefined,
 
 hears: Skry.Owned = .none,
 
-/// An input mode, pushed while our UI uses the mouse or keyboard, and its settings.
+/// Our input mode, pushed while our UI uses the mouse or keyboard.
 pushed: W.PushedMode = .none,
 mode: W.InputMode = .{},
 
-/// Another mode shows the cursor, so the mouse is ours over the game too.
+/// Another mode shows the cursor, so we get the mouse over the game too.
 shown: bool = false,
 
 /// Some of our UI is over the game.
 on: bool = false,
 
-/// The surface was told the mouse isn't on it.
+/// The surface knows the mouse isn't on it.
 away: bool = true,
 
-/// The focused window in the last frame, if it's the game's or ours, or 0.
+/// Window focused last frame, or 0 if it's not the game's or ours.
 front: usize = 0,
 
 /// The keyboard went elsewhere, so clear our focus next frame.
 lost: bool = false,
 
-/// Pixels of the game's frame for each of its window's.
+/// Frame pixels per window pixel.
 stretch: math.Vec2f = .{ .x = 1, .y = 1 },
 
 typing: W.TextBox = .none,
 
-/// Don't move it after this, as callbacks point at it.
+/// Don't move it after this, as callbacks point to it.
 pub fn open(i: *Input, api: W.Api, router: *Router, viewports: *Viewports, pages: *kit.Windows, picker: *Picker) error{Closing}!void {
     i.* = .{ .input = api.input(), .router = router, .windows = viewports.windows, .surface = viewports.surface, .viewports = viewports, .pages = pages, .picker = picker };
     i.hears = i.input.observe(.init(i, heard));
@@ -73,14 +73,14 @@ fn stopTyping(i: *Input) void {
     _ = i.viewports.typeIn(null, .none);
 }
 
-/// Call before each frame on `f`. `open_` is whether the bar is open, or only toasts and pinned windows are showing. A `dialog` takes all input.
+/// Call before each frame. Without `open_` only toasts and pinned windows show. A `dialog` takes all input.
 pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.GameMouseSaid) void {
     const points = switch (says) {
         .point => true,
         .look => false,
         else => i.input.gameMouse() == .point,
     };
-    // The mouse is ours over the game, as the cursor's shown for it
+    // A cursor shown over the game gives us the mouse
     if (!(i.pushed.table != null and i.pushed.isActive())) i.shown = i.input.mode().cursor;
     const shown = i.shown;
     const window = i.windows.clientRect(f.window);
@@ -97,23 +97,23 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.G
     const ours = i.viewports.underCursor();
     const at: math.Point = .{ .x = mouse.at.x - window.x, .y = mouse.at.y - window.y };
     const io = i.surface.io;
-    // A window over the game, like a tool's, has the mouse, but not in the middle of a drag that began here
+    // A window over the game has the mouse, except during a drag that began here
     const covered = i.windows.underCursor() != i.windows.game() and std.mem.findScalar(bool, &io.MouseDown, true) == null;
-    // Nor while another UI over ours has it
+    // Another UI over ours can have it too
     const in = !covered and !i.input.otherHasMouse() and at.x >= 0 and at.y >= 0 and at.x < @as(i32, @intCast(window.width)) and at.y < @as(i32, @intCast(window.height));
-    // Wherever it's been while nothing was told of it
+    // Catch up, as nothing told of its moves
     if (on and !i.on) i.moved(at);
-    // The game's title bar doesn't tell of it, nor does another window
+    // The game's title bar and other windows don't tell of it
     if (!(on and in) and !ours and !i.viewports.holds()) i.leave();
     i.on = on;
-    // ImGui forgets it as the focus goes, and isn't told again till it moves
+    // ImGui forgets the mouse on losing focus, until it moves
     if (on and in and !ours and i.front == f.window and io.MousePos.x == -std.math.floatMax(f32)) i.moved(at);
     const all = dialog or (open_ and !points);
-    // Where another mode shows the cursor, the mouse is heard anyway, so it's only taken with the keyboard
+    // When another mode shows the cursor we hear the mouse anyway, so only take it with the keyboard
     const keys = all or (on and io.WantCaptureKeyboard);
     const clicks = all or (on and !shown and io.WantCaptureMouse) or (shown and keys);
     i.take(.{ .takes = .{ .mouse = clicks, .keyboard = keys }, .cursor = shown and (clicks or keys) });
-    // Ours, where the game's hidden its own, but not where a mode has to turn something
+    // Draw ours if the game hid its own, unless a mode holds the mouse
     io.MouseDrawCursor = all and !mouse.visible and !ours and !i.input.mode().holdMouse;
 }
 
@@ -155,7 +155,7 @@ fn leave(i: *Input) void {
     i.away = true;
 }
 
-/// Pushed while it takes anything, and changed in place after.
+/// Pushed when it first takes something, then changed in place.
 fn take(i: *Input, mode: W.InputMode) void {
     const any = mode.takes.mouse or mode.takes.keyboard;
     if (!any) {
@@ -172,14 +172,15 @@ fn take(i: *Input, mode: W.InputMode) void {
 
 fn changed(_: *Input, _: bool) void {}
 
-/// `heard` hears it already.
+/// `heard` already gets these.
 fn ignored(_: *Input, _: W.InputEvent) void {}
 
-/// Whether we get it: no other mode has it, except the mouse if that shows the cursor.
+/// True if no other mode has it, or for the mouse, if that mode shows the cursor.
 fn gets(i: *const Input, device: W.InputDevice) bool {
     if (device == .mouse and i.input.otherHasMouse()) return false;
     if (device == .mouse and i.shown) return true;
-    if (i.pushed.table != null and i.pushed.isActive()) return if (device == .mouse) i.mode.takes.mouse else i.mode.takes.keyboard;
+    // With only the keyboard ours, still hear clicks on the game, to deselect our windows
+    if (i.pushed.table != null and i.pushed.isActive()) return if (device == .mouse) i.mode.takes.mouse or i.input.gameHas(.mouse) else i.mode.takes.keyboard;
     return i.input.gameHas(device);
 }
 
@@ -215,7 +216,7 @@ fn heard(i: *Input, e: W.InputEvent) void {
         .release => |control| if (!i.picker.hear(control, false)) i.pressed(control, false, mouse, keyboard),
         .text => |letter| if (keyboard and letter >= 32) i.surface.char(@intCast(letter)),
         .axis => |a| if (mouse) give.axis(i.surface, a),
-        // What the game may freeze on has nothing hovered
+        // The game may freeze on this frame, so hover nothing
         .focusLost => {
             i.surface.focus(false);
             i.lost = true;
@@ -223,7 +224,7 @@ fn heard(i: *Input, e: W.InputEvent) void {
     }
 }
 
-/// Releases are handled whoever has the input, so no key stays held here.
+/// Releases are always handled, so no key stays held.
 fn pressed(i: *Input, control: Ui.Control, down: bool, mouse: bool, keyboard: bool) void {
     switch (control.get() orelse return) {
         .key => if (down and !keyboard) return,

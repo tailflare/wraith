@@ -17,24 +17,24 @@ const Pressed = Tasks.Work;
 a: std.mem.Allocator,
 shown: os.atomic.Value(Shown) = .init(.none),
 
-/// For the tiles and their text.
+/// For `tiles` and their text.
 lock: os.sync.Mutex = .{},
 
-/// By order, then as they came.
+/// By order, then oldest first.
 tiles: std.ArrayList(*Tile) = .empty,
 
 last: u32 = 0,
 
-/// Who opened it.
+/// Who opened the bar.
 pub const Shown = enum(u8) {
     none,
     player,
 
-    /// A plugin's window that opened, which it closes with.
+    /// A plugin's window opened it, and closes it too.
     window,
 };
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(b: *Bar) void {
     b.tiles.deinit(b.a);
 }
@@ -44,12 +44,12 @@ pub fn toggle(b: *Bar) void {
     while (b.shown.cmpxchgWeak(now, if (now == .none) .player else .none, .monotonic, .monotonic)) |other| now = other;
 }
 
-/// Only if it's as `from`.
+/// Only if it's `from`.
 pub fn change(b: *Bar, from: Shown, to: Shown) void {
     _ = b.shown.cmpxchgStrong(from, to, .monotonic, .monotonic);
 }
 
-/// The tile's pressed, as a task of its plugin's.
+/// Runs in a task of the tile's plugin.
 pub fn press(s: *Bar, id: u32) void {
     const t = t: {
         s.lock.lock();
@@ -69,7 +69,6 @@ pub fn press(s: *Bar, id: u32) void {
     if (!served) t.thing.unref();
 }
 
-/// Brings one of its tool's other windows to the front.
 pub fn raise(s: *Bar, id: u32, window: u32) void {
     const tool = t: {
         s.lock.lock();
@@ -77,7 +76,7 @@ pub fn raise(s: *Bar, id: u32, window: u32) void {
         const tool = for (s.tiles.items) |t| {
             if (t.id == id) break t.tool orelse return;
         } else return;
-        // It outlasts its tile
+        // It may outlive its tile
         tool.thing.ref();
         break :t tool;
     };
@@ -85,7 +84,6 @@ pub fn raise(s: *Bar, id: u32, window: u32) void {
     tool.raise(window);
 }
 
-/// A `Wraith.Tile`.
 pub const Tile = struct {
     thing: Things.Thing,
     host: *Bar,
@@ -94,22 +92,22 @@ pub const Tile = struct {
     state: Ui.TileState = .{},
     pressed: Things.Callback(Pressed),
 
-    /// What it's the window of.
+    /// The tool it's for.
     tool: ?*Docked = null,
 
-    /// The tool's others, in `windows_in`.
+    /// The tool's other windows, in `windows_in`.
     windows: []const kit.Bar.Window = &.{},
 
     windows_in: std.heap.ArenaAllocator,
 
-    /// `pressed` is still the caller's on an error.
+    /// On an error the caller still owns `pressed`.
     pub fn create(things: *Things, tile: W.BarTile, pressed: Pressed) error{ OutOfMemory, Closing }!*Tile {
         const s = &things.display.overlay.bar;
         const t = try s.a.create(Tile);
         errdefer s.a.destroy(t);
         const copy = try copied(s.a, tile);
         errdefer free(s.a, copy);
-        // Its holder's reference, and the bar's
+        // References for the holder and the bar
         t.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = s, .id = undefined, .tile = copy, .pressed = .init(things, pressed), .windows_in = .init(s.a) };
         errdefer t.pressed.forget();
         s.lock.lock();
@@ -153,14 +151,14 @@ pub const Tile = struct {
         t.state = state;
     }
 
-    /// `tool` drops it before it goes.
+    /// `tool` must drop the tile before it goes.
     pub fn serve(t: *Tile, tool: *Docked) void {
         t.host.lock.lock();
         defer t.host.lock.unlock();
         t.tool = tool;
     }
 
-    /// Copies them.
+    /// Copies `windows`.
     pub fn setWindows(t: *Tile, windows: []const kit.Bar.Window) error{OutOfMemory}!void {
         const s = t.host;
         s.lock.lock();
@@ -173,7 +171,7 @@ pub const Tile = struct {
         t.windows = copy;
     }
 
-    /// Null for its label's first letter.
+    /// Null for the label's first letter.
     pub fn drawnIcon(t: *const Tile) ?u21 {
         return if (kit.icon.find(t.tile.icon.slice())) |x| x else null;
     }
@@ -203,7 +201,7 @@ pub const Tile = struct {
     }
 };
 
-/// Inserts it after others with the same order. Space must already be reserved. Call with the lock held.
+/// After others with the same order. Space must be reserved. Under the lock.
 fn place(s: *Bar, t: *Tile) void {
     const i = for (s.tiles.items, 0..) |o, i| {
         if (o.tile.order > t.tile.order) break i;
@@ -211,7 +209,7 @@ fn place(s: *Bar, t: *Tile) void {
     s.tiles.insertAssumeCapacity(i, t);
 }
 
-/// A plugin's `Things`, as its `Wraith.Bar`.
+/// A plugin's `Things`, for its `Wraith.Bar`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
         return @ptrCast(@alignCast(x));

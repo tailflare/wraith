@@ -15,7 +15,6 @@ const W = input.W;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const log = std.log.scoped(.input);
 
-/// A controller's state, from any API.
 pub const Pad = struct {
     /// A bit per `PadButton`.
     buttons: u32 = 0,
@@ -44,7 +43,7 @@ pub const Pad = struct {
     }
 };
 
-/// Reads every pad into `out` by slot, or null if there's none. On the poll thread.
+/// Pads by slot, read on the poll thread.
 pub const Source = struct {
     ctx: *anyopaque,
     read: *const fn (ctx: *anyopaque, out: *[input.max_pads]?Pad) void,
@@ -60,7 +59,7 @@ source: Source,
 thread: os.thread.Thread = undefined,
 stopping: Atomic(bool) = .init(false),
 
-/// What each slot last was, to route changes. Poll thread only.
+/// To find changes. Poll thread only.
 last: [input.max_pads]?Pad = @splat(null),
 
 /// A copy of `last` for any thread.
@@ -91,7 +90,7 @@ fn findSource(allocator: std.mem.Allocator) !Source {
 }
 
 fn run(self: *Pads) void {
-    // Our reads go past the gates
+    // Our reads skip the gates
     input.bypass.begin();
     defer input.bypass.end();
     while (!self.stopping.load(.acquire)) {
@@ -102,7 +101,7 @@ fn run(self: *Pads) void {
     }
 }
 
-/// Routes the changes in `slot`. A disconnected controller releases everything it held.
+/// A disconnected controller releases everything it held.
 pub fn update(self: *Pads, slot: u8, pad: ?Pad) void {
     const was = self.last[slot] orelse Pad{};
     const is = pad orelse Pad{};
@@ -122,7 +121,7 @@ pub fn update(self: *Pads, slot: u8, pad: ?Pad) void {
     }
 }
 
-/// The last reading of pad `slot`, or with null, the strongest of all. Null with none connected. Any thread.
+/// Of pad `slot`, or the strongest of all pads. Any thread.
 pub fn axes(self: *Pads, slot: ?u8) ?W.PadAxes {
     self.seen_lock.lock();
     defer self.seen_lock.unlock();

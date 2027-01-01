@@ -25,7 +25,7 @@ stub: usize,
 /// Sees keys as they leave the thread's message queue, for loops that don't dispatch them, like XNA's. Null if not hooked.
 hook: ?W.HHOOK = null,
 
-/// The last key the hook passed on, so the window proc doesn't pass it on again. Window thread only.
+/// The last key the queue hook handled, so the window proc skips it. Window thread only.
 queued: Queued = .{},
 
 const Queued = struct {
@@ -43,17 +43,16 @@ const Queued = struct {
 
 const uninstall_timeout_ms = 2000;
 
-/// What the queue hook looks windows up in. Few, since it's one subclass a window.
+/// Where the queue hook finds windows. One subclass each, so few.
 var hooked: [8]Atomic(?*Subclass) = @splat(.init(null));
 
-/// Queue hook calls under way, so uninstalling waits for them.
+/// Queue hook calls in progress. Uninstalling waits for them.
 var hook_calls: Atomic(u32) = .init(0);
 
 fn procOf(window: Handle) isize {
     return windows.getLong(window, .GWLP_WNDPROC);
 }
 
-/// `handler` runs on the window's thread.
 pub fn install(allocator: std.mem.Allocator, hwnd: Handle, handler: Handler) !*Subclass {
     const user32 = os.module.findBase("user32.dll") orelse return error.User32NotLoaded;
     const forward = os.module.findExport(user32, "CallWindowProcW") orelse return error.User32NotLoaded;
@@ -89,7 +88,7 @@ pub fn install(allocator: std.mem.Allocator, hwnd: Handle, handler: Handler) !*S
     return self;
 }
 
-/// Keys from the window thread's queue, whether or not they're dispatched.
+/// Sees keys even if they're never dispatched.
 fn hookQueue(self: *Subclass) void {
     const slot_at = for (&hooked) |*h| {
         if (h.cmpxchgStrong(null, self, .acq_rel, .acquire) == null) break h;
@@ -113,7 +112,6 @@ fn unhookQueue(self: *Subclass) bool {
     return true;
 }
 
-/// Keyboard messages, from a key going down to the characters it makes.
 fn isKey(msg: u32) bool {
     return msg >= W.WM_KEYDOWN and msg <= W.WM_UNICHAR;
 }
@@ -140,7 +138,7 @@ fn fromQueue(self: *Subclass, m: *W.MSG) void {
     if (@atomicLoad(usize, slot(self.stub, .handler), .seq_cst) == 0) return;
     const message: Message = .{ .window = self.window, .msg = m.message, .wparam = @backingInt(m.wParam), .lparam = @backingInt(m.lParam) };
     if (self.handler.func(self.handler.ctx, &message) != null) {
-        // Its loop won't translate it, so make its chars here, which come back through the queue
+        // Its loop won't translate it, so make its characters here. They come through the queue
         if (m.message == W.WM_KEYDOWN or m.message == W.WM_SYSKEYDOWN) _ = W.TranslateMessage(m);
         m.message = W.WM_NULL;
         self.queued.set = false;
@@ -149,9 +147,9 @@ fn fromQueue(self: *Subclass, m: *W.MSG) void {
     self.queued = .{ .set = true, .msg = m.message, .wparam = @backingInt(m.wParam), .lparam = @backingInt(m.lParam), .time = m.time };
 }
 
-/// Restores the original proc if nobody subclassed after us, and frees once no handler is running. False if one still is after the wait: then it's leaked, and what its handler uses must be too.
+/// Restores the original proc if nobody subclassed after us. False if a handler still runs after the wait, which leaks it. What it uses must be leaked too.
 pub fn uninstall(self: *Subclass) bool {
-    // From here the stub only forwards
+    // It only forwards from here
     @atomicStore(usize, slot(self.stub, .handler), 0, .seq_cst);
     const unhooked = self.unhookQueue();
 
@@ -186,7 +184,6 @@ pub fn callOriginal(self: *const Subclass, msg: u32, wparam: usize, lparam: isiz
 
 /// Called from the stub. `result` gets the return value if eaten.
 fn handle(hwnd: Handle, msg: u32, wparam: usize, lparam: isize, result: *isize, self: *Subclass) callconv(.winapi) bool {
-    // The queue hook's had this one already
     if (isKey(msg) and self.queued.matches(msg, wparam, lparam)) {
         self.queued.set = false;
         return false;
@@ -250,7 +247,6 @@ const tests = struct {
     const Keys = struct {
         downs: u32 = 0,
 
-        /// Eats Q, lets the rest through.
         fn see(ctx: *anyopaque, m: *const Message) ?isize {
             const self: *Keys = @ptrCast(@alignCast(ctx));
             if (m.msg != W.WM_KEYDOWN) return null;
@@ -259,7 +255,7 @@ const tests = struct {
         }
     };
 
-    /// Takes the next `msg` for `hwnd` off the queue, like a game's loop.
+    /// Takes it off the queue, like a game's loop.
     fn take(hwnd: Handle, msg: u32) W.MSG {
         var m: W.MSG = .{};
         _ = W.PeekMessageW(&m, hwnd, msg, msg, .{ .PM_REMOVE = true });
@@ -274,7 +270,7 @@ const tests = struct {
         defer _ = subclass.uninstall();
         if (subclass.hook == null) return error.SkipZigTest;
 
-        // Taken but not dispatched still counts
+        // Taken but never dispatched
         _ = windows.post(hwnd, W.WM_KEYDOWN, 'W', 1);
         try testing.expectEqual(W.WM_KEYDOWN, take(hwnd, W.WM_KEYDOWN).message);
         try testing.expectEqual(1, keys.downs);
@@ -284,13 +280,13 @@ const tests = struct {
         try testing.expectEqual(W.WM_NULL, take(hwnd, W.WM_KEYDOWN).message);
         try testing.expectEqual(2, keys.downs);
 
-        // Dispatched after, it's not handed over twice
+        // A key dispatched later isn't handled twice
         _ = windows.post(hwnd, W.WM_KEYDOWN, 'E', 1);
         var m = take(hwnd, W.WM_KEYDOWN);
         _ = W.DispatchMessageW(&m);
         try testing.expectEqual(3, keys.downs);
 
-        // Sent straight to the window, it never was on the queue
+        // Sent, so it was never in the queue
         _ = windows.send(hwnd, W.WM_KEYDOWN, 'E', 1);
         try testing.expectEqual(4, keys.downs);
     }

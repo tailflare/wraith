@@ -12,10 +12,10 @@ const W = sys.Win32.UI.WindowsAndMessaging;
 
 event: F.HANDLE,
 
-/// Marks our messages, so no other `WM_COPYDATA` is mistaken for one.
+/// Marks our messages among other `WM_COPYDATA`.
 const tag: usize = 0x5752_4149;
 
-/// The first one called `name` in this session, or null if another is running.
+/// For this session. Null if another instance has it.
 pub fn claim(comptime name: []const u8) error{Unexpected}!?Single {
     const event = sys.opt(sys.Win32.System.Threading.CreateEventW(null, sys.of(true), sys.of(false), std.unicode.utf8ToUtf16LeStringLiteral("Local\\" ++ name))) orelse return error.Unexpected;
     if (F.GetLastError() == .ERROR_ALREADY_EXISTS) {
@@ -29,12 +29,12 @@ pub fn release(s: *Single) void {
     _ = F.CloseHandle(s.event);
 }
 
-/// `window` as the one later instances of `name` hand over to.
+/// Later instances of `name` hand over to `window`.
 pub fn mark(window: root.Handle, comptime name: []const u8) void {
     _ = W.SetPropW(window, std.unicode.utf8ToUtf16LeStringLiteral(name), @fromBackingInt(1));
 }
 
-/// Sends `data` to the window marked `name`, and lets it take the foreground. False if there isn't one or it refused.
+/// Also lets it take the foreground. False if there's no such window or it refused.
 pub fn handOver(comptime name: []const u8, data: []const u8) bool {
     var find: Find = .{ .prop = std.unicode.utf8ToUtf16LeStringLiteral(name) };
     _ = W.EnumWindows(Find.each, root.lparam(@bitCast(@intFromPtr(&find))));
@@ -48,7 +48,7 @@ pub fn handOver(comptime name: []const u8, data: []const u8) bool {
     return @backingInt(sent) != 0 and result == 1;
 }
 
-/// What a later instance handed over, if `m` is that. Good only while it's handled, which answers 1.
+/// What a later instance handed over. Valid while `m` is handled. Answer `m` with 1.
 pub fn received(m: *const root.Message) ?[]const u8 {
     if (m.msg != W.WM_COPYDATA or m.lparam == 0) return null;
     const copy: *const sys.Win32.System.DataExchange.COPYDATASTRUCT = @ptrFromInt(@as(usize, @bitCast(m.lparam)));

@@ -18,10 +18,10 @@ const VK = sys.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY;
 const wheel_delta = 120.0;
 const scancode_right_shift = 0x36;
 
-/// Sent with `WM_UNICHAR` to ask whether the window supports it.
+/// Asks whether the window supports `WM_UNICHAR`.
 const unicode_no_char = 0xFFFF;
 
-/// `keypadEnter` shares Enter's: the extended flag tells them apart.
+/// `keypadEnter` shares Enter's code, with the extended flag.
 const vk_codes: input.ForKeys(u8) = blk: {
     @setEvalBranchQuota(20_000);
     var t: input.ForKeys(u8) = @splat(0);
@@ -71,7 +71,7 @@ pub fn vkOf(key: Ui.Key) u8 {
 
 pub const Scan = struct { code: u8, extended: bool };
 
-/// Null for a key the keyboard layout has no code for.
+/// Null if the keyboard layout has no code for it.
 pub fn scanOf(key: Ui.Key) ?Scan {
     if (key == .printScreen) return .{ .code = 0x37, .extended = true };
     const scan = sys.Win32.UI.Input.KeyboardAndMouse.MapVirtualKeyW(vkOf(key), .MAPVK_VK_TO_VSC_EX);
@@ -86,7 +86,7 @@ pub fn scanOf(key: Ui.Key) ?Scan {
     };
 }
 
-/// The mouse buttons', in `MouseButton`'s order.
+/// In `MouseButton`'s order.
 pub const button_vks = [_]u8{ @backingInt(VK.VK_LBUTTON), @backingInt(VK.VK_RBUTTON), @backingInt(VK.VK_MBUTTON), @backingInt(VK.VK_XBUTTON1), @backingInt(VK.VK_XBUTTON2) };
 
 const every_button = blk: {
@@ -102,7 +102,7 @@ const every_key = blk: {
     break :blk t;
 };
 
-/// What a poll like `GetAsyncKeyState(vk)` asks about. Generic Shift, Ctrl and Alt are either side.
+/// For polls like `GetAsyncKeyState`. Generic Shift, Ctrl and Alt mean either side.
 pub fn controlsOfVk(vk: u8) []const Control {
     return switch (@as(VK, @fromBackingInt(vk))) {
         .VK_SHIFT => &.{ .key(.leftShift), .key(.rightShift) },
@@ -113,13 +113,12 @@ pub fn controlsOfVk(vk: u8) []const Control {
     };
 }
 
-/// A raw input record's key, from its `VKey`, `MakeCode` and E0 flag.
 pub fn keyOfRaw(vk: u16, make: u16, e0: bool) ?Ui.Key {
     if (vk >= 256) return null;
     return keyOf(vk, (@as(isize, make & 0xFF) << 16) | (if (e0) @as(isize, 1) << 24 else 0));
 }
 
-/// A key message's. Generic Shift, Ctrl and Alt get a side, and extended Enter is the keypad's.
+/// Generic Shift, Ctrl and Alt get a side, and extended Enter is the keypad's.
 pub fn keyOf(wparam: usize, lparam: isize) ?Ui.Key {
     const vk: u8 = @truncate(wparam);
     const extended = lparam & (1 << 24) != 0;
@@ -132,11 +131,9 @@ pub fn keyOf(wparam: usize, lparam: isize) ?Ui.Key {
     };
 }
 
-/// What a window message says, in our terms.
 pub const Input = union(enum) {
     press: struct { control: Control, down: bool, repeat: bool = false },
 
-    /// The wheel.
     axis: struct { control: Control, value: f32 },
 
     /// In client coordinates.
@@ -144,13 +141,12 @@ pub const Input = union(enum) {
 
     text: u21,
 
-    /// The cursor left the client area.
     leave,
 
     focus: bool,
 };
 
-/// One per window, since a character can come in two halves.
+/// One per window, as a character can come in two halves.
 pub const Translator = struct {
     high_surrogate: ?u16 = null,
 
@@ -201,7 +197,7 @@ pub const Translator = struct {
     }
 };
 
-/// The device a message is input from, IME ones counting as the keyboard.
+/// IME messages count as the keyboard.
 pub fn deviceOf(msg: u32) ?W.InputDevice {
     if (isIme(msg)) return .keyboard;
     return switch (msg) {
@@ -211,7 +207,7 @@ pub fn deviceOf(msg: u32) ?W.InputDevice {
     };
 }
 
-/// From `WM_IME_SETCONTEXT` to `WM_IME_KEYUP`, and the composition ones beside the key messages.
+/// `WM_IME_SETCONTEXT` to `WM_IME_KEYUP`, and the composition messages beside the key messages.
 pub fn isIme(msg: u32) bool {
     return (msg >= M.WM_IME_STARTCOMPOSITION and msg <= M.WM_IME_COMPOSITION) or
         (msg >= M.WM_IME_SETCONTEXT and msg <= M.WM_IME_KEYUP);

@@ -13,7 +13,7 @@ a: std.mem.Allocator,
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(*Hide) = .empty,
 
-/// How many there are, to look at every frame.
+/// Number of hides, read every frame.
 count: os.atomic.Value(usize) = .init(0),
 
 const Hide = struct {
@@ -42,7 +42,7 @@ const Hide = struct {
         x.host.a.destroy(x);
     }
 
-    /// A task of its plugin's, with a reference.
+    /// Runs in the plugin's task, with a reference.
     fn tell(x: *Hide) void {
         x.ended.call(.{});
         x.thing.expire();
@@ -50,7 +50,7 @@ const Hide = struct {
     }
 };
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(h: *Hides) void {
     h.all.deinit(h.a);
 }
@@ -62,7 +62,7 @@ pub fn add(things: *Things, ended: Tasks.Work) Skry.Owned {
     });
 }
 
-/// `ended` is still the caller's on an error.
+/// On an error the caller still owns `ended`.
 fn create(things: *Things, ended: Tasks.Work) error{ OutOfMemory, Closing }!*Hide {
     const h = &things.display.overlay.hides;
     const x = try h.a.create(Hide);
@@ -82,7 +82,7 @@ pub fn any(h: *const Hides) bool {
     return h.count.load(.acquire) > 0;
 }
 
-/// Ends them all, and has their plugins told. False if there were none.
+/// Ends them all and tells their plugins. False if there were none.
 pub fn end(h: *Hides) bool {
     h.lock.lock();
     defer h.lock.unlock();

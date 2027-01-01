@@ -1,4 +1,4 @@
-//! Keys and mouse moves sent to the game through Windows, which every API it reads sees, and controllers' motors.
+//! Sends keys and mouse moves through Windows, so every API sees them, and runs motors.
 
 const Sender = @This();
 
@@ -23,7 +23,7 @@ pub const Error = error{ Invalid, NotInFront };
 pub const SetState = X.XInputSetState_fn;
 pub const Vibration = X.XINPUT_VIBRATION;
 
-/// A wheel notch, as Windows counts them.
+/// One wheel notch, in Windows' units.
 const notch = 120;
 
 /// Guards all but `any_down`.
@@ -34,23 +34,23 @@ keys: [Control.count]Held = @splat(.{}),
 
 any_down: Atomic(bool) = .init(false),
 
-/// What the game last set each controller's motors to.
+/// What the game last set.
 game: [xinput.slots]Vibration = @splat(.{}),
 
-/// Ours, which counts over the game's.
+/// Overrides the game.
 ours: [xinput.slots]?Vibration = @splat(null),
 
 /// None runs, whoever sets it.
 is_still: bool = false,
 
-/// What tests see instead of Windows, so they press nothing on the desktop.
+/// Tests press nothing on the desktop.
 sent_for_tests: if (builtin.is_test) std.ArrayList(Record) else void = if (builtin.is_test) .empty else {},
 
 const Held = struct {
     /// How many `press`es hold it.
     by: u32 = 0,
 
-    /// Windows was told it's down. Not after the game loses the focus.
+    /// Windows was told. Cleared when the game loses the focus.
     down: bool = false,
 };
 
@@ -62,7 +62,7 @@ pub fn deinit(s: *Sender) void {
     if (builtin.is_test) s.sent_for_tests.deinit(std.testing.allocator);
 }
 
-/// Holds a key or mouse button down till as many `release`s. Any thread.
+/// Holds it until released as many times. Any thread.
 pub fn press(s: *Sender, control: Control) Error!void {
     const down = recordOf(control, true) orelse return error.Invalid;
     s.lock.lock();
@@ -85,7 +85,7 @@ pub fn release(s: *Sender, control: Control) void {
     if (k.by == 0) s.letGoOf(control);
 }
 
-/// Moves the mouse in counts, or turns its wheel in notches. Any thread.
+/// In counts, or wheel notches. Any thread.
 pub fn turn(s: *Sender, axis: Ui.MouseAxis, amount: f32) Error!void {
     if (!std.math.isFinite(amount)) return error.Invalid;
     const counts = std.math.lossyCast(i32, @round(if (axis == .wheelX or axis == .wheelY) amount * notch else amount));
@@ -102,7 +102,7 @@ pub fn turn(s: *Sender, axis: Ui.MouseAxis, amount: f32) Error!void {
     if (!s.send(.{ .type = .INPUT_MOUSE, .Anonymous = .{ .mi = mouse } })) return error.NotInFront;
 }
 
-/// Lets go of all it holds once the game isn't in front, so no other program has it. Any thread.
+/// Releases everything once the game isn't in front. Any thread.
 pub fn settle(s: *Sender) void {
     if (!s.any_down.load(.acquire) or s.owner().isInFront()) return;
     s.lock.lock();
@@ -132,7 +132,7 @@ fn send(s: *Sender, record: Record) bool {
     return Keyboard.SendInput(1, &one, @sizeOf(Record)) == 1;
 }
 
-/// Null for what Windows can't be sent, like a controller's.
+/// Null if Windows can't send it, like a controller's.
 fn recordOf(control: Control, down: bool) ?Record {
     switch (control.value()) {
         .key => |key| {
@@ -154,14 +154,12 @@ fn recordOf(control: Control, down: bool) ?Record {
     }
 }
 
-// Motors
-
-/// A motor's speed, from 0 to 1.
+/// From 0 to 1.
 pub fn speed(v: f32) u16 {
     return @round(std.math.clamp(if (std.math.isNan(v)) 0 else v, 0, 1) * std.math.maxInt(u16));
 }
 
-/// Runs `pad`'s motors at `v` whatever the game sets, or as it last did if null. False with no such controller.
+/// Overrides the game, or null for its last value. False with no such controller.
 pub fn rumble(s: *Sender, pad: usize, v: ?Vibration) bool {
     const set = xinput.findSet() orelse return false;
     s.lock.lock();
@@ -175,12 +173,12 @@ pub fn rumble(s: *Sender, pad: usize, v: ?Vibration) bool {
     return false;
 }
 
-/// What `pad`'s motors are to run at. Under `lock`.
+/// Under `lock`.
 fn motorsOf(s: *const Sender, pad: usize) Vibration {
     return if (s.is_still) .{} else s.ours[pad] orelse s.game[pad];
 }
 
-/// Stops them all, or runs them as they were last set. Any thread.
+/// Stops all motors, or restores them. Any thread.
 pub fn stopMotors(s: *Sender, on: bool) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -195,14 +193,14 @@ pub fn stopMotors(s: *Sender, on: bool) void {
     }
 }
 
-/// What the game sets, passed on unless we have that one or they're stopped.
+/// Passed on unless we override it or motors are stopped.
 pub fn gameSets(s: *Sender, original: SetState, user: u32, v: *Vibration) u32 {
     if (input.bypass.active() or user >= s.game.len) return original(user, v);
     s.lock.lock();
     defer s.lock.unlock();
     s.game[user] = v.*;
     var out = s.motorsOf(user);
-    // `xinput9_1_0`'s calls another we hook, which isn't to wait for this lock
+    // `xinput9_1_0` calls another function we hook, which mustn't wait for this lock
     input.bypass.begin();
     defer input.bypass.end();
     return original(user, &out);

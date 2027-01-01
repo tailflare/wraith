@@ -1,4 +1,4 @@
-//! Toasts in a corner of the screen, for things without a window. Never takes the keyboard, and is hidden from screenshots. Has a thread, and a window while there are toasts.
+//! Toasts in a corner of the screen, for things without a window. Never takes the keyboard, and hidden from screenshots. Has its own thread, and a window while there are toasts.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,17 +18,17 @@ const ToastWindow = @This();
 pub const Options = struct {
     surface: Surface.Options,
 
-    /// Its theme, asked for each frame on its thread.
+    /// Called each frame on the window's thread.
     theme: struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) *const Theme },
 };
 
-/// With none showing, it waits for one.
+/// Waits for a toast.
 const forever = std.math.maxInt(u32);
 
-/// How long it waits to try again when it can't draw.
+/// Before trying to draw again.
 const idle_ms = 50;
 
-/// The minimum height before display scale, so a toast can grow without resizing the window.
+/// Minimum height before display scale, so a toast can grow without resizing the window.
 const least = 190;
 
 a: std.mem.Allocator,
@@ -38,13 +38,13 @@ theme: @FieldType(Options, "theme"),
 toasts: Toasts,
 last: os.atomic.Value(u32) = .init(0),
 
-/// Hidden from screenshots, so a toast can be visible during one.
+/// Hidden from screenshots.
 unseen: bool = false,
 
-// Its thread's
+// For the window's thread
 shown: ?Shown = null,
 
-/// First it moves to its display, then is sized for that display's scale, then drawn, then shown.
+/// Moved to its display, sized for that display's scale, then drawn and shown.
 stage: enum { away, moved, sized, up } = .away,
 
 area: math.Rect = .{},
@@ -63,7 +63,7 @@ pub fn open(a: std.mem.Allocator, options: Options) !*ToastWindow {
     return t;
 }
 
-/// On any thread but the window's.
+/// Not from the window's thread.
 pub fn close(t: *ToastWindow) void {
     Shown.stop(&t.shown, t.thread);
     t.on.destroy();
@@ -72,7 +72,7 @@ pub fn close(t: *ToastWindow) void {
     t.a.destroy(t);
 }
 
-/// Its id. Any thread.
+/// Returns its id. Any thread.
 pub fn push(t: *ToastWindow, toast: Ui.Toast) u32 {
     var id = t.last.fetchAdd(1, .monotonic) +% 1;
     if (id == 0) id = t.last.fetchAdd(1, .monotonic) +% 1;
@@ -81,12 +81,12 @@ pub fn push(t: *ToastWindow, toast: Ui.Toast) u32 {
     return id;
 }
 
-/// Replaces `id` with `toast`, or adds it if that's gone. Any thread.
+/// Adds it if `id` is gone. Any thread.
 pub fn update(t: *ToastWindow, id: u32, toast: Ui.Toast) void {
     if (!t.toasts.update(id, toast)) _ = t.push(toast);
 }
 
-/// Its next frame handles what's new.
+/// The next frame handles what's new.
 fn woken(_: *ToastWindow) void {}
 
 fn frame(ctx: *anyopaque) u32 {
@@ -95,7 +95,7 @@ fn frame(ctx: *anyopaque) u32 {
     if (t.toasts.isEmpty()) {
         if (t.stage != .away) {
             t.on.hide();
-            // There may not be another for hours
+            // The next may be hours away
             shown.letGo();
             t.stage = .away;
         }
@@ -117,7 +117,7 @@ fn frame(ctx: *anyopaque) u32 {
         .sized => {
             shown.last = 0;
             if (!shown.drawn(.{ .ctx = t, .func = paint })) return idle_ms;
-            // Not the time its GPU took to start, which they'd come in during
+            // Leaves out the GPU's start, or the animation would be over
             shown.last = os.time.nanos();
             _ = shown.show();
             t.on.show(false);
@@ -140,7 +140,7 @@ fn size(t: *ToastWindow) void {
 fn paint(ctx: *anyopaque, s: *Surface) void {
     const t: *ToastWindow = @ptrCast(@alignCast(ctx));
     s.ui.theme = t.theme.func(t.theme.ctx).*;
-    // ImGui puts what's outside a window in a default one with a title
+    // Else ImGui makes a default window with a title
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = s.room.w, .y = s.room.h }, c.ImGuiCond_Always);
     _ = c.ImGui_Begin("Back", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoInputs);
@@ -162,7 +162,6 @@ fn shapeOf(r: math.Rect) native.Window.Shape {
     return .{ .x = r.x, .y = r.y, .width = r.width, .height = r.height, .topmost = true, .no_activate = true, .clear = true };
 }
 
-/// The bottom right of `area`.
 fn corner(area: math.Rect, of: math.Size) math.Rect {
     return .{ .x = area.x + @as(i32, @intCast(area.width - of.width)), .y = area.y + @as(i32, @intCast(area.height - of.height)), .width = of.width, .height = of.height };
 }
@@ -185,7 +184,6 @@ const tests = struct {
         try testing.expect(!t.on.isFocused());
         t.update(id, .{ .kind = .success, .text = .from("Saved."), .seconds = 0.1 });
         try until(t, false);
-        // Another brings it back
         _ = t.push(.{ .text = .from("Again"), .seconds = 0.1 });
         try until(t, true);
         try until(t, false);

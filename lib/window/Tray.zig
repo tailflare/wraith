@@ -13,15 +13,15 @@ const Shell = sys.Win32.UI.Shell;
 window: root.Handle,
 data: Shell.NOTIFYICONDATAW,
 
-/// What the window hears, as `Message.msg`, for each click.
+/// Sent for each click, as `Message.msg`.
 pub const message = W.WM_APP + 0x7A;
 
 pub const Click = enum { select, menu };
 
-/// A key's Enter or Space on it, as version 4 says.
+/// Enter or Space on the icon, in version 4 of the API.
 const nin_keyselect = Shell.NIN_SELECT | 1;
 
-/// Shown with `icon` and the tip `tip`, its clicks sent to `window`.
+/// Sends its clicks to `window`.
 pub fn add(window: root.Handle, icon: ?W.HICON, tip: []const u8) error{Failed}!Tray {
     var t: Tray = .{ .window = window, .data = .{
         .cbSize = @sizeOf(Shell.NOTIFYICONDATAW),
@@ -31,7 +31,7 @@ pub fn add(window: root.Handle, icon: ?W.HICON, tip: []const u8) error{Failed}!T
         .uCallbackMessage = message,
         .hIcon = icon orelse sys.none(W.HICON),
     } };
-    // By a copy, as it isn't aligned on x86
+    // Through a copy, as it isn't aligned on x86
     var text: @TypeOf(t.data.szTip) = @splat(0);
     _ = std.unicode.utf8ToUtf16Le(text[0 .. text.len - 1], tip) catch 0;
     t.data.szTip = text;
@@ -49,7 +49,7 @@ pub fn remove(t: *Tray) void {
     _ = Shell.Shell_NotifyIconW(.NIM_DELETE, &t.data);
 }
 
-/// Explorer restarted, so it's shown again. True if `m` was the news of it, which every window hears.
+/// Shows it again if `m` says Explorer restarted, which every window hears.
 pub fn restarted(t: *Tray, m: *const root.Message) bool {
     const taskbar_created = W.RegisterWindowMessageW(std.unicode.utf8ToUtf16LeStringLiteral("TaskbarCreated"));
     if (m.msg != taskbar_created) return false;
@@ -57,7 +57,6 @@ pub fn restarted(t: *Tray, m: *const root.Message) bool {
     return true;
 }
 
-/// What `m` says was done to it, or null if it isn't its message.
 pub fn clickOf(m: *const root.Message) ?Click {
     if (m.msg != message) return null;
     // Version 4 puts the event in the low word of lparam

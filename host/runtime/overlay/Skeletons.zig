@@ -1,4 +1,4 @@
-//! How bones are drawn, by the player's `Wraith.SkeletonSettings`. A bone goes from its joint to each of its children's.
+//! Draws bones by the player's `Wraith.SkeletonSettings`. A bone goes from its joint to each child's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,10 +24,10 @@ setting: ?W.Setting(W.SkeletonSettings) = null,
 
 changes: Skry.Owned = .none,
 
-/// Not in use, one for each thread that's drawn at once.
+/// Unused lists, one for each thread drawing at once.
 spare: std.ArrayList(*Order) = .empty,
 
-/// Bones, from the farthest.
+/// Farthest first.
 const Order = std.ArrayList(struct { bone: u32, away: f64 });
 
 pub fn deinit(s: *Skeletons) void {
@@ -40,7 +40,7 @@ fn free(s: *Skeletons, x: *Order) void {
     s.a.destroy(x);
 }
 
-/// Uses Wraith's own plugin entry. Call `stop` before that's freed.
+/// Uses Wraith's own plugin. Call `stop` before that's freed.
 pub fn start(s: *Skeletons, api: W.Api) void {
     const setting = api.settings().of(W.SkeletonSettings);
     s.changed(setting.get());
@@ -62,7 +62,6 @@ fn changed(s: *Skeletons, now: W.SkeletonSettings) void {
     s.shape.store(now.shape, .release);
 }
 
-/// The player's choice, from now on.
 pub fn choose(s: *Skeletons, shape: W.BoneShape) void {
     s.shape.store(shape, .release);
     const setting = setting: {
@@ -73,7 +72,7 @@ pub fn choose(s: *Skeletons, shape: W.BoneShape) void {
     if (setting) |x| x.set(.{ .shape = shape });
 }
 
-/// By `BoneShape`'s values.
+/// In the order of `BoneShape`.
 pub const names = [_]skry.String{ .from("Lines"), .from("Octahedra"), .from("Sticks"), .from("Boxes"), .from("Envelopes") };
 
 pub fn list(s: *Skeletons, ui: Ui.View) void {
@@ -84,7 +83,6 @@ fn picked(s: *Skeletons, i: u32) void {
     if (i < names.len) s.choose(@fromBackingInt(@intCast(i)));
 }
 
-/// Null if out of memory.
 fn take(s: *Skeletons) ?*Order {
     s.lock.lock();
     defer s.lock.unlock();
@@ -100,14 +98,13 @@ fn give(s: *Skeletons, x: *Order) void {
     s.spare.append(s.a, x) catch s.free(x);
 }
 
-/// What one's drawn with.
 const Drawing = struct {
     w: *World,
     bones: []const W.Bone,
     pose: []const math.Mat4d,
     style: *const W.SkeletonStyle,
 
-    /// Half as thick as a box is, in the world.
+    /// Half a box's thickness, in the world.
     thick: f64 = 0,
 
     fn at(d: *const Drawing, i: usize) Vec3d {
@@ -124,7 +121,7 @@ const Drawing = struct {
         return d.style.color;
     }
 
-    /// How wide its joint is as an envelope.
+    /// A joint's radius as an envelope.
     fn around(d: *const Drawing, i: usize) f64 {
         const on = d.parentOf(i) orelse return d.thick;
         return @min(d.thick, d.at(on).distance(d.at(i)) * 0.3);
@@ -152,7 +149,7 @@ pub fn draw(s: *Skeletons, w: *World, bones: []const W.Bone, pose: []const math.
         squared += long * long;
         order.appendAssumeCapacity(.{ .bone = @intCast(i), .away = w.from.distance(d.at(on).lerp(d.at(i), 0.5)) });
     }
-    // By its long bones, however many small ones it has
+    // Weighted to long bones, however many small ones there are
     if (all > 0) d.thick = squared / all * 0.045;
     std.mem.sortUnstable(@typeInfo(Order.Slice).pointer.child, order.items, {}, struct {
         fn isFarther(_: void, a: @typeInfo(Order.Slice).pointer.child, b: @typeInfo(Order.Slice).pointer.child) bool {
@@ -174,7 +171,7 @@ pub fn draw(s: *Skeletons, w: *World, bones: []const W.Bone, pose: []const math.
     }
 }
 
-/// Its corners, and each face's, in order around it.
+/// `faces` lists each face's corners in order.
 const Solid = struct {
     corners: []const Vec3d,
     faces: []const []const u8,
@@ -212,7 +209,7 @@ fn solid(d: *const Drawing, on: usize, i: usize, shape: enum { octahedron, box }
     }
 }
 
-/// Two directions square to `way`, which turn as the joint does.
+/// Two directions at right angles to `way`, turning with the joint.
 fn across(joint: math.Mat4d, way: Vec3d) [2]Vec3d {
     var best: Vec3d = if (@abs(way.y) < 0.9) .init(0, 1, 0) else .init(1, 0, 0);
     var least: f64 = 0.99;
@@ -221,7 +218,7 @@ fn across(joint: math.Mat4d, way: Vec3d) [2]Vec3d {
         const long = axis.length();
         if (!(long > 1e-9)) continue;
         const along = @abs(axis.dot(way)) / long;
-        // The first that's square enough, so it doesn't swap as it moves
+        // The first axis square enough, so it doesn't switch as it moves
         if (along >= least) continue;
         least = along;
         best = axis.scale(1 / long);
@@ -253,7 +250,7 @@ fn paint(d: *const Drawing, x: *const Solid, color: u32) void {
     }
 }
 
-/// A round one, as wide at each end as that joint is.
+/// A round bone, each end as wide as its joint.
 fn envelope(d: *const Drawing, on: usize, i: usize) void {
     const w = d.w;
     const color = d.colorOf(on);
@@ -271,10 +268,10 @@ fn envelope(d: *const Drawing, on: usize, i: usize) void {
     w.on.path(outline, darker(color, 0.3), 1, true);
 }
 
-/// How many parts each end's arc is in.
+/// Segments in each end's arc.
 const round = 12;
 
-/// Around both circles. All of the bigger one, if the other's inside it.
+/// The outline of both circles, or only the bigger if the other is inside it.
 fn hull(points: *[2 * (round + 1)]Vec2f, at: [2]Vec2f, wide: [2]f32) []const Vec2f {
     const between = at[1].sub(at[0]);
     const long = between.length();
@@ -285,7 +282,7 @@ fn hull(points: *[2 * (round + 1)]Vec2f, at: [2]Vec2f, wide: [2]f32) []const Vec
         return all;
     }
     const way = std.math.atan2(between.y, between.x);
-    // From the line between them to where one line touches both
+    // Angle from the line between them to a shared tangent
     const lean = std.math.acos((wide[0] - wide[1]) / long);
     for (0..round + 1) |k| {
         const t = @as(f32, @floatFromInt(k)) / round;
@@ -299,7 +296,7 @@ fn around(at: Vec2f, wide: f32, angle: f32) Vec2f {
     return .{ .x = at.x + @cos(angle) * wide, .y = at.y + @sin(angle) * wide };
 }
 
-/// `0xRRGGBBAA`, as see-through as it was.
+/// `0xRRGGBBAA`. Keeps the alpha.
 fn darker(color: u32, by: f32) u32 {
     var out = color & 0xFF;
     for ([_]u5{ 8, 16, 24 }) |shift| out |= @as(u32, @trunc(@as(f32, @floatFromInt((color >> shift) & 0xFF)) * by)) << shift;
@@ -315,7 +312,7 @@ const tests = struct {
         const wide = [2]f32{ 8, 3 };
         for (hull(&points, at, wide)) |p| {
             const off = [2]f32{ p.distance(at[0]) - wide[0], p.distance(at[1]) - wide[1] };
-            // On the edge of one, and in neither
+            // On the edge of one, and inside neither
             try testing.expect(@min(off[0], off[1]) > -1e-2 and @min(@abs(off[0]), @abs(off[1])) < 1e-2);
         }
         // One end hides the other

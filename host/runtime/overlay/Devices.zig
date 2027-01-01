@@ -1,4 +1,4 @@
-//! Draws the overlay on the game's frames and in our own windows, with a device for each. On the render thread.
+//! Draws the overlay on the game's frames and in our own windows, with a device for each. Render thread only.
 
 const std = @import("std");
 const gpu = @import("lib_gpu");
@@ -14,12 +14,11 @@ const log = std.log.scoped(.overlay);
 
 a: std.mem.Allocator,
 
-/// While the game has a device.
 game: ?OnGame = null,
 
 ours: ?Ours = null,
 
-/// Draws on the game's frames, unseen by what records what it does.
+/// Draws on the game's frames, hidden from what records them.
 pub const OnGame = struct {
     painter: gpu.Painter,
 
@@ -79,12 +78,12 @@ pub const Ours = struct {
     }
 };
 
-/// Ours, with the textures that `s` has already.
+/// Our device, with the textures `s` already has.
 pub fn open(d: *Devices, s: *kit.Surface) !*Ours {
     if (d.ours == null) {
         const device: D3d.On = try .create();
         errdefer device.release();
-        // `Viewports` presents with it on a thread apart
+        // `Viewports` presents with it on another thread
         try device.share();
         d.ours = .{ .device = device, .drawer = try .init(device) };
         errdefer d.closeOurs();
@@ -97,7 +96,7 @@ fn share(d: *Devices, name: drawing.Texture, levels: []const drawing.Pixels) !vo
     try d.ours.?.add(d.a, name, levels);
 }
 
-/// Call once everything made with its device is gone.
+/// Call once everything made with the device is gone.
 pub fn closeOurs(d: *Devices) void {
     const o = if (d.ours) |*o| o else return;
     var it = o.names.valueIterator();
@@ -128,7 +127,7 @@ pub fn destroy(d: *Devices, texture: drawing.Texture) void {
     if (d.ours) |*o| if (o.names.fetchRemove(texture)) |drawn| o.drawer.destroy(drawn.value);
 }
 
-/// `to` has the game's device `on`, and what its present `waits` on.
+/// `to.on` is the game's device, and its present waits on `to.waits`.
 pub fn draw(d: *Devices, to: anytype, f: drawing.Frame) !void {
     try d.game.?.draw(to.on, to.waits, f);
 }

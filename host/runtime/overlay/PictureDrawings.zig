@@ -11,7 +11,7 @@ const PictureDrawings = @This();
 a: std.mem.Allocator,
 lock: os.sync.Mutex = .{},
 
-/// As saved, one per line.
+/// As saved, one choice per line.
 text: std.ArrayList(u8) = .empty,
 
 /// Null until `start`.
@@ -23,7 +23,7 @@ pub fn deinit(p: *PictureDrawings) void {
     p.text.deinit(p.a);
 }
 
-/// Uses Wraith's own plugin entry. Call `stop` before that's freed.
+/// Uses Wraith's own plugin. Call `stop` before that's freed.
 pub fn start(p: *PictureDrawings, api: W.Api) void {
     const setting = api.settings().of(W.LivePictureSettings);
     p.changed(setting.get());

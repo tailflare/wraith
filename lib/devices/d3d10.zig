@@ -16,7 +16,7 @@ pub const SwapChain = struct {
     swap_chain: *Dxgi.IDXGISwapChain,
     device: *D.ID3D10Device,
 
-    /// On the GPU, or WARP without one.
+    /// On the GPU, or WARP if there's none.
     pub fn create() !SwapChain {
         const make = os.module.lazy("d3d10.dll", "D3D10CreateDeviceAndSwapChain", D.D3D10CreateDeviceAndSwapChain_fn) orelse return error.NoD3D10;
         const w = try window.createHidden();
@@ -36,7 +36,6 @@ pub const SwapChain = struct {
         window.destroy(s.window);
     }
 
-    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .swapChain = @intFromPtr(s.swap_chain) };
     }
@@ -47,7 +46,6 @@ pub const SwapChain = struct {
         return @ptrCast(@alignCast(out));
     }
 
-    /// Every pixel of its next frame `color`.
     pub fn paint(s: SwapChain, color: [4]f32) !void {
         const texture = try s.back();
         defer com.release(texture);

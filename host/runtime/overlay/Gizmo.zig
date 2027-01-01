@@ -1,4 +1,4 @@
-//! `Wraith.Gizmo`: handles to move, turn or scale things, over the game and in live pictures. `lock` guards what the plugin sets.
+//! `Wraith.Gizmo`: handles to move, turn or scale things, over the game and in live pictures. `lock` guards the plugin's settings.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -27,11 +27,11 @@ said: Said = .{},
 
 held: os.atomic.Value(bool) = .init(false),
 
-// Whoever's drawing it
+// Only for the thread drawing it
 
 drag: ?Drag = null,
 
-/// Where each thing was last placed, not where the drag started, and where it was dragged to.
+/// Where each thing was last placed, not where the drag started. `ends` is where it was dragged to.
 starts: std.ArrayList(W.Transform) = .empty,
 
 ends: std.ArrayList(W.Transform) = .empty,
@@ -39,11 +39,11 @@ ends: std.ArrayList(W.Transform) = .empty,
 const Said = struct {
     options: W.GizmoOptions = .{},
 
-    /// Each thing it's on, the active one last.
+    /// The active one is last.
     at: std.ArrayList(W.Transform) = .empty,
 };
 
-/// In pixels: an axis, a ring, the ring around the view, and how near the mouse has to be.
+/// In pixels: an axis, a ring, the view ring, and how near the mouse must be.
 const length = 110;
 
 const ring = 92;
@@ -54,25 +54,24 @@ const colors = [3]u32{ 0xFF5D6CFF, 0x8BDB5EFF, 0x4C9DFFFF };
 const units = [3]Vec3d{ .{ .x = 1 }, .{ .y = 1 }, .{ .z = 1 } };
 const names = [3][]const u8{ "X", "Y", "Z" };
 
-/// 0 to 2 are the axes, 3 to 5 the planes across them, and 6 the middle or the view ring.
+/// 0 to 2 are axes, 3 to 5 planes, and 6 the middle or view ring.
 const middle = 6;
 
 const handles = 7;
 
-/// How long a gizmo stays when its place isn't being drawn, in nanoseconds.
+/// How long a gizmo stays once its place isn't drawn, in nanoseconds.
 const unseen_for = 250 * std.time.ns_per_ms;
 
 const Drag = struct {
     handle: u8,
 
-    /// Its `Layers.Place`, and when that was last drawn.
+    /// A `Layers.Place`, and when it was last drawn.
     place: usize = 0,
 
     drawn: u64 = 0,
     mode: W.GizmoMode,
     pivot: W.GizmoPivot,
 
-    /// The gizmo's own, as if it were on one thing.
     start: W.Transform,
 
     now: W.Transform,
@@ -82,46 +81,45 @@ const Drag = struct {
 
     last: Vec2f,
 
-    /// The middle on screen and in the world as it started.
+    /// The middle when the drag started, on screen and in the world.
     centre: Vec2f,
 
     origin: Vec3d,
 
-    /// The axis it's along or turns round, or the plane's normal.
+    /// The axis to move along or turn around, or the plane's normal.
     axis: Vec3d,
 
-    /// Where the mouse's ray met the axis, as a distance along it, or the plane.
+    /// Distance along the axis where the mouse's ray met it. `hit` is for a plane.
     along: f64 = 0,
 
     hit: Vec3d = .{},
 
-    /// The way on screen that moves it, along an axis to scale or round a ring, and how long that is.
+    /// Screen direction that scales along an axis or turns a ring, and its length.
     across: Vec2f = .{},
 
     pixels: f32 = 1,
 
-    /// For the view ring: which way is forward, and how far it has turned.
+    /// For the view ring: which way is forward, and how far it turned.
     sign: f32 = 1,
 
     turned: f64 = 0,
     angle: f64 = 0,
 
-    /// From the middle to where a ring was pressed.
+    /// From the middle to where the ring was pressed.
     arm: Vec3d = .{},
 };
 
-/// What a frame's drawn with.
 const Look = struct {
     d: Ui.Draw,
     w: *Layers.World,
     at: W.Transform,
 
-    /// What drawing is relative to, with `project`.
+    /// `project` is relative to this.
     centre: Vec3d,
 
     screen: Vec2f,
 
-    /// The world's units in a pixel, there.
+    /// World units per pixel at the centre.
     unit: f64,
 
     axes: [3]Vec3d,
@@ -129,12 +127,12 @@ const Look = struct {
     /// From the middle to the camera.
     toward: Vec3d,
 
-    /// `p` from the centre, on screen.
+    /// `p` is relative to the centre.
     fn project(l: *const Look, p: Vec3d) ?Vec2f {
         return l.w.projected(l.centre.add(p));
     }
 
-    /// How much an axis or a plane's normal faces the camera.
+    /// How much an axis or normal faces the camera.
     fn facing(l: *const Look, v: Vec3d) f32 {
         return @floatCast(@abs(v.dot(l.toward)));
     }
@@ -144,7 +142,7 @@ pub fn create(things: *Things, options: W.GizmoOptions, moved: Moved) error{ Out
     const o = &things.display.overlay.layers;
     const g = try o.a.create(Gizmo);
     errdefer o.a.destroy(g);
-    // Its holder's reference, and the overlay's
+    // References for the holder and the overlay
     g.* = .{
         .is = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = o, .holder = g, .paint = paint, .is_gizmo = true, .on_game = true, .shown = false },
         .moved = .init(things, moved),
@@ -200,7 +198,7 @@ pub fn set(g: *Gizmo, options: W.GizmoOptions) void {
     g.said.options = options;
 }
 
-/// The newest shown is last.
+/// Showing moves it to the end, as the newest.
 pub fn show(g: *Gizmo, on: bool) void {
     const o = g.is.host;
     o.lock.lock();
@@ -217,7 +215,7 @@ pub fn isHeld(g: *Gizmo) bool {
     return g.held.load(.acquire);
 }
 
-/// Each frame it's the newest shown, in each place it is.
+/// Called each frame for the newest shown, in each place it's in.
 fn paint(w: *WorldDrawing, world: *Layers.World, at: Layers.Place) void {
     const g: *Gizmo = @alignCast(@fieldParentPtr("is", w));
     const mods = w.thing.things.display.input.router().mods();
@@ -250,7 +248,7 @@ fn look(d: Ui.Draw, w: *Layers.World, at: W.Transform, options: W.GizmoOptions) 
     const screen = w.projected(centre) orelse return null;
     const away = centre.distance(w.from);
     if (away <= 0) return null;
-    // The size of a pixel in the world, from how far a step to the camera's right moves on screen
+    // World size of a pixel, from how far a step to the camera's right moves on screen
     const step = away * 0.05;
     const beside = w.projected(centre.add(w.right.scale(step))) orelse return null;
     const pixels = beside.distance(screen) / step;
@@ -275,7 +273,7 @@ fn lit(g: *const Gizmo, l: *const Look, handle: usize, grab: ?Ui.Grab) struct { 
     return .{ e, dim };
 }
 
-/// Hides axes pointing at the camera and planes seen edge on, as they're hard to drag.
+/// Hides axes pointing at the camera and planes seen edge on, which are hard to drag.
 fn axisShown(l: *const Look, a: Vec3d) f32 {
     return std.math.clamp((0.985 - l.facing(a)) / 0.08, 0, 1);
 }
@@ -380,7 +378,7 @@ fn drawRotate(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
         _, const dim = looks[i];
         if (nb > 1) d.path(back[0..nb], fade(colors[i], 0.5 * dim), 2, false);
     }
-    // Over the backs of them all
+    // Over every ring's back half
     for (order(l)) |i| if (counts[i] > 1) {
         const front = fronts[i][0..counts[i]];
         const e, const dim = looks[i];
@@ -411,7 +409,6 @@ fn halves(u: Vec3d, v: Vec3d, toward: Vec3d) struct { first: usize, front: usize
     return .{ .first = first, .front = front };
 }
 
-/// The angle turned, as a slice of the ring.
 fn swept(l: *const Look, x: Drag) void {
     const turned = x.angle;
     if (@abs(turned) < 1e-4) return;
@@ -445,7 +442,7 @@ fn drawScale(g: *Gizmo, l: *const Look, grabs: *[handles]?Ui.Grab) void {
     l.d.circle(l.screen, 7 + 2 * e, fade(mix(0xE8ECF2FF, 0xFFFFFFFF, e), dim), 0);
 }
 
-/// The axes, furthest first, so the nearest is over them.
+/// Furthest first, so the nearest is drawn on top.
 fn order(l: *const Look) [3]usize {
     var out = [3]usize{ 0, 1, 2 };
     const Order = struct {
@@ -462,13 +459,12 @@ fn point(u: Vec3d, v: Vec3d, r: f64, j: usize) Vec3d {
     return u.scale(@cos(t) * r).add(v.scale(@sin(t) * r));
 }
 
-/// A faint line on along an axis, through where it started.
+/// A faint line through `origin`.
 fn guide(l: *const Look, origin: Vec3d, axis: Vec3d, color: u32) void {
     const far = axis.scale(4000 * l.unit);
     l.w.line(origin.sub(far), origin.add(far), fade(color, 0.45), 1);
 }
 
-/// A line with a glow.
 fn stroke(d: Ui.Draw, from: Vec2f, to: Vec2f, color: u32, thickness: f32, glow: f32) void {
     const dir = to.sub(from).normalize();
     const side = Vec2f.init(-dir.y, dir.x).scale(thickness / 2);
@@ -509,7 +505,6 @@ fn cube(l: *const Look, at: Vec3d, color: u32, e: f32) void {
     l.d.shade(shape, from, to, &[2]Ui.ColorStop{ .{ .at = 0, .color = mix(color, 0x000000FF, 0.3) }, .{ .at = 1, .color = mix(color, 0xFFFFFFFF, 0.25) } });
 }
 
-/// Any direction at right angles to `a`.
 fn across(a: Vec3d) Vec3d {
     const t: Vec3d = if (@abs(a.x) < 0.9) .{ .x = 1 } else .{ .y = 1 };
     return a.cross(t).normalize();
@@ -545,13 +540,13 @@ fn turn(a: Vec2f, b: Vec2f, c: Vec2f) f32 {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
-/// `color` with its alpha times `f`.
+/// Multiplies `color`'s alpha by `f`.
 fn fade(color: u32, f: f32) u32 {
     const alpha: f32 = @floatFromInt(color & 0xFF);
     return (color & 0xFFFFFF00) | @as(u32, @intFromFloat(@round(alpha * std.math.clamp(f, 0, 1))));
 }
 
-/// Part of the way from one colour to another, `t` from 0 to 1, keeping `a`'s alpha.
+/// `t` is 0 to 1. Keeps `a`'s alpha.
 fn mix(a: u32, b: u32, t: f32) u32 {
     var out: u32 = a & 0xFF;
     inline for (.{ 24, 16, 8 }) |shift| {
@@ -572,7 +567,6 @@ fn partOf(v: *Vec3d, i: usize) *f64 {
 
 // Dragging
 
-/// Starts, carries on or ends a drag from what the mouse did to the handles.
 fn follow(g: *Gizmo, l: *const Look, grabs: *const [handles]?Ui.Grab, options: W.GizmoOptions, mods: Ui.Mods, place_: usize) void {
     if (g.drag == null) {
         for (grabs, 0..) |grab, h| {
@@ -594,7 +588,7 @@ fn follow(g: *Gizmo, l: *const Look, grabs: *const [handles]?Ui.Grab, options: W
     g.label(l, x, grab.at);
 }
 
-/// The gizmo's transform: at the last item or the middle of all, aligned to the last.
+/// At the last item or the middle of all, aligned to the last.
 fn middleOf(all: []const W.Transform, pivot: W.GizmoPivot) ?W.Transform {
     const out = all[(std.math.sub(usize, all.len, 1) catch return null)];
     if (pivot == .active or all.len == 1) return out;
@@ -603,7 +597,7 @@ fn middleOf(all: []const W.Transform, pivot: W.GizmoPivot) ?W.Transform {
     return .{ .position = sum.scale(1 / @as(f64, @floatFromInt(all.len))), .rotation = out.rotation };
 }
 
-/// Where something from `at` ends up after drag `x`.
+/// Where something at `at` ends up after drag `x`.
 fn dragged(x: *const Drag, at: W.Transform) W.Transform {
     if (std.meta.eql(x.start, at)) return x.now;
     var out = at;
@@ -664,7 +658,7 @@ fn begin(l: *const Look, handle: u8, from: Vec2f, options: W.GizmoOptions) Drag 
             }
         },
         .rotate => if (handle < 3) {
-            // Where on the ring it was pressed, and which way round that moves on screen
+            // Where on the ring it was pressed, and which way that moves on screen
             const u = across(x.axis);
             const v = x.axis.cross(u);
             const r = ring * l.unit;
@@ -746,10 +740,9 @@ fn update(l: *const Look, x: *Drag, mouse: Vec2f, options: W.GizmoOptions, mods:
     }
 }
 
-/// Shows the change beside the mouse.
 fn label(g: *const Gizmo, l: *const Look, x: *const Drag, mouse: Vec2f) void {
     _ = g;
-    // Three of the longest numbers there are
+    // Room for the three longest numbers
     var buffer: [3 * std.fmt.float.bufferSize(.decimal, f64) + 16]u8 = undefined;
     const text = switch (x.mode) {
         .move => moved: {
@@ -777,7 +770,7 @@ fn cross2(a: Vec2f, b: Vec2f) f32 {
     return a.x * b.y - a.y * b.x;
 }
 
-/// How far along the line through `origin` the ray comes nearest it. Null if they're near parallel.
+/// Distance along the axis where the ray is nearest. Null if near parallel.
 fn closest(origin: Vec3d, axis: Vec3d, ray: W.Ray) ?f64 {
     const w0 = origin.sub(ray.from);
     const b = axis.dot(ray.direction);
@@ -786,7 +779,7 @@ fn closest(origin: Vec3d, axis: Vec3d, ray: W.Ray) ?f64 {
     return (b * ray.direction.dot(w0) - axis.dot(w0)) / denom;
 }
 
-/// Where the ray meets the plane through `origin`. Null if it's near edge on, or behind.
+/// Where the ray meets the plane. Null if near edge on, or behind.
 fn meet(origin: Vec3d, normal: Vec3d, ray: W.Ray) ?Vec3d {
     const facing = ray.direction.dot(normal);
     if (@abs(facing) < 1e-4) return null;
@@ -857,7 +850,7 @@ const tests = struct {
             const run = halves(u, v, toward);
             try testing.expect(run.front >= 31 and run.front <= 34);
             for (0..run.front) |n| try testing.expect(point(u, v, 1, run.first + n).dot(toward) > -2e-3);
-            // Everything before and after it is behind
+            // The points either side are behind
             try testing.expect(point(u, v, 1, run.first + run.front).dot(toward) < 0);
             try testing.expect(point(u, v, 1, run.first + 63).dot(toward) < 0);
         }

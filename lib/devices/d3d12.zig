@@ -21,7 +21,7 @@ pub const SwapChain = struct {
     allocator: *D.ID3D12CommandAllocator,
     list: *D.ID3D12GraphicsCommandList,
 
-    /// On the GPU, or WARP without one.
+    /// On the GPU, or WARP if there's none.
     pub fn create() !SwapChain {
         const makeFactory = os.module.lazy("dxgi.dll", "CreateDXGIFactory1", Dxgi.CreateDXGIFactory1_fn) orelse return error.NoDxgi;
         const makeDevice = os.module.lazy("d3d12.dll", "D3D12CreateDevice", D.D3D12CreateDevice_fn) orelse return error.NoD3D12;
@@ -71,7 +71,6 @@ pub const SwapChain = struct {
         window.destroy(s.window);
     }
 
-    /// For `gpu.read` and `render.Painter`.
     pub fn handles(s: SwapChain) struct { device: usize, queue: usize, swapChain: usize } {
         return .{ .device = @intFromPtr(s.device), .queue = @intFromPtr(s.queue), .swapChain = @intFromPtr(s.swap_chain) };
     }
@@ -80,7 +79,7 @@ pub const SwapChain = struct {
         return made(D.ID3D12Resource, Dxgi.IDXGISwapChain3.GetBuffer, .{ s.swap_chain, s.swap_chain.GetCurrentBackBufferIndex() });
     }
 
-    /// Every pixel of its next frame `color`. Waits for it.
+    /// Waits for it.
     pub fn paint(s: SwapChain, color: [4]f32) !void {
         const target = try s.back();
         defer com.release(target);
@@ -98,17 +97,17 @@ pub const SwapChain = struct {
         one.run();
     }
 
-    /// Three vertices with `state`, onto its next frame. Waits for it.
+    /// Three vertices with `state`, onto the next frame. Waits for it.
     pub fn draw(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature) !void {
         return s.drawWith(state, root, null);
     }
 
-    /// As `draw`, with the start of `views` as its first table.
+    /// With the start of `views` as the first table.
     pub fn drawWith(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature, views: ?*D.ID3D12DescriptorHeap) !void {
         return s.drawAcross(state, root, views, &.{1});
     }
 
-    /// As `drawWith`, once for each of `parts`, over that much of its width from the left.
+    /// Once for each of `parts`, over that much of the width from the left.
     pub fn drawAcross(s: SwapChain, state: *D.ID3D12PipelineState, root: *D.ID3D12RootSignature, views: ?*D.ID3D12DescriptorHeap, parts: []const f32) !void {
         const target = try s.back();
         defer com.release(target);
@@ -167,7 +166,6 @@ pub const SwapChain = struct {
         return rows.copied(a, @ptrCast(out), row, width, what.Height, false);
     }
 
-    /// A command list that we wait for.
     const OneOff = struct {
         s: SwapChain,
         allocator: *D.ID3D12CommandAllocator,
@@ -212,13 +210,12 @@ pub const SwapChain = struct {
         return s.reformat(width, height, .DXGI_FORMAT_UNKNOWN);
     }
 
-    /// As `resize`, to another format. Like a game, once nothing's in flight on the old buffers.
+    /// Call once nothing is in flight on the old buffers.
     pub fn reformat(s: SwapChain, width: u32, height: u32, format: Dxgi.Common.DXGI_FORMAT) bool {
         s.waitIdle();
         return com.ok(s.swap_chain.ResizeBuffers(0, width, height, format, 0));
     }
 
-    /// Waits until the GPU has finished everything submitted.
     pub fn waitIdle(s: SwapChain) void {
         const fence = made(D.ID3D12Fence, D.ID3D12Device.CreateFence, .{ s.device, 0, D.D3D12_FENCE_FLAGS{} }) catch return;
         defer _ = fence.Release();
@@ -229,7 +226,7 @@ pub const SwapChain = struct {
     }
 };
 
-/// What `function` makes as a `T`, which it takes the id of and a pointer for last.
+/// `function` takes the id of `T` and a pointer for it last.
 fn made(comptime T: type, function: anytype, args: anytype) !*T {
     var out: *anyopaque = undefined;
     try check(@call(.auto, function, args ++ .{ @constCast(&T.IID), &out }));

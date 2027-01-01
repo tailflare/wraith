@@ -1,4 +1,4 @@
-//! Plugins' panels over the game, with their tiles, edge strips and dialogs. Plugins use them from any thread, the rest is on the render thread.
+//! Plugins' panels over the game, with their tiles, edge strips and dialogs. Plugins use any thread, the rest is on the render thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,23 +24,20 @@ const Due = @import("../ui/Panels.zig").Due;
 
 a: std.mem.Allocator,
 
-/// Over `added`.
+/// For `added`.
 lock: os.sync.Mutex = .{},
 
-/// Not yet in `all`.
 added: std.ArrayList(*Window) = .empty,
 
-/// The render thread's.
+/// Render thread only.
 all: std.ArrayList(*Window) = .empty,
 
 last: u32 = 0,
 
-/// Where one is.
 pub const Place = union(enum) {
-    /// Null if where the player leaves it isn't saved. Copied.
+    /// A copy. Null if its position isn't saved.
     window: ?Places.Named,
 
-    /// At an edge of the game.
     strip: struct { place: W.StripPlace, width: u32 },
 
     /// In the middle, over everything.
@@ -52,42 +49,42 @@ pub const Window = struct {
     build: Build,
     due: Due,
 
-    /// Its plugin's, and the window's.
+    /// For its plugin and the window.
     refs: os.atomic.RefCount(u32) = .init(2),
 
-    /// Held while it's painted, for `panel`, and over `title`, `shape` and `rect`.
+    /// Held while painting. For `panel`, `title`, `shape` and `rect`.
     lock: os.sync.Mutex = .{},
 
-    /// Null once its plugin's done with it.
+    /// Null once its plugin is done with it.
     panel: ?*kit.Panel,
 
     title: ?[]const u8 = null,
 
-    /// What its plugin last gave, until it's applied.
+    /// From its plugin, until applied.
     picture: Given = .same,
 
-    /// What its plugin last asked for, until it's applied.
+    /// From its plugin, until applied.
     shape: ?Shape = null,
 
-    /// Its contents', at the last frame.
+    /// Of its contents, in the last frame.
     rect: ?Rect = null,
 
     open: os.atomic.Value(bool),
 
-    /// What its plugin last asked for, until it's applied.
+    /// From its plugin, until applied.
     wanted: os.atomic.Value(Wanted) = .init(.nothing),
 
-    /// The player closed it, which its plugin hasn't heard yet.
+    /// By the player, and its plugin hasn't heard yet.
     closed: os.atomic.Value(bool) = .init(false),
 
-    /// Its tile's marked till it's looked at.
+    /// Marks its tile until the panel is looked at.
     notifies: os.atomic.Value(bool) = .init(false),
 
-    // The render thread's
+    // Render thread only
     id: u32 = 0,
     page: ?*kit.Windows.Page = null,
 
-    /// Its page's.
+    /// Shown on its page.
     shown_picture: ?Picture = null,
     options: kit.Windows.Options,
     place: Place,
@@ -95,16 +92,19 @@ pub const Window = struct {
     /// `Places.resets` when its layout was read.
     resets: u32 = 0,
 
-    /// How far a dialog has faded in.
+    /// A dialog's fade, from 0 to 1.
     shown: f32 = 0,
 
-    /// Its tile's.
+    /// `id` of the frame a dialog is over, the one in use when it opened. 0 is the game.
+    over: u32 = 0,
+
+    /// Its tile's order.
     order: i32,
 
-    /// Its tile's only there while it's open.
+    /// Its tile only shows while it's open.
     while_open: bool,
 
-    /// Its plugin opened it, so the bar's up till it's closed.
+    /// Its plugin opened it, so the bar stays up until it closes.
     brings_bar: bool = false,
 
     const Wanted = enum(u8) { nothing, open, closed };
@@ -199,7 +199,7 @@ pub const Window = struct {
         x.title = copy;
     }
 
-    /// One not yet applied.
+    /// Drops a picture not applied yet.
     fn forgetGiven(x: *Window) void {
         if (x.picture == .now) if (x.picture.now) |p| p.release();
         x.picture = .same;
@@ -235,14 +235,14 @@ pub const Window = struct {
         x.notifies.store(true, .release);
     }
 
-    /// As the player closes it.
+    /// Called when the player closes it.
     pub fn close(x: *Window) void {
         x.open.store(false, .release);
         x.closed.store(true, .release);
         x.due.call(.{});
     }
 
-    /// Whether the player's closed it since the last call.
+    /// Whether the player closed it since the last call.
     pub fn wasClosed(x: *Window) bool {
         return x.closed.swap(false, .acq_rel);
     }
@@ -252,7 +252,7 @@ pub const Window = struct {
         x.wanted.store(if (open) .open else .closed, .release);
     }
 
-    /// Where the player left it, or where it first is.
+    /// Puts it where the player left it, or at its first place.
     fn arrange(x: *Window, windows: *kit.Windows) void {
         const n = x.place.window orelse return;
         const page = x.page.?;
@@ -264,7 +264,7 @@ pub const Window = struct {
         windows.arrange(page, n.read(arena.allocator(), kit.Windows.Layout));
     }
 
-    /// As the player's changed it.
+    /// Saves where the player put it.
     fn savePlace(x: *Window, windows: *kit.Windows) void {
         const n = x.place.window orelse return;
         const page = x.page.?;
@@ -289,7 +289,7 @@ pub const Window = struct {
     }
 };
 
-/// What shows them has gone, and their plugins.
+/// Call once what shows them is gone, and their plugins.
 pub fn forget(p: *PanelWindows) void {
     for (p.added.items) |x| x.release();
     for (p.all.items) |x| x.release();
@@ -297,14 +297,14 @@ pub fn forget(p: *PanelWindows) void {
     p.all.clearRetainingCapacity();
 }
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(p: *PanelWindows) void {
     p.forget();
     p.added.deinit(p.a);
     p.all.deinit(p.a);
 }
 
-/// Its plugin's, to `drop`.
+/// The plugin must `drop` it.
 pub fn add(p: *PanelWindows, o: W.PanelOptions, place: Place, build: Build, due: Due) error{OutOfMemory}!*Window {
     const x = try Window.create(p.a, o, place, build, due);
     p.lock.lock();
@@ -317,7 +317,7 @@ pub fn add(p: *PanelWindows, o: W.PanelOptions, place: Place, build: Build, due:
     return x;
 }
 
-/// Their windows as their plugins have them. Before the windows are drawn.
+/// Applies what plugins asked for. Call before the windows are drawn.
 pub fn follow(p: *PanelWindows, windows: *kit.Windows) void {
     {
         p.lock.lock();
@@ -340,7 +340,7 @@ pub fn follow(p: *PanelWindows, windows: *kit.Windows) void {
     }
 }
 
-/// False once its plugin's done with it.
+/// False once its plugin is done with it.
 fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     x.lock.lock();
     defer x.lock.unlock();
@@ -380,7 +380,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
         .open => {
             const was_open = page.frame != null;
             if (windows.open(page)) {
-                // One that's only brought to the front leaves the bar as it is
+                // Only bringing it to the front leaves the bar as it is
                 if (!was_open and !page.frame.?.stays()) x.brings_bar = true;
             } else |err| log.err("{s} can't open: {t}", .{ page.title, err });
         },
@@ -392,7 +392,7 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     return true;
 }
 
-/// After `follow`: `bar` as the windows plugins opened have it. One that's gone, or a closed bar, no longer brings it up.
+/// Opens or closes `bar` for windows plugins opened. Call after `follow`. Closing a window or the bar ends its say.
 pub fn bringBar(p: *PanelWindows, windows: *const kit.Windows, bar: *Bar, was: Bar.Shown) void {
     var brings = false;
     var used_other = windows.used != null;
@@ -405,22 +405,22 @@ pub fn bringBar(p: *PanelWindows, windows: *const kit.Windows, bar: *Bar, was: B
     }
     if (!brings) return bar.change(.window, .none);
     if (was == .none) return bar.change(.none, .window);
-    // The player's gone on to another, so it's theirs
+    // The player moved to another window, so the bar is theirs
     if (used_other) bar.change(.window, .player);
 }
 
-/// The bar's closed, so what opens now is all that brings it up.
+/// From here, only newly opened windows bring the bar up.
 pub fn barClosed(p: *PanelWindows) void {
     for (p.all.items) |x| x.brings_bar = false;
 }
 
-/// Whether there are strips or dialogs to paint, also while the bar is closed.
+/// For strips or dialogs, which show even with the bar closed.
 pub fn anyOpen(p: *const PanelWindows, what: std.meta.Tag(Place)) bool {
     for (p.all.items) |x| if (x.place == what and x.isOpen()) return true;
     return false;
 }
 
-/// The open strips, in `r`, the newest nearest the middle. The mouse goes through them if they're not `usable`.
+/// Newest nearest the middle. The mouse goes through them unless `usable`.
 pub fn drawStrips(p: *PanelWindows, w: *kit.Widgets, r: Rect, usable: bool) void {
     var top = r.y + gap;
     var bottom = r.bottom() - gap;
@@ -439,11 +439,11 @@ pub fn drawStrips(p: *PanelWindows, w: *kit.Widgets, r: Rect, usable: bool) void
     }
 }
 
-/// Between a strip and what's by it.
+/// Between a strip and its neighbours.
 const gap = 16;
 
-/// The open dialogs, in the middle of the current window's surface.
-pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
+/// Each over the window that was in use, or the game.
+pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets, windows: *const kit.Windows) void {
     var newest: ?*Window = null;
     for (p.all.items) |x| if (x.place == .dialog and x.isOpen()) {
         newest = x;
@@ -454,26 +454,27 @@ pub fn drawDialogs(p: *PanelWindows, w: *kit.Widgets) void {
             x.shown = 0;
             continue;
         }
-        const wide = kit.Dialog.room(@floatFromInt(x.place.dialog.width));
+        if (x.shown == 0) x.over = if (windows.used) |f| f.id else 0;
+        const over = windows.overOf(x.over);
+        const wide = kit.Dialog.room(@floatFromInt(x.place.dialog.width), over);
         const high = x.heightIn(w, wide);
-        // Not built yet
         if (high <= 0) continue;
         var name: [24]u8 = undefined;
         const id = std.fmt.bufPrintSentinel(&name, "Dialog {d}", .{x.id}, 0) catch unreachable;
         const d = d: {
             x.lock.lock();
             defer x.lock.unlock();
-            break :d kit.Dialog.open(w, id, &x.shown, .{ .title = x.title orelse "", .wide = wide, .high = high });
+            break :d kit.Dialog.open(w, id, &x.shown, .{ .title = x.title orelse "", .wide = wide, .high = high, .over = over });
         };
         defer d.close(w);
-        // Nothing else is in front or in use till it's closed
+        // It stays in front and focused until closed
         if (x == newest and !c.ImGui_IsWindowFocused(c.ImGuiFocusedFlags_RootAndChildWindows)) c.ImGui_SetWindowFocus();
         x.options.draw.func(x.options.draw.ctx, w, .{ .x = d.inside.x, .y = d.inside.y, .w = wide, .h = d.inside.h });
         if (d.closed) x.close();
     }
 }
 
-/// Its tile's pressed. One only there while it's open isn't closed by it, as that can answer for the player.
+/// For a pressed tile. One only there while its window is open never closes it, as that can answer for the player.
 pub fn press(p: *const PanelWindows, windows: *kit.Windows, id: u32) void {
     for (p.all.items) |x| if (x.id == id) {
         const page = x.page orelse return;
@@ -537,7 +538,7 @@ const tests = struct {
         try std.testing.expectEqual(null, two.rectNow());
         two.setShape(.{ .x = 50, .y = 60 }, .{ .width = 300, .height = 200 });
         two.setOpen(true);
-        // As the player closes it
+        // Like the player closing it
         windows.close(page);
         p.follow(&windows);
         try std.testing.expectEqualStrings("First", page.title);
@@ -629,7 +630,7 @@ const tests = struct {
         try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
         x.setOpen(false);
         try std.testing.expectEqual(.none, Each.frame(&p, &windows, &bar));
-        // Closed by the player, asking for it again while it's open doesn't bring it back
+        // Once the player closes the bar, asking again for an open window doesn't bring it back
         x.setOpen(true);
         try std.testing.expectEqual(.window, Each.frame(&p, &windows, &bar));
         bar.toggle();

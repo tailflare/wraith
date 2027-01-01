@@ -1,4 +1,4 @@
-//! Toasts stacked in a corner, newest at the edge, each with its own timer. Push, update and dismiss from any thread, draw from one.
+//! Stacked in a corner, newest at the edge, each with a timer. Draw on one thread, the rest on any.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,15 +20,15 @@ const width = 380;
 const away = 24;
 const gap = 12;
 
-/// The total width they need, including margins.
+/// With margins.
 pub const across = width + 2 * away;
 
 a: std.mem.Allocator,
 
-/// Over all that follows.
+/// Guards the rest.
 lock: os.sync.Mutex = .{},
 
-/// The first `live` are showing, oldest first. The rest are kept to reuse their memory.
+/// The first `live` show, oldest first. The rest keep their memory for reuse.
 slots: std.ArrayList(Slot) = .empty,
 live: usize = 0,
 
@@ -42,20 +42,20 @@ const Slot = struct {
     seconds: f32 = 0,
     progress: ?f32 = null,
 
-    /// Seconds it's been shown, not counting while the mouse is on it.
+    /// Seconds shown, pausing under the mouse.
     age: f32 = 0,
 
     closing: bool = false,
     glitch: Glitch = .{},
     over: bool = false,
 
-    /// There's room on the screen for it.
+    /// Fits on the screen.
     seen: bool = true,
 
-    /// Its top, easing to its place. Null until it's drawn.
+    /// Eases into place. Null until drawn.
     top: ?f32 = null,
 
-    /// How far its bar's filled, following `progress`.
+    /// Follows `progress`.
     filled: f32 = 0,
 
     fn gone(s: *const Slot) bool {
@@ -66,7 +66,7 @@ const Slot = struct {
         s.closing = true;
     }
 
-    /// Still in progress, without a known percentage.
+    /// In progress, by an unknown amount.
     fn waiting(s: *const Slot) bool {
         return s.seconds == 0 and s.kind == .info and s.progress == null;
     }
@@ -111,7 +111,7 @@ pub fn push(t: *Toasts, id: u32, toast: Ui.Toast) void {
     t.live += 1;
 }
 
-/// Its time starts again. False once it's gone.
+/// Restarts its timer. False if gone.
 pub fn update(t: *Toasts, id: u32, toast: Ui.Toast) bool {
     t.lock.lock();
     defer t.lock.unlock();
@@ -125,14 +125,12 @@ pub fn update(t: *Toasts, id: u32, toast: Ui.Toast) bool {
     return true;
 }
 
-/// Fades it out.
 pub fn dismiss(t: *Toasts, id: u32) void {
     t.lock.lock();
     defer t.lock.unlock();
     if (t.find(id)) |s| s.close();
 }
 
-/// Nothing to draw.
 pub fn isEmpty(t: *Toasts) bool {
     t.lock.lock();
     defer t.lock.unlock();
@@ -161,7 +159,7 @@ fn age(t: *Toasts, dt: f32) void {
     t.live = left;
 }
 
-/// The height needed for all of them in a space `wide` across, with margins. Call in a frame of `w`.
+/// For all of them, with margins. In a frame of `w`.
 pub fn height(t: *Toasts, w: *const Widgets, wide: f32) f32 {
     t.lock.lock();
     defer t.lock.unlock();
@@ -170,7 +168,7 @@ pub fn height(t: *Toasts, w: *const Widgets, wide: f32) f32 {
     return high;
 }
 
-/// Call in a frame of `w`, outside any window, to draw them in front, clear of `bar` if there's one.
+/// In a frame of `w`, outside any window, clear of `bar`.
 pub fn draw(t: *Toasts, w: *Widgets, all: Rect, place: Ui.ToastPlace, bar: ?Rect) void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -199,7 +197,7 @@ pub fn draw(t: *Toasts, w: *Widgets, all: Rect, place: Ui.ToastPlace, bar: ?Rect
         const look: Look = .of(w, s, wide);
         const top = if (down) at else at - look.high;
         s.seen = top >= all.y and top + look.high <= all.bottom();
-        // Slides in from its edge, then follows the others as they come and go
+        // Slides in, then follows as others come and go
         if (s.top) |*now| now.* += (top - now.*) * (1 - @exp(-16 * w.step)) else s.top = if (down) top - 20 else top + 20;
         if (s.seen) look.show(w, s, .{ .x = x, .y = @round(s.top.?), .w = wide, .h = look.high });
         // The ones after it close up as it fades
@@ -318,7 +316,6 @@ const Look = struct {
         }
     }
 
-    /// Spins while it's in progress.
     fn sign(l: *const Look, w: *const Widgets, s: *const Slot, r: Rect) void {
         if (s.kind == .info and (s.seconds == 0 or s.progress != null)) {
             const from = w.p.mark();
@@ -333,7 +330,7 @@ const Look = struct {
         });
     }
 
-    /// How far it is, or a part going across while that isn't known.
+    /// A moving piece if progress is unknown.
     fn bar(_: *const Look, w: *const Widgets, s: *const Slot, r: Rect) void {
         const t = &w.theme.colors;
         const p = w.p;
@@ -371,7 +368,7 @@ const tests = struct {
         s.over = false;
         t.age(0.6);
         try testing.expect(s.closing);
-        // It was going away, so bring it back
+        // Brings it back as it fades
         try testing.expect(t.update(id, textOf("Again")));
         try testing.expectEqual(1, s.glitch.alpha);
         t.dismiss(id);
@@ -406,7 +403,7 @@ const tests = struct {
         t.age(2);
         t.age(Glitch.out + 0.01);
         try testing.expectEqual(0, t.live);
-        // Its room's used again
+        // Reuses the slot
         t.push(3, textOf("Again"));
         try testing.expectEqual(2, t.slots.items.len);
         try testing.expect(!t.isEmpty());

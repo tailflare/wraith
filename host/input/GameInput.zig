@@ -1,4 +1,4 @@
-//! GameInput (v0): reads pads when there's no XInput, and hides readings from the game as it gets them.
+//! GameInput (v0). Reads pads without XInput, and hides input from the game.
 
 const GameInput = @This();
 
@@ -24,7 +24,7 @@ const log = std.log.scoped(.input);
 
 pub const dll = "gameinput.dll";
 
-/// Its buttons are Windows.Gaming.Input's.
+/// Same buttons as Windows.Gaming.Input.
 fn readingOf(s: G.GameInputGamepadState) Gaming.Reading {
     return .{
         .Buttons = @bitCast(s.buttons),
@@ -55,8 +55,6 @@ fn make() ?*G.IGameInput {
     return if (com.ok(f(&gi))) gi else null;
 }
 
-// The source
-
 const SourceState = struct {
     allocator: std.mem.Allocator,
     gi: *G.IGameInput,
@@ -68,11 +66,10 @@ const SourceState = struct {
 
     fn read(ctx: *anyopaque, out: *[input.max_pads]?Pad) void {
         const self: *SourceState = @ptrCast(@alignCast(ctx));
-        // The latest from any pad, to learn of new ones
+        // From any pad, to find new pads
         var latest: *G.IGameInputReading = undefined;
         if (com.ok(self.gi.GetCurrentReading(gamepad, null, &latest))) {
             defer _ = latest.Release();
-            // Null once it's unplugged
             var device: ?*G.IGameInputDevice = null;
             latest.GetDevice(@ptrCast(&device));
             if (device) |d| self.learn(d);
@@ -87,7 +84,7 @@ const SourceState = struct {
         }
     }
 
-    /// Keeps a reference to `device` if it's new and there's space.
+    /// Takes a reference if it's new and there's space.
     fn learn(self: *SourceState, device: *G.IGameInputDevice) void {
         const known = std.mem.indexOfScalar(?*G.IGameInputDevice, &self.devices, device) != null;
         if (!known) if (std.mem.indexOfScalar(?*G.IGameInputDevice, &self.devices, null)) |free| {
@@ -107,7 +104,6 @@ const SourceState = struct {
     }
 };
 
-/// Fails without GameInput.
 pub fn source(allocator: std.mem.Allocator) !Pads.Source {
     const gi = make() orelse return error.NoGameInput;
     errdefer _ = gi.Release();
@@ -115,8 +111,6 @@ pub fn source(allocator: std.mem.Allocator) !Pads.Source {
     self.* = .{ .allocator = allocator, .gi = gi };
     return .{ .ctx = self, .read = SourceState.read, .deinit = SourceState.deinit, .which = .gameInput };
 }
-
-// The gate
 
 const Current = Method(getCurrentReading);
 const Next = Method(getNextReading);
@@ -135,15 +129,15 @@ const GetKeyState = *const fn (reading: *G.IGameInputReading, max: u32, out: ?[*
 
 router: *const Router,
 
-/// Held to add to a reading's methods and its device's, as readings turn up.
+/// Held while hooking new readings and devices.
 lock: os.sync.Mutex = .{},
 
 motors: Motors(G.IGameInputDevice, G.GameInputRumbleParams, rumble),
 
-/// The last mouse state the game saw, which it keeps seeing while its mouse is taken.
+/// The last mouse state the game saw, repeated while it's taken away.
 mouse_seen: [4]Atomic(i64) = @splat(.init(0)),
 
-/// Hooks where the game gets readings. Once the DLL's loaded.
+/// Call once the DLL is loaded.
 pub fn create(allocator: std.mem.Allocator, router: *const Router) !*GameInput {
     const gi = make() orelse return error.NoGameInput;
     defer _ = gi.Release();
@@ -157,7 +151,7 @@ pub fn create(allocator: std.mem.Allocator, router: *const Router) !*GameInput {
     return self;
 }
 
-/// Unhooks, waiting for calls in flight. False if one never left, and then it's left there.
+/// Waits for running calls. False if one never finished, and nothing is freed.
 pub fn destroy(self: *GameInput, allocator: std.mem.Allocator) bool {
     if (!self.unhook()) return false;
     self.motors.deinit();
@@ -166,7 +160,7 @@ pub fn destroy(self: *GameInput, allocator: std.mem.Allocator) bool {
 }
 
 fn unhook(self: *GameInput) bool {
-    // First what adds to the rest
+    // This one adds the others
     const current = Current.remove();
     const next = Next.remove();
     self.lock.lock();
@@ -190,7 +184,7 @@ fn getNextReading(self: *GameInput, original: @FieldType(G.IGameInput.VTable, "G
     return result;
 }
 
-/// Hooks a reading's methods and its device's, if they're new.
+/// Hooks their methods if they're new.
 fn learn(self: *GameInput, reading: *G.IGameInputReading) void {
     const keys = @intFromPtr(reading.vtbl.GetKeyState);
     const mouse = @intFromPtr(reading.vtbl.GetMouseState);
@@ -213,7 +207,6 @@ fn keyOf(k: G.GameInputKeyState) ?Ui.Key {
     return messages.keyOf(k.virtualKey, (@as(isize, @intCast(k.scanCode & 0xFF)) << 16) | extended);
 }
 
-/// Held keys the game doesn't own aren't in the list.
 fn getKeyState(self: *GameInput, original: GetKeyState, reading: *G.IGameInputReading, max: u32, out: ?[*]G.GameInputKeyState) u32 {
     const count = original(reading, max, out);
     const keys = out orelse return count;
@@ -258,7 +251,7 @@ fn setRumbleState(self: *GameInput, original: @FieldType(G.IGameInputDevice.VTab
     self.motors.lock.lock();
     defer self.motors.lock.unlock();
     var out = self.motors.heard(device, if (params) |p| p.* else .{});
-    // It can go on through XInput, which we hook too
+    // This may call XInput, which we hook too
     input.bypass.begin();
     defer input.bypass.end();
     original(device, &out);

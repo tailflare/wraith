@@ -1,4 +1,4 @@
-//! Lets our text boxes use the IME in games that turn it off. The game's own `ImmAssociateContext` calls wait meanwhile.
+//! Lets our text boxes use the IME in games that turn it off. The game's `ImmAssociateContext` calls wait.
 
 const Ime = @This();
 
@@ -31,14 +31,14 @@ const Request = union(enum) {
 allocator: std.mem.Allocator,
 in: *Input,
 
-/// Any thread writes, the window thread applies.
+/// Written on any thread, applied on the window thread.
 lock: os.sync.Mutex = .{},
 
 typing: bool = false,
 placement: ?window.Caret = null,
 queued: Atomic(bool) = .init(false),
 
-/// It switched the game's IME on. Read by the hooks on any thread.
+/// We turned the IME on. Read on any thread.
 holding: Atomic(bool) = .init(false),
 
 /// Under `lock`.
@@ -50,7 +50,7 @@ pub fn create(allocator: std.mem.Allocator, to: *Input) !*Ime {
     return self;
 }
 
-/// Once imm32's loaded, at `base`.
+/// Call once imm32 is loaded.
 pub fn hookAt(self: *Ime, base: usize) void {
     self.add(Associate, base, "ImmAssociateContext");
     self.add(AssociateEx, base, "ImmAssociateContextEx");
@@ -61,7 +61,7 @@ fn add(self: *Ime, comptime Of: type, base: usize, comptime name: []const u8) vo
     _ = Of.add(self, at, input.hooking) catch |err| log.warn("can't keep the IME on for our text: {t}", .{err});
 }
 
-/// Unhooks and waits for running calls. Call after `leave`. False if a call is stuck, and then it stays.
+/// Call after `leave`. False if a call is stuck, and nothing is freed.
 pub fn destroy(self: *Ime) bool {
     const associate = Associate.remove();
     if (!AssociateEx.remove() or !associate) return false;
@@ -69,7 +69,7 @@ pub fn destroy(self: *Ime) bool {
     return true;
 }
 
-/// The game gets its IME back. On its window's thread.
+/// Gives the IME back. Window thread.
 pub fn leave(self: *Ime, hwnd: Handle) void {
     if (self.holding.load(.acquire)) self.letGo(hwnd);
 }
@@ -85,7 +85,7 @@ pub fn setTyping(self: *Ime, on: bool) void {
     self.queue();
 }
 
-/// Where the caret is in the game's window. Any thread.
+/// The caret in the game's window. Any thread.
 pub fn place(self: *Ime, placement: window.Caret) void {
     {
         self.lock.lock();
@@ -101,7 +101,7 @@ fn queue(self: *Ime) void {
     if (!self.in.post(.ime)) self.queued.store(false, .release);
 }
 
-/// On the game window's thread.
+/// Window thread.
 pub fn apply(self: *Ime, hwnd: Handle) void {
     self.queued.store(false, .release);
     const typing, const placement = blk: {
@@ -113,7 +113,6 @@ pub fn apply(self: *Ime, hwnd: Handle) void {
     };
     if (typing and !self.holding.load(.acquire)) {
         if (sys.opt(I.ImmGetContext(hwnd))) |himc| {
-            // On already
             _ = I.ImmReleaseContext(hwnd, himc);
         } else {
             associateEx(hwnd, sys.none(I.HIMC), I.IACE_DEFAULT);
@@ -128,7 +127,7 @@ pub fn apply(self: *Ime, hwnd: Handle) void {
     if (typing) if (placement) |p| window.placeIme(hwnd, p);
 }
 
-/// Back to what the game last asked for, which was off when it was taken.
+/// Restores what the game last asked for, or off.
 fn letGo(self: *Ime, hwnd: Handle) void {
     self.holding.store(false, .release);
     const request = blk: {
@@ -157,7 +156,7 @@ fn isHeld(self: *const Ime, hwnd: Handle) bool {
     return self.holding.load(.acquire) and !input.bypass.active() and self.in.gameWindow() == hwnd;
 }
 
-/// Pretends the game has the last context it asked for, or none if it hasn't asked since.
+/// The game sees the last context it asked for.
 fn onAssociate(self: *Ime, original: I.ImmAssociateContext_fn, hwnd: Handle, himc: I.HIMC) I.HIMC {
     if (!self.isHeld(hwnd)) return original(hwnd, himc);
     self.lock.lock();

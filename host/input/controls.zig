@@ -1,18 +1,17 @@
-//! Every key, button and axis there is, as one number, for tables, and chords as text.
+//! Every key, button and axis as one number, and chords as text.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const text = @import("lib_view").keys;
 
-/// Controllers tracked at once.
 pub const max_pads = text.max_pads;
 
 fn countOf(comptime E: type) comptime_int {
     return @typeInfo(E).@"enum".field_names.len;
 }
 
-/// The members of one of the API's enums, which count from 0.
+/// The API's enums count from 0.
 pub fn members(comptime E: type) *const [countOf(E)]E {
     const all = comptime blk: {
         var out: [countOf(E)]E = undefined;
@@ -35,17 +34,17 @@ const first_pad_axis = first_pad_button + max_pads * pad_buttons;
 
 pub const KeySet = std.StaticBitSet(keys);
 
-/// Something for each key, by `keyIndex`.
+/// Indexed by `keyIndex`.
 pub fn ForKeys(comptime T: type) type {
     return [keys]T;
 }
 
-/// `k` is one there is.
+/// `k` must be a known key.
 pub fn keyIndex(k: Ui.Key) usize {
     return numberOf(k).?;
 }
 
-/// A bit for each, the first member's the lowest. `b` is one there is.
+/// The first button's bit is the lowest. `b` must be known.
 pub fn bitOf(b: Ui.MouseButton) u8 {
     return @as(u8, 1) << @intCast(@backingInt(b));
 }
@@ -57,14 +56,12 @@ pub fn padBitOf(b: Ui.PadButton) u32 {
 pub const Control = enum(u16) {
     _,
 
-    /// How many there are, so `index` is below it.
     pub const count = first_pad_axis + max_pads * pad_axes;
 
     pub fn index(c: Control) u16 {
         return @backingInt(c);
     }
 
-    /// Below `count`.
     pub fn fromIndex(i: usize) Control {
         std.debug.assert(i < count);
         return @fromBackingInt(@intCast(i));
@@ -114,7 +111,6 @@ pub const Control = enum(u16) {
         return .{ .padAxis = .{ .pad = @intCast(n / pad_axes), .axis = @fromBackingInt(n % pad_axes) } };
     }
 
-    /// The API's version.
     pub fn api(c: Control) Ui.Control {
         return .of(c.value());
     }
@@ -133,13 +129,12 @@ pub const Control = enum(u16) {
         return if (i < first_mouse_button) .keyboard else if (i < first_pad_button) .mouse else .pad;
     }
 
-    /// Pressed and released, rather than moved.
     pub fn isButton(c: Control) bool {
         const i = c.index();
         return i < first_mouse_axis or (i >= first_pad_button and i < first_pad_axis);
     }
 
-    /// Every control of `d`, as the first's index and one past the last's.
+    /// The first index, and one past the last.
     pub fn range(d: W.InputDevice) struct { usize, usize } {
         return switch (d) {
             .keyboard => .{ 0, first_mouse_button },
@@ -172,14 +167,14 @@ pub const Chord = struct {
     control: Control,
     mods: Ui.Mods = .{},
 
-    /// Null for one that can't be pressed: an axis, a modifier, or a controller's with modifiers.
+    /// Null for an axis, a modifier, or a controller's button with modifiers.
     pub fn of(c: Ui.Chord) ?Chord {
         const chord = held(c) orelse return null;
         if (chord.control.asKey()) |k| if (isModifier(k)) return null;
         return chord;
     }
 
-    /// As `of`, but a modifier can be one, as it can for a held binding.
+    /// Like `of`, but allows a modifier alone, for a held binding.
     pub fn held(c: Ui.Chord) ?Chord {
         const control = Control.of(c.control) orelse return null;
         if (!control.isButton()) return null;
@@ -197,7 +192,7 @@ pub const Chord = struct {
         return text.write(w, c.api());
     }
 
-    /// What `format` writes, in any case and spacing.
+    /// In any case and spacing.
     pub fn parse(given: []const u8) ?Chord {
         return .held(text.parse(given) orelse return null);
     }
@@ -239,7 +234,6 @@ const tests = struct {
             try testing.expectEqual(c[1], Chord.of(c[1].api()).?);
         }
         try testing.expectEqual(Chord{ .control = .key(.f8), .mods = .{ .ctrl = true } }, Chord.parse(" ctrl + f8 ").?);
-        // A modifier can be one, for a held binding
         try testing.expectEqual(Chord{ .control = .key(.leftCtrl) }, Chord.parse("LeftCtrl").?);
         for ([_][]const u8{ "Ctrl+", "Hyper+F8", "Pad9.A", "Pad1.LeftX", "Alt+Pad1.A", "MouseWheelY", "" }) |t| try testing.expectEqual(null, Chord.parse(t));
     }

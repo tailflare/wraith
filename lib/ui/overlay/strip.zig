@@ -1,4 +1,4 @@
-//! A panel at an edge of the game, with no title. It's where it's told, and can't be moved.
+//! An untitled panel, fixed at an edge of the game.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -7,7 +7,7 @@ const Widgets = @import("../widgets/Widgets.zig");
 const Draw = @import("Windows.zig").Draw;
 const flags = @import("frame.zig").flags;
 
-/// In `r`, in a window of its own, for `content` to fill. `id` is the same each frame.
+/// For `content` to fill. Use the same `id` each frame.
 pub fn draw(w: *Widgets, id: u32, r: paint.Rect, content: Draw) void {
     var name: [24]u8 = undefined;
     c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);

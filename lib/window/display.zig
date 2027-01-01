@@ -1,5 +1,3 @@
-//! A window's display: whether it's in HDR, and its SDR white level.
-
 const std = @import("std");
 const os = @import("lib_os");
 const window = @import("root.zig");
@@ -15,7 +13,7 @@ pub const Display = struct {
     sdr_white: f32 = default_sdr_white,
 };
 
-/// When Windows can't say.
+/// Used when Windows can't say.
 pub const default_sdr_white: f32 = 200;
 
 /// The one `w` is mostly on.
@@ -39,12 +37,10 @@ pub fn on(monitor: Gdi.HMONITOR) Display {
     return out;
 }
 
-/// The display to ask about.
 const Target = struct {
     adapter: sys.Win32.Foundation.LUID,
     id: u32,
 
-    /// Fills in `packet`.
     fn ask(t: Target, packet: anytype, kind: D.DISPLAYCONFIG_DEVICE_INFO_TYPE) bool {
         packet.header = .{ .type = kind, .size = @sizeOf(@TypeOf(packet.*)), .adapterId = t.adapter, .id = t.id };
         return D.DisplayConfigGetDeviceInfo(&packet.header) == 0;

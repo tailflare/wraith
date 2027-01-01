@@ -23,7 +23,7 @@ const Layers = @This();
 pub const Draw = @typeInfo(@TypeOf(W.Overlay.add)).@"fn".param_types[2].?;
 pub const Paint = @typeInfo(@TypeOf(W.Overlay.drawWorld)).@"fn".param_types[5].?;
 
-/// Where something's drawn in the world: over the game, or a live picture of it.
+/// Where world drawings go: over the game, or in a live picture of it.
 pub const Place = struct {
     /// The live picture's address, or 0 for the game.
     id: usize = 0,
@@ -34,26 +34,25 @@ pub const Place = struct {
 
 a: std.mem.Allocator,
 
-/// Returns the game's camera, if there's a scene. Called without this lock held.
+/// Null without a scene. Called without this lock held.
 camera: ?struct { context: *anyopaque, now: *const fn (*anyopaque) ?W.Camera } = null,
 
 lock: os.sync.Mutex = .{},
 
-/// In the order they were added.
+/// Oldest first.
 drawers: std.ArrayList(*Drawer) = .empty,
 
-/// In the order added, except a gizmo, which moves to the end when shown again.
+/// Oldest first, except that showing a gizmo moves it to the end.
 worlds: std.ArrayList(*WorldDrawing) = .empty,
 
 last: u32 = 0,
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(o: *Layers) void {
     o.drawers.deinit(o.a);
     o.worlds.deinit(o.a);
 }
 
-/// Nothing is drawn over the game.
 pub fn isEmpty(o: *Layers) bool {
     o.lock.lock();
     defer o.lock.unlock();
@@ -61,14 +60,13 @@ pub fn isEmpty(o: *Layers) bool {
     return o.drawers.items.len == 0;
 }
 
-/// The game's current view.
 pub fn seen(o: *Layers) ?gpu.Shared.Frame.Seen {
     const c = o.camera orelse return null;
     const now = c.now(c.context) orelse return null;
     return .{ .view = now.view, .projection = now.projection.mul(now.screen) };
 }
 
-/// The drawings in `layer`, for `draw`, in `a`.
+/// Ids for `draw`, allocated with `a`.
 pub fn in(o: *Layers, a: std.mem.Allocator, layer: W.OverlayLayer) error{OutOfMemory}![]const u32 {
     o.lock.lock();
     defer o.lock.unlock();
@@ -86,7 +84,7 @@ pub fn in(o: *Layers, a: std.mem.Allocator, layer: W.OverlayLayer) error{OutOfMe
     return out[0..n];
 }
 
-/// Fills `out` with the visible world drawings and the newest gizmo. Returns the count. Under the lock.
+/// Fills `out` with the visible drawings and the newest gizmo, and returns the count. Under the lock.
 pub fn worldsIn(o: *const Layers, out: []u32, ctx: anytype, shows: fn (@TypeOf(ctx), *const WorldDrawing) bool) usize {
     var n: usize = 0;
     var gizmo: ?u32 = null;
@@ -106,7 +104,7 @@ pub fn worldsIn(o: *const Layers, out: []u32, ctx: anytype, shows: fn (@TypeOf(c
     return n;
 }
 
-/// Has one draw on `on`, all of the game, which is `size` big. It may have gone since.
+/// `on` is the whole game, `size` big. The drawing may be gone by now.
 pub fn draw(o: *Layers, id: u32, on: Ui.Draw, size: Vec2f) void {
     const x = found: {
         o.lock.lock();
@@ -124,7 +122,7 @@ pub fn draw(o: *Layers, id: u32, on: Ui.Draw, size: Vec2f) void {
     o.drawWorld(id, on, .{ .size = size, .seen = o.seen() orelse return });
 }
 
-/// Has one in the world draw on `on`, all of `place`. It may have gone since.
+/// `on` is all of `place`. The drawing may be gone by now.
 pub fn drawWorld(o: *Layers, id: u32, on: Ui.Draw, place: Place) void {
     const x = found: {
         o.lock.lock();
@@ -149,12 +147,12 @@ const Drawer = struct {
     layer: W.OverlayLayer,
     draw: Things.Callback(Draw),
 
-    /// `function` is still the caller's on an error.
+    /// On an error the caller still owns `function`.
     fn create(things: *Things, layer: W.OverlayLayer, function: Draw) error{ OutOfMemory, Closing }!*Drawer {
         const o = &things.display.overlay.layers;
         const x = try o.a.create(Drawer);
         errdefer o.a.destroy(x);
-        // Its holder's reference, and the list's
+        // References for the holder and the list
         x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = o, .id = undefined, .layer = layer, .draw = .init(things, function) };
         errdefer x.draw.forget();
         o.lock.lock();
@@ -216,13 +214,13 @@ pub const World = struct {
     picture: Vec2f,
     from: Vec3d,
 
-    /// The camera's right, in the world.
+    /// The camera's right.
     right: Vec3d,
 
     /// World to clip space, in f64 for worlds far from their origin.
     through: math.Mat4d,
 
-    /// The smallest clip space `w` that's in front of the camera.
+    /// Smallest clip space `w` in front of the camera.
     const front = 1e-3;
 
     pub fn init(skeletons: *Skeletons, on: Ui.Draw, picture: Vec2f, from: gpu.Shared.Frame.Seen) World {
@@ -283,7 +281,7 @@ pub const World = struct {
         }
     }
 
-    /// A bit of `i` for each axis it's at the far end of.
+    /// Each bit of `i` picks an axis' far end.
     fn corner(min: Vec3d, max: Vec3d, i: usize) Vec3d {
         return .init(if (i & 1 != 0) max.x else min.x, if (i & 2 != 0) max.y else min.y, if (i & 4 != 0) max.z else min.z);
     }
@@ -333,7 +331,7 @@ const tests = struct {
         var skeletons: Skeletons = .{ .a = testing.allocator };
         const w: World = .init(&skeletons, .none, .{ .x = 200, .y = 100 }, .{ .view = view, .projection = .perspective(std.math.pi / 2.0, 2, 0.1, 100, hand) });
         try testing.expect(w.projected(.init(0, 0, 0)).?.approxEql(.{ .x = 100, .y = 50 }, 1e-3));
-        // The top of it, moved up as it hides
+        // The top edge
         try testing.expect(w.projected(.init(0, 10, 0)).?.approxEql(.{ .x = 100, .y = 0 }, 1e-3));
         try testing.expect(w.projected(.init(20, 0, 0)).?.approxEql(.{ .x = 200, .y = 50 }, 1e-3));
         try testing.expectEqual(null, w.projected(.init(0, 0, 11)));

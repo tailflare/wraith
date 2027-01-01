@@ -1,4 +1,4 @@
-//! Something drawn in the game's world: a plugin's own, a `Plain` one or a `Gizmo`. In `Layers` until it ends.
+//! Something drawn in the game's world: a plugin's `Plain` one or a `Gizmo`. In `Layers` until it ends.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,13 +15,13 @@ thing: Things.Thing,
 host: *Layers,
 id: u32 = undefined,
 
-/// What its holder has, which is how it says which it means.
+/// The holder's object, which identifies it.
 holder: *anyopaque,
 
 paint: *const fn (x: *WorldDrawing, world: *Layers.World, place: Layers.Place) void,
 is_gizmo: bool = false,
 
-/// Its plugin's id, a `/` and its key, and what the player sees of it.
+/// Its plugin's id, a `/` and its key. The player sees `label` and `icon`.
 name: []const u8 = "",
 label: []const u8 = "",
 icon: []const u8 = "",
@@ -31,10 +31,10 @@ icon: []const u8 = "",
 on_game: bool,
 shown: bool = true,
 
-/// Held while it's drawn, as several threads may do that.
+/// Held while drawing, as several threads may.
 drawing: os.sync.Mutex = .{},
 
-/// Copies its name. Call `free`, even if this fails.
+/// Copies them. Call `free`, even if this fails.
 pub fn call(x: *WorldDrawing, key: []const u8, label: []const u8, icon: []const u8) error{OutOfMemory}!void {
     const a = x.host.a;
     x.name = try std.mem.concat(a, u8, &.{ x.thing.things.id, "/", key });
@@ -46,7 +46,7 @@ pub fn free(x: *const WorldDrawing) void {
     for ([_][]const u8{ x.name, x.label, x.icon }) |text| x.host.a.free(text);
 }
 
-/// Adds it to the host, which takes a reference.
+/// The host takes a reference.
 pub fn begin(x: *WorldDrawing) error{ OutOfMemory, Closing }!void {
     const o = x.host;
     o.lock.lock();
@@ -58,7 +58,7 @@ pub fn begin(x: *WorldDrawing) error{ OutOfMemory, Closing }!void {
     o.worlds.appendAssumeCapacity(x);
 }
 
-/// Out of the host. Its reference is still to give back.
+/// The host's reference is still to be released.
 pub fn leave(x: *WorldDrawing) void {
     const o = x.host;
     o.lock.lock();
@@ -72,17 +72,16 @@ pub fn setOnGame(x: *WorldDrawing, on: bool) void {
     x.on_game = on;
 }
 
-/// One that a plugin draws.
 pub const Plain = struct {
     is: WorldDrawing,
     draw: Things.Callback(Draw),
 
-    /// `function` is still the caller's on an error.
+    /// On an error the caller still owns `function`.
     pub fn create(things: *Things, options: W.WorldDrawingOptions, function: Draw) error{ OutOfMemory, Closing }!*Plain {
         const o = &things.display.overlay.layers;
         const x = try o.a.create(Plain);
         errdefer o.a.destroy(x);
-        // Its holder's reference, and the host's
+        // References for the holder and the host
         x.* = .{
             .is = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .host = o, .holder = x, .paint = paint_, .on_game = options.onGame },
             .draw = .init(things, function),

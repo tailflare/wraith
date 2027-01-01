@@ -9,7 +9,7 @@ const sys = os.sys;
 const Gl = sys.Win32.Graphics.OpenGL;
 const Gdi = sys.Win32.Graphics.Gdi;
 
-/// `opengl32.dll`'s `name`, looked up, as few games load it.
+/// From `opengl32.dll`, looked up as few games load it.
 pub fn wgl(comptime name: []const u8) ?@field(Gl, name ++ "_fn") {
     return os.module.lazy("opengl32.dll", name, @field(Gl, name ++ "_fn"));
 }
@@ -28,7 +28,7 @@ pub const Context = struct {
         return c;
     }
 
-    /// For `w`, which it leaves be. Current on this thread since.
+    /// `w` stays the caller's. Leaves the context current on this thread.
     pub fn createOn(w: window.Handle) !Context {
         const make = wgl("wglCreateContext") orelse return error.NoOpenGL;
         const dc = sys.opt(Gdi.GetDC(w)) orelse return error.NoDc;
@@ -58,12 +58,10 @@ pub const Context = struct {
         return !std.mem.startsWith(u8, std.mem.span(version), "1.1");
     }
 
-    /// For `gpu.read` and `render.Painter`.
     pub fn handles(c: Context) struct { context: usize, dc: usize } {
         return .{ .context = @bitCast(@backingInt(c.context)), .dc = @bitCast(@backingInt(c.dc)) };
     }
 
-    /// Every pixel of its next frame `color`.
     pub fn paint(_: Context, color: [4]f32) !void {
         wgl("glClearColor").?(color[0], color[1], color[2], color[3]);
         wgl("glClear").?(Gl.GL_COLOR_BUFFER_BIT);
@@ -79,12 +77,12 @@ pub const Context = struct {
         wgl("glPixelStorei").?(Gl.GL_PACK_ALIGNMENT, 1);
         wgl("glReadPixels").?(0, 0, @intCast(size.width), @intCast(size.height), Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, up.ptr);
         const out = try a.alloc(u8, up.len);
-        // Its rows go up
+        // Rows go from the bottom up
         for (0..size.height) |y| @memcpy(out[y * row ..][0..row], up[(size.height - 1 - y) * row ..][0..row]);
         return out;
     }
 
-    /// Through gdi32's, as most games do.
+    /// Through gdi32, as most games do.
     pub fn swap(c: Context) bool {
         return sys.ok(Gl.SwapBuffers(c.dc));
     }
@@ -94,7 +92,7 @@ pub fn clearCurrent() void {
     _ = wgl("wglMakeCurrent").?(sys.none(Gdi.HDC), sys.none(Gl.HGLRC));
 }
 
-/// One to draw to a window with. It can only be set once, so one it has already stays.
+/// A window's format can only be set once, so an existing one stays.
 pub fn setFormat(dc: Gdi.HDC) !void {
     if (Gl.GetPixelFormat(dc) != 0) return;
     var format: Gl.PIXELFORMATDESCRIPTOR = .{

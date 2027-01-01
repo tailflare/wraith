@@ -1,4 +1,4 @@
-//! `Input` on a hidden window standing in for the game's, with input injected.
+//! Tests `Input` on a hidden window standing in for the game's.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -29,8 +29,9 @@ const Rig = struct {
     events: std.ArrayList(Router.Event) = .empty,
     ours: ?Handle = null,
 
-    /// Another of our windows.
     also: ?Handle = null,
+
+    tool: ?Handle = null,
 
     claims: ?input.Chord = null,
 
@@ -44,7 +45,7 @@ const Rig = struct {
         errdefer window.destroy(self.hwnd);
         game.install(self.hwnd);
         errdefer game.uninstall(self.hwnd);
-        self.input = try Input.create(testing.allocator, .{ .ctx = self, .event = event, .claim = claim, .isOurs = isOurs }, .{ .pads = false });
+        self.input = try Input.create(testing.allocator, .{ .ctx = self, .event = event, .claim = claim, .isOurs = isOurs, .isTool = isTool }, .{ .pads = false });
         errdefer _ = self.input.destroy();
         try self.input.attach(self.hwnd);
     }
@@ -72,7 +73,7 @@ const Rig = struct {
         return if (c.control == control and c.mods == mods) .{ .owner = cam } else null;
     }
 
-    /// What the last event but `back` says.
+    /// `back` counts from the last event.
     fn said(self: *const Rig, back: usize) W.InputWhat.Value {
         return self.events.items[self.events.items.len - 1 - back].input.what.get().?;
     }
@@ -81,23 +82,26 @@ const Rig = struct {
         const self: *Rig = @ptrCast(@alignCast(ctx));
         return self.ours == w or self.also == w;
     }
+
+    fn isTool(ctx: *anyopaque, w: Handle) bool {
+        const self: *Rig = @ptrCast(@alignCast(ctx));
+        return self.tool == w;
+    }
 };
 
 fn handleOf(w: Handle) usize {
     return @bitCast(@backingInt(w));
 }
 
-/// Records what reached the game's window proc.
 const game = struct {
     var prev: isize = 0;
     var counts: [0x400]u32 = @splat(0);
     var last_wparams: [0x400]usize = @splat(0);
     var last_mouse: isize = 0;
 
-    /// The key in the last `WM_INPUT` it read, and whether it was going up.
     var raw_key: ?raw.KeyRecord = null;
 
-    /// It leaves the topmost as it loses the focus, as SDL's do.
+    /// As SDL does when it loses the focus.
     var leaves_topmost = false;
 
     fn count(msg: u32) u32 {
@@ -131,7 +135,7 @@ const game = struct {
             if (raw.read(sys.Win32.UI.Input.GetRawInputData, @backingInt(lparam), &buf)) |record| raw_key = raw.keyOf(record, raw.native);
         }
         if (msg == M.WM_ACTIVATEAPP and @backingInt(wparam) == 0 and leaves_topmost) _ = M.SetWindowPos(w, M.HWND_NOTOPMOST, 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true });
-        // A game's own proc leaves it to DefWindowProc, which a STATIC's doesn't call
+        // A game's own proc passes this to DefWindowProc, but a STATIC's doesn't
         if (msg == M.WM_ACTIVATE) return M.DefWindowProcW(w, msg, wparam, lparam);
         return M.CallWindowProcW(@ptrFromInt(@as(usize, @bitCast(prev))), w, msg, wparam, lparam);
     }
@@ -155,13 +159,12 @@ test "the game sees what it owns; a capture hides the rest and tells it what's u
     _ = rig.send(M.WM_KEYDOWN, 'Q', 0x0010_0001);
     try testing.expectEqual(1, game.count(M.WM_KEYDOWN));
     try testing.expectEqual(cam, rig.events.getLast().owner);
-    // Its release runs on the window thread
+    // Sent later, on the window thread
     try testing.expectEqual(0, game.count(M.WM_KEYUP));
     window.pump();
     try testing.expectEqual(1, game.count(M.WM_KEYUP));
     try testing.expectEqual('W', game.lastWparam(M.WM_KEYUP));
 
-    // Released once
     rig.input.capture(.keyboard, Router.game);
     rig.input.capture(.keyboard, cam);
     window.pump();
@@ -181,7 +184,6 @@ test "Alt+F4 still closes while the keyboard's taken" {
     const alt: isize = 1 << 29;
     const vk_f4 = @backingInt(K.VIRTUAL_KEY.VK_F4);
     const f4_scan: isize = 0x003E_0001;
-    // A repeat and plain F4 don't count
     _ = rig.send(M.WM_SYSKEYDOWN, vk_f4, alt | f4_scan | (1 << 30));
     _ = rig.send(M.WM_KEYDOWN, vk_f4, f4_scan);
     var msg: M.MSG = .{};
@@ -194,7 +196,6 @@ test "Alt+F4 still closes while the keyboard's taken" {
     try testing.expectEqual(M.SC_CLOSE, @backingInt(msg.wParam));
 }
 
-/// A mouse message's held bits.
 const mk = struct {
     const LBUTTON = 0x01;
     const RBUTTON = 0x02;
@@ -210,7 +211,7 @@ test "mouse messages lose what the game doesn't hold" {
     _ = rig.send(M.WM_RBUTTONDOWN, mk.RBUTTON, 0x0014_000A);
     _ = rig.send(M.WM_KEYDOWN, 0x10, 0x002A_0001); // left Shift
     try testing.expectEqual(1, game.count(M.WM_RBUTTONDOWN));
-    // A claimed button never reaches it or shows as held on a move. Shift is held, so it's in the chord
+    // The game never sees a claimed button. Shift is held, so it's in the chord
     rig.claims = .{ .control = .mouseButton(.left), .mods = .{ .shift = true } };
     _ = rig.send(M.WM_LBUTTONDOWN, mk.LBUTTON | mk.RBUTTON, 0x0014_000A);
     try testing.expectEqual(0, game.count(M.WM_LBUTTONDOWN));
@@ -304,7 +305,6 @@ test "a game that puts the cursor back while it hasn't the mouse is told it's th
         try testing.expect(sys.ok(M.SetCursorPos(middle.x, middle.y)));
         window.pump();
     }
-    // Once, as it's there already the second time
     try testing.expectEqual(before + 1, game.count(M.WM_MOUSEMOVE));
     try testing.expectEqual((70 << 16) | 60, game.last_mouse);
     try testing.expectEqual(0, rig.events.items.len);
@@ -336,7 +336,6 @@ test "a taken cursor is heard though the game drops its moves and makes its own"
     try testing.expectEqual(at.y, seen.screen.y);
 }
 
-/// This thread's `ShowCursor` count, unchanged.
 fn cursorCount() i32 {
     input.bypass.begin();
     defer input.bypass.end();
@@ -353,7 +352,7 @@ test "the cursor shows for us whatever the game says, and is the game's again af
     rig.input.wantCursor(.shown);
     _ = rig.send(rig.input.task_msg, @backingInt(Input.Task.cursor), 0);
     try testing.expect(cursorCount() >= 0);
-    // Put off, and told as if it weren't
+    // The game gets the count it expects
     try testing.expectEqual(before - 1, M.ShowCursor(sys.of(false)));
     try testing.expectEqual(before - 2, M.ShowCursor(sys.of(false)));
     try testing.expect(cursorCount() >= 0);
@@ -427,7 +426,6 @@ test "raw input it heard held is released by a record it reads" {
     try rig.init();
     defer rig.deinit();
     const a = rig.input.attached.?;
-    // As if a WM_INPUT had told it W went down
     _ = rig.input.router.press(.{ .source = .rawInput }, .key(.w), true, false);
     const w = input.keyIndex(.w);
     a.raw_held.keys.set(w);
@@ -463,22 +461,22 @@ test "focus lost to ours is hidden" {
 
     const focus = rig.input.focus.?;
     rig.ours = other;
-    // Nothing in front and the thread not ours: the game's told, in order
+    // No window in front and the thread isn't ours, so the game is told
     try testing.expectEqual(1, rig.send(M.WM_NCACTIVATE, 0, 0));
     _ = rig.send(M.WM_ACTIVATEAPP, 0, 1);
     try testing.expectEqual(1, game.count(M.WM_NCACTIVATE));
     try testing.expect(!focus.game_active.load(.acquire));
     const activates = game.count(M.WM_ACTIVATE);
     const set_focuses = game.count(M.WM_SETFOCUS);
-    focus.ourWindowActivated(other);
+    focus.ourWindowActivated(other, true);
     window.pump();
     try testing.expectEqual(1, game.lastWparam(M.WM_ACTIVATEAPP));
     try testing.expect(focus.game_active.load(.acquire));
-    // Woken as Windows would, so it resumes on whichever it listens for
+    // Everything Windows would send, as games check different messages
     try testing.expectEqual(activates + 1, game.count(M.WM_ACTIVATE));
     try testing.expectEqual(1, game.lastWparam(M.WM_ACTIVATE));
     try testing.expectEqual(set_focuses + 1, game.count(M.WM_SETFOCUS));
-    // Our window has the focus, so the mouse stays free until the game is active
+    // The mouse stays free until the game is active
     try testing.expect(!rig.input.router.gameHas(.mouse));
     _ = rig.send(M.WM_ACTIVATEAPP, 1, 0);
     try testing.expect(rig.input.router.gameHas(.mouse));
@@ -517,7 +515,7 @@ test "a raw click is routed only over the game: over ours it's hidden, elsewhere
     mouse(record, l, 0x0002);
     _ = rig.input.routeRecord(.{}, record, l);
 
-    // Over ours: hidden, and nobody's
+    // Hidden over our window, and nobody's
     Input.setUnderCursorForTests(ours);
     mouse(record, l, 0x0001);
     const seen = rig.input.routeRecord(.{}, record, l);
@@ -526,7 +524,7 @@ test "a raw click is routed only over the game: over ours it's hidden, elsewhere
     mouse(record, l, 0x0002);
     _ = rig.input.routeRecord(.{}, record, l);
 
-    // Clicking another program goes to the game, as it would without us
+    // Clicks on other programs reach the game, as without us
     const other = try window.createHidden();
     defer window.destroy(other);
     Input.setUnderCursorForTests(other);
@@ -536,7 +534,7 @@ test "a raw click is routed only over the game: over ours it's hidden, elsewhere
     mouse(record, l, 0x0002);
     _ = rig.input.routeRecord(.{}, record, l);
 
-    // Clicking off ours, which has the focus, so the game hasn't the mouse: hidden
+    // Our window has the focus, so clicks outside it are hidden
     rig.input.setOursFocused(true);
     defer rig.input.setOursFocused(false);
     mouse(record, l, 0x0001);
@@ -585,7 +583,7 @@ test "focus lost to ours, then by ours to another program, reaches the game" {
     rig.ours = ours;
     const focus = rig.input.focus.?;
 
-    // The game to ours: all of it hidden
+    // From the game to our window: all hidden
     _ = rig.send(M.WM_ACTIVATE, 0, @bitCast(handleOf(ours)));
     _ = rig.send(M.WM_ACTIVATEAPP, 0, @intCast(os.thread.currentId()));
     _ = rig.send(M.WM_KILLFOCUS, handleOf(ours), 0);
@@ -608,13 +606,13 @@ test "focus lost to ours, then by ours to another program, reaches the game" {
     try testing.expectEqual(1, game.count(M.WM_KILLFOCUS));
     try testing.expect(!focus.game_active.load(.acquire));
 
-    // Once it's inactive, send nothing more
+    // Already inactive
     focus.ourWindowsDeactivated(0);
     window.pump();
     try testing.expectEqual(1, game.count(M.WM_ACTIVATEAPP));
 
-    // Woken by ours, then ours to another program: the loss takes back all the wake gave
-    focus.ourWindowActivated(ours);
+    // Our window wakes the game, then another program takes over. The loss takes the wake back
+    focus.ourWindowActivated(ours, true);
     window.pump();
     try testing.expect(focus.game_active.load(.acquire));
     const activates = game.count(M.WM_ACTIVATE);
@@ -657,7 +655,6 @@ test "a loss to ours on another thread, which names no window, reaches the game 
             try testing.expectEqual(n + 1, game.count(msg));
             if (msg != M.WM_KILLFOCUS) try testing.expectEqual(0, game.lastWparam(msg));
         }
-        // The game's again, as Windows says it
         _ = rig.send(M.WM_NCACTIVATE, 1, 0);
         _ = rig.send(M.WM_ACTIVATE, 1, 0);
         _ = rig.send(M.WM_ACTIVATEAPP, 1, 0);
@@ -676,7 +673,7 @@ test "the game captures the mouse only while it's active itself, or a click woul
 
     // Another program to ours, which tells the game it's active
     _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
-    rig.input.focus.?.ourWindowActivated(ours);
+    rig.input.focus.?.ourWindowActivated(ours, true);
     window.pump();
     try testing.expect(rig.input.focus.?.game_active.load(.acquire));
     _ = K.SetCapture(rig.hwnd);
@@ -700,9 +697,13 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     defer rig.deinit();
     const ours = try window.createClear();
     defer window.destroy(ours);
-    const other = try window.createClear();
-    defer window.destroy(other);
     rig.ours = ours;
+    // One on the game's thread would count as the game
+    const thread = try window.Thread.start(testing.allocator, .{});
+    defer thread.stop();
+    const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &rig, .func = unheard });
+    defer program.destroy();
+    const other = program.handle;
     const focus = rig.input.focus.?;
     defer Focus.setForegroundForTests(null);
     try testing.expect(window.isTopmost(rig.hwnd));
@@ -716,7 +717,7 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     focus.ourWindowsDeactivated(os.thread.currentId());
     window.pump();
     try testing.expect(window.isTopmost(ours));
-    // The game raises itself again: its window's move ticks, putting it right
+    // The game raises itself, and its window's move ticks
     _ = M.SetWindowPos(rig.hwnd, M.HWND_TOPMOST, 0, 0, 0, 0, stay);
     window.pump();
     try testing.expect(window.isAbove(ours, rig.hwnd));
@@ -732,6 +733,89 @@ test "ours with the focus is kept in front of a topmost game, and goes back once
     try testing.expect(!window.isTopmost(ours));
 }
 
+test "the overlay's window stays in front of a game that's clicked, and is again after another program, where a tool's goes behind" {
+    for ([_]bool{ false, true }) |is_topmost| {
+        var rig: Rig = undefined;
+        try rig.initWith(if (is_topmost) try window.createHiddenTopmost() else try window.createHidden());
+        defer rig.deinit();
+        const overlay = try window.createClear();
+        defer window.destroy(overlay);
+        const tool = try window.createClear();
+        defer window.destroy(tool);
+        rig.ours = overlay;
+        rig.also = tool;
+        rig.tool = tool;
+        const thread = try window.Thread.start(testing.allocator, .{});
+        defer thread.stop();
+        const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &rig, .func = unheard });
+        defer program.destroy();
+        const focus = rig.input.focus.?;
+        defer Focus.setForegroundForTests(null);
+        for ([_]Handle{ overlay, tool }) |w| {
+            Focus.setForegroundForTests(w);
+            focus.tick();
+            window.pump();
+        }
+        try testing.expect(window.isAbove(tool, overlay) and window.isAbove(overlay, rig.hwnd));
+
+        for (0..2) |_| {
+            // Windows raises the game as it's clicked
+            Focus.setForegroundForTests(rig.hwnd);
+            _ = M.SetWindowPos(rig.hwnd, if (is_topmost) M.HWND_TOPMOST else M.HWND_TOP, 0, 0, 0, 0, stay);
+            focus.tick();
+            window.pump();
+            try testing.expect(window.isAbove(overlay, rig.hwnd));
+            try testing.expect(!window.isAbove(tool, rig.hwnd));
+
+            Focus.setForegroundForTests(program.handle);
+            _ = M.SetWindowPos(program.handle, M.HWND_TOP, 0, 0, 0, 0, stay);
+            focus.tick();
+            window.pump();
+            try testing.expect(!window.isTopmost(overlay));
+            try testing.expect(window.isAbove(program.handle, overlay));
+        }
+
+        // The focus goes to the game, not the overlay over it
+        Focus.setForegroundForTests(rig.hwnd);
+        focus.tick();
+        Focus.setForegroundForTests(tool);
+        focus.tick();
+        window.pump();
+        try testing.expect(window.isAbove(tool, overlay) and window.isAbove(overlay, rig.hwnd));
+        focus.ourWindowClosing(tool, null);
+        try testing.expectEqual(rig.hwnd, Focus.foreground());
+    }
+}
+
+test "the overlay's window that's next as another program's closes leaves the focus to the game, if that had it" {
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const ours = try window.createClear();
+    defer window.destroy(ours);
+    rig.ours = ours;
+    const thread = try window.Thread.start(testing.allocator, .{});
+    defer thread.stop();
+    const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &rig, .func = unheard });
+    defer program.destroy();
+    const focus = rig.input.focus.?;
+    defer Focus.setForegroundForTests(null);
+    for ([_]Handle{ rig.hwnd, ours }) |had| {
+        for ([_]Handle{ had, program.handle, ours }) |w| {
+            Focus.setForegroundForTests(w);
+            focus.tick();
+        }
+        focus.ourWindowActivated(ours, false);
+        try testing.expectEqual(had, Focus.foreground());
+    }
+    for ([_]Handle{ rig.hwnd, program.handle, ours }) |w| {
+        Focus.setForegroundForTests(w);
+        focus.tick();
+    }
+    focus.ourWindowActivated(ours, true);
+    try testing.expectEqual(ours, Focus.foreground());
+}
+
 test "ours with the focus again goes above the program that had it, not just above the game" {
     var rig: Rig = undefined;
     try rig.init();
@@ -741,6 +825,8 @@ test "ours with the focus again goes above the program that had it, not just abo
     const other = try window.createClear();
     defer window.destroy(other);
     rig.ours = ours;
+    // `other` counts as the game, so only a tool's window goes behind it
+    rig.tool = ours;
     const focus = rig.input.focus.?;
     defer Focus.setForegroundForTests(null);
     for (0..2) |_| {
@@ -808,9 +894,7 @@ test "ours shown without activating goes in front of a topmost game, and back on
     focus.ourWindowShown(ours);
     window.pump();
     try testing.expect(window.isAbove(ours, rig.hwnd));
-    // Not focused, so the mouse stays the game's
     try testing.expect(rig.input.router.gameHas(.mouse));
-    // The game loses to another program's thread
     _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
     window.pump();
     try testing.expect(!window.isTopmost(ours));
@@ -821,7 +905,7 @@ test "what's held is let go as the game loses to another program, so the next pr
     try rig.init();
     defer rig.deinit();
     const click: Control = .mouseButton(.left);
-    // Its down heard before Windows switched, its up going to the program clicked
+    // Pressed before Windows switched, released in the clicked program
     _ = rig.input.router.press(.{ .source = .rawInput }, click, true, false);
     _ = rig.send(M.WM_ACTIVATEAPP, 0, 1234);
     try testing.expect(!rig.input.router.isHeld(click));
@@ -850,7 +934,6 @@ test "ours closing with the foreground hands it to the window it's over or the g
     const focus = rig.input.focus.?;
     defer Focus.setForegroundForTests(null);
 
-    // Without it
     Focus.setForegroundForTests(other);
     focus.ourWindowClosing(ours, null);
     try testing.expectEqual(other, Focus.foreground());
@@ -858,7 +941,7 @@ test "ours closing with the foreground hands it to the window it's over or the g
     focus.ourWindowClosing(ours, null);
     try testing.expectEqual(rig.hwnd, Focus.foreground());
 
-    // Its tool's main window, only while that shows
+    // Its tool's main window, only while that's visible
     _ = M.ShowWindow(other, .SW_HIDE);
     Focus.setForegroundForTests(ours);
     focus.ourWindowClosing(ours, other);
@@ -881,7 +964,6 @@ test "ours handing activation to another of ours on its own thread keeps it, wit
     const ours = try window.createClear();
     defer window.destroy(ours);
     rig.ours = ours;
-    // On its own thread, like a viewport
     const Other = struct {
         hwnd: ?Handle = null,
         made: os.sync.Signal = .{},
@@ -904,7 +986,7 @@ test "ours handing activation to another of ours on its own thread keeps it, wit
     rig.also = other.hwnd orelse return error.CreateWindowFailed;
     const focus = rig.input.focus.?;
 
-    focus.ourWindowActivated(ours);
+    focus.ourWindowActivated(ours, true);
     window.pump();
     try testing.expect(!rig.input.router.gameHas(.mouse));
     focus.ourWindowsDeactivated(window.threadOf(rig.also.?));
@@ -967,7 +1049,7 @@ test "what's sent goes only to a game in front, and is let go of once by the las
     try testing.expectEqual(2, sent.items.len);
     try testing.expect(sent.items[1].Anonymous.ki.dwFlags.KEYEVENTF_KEYUP);
 
-    // Another program has the focus, so it's let go now and not again
+    // Another program has the focus, so release it now, and once
     try s.press(.mouseButton(.x2));
     s.settle();
     try testing.expectEqual(3, sent.items.len);
@@ -1010,7 +1092,7 @@ test "the game's motors run as it sets them, but while ours count" {
     try testing.expectEqual(7, s.game[1].wLeftMotorSpeed);
 }
 
-/// Its own hook's, as `xinput9_1_0`'s calls `xinput1_4`'s.
+/// `xinput9_1_0`'s function calls `xinput1_4`'s.
 var forwards_to: *input.Sender = undefined;
 
 fn forwardMotors(user: u32, v: *input.Sender.Vibration) callconv(.winapi) u32 {
@@ -1032,13 +1114,13 @@ test "XInput's hooked as it loads, and hides what the game doesn't own" {
     try rig.init();
     defer rig.deinit();
     const get = xinput.find() orelse return error.SkipZigTest;
-    // Loading it hooks it on another thread just after
+    // Another thread hooks it just after it loads
     var waited: u32 = 0;
     while (!Input.PadState.covers(@intFromPtr(get)) and waited < 2000) : (waited += 1) os.thread.sleepMs(1);
     try testing.expect(Input.PadState.covers(@intFromPtr(get)));
     rig.input.capture(.pad, cam);
     var state: xinput.State = .{};
-    // Without a pad plugged in this only checks the result's passed on
+    // Without a pad, this only checks that the result is passed on
     if (get(0, &state) == xinput.success) try testing.expectEqual(xinput.Gamepad{}, state.Gamepad);
     const back: xinput.Keystroke = .{ .VirtualKey = .VK_PAD_BACK };
     try testing.expect(rig.input.hidesKeystroke(&back));

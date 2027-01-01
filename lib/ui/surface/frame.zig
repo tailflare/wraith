@@ -1,4 +1,4 @@
-//! Our own window frame instead of Windows': the banner and buttons, the outline and the cut corner. Used by programs and in-game windows.
+//! Our window frame instead of Windows': banner, buttons, outline and cut corner. Used by programs and in-game windows.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -12,22 +12,22 @@ const Shape = paint.Shape;
 const fade = paint.fade;
 const mix = paint.mix;
 
-/// How high a banner is.
+/// Banner height.
 pub const high = 36;
 
 const button_w = 38;
 
-/// How far in the lines across the corner are.
+/// How far in the lines across the corner start.
 const grip = 30;
 
 pub const Look = struct {
     /// How active it looks, from 0 to 1.
     lit: f32 = 1,
 
-    /// It's maximized, so nothing's cut off it.
+    /// Maximized, so no corner is cut.
     whole: bool = false,
 
-    /// Along its top, rather than the theme's neon.
+    /// Along its top, instead of the theme's neon.
     color: ?paint.Color = null,
 };
 
@@ -36,19 +36,16 @@ pub const Button = enum {
     maximize,
     close,
 
-    /// Its layout's for every game.
     every_game,
 
-    /// Its layout's only for this one.
     this_game,
 };
 
-/// What pressing the button for that does.
 pub fn scopeTip(in_game: bool) [:0]const u8 {
     return if (in_game) "Layout only for this game. Click to use every game's." else "Layout for every game. Click to have one for this game.";
 }
 
-/// Paints `r`, the top of the window. Its contents go over this.
+/// Along the top, `r`. Draw the contents after it.
 pub fn banner(w: *Widgets, r: Area, look: Look) void {
     const t = &w.theme.colors;
     const color = look.color orelse t.second;
@@ -63,7 +60,7 @@ pub fn banner(w: *Widgets, r: Area, look: Look) void {
     w.p.dim(mark, look.lit);
 }
 
-/// Paints `all` at the right of banner `r`. Returns the pressed one, and where they start.
+/// At the right of banner `r`. Returns the pressed one, and where they start.
 pub fn buttons(w: *Widgets, r: Area, all: []const Button, maximized: bool) struct { ?Button, f32 } {
     var x = r.right() - button_w * @as(f32, @floatFromInt(all.len));
     const from = x;
@@ -90,7 +87,7 @@ pub fn buttons(w: *Widgets, r: Area, all: []const Button, maximized: bool) struc
     return .{ pressed, from };
 }
 
-/// Draws over the finished window, `r`: cuts the corner and draws the outline. `viewport` is the window's.
+/// After all else in the window, `r`. Cuts the corner and draws the outline.
 pub fn finish(w: *const Widgets, viewport: *c.ImGuiViewport, r: Area, look: Look) void {
     if (look.whole) return;
     const t = &w.theme.colors;
@@ -105,7 +102,7 @@ pub fn finish(w: *const Widgets, viewport: *c.ImGuiViewport, r: Area, look: Look
     p.line(.{ .x = right, .y = bottom - far }, .{ .x = right - far, .y = bottom }, fade(mix(t.lineStrong, t.accent, look.lit), 0.6), 1);
 }
 
-/// `r` in the window's pixels, as its grips are.
+/// In the window's pixels, as grips are.
 pub fn pixels(r: Area) Rect {
     const scale = c.ImGui_GetIO().*.DisplayFramebufferScale.x;
     return .{ .x = @round(r.x * scale), .y = @round(r.y * scale), .width = @round(r.w * scale), .height = @round(r.h * scale) };

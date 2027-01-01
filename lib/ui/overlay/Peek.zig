@@ -1,4 +1,4 @@
-//! Wraith's ghost coming up in a bottom corner with a note, then going again. The mouse goes through it.
+//! Wraith's ghost, rising in a bottom corner with a note, then leaving. The mouse goes through.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -16,15 +16,15 @@ const out = 0.45;
 
 const side = 190;
 
-/// How much of the ghost stays under the edge.
+/// How much stays under the edge.
 const under = 26;
 
 const note_w = 260;
 
-/// From the corner to its note's.
+/// From the screen's corner to the note's.
 const note_at: struct { x: f32, y: f32 } = .{ .x = 146, .y = 128 };
 
-/// How far up from the corner nothing else should be.
+/// Height above the corner to keep clear.
 pub const high = 240;
 
 /// Both must outlive it. Keys and icons in `text` are drawn.
@@ -35,7 +35,7 @@ is_left: bool,
 
 age: f32 = 0,
 
-/// How long it's been going, and how far up it was.
+/// Leaving: for how long, and from how high.
 going: ?struct { age: f32 = 0, from: f32 } = null,
 
 pub fn leave(p: *Peek) void {
@@ -57,7 +57,7 @@ fn step(p: *Peek, seconds: f32) void {
     if (p.age >= in + stays) p.leave();
 }
 
-/// 0 is under the edge and 1 where it stays, a little past which it goes first.
+/// 0 under the edge, 1 in place, overshooting a little first.
 fn up(p: *const Peek) f32 {
     if (p.going) |g| {
         const t = @min(1, g.age / out);

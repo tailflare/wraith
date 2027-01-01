@@ -1,4 +1,4 @@
-//! A window's messages, as what a `Surface` hears.
+//! Passes window messages to a `Surface`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,7 +11,7 @@ const W = sys.Win32.UI.WindowsAndMessaging;
 const Keys = sys.Win32.UI.Input.KeyboardAndMouse;
 const VK = Keys.VIRTUAL_KEY;
 
-/// Passes `m` to `s`, on its thread. A result is what the window's proc should return.
+/// On the surface's thread. A result is what the window's proc returns.
 pub fn give(s: *Surface, m: *const native.Message) ?isize {
     switch (m.msg) {
         W.WM_MOUSEMOVE => moved(s, m),
@@ -29,7 +29,7 @@ pub fn give(s: *Surface, m: *const native.Message) ?isize {
             showCursor(s.cursor());
             return 1;
         },
-        // Alt on its own, which would wait for a menu there isn't
+        // Alt alone, which would wait for a menu that isn't there
         W.WM_SYSCOMMAND => if (m.wparam & 0xFFF0 == W.SC_KEYMENU) return 0,
         else => {},
     }
@@ -40,7 +40,7 @@ fn moved(s: *Surface, m: *const native.Message) void {
     s.mouse(.{ .x = @floatFromInt(low(m.lparam)), .y = @floatFromInt(low(m.lparam >> 16)) });
 }
 
-/// Where it says it was, as its move can come after it.
+/// Uses its own position, as the move can come later.
 fn click(s: *Surface, m: *const native.Message, button: Surface.Button, down: bool) void {
     moved(s, m);
     s.button(button, down);
@@ -56,7 +56,7 @@ fn pressed(s: *Surface, m: *const native.Message) void {
     s.key(k, down);
 }
 
-/// Releases keys Windows never reported as released, like one of two Shifts or a system shortcut's. Every frame, on the window's thread.
+/// Releases keys Windows never reported, like one of two Shifts or a system shortcut's. Call every frame, on the window's thread.
 pub fn letGo(s: *Surface) void {
     for ([_]struct { c.ImGuiKey, VK }{ .{ c.ImGuiKey_LeftShift, .VK_LSHIFT }, .{ c.ImGuiKey_RightShift, .VK_RSHIFT }, .{ c.ImGuiKey_LeftSuper, .VK_LWIN }, .{ c.ImGuiKey_RightSuper, .VK_RWIN } }) |k| {
         const data = s.io.KeysData[@intCast(k[0] - c.ImGuiKey_NamedKey_BEGIN)];
@@ -64,12 +64,11 @@ pub fn letGo(s: *Surface) void {
     }
 }
 
-/// As this thread's messages have got to.
+/// As of this thread's current message.
 fn isHeld(vk: VK) bool {
     return Keys.GetKeyState(@intCast(@backingInt(vk))) < 0;
 }
 
-/// What the mouse shows, one of ImGui's.
 pub fn showCursor(cursor: c.ImGuiMouseCursor) void {
     native.showCursor(switch (cursor) {
         c.ImGuiMouseCursor_None => null,
@@ -99,7 +98,7 @@ fn notches(w: usize) f32 {
     return @as(f32, @floatFromInt(@as(i16, @bitCast(high(w))))) / W.WHEEL_DELTA;
 }
 
-/// A key message's. Punctuation's by where it is on the keyboard, as its codes differ by layout.
+/// Punctuation goes by position, as its codes differ by layout.
 fn keyOf(w: usize, l: isize) c.ImGuiKey {
     const extended = l & (1 << 24) != 0;
     const scan: u8 = @truncate(@as(usize, @bitCast(l >> 16)));

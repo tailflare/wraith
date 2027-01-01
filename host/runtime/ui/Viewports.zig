@@ -18,36 +18,32 @@ const log = std.log.scoped(.viewports);
 
 const backend = c.ImGuiBackendFlags_PlatformHasViewports | c.ImGuiBackendFlags_RendererHasViewports | c.ImGuiBackendFlags_HasMouseHoveredViewport | c.ImGuiBackendFlags_HasParentViewport;
 
-/// Whose the surface is.
 pub const Owner = struct {
     ctx: *anyopaque,
 
-    /// Creates a hidden window.
     create: *const fn (ctx: *anyopaque, shape: W.WindowShape) W.Window,
 
     /// The current drawing device. `error.DeviceLost` while it's being remade.
     drawing: *const fn (ctx: *anyopaque) anyerror!Drawing,
 
-    /// Drawing failed, and nothing here uses the device after.
+    /// Nothing here uses the device after this.
     failed: *const fn (ctx: *anyopaque) void,
 
     places: ?Places,
 
-    /// Presents on a thread apart, so the game never waits for a display. Its device needs `Device.share`.
+    /// Presents on its own thread, so the game never waits for a display. Needs `Device.share`.
     apart: bool = false,
 };
 
-/// Whoever says where the windows in them are.
 pub const Places = struct {
     ctx: *anyopaque,
 
     /// The main window moved or changed scale. Old positions are multiplied by `times` and moved by `by`.
     rebase: *const fn (ctx: *anyopaque, times: Vec2f, by: Vec2f) void,
 
-    /// The player or the system put one there.
     moved: *const fn (ctx: *anyopaque, viewport: c.ImGuiID, r: Rect) void,
 
-    /// The player closes one, which is up to this.
+    /// The player wants to close one. The callee decides.
     close: *const fn (ctx: *anyopaque, viewport: c.ImGuiID) void,
 };
 
@@ -59,7 +55,6 @@ pub const Drawing = struct {
     names: ?*const kit.Surface.Names = null,
 };
 
-/// The window the surface is on, as of a frame.
 pub const Main = struct {
     handle: usize,
 
@@ -68,11 +63,10 @@ pub const Main = struct {
 
     one: f32,
 
-    /// There can be others.
+    /// Other windows are allowed.
     on: bool = true,
 };
 
-/// A viewport's ImGui `PlatformUserData`. The main window has none.
 pub fn cursorOf(cursor: c.ImGuiMouseCursor) W.CursorShape {
     return switch (cursor) {
         c.ImGuiMouseCursor_None => .none,
@@ -90,6 +84,7 @@ pub fn cursorOf(cursor: c.ImGuiMouseCursor) W.CursorShape {
     };
 }
 
+/// A viewport's ImGui `PlatformUserData`. The main window has none.
 const Data = struct {
     window: W.Window,
 
@@ -101,11 +96,13 @@ const Data = struct {
     /// Shown after its first frame, with `showWindow`'s settings.
     appearing: ?struct { activate: bool } = null,
 
-    /// A frame's been presented. Set by the presenter, read while it's idle.
+    /// Set by the presenter, read while it's idle.
     presented: bool = false,
 
-    /// The text box state last sent to it.
     typing: W.TextBox = .none,
+
+    /// The focus ImGui was last told.
+    focused: bool = false,
 };
 
 a: std.mem.Allocator,
@@ -115,10 +112,10 @@ owner: Owner,
 
 main: Main = .{ .handle = 0, .each = .{ .x = 1, .y = 1 }, .one = 1 },
 
-/// Its top left on the screen.
+/// The main window's, on the screen.
 origin: math.Point = .{ .x = 0, .y = 0 },
 
-/// There's been a frame to know them from.
+/// A frame has set `main` and `origin`.
 placed: bool = false,
 
 /// Extra windows are supported and can be drawn.
@@ -126,24 +123,23 @@ on: bool = false,
 
 broken: bool = false,
 
-/// Timing for drawing its windows, found as first used.
+/// Found on first use.
 drawing: ?*usage.timing.Record = null,
 
 presenter: Presenter = .{},
 
-/// How many extra windows exist.
 living: u32 = 0,
 
-/// The monitors, less their taskbars.
+/// Without their taskbars.
 screens: std.ArrayList(kit.Windows.Screen) = .empty,
 
-/// Buttons ImGui holds that were seen really down, by bit.
+/// Buttons ImGui holds that really were down, by bit.
 seen: u5 = 0,
 
 /// One of our windows had the mouse since the last frame.
 heard: bool = false,
 
-/// Don't move it after this, as ImGui's callbacks point at it.
+/// Must not move after this, as ImGui's callbacks point to it.
 pub fn start(v: *Viewports) void {
     c.ImGui_SetCurrentContext(v.surface.context);
     const io = v.surface.io;
@@ -165,12 +161,12 @@ pub fn start(v: *Viewports) void {
     p.*.Platform_UpdateWindow = updateWindow;
 }
 
-/// Its windows go, before its surface does.
+/// Call before the surface goes.
 pub fn stop(v: *Viewports) void {
     c.ImGui_SetCurrentContext(v.surface.context);
     c.ImGui_DestroyPlatformWindows();
     v.presenter.stop(v.a);
-    // The bindings' data for these is freed too
+    // This also frees the bindings' data for them
     c.ImGuiPlatformIO_SetPlatform_GetWindowPos(null);
     c.ImGuiPlatformIO_SetPlatform_GetWindowSize(null);
     const io = v.surface.io;
@@ -181,14 +177,14 @@ pub fn stop(v: *Viewports) void {
     v.screens = .empty;
 }
 
-/// ImGui's callbacks have nothing else to find it by.
+/// ImGui's callbacks have no other way to find it.
 fn current() *Viewports {
     return @ptrCast(@alignCast(c.ImGui_GetIO().*.BackendPlatformUserData.?));
 }
 
 // Each frame
 
-/// Before `Surface.begin`.
+/// Call before `Surface.begin`.
 pub fn before(v: *Viewports, now: Main) void {
     c.ImGui_SetCurrentContext(v.surface.context);
     v.place(now);
@@ -208,10 +204,10 @@ pub fn before(v: *Viewports, now: Main) void {
     v.takeChanges();
 }
 
-/// Others stay where they are as the main window moves.
+/// Others stay in place when the main window moves.
 fn place(v: *Viewports, now: Main) void {
     const r = v.windows.clientRect(now.handle);
-    // Minimized, so it's nowhere
+    // Minimized, so it has no place
     if (r.width == 0 or r.height == 0) return;
     const origin: math.Point = .{ .x = r.x, .y = r.y };
     const was = v.main.each;
@@ -229,7 +225,6 @@ fn place(v: *Viewports, now: Main) void {
     });
 }
 
-/// Handles what the player did to our windows.
 fn takeChanges(v: *Viewports) void {
     for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| {
         const d = dataOf(vp) orelse continue;
@@ -266,14 +261,13 @@ fn follow(v: *Viewports) void {
     if (following) v.mouseAt(m.at);
 }
 
-/// ImGui has a button down.
 pub fn holds(v: *const Viewports) bool {
     return for (v.surface.io.MouseDown[0..5]) |down| {
         if (down) break true;
     } else false;
 }
 
-/// The mouse is at `at` on the screen.
+/// `at` is in screen pixels.
 pub fn mouseAt(v: *Viewports, at: math.Point) void {
     const scale = v.surface.scale;
     v.surface.mouse(.{
@@ -289,7 +283,7 @@ pub fn after(v: *Viewports) void {
     c.ImGui_UpdatePlatformWindows();
     if (v.living == 0) return;
     const p = &v.presenter;
-    // While their last frames are still going out, they skip this one
+    // Skipped while the last frames are still going out
     const idle = !p.busy.load(.acquire);
     if (idle) {
         if (p.failed) |err| {
@@ -328,11 +322,10 @@ fn fail(v: *Viewports, err: anyerror) void {
     v.broken = true;
 }
 
-/// False if the display hasn't taken its last frame yet.
+/// False if the display hasn't taken the last frame yet.
 fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !bool {
     const with = try v.owner.drawing(v.owner.ctx);
     const size = d.shape.rect;
-    // Its device has been remade since
     if (d.screen) |*s| if (s.on.device != with.device.device) {
         s.deinit();
         d.screen = null;
@@ -354,7 +347,7 @@ fn draw(v: *Viewports, d: *Data, data: *c.ImDrawData) !bool {
     return true;
 }
 
-/// Presents its windows, on a thread apart if the owner wants.
+/// On its own thread, if the owner wants.
 const Presenter = struct {
     thread: ?os.thread.Thread = null,
     go: os.sync.Signal = .{},
@@ -362,19 +355,18 @@ const Presenter = struct {
     busy: os.atomic.Value(bool) = .init(false),
     over: bool = false,
 
-    /// What it presents next. Only changed while it's idle.
+    /// Only changed while idle.
     queue: std.ArrayList(*Data) = .empty,
 
     failed: ?anyerror = null,
 
-    /// Presents what's queued.
     fn start(p: *Presenter) error{SystemResources}!void {
         if (p.thread == null) p.thread = try os.thread.spawn("Presenting windows", p, run);
         p.busy.store(true, .release);
         p.go.set();
     }
 
-    /// Call before what it presents is changed or freed.
+    /// Call before changing or freeing anything in `queue`.
     fn wait(p: *Presenter) void {
         while (p.busy.load(.acquire)) _ = p.done.wait(null);
     }
@@ -413,7 +405,7 @@ const Presenter = struct {
     }
 };
 
-/// Frees everything drawn with its device.
+/// Frees everything made with the owner's device.
 fn letGo(v: *Viewports) void {
     v.presenter.wait();
     for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| {
@@ -424,16 +416,14 @@ fn letGo(v: *Viewports) void {
     v.owner.failed(v.owner.ctx);
 }
 
-// For input
-
-/// Call before a mouse event in one of our windows. Says which viewport it's over, in order with the event.
+/// Call before a mouse event in one of our windows, so ImGui first hears which viewport it's over.
 pub fn heardFrom(v: *Viewports, handle: usize) void {
     if (!v.on) return;
     v.heard = true;
     c.ImGuiIO_AddMouseViewportEvent(v.surface.io, viewportOf(handle));
 }
 
-/// One of these, not the main one nor another plugin's.
+/// Not for the main one or another plugin's.
 pub fn isOurs(v: *Viewports, handle: usize) bool {
     if (v.living == 0 or handle == 0) return false;
     c.ImGui_SetCurrentContext(v.surface.context);
@@ -450,7 +440,7 @@ pub fn boxOf(s: *const kit.Surface) W.TextBox {
     return if (s.typing == null) .none else if (s.undoes) .undoes else .typing;
 }
 
-/// Says the text box in viewport `id` has the keyboard. False if it isn't ours.
+/// Tells each window if it has the focused text box. False if none does.
 pub fn typeIn(v: *Viewports, id: ?c.ImGuiID, box: W.TextBox) bool {
     if (v.living == 0) return false;
     c.ImGui_SetCurrentContext(v.surface.context);
@@ -465,7 +455,6 @@ pub fn typeIn(v: *Viewports, id: ?c.ImGuiID, box: W.TextBox) bool {
     return found;
 }
 
-/// One of these has the focus.
 pub fn isFocused(v: *Viewports) bool {
     if (v.living == 0) return false;
     c.ImGui_SetCurrentContext(v.surface.context);
@@ -488,7 +477,7 @@ fn viewportOf(handle: usize) c.ImGuiID {
 
 // Places
 
-/// For ImGui too, in its own memory, which it frees with its context.
+/// ImGui's list is in its own memory, freed with its context.
 fn monitors(v: *Viewports) !void {
     const all = v.windows.monitors();
     if (all.len == 0) return;
@@ -510,7 +499,7 @@ fn monitors(v: *Viewports) !void {
             .MainSize = .{ .x = area.w, .y = area.h },
             .WorkPos = .{ .x = work.x, .y = work.y },
             .WorkSize = .{ .x = work.w, .y = work.h },
-            // Its units are the same size on them all
+            // Units are the same size on every monitor
             .DpiScale = 1,
             .PlatformHandle = @ptrFromInt(m.handle),
         };
@@ -518,14 +507,14 @@ fn monitors(v: *Viewports) !void {
     to.Size = @intCast(all.len);
 }
 
-/// Whole units, inside `r`.
+/// Rounds inwards to whole units.
 fn placeOf(v: *const Viewports, r: math.Rect) Rect {
     const out = v.unitsOf(r, null);
     const x, const y = .{ @ceil(out.x), @ceil(out.y) };
     return .{ .x = x, .y = y, .w = @floor(out.right()) - x, .h = @floor(out.bottom()) - y };
 }
 
-/// Converts from screen pixels. `size` is used for sizes if they scale differently.
+/// From screen pixels. `size` is the scale for sizes, if that differs.
 pub fn unitsOf(v: *const Viewports, r: math.Rect, size: ?f32) Rect {
     return .{
         .x = @as(f32, @floatFromInt(r.x - v.origin.x)) / v.main.each.x,
@@ -535,7 +524,7 @@ pub fn unitsOf(v: *const Viewports, r: math.Rect, size: ?f32) Rect {
     };
 }
 
-/// In screen pixels.
+/// To screen pixels.
 pub fn screenRect(v: *const Viewports, r: Rect) math.Rect {
     return .{
         .x = v.origin.x + @as(i32, @intFromFloat(@round(r.x * v.main.each.x))),
@@ -545,7 +534,7 @@ pub fn screenRect(v: *const Viewports, r: Rect) math.Rect {
     };
 }
 
-/// Its place on the screen. Ignores changes under a unit, as ImGui uses whole numbers.
+/// Ignores changes from `is` under a unit, as ImGui uses whole numbers.
 fn rectOf(v: *const Viewports, vp: *const c.ImGuiViewport, is: ?math.Rect) math.Rect {
     var out = v.screenRect(.{ .x = vp.Pos.x, .y = vp.Pos.y, .w = vp.Size.x, .h = vp.Size.y });
     const r = is orelse return out;
@@ -621,7 +610,7 @@ fn showWindow(viewport: ?*c.ImGuiViewport) callconv(.c) void {
     d.appearing = .{ .activate = viewport.?.Flags & c.ImGuiViewportFlags_NoFocusOnAppearing == 0 };
 }
 
-/// Every frame, after the two below would be.
+/// Called every frame, after the two below would be.
 fn updateWindow(viewport: ?*c.ImGuiViewport) callconv(.c) void {
     const d = dataOf(viewport) orelse return;
     const shape = current().shapeOf(viewport.?, d.shape.rect);
@@ -630,13 +619,12 @@ fn updateWindow(viewport: ?*c.ImGuiViewport) callconv(.c) void {
     d.window.setShape(shape);
 }
 
-/// `updateWindow` does.
+/// `updateWindow` does this.
 fn setWindowPos(_: ?*c.ImGuiViewport, _: c.ImVec2) callconv(.c) void {}
 
-/// `updateWindow` does.
 fn setWindowSize(_: ?*c.ImGuiViewport, _: c.ImVec2) callconv(.c) void {}
 
-/// The main one is where it's all counted from.
+/// Relative to the main window.
 fn getWindowPos(viewport: ?*c.ImGuiViewport, out: ?*c.ImVec2) callconv(.c) void {
     out.?.* = if (dataOf(viewport) != null) viewport.?.Pos else .{ .x = 0, .y = 0 };
 }
@@ -645,16 +633,30 @@ fn getWindowSize(viewport: ?*c.ImGuiViewport, out: ?*c.ImVec2) callconv(.c) void
     out.?.* = viewport.?.Size;
 }
 
-/// Never the game's, as that isn't ours to do.
+/// Ignores the main window, as the game's focus isn't ours to change.
 fn setWindowFocus(viewport: ?*c.ImGuiViewport) callconv(.c) void {
     if (dataOf(viewport)) |d| d.window.focus();
 }
 
 /// The main window counts as focused unless another of ours is.
 fn getWindowFocus(viewport: ?*c.ImGuiViewport) callconv(.c) bool {
-    if (dataOf(viewport)) |d| return d.window.isFocused();
-    for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| if (dataOf(vp)) |d| if (d.window.isFocused()) return false;
+    if (dataOf(viewport)) |d| return hasFocus(d);
+    for (imgui.items(c.ImGui_GetPlatformIO().*.Viewports)) |vp| if (dataOf(vp)) |d| if (hasFocus(d)) return false;
     return true;
+}
+
+/// A click's focus counts from its press. Otherwise ImGui focuses the window itself and takes the hover from what was clicked.
+fn hasFocus(d: *Data) bool {
+    const now = d.window.isFocused();
+    if (now != d.focused and !isPressComing()) d.focused = now;
+    return d.focused;
+}
+
+/// A button is down that ImGui hasn't heard of.
+fn isPressComing() bool {
+    const v = current();
+    const down = v.windows.mouse().buttons;
+    return (down.left or down.right or down.middle or down.x1 or down.x2) and !v.holds();
 }
 
 fn getWindowMinimized(viewport: ?*c.ImGuiViewport) callconv(.c) bool {

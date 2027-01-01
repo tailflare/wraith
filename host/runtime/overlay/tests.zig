@@ -11,7 +11,7 @@ const W = wraith.Wraith;
 
 const testing = std.testing;
 
-/// A panel's plugin, which can drop it while it's being built.
+/// A plugin that can drop its panel while it's being built.
 const Describes = struct {
     panel: W.OverlayPanel = .none,
     built: os.atomic.Value(u32) = .init(0),
@@ -61,7 +61,7 @@ test "a panel's in a window, built in its plugin's tasks, and goes with it" {
         try testing.expectEqualStrings("Lens", windows.pages.items[0].title);
         try testing.expectEqual(320, d.panel.rect().?.width);
         try testing.expectEqual(90, d.panel.rect().?.height);
-        // As the player closes it, which it hears of, but not as it closes it itself
+        // Called when the player closes it, not when the plugin does
         var closes: Count = .{};
         const other = h.plugins[1].panels().add(.{ .key = .from("other"), .title = .from("Other"), .open = true }, .init(&d, Describes.build), .init(&closes, Count.one));
         panels.follow(&windows);
@@ -169,7 +169,7 @@ test "a toast that stays goes with its plugin" {
     const two = toasts.push(.{ .text = .from("two"), .seconds = 0 });
     const three = toasts.push(.{ .text = .from("three"), .seconds = 0 });
     try testing.expectEqual(3, t.drawn.live);
-    // It ends by itself after this
+    // From here it ends by itself
     try testing.expect(toasts.update(two, .{ .text = .from("second") }));
     try testing.expectEqual(1, t.staying.items.len);
     const four = h.plugins[0].toasts().push(.{ .text = .from("four"), .seconds = 0 });
@@ -189,12 +189,12 @@ test "what hides it all ends as the bar's opened, or with its plugin" {
     var c: Count = .{};
     const hide = h.plugins[1].overlay().hide(.init(&c, Count.one));
     try testing.expect(o.hides.any());
-    // Only visible ones count
+    // Opening the bar ends the hide
     bar.toggle();
     try testing.expect(!o.hides.any() and bar.isOpen());
     try reaches(&c.n, 1);
     hide.drop();
-    // Dropped by its plugin, it isn't told
+    // A plugin that drops it isn't told
     h.plugins[1].overlay().hide(.init(&c, Count.one)).drop();
     try testing.expect(!o.hides.any());
     _ = h.plugins[1].overlay().hide(.init(&c, Count.one));
@@ -204,7 +204,7 @@ test "what hides it all ends as the bar's opened, or with its plugin" {
     try testing.expectEqual(1, c.n.load(.monotonic));
 }
 
-/// Something in the world, and how often it's been drawn.
+/// Counts how often it's drawn in the world.
 const Seen = struct {
     n: u32 = 0,
 

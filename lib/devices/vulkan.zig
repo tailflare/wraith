@@ -8,7 +8,7 @@ const rows = @import("rows.zig");
 
 const sys = os.sys;
 
-/// What a device needs to open D3D11 textures. All but the last are part of Vulkan 1.1.
+/// Vulkan 1.1 has all but the last.
 pub const sharing = [_]?[*:0]const u8{
     Vk.VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
     Vk.VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
@@ -16,7 +16,7 @@ pub const sharing = [_]?[*:0]const u8{
     Vk.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,
 };
 
-/// For drawing with no render pass, and all that needs.
+/// For drawing without a render pass.
 pub const rendering = [_]?[*:0]const u8{
     Vk.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME,
     Vk.VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME,
@@ -25,7 +25,6 @@ pub const rendering = [_]?[*:0]const u8{
     Vk.VK_KHR_MAINTENANCE_2_EXTENSION_NAME,
 };
 
-/// The most GPUs looked through.
 pub const max_gpus = 8;
 
 pub fn check(result: Vk.VkResult) error{VulkanFailed}!void {
@@ -37,10 +36,10 @@ pub const Instance = struct {
     fns: Vk.Instance,
 
     pub const Options = struct {
-        /// For color spaces besides sRGB.
+        /// Besides sRGB.
         color_spaces: bool = false,
 
-        /// For naming what's in command buffers.
+        /// For naming things in command buffers.
         names: bool = false,
     };
 
@@ -81,7 +80,7 @@ pub const Instance = struct {
         return properties;
     }
 
-    /// Its first queue family that draws.
+    /// The first that can draw.
     pub fn graphicsFamily(i: Instance, gpu: Vk.VkPhysicalDevice) ?u32 {
         var families: [16]Vk.VkQueueFamilyProperties = undefined;
         var count: u32 = families.len;
@@ -90,7 +89,7 @@ pub const Instance = struct {
         return null;
     }
 
-    /// A device with a queue of `family`, for swapchains, with `more` extensions and those of `rendering`.
+    /// With a queue of `family`, for swapchains. Has the `more` and `rendering` extensions.
     pub fn createDevice(i: Instance, gpu: Vk.VkPhysicalDevice, family: u32, comptime more: []const ?[*:0]const u8) !Vk.VkDevice {
         var priority: f32 = 1;
         var queue: Vk.VkDeviceQueueCreateInfo = .{ .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority };
@@ -134,22 +133,20 @@ pub const Game = struct {
     fence: Vk.VkFence = sys.none(Vk.VkFence),
     remakes: u32 = 0,
 
-    /// Pipelines have their viewport and scissor set as they're drawn with.
+    /// Pipelines have their viewport and scissor set when drawing.
     sets_views: bool = false,
 
-    /// The clear color.
     color: [4]f32 = @splat(0),
 
-    /// The image being drawn, and what to wait on before showing it.
+    /// The image being drawn, and what to wait for before showing it.
     index: u32 = 0,
     waits: Vk.VkSemaphore = sys.none(Vk.VkSemaphore),
 
-    /// Able to open D3D11's textures if its GPU is.
+    /// Can open D3D11's textures if its GPU can.
     pub fn create(color_space: Vk.VkColorSpaceKHR) !Game {
         return createWith(color_space, &sharing) catch createWith(color_space, &.{});
     }
 
-    /// With `more` extensions.
     pub fn createWith(color_space: Vk.VkColorSpaceKHR, comptime more: []const ?[*:0]const u8) !Game {
         return createOn(.{ .color_spaces = color_space != srgb }, color_space, more);
     }
@@ -200,7 +197,7 @@ pub const Game = struct {
         window.destroy(g.window);
     }
 
-    /// Vulkan takes destroying none as nothing to do.
+    /// Vulkan ignores destroying a null handle.
     fn destroyObjects(g: *Game) void {
         g.waitIdle();
         g.fns.vkDestroySwapchainKHR(g.device, g.swapchain, null);
@@ -210,7 +207,7 @@ pub const Game = struct {
         g.destroySemaphore(g.acquired);
     }
 
-    /// In place of the one it has.
+    /// Replaces the one it has.
     pub fn makeSwapchain(g: *Game) !void {
         g.waitIdle();
         var caps: Vk.VkSurfaceCapabilitiesKHR = .{};
@@ -251,7 +248,7 @@ pub const Game = struct {
         return error.UnsupportedColorSpace;
     }
 
-    /// Makes its swapchain again if it's out of date, as games do.
+    /// Remakes the swapchain if it's out of date, as games do.
     pub fn present(g: *Game) !Vk.VkResult {
         const began = try g.begin();
         return if (began == .VK_ERROR_OUT_OF_DATE_KHR) began else g.show();
@@ -294,7 +291,6 @@ pub const Game = struct {
         return acquired;
     }
 
-    /// Shows what `begin` drew.
     pub fn show(g: *Game) !Vk.VkResult {
         var info: Vk.VkPresentInfoKHR = .{ .waitSemaphoreCount = 1, .pWaitSemaphores = &g.waits, .swapchainCount = 1, .pSwapchains = &g.swapchain, .pImageIndices = &g.index };
         const result = g.fns.vkQueuePresentKHR(g.queue, &info);
@@ -391,7 +387,7 @@ pub const Game = struct {
         return made;
     }
 
-    /// Draws one triangle over all of the frame, from SPIR-V. No pass is for `rendering`.
+    /// One triangle over the whole frame, from SPIR-V. Without a pass it's for `rendering`.
     pub fn makePipeline(g: *Game, a: std.mem.Allocator, pass_: Vk.VkRenderPass, layout: Vk.VkPipelineLayout, vertex: []const u8, pixel: []const u8) !Vk.VkPipeline {
         var modules: [2]Vk.VkShaderModule = undefined;
         for ([_][]const u8{ vertex, pixel }, &modules) |code, *to| {
@@ -440,14 +436,14 @@ pub const Game = struct {
         return pipeline;
     }
 
-    /// Three vertices with `pipeline` in `makePass`'s, onto the current frame. Only between `begin` and `show`.
+    /// Three vertices, in a pass from `makePass`. Only between `begin` and `show`.
     pub fn draw(g: *Game, pipeline: Vk.VkPipeline, pass_: Vk.VkRenderPass) !void {
         return g.drawWith(pipeline, pass_, struct {
             fn bind(_: @This(), _: Vk.VkCommandBuffer) void {}
         }{});
     }
 
-    /// As `draw`, after `with.bind(commands)`, for what its shaders read.
+    /// Calls `with.bind(commands)` first, for what the shaders read.
     pub fn drawWith(g: *Game, pipeline: Vk.VkPipeline, pass_: Vk.VkRenderPass, with: anytype) !void {
         var look: Vk.VkImageViewCreateInfo = .{ .image = g.images[g.index], .viewType = .VK_IMAGE_VIEW_TYPE_2D, .format = g.format, .subresourceRange = .{ .aspectMask = .{ .VK_IMAGE_ASPECT_COLOR_BIT = true }, .levelCount = 1, .layerCount = 1 } };
         var view: Vk.VkImageView = undefined;
@@ -475,7 +471,7 @@ pub const Game = struct {
         g.waitIdle();
     }
 
-    /// A 2D image, for all that can be done to one of `format`. Free with `freeImage`.
+    /// Free with `freeImage`.
     pub fn makeImage(g: *Game, format: Vk.VkFormat, width: u32, height: u32, levels: u32, target: Vk.VkImageUsageFlags) !Image {
         var usage = target;
         usage.VK_IMAGE_USAGE_SAMPLED_BIT = true;
@@ -501,7 +497,7 @@ pub const Game = struct {
         return made;
     }
 
-    /// Every pixel of a new one `with`, and then in `layout`.
+    /// Fills a new image with `with`, and leaves it in `layout`.
     pub fn fillImage(g: *Game, i: Image, levels: u32, with: [4]f32, layout: Vk.VkImageLayout) !void {
         var get: Vk.VkCommandBufferAllocateInfo = .{ .commandPool = g.pool, .commandBufferCount = 1 };
         var commands: Vk.VkCommandBuffer = undefined;
@@ -527,7 +523,6 @@ pub const Game = struct {
         g.fns.vkFreeMemory(g.device, i.memory, null);
     }
 
-    /// What the present waits on.
     pub fn waited(g: *const Game) []const u64 {
         return @as(*const [1]u64, @ptrCast(&g.waits));
     }
@@ -547,7 +542,7 @@ pub const Game = struct {
         g.fns.vkDestroySemaphore(g.device, semaphore, null);
     }
 
-    /// Work that waits on `waits` and then signals `signal`, as a renderer's does.
+    /// Waits on `waits` and then signals `signal`, like a renderer's work.
     pub fn submit(g: *Game, waits: []const u64, signal: Vk.VkSemaphore) !void {
         var stages: [4]Vk.VkPipelineStageFlags = @splat(drawing);
         var signals = signal;
