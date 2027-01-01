@@ -61,7 +61,7 @@ pub fn turn(f: *Filter, name: []const u8) !void {
 pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) !void {
     // Ticked types without a button
     var unseen = false;
-    for (f.entities.types) |*x| {
+    for (f.entities.copying.now().types) |*x| {
         const name = x.name.slice();
         const on = f.ticked.contains(name);
         if (!x.filters) {
@@ -75,7 +75,7 @@ pub fn put(f: *const Filter, a: std.mem.Allocator, bar: Ui.View, scene: *Scene) 
     const rows = sheet.with(.{ .spacing = 2 }).scroll(14 * 26);
     const text = std.mem.trim(u8, f.search.get(), " ");
     var any = false;
-    for (f.entities.types) |*x| {
+    for (f.entities.copying.now().types) |*x| {
         const name = x.name.slice();
         if (lib_view.ranking.of(x.label.slice(), text) == null and lib_view.ranking.of(name, text) == null) continue;
         any = true;

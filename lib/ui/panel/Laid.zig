@@ -143,8 +143,8 @@ pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
         r.h = @max(r.h - Toolbar.along_h, 1);
     }
     var painting: Painting = .{ .l = l, .p = p, .w = w, .view = r, .over = false };
-    // It has the keyboard once its dock does
-    const focused = p.docked and c.ImGui_IsWindowFocused(0) and !c.ImGui_IsAnyItemActive();
+    // Gets the keyboard with its dock, unless its corner is being typed in
+    const focused = p.docked and c.ImGui_IsWindowFocused(0) and !c.ImGui_IsAnyItemActive() and !w.isTyping(null);
     const held = painting.open("panel", r);
     if (focused) c.ImGui_SetWindowFocus();
     const tree = p.tree orelse return painting.close(held, 0);

@@ -11,6 +11,7 @@ pub const Tabs = @import("Tabs.zig");
 // Actions on what's in the game
 pub const Actions = @import("scene/Actions.zig");
 pub const Changes = @import("scene/Changes.zig");
+pub const Copying = @import("scene/Copying.zig").Copying;
 pub const Components = @import("scene/Components.zig");
 pub const Entities = @import("scene/Entities.zig");
 pub const NewComponent = @import("scene/NewComponent.zig");
@@ -62,6 +63,7 @@ pub const ids = @import("assets/ids.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());
+    _ = @import("camera/framing.zig");
     _ = @import("posing/Animations.zig");
     _ = @import("posing/Ik.zig");
 }

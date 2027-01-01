@@ -1,4 +1,4 @@
-//! The selection's gizmo. Moves bones on top of the animation, or their IK target. Sets `Transform` for the rest.
+//! The selection's gizmo. Moves bones on top of the animation, or their IK target, and `Place`s. Sets `Transform` for the rest.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -72,6 +72,9 @@ const Item = struct {
 
     /// It's the chain's pole.
     is_pole: bool = false,
+
+    /// Set if it's a `Place`.
+    place: ?W.PartId = null,
 
     /// With its target or pole at `at`. Only turned if the target has a rotation.
     fn aimed(x: *const Item, at: W.Transform) ?W.IkChain {
@@ -192,6 +195,7 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
         }
         on = one;
     }
+    if (mode != .scale) for (picks) |pick| try h.holdPlace(view, pick, picks);
     const metre = view.worldOf(W.game_entity).unitsPerMetre;
     const options: W.GizmoOptions = .{
         .mode = mode,
@@ -259,6 +263,15 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
     return h.turnOfParent(scene, view, x.entity);
 }
 
+/// Skips one that moves with something else that's picked.
+fn holdPlace(h: *Handles, view: W.SceneView, pick: W.Pick, picks: []const W.Pick) !void {
+    const x = pose.placeOf(view, pick) orelse return;
+    const on = x.place.on.get() orelse pick.entity;
+    for (picks) |one| if (one.entity == on and (one.part.get() == null or one.part.get() == x.place.part.get())) return;
+    try h.items.append(h.a, .{ .entity = pick.entity, .first = 0, .count = 0, .place = x.part });
+    try h.places.append(h.a, x.at);
+}
+
 fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) !?Quatd {
     if (entity == h.seen_from.load(.acquire) or entity == h.api.cameras().active()) return null;
     const places = scene.components(W.Transform);
@@ -298,6 +311,10 @@ fn change(h: *Handles, to: []const W.Transform) !void {
     for (h.items.items, to) |x, at| {
         if (x.chain != null) {
             try edits.append(h.a, .{ .entity = x.entity, .to = .{ .chain = x.aimed(at) orelse continue } });
+            continue;
+        }
+        if (x.place) |part| {
+            try scene.movePlace(x.entity, part, at);
             continue;
         }
         if (x.count == 0) try scene.components(W.Transform).set(x.entity, at);

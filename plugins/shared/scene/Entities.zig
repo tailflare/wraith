@@ -1,9 +1,9 @@
 //! A copy of the scene, taken a few times a second, and undoable edits to it.
 
 const std = @import("std");
-const units = @import("../units.zig");
 const copied = @import("lib_memory").copied;
 const lib_view = @import("lib_view");
+const Copying = @import("Copying.zig").Copying;
 const Nodes = @import("Nodes.zig");
 const Common = @import("../Common.zig");
 const wraith = @import("wraith");
@@ -15,13 +15,7 @@ const Entities = @This();
 common: *Common,
 api: W.Scene,
 
-/// Holds the scene's copy and every component type.
-arena: std.heap.ArenaAllocator,
-
-nodes: Nodes = .{},
-kinds: []const W.ComponentInfo = &.{},
-types: []const W.ComponentType = &.{},
-copied_at: u64 = 0,
+copying: Copying(Copied),
 
 selection: W.Selection,
 
@@ -44,26 +38,33 @@ components: []const W.ComponentInfo = &.{},
 /// For `components` when several are selected.
 in_all: std.ArrayList(W.ComponentInfo) = .empty,
 
-copies: ?u64 = null,
-
 /// Names the change in progress. Empty if there's none.
 doing: lib_view.Text = .{},
 
 problem: lib_view.Text = .{},
 
-/// Least time between copies while the scene changes.
-const reread_ns = 250 * std.time.ns_per_ms;
+const Copied = struct {
+    nodes: Nodes = .{},
+    kinds: []const W.ComponentInfo = &.{},
+    types: []const W.ComponentType = &.{},
+
+    pub const Options = struct {};
+
+    pub fn take(a: std.mem.Allocator, _: W.Scene, v: W.SceneView, _: Options) !Copied {
+        return .{ .nodes = try .copy(a, v.entities(), .empty), .kinds = try copied(a, v.kinds()), .types = try copied(a, v.types()) };
+    }
+};
 
 pub fn init(common: *Common, or_game: bool) Entities {
     const api = common.api.scene();
-    return .{ .common = common, .api = api, .arena = .init(common.a), .selection = api.selection(), .or_game = or_game };
+    return .{ .common = common, .api = api, .copying = .init(common.a, common.api), .selection = api.selection(), .or_game = or_game };
 }
 
 pub fn deinit(e: *Entities) void {
     e.letGo();
     e.picks.deinit(e.common.a);
     e.in_all.deinit(e.common.a);
-    e.arena.deinit();
+    e.copying.deinit();
     e.doing.deinit();
     e.problem.deinit();
 }
@@ -75,22 +76,8 @@ pub fn follow(e: *Entities, held: bool) void {
     e.sync();
     e.now = e.api.view();
     if (e.now.table == null) return;
-    defer e.look();
-    const changes = e.now.changes();
-    if (e.copies == changes) return;
-    // Games make and free things every frame, so limit the copies
-    const at = units.nanos(e.common.api);
-    if (e.copies != null and at -% e.copied_at < reread_ns) return;
-    e.copied_at = at;
-    _ = e.arena.reset(.retain_capacity);
-    e.nodes = .{};
-    e.kinds = &.{};
-    e.types = &.{};
-    const a = e.arena.allocator();
-    e.nodes = Nodes.copy(a, e.now.entities(), .empty) catch return;
-    e.kinds = (copied(a, e.now.kinds()) catch return);
-    e.types = (copied(a, e.now.types()) catch return);
-    e.copies = changes;
+    _ = e.copying.follow(.{});
+    e.look();
 }
 
 /// Makes the change an undo step.
@@ -174,11 +161,11 @@ pub fn isPicked(e: *const Entities, entity: W.EntityId) bool {
 }
 
 pub fn of(e: *const Entities, entity: W.EntityId) ?*const W.EntityInfo {
-    return e.nodes.of(entity);
+    return e.copying.now().nodes.of(entity);
 }
 
 pub fn isHidden(e: *const Entities, name: []const u8) bool {
-    for (e.types) |*x| if (std.mem.eql(u8, x.name.slice(), name)) return x.hidden;
+    for (e.copying.now().types) |*x| if (std.mem.eql(u8, x.name.slice(), name)) return x.hidden;
     return false;
 }
 

@@ -1759,6 +1759,53 @@ test "a panel's corner is along its top, or where it's docked, whose commands ar
     try testing.expectEqual(2, x.ran);
 }
 
+/// A number in its corner.
+const Cornered = struct {
+    value: f64 = 5,
+
+    fn build(x: *Cornered, ui: Ui.View) void {
+        ui.corner().with(.{ .width = 72 }).number("", x.value, .{ .max = 60 }, .init(x, set));
+        ui.text("Under it");
+    }
+
+    fn set(x: *Cornered, to: f64) void {
+        x.value = to;
+    }
+};
+
+test "a number in a docked panel's corner is typed with a click or Ctrl click" {
+    const Tools = @import("../widgets/Tools.zig");
+    for ([_]bool{ false, true }) |with_ctrl| {
+        var x: Cornered = .{};
+        var t: Test = undefined;
+        try t.init(&x, Cornered.build);
+        defer t.deinit();
+        t.p.docked = true;
+        for (0..12) |i| {
+            t.p.run();
+            t.s.mouse(.{ .x = Test.width - 30, .y = 185 });
+            if (with_ctrl) t.s.key(c.ImGuiMod_Ctrl, i == 3 or i == 4);
+            if (i == 3 or i == 4) t.s.button(.left, i == 3);
+            if (i == 8) c.ImGuiIO_AddInputCharactersUTF8(t.s.io, "12");
+            if (i == 9 or i == 10) t.s.key(c.ImGuiKey_Enter, i == 9);
+            t.s.begin(Test.width, Test.height, 1, 0.02);
+            defer t.s.end();
+            c.ImGui_SetNextWindowPos(.{ .x = 0, .y = 0 }, c.ImGuiCond_Always);
+            c.ImGui_SetNextWindowSize(.{ .x = Test.width, .y = Test.height }, c.ImGuiCond_Always);
+            _ = c.ImGui_Begin("Test", null, c.ImGuiWindowFlags_NoDecoration);
+            defer c.ImGui_End();
+            const w = &t.s.ui;
+            w.begin();
+            var tools: Tools = .within(w, .{ .x = 0, .y = 170, .w = Test.width, .h = 30 });
+            tools.end();
+            t.p.corner(&tools);
+            t.p.show(w, .{ .x = 0, .y = 0, .w = Test.width, .h = 160 });
+        }
+        t.p.run();
+        try testing.expectEqual(12, x.value);
+    }
+}
+
 /// Two stacked tables, or a button that opens a sheet.
 const Parted = struct {
     keys: [20]u64 = @splat(0),

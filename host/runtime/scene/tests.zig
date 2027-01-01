@@ -2017,6 +2017,11 @@ test "a list in what's live is filled where it's read, is as it was while a view
     try testing.expectEqualSlices(Spot, there, raw.spots.items());
     try testing.expectEqual(5, now.spots.items().len);
 
+    // Its list is a copy, so the next read doesn't change it
+    there = spots[0..2];
+    try testing.expectEqual(2, theirs.raw(e).?.spots.items().len);
+    try testing.expectEqualSlices(Spot, spots[0..7], raw.spots.items());
+
     // A panel has its own copy, even once it's gone from the scene
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -2168,6 +2173,49 @@ test "what's live stays there while a panel shows it, though it isn't looked at"
     t.scene.hide(kind, &.{e});
     for (0..8) |_| t.tick();
     try testing.expect(t.now(Health, b.health, e) == null);
+}
+
+test "tools list each thing once, by kind, without what's not drawn or not for players" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const scene = t.all(0);
+    var bodies: [4]u8 = undefined;
+    var all: [4]W.EntityId = undefined;
+    for (&bodies, &all) |*body, *to| to.* = scene.addEntity(handleOf(body));
+    const player, const other, const unsafe, const under = all;
+    const characters = scene.components(W.Character);
+    for (all[0..3]) |one| try characters.give(one, .{});
+    try scene.components(W.PlayerCharacter).give(player, .{});
+    try characters.give(under, .{});
+    try scene.components(W.Parent).give(under, .{ .entity = unsafe });
+    const unsafes = scene.components(W.NotForPlayers);
+    try unsafes.give(unsafe, .{ .isAllowed = true });
+
+    const listed = struct {
+        fn of(t_: *Test, options: W.ListOptions, want: []const W.EntityId) !void {
+            t_.tick();
+            const v = t_.view();
+            const got = v.listed(options);
+            try testing.expectEqual(want.len, got.len);
+            for (got, want) |*x, y| try testing.expectEqual(y, x.entity);
+            for (want) |y| try testing.expect(v.canList(y, options));
+        }
+    }.of;
+    try listed(&t, .{}, &.{ player, other });
+    try testing.expectEqualStrings("Wraith.PlayerCharacter", t.view().listed(.{})[0].component.slice());
+    try testing.expectEqualStrings("Characters", t.view().listed(.{})[1].group.slice());
+    try listed(&t, .{ .unsafe = .allowed }, &all);
+
+    const undrawn = scene.components(W.NotDrawn);
+    try undrawn.give(other, .{});
+    try listed(&t, .{}, &.{player});
+    try testing.expect(!t.view().canList(other, .{}));
+    try listed(&t, .{ .notDrawn = true }, &.{ player, other });
+    try undrawn.remove(other);
+    try unsafes.give(unsafe, .{});
+    try listed(&t, .{ .unsafe = .allowed }, &.{ player, other });
+    try listed(&t, .{ .unsafe = .all }, &all);
 }
 
 test "those with a component are found, whatever it is, without reading what's live" {

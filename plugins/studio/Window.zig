@@ -85,7 +85,7 @@ const io = @import("shared_builtin").io;
 
 pub fn create(a: std.mem.Allocator, api: W.Api, mover: *Mover, camera: *Camera, speed: *Speed, steps: *Steps, marks: *Marks, handles: *Handles) !*Window {
     const w = try a.create(Window);
-    w.* = .{ .a = a, .api = api, .mover = mover, .camera = camera, .speed = speed, .steps = steps, .marks = marks, .handles = handles, .commands = .{ .a = a, .api = api, .selection = .none, .flights = &mover.flights, .views = &w.views, .steps = steps, .actions = .init(a, api, steps), .changes = .{ .a = a, .api = api }, .keys = .init(a), .makings = .init(a) }, .views = .{ .a = a, .api = api, .flights = &mover.flights, .marks = marks, .handles = handles, .given = .{ .ctx = w, .tool = "studio", .toolOf = toolOf, .add = addCamera, .can_add = canAdd, .buttons = buttons, .pressed = pressed, .face = faceKeys, .commands = flying, .changes = keyChanges } }, .asking = .init(a) };
+    w.* = .{ .a = a, .api = api, .mover = mover, .camera = camera, .speed = speed, .steps = steps, .marks = marks, .handles = handles, .commands = .{ .a = a, .api = api, .selection = .none, .flights = &mover.flights, .views = &w.views, .steps = steps, .actions = .init(a, api, steps), .changes = .{ .a = a, .api = api }, .keys = .init(a), .makings = .init(a) }, .views = .{ .a = a, .api = api, .flights = &mover.flights, .marks = marks, .handles = handles, .given = .{ .ctx = w, .tool = "studio", .toolOf = toolOf, .add = addCamera, .can_add = canAdd, .buttons = buttons, .pressed = pressed, .frame = frameKeys, .commands = flying, .changes = keyChanges } }, .asking = .init(a) };
     return w;
 }
 
@@ -255,8 +255,8 @@ fn flying(ctx: *anyopaque, x: *Flight, ui: Ui.View) void {
     of(ctx).commands.flying(x, ui);
 }
 
-fn faceKeys(ctx: *anyopaque) []const Ui.Chord {
-    return of(ctx).commands.keys.now.face.slice();
+fn frameKeys(ctx: *anyopaque) []const Ui.Chord {
+    return of(ctx).commands.keys.now.frame.slice();
 }
 
 fn keyChanges(ctx: *anyopaque) u32 {
@@ -267,7 +267,9 @@ fn pressed(ctx: *anyopaque, x: *Flight, d: Ui.Draw) void {
     const w = of(ctx);
     const keys = &w.commands.keys.now;
     if (d.pressed(keys.orbit.slice())) x.goAround();
+    if (d.pressed(keys.frame.slice())) x.frame();
     if (d.pressed(keys.face.slice())) x.face();
+    if (d.pressed(keys.bring.slice())) x.bring();
     if (d.pressed(keys.duplicate.slice())) w.commands.duplicate();
     if (d.pressed(keys.delete.slice())) w.commands.delete();
     if (w.handles.up.load(.acquire)) gizmo.heed(w.handles, keys, d, isPressed);

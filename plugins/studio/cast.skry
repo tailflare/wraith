@@ -11,4 +11,7 @@ struct SceneList {
 
     /// Lists `NotForPlayers`, if the player allowed it.
     unsafe: bool = false,
+
+    /// Lists `NotDrawn`.
+    notDrawn: bool = false,
 }

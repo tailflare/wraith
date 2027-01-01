@@ -152,7 +152,9 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         ui.line();
     } else {
         ui.with(.{ .key = .from("focus"), .enabled = now.things and now.can_fly, .tip = .from("") }).command("Orbit this", x.keys.now.orbit.slice(), .init(x, focus));
-        ui.with(.{ .key = .from("face"), .enabled = now.things and now.can_fly }).command("Face this", x.keys.now.face.slice(), .init(x, face));
+        ui.with(.{ .key = .from("frame"), .enabled = now.things and now.can_fly }).command("Frame this", x.keys.now.frame.slice(), .init(x, frame));
+        ui.with(.{ .key = .from("face"), .enabled = now.things and now.can_fly }).command("Turn to this", x.keys.now.face.slice(), .init(x, face));
+        ui.with(.{ .key = .from("bring"), .enabled = now.things }).command("Move to camera", x.keys.now.bring.slice(), .init(x, bring));
         ui.line();
         ui.with(.{ .key = .from("parent"), .enabled = x.actions.now.above }).command("Select parent", &.{}, .init(&x.actions, Actions.pickParents));
     }
@@ -207,46 +209,13 @@ const Making = struct {
     fn run(m: *Making) void {
         const x = m.of;
         const scene = x.api.scene();
-        const e = scene.createNamed(m.name, x.newPlace()) catch |err| return std.log.warn("can't add {s}: {t}", .{ m.label, err });
+        const e = scene.createNamed(m.name, scene.newPlace()) catch |err| return std.log.warn("can't add {s}: {t}", .{ m.label, err });
         x.selection.set(@as([]const W.Pick, &.{.{ .entity = e }}));
         const title = std.fmt.allocPrint(x.a, "Add {s}", .{m.label}) catch return x.steps.did("Add");
         defer x.a.free(title);
         x.steps.did(title);
     }
 };
-
-/// Level, at the active pick, else the first character, else in front of the camera.
-fn newPlace(x: *Commands) W.Transform {
-    const scene = x.api.scene();
-    const v = scene.view();
-    if (v.table == null) return .{};
-    defer v.drop();
-    const picks = x.selection.all();
-    if (picks.len > 0) if (levelAt(scene, v, pose.topOf(scene, v, picks[picks.len - 1].entity))) |at| return at;
-    for (v.having(W.Character)) |one| if (levelAt(scene, v, one)) |at| return at;
-    return x.ahead();
-}
-
-/// Null for a camera, as things inside it can't be seen.
-fn levelAt(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?W.Transform {
-    if (pose.isCamera(v, entity)) return null;
-    const at = scene.components(W.Transform).read(v, entity) orelse return null;
-    return v.fromWraith(W.game_entity, .{ .position = v.toWraith(entity, at.*).position });
-}
-
-/// In front of the camera of the view last used, level.
-fn ahead(x: *Commands) W.Transform {
-    const scene = x.api.scene();
-    const v = scene.view();
-    if (v.table == null) return .{};
-    defer v.drop();
-    const camera = x.flights.now().camera() orelse return .{};
-    const from = v.toWraith(camera, (scene.components(W.Transform).read(v, camera) orelse return .{}).*);
-    return v.fromWraith(W.game_entity, .{ .position = from.position.add(from.rotation.normalize().rotate(.init(0, 0, metres_ahead))) });
-}
-
-/// Fits a whole person.
-const metres_ahead = 4;
 
 /// In place. Picks the copies.
 pub fn duplicate(x: *Commands) void {
@@ -261,7 +230,7 @@ pub fn duplicate(x: *Commands) void {
     var failed: usize = 0;
     for (tops) |top| {
         if (pose.isCamera(v, top)) continue;
-        const at: W.Transform = if (scene.components(W.Transform).read(v, top)) |t| t.* else x.ahead();
+        const at: W.Transform = if (scene.components(W.Transform).read(v, top)) |t| t.* else scene.newPlace();
         const copy = scene.duplicate(top, at) catch |err| {
             std.log.warn("can't duplicate entity {d}: {t}", .{ @backingInt(top), err });
             failed += 1;
@@ -329,8 +298,16 @@ pub fn focus(x: *Commands) void {
     x.flights.now().goAround();
 }
 
+fn frame(x: *Commands) void {
+    x.flights.now().frame();
+}
+
 fn face(x: *Commands) void {
     x.flights.now().face();
+}
+
+fn bring(x: *Commands) void {
+    x.flights.now().bring();
 }
 
 pub fn hasChanges(x: *const Commands) bool {

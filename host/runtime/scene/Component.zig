@@ -40,6 +40,8 @@ names_entities: bool,
 /// Parts belong to one entity.
 names_parts: bool,
 
+names_places: bool,
+
 /// It says what its entity is made from.
 is_made_from: bool,
 
@@ -180,12 +182,13 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .type = t,
         .checked = from.checked,
         .bridges = from.bridges,
-        .is_plain = dyn.copy.plain(u, t),
+        .is_plain = lists.len == 0 and dyn.copy.plain(u, t),
         .lists = lists,
         .can_be_live = can_be_live,
         .is_tight = isTight(u, variant, t),
         .names_entities = reaches(u, t, Field.isEntity, null),
         .names_parts = reaches(u, t, Field.isPart, null),
+        .names_places = reaches(u, t, Field.isPlace, null),
         .is_made_from = kind == .state and u.attribute(d.attributes, "Wraith.MadeFrom") != null,
         .name = d.name,
         .label = try Field.labelOf(a, u, d.attributes, d.name[if (std.mem.findScalarLast(u8, d.name, '.')) |at| at + 1 else 0..]),

@@ -33,6 +33,8 @@ const Drive = @import("Drive.zig");
 const EntityData = @import("EntityData.zig");
 const Scene = @import("Scene.zig");
 const Space = @import("Space.zig");
+const Spots = @import("Spots.zig");
+const placing = @import("placing.zig");
 const Stored = @import("Stored.zig");
 const Made = @import("Made.zig");
 const Making = @import("Making.zig");
@@ -276,18 +278,19 @@ pub const Handle = struct {
         };
     }
 
-    fn tableMaker(self: ?*anyopaque, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) callconv(.c) Skry.Owned {
+    fn tableMaker(self: ?*anyopaque, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe, change: Making.Maker.Change) callconv(.c) Skry.Owned {
         const h = given(self);
-        return h.makeBy(P, when, make_, free, describe) catch |err| {
+        return h.makeBy(P, when, make_, free, describe, change) catch |err| {
             if (err == error.OutOfMemory) h.of.say("out of memory to make {s}", .{h.component.name});
             make_.drop();
             free.drop();
             describe.drop();
+            change.drop();
             return .none;
         };
     }
 
-    fn makeBy(h: *Handle, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) error{ OutOfMemory, Closing, Failed }!Skry.Owned {
+    fn makeBy(h: *Handle, P: Skry.TypeId, when: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe, change: Making.Maker.Change) error{ OutOfMemory, Closing, Failed }!Skry.Owned {
         if (!h.component.is_made_from) {
             h.of.say("can't make {s}, it isn't state with MadeFrom", .{h.component.name});
             return error.Failed;
@@ -297,7 +300,7 @@ pub const Handle = struct {
             h.of.say("{s} can't be made in {s}, as its Pipeline has fields, so each round is only for them", .{ h.component.name, P.name.slice() });
             return error.Failed;
         }
-        return Making.Maker.create(h, at_.phase, at_.when, make_, free, describe);
+        return Making.Maker.create(h, at_.phase, at_.when, make_, free, describe, change);
     }
 
     fn tableShow(self: ?*anyopaque, ui: Ui.View, entities: skry.ConstSlice(W.EntityId), changed: Drawn.Changed) callconv(.c) void {
@@ -544,7 +547,7 @@ pub const Handle = struct {
         const c = &h.component;
         const s = h.of.scene;
         if (c.kind == .state or c.lists.len > 0) return rt.explain(h.of.things.tasks.runtime, error.Failed, "{s} {s}", .{ c.name, if (c.kind == .state) "is state, so set it instead" else "has lists, so map it instead" });
-        const to = Stored.create(s.a, c, h.at(value)) catch |err| return h.of.explained(entity, c.name, "", err);
+        const to = h.kind.hold(c, h.at(value)) catch |err| return h.of.explained(entity, c.name, "", err);
         defer to.unref();
         const x = h.giver() orelse (Reader.giving(h) catch null) orelse return h.of.explained(entity, c.name, "", error.OutOfMemory);
         s.lock.lock();
@@ -730,10 +733,11 @@ const Nothing = struct {
         return .none;
     }
 
-    fn maker(_: ?*anyopaque, _: Skry.TypeId, _: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe) callconv(.c) Skry.Owned {
+    fn maker(_: ?*anyopaque, _: Skry.TypeId, _: W.When, make_: Making.Maker.Make, free: Making.Maker.Free, describe: Making.Maker.Describe, change: Making.Maker.Change) callconv(.c) Skry.Owned {
         make_.drop();
         free.drop();
         describe.drop();
+        change.drop();
         return .none;
     }
 
@@ -874,10 +878,10 @@ pub fn query(p: *PluginScene, T: Skry.TypeId) W.Query(Skry.AnyValue) {
 pub const View = struct {
     of: *PluginScene,
 
-    /// Its epoch, which `changes` returns.
     epoch: u64,
 
-    listed: u64,
+    /// What `changes` returns.
+    version: u64,
 
     /// Memory for converted values and other results, until dropped.
     arena: std.heap.ArenaAllocator,
@@ -895,7 +899,7 @@ pub const View = struct {
     }
 
     pub fn changes(v: *View) u64 {
-        return v.listed;
+        return v.version;
     }
 
     pub fn entities(v: *View) skry.ConstSlice(W.EntityInfo) {
@@ -924,6 +928,18 @@ pub const View = struct {
         v.lock.lock();
         defer v.lock.unlock();
         return v.of.scene.having(v.arena.allocator(), component) catch return &.{};
+    }
+
+    pub fn listed(v: *View, options: W.ListOptions) []const W.ListedEntity {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return v.of.scene.listedFor(v.arena.allocator(), options) catch return &.{};
+    }
+
+    pub fn canList(v: *View, entity: W.EntityId, options: W.ListOptions) bool {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return v.of.scene.canList(v.arena.allocator(), entity, options) catch false;
     }
 
     pub fn has(v: *View, T: Skry.TypeId, entity: W.EntityId) bool {
@@ -973,6 +989,20 @@ pub const View = struct {
         return v.of.scene.worldOf(v.arena.allocator(), entity);
     }
 
+    pub fn places(v: *View, entity: W.EntityId) []const W.PlaceInfo {
+        return placing.listed(v.of, .from(v), v.arena.allocator(), &v.lock, entity) catch return &.{};
+    }
+
+    pub fn havingPlaces(v: *View) []const W.EntityId {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return placing.having(v.of.scene, v.arena.allocator()) catch return &.{};
+    }
+
+    pub fn whereIs(v: *View, entity: W.EntityId, place: W.Place) ?W.Transform {
+        return placing.whereIs(v.of, .from(v), .then, entity, place);
+    }
+
     pub fn toWraith(v: *View, entity: W.EntityId, place: W.Transform) W.Transform {
         return Space.toWraith(v.worldOf(entity), place);
     }
@@ -994,7 +1024,7 @@ pub fn view(p: *PluginScene) W.SceneView {
         p.say("out of memory to view the scene", .{});
         return .none;
     };
-    v.* = .{ .of = p, .epoch = epoch, .listed = p.scene.listed.load(.acquire), .arena = v.arena };
+    v.* = .{ .of = p, .epoch = epoch, .version = p.scene.listed.load(.acquire), .arena = v.arena };
     return .from(v);
 }
 
@@ -1197,6 +1227,34 @@ pub fn readIn(p: *PluginScene, P: Skry.TypeId, when: W.When) Skry.Owned {
         if (err == error.OutOfMemory) p.say("out of memory to read the scene in {s}", .{P.name.slice()});
         return .none;
     };
+}
+
+pub fn newPlace(p: *PluginScene) W.Transform {
+    return Spots.place(p);
+}
+
+pub fn newPlaceAsync(p: *PluginScene) Skry.Promise(W.Transform) {
+    return Spots.placeLater(p);
+}
+
+pub fn freeSpot(p: *PluginScene, search: W.SpotSearch) ?Vec3d {
+    return Spots.free(p.scene, search);
+}
+
+pub fn findsSpots(p: *PluginScene, by: Spots.Find) Skry.Owned {
+    return Spots.create(p.things, p.scene, by) catch |err| {
+        if (err == error.OutOfMemory) p.say("out of memory to find free spots", .{});
+        by.drop();
+        return .none;
+    };
+}
+
+pub fn movePlace(p: *PluginScene, entity: W.EntityId, place: W.PartId, at: W.Transform) Error!void {
+    return p.said(entity, "", "", placing.move(p, entity, place, at));
+}
+
+pub fn whereIs(p: *PluginScene, entity: W.EntityId, place: W.Place) ?W.Transform {
+    return placing.whereNow(p, entity, place);
 }
 
 pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {

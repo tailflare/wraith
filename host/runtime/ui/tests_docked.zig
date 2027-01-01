@@ -565,7 +565,7 @@ test "a tool that takes them has the panels plugins add, and their views of what
     try until(&x, @as(u32, 2), Adds.isOpen);
     x.asks.store(.open_other, .release);
     try until(&x, @as(u32, 3), Adds.isOpen);
-    try testing.expectEqual(4, x.shown.load(.acquire));
+    try reaches(&x.shown, 4);
 
     // The plugin can take its view back
     x.bytes.drop();

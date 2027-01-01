@@ -139,19 +139,6 @@ pub const Owners = struct {
     }
 };
 
-/// `NotForPlayers` entities to leave out.
-pub const LeftOut = enum(u8) { nothing, not_allowed, all };
-
-/// Includes what it's under.
-pub fn isLeftOut(scene: W.Scene, view: W.SceneView, entity: W.EntityId, which: LeftOut) bool {
-    if (which == .nothing) return false;
-    var all: Owners = .{ .scene = scene, .view = view, .at = entity };
-    while (all.next()) |one| if (scene.components(W.NotForPlayers).read(view, one)) |tag| {
-        if (which == .all or !tag.isAllowed) return true;
-    }
-    return false;
-}
-
 /// The closest parent of `id` in its entity that can be posed.
 pub fn parentOf(bones: []const W.Bone, id: W.PartId) ?W.PartId {
     const i = indexOf(bones, id) orelse return null;
@@ -159,7 +146,14 @@ pub fn parentOf(bones: []const W.Bone, id: W.PartId) ?W.PartId {
     return if (on >= i or bones[on].copies.get() != null) null else bones[on].id;
 }
 
-/// Valid until `view` is dropped, like everything below.
+/// The picked `Place`. Valid until `view` is dropped, like everything below.
+pub fn placeOf(view: W.SceneView, pick: W.Pick) ?*const W.PlaceInfo {
+    const id = pick.part.get() orelse return null;
+    return for (view.places(pick.entity)) |*x| {
+        if (x.part == id) break x;
+    } else null;
+}
+
 pub fn bonesOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId) []const W.Bone {
     return if (scene.components(W.Skeleton).read(view, entity)) |x| x.bones.slice() else &.{};
 }

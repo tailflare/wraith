@@ -379,6 +379,13 @@ pub fn isEntity(u: *const Unit, t: Unit.TypeId) bool {
     };
 }
 
+pub fn isPlace(u: *const Unit, t: Unit.TypeId) bool {
+    return switch (u.resolved(t)) {
+        .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.Place"),
+        else => false,
+    };
+}
+
 pub fn isPart(u: *const Unit, t: Unit.TypeId) bool {
     return switch (u.resolved(t)) {
         .decl => |d| std.mem.eql(u8, u.decl(d).name, "Wraith.PartId"),

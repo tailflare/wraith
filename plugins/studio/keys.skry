@@ -12,8 +12,14 @@ namespace Wraith.Studio;
     /// Orbits where the selection is now.
     [Label("Orbit selection"), Key("F")] orbit: []const Ui.Chord,
 
+    /// Turns and moves the camera to see the whole selection.
+    [Label("Frame selection"), Key("G")] frame: []const Ui.Chord,
+
     /// Turns the camera to the selection, without moving it.
-    [Label("Face selection"), Key("G")] face: []const Ui.Chord,
+    [Label("Turn to selection"), Key("Ctrl+G")] face: []const Ui.Chord,
+
+    /// Moves the selection to where the camera looks.
+    [Label("Move selection to camera"), Key("Shift+G")] bring: []const Ui.Chord,
 
     [Label("Duplicate"), Key("Ctrl+D")] duplicate: []const Ui.Chord,
     [Label("Delete"), Key("Delete")] delete: []const Ui.Chord,

@@ -14,12 +14,20 @@ struct Transform {
 [Component(cached), Icon("person-standing"), Listed("Characters"), Order(-1)]
 struct Character;
 
+/// The player's own character, or their mount.
+[Component(cached), Icon("person-standing"), Label("Character"), Listed("Characters"), Order(-2)]
+struct PlayerCharacter;
+
 /// Left out of tools for players, with everything under it, as changing it isn't safe.
 [Component(cached), Icon("shield"), Label("Not for players"), Hidden]
 struct NotForPlayers {
     /// The player turned off its protection, so tools can list it if asked.
     isAllowed: bool = false,
 }
+
+/// The game isn't drawing it, so tools don't list it. Not for things the player hid.
+[Component(cached), Icon("eye-off"), Label("Not drawn"), Hidden]
+struct NotDrawn;
 
 /// The game freed its object, and may make it again. See `Scene.detachHandle`.
 [Component(cached), Icon("unplug"), Hidden]

@@ -236,6 +236,10 @@ fn read(p: *Details) !void {
         // A place is only read once it's asked for
         if (!pose.isCamera(v, held.entity) and scene.components(W.Transform).read(v, held.entity) != null) try placed.append(a, held.entity);
     }
+    // Show what a picked `Place` belongs to
+    for (p.picks) |pick| if (pose.placeOf(v, pick) != null and std.mem.findScalar(W.EntityId, placed.items, pick.entity) == null) {
+        if (scene.components(W.Transform).read(v, pick.entity) != null) try placed.append(a, pick.entity);
+    }
     p.placed = placed.items;
     p.tops = try entitiesOf(a, tops);
     if (p.tops.len == 1) if (scene.components(W.NotMade).read(v, p.tops[0])) |x| {

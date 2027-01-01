@@ -26,7 +26,13 @@ pub const Created = struct {
     kind: *Scene.Kind,
 
     /// Null if it has no object of ours to free.
-    made: ?struct { from: *Stored, by: *Maker } = null,
+    made: ?struct {
+        from: *Stored,
+        by: *Maker,
+
+        /// Its maker couldn't change it, so make it again.
+        must_go: bool = false,
+    } = null,
 
     /// The value that failed, so it isn't tried again.
     tried: ?*Stored = null,
@@ -79,11 +85,13 @@ pub const Maker = struct {
     pub const Make = PluginScene.Taken("maker", 2);
     pub const Free = PluginScene.Taken("maker", 3);
     pub const Describe = PluginScene.Taken("maker", 4);
+    pub const Change = PluginScene.Taken("maker", 5);
 
     const Given = struct {
         make: Make,
         free: Free,
         describe: Describe,
+        change: Change,
 
         pub fn makeOne(g: Given, entity: W.EntityId, from: *const anyopaque, at: W.Transform) W.SceneError.Error!?W.GameHandle {
             return skry.idiom(g.make.table.?.call(g.make.self, entity, @ptrCast(from), at));
@@ -91,6 +99,10 @@ pub const Maker = struct {
 
         pub fn freeOne(g: Given, handle: W.GameHandle) void {
             g.free.table.?.call(g.free.self, handle);
+        }
+
+        pub fn changeOne(g: Given, entity: W.EntityId, from: *const anyopaque) bool {
+            return g.change.table.?.call(g.change.self, entity, @ptrCast(from));
         }
 
         pub fn call(g: Given, args: struct { *Describing }) void {
@@ -101,11 +113,12 @@ pub const Maker = struct {
             g.make.drop();
             g.free.drop();
             g.describe.drop();
+            g.change.drop();
         }
     };
 
     /// Takes ownership of the functions on success.
-    pub fn create(handle: *const PluginScene.Handle, phase: *Phases.Phase, when: W.When, make_: Make, free_: Free, describe: Describe) error{ OutOfMemory, Closing }!Skry.Owned {
+    pub fn create(handle: *const PluginScene.Handle, phase: *Phases.Phase, when: W.When, make_: Make, free_: Free, describe: Describe, change_: Change) error{ OutOfMemory, Closing }!Skry.Owned {
         const things = handle.of.things;
         const s = handle.of.scene;
         const m = try s.a.create(Maker);
@@ -117,7 +130,7 @@ pub const Maker = struct {
             .handle = handle,
             .phase = phase,
             .when = when,
-            .given = .init(things, .{ .make = make_, .free = free_, .describe = describe }),
+            .given = .init(things, .{ .make = make_, .free = free_, .describe = describe, .change = change_ }),
         };
         errdefer m.given.forget();
         // Nothing is asked of it until it's in the list
@@ -154,6 +167,7 @@ pub const Maker = struct {
         defer m.given.leave();
         while (m.next()) |job| switch (job) {
             .free => |x| m.free(x),
+            .change => |x| m.change(x) catch m.scene.log.print(.err, m.thing.things.id, "out of memory to change {s}", .{m.kind.name}),
             .make => |x| m.make(x) catch m.scene.log.print(.err, m.thing.things.id, "out of memory to make {s}", .{m.kind.name}),
         };
     }
@@ -161,6 +175,9 @@ pub const Maker = struct {
     const Job = union(enum) {
         free: Gone,
         make: Making,
+
+        /// Updates what was made in place.
+        change: Making,
     };
 
     /// Holds a reference to `from`.
@@ -174,8 +191,12 @@ pub const Maker = struct {
         for (s.created.keys(), s.created.values()) |e, *x| {
             if (x.kind != m.kind or !s.tree.has(e)) continue;
             const from = m.kind.values.get(e);
-            if (x.made) |made| {
+            if (x.made) |*made| {
                 if (made.by != m or (!m.leaving and (from == null or Stored.same(made.from, from)))) continue;
+                if (!m.leaving and !made.must_go and m.given.func.change.table != null) {
+                    from.?.ref();
+                    return .{ .change = .{ .entity = e, .from = from.?, .at = x.at } };
+                }
                 const key = s.takeKey(e);
                 s.loseObject(e);
                 return .{ .free = .{ .entity = e, .key = key orelse continue } };
@@ -215,6 +236,34 @@ pub const Maker = struct {
             return m.fail(x, if (why.len > 0) why else @errorName(err));
         };
         return m.attach(x, made orelse return);
+    }
+
+    fn change(m: *Maker, x: Making) error{OutOfMemory}!void {
+        const s = m.scene;
+        const is_changed = blk: {
+            errdefer m.changed(x, false);
+            const room = try s.scratch.take();
+            defer s.scratch.give(room);
+            const value = try x.from.as(room.arena.allocator(), &m.handle.component) orelse break :blk false;
+            break :blk m.given.invokeMethod("changeOne", .{ x.entity, value.ptr });
+        };
+        m.changed(x, is_changed);
+    }
+
+    /// Takes the reference in `x`.
+    fn changed(m: *Maker, x: Making, is_changed: bool) void {
+        m.scene.lock.lock();
+        defer m.scene.lock.unlock();
+        if (m.scene.created.getPtr(x.entity)) |one| if (one.made) |*made| if (made.by == m) {
+            if (!is_changed) {
+                made.must_go = true;
+            } else {
+                made.from.unref();
+                made.from = x.from;
+                return;
+            }
+        }
+        x.from.unref();
     }
 
     fn attach(m: *Maker, x: Making, handle: W.GameHandle) error{OutOfMemory}!void {

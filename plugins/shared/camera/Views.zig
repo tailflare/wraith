@@ -34,8 +34,8 @@ pub const Given = struct {
     /// Handles keys pressed over the picture of `x`.
     pressed: *const fn (ctx: *anyopaque, x: *Flight, d: Ui.Draw) void,
 
-    /// The keys that face the selection.
-    face: *const fn (ctx: *anyopaque) []const Ui.Chord,
+    /// The keys that frame the selection.
+    frame: *const fn (ctx: *anyopaque) []const Ui.Chord,
 
     /// Adds a camera like `x`'s for it to show. Null if the tool can't.
     add: ?*const fn (ctx: *anyopaque, x: *Flight) void = null,
@@ -224,7 +224,7 @@ const View = struct {
         v.live.drawings(top.with(.{ .key = .from("shown"), .icon = .from("eye"), .tip = .from("What to draw in the picture") }).menu("Shown"));
         if (is_up) gizmo.axisButtons(x.handles, ui.with(.{ .key = .from("axes") }).over(.bottomLeft).row());
         const line = both.with(.{ .key = .from("camera"), .padding = 6, .spacing = 8 }).flow();
-        Strip.build(v.flight, a, line, g.face(g.ctx));
+        Strip.build(v.flight, a, line, g.frame(g.ctx));
         if (g.commands) |commands| commands(g.ctx, v.flight, line);
     }
 
@@ -263,6 +263,7 @@ const View = struct {
         const x = v.of;
         var mouse = shown.mouse;
         x.marks.ctrl.store(mouse.ctrl, .release);
+        if (shown.size.x > 0 and shown.size.y > 0) v.flight.shape.store(shown.size.x / shown.size.y, .release);
         if (x.marks.picking.load(.acquire) and d.pressed(lib_view.keys.fixed("Escape").slice())) x.marks.setPicking(false);
         // The same keys fly the camera
         if (!x.api.windows().mouse().buttons.right) x.given.pressed(x.given.ctx, v.flight, d);

@@ -10,17 +10,17 @@ const W = wraith.Wraith;
 pub const pin_tip = "Pinned stays where it is. Unpinned follows the game from there";
 pub const reset_tip = "Reset to how the game has it";
 
-/// Always as high. `face_keys` face the selection. Its text is in `a`.
-pub fn build(x: *Flight, a: std.mem.Allocator, ui: Ui.View, face_keys: []const Ui.Chord) void {
+/// Always the same height. `frame_keys` frame the selection. Its text is in `a`.
+pub fn build(x: *Flight, a: std.mem.Allocator, ui: Ui.View, frame_keys: []const Ui.Chord) void {
     const active = x.camera();
     const can = x.isPossible();
     ui.with(.{ .key = .from("who"), .width = 92, .icon = .from("video"), .cut = true, .tone = if (x.state() == .game) .soft else .warning }).text(if (!can) "Can't move" else said(x));
     fly(x, ui, can);
     modes(x, ui, can);
     const has_picks = x.of.hasPicks();
-    const turns = "Turn to the selection from here";
-    const tip = if (has_picks) lib_view.keys.tipped(a, turns, face_keys) catch turns else "Select something to face first";
-    ui.with(.{ .key = .from("face"), .enabled = can and has_picks, .icon = .from("scan-eye"), .marked = true, .tip = .from(tip) }).button("Face selected", .init(x, Flight.face));
+    const tip = if (has_picks) tipOf(a, frame_keys) catch "" else "Select something to frame first";
+    ui.with(.{ .key = .from("frame"), .enabled = can and has_picks, .icon = .from("focus"), .marked = true, .tip = .from(tip) }).button("Frame selected", .init(x, frame));
+    ui.with(.{ .key = .from("bring"), .enabled = has_picks, .icon = .from("import"), .tip = .from(if (has_picks) "Move the selection to the camera" else "Select something to move to the camera first") }).button("", .init(x, Flight.bring));
     const entity = active orelse return;
     const pinned = x.of.pinned(&.{entity});
     ui.with(.{ .key = .from("pin"), .icon = .from("pin"), .on = pinned orelse false, .enabled = pinned != null, .tip = .from(pin_tip) }).button("", .init(x, togglePin));
@@ -79,6 +79,15 @@ fn togglePin(x: *Flight) void {
 pub fn reset(x: *Flight) void {
     x.of.reset(&.{x.camera() orelse return});
     x.of.steps.did("Reset camera");
+}
+
+fn tipOf(a: std.mem.Allocator, frame_keys: []const Ui.Chord) error{OutOfMemory}![]const u8 {
+    const frames = try lib_view.keys.tipped(a, "Turn and move to see the whole selection", frame_keys);
+    return std.fmt.allocPrint(a, "{s}. Hold [[key:Ctrl]] to only turn", .{frames});
+}
+
+fn frame(x: *Flight) void {
+    if (x.of.api.input().mods().ctrl) x.face() else x.frame();
 }
 
 fn select(x: *Flight) void {

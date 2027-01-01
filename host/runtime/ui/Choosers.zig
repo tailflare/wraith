@@ -3,6 +3,7 @@
 const std = @import("std");
 const os = @import("lib_os");
 const math = @import("lib_math");
+const memory = @import("lib_memory");
 const usage = @import("lib_usage");
 const ranking = @import("lib_view").ranking;
 const Text = @import("lib_view").Text;
@@ -42,6 +43,10 @@ const Item = struct {
     detail: []const u8,
     about: []const u8,
     number: []const u8,
+
+    /// The number in brackets.
+    bracketed: []const u8,
+
     picture: u64,
 };
 
@@ -51,6 +56,10 @@ const Row = struct {
     kind: u32,
     groups: []const []const u8,
     items: std.ArrayList(Item) = .empty,
+
+    /// From `items`, if there are several.
+    versions: []const skry.String = &.{},
+
     is_minor: bool,
 
     /// The text searched, in lower case.
@@ -131,6 +140,11 @@ pub const Chooser = struct {
 
     recent: Saved = .{ .part = "recent" },
 
+    /// Reused, as each row needs some on every build.
+    tiles: memory.Pool(Tile),
+
+    presses: memory.Pool(Press),
+
     fn create(things: *Things, options: W.ChooserOptions, picked: Picked, load: PictureCache.Load) error{ OutOfMemory, Closing }!*Chooser {
         const c = try gpa.create(Chooser);
         errdefer gpa.destroy(c);
@@ -147,6 +161,8 @@ pub const Chooser = struct {
             .size = .{ .x = @floatFromInt(options.size.width), .y = @floatFromInt(options.size.height) },
             .arena = .init(gpa),
             .said = .init(gpa),
+            .tiles = .init(gpa),
+            .presses = .init(gpa),
         };
         errdefer c.picked.forget();
         for ([_]*Saved{ &c.starred, &c.recent }) |s| s.read(c);
@@ -177,6 +193,8 @@ pub const Chooser = struct {
         c.text.deinit();
         c.said.deinit();
         c.arena.deinit();
+        c.tiles.deinit();
+        c.presses.deinit();
         gpa.free(c.key);
         gpa.free(c.hint);
         gpa.destroy(c);
@@ -280,6 +298,7 @@ pub const Chooser = struct {
                 .detail = try a.dupe(u8, from.detail.slice()),
                 .about = try a.dupe(u8, from.about.slice()),
                 .number = try a.dupe(u8, from.number.slice()),
+                .bracketed = try std.fmt.allocPrint(a, "({s})", .{from.number.slice()}),
                 .picture = from.picture,
             };
             try row.items.append(a, item);
@@ -297,6 +316,10 @@ pub const Chooser = struct {
         for (c.rows.items) |*row| {
             row.is_minor = row.is_minor and !only_minor;
             _ = std.ascii.lowerString(row.words.items, row.words.items);
+            if (row.items.items.len < 2) continue;
+            const versions = try a.alloc(skry.String, row.items.items.len);
+            for (versions, row.items.items) |*to, *one| to.* = .from(one.version);
+            row.versions = versions;
         }
         c.counts = try a.alloc(u32, c.kinds.items.len);
         if (c.left.of(title)) |left| try c.goOn(left);
@@ -521,18 +544,9 @@ pub const Chooser = struct {
         if (item.about.len > 0 or item.number.len > 0) {
             const under = said.with(.{ .spacing = 6 }).row();
             if (item.about.len > 0) under.with(.{ .cut = true, .size = .small, .tone = .quiet }).text(item.about);
-            if (item.number.len > 0) {
-                const number = std.fmt.allocPrint(gpa, "({s})", .{item.number}) catch return;
-                defer gpa.free(number);
-                under.with(.{ .size = .small, .tone = .quiet }).text(number);
-            }
+            if (item.number.len > 0) under.with(.{ .size = .small, .tone = .quiet }).text(item.bracketed);
         }
-        if (row.items.items.len > 1) {
-            const versions = gpa.alloc(skry.String, row.items.items.len) catch return;
-            defer gpa.free(versions);
-            for (versions, row.items.items) |*to, one| to.* = .from(one.version);
-            ui.with(.{ .size = .small, .on = picked_at != null }).choice("", versions, @intCast(picked_at orelse 0), c.versionPick(at));
-        }
+        if (row.versions.len > 0) ui.with(.{ .size = .small, .on = picked_at != null }).choice("", row.versions, @intCast(picked_at orelse 0), c.versionPick(at));
         if (item.detail.len > 0) ui.with(.{ .size = .small, .tone = .quiet }).text(item.detail);
         const is_starred = c.starred.at(row.key) != null;
         ui.with(.{ .size = .small, .icon = .from("star"), .on = is_starred, .tip = .from(if (is_starred) "Remove the star" else "Star") }).button("", c.press(star, at));
@@ -546,7 +560,7 @@ pub const Chooser = struct {
         len: u8,
 
         fn make(c: *Chooser, key: u64, name: []const u8) ?*Tile {
-            const t = gpa.create(Tile) catch return null;
+            const t = c.tiles.take() catch return null;
             const len = if (name.len == 0) 0 else @min(std.unicode.utf8ByteSequenceLength(name[0]) catch 0, name.len);
             t.* = .{ .c = c, .key = key, .start = undefined, .len = @intCast(len) };
             @memcpy(t.start[0..len], name[0..len]);
@@ -555,8 +569,9 @@ pub const Chooser = struct {
         }
 
         fn drop(t: *Tile) void {
-            t.c.thing.unref();
-            gpa.destroy(t);
+            const c = t.c;
+            c.tiles.give(t);
+            c.thing.unref();
         }
 
         fn draw(t: *Tile, d: Ui.Draw, size: Vec2f) void {
@@ -670,46 +685,51 @@ pub const Chooser = struct {
         return c;
     }
 
+    /// Calls `func` with `value`, and the pick if it's a choice.
+    const Press = struct {
+        c: *Chooser,
+        func: *const fn (c: *Chooser, value: u64, picked: u32) void,
+        value: u64,
+
+        fn make(c: *Chooser, func: *const fn (c: *Chooser, value: u64, picked: u32) void, value: u64) ?*Press {
+            const h = c.presses.take() catch return null;
+            h.* = .{ .c = c, .func = func, .value = value };
+            c.thing.ref();
+            return h;
+        }
+
+        fn run(h: *Press) void {
+            h.func(h.c, h.value, 0);
+        }
+
+        fn pick(h: *Press, picked: u32) void {
+            h.func(h.c, h.value, picked);
+        }
+
+        fn drop(h: *Press) void {
+            const c = h.c;
+            c.presses.give(h);
+            c.thing.unref();
+        }
+    };
+
     fn versionPick(c: *Chooser, at: u32) Given("choice", 4) {
-        const Held = struct {
-            c: *Chooser,
-            at: u32,
+        return .owned(Press.make(c, pickVersion, at) orelse return .none, Press.pick, Press.drop);
+    }
 
-            fn run(h: *@This(), version: u32) void {
-                if (h.at >= h.c.rows.items.len) return;
-                const items = h.c.rows.items[h.at].items.items;
-                if (version < items.len) h.c.choose(items[version].id);
-            }
-
-            fn drop(h: *@This()) void {
-                h.c.thing.unref();
-                gpa.destroy(h);
-            }
-        };
-        const h = gpa.create(Held) catch return .none;
-        h.* = .{ .c = c, .at = at };
-        c.thing.ref();
-        return .owned(h, Held.run, Held.drop);
+    fn pickVersion(c: *Chooser, at: u64, version: u32) void {
+        if (at >= c.rows.items.len) return;
+        const items = c.rows.items[@intCast(at)].items.items;
+        if (version < items.len) c.choose(items[version].id);
     }
 
     fn press(c: *Chooser, comptime func: fn (c: *Chooser, value: u64) void, value: u64) Given("button", 2) {
-        const Held = struct {
-            c: *Chooser,
-            value: u64,
-
-            fn run(h: *@This()) void {
-                func(h.c, h.value);
+        const call = struct {
+            fn call(x: *Chooser, of: u64, _: u32) void {
+                func(x, of);
             }
-
-            fn drop(h: *@This()) void {
-                h.c.thing.unref();
-                gpa.destroy(h);
-            }
-        };
-        const h = gpa.create(Held) catch return .none;
-        h.* = .{ .c = c, .value = value };
-        c.thing.ref();
-        return .owned(h, Held.run, Held.drop);
+        }.call;
+        return .owned(Press.make(c, call, value) orelse return .none, Press.run, Press.drop);
     }
 };
 

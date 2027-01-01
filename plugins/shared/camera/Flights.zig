@@ -4,6 +4,7 @@ const std = @import("std");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Flight = @import("Flight.zig");
+const framing = @import("framing.zig");
 const Steps = @import("../Steps.zig");
 const pose = @import("../scene/pose.zig");
 const W = wraith.Wraith;
@@ -21,7 +22,22 @@ pub const Around = union(enum) {
 };
 
 /// For the game's thread.
-const Ask = struct { flight: *Flight, around: Around, only_turns: bool = false };
+const Ask = struct { flight: *Flight, around: Around, how: enum { orbits, turns, frames, brings } = .orbits };
+
+/// The size framed around a bone or a place, in metres.
+const around_part = 0.15;
+
+/// The size framed around an entity without a box, in metres.
+const around_entity = 0.5;
+
+/// The farthest that moved things can be, as a multiple of the framed distance.
+const furthest = 3;
+
+/// Tried in turn until it fits in the picture.
+const further = [_]f64{ 1, 1.25, 1.5, 2, 2.5, furthest };
+
+/// In radians, if the game doesn't say.
+const usual_fov = std.math.degreesToRadians(50);
 
 a: std.mem.Allocator,
 api: W.Api,
@@ -272,20 +288,114 @@ fn tick(m: *Flights) void {
         defer m.asked = null;
         break :asked m.asked orelse return;
     };
-    const at = at: {
-        const v = m.api.scene().view();
-        if (v.table == null) return;
-        defer v.drop();
-        break :at m.middle(v, it.around) orelse return;
-    };
+    const v = m.api.scene().view();
+    if (v.table == null) return;
+    defer v.drop();
+    if (it.how == .brings) return m.bring(v, it.flight) catch |err| std.log.warn("can't move it to the camera: {t}", .{err});
+    const at = m.middle(v, it.around) orelse return;
+    const box = if (it.how == .frames) m.boxOfPicks(v) else undefined;
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     const control = it.flight.control;
     if (control.table == null) return;
-    if (it.only_turns) return control.face(at);
-    // So it turns, even if it orbited something else
-    control.orbit(null);
-    control.orbit(.{ .at = at });
+    switch (it.how) {
+        .turns => control.face(at),
+        .frames => {
+            const to = m.framed(v, it.flight, box) orelse return control.face(at);
+            control.orbit(null);
+            control.goTo(to);
+        },
+        .orbits => {
+            // So it turns even while orbiting something else
+            control.orbit(null);
+            control.orbit(.{ .at = at });
+        },
+        .brings => unreachable,
+    }
+}
+
+/// Moves the selection in front of the camera as one. Things with a box stand on the nearest visible floor, if it's near enough.
+fn bring(m: *Flights, v: W.SceneView, x: *const Flight) !void {
+    const scene = m.api.scene();
+    const seen = m.seenBy(v, x) orelse return;
+    var box: framing.Box = .{};
+    var wholes: std.ArrayList(W.EntityId) = .empty;
+    defer wholes.deinit(m.a);
+    var parts: std.ArrayList(W.Pick) = .empty;
+    defer parts.deinit(m.a);
+    for (m.selection.all()) |pick| {
+        if (pick.entity == W.game_entity or m.cameras.raw(pick.entity) != null) continue;
+        if (pose.placeOf(v, pick) != null) {
+            try parts.append(m.a, pick);
+            m.addTo(&box, v, pick);
+            continue;
+        }
+        // Bones move their whole character
+        const whole = pose.topOf(scene, v, pick.entity);
+        if (!m.places.canSet(whole) or std.mem.findScalar(W.EntityId, wholes.items, whole) != null) continue;
+        try wholes.append(m.a, whole);
+        m.addTo(&box, v, .{ .entity = whole });
+    }
+    const middle_now = box.middle() orelse return;
+    const way = framing.ahead(seen.view, box, seen.fov, seen.shape) orelse return;
+    const floating = seen.view.position.add(way).sub(middle_now);
+
+    var base = middle_now;
+    var stands = false;
+    for (wholes.items) |one| {
+        if (m.boxes.raw(one) == null) continue;
+        const low = v.toWraith(one, m.places.raw(one) orelse continue).position.y;
+        base.y = if (stands) @min(base.y, low) else low;
+        stands = true;
+    }
+    const by = if (!stands) floating else for (further) |times| {
+        const to = seen.view.position.add(way.scale(times)).sub(middle_now);
+        const stood = standing(scene, v, seen, base, to, furthest * way.length(), wholes.items) orelse break floating;
+        if (middle_now.add(stood).distance(seen.view.position) > furthest * way.length()) continue;
+        const reaches = framing.filled(seen.view, box.movedBy(stood), seen.fov, seen.shape) orelse continue;
+        if (@max(reaches[0], reaches[1]) <= 1) break stood;
+    } else standing(scene, v, seen, base, floating, 1, wholes.items) orelse floating;
+
+    for (wholes.items) |one| try m.places.set(one, movedBy(v, one, m.places.raw(one) orelse continue, by));
+    for (parts.items) |pick| {
+        const place = pose.placeOf(v, pick) orelse continue;
+        // It moves with what it's beside
+        if (std.mem.findScalar(W.EntityId, wholes.items, place.place.on.get() orelse pick.entity) != null) continue;
+        try scene.movePlace(pick.entity, place.part, movedBy(v, pick.entity, place.at, by));
+    }
+    m.api.history().step("Move to camera");
+}
+
+/// How far to move `base` for a free spot near `base + by`, which is in front of the camera.
+fn standing(scene: W.Scene, v: W.SceneView, seen: Seen, base: Vec3d, by: Vec3d, below: f64, moving: []const W.EntityId) ?Vec3d {
+    const near = v.fromWraith(W.game_entity, .{ .position = base.add(by) }).position;
+    const from = v.fromWraith(W.game_entity, .{ .position = seen.view.position }).position;
+    const spot = scene.freeSpot(.{ .near = near, .from = .from(from), .below = below, .moving = .from(moving) }) orelse return null;
+    return v.toWraith(W.game_entity, .{ .position = spot }).position.sub(base);
+}
+
+/// `by` is in Wraith's space.
+fn movedBy(v: W.SceneView, entity: W.EntityId, at: W.Transform, by: Vec3d) W.Transform {
+    var there = v.toWraith(entity, at);
+    there.position = there.position.add(by);
+    var to = at;
+    to.position = v.fromWraith(entity, there).position;
+    return to;
+}
+
+const Seen = struct { view: W.CameraView, fov: f64, shape: f64 };
+
+/// How `x`'s camera sees now, or will once it arrives.
+fn seenBy(m: *const Flights, v: W.SceneView, x: *const Flight) ?Seen {
+    const entity = x.camera() orelse return null;
+    const view = x.control.target() orelse Flight.viewOf(v, entity, m.places.raw(entity) orelse return null);
+    const lens_fov = if (m.cameras.raw(entity)) |lens| lens.fov else 0;
+    return .{ .view = view, .fov = view.fov.get() orelse if (lens_fov > 0) lens_fov else usual_fov, .shape = x.shape.load(.acquire) };
+}
+
+fn framed(m: *const Flights, v: W.SceneView, x: *const Flight, box: framing.Box) ?W.CameraView {
+    const seen = m.seenBy(v, x) orelse return null;
+    return framing.frame(seen.view, box, seen.fov, seen.shape);
 }
 
 /// Still driven, so the undo step starts from where the game had it.
@@ -322,12 +432,29 @@ fn middleOfPicks(m: *const Flights, v: W.SceneView) ?Vec3d {
     return if (count > 0) sum.scale(1 / count) else null;
 }
 
+/// Around everything selected, in Wraith's space.
+fn boxOfPicks(m: *const Flights, v: W.SceneView) framing.Box {
+    var out: framing.Box = .{};
+    for (m.selection.all()) |pick| m.addTo(&out, v, pick);
+    return out;
+}
+
+fn addTo(m: *const Flights, out: *framing.Box, v: W.SceneView, pick: W.Pick) void {
+    const at = m.middleOf(v, pick) orelse return;
+    if (pick.part.get() != null) return out.addAround(at, around_part);
+    const raw = m.boxes.raw(pick.entity) orelse return out.addAround(at, around_entity);
+    const box: framing.Box = .{ .low = raw.min, .high = raw.max };
+    for (box.corners()) |corner| out.add(v.toWraith(pick.entity, .{ .position = corner, .rotation = .identity }).position);
+    // Some are flat or empty
+    out.addAround(at, around_part);
+}
+
 fn middleOf(m: *const Flights, v: W.SceneView, pick: W.Pick) ?Vec3d {
     // It can't orbit itself
     if (pick.entity == W.game_entity or m.cameras.raw(pick.entity) != null) return null;
     const at: Vec3d = if (pick.part.get()) |id| bone: {
         const scene = m.api.scene();
-        const i = pose.indexOf(pose.bonesOf(scene, v, pick.entity), id) orelse return null;
+        const i = pose.indexOf(pose.bonesOf(scene, v, pick.entity), id) orelse break :bone (pose.placeOf(v, pick) orelse return null).at.position;
         const worlds = pose.worldsOf(scene, v, pick.entity);
         break :bone if (i < worlds.len) worlds[i].getTranslation() else return null;
     } else if (m.boxes.raw(pick.entity)) |box| box.min.lerp(box.max, 0.5) else (m.places.raw(pick.entity) orelse return null).position;

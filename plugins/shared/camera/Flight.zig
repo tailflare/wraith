@@ -1,6 +1,7 @@
 //! Moves one view's camera. Does nothing once the view has closed.
 
 const std = @import("std");
+const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
 const Flights = @import("Flights.zig");
@@ -32,6 +33,9 @@ of: *Flights,
 
 /// None once the view has closed.
 control: W.CameraControl,
+
+/// Its picture's width divided by its height, as last drawn.
+shape: atomic.Value(f64) = .init(16.0 / 9.0),
 
 fn on(x: *const Flight) ?W.CameraControl {
     return if (x.control.table == null) null else x.control;
@@ -105,9 +109,19 @@ pub fn goAroundOne(x: *Flight, one: W.Pick) void {
     x.of.ask(.{ .flight = x, .around = .{ .one = one } });
 }
 
+/// Frames the whole selection, unless it's only cameras.
+pub fn frame(x: *Flight) void {
+    if (x.isPossible() and x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks, .how = .frames });
+}
+
+/// Moves the selection to the camera, as far away as it'd be framed.
+pub fn bring(x: *Flight) void {
+    if (x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks, .how = .brings });
+}
+
 /// Turns to the selection, unless that's only cameras.
 pub fn face(x: *Flight) void {
-    if (x.isPossible() and x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks, .only_turns = true });
+    if (x.isPossible() and x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks, .how = .turns });
 }
 
 pub fn pivot(x: *const Flight) ?W.CameraOrbit {
@@ -135,6 +149,11 @@ fn view(x: *const Flight) ?W.CameraView {
     if (v.table == null) return null;
     defer v.drop();
     const at = x.of.places.read(v, entity) orelse return null;
+    return viewOf(v, entity, at.*);
+}
+
+/// For a camera at `at` in its world.
+pub fn viewOf(v: W.SceneView, entity: W.EntityId, at: W.Transform) W.CameraView {
     const there = v.toWraith(entity, .{ .position = at.position, .rotation = at.rotation });
     return .{ .position = there.position, .angles = there.rotation.normalize().angles() };
 }

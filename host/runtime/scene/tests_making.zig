@@ -43,6 +43,11 @@ const Shop = struct {
 
     held: W.Held = .once,
 
+    /// Changes size in place.
+    changes: bool = false,
+
+    changed: usize = 0,
+
     fn start(x: *Shop, t: *Test) void {
         x.* = .{ .t = t, .scene = t.all(0), .places = t.components(W.Transform, 0, "Wraith.Transform"), .from = t.components(NewThing, 0, "Example.NewThing"), .notes = t.components(Note, 0, "Example.Note") };
         const map = x.places.map(.init(x, read));
@@ -52,7 +57,7 @@ const Shop = struct {
     }
 
     fn open(x: *Shop) void {
-        x.maker = x.from.maker(W.Update, .before, .init(x, make), .init(x, free), .init(x, describe));
+        x.maker = x.from.maker(W.Update, .before, .init(x, make), .init(x, free), .init(x, describe), if (x.changes) .init(x, change) else .none);
     }
 
     /// On the phase's thread, as nothing else runs it here.
@@ -82,6 +87,13 @@ const Shop = struct {
         one.is_there = false;
         // Like a hook on it would
         x.scene.removeEntity(handle);
+    }
+
+    fn change(x: *Shop, entity: W.EntityId, from: NewThing) bool {
+        x.changed += 1;
+        if (!std.mem.eql(u8, from.file.slice(), "barrel")) return false;
+        x.of(entity).?.size = from.size;
+        return true;
     }
 
     fn describe(x: *Shop, entity: W.EntityId) ?NewThing {
@@ -144,6 +156,58 @@ fn create(x: *Shop, from: NewThing, at: W.Transform) !W.EntityId {
 }
 
 const tests = struct {
+    test "a change its maker can put on the object doesn't make it again" {
+        var t: Test = undefined;
+        try t.initWith(.{ source, source });
+        defer t.deinit();
+        var x: Shop = undefined;
+        x.start(&t);
+        defer x.close();
+        x.close();
+        x.changes = true;
+        x.open();
+        const e = try create(&x, .{ .size = 2 }, .{});
+        for (0..2) |_| t.tick();
+        const one = x.of(e).?;
+        const asked = x.asked;
+        try x.from.set(e, .{ .size = 5 });
+        for (0..3) |_| t.tick();
+        try testing.expect(x.of(e).? == one and one.size == 5);
+        try testing.expectEqual(1, x.changed);
+        try testing.expectEqual(asked, x.asked);
+
+        try x.from.set(e, .{ .file = .from("crate"), .size = 7 });
+        for (0..3) |_| t.tick();
+        try testing.expectEqual(2, x.changed);
+        try testing.expectEqual(asked + 1, x.asked);
+        try testing.expectEqual(7, x.of(e).?.size);
+    }
+
+    test "a place beside what's being made is beside where it will be" {
+        var t: Test = undefined;
+        try t.initWith(.{ source, source });
+        defer t.deinit();
+        var x: Shop = undefined;
+        x.start(&t);
+        defer x.close();
+        x.is_loading = true;
+        const e = try create(&x, .{}, place(2));
+        t.tick();
+        const beside: W.Place = .{ .position = .init(1, 0, 0) };
+        try testing.expectEqual(3, x.scene.whereIs(e, beside).?.position.x);
+        x.is_loading = false;
+        for (0..2) |_| t.tick();
+        try x.move(e, 4);
+
+        // Another file, so it's made again
+        x.is_loading = true;
+        try x.from.set(e, .{ .file = .from("crate") });
+        for (0..2) |_| t.tick();
+        try testing.expect(x.of(e) == null);
+        try testing.expectEqual(7, x.scene.whereIs(e, beside).?.position.x);
+        try testing.expectEqual(7, t.view().whereIs(e, beside).?.position.x);
+    }
+
     test "what's created is there at once, and has its object once it's made" {
         var t: Test = undefined;
         try t.initWith(.{ source, source });

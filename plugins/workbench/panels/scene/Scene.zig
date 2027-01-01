@@ -109,7 +109,7 @@ pub fn open(p: *Scene, shared: *Shared) void {
     };
     p.view.open(shared, p, .{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") });
     p.over.open(shared.a, shared.api);
-    p.cameras = .{ .a = shared.a, .api = shared.api, .flights = &p.flights, .marks = &p.over.marks, .handles = &p.over.handles, .given = .{ .ctx = p, .tool = "workbench", .toolOf = toolOf, .buttons = buttons, .pressed = pressed, .face = faceKeys, .changes = keysChanges } };
+    p.cameras = .{ .a = shared.a, .api = shared.api, .flights = &p.flights, .marks = &p.over.marks, .handles = &p.over.handles, .given = .{ .ctx = p, .tool = "workbench", .toolOf = toolOf, .buttons = buttons, .pressed = pressed, .frame = frameKeys, .changes = keysChanges } };
     if (p.flights.start()) {
         p.over.marks.circled = .{ .ctx = &p.flights, .func = Flights.circled };
         p.cameras.open();
@@ -245,7 +245,7 @@ fn expandTo(p: *Scene, entity: W.EntityId) void {
 }
 
 pub fn above(p: *const Scene, key: u64) ?u64 {
-    return @backingInt(p.entities.nodes.parent(@fromBackingInt(key)) orelse return null);
+    return @backingInt(p.entities.copying.now().nodes.parent(@fromBackingInt(key)) orelse return null);
 }
 
 fn showPicks(p: *Scene) void {
@@ -259,13 +259,13 @@ fn showDetails(p: *Scene) void {
 }
 
 fn arrange(p: *Scene) !void {
-    if (p.made == p.entities.copies) return;
+    if (p.made == p.entities.copying.changes) return;
     p.view.changed();
     try p.filter.find();
     p.rows.cut(0);
-    for (p.entities.nodes.all, 0..) |*one, at| if (one.parent == one.entity) try p.add(at, 0);
+    for (p.entities.copying.now().nodes.all, 0..) |*one, at| if (one.parent == one.entity) try p.add(at, 0);
     try p.changes.mark(@as(*const Scene, p));
-    p.made = p.entities.copies;
+    p.made = p.entities.copying.changes;
 }
 
 fn isSearching(p: *const Scene) bool {
@@ -278,7 +278,7 @@ fn matches(p: *const Scene, one: *const W.EntityInfo) bool {
 
 /// Adds a node, then its children. While searching, only with a match.
 fn add(p: *Scene, at: usize, depth: u32) !void {
-    const nodes = &p.entities.nodes;
+    const nodes = &p.entities.copying.now().nodes;
     const one = &nodes.all[at];
     const key = @backingInt(one.entity);
     const searching = p.isSearching();
@@ -500,8 +500,8 @@ fn buttons(ctx: *anyopaque, h: *Handles, a: std.mem.Allocator, ui: Ui.View) void
     gizmo.modeButtons(h, a, ui, &of(ctx).shared.keys.scene.now);
 }
 
-fn faceKeys(ctx: *anyopaque) []const Ui.Chord {
-    return of(ctx).shared.keys.scene.now.face.slice();
+fn frameKeys(ctx: *anyopaque) []const Ui.Chord {
+    return of(ctx).shared.keys.scene.now.frame.slice();
 }
 
 fn keysChanges(ctx: *anyopaque) u32 {
@@ -512,7 +512,9 @@ fn pressed(ctx: *anyopaque, x: *Flight, d: Ui.Draw) void {
     const p = of(ctx);
     const keys = &p.shared.keys.scene.now;
     if (d.pressed(keys.orbit.slice())) x.goAround();
+    if (d.pressed(keys.frame.slice())) x.frame();
     if (d.pressed(keys.face.slice())) x.face();
+    if (d.pressed(keys.bring.slice())) x.bring();
     if (p.over.handles.up.load(.acquire)) gizmo.heed(&p.over.handles, keys, d, isPressed);
 }
 

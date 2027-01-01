@@ -31,8 +31,10 @@ const Reader = @import("Reader.zig");
 const ReadIn = @import("ReadIn.zig");
 const Watcher = @import("Watcher.zig");
 const Selection = @import("Selection.zig");
+const Spots = @import("Spots.zig");
 const Stored = @import("Stored.zig");
 const Shown = @import("../drawers/Values.zig");
+const placing = @import("placing.zig");
 const copied = @import("../drawers/PluginDrawers.zig").copied;
 const Tree = @import("Tree.zig");
 const Values = @import("Values.zig");
@@ -160,6 +162,9 @@ detached: Detached = .{},
 /// There or not. Under the lock.
 created: std.array_hash_map.Auto(W.EntityId, Making.Created) = .empty,
 
+/// Find spots for new things. Newest last. Guarded by the lock.
+spots: std.ArrayList(*Spots) = .empty,
+
 created_type: *const Component = undefined,
 
 created_ones: *Kind = undefined,
@@ -171,6 +176,9 @@ skeleton_override: *const Component = undefined,
 blend_shapes: *const Component = undefined,
 blend_shapes_override: *const Component = undefined,
 names: *Kind = undefined,
+not_drawn: *Kind = undefined,
+not_for_players_type: *const Component = undefined,
+not_for_players: *Kind = undefined,
 worlds: *Kind = undefined,
 speeds: *Kind = undefined,
 speed_ranges: *Kind = undefined,
@@ -494,6 +502,11 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
             s.name = c;
             s.names = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.NotDrawn")) s.not_drawn = k;
+        if (std.mem.eql(u8, c.name, "Wraith.NotForPlayers")) {
+            s.not_for_players_type = c;
+            s.not_for_players = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.World")) {
             s.world = c;
             s.worlds = k;
@@ -599,6 +612,7 @@ pub fn deinit(s: *Scene) void {
         s.forgetCreated(e);
     }
     s.created.deinit(s.a);
+    s.spots.deinit(s.a);
     for (s.unposed.values()) |*x| x.deinit(s.a);
     s.unposed.deinit(s.a);
     s.posed_at.deinit(s.a);
@@ -1130,7 +1144,8 @@ pub fn partOf(s: *Scene, a: anytype, id: W.PartId) error{OutOfMemory}!?W.PartInf
 pub fn hasPart(s: *Scene, e: W.EntityId, id: W.PartId) bool {
     s.lock.lock();
     defer s.lock.unlock();
-    return (s.parts.getPtr(id) orelse return false).entity == e;
+    if (s.parts.getPtr(id)) |x| return x.entity == e;
+    return placing.componentOf(s, e, id) != null;
 }
 
 /// Adds it for `things`, and moves children that were waiting under it.
@@ -2852,11 +2867,14 @@ pub fn types(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentType
     return out.items;
 }
 
-/// `pick` if it's a part in `component`, or its entity if that has `component` and not `without`.
+/// `pick` if it's in `component`, or its entity if that has `component` and not `without`.
 pub fn fitting(s: *Scene, pick: W.Pick, component: []const u8, without: []const u8) ?W.Pick {
     s.lock.lock();
     defer s.lock.unlock();
-    if (pick.part.get()) |id| if (s.parts.getPtr(id)) |part| if (std.mem.eql(u8, part.kind.name, component)) return pick;
+    if (pick.part.get()) |id| {
+        const of = if (s.parts.getPtr(id)) |part| part.kind.name else placing.componentOf(s, pick.entity, id) orelse "";
+        if (std.mem.eql(u8, of, component)) return pick;
+    }
     return if (s.hasOne(pick.entity, component) and !s.hasOne(pick.entity, without)) .{ .entity = pick.entity } else null;
 }
 
@@ -2887,6 +2905,55 @@ pub fn having(s: *Scene, a: Allocator, name: []const u8) error{OutOfMemory}![]co
         }
     }.before);
     return all;
+}
+
+/// Like `SceneView.listed`, in `a`. Only holds the lock briefly, as the game waits for it.
+pub fn listedFor(s: *Scene, a: Allocator, options: W.ListOptions) error{OutOfMemory}![]const W.ListedEntity {
+    var all: std.ArrayList(W.ComponentType) = .empty;
+    for (try s.types(a)) |t| if (t.listed) try all.append(a, t);
+    // Stable, as they're sorted by label
+    std.mem.sort(W.ComponentType, all.items, {}, struct {
+        fn before(_: void, x: W.ComponentType, y: W.ComponentType) bool {
+            return x.order < y.order;
+        }
+    }.before);
+    var out: std.ArrayList(W.ListedEntity) = .empty;
+    var met: std.hash_map.Auto(W.EntityId, void) = .empty;
+    for (all.items) |t| {
+        const those = try s.having(a, t.name.slice());
+        for (those) |e| {
+            if ((try met.getOrPut(a, e)).found_existing or !try s.canList(a, e, options)) continue;
+            try out.append(a, .{ .entity = e, .name = .from(try s.nameOf(a, e)), .component = t.name, .label = t.label, .group = t.group });
+        }
+    }
+    return out.items;
+}
+
+/// Call in a view.
+pub fn canList(s: *Scene, a: Allocator, entity: W.EntityId, options: W.ListOptions) error{OutOfMemory}!bool {
+    if (!options.notDrawn and s.not_drawn.values.read(entity) != null) return false;
+    const tree = s.tree.share();
+    defer tree.done();
+    if (tree.get(entity) == null) return false;
+    if (options.unsafe == .all) return true;
+    var at = entity;
+    // A game can parent two entities to each other
+    for (0..64) |_| {
+        if (at == game) break;
+        if (s.not_for_players.values.read(at)) |x| {
+            if (options.unsafe == .none) return false;
+            const tag = try x.stored.as(a, s.not_for_players_type) orelse return false;
+            if (!@as(*const W.NotForPlayers, @ptrCast(@alignCast(tag.ptr))).isAllowed) return false;
+        }
+        at = (tree.get(at) orelse break).parent.load(.acquire);
+    }
+    return true;
+}
+
+fn nameOf(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}![]const u8 {
+    const named = s.names.values.read(entity) orelse return "";
+    const v = try named.stored.as(a, s.name) orelse return "";
+    return @as(*const W.Name, @ptrCast(@alignCast(v.ptr))).text.slice();
 }
 
 /// Like `SceneView.edits`. Names last as long as the scene.
@@ -3149,7 +3216,7 @@ pub fn entities(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.EntityInfo
         to.* = .{ .entity = x.entity, .parent = x.parent, .name = .from("Game"), .plugin = .empty };
         if (x.entity == game) continue;
         if (x.by) |b| to.plugin = .from(b.id);
-        const text = if (s.names.values.read(x.entity)) |named| if (try named.stored.as(a, s.name)) |v| @as(*const W.Name, @ptrCast(@alignCast(v.ptr))).text.slice() else "" else "";
+        const text = try s.nameOf(a, x.entity);
         to.name = .from(if (text.len > 0) text else try std.fmt.allocPrint(a, "Entity {d}", .{@backingInt(x.entity)}));
     }
     return out;

@@ -42,7 +42,7 @@ pub fn ask(n: *NewComponent) void {
 }
 
 pub fn any(n: *const NewComponent) bool {
-    for (n.entities.kinds) |*k| if (!n.entities.has(k.name.slice())) return true;
+    for (n.entities.copying.now().kinds) |*k| if (!n.entities.has(k.name.slice())) return true;
     return false;
 }
 
@@ -120,7 +120,7 @@ fn found(n: *const NewComponent, a: std.mem.Allocator) ![]const *const W.Compone
     };
     const text = std.mem.trim(u8, n.search.get(), " ");
     var rows: std.ArrayList(Row) = .empty;
-    for (n.entities.kinds) |*k| {
+    for (n.entities.copying.now().kinds) |*k| {
         if (n.entities.has(k.name.slice())) continue;
         const fits = lib_view.ranking.of(k.label.slice(), text) orelse lib_view.ranking.of(k.name.slice(), text) orelse continue;
         try rows.append(a, .{ .rank = fits * 2 + @intFromBool(k.applied != .yes or n.entities.missing(k) != null), .is = k });

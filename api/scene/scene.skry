@@ -3,7 +3,7 @@ namespace Wraith;
 /// An entity's id. It may not exist yet, see `Scene.exists`. Never reused.
 type EntityId: u64;
 
-/// A part of an entity's component, like a bone of its `Skeleton`. Never reused.
+/// A part of an entity's component, like a bone or a `Place`. Never reused.
 type PartId: u64;
 
 /// The game itself, for settings that affect everything, like speed. Always exists.
@@ -247,7 +247,8 @@ trait Components<T> {
     fn lacks(fields: []const string) ?Skry.Owned;
 
     /// Makes the game's objects for entities `MadeFrom` this, at each `P`. The newest counts. Null and `NotFound` are asked again.
-    fn maker<P: struct>(when: When, make: fn(entity: EntityId, from: T, at: Transform) SceneError!?GameHandle, free: fn(handle: GameHandle) void, describe: ?fn(entity: EntityId) ?T) ?Skry.Owned;
+    /// `change` updates an object in place. Without one, or if it returns false, the object is made again.
+    fn maker<P: struct>(when: When, make: fn(entity: EntityId, from: T, at: Transform) SceneError!?GameHandle, free: fn(handle: GameHandle) void, describe: ?fn(entity: EntityId) ?T, change: ?fn(entity: EntityId, from: T) bool) ?Skry.Owned;
 
     /// Hides it on every entity until dropped, like an engine's where the game has its own. It still works.
     fn hide() ?Skry.Owned;
@@ -417,6 +418,38 @@ struct EntityInfo {
     plugin: string,
 }
 
+/// Which `NotForPlayers` entities to list, and everything under them.
+enum ListUnsafe {
+    none,
+
+    /// Those the player allowed.
+    allowed,
+
+    all,
+}
+
+/// Which entities to list that are normally left out.
+struct ListOptions {
+    unsafe: ListUnsafe = none,
+
+    /// Lists `NotDrawn` entities.
+    notDrawn: bool = false,
+}
+
+/// An entity with a `Listed` component. With several, the first by `Order`.
+struct ListedEntity {
+    entity: EntityId,
+    name: string,
+
+    /// In full, like `Wraith.Camera`.
+    component: string,
+
+    label: string,
+
+    /// Empty if there's only ever one.
+    group: string,
+}
+
 /// A view of the scene where values don't change until it's dropped. Nothing is copied. Any thread, one at a time.
 trait SceneView: Skry.Owned {
     /// Changes when `entities`, `kinds` or an entity's components do.
@@ -436,6 +469,12 @@ trait SceneView: Skry.Owned {
 
     /// As `having`, by the component's full name.
     fn havingNamed(component: string) []const EntityId;
+
+    /// What tools should list, by `Order`, then label, then oldest first. A copy, valid until it's dropped.
+    fn listed(options: ListOptions) []const ListedEntity;
+
+    /// Whether these options allow it, even if it isn't `Listed`.
+    fn canList(entity: EntityId, options: ListOptions) bool;
 
     /// Whether `having` would include it.
     fn has<T: struct>(entity: EntityId) bool;
@@ -464,6 +503,15 @@ trait SceneView: Skry.Owned {
 
     /// The nearest parent's `World`, or the game's.
     fn worldOf(entity: EntityId) World;
+
+    /// Each `Place` in its components, except beside something that's gone. A copy, valid until it's dropped.
+    fn places(entity: EntityId) []const PlaceInfo;
+
+    /// Entities that can have a `Place`. A copy, valid until it's dropped.
+    fn havingPlaces() []const EntityId;
+
+    /// Where `place` is, in the world of the `entity` it's in.
+    fn whereIs(entity: EntityId, place: Place) ?Transform;
 
     /// Converts `place` to Wraith's axes: Y up, +Z forward, left-handed, in meters.
     fn toWraith(entity: EntityId, place: Transform) Transform;
@@ -588,6 +636,15 @@ trait Scene {
     /// Adds an entity made from `from`, a `MadeFrom`. `Detached` until the game has its object.
     fn create<T: struct>(from: T, at: Transform) SceneError!EntityId;
 
+    /// Where to add something new: a free spot by the player, else their position, else 0.
+    [Parks] fn newPlace() Transform;
+
+    /// A free spot for something that's moved. On the game's thread.
+    fn freeSpot(search: SpotSearch) ?Math.Vec3d;
+
+    /// Finds spots for `newPlace` and `freeSpot` until dropped, on the game's thread. The newest counts.
+    fn findsSpots(find: fn(search: SpotSearch) ?Math.Vec3d) ?Skry.Owned;
+
     /// By the component's full name, with its default value.
     fn createNamed(component: string, at: Transform) SceneError!EntityId;
 
@@ -653,6 +710,12 @@ trait Scene {
 
     /// As `Components.show`, by the component's full name.
     fn showNamed(ui: Ui.View, entities: []const EntityId, component: string, changed: fn(field: string, problem: string) void) void;
+
+    /// Moves a `Place` to `at`, in the entity's world. `part` is from `SceneView.places`.
+    fn movePlace(entity: EntityId, part: PartId, at: Transform) SceneError!void;
+
+    /// As `SceneView.whereIs`, but read now, on this thread. Always safe on the game's thread.
+    fn whereIs(entity: EntityId, place: Place) ?Transform;
 
     /// Puts the entity's `SkeletonOverride` on world-space `bones`, like for something following them. Any thread.
     /// False if nothing changes. `once` ones only apply after a change, or if nothing applies its `Pose`.

@@ -1,8 +1,9 @@
-//! What's in the game as a tree, by `Listed` kind, then the rest. Copied a few times a second at most.
+//! The scene as a tree, by `Listed` kind, then the rest. Copied as it changes.
 
 const std = @import("std");
 const Changes = @import("plugins_shared").Changes;
 const Commands = @import("Commands.zig");
+const Copying = @import("plugins_shared").Copying;
 const lib_view = @import("lib_view");
 const Nodes = @import("plugins_shared").Nodes;
 const Pool = @import("lib_memory").Pool;
@@ -24,24 +25,11 @@ commands: *Commands,
 panel: W.DockPanel,
 search: lib_view.Text = .{},
 
-arena: std.heap.ArenaAllocator,
-
-nodes: Nodes = .{},
-taken: f64 = 0,
-copies: ?u64 = null,
+copying: Copying(Copied),
 
 /// For the rows' buttons, and the menu's commands.
 showing: Pool(ToShow),
 listing: Pool(ToList),
-
-/// The `Listed` components, in order. In `arena`.
-kinds: []const Kind = &.{},
-
-/// Each entity's index in `kinds`. In `arena`.
-listed: std.hash_map.Auto(W.EntityId, usize) = .empty,
-
-/// Cameras added by Wraith, in `arena`.
-added: std.hash_map.Auto(W.EntityId, void) = .empty,
 
 seen: Seen = .{},
 
@@ -50,8 +38,7 @@ unused_too: bool = false,
 
 unsafe_too: bool = false,
 
-/// The player allowed something unsafe, so `unsafe_too` matters.
-has_unsafe: bool = false,
+not_drawn_too: bool = false,
 
 left_out: lib_view.Text = .{},
 
@@ -70,6 +57,79 @@ opened_to: ?u64 = null,
 picks: std.ArrayList(u64) = .empty,
 
 lit: std.ArrayList(u64) = .empty,
+
+const Copied = struct {
+    nodes: Nodes = .{},
+
+    /// The `Listed` components, in order.
+    kinds: []const Kind = &.{},
+
+    /// Each entity's index in `kinds`.
+    listed: std.hash_map.Auto(W.EntityId, usize) = .empty,
+
+    /// For each of `kinds`, its entities' indices in `nodes`.
+    of_kinds: []const []const usize = &.{},
+
+    /// Cameras added by Wraith.
+    added: std.hash_map.Auto(W.EntityId, void) = .empty,
+
+    /// The player allowed something unsafe, so `unsafe_too` matters.
+    has_unsafe: bool = false,
+
+    has_not_drawn: bool = false,
+
+    pub const Options = W.ListOptions;
+
+    pub fn take(a: std.mem.Allocator, scene: W.Scene, v: W.SceneView, which: Options) !Copied {
+        var c: Copied = .{};
+        for (v.having(W.AddedCamera)) |one| try c.added.put(a, one, {});
+        try c.takeKinds(a, v, which);
+        // Hide bone entities. Things on them show under their parent
+        var bones: Nodes.Set = .empty;
+        for (v.having(W.Skeleton)) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
+        var all: std.ArrayList(W.EntityInfo) = .empty;
+        const unsafe = scene.components(W.NotForPlayers);
+        c.has_unsafe = for (v.having(W.NotForPlayers)) |one| {
+            if (unsafe.read(v, one)) |tag| if (tag.isAllowed) break true;
+        } else false;
+        c.has_not_drawn = v.having(W.NotDrawn).len > 0;
+        for (v.entities()) |*one| if (v.canList(one.entity, which)) try all.append(a, one.*);
+        c.nodes = try .copy(a, all.items, bones);
+        const of_kinds = try a.alloc(std.ArrayList(usize), c.kinds.len);
+        @memset(of_kinds, .empty);
+        for (c.nodes.all, 0..) |*one, i| if (one.entity != W.game_entity) if (c.listed.get(one.entity)) |kind| try of_kinds[kind].append(a, i);
+        const out = try a.alloc([]const usize, c.kinds.len);
+        for (out, of_kinds) |*to, *x| to.* = x.items;
+        c.of_kinds = out;
+        return c;
+    }
+
+    fn takeKinds(c: *Copied, a: std.mem.Allocator, v: W.SceneView, which: Options) !void {
+        var types: std.ArrayList(W.ComponentType) = .empty;
+        for (v.types()) |t| if (t.listed) try types.append(a, t);
+        // A stable sort, as they come sorted by label
+        std.mem.sort(W.ComponentType, types.items, {}, struct {
+            fn before(_: void, x: W.ComponentType, y: W.ComponentType) bool {
+                return x.order < y.order;
+            }
+        }.before);
+        const kinds = try a.alloc(Kind, types.items.len);
+        for (kinds, types.items, 0..) |*to, *t, i| {
+            to.* = .{ .name = try a.dupe(u8, t.name.slice()), .icon = try a.dupe(u8, t.icon.slice()), .group = try a.dupe(u8, t.group.slice()), .label = try a.dupe(u8, t.label.slice()), .first = i };
+            if (to.group.len > 0) for (kinds[0..i]) |*before| if (std.mem.eql(u8, before.group, to.group)) {
+                to.first = before.first;
+                break;
+            }
+        }
+        c.kinds = kinds;
+        for (v.listed(which)) |*one| {
+            const at = for (kinds, 0..) |*k, i| {
+                if (std.mem.eql(u8, k.name, one.component.slice())) break i;
+            } else continue;
+            try c.listed.put(a, one.entity, at);
+        }
+    }
+};
 
 const Kind = struct {
     /// The full name, like `Wraith.Camera`.
@@ -103,17 +163,16 @@ const the_game = "Game";
 /// `group` is an index in `kinds`, or null for things.
 const Row = union(enum) { game, group: ?usize, entity: *const W.EntityInfo };
 
-const every = 0.25;
-
 /// The game's camera, the one it's drawn from, and the one of the view last used.
 const Seen = struct { game: ?W.EntityId = null, shown: ?W.EntityId = null, studio: ?W.EntityId = null };
 
 pub fn open(c: *Cast, a: std.mem.Allocator, api: W.Api, tool: W.Tool, selection: W.Selection, commands: *Commands) void {
-    c.* = .{ .a = a, .api = api, .arena = .init(a), .rows = .init(a), .showing = .init(a), .listing = .init(a), .selection = selection, .commands = commands, .panel = tool.add(.{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") }, .init(c, build)) };
+    c.* = .{ .a = a, .api = api, .copying = .init(a, api), .rows = .init(a), .showing = .init(a), .listing = .init(a), .selection = selection, .commands = commands, .panel = tool.add(.{ .key = .from("scene"), .title = .from("Scene"), .icon = .from("users") }, .init(c, build)) };
     const saved = api.settings().of(Studio.SceneList).get();
     c.unused_too = saved.unusedCameras;
     c.left_out.set(a, saved.hidden.slice()) catch {};
     c.unsafe_too = saved.unsafe;
+    c.not_drawn_too = saved.notDrawn;
     c.leaveOut();
 }
 
@@ -126,7 +185,7 @@ pub fn close(c: *Cast) void {
     c.left_out.deinit();
     c.picks.deinit(c.a);
     c.lit.deinit(c.a);
-    c.arena.deinit();
+    c.copying.deinit();
     c.showing.deinit();
     c.listing.deinit();
 }
@@ -137,13 +196,13 @@ fn keyOf(name: []const u8) u64 {
 }
 
 fn nameOfGroup(c: *const Cast, g: ?usize) []const u8 {
-    return if (g) |i| c.kinds[i].title() else things;
+    return if (g) |i| c.copying.now().kinds[i].title() else things;
 }
 
 /// Call each frame, before building.
 pub fn follow(c: *Cast) void {
     c.copy();
-    if (c.copies == null) return;
+    if (c.copying.changes == null) return;
     if (c.commands.changes.follow()) c.arrange();
     const picked = c.selection.changes();
     if (c.opened_to == picked) return;
@@ -164,33 +223,35 @@ fn openTo(c: *Cast) !void {
 pub fn above(c: *const Cast, key: u64) ?u64 {
     const one: W.EntityId = @fromBackingInt(key);
     if (one == W.game_entity or c.infoOf(one) == null) return null;
-    const up = c.nodes.parent(one) orelse return null;
+    const up = c.copying.now().nodes.parent(one) orelse return null;
     if ((c.groupOf(one) == null or c.isNested(one)) and up != W.game_entity) return @backingInt(up);
     return keyOf(c.nameOfGroup(c.groupOf(one)));
 }
 
 fn copy(c: *Cast) void {
-    const at = c.api.time().real();
-    if (c.copies != null and at - c.taken < every) return;
+    const is_new = c.copying.follow(c.options());
+    if (c.copying.changes == null) return;
     const v = c.api.scene().view();
     if (v.table == null) return;
     defer v.drop();
-    const now = v.changes();
-    c.taken = at;
     var seen = seenIn(c.api.scene(), v);
     seen.studio = c.commands.flights.now().camera();
-    if (c.copies == now) {
-        if (std.meta.eql(seen, c.seen)) return;
-        c.seen = seen;
-        return c.arrange();
-    }
+    if (!is_new and std.meta.eql(seen, c.seen)) return;
     c.seen = seen;
-    c.take(v) catch {
-        c.copies = null;
-        return;
-    };
-    c.copies = now;
+    if (is_new) {
+        c.openNew() catch {};
+        c.deselect(v) catch {};
+    }
     c.arrange();
+}
+
+/// Opens kinds listed for the first time.
+fn openNew(c: *Cast) !void {
+    for (c.copying.now().kinds) |*k| {
+        const key = keyOf(k.title());
+        if ((try c.met.getOrPut(c.a, key)).found_existing) continue;
+        try c.opened.put(c.a, key, {});
+    }
 }
 
 fn seenIn(scene: W.Scene, v: W.SceneView) Seen {
@@ -199,75 +260,24 @@ fn seenIn(scene: W.Scene, v: W.SceneView) Seen {
     return .{ .game = game, .shown = if (v.exists(shown)) shown else game };
 }
 
-fn take(c: *Cast, v: W.SceneView) !void {
-    c.nodes = .{};
-    c.rows.cut(0);
-    c.kinds = &.{};
-    c.listed = .empty;
-    c.added = .empty;
-    _ = c.arena.reset(.retain_capacity);
-    const a = c.arena.allocator();
-    for (v.having(W.AddedCamera)) |one| try c.added.put(a, one, {});
-    try c.takeKinds(a, v);
-    // Hides bone entities. What's on them shows under their parent
-    var bones: Nodes.Set = .empty;
-    const scene = c.api.scene();
-    for (v.having(W.Skeleton)) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
-    var all: std.ArrayList(W.EntityInfo) = .empty;
-    const unsafe = scene.components(W.NotForPlayers);
-    c.has_unsafe = for (v.having(W.NotForPlayers)) |one| {
-        if (unsafe.read(v, one)) |tag| if (tag.isAllowed) break true;
-    } else false;
-    for (v.entities()) |*one| if (!pose.isLeftOut(scene, v, one.entity, c.unsafeLeftOut())) try all.append(a, one.*);
-    c.nodes = try .copy(a, all.items, bones);
-    try c.deselect(a, v);
-}
-
-fn unsafeLeftOut(c: *const Cast) pose.LeftOut {
-    return if (c.unsafe_too) .not_allowed else .all;
+fn options(c: *const Cast) W.ListOptions {
+    return .{ .unsafe = if (c.unsafe_too) .allowed else .none, .notDrawn = c.not_drawn_too };
 }
 
 /// Hidden things can't be clicked either.
 fn leaveOut(c: *Cast) void {
-    c.commands.views.marks.left_out.store(c.unsafeLeftOut(), .release);
+    const marks = c.commands.views.marks;
+    marks.unsafe.store(c.options().unsafe, .release);
+    marks.not_drawn.store(c.options().notDrawn, .release);
 }
 
 /// Deselects what players may not have. What's allowed stays, as another tool can pick it.
-fn deselect(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
+fn deselect(c: *Cast, v: W.SceneView) !void {
     var picks: std.ArrayList(W.Pick) = .empty;
+    defer picks.deinit(c.a);
     const all = c.selection.all();
-    for (all) |pick| if (!pose.isLeftOut(c.api.scene(), v, pick.entity, .not_allowed)) try picks.append(a, pick);
+    for (all) |pick| if (v.canList(pick.entity, .{ .unsafe = .allowed, .notDrawn = true })) try picks.append(c.a, pick);
     if (picks.items.len < all.len) c.selection.set(picks.items);
-}
-
-/// An entity of two kinds is listed as the first.
-fn takeKinds(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
-    var types: std.ArrayList(W.ComponentType) = .empty;
-    for (v.types()) |t| if (t.listed) try types.append(a, t);
-    // A stable sort, as they come sorted by label
-    std.mem.sort(W.ComponentType, types.items, {}, struct {
-        fn before(_: void, x: W.ComponentType, y: W.ComponentType) bool {
-            return x.order < y.order;
-        }
-    }.before);
-    const kinds = try a.alloc(Kind, types.items.len);
-    for (kinds, types.items, 0..) |*to, *t, i| {
-        to.* = .{ .name = try a.dupe(u8, t.name.slice()), .icon = try a.dupe(u8, t.icon.slice()), .group = try a.dupe(u8, t.group.slice()), .label = try a.dupe(u8, t.label.slice()), .first = i };
-        if (to.group.len > 0) for (kinds[0..i]) |*before| if (std.mem.eql(u8, before.group, to.group)) {
-            to.first = before.first;
-            break;
-        }
-    }
-    c.kinds = kinds;
-    for (kinds, 0..) |*k, i| {
-        for (v.havingNamed(k.name)) |one| {
-            const at = try c.listed.getOrPut(a, one);
-            if (!at.found_existing) at.value_ptr.* = i;
-        }
-        const key = keyOf(k.title());
-        if ((try c.met.getOrPut(c.a, key)).found_existing) continue;
-        try c.opened.put(c.a, key, {});
-    }
 }
 
 fn arrange(c: *Cast) void {
@@ -279,16 +289,17 @@ fn arrange(c: *Cast) void {
 fn put(c: *Cast) !void {
     c.rows.cut(0);
     c.unused = 0;
-    const all = c.nodes.all;
-    const game = c.nodes.places.get(W.game_entity) orelse return;
+    const now = c.copying.now();
+    const all = now.nodes.all;
+    const game = now.nodes.places.get(W.game_entity) orelse return;
     if (!c.isSearching() or std.ascii.findIgnoreCase(the_game, c.search.get()) != null) try c.rows.add(.game, @backingInt(W.game_entity), .{});
-    for (0..c.kinds.len + 1) |at| {
-        const g: ?usize = if (at < c.kinds.len) at else null;
-        if (g) |x| if (c.kinds[x].first != x) continue;
+    for (0..now.kinds.len + 1) |at| {
+        const g: ?usize = if (at < now.kinds.len) at else null;
+        if (g) |x| if (now.kinds[x].first != x) continue;
         if (!c.lists(c.nameOfGroup(g))) continue;
-        const is_cameras = if (g) |x| c.kinds[x].isCamera() else false;
-        if (g) |x| if (c.kinds[x].group.len == 0) {
-            for (all, 0..) |*one, i| if (one.entity != W.game_entity and c.groupOf(one.entity) == g) try c.entity(i, 0);
+        const is_cameras = if (g) |x| now.kinds[x].isCamera() else false;
+        if (g) |x| if (now.kinds[x].group.len == 0) {
+            for (now.of_kinds[x]) |i| try c.entity(i, 0);
             continue;
         }
         const first = c.rows.len();
@@ -298,10 +309,11 @@ fn put(c: *Cast) !void {
         var any = false;
         // Kinds are listed wherever they are, things only from the top level
         if (g == null) {
-            var top = c.nodes.children(game);
+            var top = now.nodes.children(game);
             while (top.next()) |i| if (c.groupOf(all[i].entity) == null) {
                 any = true;
-                if (is_open) try c.entity(i, 1);
+                if (!is_open) break;
+                try c.entity(i, 1);
             }
         } else {
             // The game's camera and the shown one come first
@@ -311,14 +323,15 @@ fn put(c: *Cast) !void {
                 any = true;
                 if (is_open) try c.entity(i, 1);
             }
-            for (c.kinds, 0..) |*k, kind| if (k.first == g) for (all, 0..) |*one, i| {
-                if (one.entity == W.game_entity or c.listed.get(one.entity) != kind or c.isNested(one.entity) or firsts[0] == one.entity or firsts[1] == one.entity) continue;
+            for (now.kinds, now.of_kinds) |*k, those| if (k.first == g) for (those) |i| {
+                const one = &all[i];
+                if (c.isNested(one.entity) or firsts[0] == one.entity or firsts[1] == one.entity) continue;
                 any = true;
                 if (is_cameras and !c.isSearching() and !c.unused_too and !c.isUsed(one.entity)) {
                     c.unused += 1;
                     continue;
                 }
-                if (is_open) try c.entity(i, 1);
+                if (is_open) try c.entity(i, 1) else if (!is_cameras) break;
             }
         }
         if (!any or (c.isSearching() and c.rows.len() == first + 1)) c.rows.cut(first);
@@ -334,7 +347,7 @@ fn lists(c: *const Cast, name: []const u8) bool {
 /// Index in `nodes`, if in group `g`.
 fn placeOf(c: *const Cast, one: ?W.EntityId, g: ?usize) ?usize {
     const e = one orelse return null;
-    return if (c.groupOf(e) == g) c.nodes.places.get(e) else null;
+    return if (c.groupOf(e) == g) c.copying.now().nodes.places.get(e) else null;
 }
 
 /// Picked, shown, added or changed here.
@@ -342,7 +355,7 @@ fn isUsed(c: *const Cast, camera: W.EntityId) bool {
     if (c.seen.studio == camera) return true;
     for (c.selection.all()) |pick| if (pick.entity == camera) return true;
     const scene = c.api.scene();
-    return c.added.contains(camera) or scene.components(W.Transform).held(camera) != null or scene.components(W.Camera).held(camera) != null;
+    return c.copying.now().added.contains(camera) or scene.components(W.Transform).held(camera) != null or scene.components(W.Camera).held(camera) != null;
 }
 
 /// What a camera is on, or empty.
@@ -353,10 +366,10 @@ fn ownerOf(c: *const Cast, one: *const W.EntityInfo) []const u8 {
 
 /// With what's under it. While searching, only if any match.
 fn entity(c: *Cast, i: usize, depth: u32) !void {
-    const one = &c.nodes.all[i];
+    const one = &c.copying.now().nodes.all[i];
     const key = @backingInt(one.entity);
     const first = c.rows.len();
-    var in = c.nodes.children(i);
+    var in = c.copying.now().nodes.children(i);
     var any = in;
     const folds = while (any.next()) |x| {
         if (c.isUnder(x)) break true;
@@ -368,7 +381,7 @@ fn entity(c: *Cast, i: usize, depth: u32) !void {
 }
 
 fn isUnder(c: *const Cast, i: usize) bool {
-    const one = c.nodes.all[i].entity;
+    const one = c.copying.now().nodes.all[i].entity;
     return c.groupOf(one) == null or c.isNested(one);
 }
 
@@ -400,11 +413,12 @@ pub fn titleOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) erro
             const in = c.groupOf(pick.entity);
             if (group) |was| if (was != in) break if (bones > 0) "others" else "picked";
             group = in;
-        } else if (group.?) |i| if (c.kinds[i].group.len > 0) try std.ascii.allocLowerString(a, c.kinds[i].group) else "picked" else "things";
+        } else if (group.?) |i| if (c.copying.now().kinds[i].group.len > 0) try std.ascii.allocLowerString(a, c.copying.now().kinds[i].group) else "picked" else "things";
         break :many try std.fmt.allocPrint(a, "{d} {s}", .{ others, what });
     };
     if (bones == 0) return rest;
-    const first = if (bones == 1 and others == 0) return c.nameOf(a, picks[0]) else if (bones == 1) "1 bone" else try std.fmt.allocPrint(a, "{d} bones", .{bones});
+    const what = if (c.hasPlace(picks)) "place" else "bone";
+    const first = if (bones == 1 and others == 0) return c.nameOf(a, picks[0]) else if (bones == 1) try std.fmt.allocPrint(a, "1 {s}", .{what}) else try std.fmt.allocPrint(a, "{d} {s}s", .{ bones, what });
     return if (others == 0) first else std.fmt.allocPrint(a, "{s} and {s}", .{ first, rest });
 }
 
@@ -414,12 +428,22 @@ pub fn kindOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) error
     const is_bones = for (picks) |pick| {
         if (pick.part.get() == null or pick.entity != picks[0].entity) break false;
     } else true;
-    if (is_bones) return std.fmt.allocPrint(a, "{s} of {s}", .{ if (picks.len == 1) "Bone" else "Bones", try c.nameOf(a, .{ .entity = picks[0].entity }) });
+    if (is_bones) return std.fmt.allocPrint(a, "{s}{s} of {s}", .{ if (c.hasPlace(picks)) "Place" else "Bone", if (picks.len == 1) "" else "s", try c.nameOf(a, .{ .entity = picks[0].entity }) });
     if (picks.len > 1) return "Selected";
     if (picks[0].entity == W.game_entity) return "What's for the whole game";
-    const k = &c.kinds[c.listed.get(picks[0].entity) orelse return "Thing"];
+    const k = &c.copying.now().kinds[c.copying.now().listed.get(picks[0].entity) orelse return "Thing"];
     // Its name already says its kind
     return if (k.group.len == 0) "World" else k.label;
+}
+
+/// Whether a part is a `Place`, not a bone.
+fn hasPlace(c: *const Cast, picks: []const W.Pick) bool {
+    const view = c.api.scene().view();
+    if (view.table == null) return false;
+    defer view.drop();
+    return for (picks) |pick| {
+        if (pose.placeOf(view, pick) != null) break true;
+    } else false;
 }
 
 fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}![]const u8 {
@@ -429,7 +453,8 @@ fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}
         if (view.table == null) return "";
         defer view.drop();
         const bones = pose.bonesOf(scene, view, pick.entity);
-        const name = bones[pose.indexOf(bones, id) orelse return ""].name.slice();
+        const i = pose.indexOf(bones, id) orelse return if (pose.placeOf(view, pick)) |x| a.dupe(u8, x.label.slice()) else "";
+        const name = bones[i].name.slice();
         const alias = try names.aliasOf(a, c.api, W.BoneNames, name);
         // Copied, as the name is only valid while the view is open
         return if (alias != null) names.both(a, alias, name) else a.dupe(u8, name);
@@ -439,23 +464,23 @@ fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}
 }
 
 fn infoOf(c: *const Cast, entity_: W.EntityId) ?*const W.EntityInfo {
-    return c.nodes.of(entity_);
+    return c.copying.now().nodes.of(entity_);
 }
 
 /// Null for things.
 fn groupOf(c: *const Cast, entity_: W.EntityId) ?usize {
-    return c.kinds[c.listed.get(entity_) orelse return null].first;
+    return c.copying.now().kinds[c.copying.now().listed.get(entity_) orelse return null].first;
 }
 
 fn isCamera(c: *const Cast, entity_: W.EntityId) bool {
-    return if (c.listed.get(entity_)) |i| c.kinds[i].isCamera() else false;
+    return if (c.copying.now().listed.get(entity_)) |i| c.copying.now().kinds[i].isCamera() else false;
 }
 
 /// Only plugins can edit it: the game, or a group only they list.
 pub fn isOfPlugins(c: *const Cast, entity_: W.EntityId) bool {
     if (entity_ == W.game_entity) return true;
     const group = c.groupOf(entity_) orelse return false;
-    return for (c.kinds) |*k| {
+    return for (c.copying.now().kinds) |*k| {
         if (k.first == group and std.mem.startsWith(u8, k.name, "Wraith.")) break false;
     } else true;
 }
@@ -474,13 +499,14 @@ fn build(c: *Cast, ui_: Ui.View) void {
     const bar = ui.toolbar();
     bar.with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
     if (c.commands.now.makes != 0) c.commands.adding(bar.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("Add to the scene") }).menu(""), "");
-    const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0 or (c.unsafe_too and c.has_unsafe), .tip = .from("What to list") }).menu("");
-    for (c.kinds, 0..) |*k, i| if (k.first == i) menu.with(.{ .key = .from(k.title()), .on = c.lists(k.title()) }).command(k.title(), &.{}, ToList.make(c, k.title()));
+    const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0 or (c.unsafe_too and c.copying.now().has_unsafe) or (c.not_drawn_too and c.copying.now().has_not_drawn), .tip = .from("What to list") }).menu("");
+    for (c.copying.now().kinds, 0..) |*k, i| if (k.first == i) menu.with(.{ .key = .from(k.title()), .on = c.lists(k.title()) }).command(k.title(), &.{}, ToList.make(c, k.title()));
     menu.with(.{ .key = .from(things), .on = c.lists(things) }).command(things, &.{}, ToList.make(c, things));
     menu.with(.{ .key = .from("unused"), .on = c.unused_too }).command("Unused cameras", &.{}, .init(c, turnUnused));
-    if (c.has_unsafe) menu.with(.{ .key = .from("unsafe"), .on = c.unsafe_too }).command("What isn't safe to change", &.{}, .init(c, turnUnsafe));
+    if (c.copying.now().has_unsafe) menu.with(.{ .key = .from("unsafe"), .on = c.unsafe_too }).command("What isn't safe to change", &.{}, .init(c, turnUnsafe));
+    if (c.copying.now().has_not_drawn) menu.with(.{ .key = .from("not drawn"), .on = c.not_drawn_too }).command("What isn't drawn", &.{}, .init(c, turnNotDrawn));
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, c.rows.keys.items), .init(c, row));
-    if (c.copies != null) t.empty(if (c.isSearching()) "No matches." else if (c.nodes.all.len > 1) "Nothing to list." else "No plugin supports this game's scene.");
+    if (c.copying.changes != null) t.empty(if (c.isSearching()) "No matches." else if (c.copying.now().nodes.all.len > 1) "Nothing to list." else "No plugin supports this game's scene.");
     t.tree(@as([]const Ui.Shape, c.rows.shapes.items));
     t.picks(c.picksNow());
     t.lit(c.litNow());
@@ -499,14 +525,14 @@ fn row(c: *Cast, ui: Ui.View, i: u64) void {
             var buffer: [48]u8 = undefined;
             const line = ui.with(.{ .grow = 1, .spacing = 6 }).row();
             defer Changes.dot(line, mark);
-            const k = &c.kinds[g orelse return line.with(.{ .tone = .quiet, .icon = .from("box") }).text(things)];
+            const k = &c.copying.now().kinds[g orelse return line.with(.{ .tone = .quiet, .icon = .from("box") }).text(things)];
             const in = line.with(.{ .tone = .quiet, .icon = .from(k.icon) });
             if (!k.isCamera() or c.unused == 0) return in.text(k.group);
             in.text(std.fmt.bufPrint(&buffer, "Cameras ({d} unused hidden)", .{c.unused}) catch k.group);
         },
         .entity => |one| {
             const in = ui.with(.{ .grow = 1, .spacing = 6 }).row();
-            const icon = if (c.groupOf(one.entity)) |g| (if (c.kinds[g].group.len == 0) c.kinds[g].icon else "") else "";
+            const icon = if (c.groupOf(one.entity)) |g| (if (c.copying.now().kinds[g].group.len == 0) c.copying.now().kinds[g].icon else "") else "";
             in.with(.{ .grow = 1, .cut = true, .icon = .from(icon), .tone = if (c.isSearching() and !c.matches(one)) .quiet else Changes.toneOf(mark) orelse .plain }).text(one.name.slice());
             Changes.dot(in, mark);
             const owner = c.ownerOf(one);
@@ -594,12 +620,17 @@ fn turnUnused(c: *Cast) void {
 fn turnUnsafe(c: *Cast) void {
     c.unsafe_too = !c.unsafe_too;
     c.leaveOut();
-    c.copies = null;
+    c.save();
+}
+
+fn turnNotDrawn(c: *Cast) void {
+    c.not_drawn_too = !c.not_drawn_too;
+    c.leaveOut();
     c.save();
 }
 
 fn save(c: *Cast) void {
-    c.api.settings().of(Studio.SceneList).set(.{ .hidden = .from(c.left_out.get()), .unusedCameras = c.unused_too, .unsafe = c.unsafe_too });
+    c.api.settings().of(Studio.SceneList).set(.{ .hidden = .from(c.left_out.get()), .unusedCameras = c.unused_too, .unsafe = c.unsafe_too, .notDrawn = c.not_drawn_too });
     c.arrange();
 }
 

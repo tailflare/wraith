@@ -1,0 +1,50 @@
+namespace Wraith;
+
+/// A place that moves with an entity or one of its bones. Tools can pick and move it.
+///
+///     [Component(state)] struct Beam { from: Place, to: ?Place }
+struct Place {
+    /// What it's beside. Defaults to the entity it's in.
+    [Has(Transform)] on: ?EntityId = null,
+
+    /// A bone of `on`.
+    [Hidden] part: ?PartId = null,
+
+    /// Relative to what it's beside, along its axes. Not scaled.
+    [Length] position: Math.Vec3d,
+
+    rotation: Math.Quatd,
+}
+
+/// A `Place` in one of an entity's components.
+struct PlaceInfo {
+    /// To pick it. Stays the same while it's in the component.
+    part: PartId,
+
+    /// In full, like `Example.Beam`.
+    component: string,
+
+    /// Like `to`, or `stops[2]` in a list.
+    field: string,
+
+    label: string,
+    place: Place,
+
+    /// Where it is, in its entity's world.
+    at: Transform,
+}
+
+/// A search for a free spot on the floor, in the game's world.
+struct SpotSearch {
+    /// The best place for it. Results are close by.
+    near: Math.Vec3d,
+
+    /// Where the spot must be visible from. In midair if the floor is far below.
+    from: ?Math.Vec3d = null,
+
+    /// How far below `near` the floor can be, in meters.
+    below: f64 = 1,
+
+    /// Being moved, so they don't take up space.
+    moving: []const EntityId = {},
+}
