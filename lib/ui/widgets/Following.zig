@@ -1,4 +1,4 @@
-//! Keeps a scrolled view at its newest row as more arrive, unless the player scrolls back.
+//! Keeps a scrolled view at its newest row, unless the player scrolls back.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -12,13 +12,13 @@ const Following = @This();
 
 on: bool = true,
 
-/// How high it was, as a change of that isn't the player scrolling.
+/// The last height, as a change isn't the player scrolling.
 high: f32 = 0,
 
-/// Rows that went from the start since it was last drawn.
+/// Rows removed from the start since last drawn.
 gone: usize = 0,
 
-/// How far down it's scrolled.
+/// Scroll position.
 at: f32 = 0,
 
 /// Call once the area at `r` is open.
@@ -28,17 +28,17 @@ pub fn begin(f: *Following, r: Rect) void {
     f.high = r.h;
 }
 
-/// As the mouse is held past an edge, which scrolls it `by`.
+/// For the mouse held past an edge, which scrolls by `by`.
 pub fn drag(f: *Following, by: f32) void {
     if (by == 0) return;
     c.ImGui_SetScrollY(@max(f.at + by, 0));
     f.on = false;
 }
 
-/// To the newest, whatever it's scrolled to.
+/// To the newest.
 pub fn jump(f: *Following) void {
     f.on = true;
-    // Otherwise the next frame uses the old scroll
+    // Else the next frame uses the old scroll
     f.high = 0;
 }
 

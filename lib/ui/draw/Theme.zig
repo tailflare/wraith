@@ -1,5 +1,3 @@
-//! What a UI looks like, from JSON.
-
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const paint = @import("paint.zig");
@@ -11,30 +9,30 @@ name: []const u8,
 shade: Shade,
 colors: Colors,
 
-/// Code editor colors, by `highlight.Kind`.
+/// By `highlight.Kind`.
 code: Code,
 
-/// Log line colors, by `Lines.Level`.
+/// By `Lines.Level`.
 log: Log,
 
-/// The gradient along panels' tops, by colours' names.
+/// Colours along panels' tops, by name.
 neon: [3][]const u8,
 
-/// How strong the light round things is, from 0 to 1.
+/// From 0 to 1.
 glow: f32,
 
-/// How dark shadows are, from 0 to 1.
+/// From 0 to 1.
 shadow: f32,
 
-/// How much of things' bottom right corners is cut off.
+/// How much of bottom right corners is cut off.
 cuts: Cuts,
 
-/// Of what's behind everything, for pictures to stand out from it.
+/// Of the background, so pictures can stand out.
 pub const Shade = enum { dark, light };
 
 pub const Cuts = struct { card: f32, panel: f32, dialog: f32 };
 
-/// As plugins have them, but as `paint` has a colour.
+/// As plugins get them, packed like `paint`'s.
 pub const Colors = Ui.Colors;
 
 fn find(colors: *const Colors, name: []const u8) ?Color {
@@ -65,7 +63,7 @@ pub const Log = struct {
     trace: Color,
 };
 
-/// `T` from a file, where each of its colours is text like `#ff8000`.
+/// With colours as text, like `#ff8000`.
 fn Read(T: type) type {
     return struct {
         colors: T,

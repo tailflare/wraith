@@ -1,4 +1,4 @@
-//! What a panel's `build` described with `Wraith.Ui.View`. Plain data with copied text, so it can be drawn while the plugin runs. State is in the `Panel`, by `Id`.
+//! What a panel's `build` described. Copied plain data, so it can be drawn while the plugin runs. State is in the `Panel`, by `Id`.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -16,7 +16,7 @@ const Rect = @import("../draw/paint.zig").Rect;
 
 const Tree = @This();
 
-/// Identifies something across builds, from its parent and its key, or its kind and order.
+/// The same across builds. From its parent and its key, or its kind and order.
 pub const Id = u64;
 
 arena: std.heap.ArenaAllocator,
@@ -26,23 +26,23 @@ ids: std.hash_map.Auto(Id, *Node) = .empty,
 /// Nodes with a tree within them.
 parts: std.ArrayList(*Node) = .empty,
 
-/// What the plugin handed over, to drop with the tree.
+/// Dropped with the tree.
 drops: std.ArrayList(Drop) = .empty,
 
-/// The last there is.
+/// The last one built.
 dialog: ?*Node = null,
 
 from: *Maker,
 failed: bool = false,
 
-/// Used to make a panel's nodes.
+/// Lasts between builds.
 pub const Maker = struct {
     a: std.mem.Allocator,
 
-    /// The rows needed from each list, based on what's been visible.
+    /// From what was visible.
     rows: std.hash_map.Auto(Id, Span) = .empty,
 
-    /// The angles each rotation was last set as.
+    /// As last set.
     turned: std.hash_map.Auto(Id, []Vec3d) = .empty,
 
     trees: Pool(Tree),
@@ -51,7 +51,7 @@ pub const Maker = struct {
         return .{ .a = a, .trees = .init(a) };
     }
 
-    /// With none of them left.
+    /// Once its trees are gone.
     pub fn deinit(m: *Maker) void {
         m.trees.deinit();
         m.rows.deinit(m.a);
@@ -60,7 +60,7 @@ pub const Maker = struct {
         m.turned.deinit(m.a);
     }
 
-    /// Without the memory for it, they're worked out from the rotation.
+    /// Out of memory, they come from the rotation.
     pub fn turn(m: *Maker, id: Id, angles: []const Vec3d) void {
         const slot = m.turned.getOrPut(m.a, id) catch return;
         if (slot.found_existing and slot.value_ptr.len == angles.len) return @memcpy(slot.value_ptr.*, angles);
@@ -88,19 +88,16 @@ pub const Node = struct {
     enabled: bool = true,
     keyed: bool = false,
 
-    /// Has a `command` in it.
+    /// Contains a `command`.
     commands: bool = false,
 
-    /// What clicking it anywhere does, if it's something.
+    /// For a click anywhere in it.
     press: ?*Node = null,
 
-    /// What double clicking it does.
     doubled: ?*Node = null,
 
-    /// What typing over it does.
     typed: ?*Node = null,
 
-    /// Drawn behind its contents.
     backdrop: ?*Node = null,
 
     /// At the right of a section's title.
@@ -122,7 +119,7 @@ pub const Node = struct {
     spill: f32 = 0,
     padding: f32 = 0,
 
-    /// Exactly where it was put, by `With.at`.
+    /// By `With.at`.
     set: ?Rect = null,
 
     top: bool = false,
@@ -131,32 +128,35 @@ pub const Node = struct {
     /// In a toolbar or a table's row, so it's small.
     tool: bool = false,
 
-    /// In a window's title bar, where controls fill its height.
+    /// In a title bar, where controls fill its height.
     header: bool = false,
+
+    /// In a popup, so rows wait until it opens.
+    sheet: bool = false,
 
     first: ?*Node = null,
     last: ?*Node = null,
     next: ?*Node = null,
 
-    /// How many of each kind in it have no key.
+    /// Children without a key, by kind.
     counts: std.EnumArray(Kind, u32) = .initFill(0),
 
-    /// Its place in its parent, set by layout.
+    /// In its parent, set by layout.
     at: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
-    /// The height of its contents, if it scrolls.
+    /// Height of its contents, if it scrolls.
     content: f32 = 0,
 
-    /// It's beside others, not above them.
+    /// On a line with others.
     beside: bool = false,
 
-    /// A section that's fully open, set by layout.
+    /// A fully open section. Set by layout.
     unfolded: bool = false,
 
-    /// A big button's menu of other ways to do it, or that menu's button. Set by layout.
+    /// A big button and its menu have each other. Set by layout.
     joined: ?*Node = null,
 
-    /// It's something in its place, not a command or what floats over it.
+    /// Takes up space, unlike commands and floating things.
     pub fn isSeen(n: *const Node) bool {
         return switch (n.what) {
             .command, .commands, .line, .press, .doubled, .typed, .dialog, .aside, .backdrop, .corner, .over => false,
@@ -167,14 +167,14 @@ pub const Node = struct {
 
 pub const Kind = std.meta.Tag(What);
 
-/// `n`, or the first after it that takes up room.
+/// Or the next that takes part in layout.
 pub fn laid(n: ?*Node) ?*Node {
     var it = n;
     while (it) |one| : (it = one.next) if (one.set == null and one.isSeen()) return one;
     return null;
 }
 
-/// Texts have their icon at the start.
+/// Labels start with their icon.
 pub const What = union(enum) {
     row,
     flow,
@@ -191,7 +191,7 @@ pub const What = union(enum) {
     named: [:0]const u8,
     scroll: f32,
 
-    /// `part` is the initial share, and `now` the current one. One above the other, or `beside` it.
+    /// `part` is the first's initial share, `now` the current. Stacked, or side by side if `beside`.
     split: struct { part: f32, now: f32 = 0, beside: bool = false },
 
     dialog: struct { title: [:0]const u8, closed: Given("dialog", 2) },
@@ -202,7 +202,6 @@ pub const What = union(enum) {
     tag: [:0]const u8,
     link: struct { label: [:0]const u8, clicked: Given("link", 2) },
 
-    /// Null while how much isn't known.
     bar: ?f32,
 
     gap,
@@ -211,7 +210,7 @@ pub const What = union(enum) {
     doubled: Given("doubled", 1),
     typed: struct { now: [:0]const u8, changed: Given("typed", 2) },
 
-    /// `busy` from its click until it finishes.
+    /// `busy` until it finishes.
     action: struct { label: [:0]const u8, run: Given("action", 2), busy: bool = false },
 
     toggle: struct { label: [:0]const u8, on: bool, changed: Given("toggle", 3) },
@@ -230,7 +229,7 @@ pub const What = union(enum) {
 
     command: struct { label: [:0]const u8, icon: ?u16, keys: []const Ui.Chord, run: Given("command", 3) },
 
-    /// Another thing's commands, read whenever they're shown.
+    /// From another source, read whenever shown.
     commands: Menu.Source,
 
     line,
@@ -240,7 +239,7 @@ pub const What = union(enum) {
     table: Rowed,
     lines: struct { limit: u64, none: [:0]const u8, since: Given("lines", 3), cleared: Given("lines", 4) },
     editor: struct {
-        /// The tree has a reference.
+        /// Holds a reference.
         of: *Editor,
 
         height: f32,
@@ -253,7 +252,7 @@ pub const What = union(enum) {
     backdrop: Given("backdrop", 1),
 };
 
-/// A table. Its shapes are none, or as many as its keys.
+/// No shapes, or one per key.
 pub const Rowed = struct {
     columns: []Table.Column,
     keys: []const u64,
@@ -267,10 +266,10 @@ pub const Rowed = struct {
     folded: GivenIn(Ui.Table, "folded", 1) = .none,
     dragged: GivenIn(Ui.Table, "dragged", 1) = .none,
 
-    /// Picked and scrolled to, the last of them, as `Table.show` was last given.
+    /// From `Table.show`. Selected, and scrolled to the last.
     show: []const u64 = &.{},
 
-    /// The selection, if something else holds it. Null if the table does.
+    /// Null if the table holds the selection.
     picks: ?[]const u64 = null,
 
     lit: []const u64 = &.{},
@@ -279,9 +278,9 @@ pub const Rowed = struct {
     part: ?*Tree = null,
 };
 
-pub const Choice = struct { value: i64, label: [:0]const u8 };
+pub const Choice = struct { value: i64, label: [:0]const u8, note: ?[:0]const u8 = null };
 
-/// The type of a parameter of one of `View`'s functions, as those types have no names.
+/// Type of parameter `i` of a `View` function, as they're unnamed.
 pub fn Given(comptime function: []const u8, comptime i: usize) type {
     return GivenIn(Ui.View, function, i);
 }
@@ -290,29 +289,27 @@ pub fn GivenIn(comptime Of: type, comptime function: []const u8, comptime i: usi
     return @typeInfo(@TypeOf(@field(Of, function))).@"fn".param_types[i].?;
 }
 
-/// Describes a panel, or a part of one.
 pub const Build = Given("live", 2);
 
-/// How many rows a list or table builds before it's known how many are visible.
+/// Rows to build before it's known what's visible.
 pub const first_rows = 40;
 
-/// How everything in it looks.
 pub const Look = enum {
     usual,
 
     /// As in a toolbar.
     small,
 
-    /// As in a window's title bar.
+    /// For title bars.
     header,
 
-    /// The look of the contents of `n`.
+    /// For `n`'s contents.
     pub fn in(n: *const Node) Look {
         return if (n.header) .header else if (n.tool) .small else .usual;
     }
 };
 
-/// What `build` describes. `id` is its parent, or 0 for a whole panel.
+/// `id` is its parent, or 0 for a whole panel.
 pub fn of(from: *Maker, id: Id, build: Build, look: Look) error{OutOfMemory}!*Tree {
     const t = try start(from, id);
     t.root.tool = look != .usual;
@@ -338,7 +335,24 @@ fn finished(t: *Tree) error{OutOfMemory}!*Tree {
     return error.OutOfMemory;
 }
 
-/// The rows of a list or table in `span`, clamped to what it has.
+pub fn wanted(from: *const Maker, n: *const Node) Span {
+    return from.rows.get(n.id) orelse .{ .from = 0, .to = if (n.sheet) 0 else first_rows };
+}
+
+/// Builds none until they're visible again.
+pub fn forgetRows(from: *Maker, n: *const Node) void {
+    var it = n.first;
+    while (it) |one| : (it = one.next) {
+        switch (one.what) {
+            .list, .finder, .table => _ = from.rows.remove(one.id),
+            .live => |l| if (l.part) |part| forgetRows(from, &part.root),
+            else => {},
+        }
+        forgetRows(from, one);
+    }
+}
+
+/// Clamps `span` to what there is.
 pub fn rowsOf(from: *Maker, n: *const Node, span: *Span) error{OutOfMemory}!*Tree {
     span.to = @min(span.to, switch (n.what) {
         inline .list, .finder => |v| v.count,
@@ -369,7 +383,7 @@ pub fn destroy(t: *Tree) void {
     t.from.trees.give(t);
 }
 
-/// The tree within `n`, if its kind can have one.
+/// Only for kinds that can have one.
 pub fn partOf(n: *Node) *?*Tree {
     return switch (n.what) {
         .live => |*l| &l.part,
@@ -378,7 +392,6 @@ pub fn partOf(n: *Node) *?*Tree {
     };
 }
 
-/// Which rows a list or table has built.
 pub fn spanOf(n: *Node) *Span {
     return switch (n.what) {
         inline .list, .finder, .table => |*l| &l.span,
@@ -386,14 +399,14 @@ pub fn spanOf(n: *Node) *Span {
     };
 }
 
-/// In it, or in any part of it.
+/// In trees inside it too.
 pub fn find(t: *const Tree, id: Id) ?*Node {
     if (t.ids.get(id)) |n| return n;
     for (t.parts.items) |n| if (partOf(n).*) |part| if (part.find(id)) |found| return found;
     return null;
 }
 
-/// The dialog over all of it, if it or a part of it has one.
+/// Searches nested trees too.
 pub fn over(t: *const Tree) ?*Node {
     if (t.dialog) |n| return n;
     for (t.parts.items) |n| if (partOf(n).*) |part| if (part.over()) |found| return found;
@@ -424,7 +437,7 @@ fn tryPut(t: *Tree, in: *Node, node: Node) error{OutOfMemory}!*Node {
     const a = t.arena.allocator();
     const n = try a.create(Node);
     n.* = node;
-    // Two with one key are told apart by order
+    // Same keys are told apart by order
     var slot = try t.ids.getOrPut(a, n.id);
     while (slot.found_existing) {
         n.id +%= 1;
@@ -490,7 +503,7 @@ const tests = struct {
         try testing.expectEqualStrings("two", two.first.?.what.text);
         const forget = two.first.?.next.?;
         try testing.expect(std.mem.endsWith(u8, forget.what.button.label, "  Forget") and !forget.enabled and forget.tone == .danger);
-        // `with` is for the next thing alone
+        // Only for the next control
         try testing.expect(two.last.?.enabled and two.last.?.tone == .plain);
         const save = t.root.last.?;
         try testing.expectEqualDeep(fixed("Ctrl+Shift+F5").slice()[0].control.get(), save.what.command.keys[0].control.get());
@@ -506,7 +519,7 @@ const tests = struct {
             try testing.expect(u.find(go) != null);
             break :list u.root.first.?.next.?.id;
         };
-        // A list builds the rows asked for, up to its count
+        // Builds what's asked for, up to the count
         try from.rows.put(testing.allocator, list, .{ .from = 990, .to = 2000 });
         const u = try of(&from, 0, .init(&b, TestBuild.build), .usual);
         defer u.destroy();
@@ -519,7 +532,7 @@ const tests = struct {
     test "without the memory there's no tree, and nothing's left" {
         var b: TestBuild = .{ .names = &.{ "one", "one" } };
         var most: usize = 0;
-        // Reserving early can fail without this failing
+        // Failing to reserve needn't fail this
         while (true) : (most += 1) {
             var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = most });
             var from: Maker = .init(failing.allocator());

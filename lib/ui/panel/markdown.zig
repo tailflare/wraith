@@ -1,4 +1,4 @@
-//! `View.markdown`: headings, paragraphs, quotes, bullets, tables, code fences and links. Links are whole lines or cells, others show as their text.
+//! `View.markdown`. Only links that fill a line or cell can be clicked.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -8,7 +8,7 @@ const Tree = @import("Tree.zig");
 pub const Opened = Tree.Given("markdown", 2);
 const Clicked = Tree.Given("link", 2);
 
-/// Into `ui`. `a` lasts as long as the build, as its links hold `opened`.
+/// `a` must last as long as the build, as links hold `opened`.
 pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened) error{OutOfMemory}!void {
     var lines = std.mem.splitScalar(u8, text, '\n');
     var paragraph: std.ArrayList(u8) = .empty;
@@ -16,7 +16,7 @@ pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened
         const line = std.mem.trimEnd(u8, raw, "\r");
         const plain_line = !(line.len == 0 or std.mem.startsWith(u8, line, "#") or std.mem.startsWith(u8, line, "```") or line[0] == '>' or bulletText(line) != null or line[0] == '|' or wholeLink(line) != null or isUrl(line));
         if (plain_line) {
-            // Lines run on into one paragraph, as markdown has them
+            // Lines join into a paragraph
             if (paragraph.items.len > 0) try paragraph.append(a, ' ');
             try strip(a, &paragraph, std.mem.trim(u8, line, " "));
             continue;
@@ -47,7 +47,7 @@ pub fn build(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened
     if (paragraph.items.len > 0) ui.text(paragraph.items);
 }
 
-/// The lines up to the closing fence, as they are.
+/// Up to the closing fence, unchanged.
 fn code(ui: Ui.View, a: std.mem.Allocator, lines: *std.mem.SplitIterator(u8, .scalar)) error{OutOfMemory}!void {
     var all: std.ArrayList(u8) = .empty;
     while (lines.next()) |raw| {
@@ -59,7 +59,7 @@ fn code(ui: Ui.View, a: std.mem.Allocator, lines: *std.mem.SplitIterator(u8, .sc
     ui.box().with(.{ .size = .small }).text(all.items);
 }
 
-/// `first` and the `>` lines after it, built as markdown in a box.
+/// `first` and the `>` lines after it, in a box.
 fn quote(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.SplitIterator(u8, .scalar), opened: Opened) error{OutOfMemory}!void {
     var inner: std.ArrayList(u8) = .empty;
     var line = first;
@@ -74,7 +74,7 @@ fn quote(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.S
     try build(ui.box(), a, inner.items, opened);
 }
 
-/// Its header row is `first`, the rest come from `lines` while they start with `|`.
+/// `first` is the header. Takes the `|` lines after it.
 fn table(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.SplitIterator(u8, .scalar), opened: Opened) error{OutOfMemory}!void {
     const box = ui.box();
     var columns: usize = 0;
@@ -93,12 +93,12 @@ fn table(ui: Ui.View, a: std.mem.Allocator, first: []const u8, lines: *std.mem.S
             if (column == columns) break;
             try inline_(r.with(.{ .grow = 1 }), a, cell, opened);
         }
-        // Short rows keep the columns lined up
+        // Pad short rows to line up
         while (column < columns) : (column += 1) r.with(.{ .grow = 1 }).text("");
     }
 }
 
-/// A link if it's only that, else its text.
+/// A link if that's all, else text.
 fn inline_(ui: Ui.View, a: std.mem.Allocator, text: []const u8, opened: Opened) error{OutOfMemory}!void {
     if (wholeLink(text)) |l| return link(ui, a, try stripped(a, l.text), l.url, opened);
     if (isUrl(text)) return link(ui, a, text, text, opened);
@@ -147,7 +147,7 @@ fn cells(row: []const u8) Cells {
     return .{ .it = std.mem.splitScalar(u8, std.mem.trim(u8, row, " |"), '|') };
 }
 
-/// `|---|:--|`.
+/// Like `|---|:--|`.
 fn isRule(row: []const u8) bool {
     for (row) |ch| if (ch != '|' and ch != '-' and ch != ':' and ch != ' ') return false;
     return true;
@@ -155,7 +155,7 @@ fn isRule(row: []const u8) bool {
 
 const Link = struct { text: []const u8, url: []const u8 };
 
-/// Text that's just `[text](url)`.
+/// Only `[text](url)`.
 fn wholeLink(text: []const u8) ?Link {
     if (text.len < 4 or text[0] != '[' or text[text.len - 1] != ')') return null;
     const mid = std.mem.indexOf(u8, text, "](") orelse return null;
@@ -174,7 +174,7 @@ fn stripped(a: std.mem.Allocator, line: []const u8) error{OutOfMemory}![]const u
     return out.items;
 }
 
-/// Links as their text, emphasis and backticks dropped, onto `out`.
+/// Links as text, without emphasis and backticks, onto `out`.
 fn strip(a: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) error{OutOfMemory}!void {
     var i: usize = 0;
     while (i < line.len) {

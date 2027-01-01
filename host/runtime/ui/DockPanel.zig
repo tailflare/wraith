@@ -21,7 +21,7 @@ pub const Closing = Things.Callback(Run);
 thing: Things.Thing,
 a: std.mem.Allocator,
 
-/// Has a reference to it.
+/// Holds a reference.
 of: *Docked,
 
 build: Things.Callback(Build),
@@ -34,28 +34,27 @@ open: os.atomic.Value(bool),
 seen: os.atomic.Value(bool) = .init(false),
 used: os.atomic.Value(bool) = .init(false),
 
-/// Under its tool's lock, for its page.
+/// The count on its page. Under its tool's lock.
 count: ?u64 = null,
 
-/// Null once it's released, which happens under its tool's lock.
+/// Null once released. Under its tool's lock.
 view: ?*kit.Panel,
 
-// Its tool's thread's
+// Only used on its tool's thread
 
 page: Dock.Page,
 title: []const u8,
 closes: ?*Closing = null,
 seeing: bool = false,
 
-/// Its tool has placed it.
 placed: bool = false,
 
 next: ?*DockPanel = null,
 
-/// Whose it is: the tool's own plugin's, or one `Added`, which that plugin provides.
+/// From the tool's own plugin, or `Added`.
 pub const From = enum { its_own, added };
 
-/// Null with `build` dropped if it can't be.
+/// Null if it can't be made, and then `build` is dropped.
 pub fn create(x: *Docked, options: W.DockPanelOptions, build: Build, from_: From) ?*DockPanel {
     return tryCreate(x, options, build, from_) catch |err| {
         if (err != error.Closing) log.warn("can't add a panel to {s}'s tool: {t}", .{ x.thing.things.id, err });
@@ -79,14 +78,14 @@ fn tryCreate(x: *Docked, options: W.DockPanelOptions, build: Build, from_: From)
         const beside = try a.dupe(u8, options.beside.slice());
         errdefer a.free(beside);
         const view = try kit.Panel.create(.{ .a = a, .build = .init(p, describe), .wake = .{ .ctx = p, .func = woken }, .look = .small, .docked = true });
-        // Its holder's, and its tool's
+        // For the holder, and the tool
         p.* = .{
             .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) },
             .a = a,
             .of = x,
             .build = undefined,
             .key = key,
-            // Documents are unlimited, and each one's timing record lasts forever
+            // No limit on documents, and each one's timing record lasts forever
             .scope = things.api.scope(if (options.document) options.key.slice() else options.title.slice()),
             .live = options.live,
             .size = options.size,
@@ -132,7 +131,7 @@ fn from(ctx: *anyopaque) *DockPanel {
     return @ptrCast(@alignCast(ctx));
 }
 
-/// It's looked at each frame anyway.
+/// Checked each frame anyway.
 pub fn woken(_: *anyopaque) void {}
 
 fn end(t: *Things.Thing) void {
@@ -150,7 +149,7 @@ fn destroy(t: *Things.Thing) void {
     p.a.destroy(p);
 }
 
-/// The tool's done with it. Frees everything from its plugin.
+/// Call when the tool is done with it. Frees everything from its plugin.
 pub fn letGo(p: *DockPanel) void {
     p.build.end();
     p.open.store(false, .release);
@@ -232,7 +231,7 @@ pub fn closing(p: *DockPanel, run: Run) void {
     p.thing.unref();
 }
 
-// Its tool's thread
+// On its tool's thread
 
 /// Updates its page's title and icon. Call with its tool's lock held.
 pub fn tell(p: *DockPanel) void {
@@ -241,7 +240,7 @@ pub fn tell(p: *DockPanel) void {
 
 pub const Taken = union(enum) { title: []const u8, closing: *Closing };
 
-/// With the reference it was asked with.
+/// Releases the reference taken for the request.
 pub fn take(p: *DockPanel, what: Taken) void {
     defer p.thing.unref();
     switch (what) {
@@ -254,7 +253,7 @@ pub fn take(p: *DockPanel, what: Taken) void {
             if (p.closes) |old| letGoOf(p.a, old);
             p.closes = one;
             if (p.view != null) return;
-            // It was released
+            // Already released
             letGoOf(p.a, one);
             p.closes = null;
         },
@@ -269,18 +268,18 @@ pub fn drew(p: *DockPanel, d: *const Dock) void {
     if (!p.build.isOver()) p.open.store(d.find(&p.page) != null, .release);
 }
 
-/// Its tool's hidden.
+/// Call when its tool is hidden.
 pub fn hid(p: *DockPanel) void {
     p.seen.store(false, .release);
     p.used.store(false, .release);
 }
 
-/// While it's entered.
+/// Call between `enter` and `leave`.
 fn describe(p: *DockPanel, ui: Ui.View) void {
     p.build.invoke(.{ui});
 }
 
-/// Nothing of its plugin's is called once it's false. `leave` after true.
+/// Call `leave` after. Null once nothing of its plugin's can be called.
 fn enter(p: *DockPanel) ?W.Entered {
     if (p.build.isOver() or !p.build.enter()) return null;
     return p.scope.enter();

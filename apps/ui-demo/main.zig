@@ -24,7 +24,6 @@ const Surface = kit.Surface;
 const Theme = kit.Theme;
 const Rect = paint.Rect;
 
-/// The index of one of our themes.
 var theme: usize = 0;
 
 var page: enum { overlay, canvas, panel, values, dock, picker } = .overlay;
@@ -50,9 +49,9 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, arg, "--scale")) o.scale = try std.fmt.parseFloat(f32, args.next() orelse "");
         if (std.mem.eql(u8, arg, "--click")) o.press = .left;
         if (std.mem.eql(u8, arg, "--menu")) o.press = .right;
-        // The frame number to capture, at 60 a second, to catch an animation
+        // At 60 a second, to catch an animation
         if (std.mem.eql(u8, arg, "--frames")) o.frames = try std.fmt.parseInt(u32, args.next() orelse "", 10);
-        // How many frames the mouse has been there, to catch something moving
+        // To catch an animation
         if (std.mem.eql(u8, arg, "--hovered")) o.hovered = try std.fmt.parseInt(u32, args.next() orelse "", 10);
         if (std.mem.eql(u8, arg, "--mouse")) o.mouse = try pair(args.next());
         if (std.mem.eql(u8, arg, "--drag")) o.drag = try pair(args.next());
@@ -99,7 +98,7 @@ fn draw(_: *anyopaque, s: *Surface) void {
     c.ImGui_SetNextWindowSize(.{ .x = all.w, .y = all.h }, c.ImGuiCond_Always);
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, .{ .x = 0, .y = 0 });
     c.ImGui_PushStyleVar(c.ImGuiStyleVar_WindowBorderSize, 0);
-    // The overlay's windows are over the game, so this takes no input
+    // The overlay's windows cover it
     const behind = if (page == .overlay) c.ImGuiWindowFlags_NoInputs else 0;
     _ = c.ImGui_Begin("Back", null, c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoMove | behind);
     c.ImGui_PopStyleVarEx(2);

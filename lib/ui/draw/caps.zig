@@ -10,7 +10,7 @@ const Vec2f = @import("lib_math").Vec2f;
 const Rect = paint.Rect;
 const Painter = paint.Painter;
 
-/// How much of a picture's height is the button.
+/// The button's share of a picture's height.
 const filled = 0.75;
 
 const Part = union(enum) {
@@ -22,12 +22,12 @@ const Part = union(enum) {
     pad: u8,
 };
 
-/// Every modifier, the controller and the key.
+/// Modifiers, controller and key.
 const Parts = struct {
     all: [6]Part = undefined,
     len: usize = 0,
 
-    /// What a one letter cap says.
+    /// For a one letter cap.
     letter: [1]u8 = undefined,
 
     fn add(p: *Parts, part: Part) void {
@@ -141,17 +141,16 @@ fn labelOf(k: Ui.Key) []const u8 {
     };
 }
 
-/// How wide `draw` draws it, `high` tall.
 pub fn width(faces: *const Faces, chord: Ui.Chord, high: f32) f32 {
     return go(faces, null, .zero, chord, high, 0);
 }
 
-/// From its top left. Returns how wide it is.
+/// Returns the width.
 pub fn draw(p: Painter, faces: *const Faces, at: Vec2f, chord: Ui.Chord, high: f32, color: paint.Color) f32 {
     return go(faces, p, .{ .x = @round(at.x), .y = @round(at.y) }, chord, high, color);
 }
 
-/// Only measured without a painter.
+/// Null `p` only measures.
 fn go(faces: *const Faces, p: ?Painter, at: Vec2f, chord: Ui.Chord, high: f32, color: paint.Color) f32 {
     var parts: Parts = .{};
     parts.fill(chord);
@@ -182,7 +181,7 @@ fn said(p: ?Painter, x: f32, y: f32, high: f32, style: paint.Style, text: []cons
     return wide;
 }
 
-/// Its bottom right corner is cut, and the others as round as the pictures'.
+/// Bottom right cut, others as round as the pictures'.
 fn cap(faces: *const Faces, p: ?Painter, x: f32, y: f32, high: f32, color: paint.Color, label: union(enum) { text: []const u8, icon: u16 }) f32 {
     const style: paint.Style = .{ .face = faces.strong, .size = high * 0.7, .color = color };
     const wide = @max(high, @ceil(switch (label) {

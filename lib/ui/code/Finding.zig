@@ -1,4 +1,4 @@
-//! Text looked for in a file, and a bar over its top right corner to do it with.
+//! Finds text, with a bar in the top right corner.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -13,12 +13,12 @@ const Finding = @This();
 a: std.mem.Allocator,
 open: bool = false,
 
-/// Focuses it when it's next drawn.
+/// Take the keyboard on the next draw.
 focus: bool = false,
 
 text: Widgets.Text = .{},
 
-/// Where each starts, in order, as of `changes`.
+/// Where matches start, in order, as of `changes`.
 found: std.ArrayList(u32) = .empty,
 changes: ?u32 = null,
 
@@ -29,7 +29,7 @@ pub fn deinit(f: *Finding) void {
     f.found.deinit(f.a);
 }
 
-/// Starts with the selected text, if it's on one line.
+/// With the selected text, if it's on one line.
 pub fn start(f: *Finding, b: *const Buffer) void {
     const picked = b.selected();
     if (picked.len > 0 and std.mem.findScalar(u8, picked, '\n') == null) f.text.set(f.a, picked) catch {};
@@ -52,7 +52,7 @@ fn look(f: *Finding, text: []const u8) error{OutOfMemory}!void {
     while (std.ascii.findIgnoreCasePos(text, at, want)) |i| : (at = i + want.len) try f.found.append(f.a, @intCast(i));
 }
 
-/// Selects the next match after the selection, or the previous, wrapping around. False if there are none.
+/// Selects the next or previous match, wrapping around. False without any.
 pub fn go(f: *Finding, b: *Buffer, back: bool) bool {
     f.follow(b);
     const all = f.found.items;
@@ -71,12 +71,12 @@ fn order(at: u32, with: u32) std.math.Order {
 
 pub const Done = enum { none, moved, closed };
 
-/// In `r`'s corner.
+/// In `r`'s top right corner.
 pub fn draw(f: *Finding, w: *Widgets, r: Rect, b: *Buffer) Done {
     if (!f.open) return .none;
     const t = &w.theme.colors;
     const bar: Rect = .{ .x = r.right() - @min(330, r.w - 8) - 12, .y = r.y, .w = @min(330, r.w - 8), .h = high };
-    // Over the text, which has the mouse under it otherwise
+    // Over the text, which would get the mouse otherwise
     c.ImGui_SetCursorScreenPos(.{ .x = bar.x, .y = bar.y });
     c.ImGui_PushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, .{ .x = 0, .y = 0 });
     _ = c.ImGui_BeginChild("find", .{ .x = bar.w, .y = bar.h }, 0, c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse | w.inputFlags());

@@ -1,4 +1,4 @@
-//! A panel's controls, each with its label. Shows the player's change until the next build has it.
+//! Controls with their labels. Show the player's change until a build handles it.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -53,7 +53,7 @@ pub fn color(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "co
     if (x.w.colored("color", at, now, v.is_hdr)) |to| x.say(n, .{ .color = to });
 }
 
-/// Centers something shorter than a slider in `r`.
+/// For things shorter than a slider.
 fn boxed(r: Rect) Rect {
     const edge = @max(@round((r.h - 28) / 2), 0);
     return .{ .x = r.x, .y = r.y + edge, .w = r.w, .h = r.h - 2 * edge };
@@ -83,21 +83,26 @@ pub fn pick(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "pic
     _ = valued(x, n, x.w.labelled(r, n.tool, v.label), v.choices, value, label);
 }
 
-/// As `pick`, with what there is asked for as it opens.
+/// Asks for its choices when it opens.
 pub fn find(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "find")) void {
     const all: []const Tree.Choice = if (x.p.found) |*f| if (f.id == n.id) f.all else &.{} else &.{};
     if (valued(x, n, x.w.labelled(r, n.tool, v.label), all, v.value, v.now)) _ = x.p.say(n.id, .asked, false);
 }
 
-/// True when its list opens. `label` is null if the value isn't in `all`.
+/// True when it opens. Null `label` if the value isn't in `all`.
 fn valued(x: *Painting, n: *const Node, at: Rect, all: []const Tree.Choice, value: i64, label: ?[]const u8) bool {
     const a = x.w.scratch();
     const count = if (Widgets.isChoosing("choice")) all.len else 0;
     const names = a.alloc([]const u8, count) catch return false;
     const values = a.alloc(i64, count) catch return false;
+    const notes = a.alloc([]const u8, count) catch return false;
+    const has_notes = for (all) |*one| {
+        if (one.note != null) break true;
+    } else false;
     var now: ?usize = null;
-    for (names, values, 0..) |*name, *one, i| {
+    for (names, values, notes, 0..) |*name, *one, *note, i| {
         name.* = all[i].label;
+        note.* = all[i].note orelse "";
         one.* = all[i].value;
         if (one.* == value) now = now orelse i;
     }
@@ -105,8 +110,8 @@ fn valued(x: *Painting, n: *const Node, at: Rect, all: []const Tree.Choice, valu
     const digits = std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable;
     const to = switch (x.w.choice("choice", at, .{
         .label = label orelse digits,
-        .list = .{ .names = names, .values = values, .now = now, .big = true },
-        .typed = digits,
+        .list = .{ .names = names, .values = if (has_notes) null else values, .notes = if (has_notes) notes else null, .now = now, .big = true },
+        .typed = if (has_notes) null else digits,
         .small = n.size == .small or n.tool,
         .on = n.on,
     }) orelse return false) {
@@ -123,7 +128,7 @@ pub fn chord(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "ch
     const high: f32 = @min(all.h, if (n.tool) @as(f32, Toolbar.tool_h) else Widgets.filter_h);
     const k = x.l.state(n.id) orelse return;
     const was = k.asked;
-    // An active one takes a key without a click, and reports none if it's left without
+    // Listens without a click, and reports empty if left
     if (n.on and !was) {
         k.asked = true;
         x.w.takeKey("chord");
@@ -145,7 +150,7 @@ pub fn search(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "s
 const finder_h = 30;
 pub const finder_top = finder_h + 8;
 
-/// The margin around a row's contents.
+/// Around a row's contents.
 pub const finder_edge = 12;
 
 pub fn finder(x: *Painting, n: *Node, r: Rect, v: @FieldType(Tree.What, "finder")) void {
@@ -196,7 +201,7 @@ pub fn finder(x: *Painting, n: *Node, r: Rect, v: @FieldType(Tree.What, "finder"
     x.rows(n, .{ .x = area.x, .y = held.from.y, .w = area.w, .h = high }, v);
 }
 
-/// The typed text, as its handler changed it once that's done. Call in the field's ID.
+/// Updated to `has` once the handler ran. In the field's ID.
 fn typedText(x: *Painting, n: *const Node, has: []const u8) ?*Widgets.Text {
     const k = x.l.state(n.id) orelse return null;
     if (k.text == null) k.text = .{};
@@ -208,7 +213,7 @@ fn typedText(x: *Painting, n: *const Node, has: []const u8) ?*Widgets.Text {
     return text;
 }
 
-/// An active one takes the next key, until it has had one.
+/// Focuses an active field, once. Before it.
 fn takesKeys(x: *Painting, n: *const Node) void {
     if (n.on) if (x.l.state(n.id)) |k| if (!k.asked) {
         c.ImGui_SetKeyboardFocusHere();
@@ -216,7 +221,7 @@ fn takesKeys(x: *Painting, n: *const Node) void {
     }
 }
 
-/// After it. It takes a frame or two, as its window may only just be opening.
+/// It got the keyboard. After it, as its window may take a frame or two to open.
 fn hasKeys(x: *Painting, n: *const Node) void {
     if (n.on and c.ImGui_GetIO().*.WantTextInput and c.ImGui_IsAnyItemActive()) if (x.l.state(n.id)) |k| {
         k.asked = true;
@@ -224,7 +229,7 @@ fn hasKeys(x: *Painting, n: *const Node) void {
 }
 
 pub fn field(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "field")) void {
-    // In a row there's only space inside it
+    // In a row, the label goes inside
     const named = !n.beside;
     const at = if (named) x.w.labelled(r, n.tool, v.label) else r;
     c.ImGui_PushID("field");

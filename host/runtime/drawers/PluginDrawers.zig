@@ -20,15 +20,14 @@ const PluginDrawers = @This();
 
 things: *Things,
 
-/// What its code sees, its plugin's.
+/// What the plugin's code can see.
 checked: ?PluginSkry.Checked.Seen = null,
 
 handles: ByType.ByType(PluginDrawers, Handle) = .{},
 
-/// Any type's, as every one has the same table.
+/// For any type, as they all share one table.
 const Api = W.Drawers(Skry.AnyValue);
 
-/// What hears of a change.
 const Changed = @typeInfo(@TypeOf(Api.show)).@"fn".param_types[3].?;
 
 /// The plugin's `Drawers` for one type.
@@ -36,12 +35,12 @@ pub const Handle = struct {
     of: *PluginDrawers,
     type: Stored.Type,
 
-    /// Its type's, in full.
+    /// Full.
     name: []const u8,
 
     const table: Api.Table = .{ .add = add, .show = show };
 
-    /// The table for ones that failed, with the `PluginDrawers` as data.
+    /// For failed calls, with the `PluginDrawers` as data.
     const nothing: Api.Table = .{ .add = addNothing, .show = showNothing };
 
     pub fn make(p: *PluginDrawers, T: Skry.TypeId, why: *[]const u8) ByType.Error!Handle {
@@ -73,7 +72,7 @@ pub const Handle = struct {
     }
 };
 
-/// A value a plugin was given to show, as edited since.
+/// A shown value, with edits since.
 const Held = struct {
     h: *Handle,
     arena: std.heap.ArenaAllocator,
@@ -123,7 +122,7 @@ const Held = struct {
     }
 };
 
-/// Allocates it all in `a`. Skips pointers that can't be followed.
+/// Skips pointers that can't be followed.
 pub fn copied(a: Allocator, x: dyn.Value) error{OutOfMemory}!dyn.Value {
     const c = dyn.copy.copy(a, x, .{}) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -136,7 +135,7 @@ fn all(p: *PluginDrawers) *Drawers {
     return &p.things.display.drawers;
 }
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call once none of the plugin's code is running.
 pub fn deinit(p: *PluginDrawers) void {
     p.handles.deinit(p.all().a);
 }

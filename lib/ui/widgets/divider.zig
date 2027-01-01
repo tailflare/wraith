@@ -1,4 +1,4 @@
-//! Between two things, one over the other or `beside` it, to drag.
+//! Divides two things, stacked or `beside` each other.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -10,10 +10,8 @@ pub const divider_h = 7;
 pub const Divided = union(enum) {
     still,
 
-    /// Where its top or left should be.
     to: f32,
 
-    /// Double clicked to reset it.
     back,
 };
 

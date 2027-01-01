@@ -1,4 +1,4 @@
-//! Positions, sizes and rotations of several things, as a `numbers` for each axis. Rotation angles stay as typed while the rotation is the same, as many angles give the same one.
+//! A `numbers` per axis for several things. Angles stay as typed while the rotation does, as many give the same one.
 
 const std = @import("std");
 const math = @import("lib_math");
@@ -9,7 +9,7 @@ const Tree = @import("Tree.zig");
 const Quatd = math.Quatd;
 const Vec3d = math.Vec3d;
 
-/// `T` is a `Vec3d` or a `Quatd`. `changed` is the tree's already.
+/// `T` is `Vec3d` or `Quatd`. The tree already owns `changed`.
 pub fn add(v: *Builder, comptime T: type, values: []const T, range: Ui.Range, changed: Changed(T)) error{OutOfMemory}!void {
     const a = v.t.arena.allocator();
     const as = v.next;
@@ -58,7 +58,7 @@ fn Axes(comptime T: type) type {
     };
 }
 
-/// In degrees around X, then Y, then Z, rounded to its precision.
+/// Degrees around X, then Y, then Z, rounded.
 fn anglesOf(q: Quatd) Vec3d {
     var out = q.angles();
     inline for (.{ "x", "y", "z" }) |axis| @field(out, axis) = @round(std.math.radiansToDegrees(@field(out, axis)) * 1000) / 1000 + 0;

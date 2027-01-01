@@ -7,7 +7,7 @@ pub const c = @import("imgui_c");
 pub const Vec2f = c.ImVec2;
 pub const Vec4f = c.ImVec4;
 
-/// An `ImVector`'s items. Empty ones may have no buffer.
+/// Empty vectors may have no buffer.
 pub fn items(v: anytype) []std.meta.Child(@TypeOf(v.Data)) {
     const data = v.Data orelse return &.{};
     return data[0..@intCast(v.Size)];
@@ -18,7 +18,7 @@ pub const AssertHandler = *const fn (expr: [*:0]const u8, file: [*:0]const u8, l
 
 var assert_handler: ?AssertHandler = null;
 
-/// Null drops them. Set before frames.
+/// Null ignores them. Set before frames.
 pub fn setAssertHandler(handler: ?AssertHandler) void {
     assert_handler = handler;
 }
@@ -29,17 +29,17 @@ export fn wraith_imgui_assert_failed(expr: [*:0]const u8, file: [*:0]const u8, l
 
 var heap: ?std.mem.Allocator = null;
 
-/// ImGui's default allocator, from before the first `setAllocator`.
+/// ImGui's default, saved by the first `setAllocator`.
 var malloc: struct { alloc: c.ImGuiMemAllocFunc = null, free: c.ImGuiMemFreeFunc = null, user: ?*anyopaque = null } = .{};
 
-/// Makes ImGui allocate from `a`, or its default with null. Call before any context is made.
+/// Null for ImGui's default. Call before making a context.
 pub fn setAllocator(a: ?std.mem.Allocator) void {
     if (heap == null) c.ImGui_GetAllocatorFunctions(&malloc.alloc, &malloc.free, &malloc.user);
     heap = a;
     if (a == null) c.ImGui_SetAllocatorFunctions(malloc.alloc, malloc.free, malloc.user) else c.ImGui_SetAllocatorFunctions(alloc, free, null);
 }
 
-/// Before each piece, as ImGui frees without its size.
+/// Holds the size, as ImGui frees without it.
 const header = 16;
 
 fn alloc(size: usize, _: ?*anyopaque) callconv(.c) ?*anyopaque {
@@ -79,9 +79,9 @@ const tests = struct {
         io.*.DisplaySize = .{ .x = 800, .y = 600 };
         io.*.DeltaTime = 1.0 / 60.0;
         io.*.IniFilename = null;
-        // As a renderer does, which makes the font atlas's textures as it asks
+        // As a renderer that makes the atlas's textures
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
-        // A new window's hidden its first frame, while it's measured
+        // New windows are hidden for a frame, to measure
         for (0..2) |_| {
             c.ImGui_NewFrame();
             _ = c.ImGui_Begin("Test", null, 0);
@@ -130,7 +130,7 @@ const tests = struct {
         defer c.ImGui_DestroyContext(ctx);
         const io = c.ImGui_GetIO();
         io.*.IniFilename = null;
-        // A frame with no display size is one of its asserts
+        // ImGui asserts without a display size
         io.*.DisplaySize = .{ .x = -1, .y = -1 };
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         c.ImGui_NewFrame();

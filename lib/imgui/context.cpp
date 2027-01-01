@@ -1,9 +1,9 @@
-// The thread-local current context `imgui_config.h` names as `GImGui`.
+// The thread's context. `imgui_config.h` defines `GImGui` as this.
 
 #include "imgui.h"
 #include "imgui_internal.h"
 
-// The same as in imgui_widgets.cpp, for a text box's undo.
+// As in imgui_widgets.cpp, for a text box's undo.
 namespace ImStb {
 #include "imstb_textedit.h"
 }
@@ -19,7 +19,7 @@ struct WraithGlyph {
 };
 
 extern "C" ImFontBaked* wraith_baked(ImFont* font, float size) {
-    // Bigger than ImGui bakes is that stretched
+    // Above ImGui's biggest baked size, it's stretched
     return font->GetFontBaked(size > 1 ? ImMin(size, IMGUI_FONT_SIZE_MAX) : 1.0f, wraith_imgui_context->CurrentPixelDensity);
 }
 
@@ -33,12 +33,11 @@ extern "C" void wraith_glyph(ImFontBaked* baked, float size, unsigned int letter
     *out = {g->Visible != 0, g->AdvanceX * s, g->X0 * s, g->Y0 * s, g->X1 * s, g->Y1 * s, g->U0, g->V0, g->U1, g->V1};
 }
 
-// Reloads the text box `id` from its buffer, if it's being typed into.
 extern "C" void wraith_text_changed(ImGuiID id) {
     if (ImGuiInputTextState* state = ImGui::GetInputTextState(id)) state->ReloadUserBufAndMoveToEnd();
 }
 
-// As ImGui's text boxes do while they're typed into.
+// As ImGui's own text boxes do.
 extern "C" void wraith_typing(ImVec2 caret, float high) {
     ImGuiContext& g = *wraith_imgui_context;
     ImGuiWindow* window = ImGui::GetCurrentWindow();

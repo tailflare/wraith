@@ -4,7 +4,7 @@ const std = @import("std");
 
 const Buffer = @This();
 
-/// Spaces a tab is, and an indent.
+/// Spaces in a tab or an indent.
 pub const tab_width = 4;
 const indent: [tab_width]u8 = @splat(' ');
 
@@ -15,23 +15,21 @@ text: std.ArrayList(u8) = .empty,
 cursor: u32 = 0,
 anchor: u32 = 0,
 
-/// Where each line starts.
 lines: std.ArrayList(u32) = .empty,
 
-/// Goes up with every change to the text.
 changes: u32 = 0,
 
 undo: std.ArrayList(Snapshot) = .empty,
 redo: std.ArrayList(Snapshot) = .empty,
 
-/// Whether the undo stacks are filled. Off if its owner handles undo.
+/// Off if the owner does undo.
 undoes: bool = true,
 
-/// The last edit's kind, so a run of typing is one undo step, and moves as another starts.
+/// A run of one kind is one undo step. `run` counts them.
 last: Edit = .none,
 run: u32 = 0,
 
-/// The column going up and down comes back to.
+/// The column to keep when moving up and down.
 goal: ?u32 = null,
 
 const Snapshot = struct { text: []u8, cursor: u32 };
@@ -57,7 +55,7 @@ fn forget(b: *Buffer, list: *std.ArrayList(Snapshot)) void {
     list.clearRetainingCapacity();
 }
 
-/// `s` in place of everything, its undo gone, the caret where it was if that fits.
+/// Clears undo. The caret stays if it fits.
 pub fn set(b: *Buffer, s: []const u8) error{OutOfMemory}!void {
     b.text.clearRetainingCapacity();
     try b.text.appendSlice(b.a, s);
@@ -69,7 +67,7 @@ pub fn set(b: *Buffer, s: []const u8) error{OutOfMemory}!void {
     try b.reindex();
 }
 
-/// `with` in place of `start..end`, with the caret and selection where they were in the rest.
+/// The caret and selection stay on their text.
 pub fn edit(b: *Buffer, start: u32, end: u32, with: []const u8) error{OutOfMemory}!void {
     const more = @as(i64, @intCast(with.len)) - @as(i64, end - start);
     var ends = [_]u32{ b.cursor, b.anchor };
@@ -80,7 +78,7 @@ pub fn edit(b: *Buffer, start: u32, end: u32, with: []const u8) error{OutOfMemor
     b.cursor, b.anchor = ends;
 }
 
-/// Replaces the text with `s` as one edit, leaving the parts that match alone and keeping the caret in place.
+/// As one edit, leaving matching parts and the caret alone.
 pub fn take(b: *Buffer, s: []const u8) error{OutOfMemory}!void {
     const t = b.text.items;
     const least = @min(t.len, s.len);
@@ -110,7 +108,6 @@ pub fn selected(b: *const Buffer) []const u8 {
     return b.text.items[r.start..r.end];
 }
 
-/// The line `at` is on.
 pub fn lineOf(b: *const Buffer, at: u32) u32 {
     var lo: usize = 0;
     var hi: usize = b.lines.items.len;
@@ -125,18 +122,18 @@ pub fn lineStart(b: *const Buffer, line: u32) u32 {
     return b.lines.items[line];
 }
 
-/// Where `line` ends, before its newline.
+/// Before its newline.
 pub fn lineEnd(b: *const Buffer, line: u32) u32 {
     return if (line + 1 < b.lines.items.len) b.lines.items[line + 1] - 1 else b.len();
 }
 
-/// `at`'s column on its line, tabs to the next stop.
+/// With tabs to the next stop.
 pub fn columnOf(b: *const Buffer, at: u32) u32 {
     const start = b.lineStart(b.lineOf(at));
     return columns(b.text.items[start..at]);
 }
 
-/// The offset on `line` nearest `column`.
+/// The nearest offset.
 pub fn atColumn(b: *const Buffer, line: u32, column: u32) u32 {
     const start = b.lineStart(line);
     const end = b.lineEnd(line);
@@ -152,7 +149,7 @@ pub fn atColumn(b: *const Buffer, line: u32, column: u32) u32 {
     return end;
 }
 
-/// Before an edit of `kind`: a run of the same kind of typing or deleting is one undo step.
+/// Before an edit. A run of one kind is one undo step.
 fn remember(b: *Buffer, kind: Edit) error{OutOfMemory}!void {
     defer b.last = kind;
     b.forget(&b.redo);
@@ -162,12 +159,11 @@ fn remember(b: *Buffer, kind: Edit) error{OutOfMemory}!void {
     try b.undo.append(b.a, .{ .text = try b.a.dupe(u8, b.text.items), .cursor = b.cursor });
 }
 
-/// The next edit's another run.
+/// The next edit starts a new undo step.
 pub fn rest(b: *Buffer) void {
     b.last = .none;
 }
 
-/// Nothing to undo or redo.
 pub fn forgetAll(b: *Buffer) void {
     b.forget(&b.undo);
     b.forget(&b.redo);
@@ -178,7 +174,6 @@ pub fn canUndo(b: *const Buffer) bool {
     return b.undo.items.len + b.redo.items.len > 0;
 }
 
-/// `with` in place of `start..end`, the caret after it.
 pub fn replace(b: *Buffer, start: u32, end: u32, with: []const u8, kind: Edit) error{OutOfMemory}!void {
     try b.remember(kind);
     try b.text.replaceRange(b.a, start, end - start, with);
@@ -188,13 +183,12 @@ pub fn replace(b: *Buffer, start: u32, end: u32, with: []const u8, kind: Edit) e
     try b.reindex();
 }
 
-/// In place of the selection.
 pub fn insert(b: *Buffer, s: []const u8, kind: Edit) error{OutOfMemory}!void {
     const r = b.selection();
     try b.replace(r.start, r.end, s, if (r.start != r.end) .other else kind);
 }
 
-/// The selection, else the character or word before the caret.
+/// The selection, else a character or word.
 pub fn backspace(b: *Buffer, word: bool) error{OutOfMemory}!void {
     const r = b.selection();
     if (r.start != r.end) return b.replace(r.start, r.end, "", .other);
@@ -203,7 +197,7 @@ pub fn backspace(b: *Buffer, word: bool) error{OutOfMemory}!void {
     try b.replace(from, b.cursor, "", .deleting);
 }
 
-/// The selection, else the character or word after the caret.
+/// The selection, else a character or word.
 pub fn delete(b: *Buffer, word: bool) error{OutOfMemory}!void {
     const r = b.selection();
     if (r.start != r.end) return b.replace(r.start, r.end, "", .other);
@@ -212,7 +206,7 @@ pub fn delete(b: *Buffer, word: bool) error{OutOfMemory}!void {
     try b.replace(b.cursor, to, "", .deleting);
 }
 
-/// A new line, indented as this one, and once more after an opening bracket.
+/// Keeps the indent, with one more after an opening bracket.
 pub fn newline(b: *Buffer) error{OutOfMemory}!void {
     const line = b.lineOf(b.selection().start);
     const start = b.lineStart(line);
@@ -228,7 +222,7 @@ pub fn newline(b: *Buffer) error{OutOfMemory}!void {
     try b.insert(buf.items, .other);
 }
 
-/// Types `s`. A closing bracket that's first on its line is unindented by one.
+/// A closing bracket first on its line loses an indent.
 pub fn typed(b: *Buffer, s: []const u8) error{OutOfMemory}!void {
     const at = b.cursor;
     const before = b.text.items[b.lineStart(b.lineOf(at))..at];
@@ -237,7 +231,7 @@ pub fn typed(b: *Buffer, s: []const u8) error{OutOfMemory}!void {
     try b.replace(at - tab_width, at, s, .typing);
 }
 
-/// Tab: indents the selected lines, or unindents with `out`. Without a selection, adds spaces to the next stop.
+/// Indents the selected lines, or unindents with `out`. Without a selection, adds spaces to the next stop.
 pub fn tab(b: *Buffer, out: bool) error{OutOfMemory}!void {
     const r = b.selection();
     const first = b.lineOf(r.start);
@@ -273,7 +267,7 @@ pub fn tab(b: *Buffer, out: bool) error{OutOfMemory}!void {
     try b.reindex();
 }
 
-/// The caret to `to`, selecting to there with `extend`.
+/// Selects up to there with `extend`.
 pub fn move(b: *Buffer, to: u32, extend: bool) void {
     b.cursor = @min(to, b.len());
     if (!extend) b.anchor = b.cursor;
@@ -294,7 +288,7 @@ pub fn right(b: *Buffer, word: bool, extend: bool) void {
     b.move(if (word) b.wordRight(b.cursor) else nextChar(b.text.items, b.cursor), extend);
 }
 
-/// `by` lines down, up if negative, in the same column where there is one.
+/// Up if negative. Keeps the column if possible.
 pub fn vertical(b: *Buffer, by: i32, extend: bool) void {
     const goal = b.goal orelse b.columnOf(b.cursor);
     const line: i64 = @as(i64, b.lineOf(b.cursor)) + by;
@@ -303,7 +297,7 @@ pub fn vertical(b: *Buffer, by: i32, extend: bool) void {
     b.goal = goal;
 }
 
-/// The line's first non-space, or its start if the caret's there.
+/// The first non-space, or the start if already there.
 pub fn home(b: *Buffer, extend: bool) void {
     const start = b.lineStart(b.lineOf(b.cursor));
     var i = start;

@@ -12,13 +12,15 @@ const fade = paint.fade;
 
 names: []const []const u8,
 
-/// Which of them it is now.
 now: ?usize = null,
 
-/// Their numbers, at their right and found by too. As many as there are names.
+/// Numbers at the right, which can be searched too. One per name.
 values: ?[]const i64 = null,
 
-/// The typed text can be used even if it's not in the list.
+/// Text at the right if there are no `values`. One per name.
+notes: ?[]const []const u8 = null,
+
+/// Typed text can be used even if it's not listed.
 typed: bool = false,
 
 /// Sized for a panel, not a toolbar.
@@ -29,42 +31,37 @@ const List = @This();
 pub const Picked = union(enum) {
     one: usize,
 
-    /// Good for this frame.
     typed: []const u8,
 };
 
-/// The typed text of the open one, as only one can be open.
+/// Only one list can be open.
 pub const Search = struct {
     text: Widgets.Text = .{},
 
     lit: Lit = .{},
 
-    /// Frames left for its box to take the keyboard.
+    /// Frames left for the box to take the keyboard.
     settling: u8 = 0,
 
-    /// As wide as its widest name, measured as it opens.
+    /// The widest name's width, measured on opening.
     wide: f32 = 0,
 
-    /// How many rows it last had.
     rows: usize = 0,
 
-    /// How many names it had when measured, as they can arrive after it opens.
+    /// Names there were when measured, as more can arrive.
     names: ?usize = null,
 };
 
 const pad = 6;
 
 const Sizes = struct {
-    /// The height of the search box, and of each row.
     box: f32,
     row: f32,
 
-    /// Where a name starts.
     left: f32,
 
     least: f32,
 
-    /// How many are seen before it's scrolled.
     seen: usize,
 };
 
@@ -75,14 +72,14 @@ fn sizes(l: *const List) *const Sizes {
     return if (l.big) &big_sizes else &small_sizes;
 }
 
-/// With the next `show` of `id`.
+/// `show` draws it.
 pub fn open(w: *Widgets, id: [*:0]const u8) void {
     w.search.text.clear();
     w.search = .{ .text = w.search.text, .settling = 3 };
     _ = c.ImGui_OpenPopup(id, 0);
 }
 
-/// Call each frame. Opens under `r` or over it, wherever it fits. Returns the chosen one.
+/// Call each frame. Opens under `r`, or above if it fits better.
 pub fn show(l: List, w: *Widgets, id: [*:0]const u8, r: Rect) ?Picked {
     if (!c.ImGui_IsPopupOpen(id, 0)) return null;
     const s = &w.search;
@@ -99,7 +96,7 @@ pub fn show(l: List, w: *Widgets, id: [*:0]const u8, r: Rect) ?Picked {
     const under = all.bottom() - r.bottom();
     const over = r.y - all.y;
     const goes_under = want <= under or under >= over;
-    // If it opened above, its box would move while typing
+    // Above, the height is fixed, or the box would move while typing
     const high = if (goes_under) @min(head + l.highOf(s.rows) + pad, under) else @min(want, over);
     const at: Rect = .{ .x = @max(@min(r.x, all.right() - s.wide), all.x), .y = if (goes_under) r.bottom() else r.y - high, .w = s.wide, .h = high };
     if (!Widgets.popup(id, at, 0)) return null;
@@ -135,7 +132,7 @@ pub fn show(l: List, w: *Widgets, id: [*:0]const u8, r: Rect) ?Picked {
     const room: Rect = .{ .x = at.x + 1, .y = at.y + head, .w = at.w - 2, .h = @max(at.h - head - pad, 1) };
     var chosen = n > 0 and s.lit.keys(n, room.h, z.row);
     if (n == 0) {
-        // They may still be on their way
+        // The names may still be loading
         if (text.len > 0) w.p.textIn(w.body(14).in(t.dim), .{ .x = room.x + z.left, .y = room.y, .w = room.w - z.left, .h = z.row }, .left, "No matches.");
     } else if (l.draw(w, room, rows, if (other) text else null)) chosen = true;
     if (chosen) {
@@ -150,11 +147,9 @@ pub const Line = struct {
     /// Enter was pressed, which also leaves the box.
     entered: bool,
 
-    /// The list's open.
     open: bool,
 };
 
-/// A line to type in, with the list at its right to pick from instead.
 pub fn line(l: List, w: *Widgets, id: [*:0]const u8, r: Rect, hint: [*:0]const u8, text: *Widgets.Text) Line {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -186,15 +181,20 @@ fn widest(l: List, w: *Widgets, from: f32) f32 {
     const z = l.sizes();
     const style = l.styleOf(w);
     var wide: f32 = @max(from, z.least);
-    for (l.names) |name| wide = @max(wide, z.left + @ceil(style.width(name)) + 12 + Widgets.scroll_w);
+    for (l.names, 0..) |name, i| wide = @max(wide, z.left + @ceil(style.width(name)) + l.besideOf(w, i) + 12 + Widgets.scroll_w);
     return @min(wide, Widgets.around().w);
+}
+
+fn besideOf(l: *const List, w: *const Widgets, i: usize) f32 {
+    const note = (l.notes orelse return 0)[i];
+    return if (note.len == 0) 0 else @ceil(w.mono(12).width(note)) + 14;
 }
 
 fn styleOf(l: *const List, w: *const Widgets) paint.Style {
     return w.body(if (l.big) 16 else 14);
 }
 
-/// The names that match, best first, otherwise in their original order.
+/// Best first. Equal matches keep their order.
 fn found(l: List, a: std.mem.Allocator, text: []const u8) ![]const usize {
     const out = try a.alloc(usize, l.names.len);
     if (text.len == 0) {
@@ -214,7 +214,7 @@ fn found(l: List, a: std.mem.Allocator, text: []const u8) ![]const usize {
     return out[0..n];
 }
 
-/// True when one is clicked, which is then highlighted.
+/// True when a row is clicked, which also highlights it.
 fn draw(l: List, w: *Widgets, r: Rect, rows: []const usize, other: ?[]const u8) bool {
     const t = &w.theme.colors;
     const s = &w.search;
@@ -243,8 +243,9 @@ fn draw(l: List, w: *Widgets, r: Rect, rows: []const usize, other: ?[]const u8) 
         } else if (is_now) w.icon(.{ .x = row.x + 8, .y = row.y, .w = 14, .h = row.h }, 12, t.accent, icon.named("check"));
         const label = if (is_name) l.names[rows[i]] else std.fmt.allocPrint(w.scratch(), "Use \"{s}\"", .{other.?}) catch other.?;
         const style = l.styleOf(w).in(if (!is_name) t.soft else if (l.big and is_now) t.accent else t.text);
-        const room = row.w - z.left - 12;
+        const room = row.w - z.left - 12 - if (is_name) l.besideOf(w, rows[i]) else 0;
         if (is_name) if (l.values) |all| w.p.textIn(w.mono(12).in(t.dim), .{ .x = row.x, .y = row.y, .w = row.w - 14, .h = row.h }, .right, std.fmt.allocPrint(w.scratch(), "{d}", .{all[rows[i]]}) catch "");
+        if (is_name) if (l.notes) |all| w.p.textIn(w.mono(12).in(t.dim), .{ .x = row.x, .y = row.y, .w = row.w - 14, .h = row.h }, .right, all[rows[i]]);
         w.p.textIn(style, .{ .x = row.x + z.left, .y = row.y, .w = room, .h = row.h }, .left, label);
         if (on.over and style.width(label) > room) w.tip(label);
     }

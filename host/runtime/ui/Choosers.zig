@@ -1,4 +1,4 @@
-//! `Wraith.Choosers`: searches beside panels, for picking one of many. Built from `Ui.View`, like a plugin's own.
+//! `Wraith.Choosers`: searches beside panels, to pick one of many. Built from `Ui.View`, like a plugin's own.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,7 @@ fn Given(comptime function: []const u8, comptime i: usize) type {
     return @typeInfo(@TypeOf(@field(Ui.View, function))).@"fn".param_types[i].?;
 }
 
-/// A plugin's `Things`, as its `Wraith.Choosers`.
+/// Points to the plugin's `Things`.
 pub const Api = opaque {
     pub fn make(x: *Api, options: W.ChooserOptions, picked: Picked, load: PictureCache.Load) W.Chooser {
         const things: *Things = @ptrCast(@alignCast(x));
@@ -33,7 +33,7 @@ pub const Api = opaque {
     }
 };
 
-/// What it's listed by.
+/// What the list is limited to.
 const Tab = union(enum) { all, kind: u32, starred, recent };
 
 const Item = struct {
@@ -45,7 +45,7 @@ const Item = struct {
     picture: u64,
 };
 
-/// One line, which has every version of its name and kind.
+/// One line, for every version with its name and kind.
 const Row = struct {
     name: []const u8,
     kind: u32,
@@ -53,7 +53,7 @@ const Row = struct {
     items: std.ArrayList(Item) = .empty,
     is_minor: bool,
 
-    /// What finds it, in lower case.
+    /// The text searched, in lower case.
     words: std.ArrayList(u8) = .empty,
 
     /// What it's saved by.
@@ -74,7 +74,6 @@ const Found = struct {
     }
 };
 
-/// How many recent ones are saved.
 const recent_most = 30;
 
 pub const Chooser = struct {
@@ -87,32 +86,31 @@ pub const Chooser = struct {
 
     is_open: os.atomic.Value(bool) = .init(false),
 
-    /// Tells what's shown for one opening from the next.
+    /// Tells one opening from the next.
     opened: u32 = 0,
 
     title: []const u8 = "",
     text: Text = .{},
     tab: Tab = .all,
 
-    /// The one its kind is narrowed to, or empty.
+    /// The group its kind is narrowed to, or empty.
     group: []const u8 = "",
 
-    /// What's picked, as last shown or chosen.
+    /// The picked item, as last shown or chosen.
     now: ?u64 = null,
 
-    /// Something's been picked since it opened.
+    /// Something was picked since it opened.
     has_tried: bool = false,
 
-    /// Of the rows found, the highlighted one.
+    /// The highlighted row, in `found`.
     at: usize = 0,
 
-    /// Of the row that was highlighted as one with this title was last closed.
+    /// The key of the row that was highlighted when this title was last closed.
     last: []const u8 = "",
 
-    /// Where each title's was left.
     left: LeftOff = .{},
 
-    /// What it was opened for, until it's opened again.
+    /// Holds what it was opened for, until it's opened again.
     arena: std.heap.ArenaAllocator,
 
     rows: std.ArrayList(Row) = .empty,
@@ -120,15 +118,15 @@ pub const Chooser = struct {
     has_pictures: bool = false,
     has_about: bool = false,
 
-    /// How many of each kind fit what's typed.
+    /// How many of each kind match the search.
     counts: []u32 = &.{},
 
     found: std.ArrayList(Found) = .empty,
 
-    /// For building.
+    /// Reset for each build.
     said: std.heap.ArenaAllocator,
 
-    /// By `Row.key`, the newest last.
+    /// By `Row.key`, newest last.
     starred: Saved = .{ .part = "starred" },
 
     recent: Saved = .{ .part = "recent" },
@@ -156,7 +154,7 @@ pub const Chooser = struct {
         c.left.read(c);
         errdefer c.left.deinit();
         try things.add(&c.thing);
-        // It's dropped as this ends, so it can't fail after
+        // `c` drops it, so nothing can fail after this
         if (load.table != null) c.pictures = PictureCache.create(things, load) catch none: {
             load.drop();
             break :none .none;
@@ -225,7 +223,7 @@ pub const Chooser = struct {
         c.build(ui) catch {};
     }
 
-    // What there is
+    // The items
 
     fn take(c: *Chooser, title: []const u8, items: []const W.ChooserItem) !void {
         c.rows = .empty;
@@ -292,7 +290,7 @@ pub const Chooser = struct {
             c.has_pictures = c.has_pictures or item.picture != 0;
             c.has_about = c.has_about or item.about.len > 0 or item.number.len > 0;
         }
-        // With only those, there's nothing for them to come after
+        // If all are minor, none are
         const only_minor = for (c.rows.items) |*row| {
             if (!row.is_minor) break false;
         } else true;
@@ -305,7 +303,7 @@ pub const Chooser = struct {
         try c.find();
     }
 
-    /// From where it was left, as far as that's still there.
+    /// Restores where it was left, as far as that still exists.
     fn goOn(c: *Chooser, left: *const Left) !void {
         const a = c.arena.allocator();
         try c.text.set(gpa, left.text);
@@ -334,7 +332,6 @@ pub const Chooser = struct {
         }) catch {};
     }
 
-    /// The rows for what's typed and picked to list, the best first.
     fn find(c: *Chooser) !void {
         c.found.clearRetainingCapacity();
         @memset(c.counts, 0);
@@ -360,7 +357,7 @@ pub const Chooser = struct {
         c.light();
     }
 
-    /// Which of a row's has exactly this number.
+    /// The version with exactly this number.
     fn numbered(row: *const Row, number: []const u8) ?usize {
         if (number.len == 0) return null;
         return for (row.items.items, 0..) |*one, i| {
@@ -368,7 +365,7 @@ pub const Chooser = struct {
         } else null;
     }
 
-    /// Which of a row's is picked with it: the one whose number is typed, or the first.
+    /// The version picked with its row: the one whose number is typed, or the first.
     fn foremost(c: *const Chooser, row: *const Row) *const Item {
         return &row.items.items[numbered(row, std.mem.trim(u8, c.text.get(), " \t")) orelse 0];
     }
@@ -384,7 +381,7 @@ pub const Chooser = struct {
         };
     }
 
-    /// Highlights what's picked, or what last was, or the first.
+    /// Highlights the picked row, or the last highlighted, or the first.
     fn light(c: *Chooser) void {
         if (c.lightNow()) return;
         c.at = for (c.found.items, 0..) |f, i| {
@@ -392,7 +389,6 @@ pub const Chooser = struct {
         } else 0;
     }
 
-    /// Highlights what's picked. False if it isn't listed.
     fn lightNow(c: *Chooser) bool {
         const id = c.now orelse return false;
         c.at = for (c.found.items, 0..) |f, i| {
@@ -401,7 +397,7 @@ pub const Chooser = struct {
         return true;
     }
 
-    // How it's shown
+    // Showing it
 
     fn build(c: *Chooser, ui: Ui.View) !void {
         const a = c.said.allocator();
@@ -427,7 +423,7 @@ pub const Chooser = struct {
     fn tabs(c: *Chooser, ui: Ui.View) !void {
         const a = c.said.allocator();
         const saved = [_]struct { Tab, []const u8, *const Saved }{ .{ .starred, "Starred", &c.starred }, .{ .recent, "Recent", &c.recent } };
-        // Those without one are only under `All`
+        // Items without a kind are only under `All`
         const has_kinds = c.kinds.items.len - @intFromBool(for (c.kinds.items) |kind| {
             if (kind.len == 0) break true;
         } else false) > 1;
@@ -436,6 +432,29 @@ pub const Chooser = struct {
             if (one[2].at(row.key) != null) break true;
         } else false;
         if (!has_kinds and !shown[0] and !shown[1]) return;
+        if (c.kinds.items.len > most_buttons) {
+            var choices: std.ArrayList(Ui.Choice) = try .initCapacity(a, c.kinds.items.len + 3);
+            choices.appendAssumeCapacity(.{ .value = -1, .label = .from("All"), .note = .from(try std.fmt.allocPrint(a, "{d}", .{all: {
+                var n: u32 = 0;
+                for (c.counts) |one| n += one;
+                break :all n;
+            }})) });
+            for (saved, shown, 0..) |one, is, i| if (is) choices.appendAssumeCapacity(.{ .value = -2 - @as(i64, @intCast(i)), .label = .from(one[1]), .note = .from("") });
+            const first = choices.items.len;
+            for (c.kinds.items, c.counts, 0..) |kind, count, i| if (kind.len > 0)
+                choices.appendAssumeCapacity(.{ .value = @intCast(i), .label = .from(kind), .note = .from(try std.fmt.allocPrint(a, "{d}", .{count})) });
+            std.mem.sort(Ui.Choice, choices.items[first..], {}, struct {
+                fn before(_: void, one: Ui.Choice, two: Ui.Choice) bool {
+                    return std.ascii.lessThanIgnoreCase(one.label.slice(), two.label.slice());
+                }
+            }.before);
+            return ui.pick("Kind", @as([]const Ui.Choice, choices.items), switch (c.tab) {
+                .all => -1,
+                .starred => -2,
+                .recent => -3,
+                .kind => |kind| kind,
+            }, .owned(c.held(), pickTab, letGo));
+        }
         const bar = ui.with(.{ .spacing = 4 }).flow();
         bar.with(.{ .size = .small, .on = c.tab == .all }).button("All", c.press(setTab, all_tab));
         if (has_kinds) for (c.kinds.items, c.counts, 0..) |kind, count, i| if (kind.len > 0) {
@@ -447,10 +466,13 @@ pub const Chooser = struct {
         }
     }
 
+    /// More kinds than this go in a dropdown.
+    const most_buttons = 8;
+
     const all_tab = std.math.maxInt(u64);
     const saved_tab = std.math.maxInt(u64) - 2;
 
-    /// The groups of the kind that's listed, as buttons if there's only a few.
+    /// The listed kind's groups, as buttons if there are only a few.
     fn narrowing(c: *Chooser, ui: Ui.View) !void {
         if (c.tab != .kind) return;
         const a = c.said.allocator();
@@ -463,7 +485,7 @@ pub const Chooser = struct {
             return;
         }
         const choices = try a.alloc(Ui.Choice, groups.len + 1);
-        choices[0] = .{ .value = 0, .label = .from("Every") };
+        choices[0] = .{ .value = 0, .label = .from("Every"), .note = .from("") };
         var now: i64 = 0;
         for (groups, choices[1..], 1..) |group, *to, i| {
             to.* = .{ .value = @intCast(i), .label = .from(group) };
@@ -472,7 +494,7 @@ pub const Chooser = struct {
         ui.pick("Only", @as([]const Ui.Choice, choices), now, .owned(c.held(), pickGroup, letGo));
     }
 
-    /// Of a kind, in the order they come, but by name in a dropdown.
+    /// In the items' order, or by name for a dropdown.
     fn groupsOf(c: *const Chooser, a: std.mem.Allocator, kind: u32) ![]const []const u8 {
         var all: std.array_hash_map.String(void) = .empty;
         for (c.rows.items) |*row| if (row.kind == kind) for (row.groups) |group| try all.put(a, group, {});
@@ -484,7 +506,7 @@ pub const Chooser = struct {
         return all.keys();
     }
 
-    /// Row `i`, asked for by the panel at any time.
+    /// Row `i`, which the panel can ask for at any time.
     fn described(c: *Chooser, ui: Ui.View, i: u64) void {
         if (i >= c.found.items.len) return;
         const at = c.found.items[@intCast(i)].row;
@@ -494,7 +516,7 @@ pub const Chooser = struct {
         ui.doubled(.owned(c.held(), close, letGo));
         if (c.has_pictures) if (Tile.make(c, item.picture, row.name)) |tile| ui.with(.{ .width = 34 }).canvas(34, .owned(tile, Tile.draw, Tile.drop));
         const said = ui.with(.{ .grow = 1, .spacing = 1, .cut = true }).column();
-        // These have only the room the rest leaves
+        // These only get the room that's left
         said.with(.{ .grow = 1, .cut = true, .tone = if (picked_at != null) .main else .plain }).text(row.name);
         if (item.about.len > 0 or item.number.len > 0) {
             const under = said.with(.{ .spacing = 6 }).row();
@@ -545,7 +567,7 @@ pub const Chooser = struct {
         }
     };
 
-    // What's done to it
+    // Using it
 
     fn typedText(c: *Chooser, text: []const u8) void {
         c.text.set(gpa, text) catch return;
@@ -565,11 +587,20 @@ pub const Chooser = struct {
         c.find() catch {};
     }
 
+    fn pickTab(c: *Chooser, to: i64) void {
+        c.setTab(switch (to) {
+            -1 => all_tab,
+            -2 => saved_tab,
+            -3 => saved_tab + 1,
+            else => std.math.cast(u64, to) orelse return,
+        });
+    }
+
     fn pickGroup(c: *Chooser, to: i64) void {
         c.setGroup(std.math.cast(u64, to) orelse return);
     }
 
-    /// 0 for every one, then each in order.
+    /// 0 for all, then each in order.
     fn setGroup(c: *Chooser, to: u64) void {
         if (c.tab != .kind) return;
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -587,18 +618,18 @@ pub const Chooser = struct {
         if (c.tab == .starred) c.find() catch {};
     }
 
-    /// With Up or Down.
+    /// By Up or Down.
     fn moved(c: *Chooser, at: u64) void {
         c.choose(c.firstOf(at) orelse return);
     }
 
     fn taken(c: *Chooser, one: Ui.FinderPick) void {
-        // Enter leaves what's been tried
+        // Enter keeps what was tried
         if (c.firstOf(one.at)) |id| c.choose(id);
         if (!one.clicked) c.close();
     }
 
-    /// What picking a found row picks, but null if it's already picked.
+    /// The version to pick for a found row. Null if it's already picked.
     fn firstOf(c: *Chooser, at: u64) ?u64 {
         if (at >= c.found.items.len) return null;
         const row = &c.rows.items[c.found.items[@intCast(at)].row];
@@ -618,7 +649,7 @@ pub const Chooser = struct {
         c.picked.call(.{@as(?u64, id)});
     }
 
-    /// Closes it with what was there before.
+    /// `escaped` undoes what was picked.
     fn leave(c: *Chooser, escaped: bool) void {
         if (escaped) c.escape() else c.close();
     }
@@ -633,13 +664,12 @@ pub const Chooser = struct {
         c.thing.unref();
     }
 
-    /// For a handler the panel lets go of with `letGo`.
+    /// For a handler that the panel lets go of with `letGo`.
     fn held(c: *Chooser) *Chooser {
         c.thing.ref();
         return c;
     }
 
-    /// Picks a version of row `at`.
     fn versionPick(c: *Chooser, at: u32) Given("choice", 4) {
         const Held = struct {
             c: *Chooser,
@@ -683,7 +713,7 @@ pub const Chooser = struct {
     }
 };
 
-/// Rows' keys the player has starred or used, saved for every game.
+/// Keys of starred or recent rows, saved for every game.
 const Saved = struct {
     part: []const u8,
     keys: std.ArrayList([]const u8) = .empty,
@@ -698,7 +728,7 @@ const Saved = struct {
         return null;
     }
 
-    /// As the newest, with the oldest past `most` left out.
+    /// Adds `key` as the newest, and removes the oldest past `most`.
     fn add(s: *Saved, c: *Chooser, key: []const u8, most: ?usize) void {
         s.put(key) catch return;
         if (most) |n| while (s.keys.items.len > n) gpa.free(s.keys.orderedRemove(0));
@@ -733,17 +763,16 @@ const Saved = struct {
     }
 };
 
-/// Where one was left. The strings are its own.
+/// Where one title was left. Owns its strings.
 const Left = struct {
     title: []const u8,
     text: []const u8 = "",
     tab: std.meta.Tag(Tab) = .all,
 
-    /// The kind and group it was narrowed to, or empty.
+    /// The kind it was narrowed to, or empty.
     kind: []const u8 = "",
     group: []const u8 = "",
 
-    /// The highlighted row's key.
     row: []const u8 = "",
 
     fn copy(from: Left) error{OutOfMemory}!Left {
@@ -760,7 +789,7 @@ const Left = struct {
     const texts = .{ "title", "text", "kind", "group", "row" };
 };
 
-/// Where each title's was left, saved for this game.
+/// Where each title was left, saved for this game.
 const LeftOff = struct {
     all: std.ArrayList(Left) = .empty,
 
@@ -859,7 +888,7 @@ const tests = struct {
         try t.expect(&.{"Bow"});
         t.c.setTab(2);
         try t.expect(&.{"wave"});
-        // A whole number comes first, even a file's, and picks the version it's of
+        // An exact number comes first, even a file's, and picks that version
         t.c.setTab(Chooser.all_tab);
         t.c.typedText("41");
         try t.expect(&.{ "wave", "Nod" });
@@ -876,7 +905,7 @@ const tests = struct {
         t.c.setTab(0);
         t.c.setGroup(1);
         try t.expect(&.{"Wave"});
-        // The other title's is its own
+        // The other title has its own state
         t.c.open("Face", &Test.items);
         try t.expect(&.{ "Wave", "Heat Wave", "Bow", "Nod" });
         t.c.moved(2);
@@ -890,7 +919,7 @@ const tests = struct {
         t.c.open("Face", &Test.items);
         try testing.expectEqualStrings("", t.c.text.get());
         try testing.expectEqual(2, t.c.at);
-        // Its kind's gone
+        // Its kind is gone
         t.c.open("Body", Test.items[2..3]);
         try testing.expectEqual(.all, std.meta.activeTag(t.c.tab));
         try t.expect(&.{"Heat Wave"});
@@ -910,7 +939,7 @@ const tests = struct {
         t.c.open("Body", &Test.items);
         t.c.star(2);
         t.c.pickId(2);
-        // Enter on what's picked only closes it
+        // Enter on the picked row only closes it
         t.c.taken(.{ .at = 0, .clicked = false, .ctrl = false });
         try testing.expectEqual(3, t.picks);
         t.c.drop();
@@ -923,6 +952,35 @@ const tests = struct {
         t.c.star(2);
         t.c.setTab(Chooser.saved_tab);
         try t.expect(&.{});
+    }
+
+    test "many kinds are picked from a dropdown" {
+        var t: Test = .{};
+        try t.init();
+        defer t.h.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var many: [12]W.ChooserItem = undefined;
+        for (&many, 0..) |*to, i| to.* = .{ .id = i, .name = .from("Axe"), .kind = .from(try std.fmt.allocPrint(arena.allocator(), "Kind {d}", .{i})) };
+        t.c.open("Body", &many);
+        const Shown = struct {
+            fn build(c: *Chooser, ui: Ui.View) void {
+                c.show(ui, null);
+            }
+            fn rang(_: *anyopaque) void {}
+        };
+        const panel: *kit.Panel = try .create(.{ .a = testing.allocator, .build = .init(t.c, Shown.build), .wake = .{ .ctx = &t, .func = Shown.rang } });
+        defer panel.destroy();
+        panel.run();
+        t.c.pickTab(3);
+        try testing.expectEqual(1, t.c.found.items.len);
+        t.c.star(3);
+        t.c.pickTab(-2);
+        try testing.expectEqual(1, t.c.found.items.len);
+        panel.changed();
+        panel.run();
+        t.c.pickTab(-1);
+        try testing.expectEqual(12, t.c.found.items.len);
     }
 
     test "it's shown while it's open, and let go of after" {
@@ -942,9 +1000,8 @@ const tests = struct {
             defer panel.destroy();
             panel.run();
             try testing.expect(t.c.thing.refs.load(.acquire) > 1);
-            // `now` is highlighted
             try testing.expectEqual(2, t.c.at);
-            // And stays there with nothing picked
+            // Stays there with nothing picked
             Shown.now = null;
             panel.changed();
             panel.run();

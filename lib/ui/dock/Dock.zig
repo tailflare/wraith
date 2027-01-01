@@ -1,4 +1,4 @@
-//! Docked pages: splits, tabs and windows outside it. Starts from a `Plan` until the player moves things. `painting.zig` draws it. One thread only.
+//! Docked pages: splits, tabs and floating windows. Follows a `Plan` until the player moves things. One thread only.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -12,48 +12,47 @@ pub const Saved = @import("Saved.zig");
 
 const Dock = @This();
 
-/// Between two, where they're sized by.
+/// Between parts, and the divider to drag.
 pub const gap = 7;
 
-/// Their tabs, with the lines over and under them.
+/// Height of tabs, with their lines.
 pub const strip_h = 28;
 
-/// The height of a floating window's title bar.
 pub const bar_h = 30;
 
-/// The least of a split's side there is.
+/// Smallest side of a split.
 const least = 60;
 
-/// How wide pages beside others are once they're put away, with their names down it.
+/// Width of collapsed pages, with names down the side.
 pub const rail_w = 26;
 
 a: std.mem.Allocator,
 root: ?*Node = null,
 
-/// Floating windows, the last used at the end.
+/// Last used at the end.
 outs: std.ArrayList(*Out) = .empty,
 
 outs_made: u32 = 0,
 
-/// Null if floating windows aren't allowed.
+/// Null if floating isn't allowed.
 outside: ?Outside = null,
 
-/// The plan it was last set to, which says where opened pages go.
+/// Says where opened pages go.
 plan: ?*const Plan = null,
 
-/// Null where its plans have no place for documents.
+/// Null without a place for them.
 documents: ?Documents = null,
 
 /// The one in use.
 used: ?*Page = null,
 
-/// It was just opened, so it needs the keyboard.
+/// Just opened, so it needs the keyboard.
 focusing: bool = false,
 
-/// The last document used. New ones open beside it.
+/// The last used. New documents open beside it.
 document: ?*Page = null,
 
-/// Its window has the focus. The current page is only highlighted then, and gets the keyboard back when this returns.
+/// The window has the focus. Only then is `used` highlighted, and it gets the keyboard back.
 active: bool = true,
 
 was_active: bool = true,
@@ -68,58 +67,56 @@ all: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 pub const Draw = struct {
     ctx: *anyopaque,
 
-    /// In `r` of the current window. `used` is whether it's the one in use.
+    /// In `r` of the current window. `used` if it's the one in use.
     func: *const fn (ctx: *anyopaque, w: *Widgets, r: Rect, used: bool) void,
 };
 
-/// Its owner's, and in one place of a dock at most.
+/// The owner's. In one place of a dock at most.
 pub const Page = struct {
-    /// What plans call it.
+    /// Its name in plans.
     id: []const u8,
 
     title: []const u8,
     draw: Draw,
 
-    /// At the right of its tabs while it's shown, or in a row under them without the room.
+    /// Right of its tabs while shown, or under them without room.
     tools: ?Tools.Draw = null,
 
-    /// Their width when last drawn.
     tools_w: f32 = 0,
 
-    /// Its commands: keys while it's in use, and its right click menu.
+    /// For keys while in use, and the right click menu.
     commands: ?Menu.Source = null,
 
-    /// The count next to its title.
     count: ?usize = null,
 
-    /// Before its title.
+    /// Before the title.
     icon: ?u21 = null,
 
-    /// Set for documents, like files, which there can be many of and are made when opened.
+    /// For files and such. Many can be open, each made when opened.
     document: ?Document = null,
 
-    /// The page it's a tab with, if no plan has it. Can be empty.
+    /// The page to share tabs with if no plan has this. Can be empty.
     beside: []const u8 = "",
 };
 
 pub const Document = struct {
     ctx: *anyopaque,
 
-    /// The player is closing it. It stays until its owner calls `remove`, which can be now.
+    /// The player is closing it. The owner calls `remove`, now or later.
     closed: *const fn (ctx: *anyopaque, p: *Page) void,
 };
 
-/// What there is in the place for documents, besides them.
+/// Fills the place for documents.
 pub const Documents = struct {
     ctx: *anyopaque,
 
-    /// Pages that can be opened.
+    /// Pages to open.
     menu: *const fn (ctx: *anyopaque, m: *Menu) void,
 
-    /// Shown while none is.
+    /// Drawn while none is open.
     empty: *const fn (ctx: *anyopaque, w: *Widgets, r: Rect) void,
 
-    /// Over all of them in the dock, while its `high` isn't 0.
+    /// Above all docked documents, unless `high` is 0.
     top: ?Top = null,
 };
 
@@ -127,7 +124,6 @@ pub const Top = struct {
     high: f32 = 0,
     draw: *const fn (ctx: *anyopaque, w: *Widgets, r: Rect) void,
 
-    /// As last placed.
     at: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 };
 
@@ -135,16 +131,15 @@ pub const Top = struct {
 pub const Plan = union(enum) {
     tabs: []const []const u8,
 
-    /// Where documents go, after these. It's there while it has none too. One at most.
+    /// Documents go after these. Stays while empty. One at most.
     documents: []const []const u8,
 
     across: Pair,
     down: Pair,
 
-    /// The first has `part` of it, from 0 to 1.
+    /// `first` gets `part`, from 0 to 1.
     pub const Pair = struct { part: f32, first: *const Plan, second: *const Plan };
 
-    /// It says where the page called `id` is.
     pub fn has(p: *const Plan, id: []const u8) bool {
         return switch (p.*) {
             .documents, .tabs => |ids| for (ids) |one| {
@@ -154,13 +149,12 @@ pub const Plan = union(enum) {
         };
     }
 
-    /// What it calls `page`, or the one it's beside.
+    /// Its id, or that of the page it's beside.
     pub fn nameOf(p: *const Plan, page: *const Page) ?[]const u8 {
         if (p.has(page.id)) return page.id;
         return if (page.beside.len > 0 and p.has(page.beside)) page.beside else null;
     }
 
-    /// It has a place for documents.
     pub fn hasDocuments(p: *const Plan) bool {
         return switch (p.*) {
             .documents => true,
@@ -170,39 +164,37 @@ pub const Plan = union(enum) {
     }
 };
 
-/// Pages in a floating window, which can be split and tabbed the same way. Has its own ImGui viewport.
+/// Can be split and tabbed. Has its own ImGui viewport.
 pub const Out = struct {
     id: u32,
     root: *Node,
 
-    /// Its window, counted as the dock is.
+    /// In the dock's coordinates.
     at: Rect,
 
     /// As of its last frame, or 0.
     viewport: c.ImGuiID = 0,
 
-    /// Its window hasn't appeared yet. It'll be active, as it was just opened or dropped there.
+    /// Not shown yet. Becomes active, as a page was just put there.
     appearing: bool = true,
 
-    /// Where its pages are.
     fn inside(o: *const Out) Rect {
         const r: Rect = .{ .x = o.at.x, .y = o.at.y + bar_h, .w = o.at.w, .h = @max(o.at.h - bar_h, 0) };
         return r.inset(gap);
     }
 
-    /// The page it's named for.
+    /// The one it's titled after.
     pub fn page(o: *const Out) *Page {
         return leftmost(o.root).what.tabs.page().?;
     }
 };
 
 pub const Outside = struct {
-    /// The dock's whole window. A page dropped outside it floats.
+    /// The dock's whole window. Pages dropped outside it float.
     window: Rect,
 
     ctx: *anyopaque,
 
-    /// Paints a floating window's title bar, in `r`.
     bar: *const fn (ctx: *anyopaque, w: *Widgets, o: *Out, r: Rect) void,
 };
 
@@ -219,10 +211,10 @@ pub const Node = struct {
 
         picked: usize = 0,
 
-        /// The last of these in the dock is there while it's empty.
+        /// Documents go here. The dock's last one stays while empty.
         documents: bool = false,
 
-        /// Only shows their names, down the side or as tabs, while there's something beside them.
+        /// Collapsed to names, while something is beside it.
         away: bool = false,
 
         pub fn page(t: *const Tabs) ?*Page {
@@ -234,7 +226,7 @@ pub const Node = struct {
         return n.what == .tabs and n.what.tabs.away and n.over != null;
     }
 
-    /// Its neighbor, or null if it fills the dock.
+    /// Its side of the split. Null if it fills the dock.
     pub fn beside(n: *const Node) ?struct { axis: Axis, first: bool } {
         const s = &(n.over orelse return null).what.split;
         return .{ .axis = s.axis, .first = s.kids[0] == n };
@@ -246,7 +238,7 @@ pub const Node = struct {
         kids: [2]*Node,
     };
 
-    /// Between its two.
+    /// The divider.
     pub fn between(n: *const Node) Rect {
         const s = &n.what.split;
         const first = s.kids[0].at;
@@ -259,9 +251,9 @@ pub const Node = struct {
 
 pub const Side = enum { middle, left, right, top, bottom };
 
-/// What the mouse has.
+/// What the mouse drags.
 pub const Drag = union(enum) {
-    /// The divider of a split, held this far from its start.
+    /// Held `hold` from its start.
     split: struct { node: *Node, hold: f32 },
 
     page: struct { page: *Page, to: ?To = null },
@@ -272,7 +264,7 @@ pub const Drag = union(enum) {
         /// The empty dock.
         empty,
 
-        /// In a separate window, here.
+        /// A floating window, here.
         out: Rect,
     };
 };
@@ -307,13 +299,12 @@ fn free(d: *Dock, n: *Node) void {
     d.a.destroy(n);
 }
 
-/// Arranges `pages` and the open documents as in `plan`.
 pub fn set(d: *Dock, plan: *const Plan, pages: []const *Page) error{OutOfMemory}!void {
     try d.become(plan, try d.make(plan, pages));
     for (pages) |p| try d.add(p);
 }
 
-/// `root` in place of all there is but its documents.
+/// Replaces all but the documents, which move into `root`.
 fn become(d: *Dock, plan: ?*const Plan, root: ?*Node) error{OutOfMemory}!void {
     const last = d.document;
     if (if (root) |n| forDocuments(n) else null) |n| {
@@ -336,7 +327,7 @@ fn gather(d: *Dock, n: *const Node, to: *Node.Tabs) !void {
     }
 }
 
-/// Null if none of it's there.
+/// Null if none of its pages exist.
 fn make(d: *Dock, plan: *const Plan, pages: []const *Page) error{OutOfMemory}!?*Node {
     switch (plan.*) {
         .documents, .tabs => |ids| {
@@ -371,19 +362,19 @@ fn join(d: *Dock, axis: Axis, part: f32, first: *Node, second: *Node) !*Node {
 
 // As the player left it
 
-/// Its layout, allocated with `a`. `pages` are all but documents, and their ids aren't copied.
+/// In `a`. `pages` has all but documents, and their ids aren't copied.
 pub fn save(d: *const Dock, a: std.mem.Allocator, pages: []const *Page) error{OutOfMemory}!Saved {
     var outs: std.ArrayList(Saved.Window) = .empty;
     var none = false;
     for (d.outs.items) |o| if (try saveIn(a, o.root, &none)) |root| try outs.append(a, .{ .at = o.at, .root = root });
     var closed: std.ArrayList([]const u8) = .empty;
     for (pages) |p| if (d.find(p) == null) try closed.append(a, p.id);
-    // The first place for documents is all it has
+    // Only the first place for documents is saved
     var documents = if (d.plan) |plan| plan.hasDocuments() else false;
     return .{ .root = if (d.root) |n| try saveIn(a, n, &documents) else null, .outs = outs.items, .closed = closed.items };
 }
 
-/// Null if it only has documents, unless `documents` has a place for them left, which it takes.
+/// Null with nothing to save. Clears `documents` once a place for them is saved.
 fn saveIn(a: std.mem.Allocator, n: *const Node, documents: *bool) error{OutOfMemory}!?Saved.Part {
     switch (n.what) {
         .tabs => |*t| {
@@ -407,14 +398,14 @@ fn saveIn(a: std.mem.Allocator, n: *const Node, documents: *bool) error{OutOfMem
     }
 }
 
-/// Arranges `pages` as in `saved`, and new ones and the open documents as in `plan`. With no plan, documents stay where they are.
+/// New pages and open documents go by `plan`. Without one, documents stay where they are.
 pub fn restore(d: *Dock, saved: *const Saved, plan: ?*const Plan, pages: []const *Page) error{OutOfMemory}!void {
     if (plan == null and d.anyDocument() != null) {
         for (pages) |p| if (d.find(p) == null and !saved.closes(p.id)) try d.settle(p);
         return;
     }
     const root = if (saved.root) |*part| try d.remake(part, pages) else null;
-    // It's from before the plan had a place for documents
+    // From before the plan had a place for them
     if (plan) |planned_| if (planned_.hasDocuments() and (root == null or forDocuments(root.?) == null)) {
         if (root) |n| d.free(n);
         return d.set(planned_, pages);
@@ -430,7 +421,6 @@ pub fn restore(d: *Dock, saved: *const Saved, plan: ?*const Plan, pages: []const
     }
 }
 
-/// Null if none of it's there.
 fn remake(d: *Dock, part: *const Saved.Part, pages: []const *Page) error{OutOfMemory}!?*Node {
     switch (part.*) {
         .tabs => |of| {
@@ -455,7 +445,7 @@ fn remake(d: *Dock, part: *const Saved.Part, pages: []const *Page) error{OutOfMe
     }
 }
 
-/// Changes as anything `save` gives does. Allocates nothing.
+/// Changes whenever what `save` gives does. Allocates nothing.
 pub fn signature(d: *const Dock) u64 {
     var h: std.hash.Wyhash = .init(0);
     if (d.root) |n| sign(&h, n);
@@ -486,14 +476,12 @@ fn sign(h: *std.hash.Wyhash, n: *const Node) void {
 
 // Its current pages
 
-/// Null if it isn't in the dock or floating.
 pub fn find(d: *const Dock, p: *const Page) ?*Node {
     if (d.root) |n| if (within(n, p)) |found| return found;
     const o = d.outOf(p) orelse return null;
     return within(o.root, p);
 }
 
-/// Its floating window, or null if it's docked or not open.
 pub fn outOf(d: *const Dock, p: *const Page) ?*Out {
     for (d.outs.items) |o| if (within(o.root, p) != null) return o;
     return null;
@@ -510,7 +498,6 @@ fn within(n: *Node, p: *const Page) ?*Node {
     }
 }
 
-/// It's the one shown where it is.
 pub fn isShown(d: *const Dock, p: *const Page) bool {
     const n = d.find(p) orelse return false;
     return n.what.tabs.page() == p and !n.isAway();
@@ -521,7 +508,7 @@ pub fn use(d: *Dock, p: *Page) void {
     if (p.document != null) d.document = p;
 }
 
-/// Shows and focuses `p`. If it isn't docked, documents go beside the last used one, and other pages where the plan says or there's most room.
+/// Shows and focuses it. A new document goes beside the last used, others by the plan or where there's most room.
 pub fn open(d: *Dock, p: *Page) error{OutOfMemory}!void {
     if (d.find(p) == null) {
         const with = if (p.document != null and d.document != null) d.find(d.document.?) else null;
@@ -534,14 +521,14 @@ pub fn open(d: *Dock, p: *Page) error{OutOfMemory}!void {
     d.use(p);
 }
 
-/// Adds it where the plan says, if it does, after the others there, or where there's most room if they've all gone.
+/// Where the plan says, after the others there, or where there's most room without them.
 pub fn add(d: *Dock, p: *Page) error{OutOfMemory}!void {
     const plan = d.plan orelse return;
     if (plan.nameOf(p) == null or d.find(p) != null) return;
     try d.settle(p);
 }
 
-/// Like `open`, but in its own window at `r` if it isn't open yet.
+/// In its own window at `r`, if not open yet.
 pub fn openOut(d: *Dock, p: *Page, r: Rect) error{OutOfMemory}!void {
     if (d.find(p) == null) try d.newOut(p, r);
     try d.open(p);
@@ -553,7 +540,7 @@ fn newOut(d: *Dock, p: *Page, r: Rect) !void {
     try d.addOut(n, r);
 }
 
-/// `root` is its from here.
+/// Owns `root` on success.
 fn addOut(d: *Dock, root: *Node, r: Rect) !void {
     try d.outs.ensureUnusedCapacity(d.a, 1);
     const o = try d.a.create(Out);
@@ -562,7 +549,7 @@ fn addOut(d: *Dock, root: *Node, r: Rect) !void {
     d.outs.appendAssumeCapacity(o);
 }
 
-/// Gives the pages in outside windows to `to`, the dock now shown, and removes their contents from it. Both must use the same allocator.
+/// Moves floating windows to `to`, the dock now shown. Both must use the same allocator.
 pub fn handOver(d: *Dock, to: *Dock) error{OutOfMemory}!void {
     try to.outs.ensureUnusedCapacity(to.a, d.outs.items.len);
     d.drag = null;
@@ -581,7 +568,7 @@ pub fn handOver(d: *Dock, to: *Dock) error{OutOfMemory}!void {
     d.outs.clearRetainingCapacity();
 }
 
-/// Removes the pages in `n`, from another dock.
+/// Removes another dock's pages from this one.
 fn leave(d: *Dock, n: *const Node) void {
     switch (n.what) {
         .tabs => |t| for (t.pages.items) |p| if (d.find(p)) |at| d.take(at, p),
@@ -589,7 +576,7 @@ fn leave(d: *Dock, n: *const Node) void {
     }
 }
 
-/// Moves every document to `to`, which must have a place for them.
+/// `to` must have a place for them.
 pub fn giveDocuments(d: *Dock, to: *Dock) error{OutOfMemory}!void {
     d.drag = null;
     while (d.anyDocument()) |p| {
@@ -612,7 +599,6 @@ fn documentIn(n: *const Node) ?*Page {
     return null;
 }
 
-/// Puts it in its place in the dock.
 fn settle(d: *Dock, p: *Page) !void {
     const root = d.root orelse {
         d.root = try d.alone(p);
@@ -631,7 +617,7 @@ fn settle(d: *Dock, p: *Page) !void {
     tabs.away = false;
 }
 
-/// Puts it with its neighbors in the plan, or splits it from what the plan has beside it.
+/// With its neighbors in the plan, or split from what's beside it there.
 fn planned(d: *Dock, root: *Node, plan: *const Plan, p: *Page, name: []const u8) error{OutOfMemory}!enum { elsewhere, nowhere, there } {
     switch (plan.*) {
         .documents, .tabs => |ids| {
@@ -659,7 +645,7 @@ fn planned(d: *Dock, root: *Node, plan: *const Plan, p: *Page, name: []const u8)
     }
 }
 
-/// Puts `made` beside `by`, in the space `by` had.
+/// In the space `by` had.
 fn split(d: *Dock, by: *Node, made: *Node, axis: Axis, part: f32, first: bool) !void {
     const n = try d.node(.{ .what = .{ .split = .{ .axis = axis, .part = part, .kids = if (first) .{ made, by } else .{ by, made } } } });
     d.put(by, n);
@@ -667,7 +653,7 @@ fn split(d: *Dock, by: *Node, made: *Node, axis: Axis, part: f32, first: bool) !
     made.over = n;
 }
 
-/// The least of it that has all there is of `plan`.
+/// The smallest part with all of `plan` that's there.
 fn holding(n: *Node, plan: *const Plan) ?*Node {
     switch (n.what) {
         .tabs => |*t| return if (isOf(t, plan)) n else null,
@@ -685,7 +671,6 @@ fn leftmostOf(n: *Node, plan: *const Plan) ?*Node {
     };
 }
 
-/// Whether it has one of the pages in `plan`.
 fn isOf(t: *const Node.Tabs, plan: *const Plan) bool {
     switch (plan.*) {
         .documents => return t.documents,
@@ -697,7 +682,6 @@ fn isOf(t: *const Node.Tabs, plan: *const Plan) bool {
     }
 }
 
-/// The first place in `n` for documents.
 fn forDocuments(n: *Node) ?*Node {
     return switch (n.what) {
         .tabs => |t| if (t.documents) n else null,
@@ -705,13 +689,13 @@ fn forDocuments(n: *Node) ?*Node {
     };
 }
 
-/// It's the only place in the dock for documents, so it stays.
+/// The only place for documents, so it stays.
 fn isLast(d: *const Dock, n: *const Node) bool {
     const root = d.root orelse return false;
     return n.what.tabs.documents and forDocuments(root) == n and count(root) == 1;
 }
 
-/// How many places for documents there are in `n`.
+/// Places for documents in `n`.
 fn count(n: *const Node) usize {
     return switch (n.what) {
         .tabs => |t| if (t.documents) 1 else 0,
@@ -732,7 +716,7 @@ fn widest(n: *Node) *Node {
     return if (b.at.w * b.at.h > a.at.w * a.at.h) b else a;
 }
 
-/// The widest that isn't where documents go.
+/// Not where documents go.
 fn widestPanels(n: *Node) ?*Node {
     if (n.what == .tabs) return if (n.what.tabs.documents) null else n;
     const a = widestPanels(n.what.split.kids[0]) orelse return widestPanels(n.what.split.kids[1]);
@@ -740,20 +724,20 @@ fn widestPanels(n: *Node) ?*Node {
     return if (b.at.w * b.at.h > a.at.w * a.at.h) b else a;
 }
 
-/// Closes it like the player does. A document's owner is asked, and may not remove it.
+/// As the player does. A document's owner may not remove it.
 pub fn close(d: *Dock, p: *Page) void {
     if (d.find(p) == null) return;
     if (p.document) |of| of.closed(of.ctx, p) else d.remove(p);
 }
 
-/// Its tabs go with their last, unless they're where documents go.
+/// Empty tabs go too, unless documents go there.
 pub fn remove(d: *Dock, p: *Page) void {
     const n = d.find(p) orelse return;
     if (d.drag != null) d.drag = null;
     d.take(n, p);
 }
 
-/// Closes everything with `p` except `p`.
+/// Only in the same tabs.
 pub fn closeOthers(d: *Dock, p: *Page) void {
     const n = d.find(p) orelse return;
     var i: usize = 0;
@@ -765,7 +749,7 @@ pub fn closeOthers(d: *Dock, p: *Page) void {
     d.use(p);
 }
 
-/// Only their names are left, or all of them's back.
+/// When `away`, only names are left.
 pub fn setAway(d: *Dock, n: *Node, away: bool) void {
     const t = &n.what.tabs;
     t.away = away and n.over != null and !t.documents;
@@ -784,7 +768,7 @@ fn take(d: *Dock, n: *Node, p: *Page) void {
     if (t.pages.items.len == 0 and !d.isLast(n)) d.drop(n);
 }
 
-/// What it was split from has its room.
+/// Its neighbor gets the space.
 fn drop(d: *Dock, n: *Node) void {
     if (n.over) |over| {
         const kids = over.what.split.kids;
@@ -801,7 +785,7 @@ fn drop(d: *Dock, n: *Node) void {
     d.a.destroy(n);
 }
 
-/// `n` where `was` is.
+/// In `was`'s place.
 fn put(d: *Dock, was: *Node, n: *Node) void {
     n.over = was.over;
     const over = was.over orelse {
@@ -817,7 +801,6 @@ fn put(d: *Dock, was: *Node, n: *Node) void {
 
 // Where they are
 
-/// Lays it out in `all`.
 pub fn place(d: *Dock, all: Rect) void {
     d.all = all;
     if (d.root) |n| {
@@ -827,7 +810,7 @@ pub fn place(d: *Dock, all: Rect) void {
     for (d.outs.items) |o| placeIn(o.root, o.inside());
 }
 
-/// Goes above the smallest part of `root` with every document in it, which gets that much shorter.
+/// Above the smallest part with every document, which gets shorter.
 fn placeTop(d: *Dock, root: *Node) void {
     const top = if (d.documents) |*of| (if (of.top) |*t| t else return) else return;
     top.at = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
@@ -844,15 +827,15 @@ fn placeTop(d: *Dock, root: *Node) void {
     placeIn(n, r);
 }
 
-/// The system or the player put the window `viewport` somewhere else.
+/// The system or player moved the window `viewport`.
 pub fn moved(d: *Dock, viewport: c.ImGuiID, r: Rect) void {
     const o = d.outIn(viewport) orelse return;
     o.at = r;
 }
 
-/// All the pages in the window `viewport`, as the system asks.
+/// Closes its pages, when the system asks.
 pub fn closeIn(d: *Dock, viewport: c.ImGuiID) void {
-    // Documents can stay
+    // Documents can refuse
     var stay: usize = 0;
     while (d.outIn(viewport)) |o| {
         var i = stay;
@@ -862,7 +845,7 @@ pub fn closeIn(d: *Dock, viewport: c.ImGuiID) void {
     }
 }
 
-/// The page at index `i` in `n`, or reduces `i` by its count if it isn't there.
+/// Past the end, lowers `i` by the page count and gives null.
 fn nth(n: *const Node, i: *usize) ?*Page {
     switch (n.what) {
         .tabs => |t| {
@@ -879,7 +862,7 @@ fn outIn(d: *const Dock, viewport: c.ImGuiID) ?*Out {
     return null;
 }
 
-/// The dock's window moved or its scale changed. Outside windows stay in place on screen, which is now `times` their old position plus `by`.
+/// The dock's window moved or rescaled. Floating windows stay on screen, now at `times` their position plus `by`.
 pub fn rebase(d: *Dock, times: Vec2f, by: Vec2f) void {
     for (d.outs.items) |o| o.at = .{
         .x = @round(o.at.x * times.x + by.x),
@@ -912,7 +895,7 @@ fn placeIn(n: *Node, r: Rect) void {
     placeIn(s.kids[1], b);
 }
 
-/// The first part's size, in whole units, leaving some for both if there's space.
+/// In whole units, leaving some for both if possible.
 fn share(room: f32, part: f32) f32 {
     const both = @max(room - gap, 0);
     return @round(if (both < 2 * least) both / 2 else std.math.clamp(both * part, least, both - least));
@@ -929,7 +912,6 @@ pub fn grab(d: *Dock, p: *Page) void {
     d.drag = .{ .page = .{ .page = p } };
 }
 
-/// Moves what's being dragged with the mouse.
 pub fn dragged(d: *Dock, mouse: Vec2f) void {
     switch (if (d.drag) |*x| x.* else return) {
         .split => |x| {
@@ -942,7 +924,7 @@ pub fn dragged(d: *Dock, mouse: Vec2f) void {
     }
 }
 
-/// Where a dropped page would go: into tabs, beside them near an edge, or outside if it's over no dock window. Null if nothing would change.
+/// Tabs, beside them near an edge, or floating. Null if nothing would change.
 fn under(d: *const Dock, p: *Page, mouse: Vec2f) ?Drag.To {
     var i = d.outs.items.len;
     while (i > 0) {
@@ -960,7 +942,7 @@ fn under(d: *const Dock, p: *Page, mouse: Vec2f) ?Drag.To {
     return .{ .out = .{ .x = @round(mouse.x - 40), .y = @round(mouse.y - bar_h - gap - strip_h / 2), .w = r.w, .h = r.h } };
 }
 
-/// The window it would get, at its current size, or the one it has.
+/// Its own window's place, or one at its current size.
 fn outAt(d: *const Dock, p: *const Page) Rect {
     const n = d.find(p).?;
     if (d.outOf(p)) |o| if (o.root == n and isAlone(n, p)) return o.at;
@@ -996,7 +978,7 @@ fn underIn(n: *Node, mouse: Vec2f) ?*Node {
     };
 }
 
-/// Where it would go if it were dropped.
+/// The area it would take.
 pub fn landing(d: *const Dock, to: Drag.To) Rect {
     const at = switch (to) {
         .beside => |x| x,
@@ -1014,7 +996,6 @@ pub fn landing(d: *const Dock, to: Drag.To) Rect {
     };
 }
 
-/// The mouse was released.
 pub fn dropped(d: *Dock) void {
     const held = d.drag orelse return;
     d.drag = null;
@@ -1023,12 +1004,11 @@ pub fn dropped(d: *Dock) void {
     d.move(held.page.page, to) catch {};
 }
 
-/// Moves it to its own window.
 pub fn takeOut(d: *Dock, p: *Page) void {
     d.move(p, .{ .out = d.outAt(p) }) catch {};
 }
 
-/// Puts it back in the dock, where it would open.
+/// Where it would open.
 pub fn putIn(d: *Dock, p: *Page) void {
     const from = d.find(p) orelse return;
     d.settle(p) catch return;
@@ -1036,13 +1016,13 @@ pub fn putIn(d: *Dock, p: *Page) void {
     d.use(p);
 }
 
-/// Splits it from the others it's with.
+/// From the others in its tabs.
 pub fn splitOff(d: *Dock, p: *Page, side: Side) void {
     const n = d.find(p) orelse return;
     if (!isAlone(n, p)) d.move(p, .{ .beside = .{ .node = n, .side = side } }) catch {};
 }
 
-/// Allocates everything before anything changes.
+/// Allocates first, so failing changes nothing.
 fn move(d: *Dock, p: *Page, to: Drag.To) !void {
     const from = d.find(p).?;
     switch (to) {
@@ -1070,14 +1050,14 @@ fn move(d: *Dock, p: *Page, to: Drag.To) !void {
     d.use(p);
 }
 
-/// In front of the others that are out.
+/// In front of other floating windows.
 pub fn raise(d: *Dock, o: *Out) void {
     const i = std.mem.findScalar(*Out, d.outs.items, o) orelse return;
     _ = d.outs.orderedRemove(i);
     d.outs.appendAssumeCapacity(o);
 }
 
-/// In a frame of `w`'s, in the current window.
+/// In a frame of `w`, in the current window.
 pub fn draw(d: *Dock, w: *Widgets, all: Rect) void {
     d.place(all);
     painting.draw(d, w);
@@ -1117,7 +1097,7 @@ const tests = struct {
         try t.open();
         defer t.d.deinit();
         try t.expect(0, .{ 0, 0, 250, 600 });
-        // Nothing's under it, so it has the room
+        // Nothing is under it, so it has the room
         try t.expect(1, .{ 257, 0, 750, 600 });
         try testing.expect(t.d.isShown(&t.pages[1]) and !t.d.isShown(&t.pages[2]));
         try testing.expectEqual(null, t.d.find(&t.pages[3]));
@@ -1146,7 +1126,6 @@ const tests = struct {
         pages: [6]Page,
         closed: usize = 0,
 
-        /// The active one that isn't floating, as that's being closed.
         asks: ?*Page = null,
 
         const ids = [_][]const u8{ "side", "other", "low", "one", "two", "three" };
@@ -1184,14 +1163,14 @@ const tests = struct {
         try t.d.open(&t.pages[0]);
         for (3..6) |i| try t.d.open(&t.pages[i]);
         for (3..6) |i| try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(i));
-        // With the last in use, wherever that is, though a panel's in use since
+        // Beside the last used document, though a panel was used since
         t.d.splitOff(&t.pages[4], .right);
         t.d.close(&t.pages[5]);
         try t.d.open(&t.pages[4]);
         try t.d.open(&t.pages[0]);
         try t.d.open(&t.pages[5]);
         try testing.expectEqual([4]f32{ 636, 0, 371, 300 }, t.at(5));
-        // Only the last place for them stays
+        // Only the last place stays
         for ([_]usize{ 4, 5 }) |i| t.d.close(&t.pages[i]);
         try testing.expectEqual([4]f32{ 257, 0, 750, 300 }, t.at(3));
         t.d.close(&t.pages[3]);
@@ -1244,7 +1223,6 @@ const tests = struct {
         t.d.splitOff(&t.pages[4], .right);
         try testing.expectEqual([4]f32{ 636, 40, 371, 260 }, t.at(4));
         try testing.expectEqual(Rect{ .x = 257, .y = 0, .w = 750, .h = 33 }, t.d.documents.?.top.?.at);
-        // Nothing under them changed
         try testing.expectEqual([4]f32{ 257, 307, 750, 300 }, t.at(2));
         t.d.documents.?.top.?.high = 0;
         try testing.expectEqual([4]f32{ 257, 0, 372, 300 }, t.at(3));
@@ -1286,10 +1264,10 @@ const tests = struct {
         // It was docked here too
         try testing.expect(within(other.root.?, &p[2]) == null);
         try testing.expect(other.outOf(&p[3]) != null);
-        // So another's window is never mistaken for one of these
+        // Ids never match another dock's window
         other.takeOut(&p[1]);
         try testing.expect(other.outOf(&p[1]).?.id > id);
-        // As the panels here are put back
+        // As when panels are put back
         try other.giveDocuments(&work.d);
         try other.set(&tabs, &.{ &p[1], &p[2] });
         try testing.expect(other.find(&p[3]) == null and work.d.find(&p[3]) != null);
@@ -1363,7 +1341,7 @@ const tests = struct {
         try t.d.open(&t.pages[1]);
         try testing.expect(t.d.isShown(&t.pages[1]));
         try testing.expectEqual([4]f32{ 0, 0, 250, 607 }, t.at(1));
-        // The documents' place can't be collapsed, or the only one
+        // Documents' place can't be collapsed
         const place_ = forDocuments(t.d.root.?).?;
         t.d.setAway(place_, true);
         try testing.expect(!place_.isAway());
@@ -1385,16 +1363,16 @@ const tests = struct {
         var t: Test = undefined;
         try t.open();
         defer t.d.deinit();
-        // Where it is already
+        // Where it already is
         t.drag(0, .{ .x = 100, .y = 300 });
         t.drag(1, .{ .x = 600, .y = 300 });
         try t.expect(1, .{ 257, 0, 750, 600 });
-        // Under the one it was with
+        // Under its tab neighbor
         t.drag(2, .{ .x = 600, .y = 590 });
         try t.expect(1, .{ 257, 0, 750, 297 });
         try t.expect(2, .{ 257, 304, 750, 296 });
         try testing.expectEqual(&t.pages[2], t.d.used.?);
-        // Remove places it left empty
+        // Remove empty places
         t.drag(2, .{ .x = 100, .y = 10 });
         try t.expect(1, .{ 257, 0, 750, 600 });
         try testing.expectEqual(t.d.find(&t.pages[0]), t.d.find(&t.pages[2]));
@@ -1409,11 +1387,11 @@ const tests = struct {
         var t: Test = undefined;
         try t.open();
         defer t.d.deinit();
-        // Nowhere to go
+        // Floating isn't allowed
         t.drag(0, .{ .x = -300, .y = 300 });
         try testing.expectEqual(0, t.d.outs.items.len);
         t.d.outside = .{ .window = .{ .x = -10, .y = -30, .w = 1027, .h = 650 }, .ctx = &t, .bar = noBar };
-        // On its window's title bar
+        // On the window's title bar
         t.drag(0, .{ .x = 300, .y = -20 });
         try testing.expectEqual(0, t.d.outs.items.len);
         t.drag(0, .{ .x = -600, .y = 300 });
@@ -1424,7 +1402,7 @@ const tests = struct {
         try t.expect(0, .{ -633, 286, 306, 586 });
         try t.expect(1, .{ 0, 0, 1007, 600 });
 
-        // Moved, then split as another's dragged to its bottom
+        // Moved, then split as another is dropped at its bottom
         t.drag(0, .{ .x = -700, .y = 200 });
         try testing.expectEqual(Rect{ .x = -740, .y = 149, .w = 320, .h = 630 }, o.at);
         t.d.place(t.d.all);
@@ -1432,12 +1410,12 @@ const tests = struct {
         try testing.expectEqual(o, t.d.outOf(&t.pages[1]));
         try testing.expect(o.root.what == .split);
 
-        // It stays where it is on the screen
+        // Stays in place on screen
         t.d.rebase(.{ .x = 2, .y = 2 }, .{ .x = 5, .y = 0 });
         try testing.expectEqual(Rect{ .x = -1475, .y = 298, .w = 640, .h = 1260 }, o.at);
         t.d.rebase(.{ .x = 0.5, .y = 0.5 }, .{ .x = 0, .y = 0 });
 
-        // The dock's last one goes too, then one is put back
+        // The dock's last page leaves too, then one is put back
         t.d.place(t.d.all);
         t.d.takeOut(&t.pages[2]);
         try testing.expect(t.d.root == null and t.d.outs.items.len == 2);
@@ -1474,7 +1452,7 @@ const tests = struct {
         try testing.expect(t.d.outOf(&t.pages[1]) != null);
         try testing.expectEqual(null, t.d.find(&t.pages[2]));
 
-        // It said nothing of this one
+        // Doesn't mention page 0
         const less: Saved = .{ .root = .{ .tabs = .{ .ids = &.{"d"} } } };
         try t.d.restore(&less, &Test.plan, &.{ &t.pages[0], &t.pages[3] });
         try testing.expect(t.d.find(&t.pages[0]) != null and t.d.outs.items.len == 0);
@@ -1491,7 +1469,7 @@ const tests = struct {
         defer arena.deinit();
         const a = arena.allocator();
         for (all, 0..) |gone, i| for ([_]bool{ false, true }) |out| {
-            // The plan doesn't have it, so it's only ever out
+            // Not in the plan, so it only floats
             if (i == 3 and !out) continue;
             try t.d.set(&Test.plan, &all);
             if (out) try t.d.openOut(gone, .{ .x = 1100, .y = 10, .w = 200, .h = 100 });
@@ -1508,7 +1486,7 @@ const tests = struct {
             try t.d.restore(&now, &Test.plan, &all);
             try testing.expect(t.d.find(gone) != null);
             try testing.expectEqual(out, t.d.outOf(gone) != null);
-            // Its order among its tabs may have changed
+            // Its tab order may have changed
             if (out) try testing.expectEqual(was, t.d.signature());
         }
     }

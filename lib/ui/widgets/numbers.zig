@@ -1,4 +1,4 @@
-//! Number controls: sliders, dragged numbers and steppers, with optional steps, typed with a click.
+//! Sliders, dragged numbers and steppers. All can have steps, and be typed with a click.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -9,16 +9,16 @@ const Rect = paint.Rect;
 const Shape = paint.Shape;
 const fade = paint.fade;
 
-/// What each likes to have, a number's being less with its name inside it.
+/// A number with its name inside is narrower.
 pub const slider_w = 220;
 
 pub const number_w = 110;
 pub const named_number_w = 90;
 
-/// How much of a slider its number has, or more if it's longer.
+/// Of a slider's number, or more if it doesn't fit.
 const said_w = 78;
 
-/// Drags a value within `of`'s range, with its number at the right. Returns the new value.
+/// Its number is at the right.
 pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -28,7 +28,7 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64)
     var buf: [64]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "{d:.[1]}", .{ value, places(range, value) }) catch "";
     const s = w.mono(14).in(w.theme.colors.accent);
-    // Wide enough for any it can show, so the track doesn't move as it plays
+    // Fits any value, so the track doesn't move while dragged
     const most: usize = if (range.step == 0) places(range, value) else 4;
     var widest = s.width(text);
     var end_buf: [64]u8 = undefined;
@@ -55,7 +55,7 @@ pub fn slider(w: *Widgets, id: [*:0]const u8, r: Rect, of: Ui.Range, value: f64)
     return if (to != value) to else null;
 }
 
-/// Behind a value that can be typed by clicking it. True when it's clicked.
+/// Click it to type the value.
 fn over(w: *Widgets, id: [*:0]const u8, r: Rect) bool {
     const s = w.item(id, r, false);
     if (c.ImGui_IsItemHovered(0)) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_TextInput);
@@ -65,20 +65,20 @@ fn over(w: *Widgets, id: [*:0]const u8, r: Rect) bool {
 }
 
 pub const Number = struct {
-    /// With no end if its ends are the same.
+    /// Unlimited if both ends are the same.
     range: Ui.Range = .{},
 
     /// At its left, like X.
     tag: []const u8 = "",
 
-    /// Of its left. The theme's dim if it's null.
+    /// Of its left edge. Null is the theme's dim.
     tint: ?paint.Color = null,
 
-    /// It's of several things, and not the same for all of them.
+    /// Several things have different values.
     differ: bool = false,
 };
 
-/// A number that's dragged sideways, a tenth as fast with Alt, and typed with a click. Returns the new value.
+/// Dragged sideways, 10 times slower with Alt, or typed with a click.
 pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -103,7 +103,7 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
     if (c.ImGui_IsItemActivated()) w.grip = .{};
     if (!s.held or !is_dragged or Widgets.typesInstead()) return null;
     const mouse = io.*.MousePos.x;
-    // It starts from there, so it doesn't jump by what it took to be a drag
+    // Skips the distance that started the drag
     const from = w.grip.at orelse (mouse - io.*.MouseDelta.x);
     w.grip.at = mouse;
     if (from == mouse) return null;
@@ -114,7 +114,7 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
     if (range.step > 0) {
         const first = if (std.math.isFinite(range.min)) range.min else 0;
         to = first + @round((wanted - first) / range.step) * range.step;
-        // What's left over counts for the next
+        // Save the rest of the step for the next drag
         w.grip.at = @floatCast(mouse - (wanted - to) / by);
     }
     if (bounded) to = std.math.clamp(to, range.min, range.max);
@@ -123,12 +123,11 @@ pub fn number(w: *Widgets, id: [*:0]const u8, r: Rect, o: Number, value: f64) ?f
 
 const step_w = 28;
 
-/// How far a stepper's number is dragged for each step.
 const step_drag = 8;
 
 pub const stepper_w = number_w + 2 * step_w;
 
-/// A number between buttons that change it by a step, repeating while held. It's dragged by steps too, and typed with a click. Returns the new value.
+/// Its buttons repeat while held. Can also be dragged or typed.
 pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: f64) ?f64 {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -156,7 +155,7 @@ pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: 
         if (s.clicked and !is_dragged) w.typeOver(me, std.fmt.allocPrint(w.scratch(), "{d}", .{value}) catch "");
         if (s.held and is_dragged and !Widgets.typesInstead()) if (w.grip.at) |from| {
             const steps = @trunc((mouse.*.MousePos.x - from) / step_drag);
-            // What's left over counts for the next
+            // Save the rest of the step for the next drag
             w.grip.at = from + steps * step_drag;
             to = value + steps * by;
             w.typed = false;
@@ -172,7 +171,6 @@ pub fn stepper(w: *Widgets, id: [*:0]const u8, r: Rect, range: Ui.Range, value: 
     return if (to != value) to else null;
 }
 
-/// One of its buttons, with a plus or a minus.
 fn stepped(w: *Widgets, id: [*:0]const u8, r: Rect, is_plus: bool, can: bool) bool {
     const t = &w.theme.colors;
     const s = w.item(id, r, false);
@@ -198,19 +196,19 @@ fn face(w: *Widgets, r: Rect, tag: []const u8, tint: paint.Color, text: []const 
     w.p.outline(.rect(r), if (held) t.accent else paint.mix(t.line, t.accent, lit), 1);
 }
 
-/// Half as wide as a track's handle, which goes that far past its ends.
+/// Half the handle, which sticks out past the track's ends.
 const knob_reach = 5;
 
-/// How far past its handle's sides still holds it.
+/// How far beside the handle still grabs it.
 const knob_slack = 3;
 
-/// Only the draggable track, and its handle. True when `value`, from 0 to 1, changes.
+/// True when `value`, from 0 to 1, changes.
 pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     const t = &w.theme.colors;
     const s = w.item(id, .{ .x = r.x - knob_reach, .y = r.y, .w = r.w + 2 * knob_reach, .h = r.h }, false);
     const before = value.*;
     const mouse = c.ImGui_GetIO().*.MousePos.x;
-    // Held by its handle it goes on from there, and only elsewhere on the line jumps to the mouse
+    // Grabbing the handle doesn't move it. Elsewhere it jumps to the mouse
     if (c.ImGui_IsItemActivated()) {
         const off = mouse - r.x - r.w * before;
         w.grip = if (@abs(off) <= knob_reach + knob_slack) .{ .off = off, .at = mouse } else .{};
@@ -232,7 +230,7 @@ pub fn track(w: *Widgets, id: [*:0]const u8, r: Rect, value: *f32) bool {
     return value.* != before;
 }
 
-/// Formats with as many decimals as fit in `room`, up to three, or none for whole steps. Drops `unit` if it still doesn't fit.
+/// As many decimals as fit in `room`, up to three. Drops `unit` if it doesn't fit.
 fn figure(w: *Widgets, room: f32, value: f64, unit: []const u8, step: f64) []const u8 {
     var n: usize = if (step >= 1 and step == @round(step) and value == @round(value)) 0 else 3;
     while (true) : (n -= 1) {
@@ -242,7 +240,7 @@ fn figure(w: *Widgets, room: f32, value: f64, unit: []const u8, step: f64) []con
     }
 }
 
-/// With a comma or a point, and `unit` after it or not.
+/// Takes a comma or a point, with or without `unit`.
 fn read(text: []const u8, unit: []const u8) ?f64 {
     var buf: [64]u8 = undefined;
     var s = std.mem.trim(u8, text, " ");
@@ -259,13 +257,13 @@ fn snapped(range: anytype, value: f64) f64 {
     return std.math.clamp(range.min + @round((value - range.min) / range.step) * range.step, range.min, range.max);
 }
 
-/// Typed values can be between steps, but stay whole if the steps are
+/// Typed values can be between steps, but whole if the steps are
 fn allowed(range: anytype, typed: anytype) @TypeOf(range.step) {
     const whole = range.step >= 1 and range.step == @round(range.step);
     return std.math.clamp(if (whole) @round(typed) else typed, range.min, range.max);
 }
 
-/// How many decimals to show: as many as its step has, or as the value has if it's between steps.
+/// As many decimals as the step has, or the value if it's between steps.
 fn places(range: anytype, value: f64) usize {
     var n: usize = if (range.step >= 1 or (range.step == 0 and range.max - range.min >= 50)) 0 else if (range.step >= 0.1) 1 else 2;
     if (range.step == 0) return n;

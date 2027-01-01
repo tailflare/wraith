@@ -1,5 +1,3 @@
-//! A filter chip.
-
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
@@ -8,7 +6,7 @@ const fade = paint.fade;
 
 pub const filter_h = 34;
 
-/// A filter chip, filled in while it's on, with an arrow if it opens.
+/// With an arrow if it `opens` something.
 pub fn filter(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool, opens: bool, label: []const u8) bool {
     const t = &w.theme.colors;
     const s = w.item(id, r, on);

@@ -1,5 +1,3 @@
-//! An editor in a panel: the widget, and reports to its handlers.
-
 const std = @import("std");
 const Painting = @import("Painting.zig");
 const Tree = @import("Tree.zig");

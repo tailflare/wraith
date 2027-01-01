@@ -1,4 +1,4 @@
-//! A panel as drawn: its layout, and state that lasts between builds, like what's folded or typed. Used by the drawing thread with the panel's lock held.
+//! A panel's layout, and state that lasts between builds, like what's folded. For the drawing thread, with the panel's lock.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -22,7 +22,7 @@ const Laid = @This();
 
 a: std.mem.Allocator,
 
-/// Each has a stable address while it exists, as painting one can add more.
+/// Pointers, as painting one can add more.
 states: std.hash_map.Auto(Id, *State) = .empty,
 
 pool: Pool(State),
@@ -32,51 +32,54 @@ at: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
 frame: u64 = 0,
 
-/// Scrolls to the top the next time it's shown.
+/// On the next show.
 to_top: bool = false,
 
 /// Whose commands are shown, and where.
 menu: ?struct { id: Id, at: Vec2f } = null,
 
-/// For a docked one, the node with the commands of the last focused control.
+/// If docked, the node with the focused control's commands.
 used: ?Id = null,
 
-/// What the mouse is on in its corner, that has a tip.
+/// Under the mouse, in its corner.
 tip: ?Id = null,
 
-/// Of a title bar, where the mouse does something, in order.
+/// Where a title bar uses the mouse, in order.
 taken: std.ArrayList(Rect) = .empty,
 
-/// One of a title bar's menus is open, as of the last frame, and of this one.
+/// A title bar's menu was open last frame, and is now.
 dropped: bool = false,
 dropping: bool = false,
 
-/// State for one item, saved while it exists, and for good once the player has folded, opened or dragged it.
+/// Freed with its item, unless the player folded, opened or dragged it.
 const State = struct {
     frame: u64 = 0,
     folded: ?bool = null,
 
-    /// How much of a split its first has, once the player's dragged it.
+    /// The first side's share, once dragged.
     part: ?f32 = null,
 
-    /// How open it is, from 0 to 1. Null until it's first laid out.
+    /// From 0 to 1. Null until laid out.
     open: ?f32 = null,
 
-    /// When it first appears, if it has a key.
+    /// How far it's faded in, if keyed.
     shown: f32 = 0,
 
-    /// The last thing reported about it. Shows `now` until the build has caught up.
+    /// Its last report. Shows `now` until a build handles it.
     n: u64 = 0,
     now: Panel.Said.What = .clicked,
     text: ?Widgets.Text = null,
 
-    /// An active chord started taking a key, or a field has had the keyboard.
+    /// A chord started listening, or a field had the keyboard.
     asked: bool = false,
 
-    /// A finder's rows were clicked, so its box takes the keyboard back once nothing else uses it.
+    /// Its rows were clicked, so its box takes the keyboard back when it's free.
     clicked: bool = false,
 
-    /// A list has been scrolled to where it starts.
+    /// A popup is open.
+    sheet: bool = false,
+
+    /// Scrolled to its starting row.
     placed: bool = false,
 
     /// When a live part was last due.
@@ -105,7 +108,6 @@ pub fn deinit(l: *Laid) void {
     l.pool.deinit();
 }
 
-/// Null without the memory.
 pub fn state(l: *Laid, id: Id) ?*State {
     const slot = l.states.getOrPut(l.a, id) catch return null;
     if (!slot.found_existing) {
@@ -167,7 +169,7 @@ pub fn show(l: *Laid, p: *Panel, w: *Widgets, all: Rect) void {
     l.sweep();
 }
 
-/// Added to `t`, for a docked one.
+/// To `t`, if docked.
 pub fn corner(l: *Laid, p: *Panel, t: *Toolbar) void {
     c.ImGui_PushIDPtr(p);
     defer c.ImGui_PopID();
@@ -178,7 +180,7 @@ fn cornered(l: *Laid, p: *Panel, t: *Toolbar) void {
     const n = (p.tree orelse return).root.corner orelse return;
     n.spacing = Toolbar.gap;
     const layout: Layout = .{ .l = l, .w = t.w };
-    // The part that's cut to fit shrinks first if there's too little space
+    // Parts with `cut` shrink first
     const wide = @min(layout.total(n), @max(t.r.w, 1));
     const r = t.take(wide);
     _ = layout.across(n, n.first, null, 0, wide);
@@ -188,7 +190,7 @@ fn cornered(l: *Laid, p: *Panel, t: *Toolbar) void {
     if (painting.tip) |of| l.tip = of.id;
 }
 
-/// For a docked one.
+/// If docked.
 pub fn commands(l: *Laid, p: *Panel, m: *Menu) void {
     const tree = p.tree orelse return;
     var painting: Painting = .{ .l = l, .p = p, .w = m.w, .view = .{ .x = 0, .y = 0, .w = 0, .h = 0 }, .over = false };
@@ -199,7 +201,7 @@ pub fn commands(l: *Laid, p: *Panel, m: *Menu) void {
     over.list(&painting, &tree.root, m);
 }
 
-/// Runs any of its commands whose shortcut is pressed, wherever the focus is. Skips the ones on rows.
+/// By shortcut, wherever the focus is. Skips commands on rows.
 pub fn hear(l: *Laid, p: *Panel, w: *Widgets) void {
     const tree = p.tree orelse return;
     if (tree.over() != null or c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup)) return;
@@ -207,14 +209,13 @@ pub fn hear(l: *Laid, p: *Panel, w: *Widgets) void {
     over.hear(&painting, &tree.root);
 }
 
-/// Its height when `wide` wide. 0 if it's empty.
+/// At width `wide`. 0 if empty.
 pub fn height(l: *Laid, p: *Panel, w: *const Widgets, wide: f32) f32 {
     const root = &(p.tree orelse return 0).root;
     if (Tree.laid(root.first) == null) return 0;
     return (Layout{ .l = l, .w = w }).place(root, @max(wide, 1));
 }
 
-/// Drops the state of things that are gone.
 fn sweep(l: *Laid) void {
     var it = l.states.iterator();
     while (it.next()) |e| {

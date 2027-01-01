@@ -14,7 +14,7 @@ pub const One = struct {
     loop: Loop,
     id: []const u8,
 
-    /// How many tools use it, at most one except while it's remade. Guarded by `lock`.
+    /// Tools using it, one at most except while it's remade. Guarded by `lock`.
     open: u32 = 0,
 };
 
@@ -22,7 +22,7 @@ a: std.mem.Allocator,
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(*One) = .empty,
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(s: *ToolLoops) void {
     for (s.all.items) |x| {
         s.a.free(x.id);
@@ -31,7 +31,7 @@ pub fn deinit(s: *ToolLoops) void {
     s.all.deinit(s.a);
 }
 
-/// Adds `owner`'s tool `title`, with a unique `id`. Call `close` when the tool is gone.
+/// `id` must be unique. Call `close` when the tool is gone.
 pub fn open(s: *ToolLoops, id: []const u8, owner: []const u8, title: []const u8) error{OutOfMemory}!*One {
     s.lock.lock();
     defer s.lock.unlock();
@@ -55,7 +55,7 @@ pub fn close(s: *ToolLoops, x: *One) void {
     x.open -= 1;
 }
 
-/// `game`, then each tool's, in `a`.
+/// `game`, then each tool's, allocated in `a`.
 pub fn list(s: *ToolLoops, a: std.mem.Allocator, game: W.FrameLoop) error{OutOfMemory}![]W.FrameLoop {
     s.lock.lock();
     defer s.lock.unlock();

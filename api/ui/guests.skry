@@ -1,9 +1,9 @@
 namespace Wraith;
 
-/// What another plugin builds in one of this plugin's panels. Dropped, it waits out any of that plugin's handlers still running, frees them all and calls none again, so drop it before that plugin's gone.
+/// What another plugin builds in this plugin's panels. Drop it before that plugin is gone. That waits for its running handlers, frees them all and calls none again.
 ///
 ///     guest.build(ui, theirs.build);
 trait Guest: Skry.Owned {
-    /// Calls `build` at once, with `ui`'s place.
+    /// Calls `build` at once, in `ui`'s place.
     fn build(ui: Ui.View, build: fn(ui: Ui.View) void) void;
 }

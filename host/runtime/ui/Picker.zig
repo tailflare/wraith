@@ -9,13 +9,13 @@ const Picker = @This();
 
 input: W.Input,
 
-/// For which of what has keys, by its id.
+/// Id of the control picking a key.
 listening: ?u64 = null,
 
-/// Frames since that was last seen.
+/// Frames since it was last drawn.
 unseen: u8 = 0,
 
-/// What the last click stopped, so a click on its own button does only that.
+/// What the last click stopped, so clicking its own button doesn't start it again.
 stopped: ?u64 = null,
 
 pressed: ?Pressed = null,
@@ -25,7 +25,7 @@ modifier: ?Ui.Control = null,
 
 pub const Pressed = struct { id: u64, chord: Ui.Chord };
 
-/// Its button's clicked.
+/// Call when its button is clicked.
 pub fn toggle(p: *Picker, id: u64) void {
     const stopped = p.stopped == id;
     p.stopped = null;
@@ -38,7 +38,7 @@ pub fn stop(p: *Picker) void {
     p.pressed = null;
 }
 
-/// Asked when it's drawn.
+/// Call when drawing it.
 pub fn isListening(p: *Picker, id: u64) bool {
     if (p.listening != id) return false;
     p.unseen = 0;
@@ -50,14 +50,14 @@ pub fn take(p: *Picker) ?Pressed {
     return p.pressed;
 }
 
-/// Each frame, before what wants keys is drawn.
+/// Call each frame, before drawing what picks keys.
 pub fn step(p: *Picker) void {
     if (p.listening == null) return;
     p.unseen += 1;
     if (p.unseen > 3) p.stop() else p.input.pauseBindings();
 }
 
-/// For widgets that pick keys. It stays where it is.
+/// The picker must not move after this.
 pub fn chords(p: *Picker) kit.Widgets.Chords {
     return .{ .ctx = p, .toggled = toggled, .listens = listens, .heard = heard };
 }
@@ -89,7 +89,7 @@ fn isModifier(k: Ui.Key) bool {
     };
 }
 
-/// Whether it takes `control`, which was pressed or released.
+/// True if it used it.
 pub fn hear(p: *Picker, control: Ui.Control, down: bool) bool {
     const what = control.get() orelse return false;
     if (!down) {

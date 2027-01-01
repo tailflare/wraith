@@ -1,8 +1,7 @@
-//! `Wraith.Ui`'s keys as ImGui's.
 const c = @import("lib_imgui").c;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
-/// ImGui's for one, or 0 for a controller's or an axis.
+/// 0 for a controller button or an axis.
 pub fn of(chord: Ui.Chord) c.ImGuiKeyChord {
     var out: c.ImGuiKeyChord = switch (chord.control.get() orelse return 0) {
         .key => |k| keyOf(k),
@@ -24,18 +23,18 @@ pub fn of(chord: Ui.Chord) c.ImGuiKeyChord {
     return out;
 }
 
-/// A text box being typed in uses it, so commands can't.
+/// The focused text box uses this key, so commands can't.
 pub fn isTyping(chord: c.ImGuiKeyChord) bool {
     const key = chord & ~@as(c.ImGuiKeyChord, c.ImGuiMod_Mask_);
     const ctrl = chord & c.ImGuiMod_Ctrl != 0;
     const alt = chord & c.ImGuiMod_Alt != 0;
     // F3 finds the next one
     if (key >= c.ImGuiKey_F1 and key <= c.ImGuiKey_F24) return key == c.ImGuiKey_F3;
-    // Both are AltGr, which types letters
+    // Ctrl+Alt is AltGr, which types letters
     if (ctrl == alt) return true;
     if (alt) return false;
     if (key == c.ImGuiKey_Enter) return false;
-    // With Shift too, only redoing is
+    // With Shift too, text boxes only use redo
     if (chord & c.ImGuiMod_Shift != 0 and key >= c.ImGuiKey_A and key <= c.ImGuiKey_Z) return key == c.ImGuiKey_Z;
     if (key < c.ImGuiKey_A or key > c.ImGuiKey_Z) return key < c.ImGuiKey_0 or key > c.ImGuiKey_9;
     return switch (key) {

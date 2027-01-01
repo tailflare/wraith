@@ -1,11 +1,10 @@
-//! What Wraith hears the player do, given to a surface.
+//! Passes the input Wraith hears to a surface.
 
 const std = @import("std");
 const kit = @import("lib_ui");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
-/// A key or mouse button going down or up.
 pub fn control(s: *kit.Surface, input: W.Input, of: Ui.Control, down: bool) void {
     switch (of.get() orelse return) {
         .key => |key| {
@@ -18,7 +17,6 @@ pub fn control(s: *kit.Surface, input: W.Input, of: Ui.Control, down: bool) void
     }
 }
 
-/// The wheel.
 pub fn axis(s: *kit.Surface, a: W.AxisInput) void {
     switch (a.control.get() orelse return) {
         .mouseAxis => |which| switch (which) {

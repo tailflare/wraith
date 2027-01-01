@@ -1,4 +1,4 @@
-//! A plugin's panel, as `Wraith.Ui.View` describes it.
+//! An example panel built with `Wraith.Ui.View`.
 
 const std = @import("std");
 const fixed = @import("lib_view").keys.fixed;
@@ -45,9 +45,9 @@ pub fn close() void {
     a.free(keys);
 }
 
-/// Both its sides are this thread's here.
+/// All on this thread.
 pub fn show(w: *kit.Widgets, r: kit.paint.Rect) void {
-    // As Ctrl+Space does
+    // Like Ctrl+Space
     frames += 1;
     if (tab == 5 and frames == 10) editor.code.completing.ask();
     panel.run();
@@ -79,7 +79,7 @@ fn build(ui: Ui.View) void {
     }
 }
 
-/// A big button with other ways to do it.
+/// With a menu of alternatives.
 fn ways(ui: Ui.View) void {
     const both = ui.with(.{ .spacing = 2 }).row();
     both.with(.{ .size = .big, .tone = .main }).button("PLAY", .none);
@@ -100,7 +100,6 @@ fn code(ui: Ui.View) void {
 
 var completions: Completions = .{};
 
-/// Some that are there at once.
 const Completions = struct {
     unused: u8 = 0,
 
@@ -164,7 +163,7 @@ fn since(from: u64) Ui.LinesPage {
     return .{ .lines = .from(@as([]const Ui.Line, &said)[@min(@as(usize, @intCast(from)), said.len)..]), .next = said.len };
 }
 
-/// By an id each, as a game has them.
+/// Each has an id, as in a game.
 const followed = blk: {
     var all: [24]Ui.Choice = undefined;
     for (&all, 0..) |*to, i| to.* = .{ .value = 1000 + 17 * i, .label = .from(([_][]const u8{ "Red coupe", "Blue van", "Old bus", "Police car", "Taxi", "Ghost" })[i % 6]) };
@@ -216,7 +215,7 @@ fn shoot(ui: Ui.View) void {
     ui.canvas(60, .from(wave));
 }
 
-/// As many as a big game has files.
+/// Like a big game.
 const files = 416_000;
 
 var keys: []u64 = &.{};

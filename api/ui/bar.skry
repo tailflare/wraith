@@ -13,10 +13,10 @@ enum Theme {
     /// Plain greys.
     slate,
 
-    /// Green on black, as old screens were.
+    /// Green on black, like old screens.
     terminal,
 
-    /// Dark, with the colours of a fire.
+    /// Dark, with the colours of fire.
     ember,
 
     /// Ink on warm paper.
@@ -26,21 +26,20 @@ enum Theme {
     contrast,
 }
 
-/// A tile on the bar, among the other plugins'.
 struct BarTile {
     label: string,
 
     /// An icon's name, like `camera`. If it's empty, the label's first letter is used.
     icon: string = "",
 
-    /// Lowest first, then in the order added. There's a gap before those over 0.
+    /// Lowest first, then in the order added. There's a gap before any over 0.
     order: i32 = 0,
 
-    /// Only there while its `TileState` is open, after the rest, like an app that isn't pinned to the taskbar.
+    /// Only there while its `TileState` is open, after the rest, like an app not pinned to the taskbar.
     whileOpen: bool = false,
 }
 
-/// A plugin's tile. Dropping it removes it, and so does unloading the plugin. Any thread.
+/// Dropping it or unloading the plugin removes it. Any thread.
 trait Tile: Skry.Owned {
     fn set(tile: BarTile) void;
     fn setState(state: Ui.TileState) void;
@@ -51,7 +50,7 @@ trait Bar {
     /// `pressed` runs as a task. Null if the plugin is unloading.
     fn add(tile: BarTile, pressed: fn() void) ?Tile;
 
-    /// Shows it, or hides it and the windows over the game.
+    /// Hiding it also hides the windows over the game.
     fn toggle() void;
 
     fn isOpen() bool;

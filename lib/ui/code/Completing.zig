@@ -1,4 +1,4 @@
-//! The completion list under the caret. The owner provides the suggestions as you type.
+//! The completion list. The owner provides suggestions.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -10,27 +10,27 @@ const fade = paint.fade;
 
 const Completing = @This();
 
-/// Has `all`.
+/// Holds `all`.
 arena: std.heap.ArenaAllocator,
 
 all: []const Completion = &.{},
 
-/// Its owner has some to give.
+/// The owner has suggestions.
 on: bool = false,
 
-/// Its owner's to be asked, which it clears.
+/// Asks the owner, who clears it.
 wanted: bool = false,
 
-/// They're listed, or will be once they've come.
+/// Listed, or will be once they arrive.
 open: bool = false,
 
-/// What Enter takes, once the arrow keys have been used. Tab takes it too, or the first.
+/// What Enter takes, set by the arrow keys. Tab takes it too, or the first.
 at: ?usize = null,
 
-/// Scrolled to `at`.
+/// Scroll to `at`.
 follow: bool = false,
 
-/// The mouse is used on them, which takes the keyboard from the text.
+/// The mouse is on it, which takes the keyboard from the text.
 held: bool = false,
 
 pub const Completion = struct {
@@ -56,7 +56,7 @@ pub fn typed(x: *Completing, word: []const u8) void {
     x.at = null;
 }
 
-/// Asked for by hand, to be gone through with the keyboard.
+/// Opened by hand, with the first selected.
 pub fn ask(x: *Completing) void {
     if (!x.on) return;
     x.wanted = true;
@@ -73,13 +73,12 @@ pub fn close(x: *Completing) void {
     x.all = &.{};
 }
 
-/// What `word` could be, in place of what there was.
 pub fn give(x: *Completing, word: []const u8, all: anytype) error{OutOfMemory}!void {
     x.all = &.{};
     if (!x.open) return;
     _ = x.arena.reset(.retain_capacity);
     const a = x.arena.allocator();
-    // It's one already
+    // Already complete
     if (all.len == 1 and std.mem.eql(u8, all[0].text.slice(), word)) return;
     const out = try a.alloc(Completion, all.len);
     for (out, all) |*to, *one| to.* = .{ .text = try a.dupe(u8, one.text.slice()), .detail = try a.dupe(u8, one.detail.slice()), .icon = @import("../draw/icon.zig").find(one.icon.slice()) };
@@ -97,13 +96,13 @@ pub fn step(x: *Completing, by: i32) void {
     x.follow = true;
 }
 
-/// The part of `one` to show, without what's already typed before `word`.
+/// Without what's typed up to the last dot or colon.
 fn rest(word: []const u8, one: []const u8) []const u8 {
     const in = if (std.mem.findLastAny(u8, word, ".:")) |i| i + 1 else 0;
     return if (in < one.len and std.ascii.eqlIgnoreCase(word[0..in], one[0..in])) one[in..] else one;
 }
 
-/// Draws it under the word, or above if there's no room. `word_at` is the word's top left in a line `line_h` high. Returns the clicked one.
+/// Under the word, or above without room. `word_at` is its top left, its line `line_h` high. Returns the clicked one.
 pub fn draw(x: *Completing, w: *Widgets, word: []const u8, word_at: Vec2f, line_h: f32) ?usize {
     if (!x.shown()) return null;
     const text = w.mono(12);
@@ -175,7 +174,7 @@ fn row(x: *const Completing, w: *Widgets, r: Rect, i: usize, left: f32, label: [
     const is_at = x.at == i;
     if (is_at) w.p.fill(r, fade(t.accent, 0.22)) else if (s.hover > 0) w.p.fill(r, fade(t.second, 0.12 * s.hover));
     if (one.icon) |letter| w.icon(.{ .x = r.x + pad - 2, .y = r.y, .w = 14, .h = r.h }, 12, t.secondLight, letter);
-    // What Tab takes is lit
+    // Highlights what Tab takes
     const style = w.mono(12).in(if (i == (x.at orelse 0)) t.accentLight else t.text);
     const from = r.x + left;
     const right = r.right() - pad;

@@ -14,13 +14,13 @@ const HeldMouse = @This();
 const sys = os.sys;
 const M = sys.Win32.UI.WindowsAndMessaging;
 
-/// How far to keep it from a monitor's edges, where it would stop.
+/// Pixels from a monitor's edges, where the cursor would stop.
 const margin = 100;
 
 thing: Things.Thing,
 windows: *Windows,
 
-/// Where it was, and where it's held, on the screen.
+/// Where to put the cursor back, and where it's held, on the screen.
 from: math.Point,
 at: math.Point,
 
@@ -76,7 +76,7 @@ fn put(at: math.Point) void {
     _ = M.SetCursorPos(at.x, at.y);
 }
 
-/// The window there sets its cursor now, rather than as the mouse next moves.
+/// Without waiting for the mouse to move.
 fn refresh() void {
     const h = Windows.underCursor() orelse return;
     _ = window.post(h, M.WM_SETCURSOR, @bitCast(@backingInt(h)), M.HTCLIENT);

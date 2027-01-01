@@ -1,5 +1,3 @@
-//! A title that folds its contents.
-
 const std = @import("std");
 const Vec2f = @import("lib_math").Vec2f;
 const icon = @import("../draw/icon.zig");
@@ -10,10 +8,10 @@ const fade = paint.fade;
 
 pub const section_h = 30;
 
-/// How far in what a `fold` folds is, as its label is after its arrow.
+/// Lines up with a `fold`'s label.
 pub const fold_inset = 14;
 
-/// As `section`, for one value's row: `folds` without it has no arrow.
+/// For one value's row. Without `folds` it has no arrow.
 pub fn fold(w: *Widgets, id: [*:0]const u8, r: Rect, open: f32, folds: bool, style: paint.Style, label: []const u8) bool {
     const t = &w.theme.colors;
     const s = if (folds) w.item(id, r, false) else Widgets.State{ .clicked = false, .hover = 0, .on = 0 };
@@ -39,7 +37,7 @@ pub fn section(w: *Widgets, id: [*:0]const u8, r: Rect, open: f32, label: []cons
     return s.clicked;
 }
 
-/// Only a label, like an icon, which lights up, and stays lit if it's `on`.
+/// Only a label, which lights up on hover and while `on`.
 pub fn quiet(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, on: bool) bool {
     const t = &w.theme.colors;
     const s = w.item(id, r, on);

@@ -1,4 +1,4 @@
-//! A `Wraith.Ui.View` that adds what it's given to a `Tree`, in one place, in order.
+//! A `Wraith.Ui.View` that adds to one place in a `Tree`.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -38,7 +38,7 @@ pub fn failed(v: *Builder) void {
     v.t.failed = true;
 }
 
-/// Copied into the tree.
+/// Into the tree.
 pub fn copy(v: *Builder, given: []const u8) [:0]const u8 {
     return v.t.arena.allocator().dupeSentinel(u8, given, 0) catch {
         v.failed();
@@ -55,7 +55,7 @@ fn copies(v: *Builder, given: []const skry.String) []const [:0]const u8 {
     return out;
 }
 
-/// Like `copy`, after the next one's icon.
+/// After the next control's icon.
 fn labelled(v: *Builder, given: []const u8) [:0]const u8 {
     const letter = v.icon orelse return v.copy(given);
     return std.fmt.allocPrintSentinel(v.t.arena.allocator(), "{u}{s}{s}", .{ letter, if (given.len > 0) "  " else "", given }, 0) catch {
@@ -64,7 +64,7 @@ fn labelled(v: *Builder, given: []const u8) [:0]const u8 {
     };
 }
 
-/// Dropped with the tree, or now if it can't be.
+/// With the tree, or now if out of memory.
 pub fn dropLater(v: *Builder, f: anytype) @TypeOf(f) {
     const drop = (f.table orelse return f).drop orelse return f;
     v.t.drops.append(v.t.arena.allocator(), .{ .self = f.self, .drop = drop }) catch {
@@ -80,13 +80,14 @@ pub fn add(v: *Builder, what: What) ?*Node {
         v.icon = null;
         v.key = "";
     }
-    // If it failed it's only dropped, so none of its handlers are called
+    // Only dropped, so no handlers are called
     if (v.t.failed) return null;
     var n = v.next;
     n.what = what;
     // What's over a title bar isn't part of it
     const is_over = v.n.what == .dialog or v.n.what == .popup or v.n.what == .aside;
     n.header = v.n.header and !is_over;
+    n.sheet = v.n.sheet or v.n.what == .popup;
     n.tool = (v.n.tool and v.n.what != .aside and !(v.n.header and v.n.what == .dialog)) or v.n.what == .toolbar or v.n.what == .over;
     n.keyed = v.key.len > 0;
     const count = v.n.counts.getPtr(what);
@@ -103,7 +104,7 @@ fn inside(v: *Builder, what: What) Ui.View {
     });
 }
 
-/// Makes `part` the tree within `n`.
+/// As the tree in `n`.
 fn fill(v: *Builder, n: *Node, part: error{OutOfMemory}!*Tree) void {
     const made = part catch return v.failed();
     v.t.parts.append(v.t.arena.allocator(), n) catch {
@@ -168,7 +169,7 @@ pub fn popup(v: *Builder, label: []const u8, width: f32) Ui.View {
     return v.inside(.{ .popup = .{ .label = v.opening(label), .width = width } });
 }
 
-/// The text of a button that opens something, with an arrow unless it's only an icon.
+/// With an arrow, unless it's only an icon.
 fn opening(v: *Builder, label: []const u8) [:0]const u8 {
     const said = v.labelled(label);
     if (label.len == 0 and said.len > 0) return said;
@@ -252,7 +253,7 @@ pub fn link(v: *Builder, said: []const u8, clicked: Given("link", 2)) void {
 
 pub fn markdown(v: *Builder, said: []const u8, opened: markdown_.Opened) void {
     const to = v.dropLater(opened);
-    // In a separate column, so it can have other spacing
+    // Its own column, for its own spacing
     const in = v.column();
     markdown_.build(in, v.t.arena.allocator(), v.copy(said), to) catch v.failed();
 }
@@ -342,7 +343,7 @@ pub fn choice(v: *Builder, label: []const u8, options: []const skry.String, pick
 
 pub fn pick(v: *Builder, label: []const u8, choices: []const Ui.Choice, value: i64, changed: Given("pick", 4)) void {
     const all = v.t.arena.allocator().alloc(Tree.Choice, choices.len) catch return v.failed();
-    for (all, choices) |*to, *one| to.* = .{ .value = one.value, .label = v.copy(one.label.slice()) };
+    for (all, choices) |*to, *one| to.* = .{ .value = one.value, .label = v.copy(one.label.slice()), .note = if (one.note.optional()) |note| v.copy(note) else null };
     _ = v.add(.{ .pick = .{ .label = v.labelled(label), .choices = all, .value = value, .changed = v.dropLater(changed) } });
 }
 
@@ -358,7 +359,7 @@ pub fn tabs(v: *Builder, labels: []const skry.String, picked: u32, changed: Give
     _ = v.add(.{ .tabs = .{ .labels = v.copies(labels), .picked = picked, .changed = v.dropLater(changed) } });
 }
 
-/// As `Ui.View.tabs`, if `ui` is one of these. `taken` is called with one that's dragged off, while the mouse still has it.
+/// Like `Ui.View.tabs`. A `Builder` also calls `taken` for a tab dragged off, while the mouse holds it.
 pub fn addTabs(ui: Ui.View, labels: []const skry.String, picked: u32, changed: Given("tabs", 3), taken: Given("tabs", 3)) void {
     if (ui.table != Ui.View.from(@as(*Builder, undefined)).table) {
         taken.drop();
@@ -380,7 +381,7 @@ pub fn command(v: *Builder, label: []const u8, keys: []const Ui.Chord, run: Give
     _ = v.add(.{ .command = .{ .label = v.copy(label), .icon = v.icon, .keys = copied, .run = v.dropLater(run) } });
 }
 
-/// The commands of `source`, if `ui` is one of these. `holds` is never called, only dropped when the source isn't needed any more.
+/// If `ui` is a `Builder`. `holds` is never called, only dropped once `source` isn't needed.
 pub fn addCommands(ui: Ui.View, source: Menu.Source, holds: Given("command", 3)) void {
     if (ui.table != Ui.View.from(@as(*Builder, undefined)).table) return holds.drop();
     const v: *Builder = @ptrCast(@alignCast(ui.self.?));
@@ -400,7 +401,7 @@ pub fn live(v: *Builder, ms: u32, build: Build) void {
 pub fn finder(v: *Builder, hint: []const u8, has: []const u8, rows: Ui.Finding, each: Given("finder", 4), typing: Given("finder", 5), moved: Given("finder", 6), picked: Given("finder", 7)) void {
     const n = v.add(.{ .finder = .{ .hint = v.copy(hint), .text = v.copy(has), .count = rows.count, .height = @max(rows.height, 1), .at = rows.at, .seen = rows.seen, .full = rows.full, .none = v.copy(rows.none.slice()), .row = v.dropLater(each), .typed = v.dropLater(typing), .moved = v.dropLater(moved), .picked = v.dropLater(picked) } }) orelse return;
     const f = &n.what.finder;
-    f.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
+    f.span = Tree.wanted(v.t.from, n);
     v.fill(n, Tree.rowsOf(v.t.from, n, &f.span));
 }
 
@@ -415,7 +416,7 @@ pub fn listAt(v: *Builder, count: u64, height: f32, at: u64, each: Given("listAt
 fn listed(v: *Builder, count: u64, height: f32, at: ?u64, each: Given("list", 3)) void {
     const n = v.add(.{ .list = .{ .count = count, .height = @max(height, 1), .at = at, .row = each } }) orelse return;
     const l = &n.what.list;
-    l.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
+    l.span = Tree.wanted(v.t.from, n);
     v.fill(n, Tree.rowsOf(v.t.from, n, &l.span));
 }
 
@@ -431,7 +432,7 @@ fn tabled(v: *Builder, columns: []const Ui.Column, keys: []const u64, each: Give
     const all = try a.alloc(Table.Column, columns.len);
     const sorts = try a.alloc(bool, columns.len);
     for (all, sorts, columns) |*to, *sort, *one| {
-        // Until something sorts them
+        // `sorted` turns it on
         to.* = .{ .title = v.copy(one.title.slice()), .part = @max(one.part, 0), .chars = one.digits, .right = one.@"align" == .right, .centered = one.@"align" == .center, .down = one.down, .sorts = false, .extra = one.extra };
         sort.* = one.sorts;
     }
@@ -439,7 +440,7 @@ fn tabled(v: *Builder, columns: []const Ui.Column, keys: []const u64, each: Give
     const n = v.add(.{ .table = .{ .columns = all, .keys = try a.dupe(u64, keys), .row = each } }) orelse return error.OutOfMemory;
     b.* = .{ .v = try v.t.place(v.n), .n = n, .sorts = sorts };
     const t = &n.what.table;
-    t.span = v.t.from.rows.get(n.id) orelse .{ .from = 0, .to = Tree.first_rows };
+    t.span = Tree.wanted(v.t.from, n);
     v.fill(n, Tree.rowsOf(v.t.from, n, &t.span));
     return b;
 }

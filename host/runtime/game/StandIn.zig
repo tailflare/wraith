@@ -1,4 +1,4 @@
-//! What plugin code calls for a `Managed` function. Converts the arguments, calls the method and converts the result.
+//! Plugin code calls this for a `Managed` function. Converts arguments, calls the C# method and converts the result.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,10 +24,10 @@ signature: Unit.Signature,
 plan: dyn.Plan,
 closure: *dyn.Closure,
 
-/// Already logged why it failed, until it works again.
+/// Its failure was logged. Reset once it works.
 said: os.atomic.Value(bool) = .init(false),
 
-/// Makes one for the function `name`. On failure, `why` has the reason. Under `p`'s lock.
+/// Under `p`'s lock. `why` says why it failed.
 pub fn create(p: *PluginManaged, name: []const u8, why: *[]const u8) error{ OutOfMemory, NotFound, Unsupported }!*StandIn {
     const a = p.game.a;
     const memory_short = why.*;
@@ -57,7 +57,7 @@ pub fn create(p: *PluginManaged, name: []const u8, why: *[]const u8) error{ OutO
     return s;
 }
 
-/// Once nothing can call it.
+/// Call once nothing can call it.
 pub fn destroy(s: *StandIn) void {
     const p = s.of;
     const a = p.game.a;
@@ -87,17 +87,16 @@ fn answer(s: *StandIn, args: []const *anyopaque, out: dyn.Value, why: *Names.Pro
     const a = s.of.game.a;
     const given = if (args.len <= usual.len) usual[0..args.len] else a.alloc(W.ManagedValue, args.len) catch return error.Failed;
     defer if (args.len > usual.len) a.free(given);
-    // Read before calling the method, which can use up as many answers
+    // Before the call, as the method may replace answers the arguments point to
     const lists = Answers.fresh() catch return error.Failed;
     for (given, args, s.signature.params) |*to, arg, param| to.* = valueOf(lists, s.value(param.type, arg)) catch return error.Failed;
     return through(s.of.registry(), s.name, s.method, given, out, why);
 }
 
-/// Calls `method` for the function `name`. The result goes in zeroed `out`, and its text lasts until the task's next answer.
+/// `out` is zeroed. Its text lasts until the task's next answer.
 pub fn through(registry: *Managed, name: []const u8, method: []const u8, given: []const W.ManagedValue, out: dyn.Value, why: *Names.Problem) Managed.Error!void {
     var at: usize = 0;
     var missed: Managed.Error = error.NotRunning;
-    why.set("the game's C# isn't running");
     while (registry.next(&at)) |o| {
         defer o.leave();
         const got = o.ask("invoke", .{ method, given }, why) catch |err| {
@@ -111,10 +110,11 @@ pub fn through(registry: *Managed, name: []const u8, method: []const u8, given: 
             return error.Unsupported;
         };
     }
+    if (missed == error.NotRunning) why.set("the game's C# isn't running");
     return missed;
 }
 
-/// Reports through the return value if possible, or else logs it once until it works again.
+/// Returns the error if the type can, else logs it once until it works.
 fn failed(s: *StandIn, out: dyn.Value, err: Managed.Error, why: []const u8) void {
     if (out.kind() == .error_union) {
         const failure = out.failure() catch return;
@@ -124,7 +124,7 @@ fn failed(s: *StandIn, out: dyn.Value, err: Managed.Error, why: []const u8) void
     if (!s.said.swap(true, .monotonic)) s.of.say(.warn, "{s} failed: {t}: {s}", .{ s.name, err, why });
 }
 
-/// Whether any argument or result is an object in C# but not here, if C# can have all of them.
+/// Whether any type is an object only in C#. Fails if C# can't take one.
 pub fn hasObjects(u: *const Unit, signature: Unit.Signature) error{Unsupported}!bool {
     var has = false;
     for (signature.params) |param| switch (givenAs(u, param.type)) {
@@ -140,7 +140,7 @@ pub fn hasObjects(u: *const Unit, signature: Unit.Signature) error{Unsupported}!
     return has;
 }
 
-/// How a type crosses to C#.
+/// How a type goes to C#.
 const Crossing = enum { no, nothing, plain, object };
 
 fn crossing(u: *const Unit, t: Unit.TypeId) Crossing {
@@ -158,7 +158,7 @@ fn crossing(u: *const Unit, t: Unit.TypeId) Crossing {
     };
 }
 
-/// Like `crossing`, for types that are only passed in, with structs and lists too.
+/// `crossing`, for input only, with structs and lists too.
 fn givenAs(u: *const Unit, t: Unit.TypeId) Crossing {
     switch (u.resolved(t)) {
         .slice => |s| return if (givenAs(u, s.child) == .no) .no else .object,
@@ -178,7 +178,7 @@ fn givenAs(u: *const Unit, t: Unit.TypeId) Crossing {
     return crossing(u, t);
 }
 
-/// The value inside a `ManagedError` union, or `t` itself.
+/// What's in a `ManagedError` union, or `t`.
 fn payloadOf(u: *const Unit, t: Unit.TypeId) Unit.TypeId {
     const e = switch (u.resolved(t)) {
         .error_union => |e| e,
@@ -191,7 +191,7 @@ fn payloadOf(u: *const Unit, t: Unit.TypeId) Unit.TypeId {
     return if (std.mem.eql(u8, set, "Wraith.ManagedError")) e.payload else t;
 }
 
-/// Converts `x` to a C# value, with its lists in `a`.
+/// Lists are in `a`.
 pub fn valueOf(a: std.mem.Allocator, x: dyn.Value) error{OutOfMemory}!W.ManagedValue {
     return switch (x.kind()) {
         .bool => .of(.{ .flag = x.boolean() catch false }),
@@ -214,7 +214,7 @@ pub fn valueOf(a: std.mem.Allocator, x: dyn.Value) error{OutOfMemory}!W.ManagedV
     };
 }
 
-/// What C# gave, in zeroed `x`.
+/// `x` is zeroed.
 fn put(x: dyn.Value, given: W.ManagedValue) !void {
     const v = given.get() orelse return error.WrongKind;
     if (x.kind() == .void or v == .none) return;
@@ -225,7 +225,7 @@ fn put(x: dyn.Value, given: W.ManagedValue) !void {
         .integer => |n| switch (x.kind()) {
             .float => try x.setFloat(@floatFromInt(n)),
             .pointer => try x.setAddress(@bitCast(n)),
-            // A 64-bit unsigned one comes as a signed one
+            // Unsigned 64-bit comes as signed
             else => x.setInt(n) catch try x.setInt(@as(u64, @bitCast(n))),
         },
         .number => |f| try x.setFloat(f),

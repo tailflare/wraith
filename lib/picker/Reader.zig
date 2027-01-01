@@ -1,4 +1,4 @@
-//! Reads folders on a thread of its own, so a slow drive never holds up a UI.
+//! Reads folders on its own thread, so a slow drive never blocks the UI.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -9,19 +9,16 @@ const Reader = @This();
 const Allocator = std.mem.Allocator;
 const cwd = std.Io.Dir.cwd;
 
-/// It's never on a fiber, so it can block.
+/// Never used on a fiber, so it can block.
 const io = std.Io.Threaded.global_single_threaded.io();
 
 pub const Wake = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) void };
 
-/// What's to be done with a path.
 pub const Why = enum {
-    /// Show it, or the nearest folder there is.
     start,
 
     go,
 
-    /// Make the folder, then show it.
     make,
 
     pick,
@@ -31,19 +28,18 @@ pub const Found = struct {
     arena: std.heap.ArenaAllocator,
     why: Why,
 
-    /// As it was asked for, or the folder that `entries` are of.
+    /// As asked for, or the folder of `entries`.
     path: []const u8,
 
     is: enum { folder, file, missing, unreadable },
     entries: []const os.folder.Entry = &.{},
 
-    /// At the start, the name of the file that was asked for.
+    /// The file name asked for at the start.
     name: []const u8 = "",
 
-    /// For a missing one, whether the folder it'd be in is there.
+    /// If missing, whether its folder exists.
     has_parent: bool = false,
 
-    /// Why it can't be read.
     problem: []const u8 = "",
 
     pub fn deinit(f: *Found) void {
@@ -53,7 +49,6 @@ pub const Found = struct {
     }
 };
 
-/// The user's folders, once they're known.
 pub const Known = struct {
     desktop: ?[]const u8 = null,
     documents: ?[]const u8 = null,
@@ -66,12 +61,11 @@ pub const Options = struct {
     /// A whole path, or a file's name, or empty.
     start: []const u8,
 
-    /// Whether `start` is a folder.
     is_folder: bool,
 
     tag: []const u8,
 
-    /// Where the tag's first one opens, or empty.
+    /// Where the tag first opens, or empty.
     folder: []const u8,
     memory: ?[]const u8,
 };
@@ -79,37 +73,37 @@ pub const Options = struct {
 a: Allocator,
 options: Options,
 
-/// Called on its thread as there's something new.
+/// On the reader's thread, for something new.
 wake: Wake,
 
 thread: os.thread.Thread = undefined,
 signal: os.sync.Signal = .{},
 
-/// Its thread's, till it ends.
+/// Only for the reader's thread.
 arena: std.heap.ArenaAllocator,
 
-/// For the rest.
+/// Guards the rest.
 lock: os.sync.Mutex = .{},
 wanted: ?Want = null,
 found: ?*Found = null,
 known: ?Known = null,
 over: bool = false,
 
-/// It's reading a drive, which can be cancelled.
+/// Reading a drive, which can be cancelled.
 looking: bool = true,
 
-/// The folder that was picked from, once it's over.
+/// The folder picked from.
 used: ?[]const u8 = null,
 
 const Want = struct { path: []const u8, why: Why };
 
-/// In place. `options` outlives it.
+/// `r` can't move after this, and `options` must outlive it.
 pub fn start(r: *Reader, a: Allocator, options: Options, wake: Wake) error{SystemResources}!void {
     r.* = .{ .a = a, .options = options, .wake = wake, .arena = .init(a) };
     r.thread = try os.thread.spawn("Wraith picker", r, run);
 }
 
-/// Waits for its thread. `used` is remembered, if there's one.
+/// Waits for the thread. Remembers `used`.
 pub fn stop(r: *Reader, used: ?[]const u8) void {
     {
         r.lock.lock();
@@ -118,7 +112,7 @@ pub fn stop(r: *Reader, used: ?[]const u8) void {
         r.used = used;
     }
     r.signal.set();
-    // A drive that doesn't answer is given up on
+    // Give up on a drive that doesn't answer
     while (!r.thread.joinWithin(50)) {
         r.lock.lock();
         defer r.lock.unlock();
@@ -129,7 +123,7 @@ pub fn stop(r: *Reader, used: ?[]const u8) void {
     r.arena.deinit();
 }
 
-/// In place of any that's still to be done.
+/// Replaces one still waiting.
 pub fn want(r: *Reader, path: []const u8, why: Why) error{OutOfMemory}!void {
     const copy = try r.a.dupe(u8, path);
     {
@@ -141,7 +135,7 @@ pub fn want(r: *Reader, path: []const u8, why: Why) error{OutOfMemory}!void {
     r.signal.set();
 }
 
-/// The newest since the last call, for the caller to `deinit`.
+/// The newest since the last call. The caller `deinit`s it.
 pub fn take(r: *Reader) ?*Found {
     r.lock.lock();
     defer r.lock.unlock();
@@ -191,7 +185,7 @@ fn give(r: *Reader, f: *Found) void {
     r.wake.func(r.wake.ctx);
 }
 
-/// Finds what's beside the files, and where to start.
+/// The side list, and where to start.
 fn begin(r: *Reader) !void {
     const a = r.arena.allocator();
     const memory: Memory = if (r.options.memory) |path| try .read(a, io, path) else .{};
@@ -221,7 +215,7 @@ fn begin(r: *Reader) !void {
     r.give(f);
 }
 
-/// The folder at `path`, or the nearest there is. A file's name is taken off it first.
+/// Or the nearest that exists, without any file name.
 fn startAt(a: Allocator, path: []const u8, is_folder: bool) !*Found {
     var at = path;
     var name: []const u8 = "";
@@ -239,11 +233,10 @@ fn startAt(a: Allocator, path: []const u8, is_folder: bool) !*Found {
         }
         f.deinit();
     }
-    // Not even a drive, which says why
+    // Not even the drive exists
     return look(a, path, .go);
 }
 
-/// What's at `path`.
 fn look(gpa: Allocator, path: []const u8, why: Why) error{OutOfMemory}!*Found {
     const f = try gpa.create(Found);
     f.* = .{ .arena = .init(gpa), .why = why, .path = "", .is = .unreadable };

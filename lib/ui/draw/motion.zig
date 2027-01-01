@@ -1,4 +1,4 @@
-//! Whether what moves by itself does, as the player can turn that off. For the whole process, on any thread.
+//! The player can turn off animations. Any thread.
 
 const os = @import("lib_os");
 

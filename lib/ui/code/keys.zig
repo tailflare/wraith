@@ -1,4 +1,4 @@
-//! What the keyboard and the menu do to a file's text.
+//! Keyboard and menu edits.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -14,7 +14,7 @@ fn pressed(key: c.ImGuiKey) bool {
     return c.ImGui_IsKeyPressed(key);
 }
 
-/// True if it moved the caret or changed the text.
+/// True if the caret or text changed.
 pub fn hear(e: *CodeEditor) Error!bool {
     const b = &e.buffer;
     const io = c.ImGui_GetIO();
@@ -25,7 +25,7 @@ pub fn hear(e: *CodeEditor) Error!bool {
     if (pressed(c.ImGuiKey_LeftArrow)) b.left(ctrl, shift);
     if (pressed(c.ImGuiKey_RightArrow)) b.right(ctrl, shift);
     const x = &e.completing;
-    // The arrows are the list's while it's there, and Enter once they've gone through it
+    // The list takes the arrows, and Enter once they're used
     const going = x.shown() and x.at != null;
     for ([_]struct { c.ImGuiKey, i32 }{ .{ c.ImGuiKey_UpArrow, -1 }, .{ c.ImGuiKey_DownArrow, 1 } }) |key| if (pressed(key[0])) {
         const edge: usize = if (key[1] < 0) 0 else b.lines.items.len - 1;
@@ -64,7 +64,7 @@ pub fn hear(e: *CodeEditor) Error!bool {
             const n = std.unicode.utf8Encode(@intCast(letter), &buf) catch continue;
             try b.typed(buf[0..n]);
         }
-        // Typing opens the list, and so does deleting while it's open. Anything else closes it
+        // Typing opens the list, as does deleting while it's open. Anything else closes it
         if (b.changes != typing or (x.open and b.changes != changes and pressed(c.ImGuiKey_Backspace))) x.typed(e.word()) else if (b.changes != changes) x.close();
     }
     return b.cursor != cursor or b.changes != changes;
@@ -83,7 +83,7 @@ fn cut(e: *CodeEditor) Error!void {
     if (!e.read_only and e.buffer.selected().len > 0) try e.buffer.insert("", .other);
 }
 
-/// Pastes over the selection, without carriage returns, which lines here don't have.
+/// Without carriage returns, which lines here never have.
 fn paste(b: *Buffer) Error!void {
     const text = std.mem.span(c.ImGui_GetClipboardText() orelse return);
     const clean = try b.a.alloc(u8, text.len);

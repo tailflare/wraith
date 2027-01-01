@@ -19,13 +19,12 @@ const Surface = @import("../surface/Surface.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const fixed = @import("lib_view").keys.fixed;
 
-/// A panel filling a surface, both its sides on this thread.
+/// Fills a surface, both sides on this thread.
 const Test = struct {
     s: Surface,
     p: *Panel,
     rung: u32 = 0,
 
-    /// Where the panel is.
     shown: Rect = .{ .x = 0, .y = 0, .w = width, .h = height },
 
     /// The window's.
@@ -50,7 +49,7 @@ const Test = struct {
         t.rung += 1;
     }
 
-    /// Frames with `run` before each.
+    /// With `run` before each.
     fn frames(t: *Test, n: usize) void {
         for (0..n) |_| {
             t.p.run();
@@ -74,7 +73,7 @@ const Test = struct {
         t.frames(2);
     }
 
-    /// Down, then up, with nothing run between.
+    /// Without `run` in between.
     fn click(t: *Test, x: f32, y: f32) void {
         t.at(x, y);
         for ([_]bool{ true, false }) |down| {
@@ -92,10 +91,10 @@ const Thing = struct {
     builds: u32 = 0,
     clicks: u32 = 0,
 
-    /// The length of the text when Enter was pressed.
+    /// Text length at Enter.
     entered: usize = 0,
 
-    /// How many times it was left, and how the last was.
+    /// Times it was left, and whether the last was by Escape.
     dones: u32 = 0,
     escaped: bool = false,
     refuse: bool = false,
@@ -118,7 +117,7 @@ const Thing = struct {
         t.value = value;
     }
 
-    /// Only in capitals.
+    /// In capitals.
     fn setName(t: *Thing, name: []const u8) void {
         t.len = @min(name.len, t.name.len);
         std.ascii.upperString(t.name[0..t.len], name[0..t.len]);
@@ -152,7 +151,7 @@ test "built once, then only as something's done" {
     try testing.expectEqual(1, t.rung);
     t.frames(3);
     try testing.expectEqual(2, x.builds);
-    // Closed, it's not built or told
+    // Closed, it isn't built or told
     t.p.setOpen(false);
     t.frames(2);
     t.p.changed();
@@ -219,7 +218,6 @@ const Slid = struct {
         x.value = to;
     }
 
-    /// Its value once it's dragged from `from` to `to`.
     fn dragged(start: f64, from: f32, to: f32) !f64 {
         var x: Slid = .{ .value = start };
         var t: Test = undefined;
@@ -242,9 +240,9 @@ test "a slider's held by all of its handle, past either end of its line" {
     const middle = left + wide / 2;
     try testing.expectApproxEqAbs(0.5, try Slid.dragged(0, left - 4, middle - 4), 0.01);
     try testing.expectApproxEqAbs(0.5, try Slid.dragged(1, left + wide + 4, middle + 4), 0.01);
-    // It's only moved from where it is
+    // Not moved, so not changed
     try testing.expectEqual(0.503, try Slid.dragged(0.503, middle + 4, middle + 4));
-    // Past the handle there's nothing to hold
+    // Past the handle doesn't grab it
     try testing.expectEqual(1, try Slid.dragged(1, left + wide + 8, middle));
 }
 
@@ -280,7 +278,7 @@ test "a stepper's buttons change it by its step from where it is, within its ran
     t.frames(3);
     write(&t, "1234", c.ImGuiKey_Enter);
     try testing.expectEqual(1234, x.value);
-    // Dragged, by a step each 8 pixels
+    // A step every 8 pixels
     t.at(100, 18);
     t.s.button(.left, true);
     t.frames(1);
@@ -291,10 +289,10 @@ test "a stepper's buttons change it by its step from where it is, within its ran
     t.s.button(.left, false);
     t.frames(3);
     try testing.expectEqual(5234, x.value);
-    // It isn't typed after
+    // Drags don't start typing
     write(&t, "7", c.ImGuiKey_Enter);
     try testing.expectEqual(5234, x.value);
-    // Held, it goes on
+    // Repeats while held
     t.at(right - 10, 18);
     t.s.button(.left, true);
     t.frames(120);
@@ -322,7 +320,7 @@ test "a slider's value is typed as it's clicked, or the slider is with Ctrl or S
     defer t.deinit();
     t.click(270, 64);
     t.frames(3);
-    // All that was there is selected
+    // The old text is selected
     write(&t, "7", c.ImGuiKey_Enter);
     try testing.expectEqual(7, x.value);
     for ([_]c.ImGuiKey{ c.ImGuiMod_Ctrl, c.ImGuiMod_Shift }, [_]f32{ 4, 5 }) |mod, to| {
@@ -330,7 +328,7 @@ test "a slider's value is typed as it's clicked, or the slider is with Ctrl or S
         t.click(110, 64);
         t.s.key(mod, false);
         t.frames(3);
-        // It isn't dragged
+        // The click doesn't change it
         try testing.expect(x.value != 3);
         write(&t, &.{'0' + @as(u8, @intFromFloat(to))}, c.ImGuiKey_Enter);
         try testing.expectEqual(to, x.value);
@@ -339,7 +337,7 @@ test "a slider's value is typed as it's clicked, or the slider is with Ctrl or S
     t.frames(3);
     write(&t, "9", c.ImGuiKey_Escape);
     try testing.expectEqual(5, x.value);
-    // More than it can be, and a click away sets it
+    // Over the maximum, and set by clicking away
     t.click(270, 64);
     t.frames(3);
     t.s.char('4');
@@ -363,6 +361,35 @@ const Items = struct {
         x.value = to;
     }
 };
+
+const Noted = struct {
+    value: i64 = 0,
+
+    fn build(x: *Noted, ui: Ui.View) void {
+        ui.pick("", &[_]Ui.Choice{ .{ .value = 0, .label = .from("All"), .note = .from("7") }, .{ .value = 1, .label = .from("Swords") } }, x.value, .init(x, set));
+    }
+
+    fn set(x: *Noted, to: i64) void {
+        x.value = to;
+    }
+};
+
+test "a choice with a note is picked by its name, and its value can't be typed" {
+    var x: Noted = .{};
+    var t: Test = undefined;
+    try t.init(&x, Noted.build);
+    defer t.deinit();
+    t.click(150, 18);
+    t.frames(4);
+    write(&t, "swo", c.ImGuiKey_Enter);
+    try testing.expectEqual(1, x.value);
+    t.s.key(c.ImGuiMod_Ctrl, true);
+    t.click(150, 18);
+    t.s.key(c.ImGuiMod_Ctrl, false);
+    t.frames(3);
+    write(&t, "all", c.ImGuiKey_Enter);
+    try testing.expectEqual(0, x.value);
+}
 
 test "one's picked from the sheet, found by its name, or typed though it isn't there" {
     var x: Items = .{};
@@ -395,7 +422,6 @@ test "what's typed stays as it's built again, as the handler has it" {
     try testing.expectEqualStrings("WRAITH", x.name[0..x.len]);
     const id = t.p.tree.?.root.first.?.next.?.next.?.id;
     try testing.expectEqualStrings("WRAITH", t.p.laid.states.get(id).?.text.?.get());
-    // It's still being typed into
     t.s.char('s');
     t.frames(4);
     try testing.expectEqualStrings("WRAITHS", x.name[0..x.len]);
@@ -452,7 +478,7 @@ test "a field that's on has the keyboard as it's first seen, till it's left" {
     try t.init(&x, Asking.build);
     defer t.deinit();
     t.frames(6);
-    // It has its own undo once it's typed in
+    // It only undoes once typed in
     try testing.expect(t.s.typing != null and !t.s.undoes);
     t.s.char('a');
     t.frames(4);
@@ -530,7 +556,7 @@ test "the commands of one of two tables side by side are by where the keyboard i
     t.frames(4);
     t.click(40, 32 + 15);
     t.frames(2);
-    // Its row has the keyboard, wherever the mouse goes
+    // The row keeps the keyboard
     t.at(Test.width - 40, 32 + 15);
     for ([_]bool{ true, false }) |down| {
         t.s.key(c.ImGuiKey_Delete, down);
@@ -549,16 +575,16 @@ test "a click goes to the same thing once it's built again, or nowhere" {
         t.s.button(.left, down);
         t.frame();
     }
-    // Both before anything's run, the second after a build that moved it
+    // Both before `run`, the second after a build moved it
     try testing.expectEqual(0, x.clicks);
     try testing.expectEqual(2, t.p.said.items.len);
     t.frames(1);
     try testing.expectEqual(2, x.clicks);
-    // The disabled one is where it was
+    // Disabled buttons aren't clicked
     t.click(50, 156);
     t.frames(1);
     try testing.expectEqual(2, x.clicks);
-    // Gone before it's heard
+    // Gone before it's handled
     x.first = true;
     t.p.changed();
     t.frames(2);
@@ -655,7 +681,7 @@ test "a live part's built by itself, and a list's rows as they're scrolled to" {
     const scrolled = list.span;
     t.frames(10);
     try testing.expectEqual(scrolled, list.span);
-    // And still is, with all of it built again
+    // The same after a rebuild
     t.p.changed();
     t.frames(1);
     try testing.expectEqual(scrolled, t.p.tree.?.root.last.?.what.list.span);
@@ -776,7 +802,7 @@ test "a place is clicked as one, but for what's used in it" {
     try t.init(&x, Places.build);
     defer t.deinit();
     t.frames(3);
-    // Over the flow, then the canvas, then its grab, then the button
+    // On the flow, the canvas, its grab, the button
     t.click(150, 25);
     t.frames(2);
     try testing.expectEqual(0, x.pressed);
@@ -800,7 +826,7 @@ test "a place is clicked as one, but for what's used in it" {
     try testing.expectEqual(1, x.inner);
 }
 
-/// A button, a list that scrolls in part of it, and a dialog once the button's clicked.
+/// A button, a list scrolling in part of it, and a dialog after a click.
 const Asks = struct {
     asking: bool = false,
     clicks: u32 = 0,
@@ -856,7 +882,7 @@ test "a dialog's over the rest till it's closed, and a list in what scrolls buil
     try t.init(&x, Asks.build);
     defer t.deinit();
     t.frames(4);
-    // At first as many as any list, then the visible ones
+    // Default rows first, then the visible rows
     x.last_row = 0;
     t.at(50, 80);
     t.s.wheel(0, -40);
@@ -1069,7 +1095,7 @@ test "a table's sorted, picked, opened and folded, with only what's seen built" 
     try testing.expectEqual(1, x.ran);
     try testing.expectEqual(3, x.count);
 
-    // Scrolled to the requested row, without reporting it
+    // Scrolled to, without reporting it
     x.shown = 600;
     t.p.changed();
     t.frames(6);
@@ -1133,7 +1159,6 @@ test "a table has what it's given picked, whoever picks it, and scrolls to it" {
         room: [200]u64 = undefined,
         hovered: ?u64 = null,
 
-        /// Refuses to select more than one.
         refuses: bool = false,
 
         fn build(x: *@This(), ui: Ui.View) void {
@@ -1175,7 +1200,7 @@ test "a table has what it's given picked, whoever picks it, and scrolls to it" {
     try testing.expect(x.state(&t).table.picks.are(&.{clicked}));
     try testing.expectEqual(clicked, x.hovered);
 
-    // Picked elsewhere, all the way down
+    // Selected elsewhere, far down
     x.room[0] = 3;
     x.room[1] = 150;
     x.picks = x.room[0..2];
@@ -1185,7 +1210,7 @@ test "a table has what it's given picked, whoever picks it, and scrolls to it" {
     const span = Tree.spanOf(t.p.tree.?.root.first.?);
     try testing.expect(span.from <= 150 and span.to > 150);
 
-    // Clicking doesn't select if it's refused
+    // Refused, a click doesn't select
     x.refuses = true;
     t.click(80, 100);
     t.frames(4);
@@ -1235,7 +1260,7 @@ test "a click on a canvas in a row picks the row, unless it's on something to gr
     try testing.expectEqual(2, x.picked);
 }
 
-/// More tools than fit on a line, over something.
+/// More tools than fit on a line.
 const Crowded = struct {
     fn build(x: *Crowded, ui: Ui.View) void {
         const all = ui.with(.{ .spacing = 0 }).column();
@@ -1301,7 +1326,7 @@ test "a toolbar's menu, search and number" {
     try testing.expect(x.wanted > 0);
     t.click(140, 17);
     t.frames(3);
-    // Under it, past the first and the line
+    // The menu's second command, past the line
     t.click(150, 29 + 6 + 24 + 9 + 12);
     t.frames(3);
     try testing.expectEqual(2, x.menu);
@@ -1316,7 +1341,7 @@ test "a toolbar's menu, search and number" {
     t.s.button(.left, false);
     t.frames(2);
     try testing.expectEqual(20, x.value);
-    // Not typed after a drag, but with a click, or one that's meant to
+    // Typed after a click, not a drag
     write(&t, "7", c.ImGuiKey_Enter);
     try testing.expectEqual(20, x.value);
     t.click(230, 17);
@@ -1331,7 +1356,7 @@ test "a toolbar's menu, search and number" {
     try testing.expectEqual(100, x.value);
 }
 
-/// A number whose steps are 4 pixels each, and a button that's typed over.
+/// Steps every 4 pixels, with a button to type over.
 const TypedOver = struct {
     value: f64 = 0,
     clicks: u32 = 0,
@@ -1374,7 +1399,7 @@ test "a slow drag adds up to a number's steps, and a button's typed over with Ct
     }
     t.s.button(.left, false);
     t.frames(2);
-    // From where it took to be a drag
+    // From where the drag began
     try testing.expect(x.value == 5 or x.value == 6);
 
     const y = t.p.tree.?.root.first.?.next.?.at.y + 18;
@@ -1417,7 +1442,7 @@ test "a row's commands are on its right click, or by their keys where the keyboa
     try testing.expectEqual(t.p.tree.?.root.first.?.last.?.what.table.part.?.root.first.?.next.?.next.?.next.?.id, t.p.laid.menu.?.id);
 }
 
-/// A value with parts, in a small panel.
+/// A value with parts.
 const Valued = struct {
     x: f64 = 1,
     entity: i64 = 2,
@@ -1470,7 +1495,6 @@ test "a section's corner is used while it's folded, and what's found is asked fo
     t.click(corner.at.x + reset.x + 5, 12);
     t.frames(2);
     try testing.expectEqual(1, v.put);
-    // Its title opens it
     t.click(20, 12);
     t.frames(40);
     try testing.expect(t.p.tree.?.root.first.?.at.h > 48);
@@ -1482,7 +1506,7 @@ test "a section's corner is used while it's folded, and what's found is asked fo
     t.frames(3);
     try testing.expectEqual(1, v.asked);
     try testing.expectEqual(2, t.p.found.?.all.len);
-    // With nothing typed, it doesn't change
+    // Entering nothing changes nothing
     write(&t, "", c.ImGuiKey_Enter);
     try testing.expectEqual(2, v.entity);
     t.click(200, 24 + 4 + 12);
@@ -1538,7 +1562,7 @@ test "a finder's lit row is moved and picked while it's typed in, and any is wit
     }.key;
     for (0..6) |_| press(&t, c.ImGuiKey_DownArrow);
     try testing.expectEqual(6, x.at);
-    // Up from the first wraps to the last, whose rows are built then
+    // Wraps to the last, and builds rows there
     for (0..7) |_| press(&t, c.ImGuiKey_UpArrow);
     try testing.expectEqual(999, x.at);
     t.frames(4);
@@ -1563,7 +1587,7 @@ test "a finder's lit row is moved and picked while it's typed in, and any is wit
     try testing.expectEqual(1, x.at);
 }
 
-/// Some rows over a key and a log, which fills the rest.
+/// Rows above a key and a log.
 const Mixed = struct {
     keys: [3]u64 = .{ 1, 2, 3 },
     moved: ?struct { key: u64, to: u64, place: Ui.RowPlace } = null,
@@ -1623,7 +1647,7 @@ test "a row's dragged after another, a key's typed, and lines are asked for from
     t.s.button(.left, true);
     t.frames(2);
     for ([_]f32{ 60, 85, 32 + 60 + 26 }) |y| t.at(80, y);
-    // Held by the mouse until released
+    // Held until released
     var tables = t.p.laid.states.valueIterator();
     const held = while (tables.next()) |k| {
         if (k.*.table) |s| break s.table.pressed.get();
@@ -1636,7 +1660,7 @@ test "a row's dragged after another, a key's typed, and lines are asked for from
     try testing.expectEqual(3, moved.to);
     try testing.expectEqual(.after, moved.place);
 
-    // Nothing takes keys here, so it's typed
+    // Keys aren't recorded here, so type it
     const key = t.p.tree.?.root.first.?.first.?.next.?.at;
     t.click(key.x + 40, key.y + key.h / 2);
     t.frames(2);
@@ -1649,7 +1673,7 @@ test "a row's dragged after another, a key's typed, and lines are asked for from
     try testing.expectEqual(1, x.cleared);
 }
 
-/// Like in a dock: a button in its corner, and a table with no rows or three.
+/// Docked, with a corner button and a table of no rows or three.
 const Docked = struct {
     any: bool = true,
     pressed: u32 = 0,
@@ -1721,7 +1745,7 @@ test "a panel's corner is along its top, or where it's docked, whose commands ar
         t.p.corner(&tools);
         try testing.expect(i == 0 or tools.r.w < Test.width - 40);
         if (i == 5) {
-            // No wider than the space it has
+            // Never wider than its space
             var few: Tools = .within(w, .{ .x = 0, .y = 170, .w = 20, .h = 30 });
             few.end();
             t.p.corner(&few);
@@ -1735,7 +1759,7 @@ test "a panel's corner is along its top, or where it's docked, whose commands ar
     try testing.expectEqual(2, x.ran);
 }
 
-/// One table over another, or a button that opens a sheet.
+/// Two stacked tables, or a button that opens a sheet.
 const Parted = struct {
     keys: [20]u64 = @splat(0),
     count: usize = 20,
@@ -1769,7 +1793,7 @@ const Parted = struct {
     }
 };
 
-/// A big button with other ways to do it, and one apart from its menu.
+/// A big button joined to its menu, and one that isn't.
 const Ways = struct {
     fn build(_: *Ways, ui: Ui.View) void {
         const both = ui.with(.{ .spacing = 2 }).row();
@@ -1795,7 +1819,7 @@ test "a big button and the menu right beside it are one" {
     try testing.expectEqual(null, both.next.?.first.?.joined);
 }
 
-/// Tabs of which one's taken elsewhere as it's dragged off.
+/// One can be dragged off.
 const Torn = struct {
     picked: u32 = 0,
     taken: ?u32 = null,
@@ -1933,7 +1957,7 @@ test "a split's divider is dragged as far as each part has room, put back, and n
     t.s.button(.left, false);
     t.frames(2);
     try testing.expectEqual([2]f32{ 113, 80 }, high(t.p));
-    // It's where it was left once it's built again
+    // Stays after a rebuild
     t.p.changed();
     t.frames(3);
     try testing.expectEqual([2]f32{ 113, 80 }, high(t.p));
@@ -1991,7 +2015,7 @@ test "a popup's sheet is used till there's a click elsewhere, and its search has
         t.s.char('b');
         t.frames(3);
         try testing.expect(x.text > 0);
-        // Elsewhere, which does nothing else
+        // Elsewhere, which only closes it
         t.click(280, 190);
         t.frames(4);
     }
@@ -2003,6 +2027,41 @@ test "a popup's sheet is used till there's a click elsewhere, and its search has
     t.click(8 + toggle.at.right() - 12, button.at.bottom() + 4 + 8 + toggle.at.y + toggle.at.h / 2);
     t.frames(4);
     try testing.expect(x.on != was);
+}
+
+const Listed = struct {
+    rows: u32 = 0,
+
+    fn build(x: *Listed, ui: Ui.View) void {
+        ui.with(.{ .width = 80 }).popup("More", 160).scroll(60).listAt(1000, 20, 500, .init(x, row));
+    }
+
+    fn row(x: *Listed, ui: Ui.View, _: u64) void {
+        x.rows += 1;
+        ui.text("Thing");
+    }
+};
+
+test "a popup's list has no rows built until it's opened, nor once it's shut" {
+    var x: Listed = .{};
+    var t: Test = undefined;
+    try t.init(&x, Listed.build);
+    defer t.deinit();
+    for (0..2) |_| {
+        t.frames(4);
+        x.rows = 0;
+        t.p.changed();
+        t.frames(2);
+        try testing.expectEqual(0, x.rows);
+        t.click(40, 18);
+        t.frames(6);
+        try testing.expect(x.rows > 0);
+        x.rows = 0;
+        t.p.changed();
+        t.frames(2);
+        try testing.expect(x.rows > 0);
+        t.click(280, 190);
+    }
 }
 
 /// A narrow panel with a search beside it.
@@ -2080,7 +2139,7 @@ test "an aside fills with its search, and Escape or a click away closes it" {
     try testing.expect(x.open);
     const row = t.p.tree.?.root.first.?.next.?;
     const aside = row.last.?;
-    // From 42 to 192 across, and 10 to 190 down, less what's around its contents
+    // 42 to 192 across and 10 to 190 down, less padding
     try testing.expectEqual(126, aside.at.w);
     try testing.expectEqual(156, aside.at.h);
     try testing.expectApproxEqAbs(aside.at.h, aside.last.?.at.bottom(), 1);
@@ -2098,14 +2157,14 @@ test "an aside fills with its search, and Escape or a click away closes it" {
     try testing.expectEqual(2, x.starred.?);
     try testing.expectEqual(null, x.picked);
 
-    // What's behind works too
+    // What's behind gets clicks too
     t.click(230, 18);
     t.frames(3);
     try testing.expectEqual(1, x.behind);
     try testing.expectEqual(1, x.closed);
     try testing.expect(!x.open and !x.escaped);
 
-    // The place it's from closes and opens it
+    // Its place toggles it
     for ([_]bool{ true, false, true }) |open| {
         t.click(230, 60);
         t.frames(20);
@@ -2121,7 +2180,7 @@ test "an aside fills with its search, and Escape or a click away closes it" {
     try testing.expect(!x.open and x.escaped);
 }
 
-/// Code typed and run, as in a console.
+/// Typed and run, like in a console.
 const Typed = struct {
     e: *Editor,
     changes: u32 = 0,
@@ -2132,7 +2191,7 @@ const Typed = struct {
     asked: [16]u8 = undefined,
     suggestion: Suggestion = .{},
 
-    /// What was asked for comes later.
+    /// Arrives later.
     const Suggestion = struct {
         len: usize = 0,
         done: bool = false,
@@ -2179,7 +2238,7 @@ const Typed = struct {
         x.goes += @intFromBool(goes_on);
     }
 
-    /// Only what ends is whole.
+    /// Only runs with a semicolon at the end.
     fn entered(x: *Typed, text: []const u8) bool {
         if (!std.mem.endsWith(u8, text, ";")) return false;
         x.runs += 1;
@@ -2233,7 +2292,7 @@ test "an editor's typed in, asks what a word could be, and Enter is another line
     try testing.expect(t.s.undoes);
     try testing.expectEqual(2, x.changes);
     try same("fi", x.asked[0..x.suggestion.len]);
-    // The first's was given up on
+    // The first was cancelled
     try testing.expectEqual(1, x.suggestion.drops);
     try testing.expect(!x.e.code.completing.shown());
     x.suggestion.done = true;
@@ -2243,7 +2302,6 @@ test "an editor's typed in, asks what a word could be, and Enter is another line
     try same("thing.fifth", x.e.text().slice());
     try testing.expect(!x.e.code.completing.shown());
 
-    // Gone through with the keyboard
     pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_Space);
     x.suggestion.done = true;
     t.frames(2);
@@ -2252,7 +2310,7 @@ test "an editor's typed in, asks what a word could be, and Enter is another line
     try same("thing.first", x.e.text().slice());
     try testing.expectEqual(0, x.by);
 
-    // The same as when typing listed them
+    // The same when typing opened it
     typeIn(&t, "s");
     x.suggestion.done = true;
     t.frames(2);
@@ -2275,7 +2333,7 @@ test "an editor's typed in, asks what a word could be, and Enter is another line
     try testing.expectEqual(1, x.runs);
     try same("", x.e.text().slice());
 
-    // A command works while typing, unless its keys are the text box's
+    // Shortcuts work unless the text box uses them
     pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_S);
     pressKey(&t, c.ImGuiMod_Ctrl, c.ImGuiKey_A);
     try testing.expectEqual(1, x.saves);
@@ -2293,7 +2351,7 @@ test "marks and the caret stay on what they were on as text goes in before them"
     try testing.expectEqual(Ui.TextRange{ .start = 6, .end = 9 }, e.selection());
     try testing.expectEqual(6, e.code.marks[0].start);
     try testing.expectEqual(9, e.code.marks[0].end);
-    // Past its end is its end
+    // Clamped to the end
     e.replace(.{ .start = 90, .end = 95 }, "!");
     try testing.expectEqualStrings("three two!", e.text().slice());
 }
@@ -2382,7 +2440,7 @@ test "a colour's typed for all of several, and picked from its swatch" {
     try testing.expectEqual([2]math.Color{ .fromSrgb(0, 0, 1), .fromSrgb(0, 0, 1) }, x.given);
     t.click(20, 8 + 18);
     t.frames(6);
-    // The top left of its square, which is white
+    // The square's top left, which is white
     t.click(15, 47);
     t.frames(4);
     for (x.given) |one| for (one.toSrgb()) |part| try testing.expect(part > 0.95);
@@ -2396,7 +2454,7 @@ test "a picker's numbers stay while its colour's dragged" {
     t.tall = 400;
     t.click(20, 8 + 18);
     t.frames(6);
-    // In its square, along its hues, then its brightness
+    // The square, the hues, then the brightness
     for ([_][2]f32{ .{ 40, 100 }, .{ 40, 199 }, .{ 40, 265 } }) |from| {
         t.at(from[0], from[1]);
         const still = drawn();
@@ -2404,7 +2462,7 @@ test "a picker's numbers stay while its colour's dragged" {
         for (0..6) |i| {
             t.s.mouse(.{ .x = from[0] + @as(f32, @floatFromInt(i)) * 5, .y = from[1] });
             t.frames(1);
-            // The numbers are text, so most of what's drawn
+            // Numbers are most of what's drawn, so they're still there
             try testing.expect(drawn() * 10 > still * 9);
         }
         t.s.button(.left, false);
@@ -2412,7 +2470,7 @@ test "a picker's numbers stay while its colour's dragged" {
     }
 }
 
-/// How many vertices the last frame has.
+/// Vertices in the last frame.
 fn drawn() c_int {
     return c.ImGui_GetDrawData().*.TotalVtxCount;
 }
@@ -2429,14 +2487,14 @@ test "an HDR colour's made brighter in its picker, and stays the same colour" {
     for (x.given) |one| try testing.expectApproxEqAbs(2, one.r, 1e-3);
     t.click(20, 8 + 18);
     t.frames(6);
-    // Near the right of the bar at the bottom
+    // Near the right of the brightness bar
     t.click(120, 265);
     t.frames(4);
     try testing.expect(x.given[0].r > 8 and x.given[0].r < 64);
     try testing.expectEqual(0, x.given[1].g);
 }
 
-/// Two things put exactly somewhere, one in the other, before a usual one.
+/// Two placed by `With.at`, nested, before a normal one.
 const Put = struct {
     clicks: [2]u32 = @splat(0),
 
@@ -2468,7 +2526,7 @@ test "what's put exactly somewhere takes no room, is as big as it's said to be, 
     const button = Tree.laid(root.first).?;
     try testing.expectEqual(group.next, button);
     try testing.expectEqual(0, button.at.y);
-    // What fills the rest still does, whatever's put over it
+    // Placed things don't affect what fills the rest
     try testing.expectEqual(360, root.last.?.at.bottom());
     try testing.expectEqual(100, group.at.x);
     try testing.expectEqual(300, group.at.h);

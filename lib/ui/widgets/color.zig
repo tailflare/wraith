@@ -1,4 +1,4 @@
-//! A colour: a swatch that opens a picker, and its hex, which can be typed. An HDR one has a brightness as well, like `#FF8800 ×4`.
+//! A colour: a swatch that opens a picker, and typed hex. HDR adds a brightness, like `#FF8800 ×4`.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -19,13 +19,13 @@ const bar_h = 14;
 const number_h = 26;
 const bright_w = 78;
 
-/// How many times the brightness bar doubles it. More can be typed.
+/// Times the brightness bar doubles it. More can be typed.
 const doublings = 6;
 
-/// The colour in the open picker. Grey and black lose their hue, so it's saved here.
+/// The open picker's colour. Saves the hue, which grey and black lose.
 pub const Mixing = struct { id: c.ImGuiID = 0, hue: f32 = 0, saturation: f32 = 0, value: f32 = 0, bright: f32 = 1 };
 
-/// `now` is null if it's of several things that differ. Returns the new colour.
+/// `now` is null when several colours differ.
 pub fn colored(w: *Widgets, id: [*:0]const u8, r: Rect, now: ?Color, is_hdr: bool) ?Color {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -91,7 +91,7 @@ fn picker(w: *Widgets, id: c.ImGuiID, r: Rect, now: Color, differ: bool, is_hdr:
     const handle: Rect = .{ .x = bar.x + bar.w * m.hue - 3, .y = bar.y - 2, .w = 6, .h = bar.h + 4 };
     w.p.outline(.rect(handle.inset(-1)), black, 1);
     w.p.outline(.rect(handle), 0xFFFFFFFF, 2);
-    // The rest is still drawn as it's dragged, or it'd flicker
+    // Keep drawing the rest while dragged, or it flickers
     var to: ?Color = if (std.meta.eql(was, m.*)) null else colorOf(m.*);
     var typed = false;
     const base = toRgb(m.*);
@@ -115,7 +115,7 @@ fn picker(w: *Widgets, id: c.ImGuiID, r: Rect, now: Color, differ: bool, is_hdr:
     return to;
 }
 
-/// Each step along its bar is as many times brighter.
+/// Logarithmic: each step multiplies the brightness.
 fn brightness(w: *Widgets, r: Rect, m: *Mixing, base: [3]f32, differ: bool) ?Color {
     const t = &w.theme.colors;
     const box: Rect = .{ .x = r.right() - bright_w, .y = r.y, .w = bright_w, .h = r.h };
@@ -139,7 +139,7 @@ fn brightness(w: *Widgets, r: Rect, m: *Mixing, base: [3]f32, differ: bool) ?Col
     return if (m.bright != was) colorOf(m.*) else null;
 }
 
-/// A colour no brighter than white, as screens have it, and how many times brighter it is.
+/// A colour no brighter than white, times a brightness.
 const Parts = struct {
     srgb: [3]f32,
     bright: f32 = 1,
@@ -154,7 +154,7 @@ const Parts = struct {
         return times(.fromSrgb(x.srgb[0], x.srgb[1], x.srgb[2]), x.bright);
     }
 
-    /// All of its brightness, or `is_short`.
+    /// `is_short` rounds the brightness.
     fn text(x: Parts, a: std.mem.Allocator, is_short: bool) []const u8 {
         const hex = hexOf(x.srgb);
         if (x.bright == 1) return std.fmt.allocPrint(a, "#{X:0>6}", .{hex}) catch "";
@@ -256,7 +256,7 @@ const tests = struct {
             try std.testing.expectEqualStrings("#FF8800 ×4.00", parts.text(arena.allocator(), true));
         }
         try std.testing.expectEqual(null, read("f80 -1", true));
-        // Dark ones are only darker
+        // Dark colours stay at 1
         try std.testing.expectEqual(1, Parts.of(.fromSrgb(0.2, 0.1, 0), true).bright);
         try std.testing.expectEqualStrings("#FF8800", Parts.of(.fromSrgb(1, 136.0 / 255.0, 0), true).text(arena.allocator(), false));
     }

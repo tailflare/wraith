@@ -1,4 +1,4 @@
-//! A dock's layout as the player left it, by its pages' ids. Documents aren't in it.
+//! The player's layout, by page ids. Leaves out documents.
 
 const std = @import("std");
 const Dock = @import("Dock.zig");
@@ -9,7 +9,7 @@ const Saved = @This();
 root: ?Part = null,
 outs: []const Window = &.{},
 
-/// Pages that weren't open. One in neither is new, and goes where the plan says.
+/// Pages that weren't open. A page in neither is new, and goes by the plan.
 closed: []const []const u8 = &.{},
 
 pub const Part = union(enum) {
@@ -24,7 +24,7 @@ pub const Part = union(enum) {
         };
     }
 
-    /// The tabs `id` is in, or documents go in if it's null. For parts that were just made.
+    /// Null finds the place for documents. Only for parts just made, as it drops const.
     fn find(p: *Part, id: ?[]const u8) ?*Part {
         switch (p.*) {
             .tabs => |t| return if (if (id) |one| listed(t.ids, one) else t.documents) p else null,
@@ -42,10 +42,9 @@ pub const Tabs = struct {
 
 pub const Pair = struct { part: f32, first: *const Part, second: *const Part };
 
-/// One that's out, counted as `Dock.Out.at`.
+/// Floating. `at` is as in `Dock.Out`.
 pub const Window = struct { at: Rect, root: Part };
 
-/// It says the page called `id` is open.
 pub fn opens(s: *const Saved, id: []const u8) bool {
     if (s.root) |*part| if (part.has(id)) return true;
     for (s.outs) |*o| if (o.root.has(id)) return true;
@@ -61,7 +60,7 @@ fn listed(ids: []const []const u8, id: []const u8) bool {
     return false;
 }
 
-/// Adds what `was` says of pages that aren't in `pages`, about where they were. `s` was just made in `a`.
+/// Copies the places of pages missing from `pages`. `s` was just made in `a`.
 pub fn addAbsent(s: *Saved, a: std.mem.Allocator, was: *const Saved, pages: []const *Dock.Page) error{OutOfMemory}!void {
     const absent: Absent = .{ .to = s, .a = a, .pages = pages };
     if (was.root) |*part| try absent.bring(part, null);
@@ -77,7 +76,7 @@ const Absent = struct {
     a: std.mem.Allocator,
     pages: []const *Dock.Page,
 
-    /// What a part is beside, and what that is.
+    /// The split a part was in, and the splits around it.
     const Up = struct { axis: Dock.Axis, part: f32, first: bool, other: *const Part, over: ?*const Up };
 
     fn of(x: Absent, ids: []const []const u8) ![]const []const u8 {
@@ -119,7 +118,7 @@ const Absent = struct {
         }
     }
 
-    /// Where the first of `part` that's still open is now.
+    /// Where its first page still open is now.
     fn anchor(x: Absent, part: *const Part) ?*Part {
         switch (part.*) {
             .tabs => |t| {
@@ -133,7 +132,7 @@ const Absent = struct {
         }
     }
 
-    /// `part` with only those, or null if it has none.
+    /// With only absent pages. Null if none.
     fn only(x: Absent, part: *const Part) error{OutOfMemory}!?Part {
         switch (part.*) {
             .tabs => |t| {

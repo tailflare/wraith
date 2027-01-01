@@ -21,7 +21,6 @@ fn exists(w: native.Handle) bool {
     return sys.ok(M.IsWindow(w));
 }
 
-/// What an observer heard last.
 const Heard = struct {
     events: [8]W.InputEvent = undefined,
     len: usize = 0,
@@ -120,7 +119,6 @@ test "every plugin's windows that are shown are listed, and closed and minimized
     first.setTitle("First");
     second.setTitle("Second");
     for ([_]W.Window{ first, second, third }) |w| w.show(false);
-    // The last has no title
     for ([_]W.Window{ first, second, third }) |w| try until(handleOf(w), {}, struct {
         fn f(x: native.Handle, _: void) bool {
             return native.isVisible(x);
@@ -143,7 +141,7 @@ test "every plugin's windows that are shown are listed, and closed and minimized
     try testing.expect(windows.shown()[1].minimized);
     const handle = first.handle();
     try testing.expect(windows.act(handle, .close));
-    // It's posted, and sent messages would overtake it
+    // The close is posted, and sent messages would overtake it
     try until(first, {}, struct {
         fn f(x: W.Window, _: void) bool {
             return x.changes().close;
@@ -211,7 +209,7 @@ const Content = struct {
 
     pub fn detach(c: *Content) void {
         c.add('d');
-        // Dropping it leaves it to the tool
+        // The tool still has it
         const still = c.window.handle() != 0;
         c.window.drop();
         if (!still) c.add('!');
@@ -228,7 +226,7 @@ const Content = struct {
         return c.buf[0..c.len];
     }
 
-    /// Waits for two more frames, so that one has started since.
+    /// For two, so one started after this.
     fn waitFrames(c: *Content) !void {
         const from = c.frames.load(.acquire);
         try until(c, from + 2, struct {
@@ -274,7 +272,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
         h.present();
         try testing.expectEqual(0, heard.len);
 
-        // Made there alone, and hidden, shown and gone with it
+        // Only the tool's thread can make one, and it follows the tool
         try testing.expect(c.tool.window(plain).table == null);
         c.wants.store(true, .release);
         try c.waitFrames();
@@ -287,7 +285,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
             }
         }.f);
 
-        // Closing it hides it
+        // Closing only hides it
         _ = native.send(handle, M.WM_CLOSE, 0, 0);
         try until(handle, more, struct {
             fn f(w: native.Handle, o: native.Handle) bool {
@@ -307,7 +305,7 @@ test "a tool draws on its own thread, hears its input there, and goes with its p
         try testing.expect(!c.wrong_thread and !exists(handle) and !exists(more));
         const drawn = try usage.timing.find("example.first", .tool, "Example tools");
         try testing.expect(drawn.get().calls >= 2);
-        // In its own frames, not the game's
+        // Counted in the tool's frames, not the game's
         const in = drawn.nodes.load(.acquire).?.within.?;
         try testing.expectEqual(.frame, in.record.kind);
         try testing.expect(in != &usage.timing.game and in.tally.get().calls > 0);

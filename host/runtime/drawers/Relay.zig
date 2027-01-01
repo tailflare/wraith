@@ -17,20 +17,18 @@ const Relay = @This();
 of: *Call,
 ui: Ui.View,
 
-/// One call of the drawer's code, which all it's given of the view is good for.
+/// One call of the drawer's code. What its view gives is only valid here.
 pub const Call = struct {
     drawers: *Drawers,
 
-    /// The build its values are in, which lasts as long as any handler. Null if there's none.
+    /// The build its values are in, which outlives every handler.
     build: ?*Values.Build,
 
-    /// The drawer's.
+    /// The drawer's plugin.
     things: *Things,
 
-    /// The one that called it, if one did.
     guest: ?*const Guest = null,
 
-    /// Null without the memory for it.
     room: ?*Room,
 
     pub fn init(drawers: *Drawers, build: ?*Values.Build, things: *Things) Call {
@@ -41,7 +39,6 @@ pub const Call = struct {
         if (x.room) |room| x.drawers.scratch.give(room);
     }
 
-    /// None without the memory for it.
     pub fn view(x: *Call, ui: Ui.View) Ui.View {
         const room = x.room orelse return .none;
         const r = room.arena.allocator().create(Relay) catch return .none;
@@ -50,19 +47,19 @@ pub const Call = struct {
     }
 };
 
-/// As the panel's own `addCommands`. They're the host's, so nothing's held for the drawer.
+/// The commands are the host's, so nothing is held for the drawer.
 pub fn addCommands(ui: Ui.View, source: kit.Menu.Source, holds: Given("command", 3)) void {
     kit.Panel.addCommands(panels(ui), source, holds);
 }
 
-/// The panel's own view, for what isn't the drawer's.
+/// The panel's own view, without relays.
 fn panels(ui: Ui.View) Ui.View {
     var now = ui;
     while (now.table == Ui.View.from(@as(*Relay, undefined)).table) now = @as(*const Relay, @ptrCast(@alignCast(now.self.?))).ui;
     return now;
 }
 
-/// The type of a parameter of one of `View`'s functions, as the functions' own have no names.
+/// A parameter's type in `View`, as those have no names.
 fn Given(comptime function: []const u8, comptime i: usize) type {
     return GivenIn(Ui.View, function, i);
 }
@@ -71,7 +68,7 @@ fn GivenIn(comptime Of: type, comptime function: []const u8, comptime i: usize) 
     return @typeInfo(@TypeOf(@field(Of, function))).@"fn".param_types[i].?;
 }
 
-/// A place in the panel, or this one again without the memory for it.
+/// Wraps `ui` for the drawer, or returns this if out of memory.
 fn in(r: *Relay, ui: Ui.View) Ui.View {
     const x = r.of.view(ui);
     return if (x.table == null) .from(r) else x;
@@ -81,7 +78,7 @@ fn held(r: *Relay, f: anytype) @TypeOf(f) {
     return Held(@TypeOf(f)).make(r.of, f);
 }
 
-/// A drawer's function, held for the panel.
+/// The drawer's callback, held for the panel.
 fn Held(comptime F: type) type {
     const params = F.params;
     const R = @typeInfo(@TypeOf(F.call)).@"fn".return_type.?;
@@ -92,10 +89,10 @@ fn Held(comptime F: type) type {
         build: ?*Values.Build,
         func: Things.Callback(F),
 
-        /// What this is in.
+        /// The memory this is in.
         room: *Room,
 
-        /// Its last result, which the panel uses until it asks again.
+        /// The panel uses its last result until it asks again.
         gave: ?*Room = null,
 
         fn make(x: *Call, f: F) F {
@@ -192,7 +189,7 @@ fn Held(comptime F: type) type {
             return out;
         }
 
-        /// Empty, to be filled with its current value.
+        /// Empties the last result, to refill.
         fn giving(h: *Self) error{OutOfMemory}!std.mem.Allocator {
             if (h.gave) |gave| _ = gave.arena.reset(.retain_capacity) else h.gave = try h.link.of.held.take();
             return h.gave.?.arena.allocator();
@@ -466,7 +463,7 @@ pub fn backdrop(r: *Relay, draw: Given("backdrop", 1)) void {
     r.ui.backdrop(r.held(draw));
 }
 
-/// A `Wraith.Ui.Editing` likewise.
+/// Relays a `Wraith.Ui.Editing`.
 const Editing = struct {
     r: ?*Relay,
     e: Ui.Editing,
@@ -499,7 +496,7 @@ const Editing = struct {
     }
 };
 
-/// A `Wraith.Ui.Table` likewise.
+/// Relays a `Wraith.Ui.Table`.
 const Table = struct {
     r: ?*Relay,
     t: Ui.Table,

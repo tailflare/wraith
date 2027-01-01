@@ -1,4 +1,4 @@
-//! A log view: follows new lines, wraps, filters and lets text be selected and copied. Holds a copy of the newest ones.
+//! A log view: follows, wraps, filters, selects and copies. Holds a copy of the newest lines.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -18,17 +18,16 @@ const fade = paint.fade;
 
 const Lines = @This();
 
-/// The worst first.
+/// Worst first.
 pub const Level = enum { err, warn, info, debug, trace };
 
 /// A line to add. Its text is copied.
 pub const New = struct {
     level: Level = .info,
 
-    /// Milliseconds, of which the time of day is shown.
+    /// Milliseconds, local time.
     at: i64,
 
-    /// Who wrote it, or empty.
     from: []const u8 = "",
 
     text: []const u8,
@@ -59,59 +58,55 @@ const Line = struct {
     len: u32,
 };
 
-/// As much of a line as is across, by which it is in `all`.
+/// A displayed row of line `line` of `all`.
 const Row = struct { line: u32, start: u32, len: u32 };
 
 a: std.mem.Allocator,
 all: std.ArrayList(Line) = .empty,
 text: std.ArrayList(u8) = .empty,
 
-/// The key of the first of `all`, with the rest's after it.
+/// The key of the first line in `all`, counting up from it.
 first: u64 = 0,
 
-/// How many errors have been added since it was cleared.
 errors: usize = 0,
 
-/// The most letters that who a line's from has.
+/// Letters in the longest `from`.
 widest: usize = 0,
 
-// The visible lines
 filter: Widgets.Text = .{},
 
-/// By where it is in `levels`.
+/// An index into `levels`.
 level: usize = @backingInt(Level.trace),
 
 times: bool = true,
 wraps: bool = true,
 
-/// The visible lines' keys and rows, computed for `laid` of `all` at `across` letters wide.
+/// Keys and rows of the visible lines, for `laid` lines at `across` letters wide.
 keys: std.ArrayList(u64) = .empty,
 rows: std.ArrayList(Row) = .empty,
 laid: usize = 0,
 across: usize = 0,
 
-/// They're to be laid out again.
+/// Needs laying out again.
 stale: bool = false,
 
 picks: Picks,
 
 following: Following = .{},
 
-/// Where it was right clicked.
 menu: Vec2f = .{},
 
-/// Bytes of them there are at most. Past it the oldest go, an eighth of it at once.
+/// The most bytes of text. Past it, the oldest eighth is dropped.
 limit: usize = 1 << 20,
 
 const size = 12;
 const row_h = 18;
 const pad = 10;
 
-/// Letters that who it's from has, at most, and that the time has.
+/// Letters shown of `from` at most, and letters in the time.
 const from_most = 16;
 const time_w = 13;
 
-/// The same for its level.
 const level_w = 6;
 
 /// How many letters a message needs before the time is hidden, then its level, then its source.
@@ -132,7 +127,7 @@ pub fn deinit(l: *Lines) void {
     l.picks.deinit();
 }
 
-/// Out of memory, it's lost.
+/// Dropped if out of memory.
 pub fn add(l: *Lines, new: New) void {
     l.tryAdd(new) catch {};
 }
@@ -162,7 +157,7 @@ pub fn setLimit(l: *Lines, limit: usize) void {
     if (l.bytes() > limit) l.forget();
 }
 
-/// Drops the oldest until there's an eighth free.
+/// Drops the oldest lines until an eighth is free.
 fn forget(l: *Lines) void {
     const all = l.bytes();
     const to = l.limit - l.limit / 8;
@@ -183,7 +178,6 @@ fn forget(l: *Lines) void {
     l.stale = true;
 }
 
-/// Forgets them all. New ones still come.
 pub fn clear(l: *Lines) void {
     l.first += l.all.items.len;
     l.all.clearRetainingCapacity();
@@ -203,9 +197,7 @@ fn textOf(l: *const Lines, line: Line) []const u8 {
     return l.text.items[line.start + line.from ..][0..line.len];
 }
 
-// Laid out, as it's drawn
-
-/// The width of what's before a line's text, in letters.
+/// Widths before a line's text, in letters.
 const Before = struct {
     time: usize,
     level: usize,
@@ -225,7 +217,6 @@ fn before(l: *const Lines) Before {
     return b;
 }
 
-/// Every line's rows, `across` letters wide.
 fn lay(l: *Lines, across: usize) !void {
     if (l.across != across or l.stale) {
         l.across = across;
@@ -257,7 +248,7 @@ fn passes(l: *const Lines, line: Line) bool {
     return part.len == 0 or std.ascii.findIgnoreCase(l.textOf(line), part) != null or std.ascii.findIgnoreCase(l.fromOf(line), part) != null;
 }
 
-/// In `r`, saying `none` while there are none.
+/// Shows `none` if there are no lines.
 pub fn draw(l: *Lines, w: *Widgets, r: Rect, none: []const u8) void {
     const style = w.mono(size);
     const each = style.width("0");
@@ -277,7 +268,7 @@ pub fn draw(l: *Lines, w: *Widgets, r: Rect, none: []const u8) void {
     s.close(w, l.following.end(w, r, l.rows.items.len, row_h));
 }
 
-/// `draw` plus its tools on top, after `first` if given, its shortcuts and its menu.
+/// `draw` with tools on top, after `first`, plus shortcuts and a menu.
 pub fn drawWhole(l: *Lines, w: *Widgets, r: Rect, none: []const u8, first: ?Tools.Draw) void {
     var t: Tools = .along(w, r);
     if (first) |f| f.func(f.ctx, &t);
@@ -297,7 +288,7 @@ pub fn drawWhole(l: *Lines, w: *Widgets, r: Rect, none: []const u8, first: ?Tool
     _ = Menu.show(w, "lines", l.menu, 160, source);
 }
 
-/// Its line commands, for owners that add more.
+/// Its commands, for owners that add more.
 pub fn commandsOf(ctx: *anyopaque, m: *Menu) void {
     const l: *Lines = @ptrCast(@alignCast(ctx));
     l.commands(m);
@@ -320,7 +311,6 @@ fn paintRow(l: *const Lines, w: *Widgets, r: Rect, i: usize, over: bool, each: f
     const level_room = @as(f32, @floatFromInt(b.level)) * each;
     const from_room = @as(f32, @floatFromInt(b.from)) * each;
     var x = r.x + pad;
-    // Once, beside its first
     if (row.start == 0) {
         var buf: [16]u8 = undefined;
         if (b.time > 0) w.p.textIn(style.in(t.dim), .{ .x = x, .y = r.y, .w = time_room, .h = r.h }, .left, clock(&buf, line.at));
@@ -337,7 +327,7 @@ fn clock(buf: *[16]u8, at: i64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}", .{ ms / std.time.ms_per_hour, (ms / std.time.ms_per_min) % 60, (ms / std.time.ms_per_s) % 60, ms % 1000 }) catch unreachable;
 }
 
-/// Handles the mouse on its rows. Returns the line under it.
+/// Returns the line under the mouse.
 fn hear(l: *Lines, w: *Widgets, r: Rect) ?u32 {
     const io = c.ImGui_GetIO();
     const m = w.area("all", .{ .x = r.x, .y = r.y, .w = r.w - Widgets.scroll_w, .h = r.h });
@@ -361,7 +351,6 @@ fn order(key: u64, with: u64) std.math.Order {
     return std.math.order(key, with);
 }
 
-/// Which are shown, for a panel's row of tools, from its right.
 pub fn tools(l: *Lines, t: *Tools) void {
     if (t.pick("level", 88, &levels, &l.level)) l.stale = true;
     if (t.r.w >= 60 and t.search("##filter", std.math.clamp(t.r.w, 60, 160), &l.filter)) l.stale = true;
@@ -439,7 +428,7 @@ const tests = struct {
         l.stale = true;
         try l.lay(80);
         try testing.expectEqualSlices(u64, &.{0}, l.keys.items);
-        // By who it's from too
+        // Also matches `from`
         try l.filter.set(testing.allocator, "hoo");
         l.stale = true;
         try l.lay(80);

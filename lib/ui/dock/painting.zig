@@ -1,5 +1,3 @@
-//! Paints a `Dock`: its tabs, the selected pages and the dividers.
-
 const std = @import("std");
 const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
@@ -16,7 +14,7 @@ const Page = Dock.Page;
 const Rect = paint.Rect;
 const fade = paint.fade;
 
-/// Done once everything is painted, as it changes the list.
+/// Done last, as it changes the list.
 const Todo = union(enum) {
     none,
     use: *Page,
@@ -29,7 +27,7 @@ const Todo = union(enum) {
     put_back: *Node,
 };
 
-/// Of a button at the right of tabs.
+/// At the right of tabs.
 const button_w = 26;
 
 const on_it = c.ImGuiHoveredFlags_ChildWindows | c.ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
@@ -89,11 +87,11 @@ const Painting = struct {
         const w = x.w;
         const r = o.at;
         const title = o.page().title;
-        // Its Windows title is the part before the hashes
+        // Windows shows what's before the hashes
         const id = std.fmt.allocPrintSentinel(w.scratch(), "{s}###Out {d}", .{ title, o.id }, 0) catch return;
         const back = w.p;
         const over = x.over;
-        // Becomes active when it first appears, but not when its mode is shown again
+        // Active when it first appears, but not when shown again
         const as: c.ImGuiViewportFlags = if (o.appearing) 0 else c.ImGuiViewportFlags_NoFocusOnAppearing;
         o.appearing = false;
         w.p = w.painter(open(id, r, 0, as, c.ImGuiViewportFlags_NoDecoration | c.ImGuiViewportFlags_NoTaskBarIcon));
@@ -181,7 +179,7 @@ const Painting = struct {
         _ = Menu.show(w, "commands", x.d.menu, 160, of);
     }
 
-    /// The documents' place, when it's empty.
+    /// The documents' place, without any.
     fn empty(x: *Painting, n: *Node) void {
         const w = x.w;
         const colors = &w.theme.colors;
@@ -196,7 +194,7 @@ const Painting = struct {
         of.empty(of.ctx, w, .{ .x = top.x, .y = top.bottom() + 1, .w = top.w, .h = @max(r.bottom() - top.bottom() - 2, 1) });
     }
 
-    /// The buttons at the right of the tabs. Returns where they start.
+    /// Right of the tabs. Returns where they start.
     fn ends(x: *Painting, n: *Node, r: Rect) f32 {
         const w = x.w;
         const t = &n.what.tabs;
@@ -228,7 +226,7 @@ const Painting = struct {
         return s.clicked;
     }
 
-    /// Pages that are put away beside others, as their names down the side.
+    /// Collapsed pages' names, down the side.
     fn rail(x: *Painting, n: *Node, t: *Node.Tabs) void {
         const w = x.w;
         const colors = &w.theme.colors;
@@ -256,7 +254,7 @@ const Painting = struct {
             }
             w.p.fill(at.inset(1), fade(colors.second, 0.12 * s.hover));
             w.p.fill(.{ .x = at.x, .y = y - 1, .w = at.w, .h = 1 }, colors.line);
-            // Laid out along it, then turned to go down it
+            // Laid out flat, then turned
             const middle: Vec2f = .{ .x = at.x + at.w / 2, .y = at.y + at.h / 2 };
             const from = w.p.mark();
             w.p.textIn(style.in(paint.mix(colors.dim, colors.text, s.hover)), .{ .x = middle.x - at.h / 2, .y = middle.y - at.w / 2, .w = at.h, .h = at.w }, .center, p.title);
@@ -306,7 +304,7 @@ const Painting = struct {
             w.p.textIn(style.in(lit), .{ .x = tab.x + 12 + mark, .y = tab.y, .w = room, .h = tab.h }, .left, p.title);
             if (count.len > 0) w.p.textIn(small.in(if (on) colors.accent else colors.dim), .{ .x = tab.x + 12 + mark + room, .y = tab.y, .w = extra - crossWidth(p), .h = tab.h }, .right, count);
             if (p.document != null and tab.w > 60 and (on or s.hover > 0)) w.icon(cross, 11, if (on_cross) colors.text else fade(colors.dim, if (on) 1 else s.hover), icon("x"));
-            // Tooltips show the full text if it was cut short
+            // The full title, if it was cut short
             if (room + 1 < style.width(p.title) and (s.entered orelse 0) > 0.4) w.tip(p.title);
 
             _ = c.ImGui_OpenPopupOnItemClick("tab menu", c.ImGuiPopupFlags_MouseButtonRight);
@@ -316,7 +314,7 @@ const Painting = struct {
         return at;
     }
 
-    /// The widest a tab can be for all to fit in `room`, so only the widest are cut short.
+    /// The widest a tab can be for all to fit in `room`.
     fn widest(x: *const Painting, t: *const Node.Tabs, room: f32) f32 {
         var left = room;
         var n: f32 = @floatFromInt(t.pages.items.len);
@@ -338,14 +336,14 @@ const Painting = struct {
         return @floor(most);
     }
 
-    /// All of it fits in this.
+    /// To show all of it.
     fn wide(x: *const Painting, p: *const Page) f32 {
         var buf: [26]u8 = undefined;
         const count = if (p.count) |n| numbers.commas(&buf, n) else "";
         return @ceil(x.w.strong(14).width(p.title) + x.extraWidth(p, count) + markWidth(p)) + 25;
     }
 
-    /// The width after its title, for its count and close button.
+    /// For its count and close button.
     fn extraWidth(x: *const Painting, p: *const Page, count: []const u8) f32 {
         return (if (count.len > 0) x.w.mono(11).width(count) + 7 else 0) + crossWidth(p);
     }
@@ -392,7 +390,7 @@ const Painting = struct {
         if (t.picked == i) t.picked = to else if (t.picked == to) t.picked = i;
     }
 
-    /// The page the mouse has, and where it'd go, over them all.
+    /// The dragged page and where it would go, on top.
     fn held(x: *Painting) void {
         const drag = x.d.drag orelse return;
         if (drag != .page) return;
@@ -414,7 +412,7 @@ const Painting = struct {
         w.ghost(r, title, true);
     }
 
-    /// For painting in `r` over every window in the dock until `done`. The mouse goes through it.
+    /// For painting over every window until `done`. The mouse goes through.
     fn above(x: *Painting, id: [:0]const u8, r: Rect) *c.ImDrawList {
         if (x.d.outside == null) return c.ImGui_GetForegroundDrawList().?;
         return open(id, r, c.ImGuiWindowFlags_NoInputs | c.ImGuiWindowFlags_NoFocusOnAppearing, c.ImGuiViewportFlags_NoFocusOnAppearing | c.ImGuiViewportFlags_NoInputs | c.ImGuiViewportFlags_NoTaskBarIcon | c.ImGuiViewportFlags_TopMost, 0);
@@ -425,7 +423,7 @@ const Painting = struct {
     }
 };
 
-/// A window in its own system window, which nothing else docks in, until `ImGui_End`.
+/// In its own system window, without docking, until `ImGui_End`.
 fn open(id: [:0]const u8, r: Rect, flags: c.ImGuiWindowFlags, as: c.ImGuiViewportFlags, not: c.ImGuiViewportFlags) *c.ImDrawList {
     c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);

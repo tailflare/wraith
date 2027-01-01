@@ -15,7 +15,6 @@ const log = std.log.scoped(.editors);
 
 a: std.mem.Allocator,
 
-/// Wraith's and plugins'.
 languages: Languages,
 
 pub fn init(a: std.mem.Allocator) Editors {
@@ -25,12 +24,12 @@ pub fn init(a: std.mem.Allocator) Editors {
     } };
 }
 
-/// Once no plugin's left.
+/// Call once no plugins are left.
 pub fn deinit(e: *Editors) void {
     e.languages.deinit();
 }
 
-/// A plugin's editor. A panel showing it may hold it for longer.
+/// A panel showing it may hold it for longer.
 const Made = struct {
     thing: Things.Thing,
     a: std.mem.Allocator,
@@ -61,7 +60,6 @@ const Made = struct {
     }
 };
 
-/// A language added by a plugin.
 const Added = struct {
     thing: Things.Thing,
     from: *Editors,
@@ -92,7 +90,6 @@ const Added = struct {
     }
 };
 
-/// A plugin's `Things`, as its `Wraith.Editors`.
 pub const Api = opaque {
     pub fn make(x: *Api, options: Ui.EditorOptions) Ui.Editor {
         const things: *Things = @ptrCast(@alignCast(x));

@@ -1,4 +1,4 @@
-//! Syntax colours for a file's lines. Only changed lines are redone, within a time limit.
+//! Only redoes changed lines, within a time limit.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,10 +11,10 @@ const Span = highlight.Span;
 const State = highlight.State;
 
 const Line = struct {
-    /// Of its text.
+    /// The text's hash.
     hash: u64,
 
-    /// The state at its start and end, from when it was last scanned.
+    /// At its start and end, when last scanned.
     states: ?struct { State, State } = null,
 
     spans: std.ArrayList(Span) = .empty,
@@ -26,15 +26,15 @@ language: *const Languages.Language,
 lines: std.ArrayList(Line) = .empty,
 hashes: std.ArrayList(u64) = .empty,
 
-/// As many from the first as are right.
+/// Lines up to date, from the first.
 known: usize = 0,
 
 changes: ?u32 = null,
 
-/// The most it takes of a frame, in nanoseconds.
+/// Nanoseconds per frame.
 const most = 2 * std.time.ns_per_ms;
 
-/// `language` is one of `languages`, which have to outlast it.
+/// From `languages`, which must outlive this.
 pub fn init(a: std.mem.Allocator, languages: *Languages, language: *const Languages.Language) Colours {
     return .{ .a = a, .languages = languages, .language = language };
 }
@@ -45,7 +45,7 @@ pub fn deinit(x: *Colours) void {
     x.hashes.deinit(x.a);
 }
 
-/// Scans up to the line before `to`, if there's time.
+/// Up to the line before `to`, if there's time.
 pub fn follow(x: *Colours, b: *const Buffer, to: usize) error{OutOfMemory}!void {
     if (x.changes != b.changes) {
         try x.change(b);
@@ -63,7 +63,7 @@ pub fn follow(x: *Colours, b: *const Buffer, to: usize) error{OutOfMemory}!void 
     }
 }
 
-/// Lines that are the same at its start and end are still theirs.
+/// Keeps unchanged lines at the start and end.
 fn change(x: *Colours, b: *const Buffer) error{OutOfMemory}!void {
     const n = b.lines.items.len;
     try x.hashes.resize(x.a, n);
@@ -94,7 +94,7 @@ fn change(x: *Colours, b: *const Buffer) error{OutOfMemory}!void {
     x.known = @min(x.known, first);
 }
 
-/// The colors of `line`, which may be out of date, or none.
+/// May be out of date or empty.
 pub fn of(x: *const Colours, line: usize) []const Span {
     return if (line < x.lines.items.len) x.lines.items[line].spans.items else &.{};
 }
@@ -119,7 +119,6 @@ const tests = struct {
         const first = x.lines.items[0].spans.items.ptr;
         const c = x.lines.items[2].spans.items.ptr;
 
-        // An added line moves the rest
         b.move(5, false);
         try b.insert("\n1", .other);
         try all(&x, &b);
@@ -127,7 +126,7 @@ const tests = struct {
         try testing.expectEqual(c, x.of(3).ptr);
         try testing.expectEqual(.number, x.of(1)[0].kind);
 
-        // One that opens a comment changes all after it, and closing it changes them back
+        // Opening a comment changes all after it, and closing it changes them back
         try b.insert(" /*", .other);
         try all(&x, &b);
         for (2..5) |i| try testing.expectEqual(.comment, x.of(i)[0].kind);

@@ -1,5 +1,3 @@
-//! Small labels.
-
 const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
@@ -8,7 +6,7 @@ const Rect = paint.Rect;
 const Style = paint.Style;
 const fade = paint.fade;
 
-/// How far something is, from 0 to 1, or a part going across while that isn't known.
+/// Null shows a part moving across.
 pub fn progress(w: *const Widgets, r: Rect, part: ?f32) void {
     w.p.fill(r, w.theme.colors.well);
     const filled: Rect = if (part) |x| .{ .x = r.x, .y = r.y, .w = @round(r.w * x), .h = r.h } else moving: {
@@ -21,7 +19,6 @@ pub fn progress(w: *const Widgets, r: Rect, part: ?f32) void {
 
 pub const progress_h = 6;
 
-/// `tag`'s text filled in with `color`.
 pub fn pill(w: *const Widgets, r: Rect, color: Color, text: []const u8) void {
     w.p.fill(r, color);
     w.p.textIn(w.tagStyle(r.h < 20).in(w.theme.colors.bg), r, .center, text);
@@ -31,13 +28,12 @@ pub fn tagStyle(w: *const Widgets, small: bool) Style {
     return if (small) w.display(9, 1.5) else w.display(11, 2);
 }
 
-/// What a tag of `text` takes.
 pub fn tagSize(w: *const Widgets, small: bool, text: []const u8) Vec2f {
     const s = w.tagStyle(small);
     return .{ .x = @ceil(s.width(text)) + if (small) @as(f32, 10) else 16, .y = @round(s.height() + if (small) @as(f32, 6) else 10) };
 }
 
-/// A small label in a line of its colour, giving its width.
+/// Returns its width.
 pub fn tag(w: *const Widgets, x: f32, y: f32, small: bool, color: ?Color, text: []const u8) f32 {
     const t = &w.theme.colors;
     var s = w.tagStyle(small);

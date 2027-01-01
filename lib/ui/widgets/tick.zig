@@ -1,18 +1,15 @@
-//! A small tick box, for rows and toolbars.
-
 const paint = @import("../draw/paint.zig");
 const icon = @import("../draw/icon.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 
-/// How wide and high it is.
 pub const tick_w = 14;
 
 pub const Ticked = enum {
     off,
     on,
 
-    /// Off, but on for some of what it controls.
+    /// Some of what it controls is on.
     part,
 
     pub fn of(on: bool) Ticked {
@@ -20,7 +17,7 @@ pub const Ticked = enum {
     }
 };
 
-/// Centered at the left of `r`. True when it's clicked, which the owner handles.
+/// True when clicked. The owner changes the value.
 pub fn tick(w: *Widgets, id: [*:0]const u8, r: Rect, now: Ticked) bool {
     const box: Rect = .{ .x = r.x, .y = r.y + @round((r.h - tick_w) / 2), .w = tick_w, .h = tick_w };
     const s = w.item(id, box, now == .on);

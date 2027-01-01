@@ -1,4 +1,4 @@
-//! A code editor: highlighting, line numbers, errors and find. The owner handles the file and any extra commands.
+//! Highlighting, line numbers, errors and find. The owner handles the file.
 
 const std = @import("std");
 const names = @import("lib_view").names;
@@ -22,69 +22,67 @@ pub const Languages = @import("Languages.zig");
 a: std.mem.Allocator,
 buffer: Buffer,
 
-/// Null for plain text.
 colours: ?Colours = null,
 
 finding: Finding,
 completing: Completing,
 read_only: bool = false,
 
-/// In a part of something else, so it has no line numbers, nor room past its end.
+/// Inside another control, without line numbers or room past its end.
 small: bool = false,
 
-/// The owner handles Enter, and calls `refuse` for a normal new line. Same for Up on the first line and Down on the last.
+/// The owner gets Enter, and can `refuse` it. Also Up on the first line and Down on the last.
 enters: bool = false,
 steps: bool = false,
 
-/// Escape was pressed as there was nothing here for it to end. Its owner's to take.
+/// Escape had nothing to close. The owner clears it.
 escaped: bool = false,
 
-/// Where Enter was pressed, and which way it was stepped off, for its owner to take.
+/// Where Enter was pressed, and which way it was left. The owner clears them.
 entered: ?u32 = null,
 stepped: ?i32 = null,
 
-/// Shown while it's empty. Its owner's.
 hint: []const u8 = "",
 
-/// Its problems, which the owner holds.
+/// Problems. The owner's.
 marks: []const Mark = &.{},
 
-/// The widest line, in columns, as of `changes`.
+/// In columns, as of `changes`.
 widest: u32 = 0,
 changes: ?u32 = null,
 
-/// It's drawn with the keyboard next, and scrolled to the caret.
+/// Take the keyboard, and scroll to the caret, on the next draw.
 focus: bool = false,
 follow: bool = false,
 
-/// Whether it had the keyboard when last drawn.
+/// Had the keyboard when last drawn.
 active: bool = false,
 
-/// Where the word at the caret starts on the screen.
+/// Where the word at the caret starts, on screen.
 word_at: Vec2f = .zero,
 
-/// How many lines are across its height.
+/// Lines in its height.
 page: u32 = 1,
 
-/// When the caret last moved, as it doesn't blink while it does, and its text was last changed.
+/// When the caret last moved, as it doesn't blink then, and the text last changed.
 moved: f64 = 0,
 edited: f64 = 0,
 
-/// Its menu's open, or was as it last had the keyboard.
+/// Its menu or completions were open, so undo stays.
 asked: bool = false,
 
-/// How long after the last letter a new undo step starts, in seconds.
+/// Seconds without typing before a new undo step.
 const pause = 1;
 
 pub const Mark = struct {
-    /// In bytes. Nothing between them is the word there.
+    /// In bytes. Empty marks the word there.
     start: u32,
     end: u32,
     level: enum { err, warn } = .err,
     said: []const u8,
 };
 
-/// Moves `marks` from where they were in `before`, if the text was edited since.
+/// From where they were in `before`.
 pub fn shift(all: []Mark, before: []const u8, now: []const u8) void {
     const least = @min(before.len, now.len);
     const start = std.mem.findDiff(u8, before, now) orelse return;
@@ -100,12 +98,12 @@ pub fn shift(all: []Mark, before: []const u8, now: []const u8) void {
 
 fn placed(at: u32, start: usize, old_end: usize, new_end: usize) u32 {
     if (at <= start) return at;
-    // What it was on is gone
+    // Its text is gone
     if (at < old_end) return @intCast(@min(at, new_end));
     return @intCast(at - old_end + new_end);
 }
 
-/// In the language files called `path` are. `languages` has to outlast it.
+/// In the language for `path`. `languages` must outlive it.
 pub fn init(a: std.mem.Allocator, languages: *Languages, path: []const u8, text: []const u8) error{OutOfMemory}!CodeEditor {
     var e: CodeEditor = .{ .a = a, .buffer = .init(a), .finding = .{ .a = a }, .completing = .{ .arena = .init(a) } };
     errdefer e.deinit();
@@ -130,7 +128,7 @@ pub fn deinit(e: *CodeEditor) void {
     if (e.colours) |*x| x.deinit();
 }
 
-/// Picks `start` to `end`, scrolled to and with the keyboard.
+/// Selects it, scrolled to and with the keyboard.
 pub fn show(e: *CodeEditor, start: u32, end: u32) void {
     e.buffer.move(start, false);
     e.buffer.move(end, true);
@@ -140,14 +138,14 @@ pub fn show(e: *CodeEditor, start: u32, end: u32) void {
 
 pub const line_h = painting.line_h;
 
-/// The word the caret's in, dots too.
+/// At the caret, dots included.
 pub fn word(e: *const CodeEditor) []const u8 {
     const text = e.buffer.text.items;
     const at = names.around(text, e.buffer.cursor);
     return text[at[0]..at[1]];
 }
 
-/// `all` in place of that.
+/// Replaces `word` with `all`.
 pub fn finish(e: *CodeEditor, all: []const u8) error{OutOfMemory}!void {
     const b = &e.buffer;
     const from, const to = names.around(b.text.items, b.cursor);
@@ -157,13 +155,13 @@ pub fn finish(e: *CodeEditor, all: []const u8) error{OutOfMemory}!void {
     e.follow = true;
 }
 
-/// The height of all its text, plus the find box while that's open.
+/// With all its text, and the find box if open.
 pub fn height(e: *const CodeEditor) f32 {
     const lines: f32 = @floatFromInt(e.buffer.lines.items.len);
     return lines * line_h + 8 + Widgets.scroll_w + if (e.finding.open) Finding.high else @as(f32, 0);
 }
 
-/// Enter, which wasn't used, is another line where it was pressed.
+/// The owner didn't use this Enter, so it's a new line.
 pub fn refuse(e: *CodeEditor, entered: u32) error{OutOfMemory}!void {
     const b = &e.buffer;
     e.follow = true;
@@ -172,13 +170,12 @@ pub fn refuse(e: *CodeEditor, entered: u32) error{OutOfMemory}!void {
     try b.edit(at, at, "\n");
 }
 
-/// Takes the chosen completion, or the first.
 pub fn complete(e: *CodeEditor, at: usize) error{OutOfMemory}!void {
     try e.finish(e.completing.all[at].text);
     e.completing.close();
 }
 
-/// True as its text changes.
+/// True if the text changed.
 pub fn draw(e: *CodeEditor, w: *Widgets, id: [*:0]const u8, r: Rect) bool {
     const before = e.buffer.changes;
     c.ImGui_PushID(id);
@@ -233,7 +230,7 @@ fn drawText(e: *CodeEditor, w: *Widgets, r: Rect) void {
     if (b.cursor != cursor) e.moved = w.time;
     if (b.changes != changes) e.edited = w.time;
     if (e.active and b.canUndo()) w.undoes = true;
-    // Moved off the word, or it's not being typed in
+    // Off the word, or not being typed in
     const completing = &e.completing;
     if ((b.cursor != cursor and b.changes == changes) or (!e.active and !completing.held)) completing.close();
     const word_at = at.of(b, @intCast(names.around(b.text.items, b.cursor)[0]));
@@ -249,17 +246,16 @@ fn drawText(e: *CodeEditor, w: *Widgets, r: Rect) void {
     s.closeBoth(w, at.size(b, e.widest));
 }
 
-/// What the word could be, over everything.
+/// The completion list, over everything.
 fn offer(e: *CodeEditor, w: *Widgets) void {
     const x = &e.completing;
     const picked = x.draw(w, e.word(), e.word_at, painting.line_h);
     if (x.held) e.asked = true;
-    // It's the text's again once the mouse is done with them
+    // Give the keyboard back once the mouse is released
     if (x.held and !c.ImGui_IsMouseDown(c.ImGuiMouseButton_Left)) e.focus = true;
     if (picked) |i| e.complete(i) catch {};
 }
 
-/// The mouse on its text.
 fn hear(e: *CodeEditor, w: *Widgets, at: *const painting.Where) void {
     const b = &e.buffer;
     const r = at.r;
@@ -283,7 +279,7 @@ fn hear(e: *CodeEditor, w: *Widgets, at: *const painting.Where) void {
     if (m.pressed or m.right or m.held) b.goal = null;
 }
 
-/// Edit commands for its menu. Their keys only work while it has the keyboard.
+/// Their keys only work while it has the keyboard.
 pub fn commands(e: *CodeEditor, m: *Menu) void {
     if (m.doing == .keys) return;
     e.asked = true;

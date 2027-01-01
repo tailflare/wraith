@@ -1,4 +1,4 @@
-//! A `Wraith.ToolPart`: a panel a plugin added, in one tool. Its thread's, but for what says otherwise.
+//! A `Wraith.ToolPart`: a plugin's panel in one tool. Only on the tool's thread unless noted.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,16 +15,15 @@ const ToolPanel = @This();
 thing: Things.Thing,
 a: std.mem.Allocator,
 
-/// Has a reference to it, and to `kind`.
+/// Has a reference, as does `kind`.
 of: *Docked,
 
 kind: *Added.Kind,
 panel: W.DockPanel = .none,
 
-/// Null before it's first shown.
+/// Null until first shown.
 open: ?*Added.Open = null,
 
-/// It couldn't be opened.
 is_empty: bool = false,
 
 /// `Added.Open.changes` when it was last built.
@@ -32,15 +31,14 @@ built: u32 = 0,
 
 gone: os.atomic.Value(bool) = .init(false),
 
-/// Guards the next two.
+/// Guards `name` and `said`.
 lock: os.sync.Mutex = .{},
 
 name: []const u8,
 
-/// What `title` last gave.
 said: []const u8 = "",
 
-/// With a reference for its tool, and one for who it's told to.
+/// Has references for the tool and the plugin told of it.
 pub fn create(x: *Docked, kind: *Added.Kind) error{ OutOfMemory, Closing }!*ToolPanel {
     const a = x.a;
     const o = &kind.what.panel.options;
@@ -68,7 +66,6 @@ fn destroy(x: *Things.Thing) void {
     t.a.destroy(t);
 }
 
-/// The tool's done with it.
 pub fn letGo(t: *ToolPanel) void {
     t.gone.store(true, .release);
     if (t.open) |o| o.close();
@@ -90,7 +87,7 @@ fn build(t: *ToolPanel, ui: Ui.View) void {
     o.build(in.with(.{ .key = .from("view") }).column(), tools);
 }
 
-/// Each frame, before it's built.
+/// Call each frame, before building it.
 pub fn follow(t: *ToolPanel) void {
     const o = t.open orelse return;
     if (t.panel.isSeen()) o.seen();

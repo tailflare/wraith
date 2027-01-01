@@ -1,4 +1,4 @@
-//! The `Wraith.Ui.Table` for a table being built. Adds its handlers to the node.
+//! `Wraith.Ui.Table` for a table being built.
 
 const std = @import("std");
 const skry = @import("wraith_ui").skry;
@@ -11,12 +11,12 @@ const log = std.log.scoped(.ui);
 
 const TableBuilder = @This();
 
-/// Null if out of memory, so its handlers are dropped.
+/// Null drops its handlers.
 v: ?*Builder = null,
 
 n: *Tree.Node = undefined,
 
-/// Which columns it can be sorted by, once something sorts it.
+/// Columns to sort by, once `sorted` is called.
 sorts: []const bool = &.{},
 
 fn Given(comptime function: []const u8, comptime i: usize) type {

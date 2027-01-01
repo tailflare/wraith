@@ -1,5 +1,3 @@
-//! Popups and dialogs.
-
 const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
 const paint = @import("../draw/paint.zig");
@@ -8,7 +6,6 @@ const Rect = paint.Rect;
 const Shape = paint.Shape;
 const fade = paint.fade;
 
-/// The background of a popup, like a choice's options.
 pub fn sheet(w: *const Widgets, r: Rect) void {
     const t = &w.theme.colors;
     const s: Shape = .cut(r, 10, 10);
@@ -19,7 +16,7 @@ pub fn sheet(w: *const Widgets, r: Rect) void {
     c.ImDrawList_PopClipRect(w.p.list);
 }
 
-/// A popup until a click elsewhere, scrolled if tall, with `pad` above and below. Close it with `ImGui_EndPopup` if it's open. Draws nothing.
+/// Closes on a click elsewhere. If true, close it with `ImGui_EndPopup`. Draws nothing.
 pub fn popup(id: [*:0]const u8, r: Rect, pad: f32) bool {
     c.ImGui_SetNextWindowPos(.{ .x = r.x, .y = r.y }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = r.w, .y = r.h }, c.ImGuiCond_Always);
@@ -30,7 +27,7 @@ pub fn popup(id: [*:0]const u8, r: Rect, pad: f32) bool {
     return c.ImGui_BeginPopup(id, c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove);
 }
 
-/// A `sheet` under `r`, which opens it on click, up to `high` tall. Escape or a click elsewhere closes it. If it's open, end it.
+/// For the button at `r`. Escape or a click elsewhere closes it. If it's open, end it.
 pub fn under(w: *Widgets, id: [*:0]const u8, r: Rect, wide: f32, high: f32) ?Modal {
     if (!c.ImGui_IsPopupOpen(id, 0)) return null;
     const edge = 4;
@@ -48,7 +45,6 @@ pub fn under(w: *Widgets, id: [*:0]const u8, r: Rect, wide: f32, high: f32) ?Mod
     return m;
 }
 
-/// What a `modal` is drawn in, or a popup `under` something.
 pub const Modal = struct {
     all: Rect,
     back: paint.Painter,
@@ -59,7 +55,7 @@ pub const Modal = struct {
     }
 };
 
-/// A modal over the whole window until `ImGui_CloseCurrentPopup`. Call every frame it should show. If it's open, end it.
+/// Lasts until `ImGui_CloseCurrentPopup`. Call every frame. If it's open, end it.
 pub fn modal(w: *Widgets, id: [*:0]const u8) ?Modal {
     if (!c.ImGui_IsPopupOpen(id, 0)) _ = c.ImGui_OpenPopup(id, 0);
     const all = Widgets.around();
@@ -76,7 +72,7 @@ pub fn modal(w: *Widgets, id: [*:0]const u8) ?Modal {
     return m;
 }
 
-/// A `sheet` in the middle of everything, with its title in a bar `bar` high.
+/// The background of a dialog, with its title in a bar `bar` high.
 pub fn dialog(w: *const Widgets, r: Rect, bar: f32, alarm: bool, label: []const u8) void {
     const t = &w.theme.colors;
     const s: Shape = .cut(r, 22, 22);
@@ -89,7 +85,7 @@ pub fn dialog(w: *const Widgets, r: Rect, bar: f32, alarm: bool, label: []const 
     w.p.textIn(w.display(13, 2).in(if (alarm) t.dangerLight else t.text), .{ .x = r.x + 18, .y = r.y, .w = r.w - 70, .h = bar }, .left, label);
 }
 
-/// As `tip`, once the mouse has been on `id`'s a moment. For each frame it is.
+/// Shows a `tip` after a moment. Call each frame the mouse is there.
 pub fn rested(w: *Widgets, id: u64, text: []const u8, marked: bool) void {
     const s = &w.rests;
     if (s.id != id or s.frame + 1 < w.frame or c.ImGui_IsAnyMouseDown()) s.since = w.time;
@@ -98,12 +94,11 @@ pub fn rested(w: *Widgets, id: u64, text: []const u8, marked: bool) void {
     if (w.time - s.since >= 0.4) w.tipWith(text, marked);
 }
 
-/// What something does, beside the mouse, over everything.
+/// Beside the mouse, over everything.
 pub fn tip(w: *Widgets, text: []const u8) void {
     w.tipWith(text, false);
 }
 
-/// As `tip`, with the keys and icons in it drawn if it's `marked`.
 pub fn tipWith(w: *Widgets, text: []const u8, marked: bool) void {
     const back = w.p;
     defer w.p = back;

@@ -1,12 +1,10 @@
-//! Tabs of one thing.
-
 const paint = @import("../draw/paint.zig");
 const c = @import("lib_imgui").c;
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 const fade = paint.fade;
 
-/// Along the top of `r`, closer together where they don't fit, with the chosen one underlined. Returns a clicked one. One that's dragged off is put in `torn`, once a drag, if they can be.
+/// Closer together when they don't fit. Returns a clicked tab. `torn` gets one that's dragged off, once per drag.
 pub fn tabs(w: *Widgets, id: [*:0]const u8, r: Rect, labels: []const [:0]const u8, picked: usize, torn: ?*?usize) ?usize {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -30,7 +28,7 @@ pub fn tabs(w: *Widgets, id: [*:0]const u8, r: Rect, labels: []const [:0]const u
     return out;
 }
 
-/// Whether the mouse is far enough from `r` to have dragged it off.
+/// The mouse is far enough to drag a tab off.
 pub fn isOff(r: Rect) bool {
     const at = c.ImGui_GetIO().*.MousePos;
     return at.x < r.x - 24 or at.x > r.right() + 24 or at.y < r.y - 12 or at.y > r.bottom() + 12;
@@ -42,7 +40,6 @@ pub fn tabsWidth(w: *const Widgets, labels: []const [:0]const u8) f32 {
     return widthOf(w, labels, .{});
 }
 
-/// Between a label's letters, and on either side of it.
 const Spacing = struct { letters: f32 = 2, sides: f32 = 14 };
 
 const least_sides = 5;
@@ -53,7 +50,7 @@ fn widthOf(w: *const Widgets, labels: []const [:0]const u8, spacing: Spacing) f3
     return sum;
 }
 
-/// The widest that fits in `width`, taken from the sides first.
+/// The widest that fits in `width`. The sides shrink first.
 fn fit(w: *const Widgets, labels: []const [:0]const u8, width: f32) Spacing {
     const each = 2 * @as(f32, @floatFromInt(@max(labels.len, 1)));
     for ([_]f32{ 2, 1, 0 }) |letters| {
@@ -63,7 +60,7 @@ fn fit(w: *const Widgets, labels: []const [:0]const u8, width: f32) Spacing {
     return .{ .letters = 0, .sides = least_sides };
 }
 
-/// A single tab, for callers that lay tabs out themselves. Returns where the next goes.
+/// For callers that lay tabs out themselves. Returns where the next goes.
 pub fn tab(w: *Widgets, id: [*:0]const u8, x: f32, y: f32, on: bool, label: []const u8, clicked: *bool) f32 {
     return spaced(w, id, x, y, on, label, clicked, .{});
 }

@@ -1,4 +1,4 @@
-//! The fonts, each merged with Lucide's icons, brand logos and Windows' fonts for other scripts, mapped once for all.
+//! Each has Lucide's icons, brand logos and Windows' fonts for other scripts merged in.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -12,15 +12,13 @@ const prompts = @import("prompts.zig").ttf;
 const simple_icons = @embedFile("fonts/SimpleIcons.ttf");
 const wraith = @embedFile("fonts/Wraith.ttf");
 
-/// A font in the atlas.
 pub const Face = struct {
     font: *c.ImFont,
 
-    /// Its line's height for a size of 1, as CSS has sizes, which is what ImGui calls its size.
+    /// Line height at CSS size 1, as ImGui's sizes are line heights.
     line: f32,
 };
 
-/// The fonts, by use.
 pub const Faces = struct {
     text: Face,
     strong: Face,
@@ -30,10 +28,10 @@ pub const Faces = struct {
     display: Face,
     heavy: Face,
 
-    /// Only icons, each filling its line.
+    /// Icons only, as tall as the line.
     icons: Face,
 
-    /// Into the current context's atlas, which `system` must outlive.
+    /// To the current context's atlas, which `system` must outlive.
     pub fn add(system: *const System) Faces {
         return .{
             .text = face(system, @embedFile("fonts/Rajdhani-600.ttf")),
@@ -72,14 +70,14 @@ pub const Faces = struct {
         _ = addTo(atlas, simple_icons, &merged);
         _ = addTo(atlas, wraith, &merged);
         system.mergeInto(atlas, base, config());
-        // It has Cyrillic, Greek, arrows and bullets, for a system with no font for them
+        // For Cyrillic, Greek, arrows and bullets, if Windows has no font
         merged.GlyphOffset.y = 0;
         merged.GlyphExcludeRanges = &private_use.ranges;
         _ = addTo(atlas, mono_ttf, &merged);
         return .{ .font = font, .line = lineOf(ttf) };
     }
 
-    /// What offsets are relative to.
+    /// Offsets are for this size.
     const base = 16;
 
     fn addTo(atlas: *c.ImFontAtlas, ttf: []const u8, as: *const c.ImFontConfig) *c.ImFont {
@@ -87,7 +85,7 @@ pub const Faces = struct {
     }
 };
 
-/// ImFontConfig's constructor, which C doesn't have, for data the atlas doesn't own.
+/// ImFontConfig's constructor, which C lacks. The atlas won't own the data.
 fn config() c.ImFontConfig {
     var f = std.mem.zeroes(c.ImFontConfig);
     f.ExtraSizeScale = 1;
@@ -97,7 +95,7 @@ fn config() c.ImFontConfig {
     return f;
 }
 
-/// A font's line height over its em, from its `hhea` and `head`.
+/// Over its em, from `hhea` and `head`.
 fn lineOf(ttf: []const u8) f32 {
     const head = table(ttf, "head").?;
     const hhea = table(ttf, "hhea").?;
@@ -131,7 +129,7 @@ pub fn files(script: Script) []const []const u8 {
     };
 }
 
-/// The player's language first among scripts with Han characters, as shared ones use the first font that has them.
+/// The player's language first, as shared Han characters use the first font with them.
 pub fn order() [scripts]Script {
     const first: Script = switch (Win32.Globalization.GetUserDefaultUILanguage()) {
         0x0412 => .korean,
@@ -151,7 +149,7 @@ pub fn order() [scripts]Script {
 
 const Maps = [scripts]?Io.File.MemoryMap;
 
-/// Every `System`'s, as they're 65 MB, and 32-bit games have only 2 GB of address space.
+/// Shared, as they're 65 MB and 32-bit games have 2 GB of address space.
 var mapped: struct { lock: os.sync.Mutex = .{}, users: usize = 0, maps: Maps = @splat(null) } = .{};
 
 /// One font per script found, in `order`.
@@ -181,7 +179,7 @@ pub const System = struct {
         return maps;
     }
 
-    /// After the atlas that points into them is gone.
+    /// Once the atlas using them is gone.
     pub fn close(s: *System, io: Io) void {
         s.* = undefined;
         mapped.lock.lock();
@@ -196,7 +194,7 @@ pub const System = struct {
         }
     }
 
-    /// Merges into the last added font, after the others, as the first with a glyph wins. The atlas doesn't own the data, so set that in `as`.
+    /// Into the last added font, after the others, as the first with a glyph wins. `as` must say the atlas doesn't own the data.
     pub fn mergeInto(s: *const System, atlas: *c.ImFontAtlas, size: f32, as: c.ImFontConfig) void {
         for (s.maps) |m| if (m) |mm| {
             var merged = as;
@@ -205,7 +203,6 @@ pub const System = struct {
         }
     }
 
-    /// Each one mapped, in order.
     pub fn data(s: *const System, out: *[scripts][]const u8) [][]const u8 {
         var n: usize = 0;
         for (s.maps) |m| if (m) |mm| {
@@ -218,7 +215,7 @@ pub const System = struct {
 
 fn map(io: Io, path: []const u8) !Io.File.MemoryMap {
     const file = try Io.Dir.cwd().openFile(io, path, .{});
-    // The mapping stays open by itself
+    // The mapping outlasts it
     errdefer file.close(io);
     const len = (try file.stat(io)).size;
     return file.createMemoryMap(io, .{ .len = @intCast(len), .protection = .{ .read = true }, .populate = false });

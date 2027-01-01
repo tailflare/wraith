@@ -1,4 +1,4 @@
-//! Log lines in a panel: the widget with a toolbar on top, given new lines each visible frame.
+//! Log lines with a toolbar. Gets new lines each visible frame.
 
 const std = @import("std");
 const Painting = @import("Painting.zig");
@@ -7,11 +7,10 @@ const Lines = @import("../widgets/Lines.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Node = Tree.Node;
 
-/// Its state between frames.
 pub const State = struct {
     lines: Lines,
 
-    /// Where the next ones start.
+    /// Where to read from next.
     next: u64 = 0,
 
     pub fn destroy(s: *State, a: std.mem.Allocator) void {
@@ -20,7 +19,7 @@ pub const State = struct {
     }
 };
 
-/// Pages it takes at once, so a lot of them are read over a few frames.
+/// Pages per frame, to spread out a long log.
 const pages = 8;
 
 pub fn paint(x: *Painting, n: *const Node, r: Rect, v: @FieldType(Tree.What, "lines")) void {

@@ -6,19 +6,17 @@ const Chosen = @import("../player/Chosen.zig");
 
 const Places = @This();
 
-/// How many times they've all been put back, which each window follows.
+/// How many times they were all reset. Each window watches it.
 resets: os.atomic.Value(u32) = .init(0),
 
 const layouts = "windows";
 const scopes = "windowScopes";
 
-/// Forgets every layout, for each window to be as it first was.
 pub fn reset(p: *Places, chosen: *Chosen) void {
     for ([_][]const u8{ layouts, scopes }) |part| chosen.forget(part);
     _ = p.resets.fetchAdd(1, .release);
 }
 
-/// One window's or tool's. `T` is its layout.
 pub const Named = struct {
     places: *Places,
     chosen: *Chosen,
@@ -36,14 +34,13 @@ pub const Named = struct {
         a.free(n.key);
     }
 
-    /// Whether this game has its own.
     pub fn inGame(n: *const Named) bool {
         const text = (n.chosen.read(n.chosen.a, .{ .in = .all, .path = &.{ scopes, n.plugin, n.key } }) catch return false) orelse return false;
         defer n.chosen.a.free(text);
         return std.mem.eql(u8, text, "\"game\"");
     }
 
-    /// Where it goes in this game, allocated with `a`. Null for where it first is.
+    /// Allocated with `a`. Null for the default.
     pub fn read(n: *const Named, a: std.mem.Allocator, T: type) ?T {
         if (n.inGame()) if (n.readIn(a, T, .game)) |found| return found;
         return n.readIn(a, T, .all);
@@ -65,7 +62,7 @@ pub const Named = struct {
         n.chosen.write(.{ .in = in, .path = &.{ layouts, n.plugin, n.key } }, text) catch {};
     }
 
-    /// Between every game's and this one's, which starts as `now`. True if it goes elsewhere, which `read` has.
+    /// Switches between every game's layout and this game's, which starts as `now`. True if `read` has another.
     pub fn flip(n: *const Named, now: anytype) bool {
         const to_game = !n.inGame();
         n.chosen.write(.{ .in = .all, .path = &.{ scopes, n.plugin, n.key } }, if (to_game) "\"game\"" else null) catch return false;

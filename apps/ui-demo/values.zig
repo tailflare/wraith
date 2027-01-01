@@ -1,4 +1,4 @@
-//! An entity's components in a small panel, as the workbench's Inspector has them.
+//! An entity's components, as in the Inspector.
 
 const std = @import("std");
 const kit = @import("lib_ui");

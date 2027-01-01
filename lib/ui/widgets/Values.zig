@@ -1,4 +1,4 @@
-//! Names down the left, each with its value.
+//! Names down the left, each with a value.
 
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
@@ -11,10 +11,8 @@ const line_h = 20;
 
 w: *Widgets,
 
-/// The space left.
 r: Rect,
 
-/// How wide the names are.
 names: f32,
 
 pub fn add(v: *Values, name: []const u8, color: Color, value: []const u8) void {

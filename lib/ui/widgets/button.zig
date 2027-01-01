@@ -1,5 +1,3 @@
-//! A button, and what one shows while its work isn't done.
-
 const std = @import("std");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
@@ -12,15 +10,15 @@ const fade = paint.fade;
 pub const Kind = enum {
     plain,
 
-    /// Its line in the second colour.
+    /// An outline in the second colour.
     edge,
 
     danger,
 
-    /// Filled, with a corner off.
+    /// Filled, with a corner cut off.
     main,
 
-    /// As `main`, but big, and it glitches.
+    /// Like `main`, but big, and it glitches.
     play,
 
     /// `play` with a menu joined to its right.
@@ -72,7 +70,7 @@ pub fn button(w: *Widgets, id: [*:0]const u8, r: Rect, kind: Kind, label: []cons
     return s.clicked;
 }
 
-/// Its colours coming apart for a moment as the mouse comes.
+/// The colours split for a moment when the mouse enters.
 fn split(w: *const Widgets, style: Style, r: Rect, s: Widgets.State, one: Color, other: Color, label: []const u8) void {
     const steps = [_][4]f32{ .{ 4, 0, -3, 0 }, .{ -3, 1, 3, 0 }, .{ 2, 0, -2, -1 }, .{ -1, 0, 1, 0 } };
     const at = (s.entered orelse 1) / 0.35 * steps.len;
@@ -84,7 +82,7 @@ fn split(w: *const Widgets, style: Style, r: Rect, s: Widgets.State, one: Color,
     w.p.textIn(style, r, .center, label);
 }
 
-/// Drawn over a button while its work isn't done.
+/// Drawn over a button while its work runs.
 pub fn busy(w: *const Widgets, r: Rect) void {
     const t = &w.theme.colors;
     const at: f32 = @floatCast(@mod(w.time, 1.2) / 1.2);
@@ -95,7 +93,7 @@ pub fn busy(w: *const Widgets, r: Rect) void {
     w.p.across(.{ .x = r.x + r.w * (1.5 * at - 0.5), .y = line.y, .w = r.w * 0.5, .h = line.h }, &.{ .{ .at = 0, .color = clear }, .{ .at = 0.5, .color = t.accent }, .{ .at = 1, .color = clear } });
 }
 
-/// A band of light up it, once as the mouse comes.
+/// A band of light that sweeps up once when the mouse enters.
 fn sweep(w: *const Widgets, shape: Shape, s: Widgets.State, color: Color) void {
     const at = (s.entered orelse return) / 0.6;
     if (at >= 1) return;

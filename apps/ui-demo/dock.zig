@@ -39,7 +39,6 @@ const kinds = [_]Row{
     .{ .where = "ntdll.dll+9F2C0", .what = "outside", .whose = "not ours", .size = 5 },
 };
 
-/// More than fits.
 const rows = more: {
     var all: [30]Row = undefined;
     for (&all, 0..) |*r, i| r.* = kinds[i % kinds.len];

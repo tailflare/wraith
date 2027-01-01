@@ -1,5 +1,3 @@
-//! A switch.
-
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
@@ -9,14 +7,14 @@ const fade = paint.fade;
 pub const switch_w = 48;
 pub const switch_h = 26;
 
-/// A switch at the right of `r` with its label on the left. Returns true when clicked, with `on` changed.
+/// True when clicked, which changes `on`.
 pub fn switched(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, on: *bool, partly: bool) bool {
     const s = w.labelStyle(false);
     _ = w.p.block(s, r.x, r.y + (r.h - s.height()) / 2, .{ .room = r.w - switch_w - 10, .fit = .cut }, label);
     return w.toggle(id, r.right() - switch_w, r.y + (r.h - switch_h) / 2, on, partly);
 }
 
-/// True when it's clicked, with `on` changed. If it's off but `partly` on, it's shown in the middle.
+/// True when clicked, which changes `on`. Halfway if it's only `partly` on.
 pub fn toggle(w: *Widgets, id: [*:0]const u8, x: f32, y: f32, on: *bool, partly: bool) bool {
     const t = &w.theme.colors;
     const r: Rect = .{ .x = x, .y = y, .w = switch_w, .h = switch_h };

@@ -1,4 +1,4 @@
-//! Menus and their shortcuts. A `Source` lists its commands once, and that's used to measure, draw and run them.
+//! Menus and their shortcuts. A `Source` lists its commands once, for measuring, drawing and running them.
 
 const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
@@ -15,13 +15,10 @@ const Menu = @This();
 
 w: *Widgets,
 
-/// Its items are bigger, for one from a big button.
 big: bool = false,
 
-/// One was chosen during painting.
 chosen: bool = false,
 
-/// There's been an item, and a line is needed before the next.
 any: bool = false,
 lined: bool = false,
 doing: union(enum) {
@@ -41,7 +38,7 @@ const between = 8;
 pub const Source = struct {
     ctx: *anyopaque,
 
-    /// Through all of them, the same each time.
+    /// Lists every command, the same each time.
     func: *const fn (ctx: *anyopaque, m: *Menu) void,
 
     big: bool = false,
@@ -53,23 +50,20 @@ pub const Command = struct {
     keys: skry.ConstSlice(Ui.Chord) = .empty,
     enabled: bool = true,
 
-    /// It's ticked.
     on: bool = false,
 
     danger: bool = false,
     icon: ?u16 = null,
 
-    /// The menu stays open, for items that are ticked together.
+    /// The menu stays open when it's chosen.
     stays: bool = false,
 
-    /// What it does, once the mouse has been on it a moment.
     tip: []const u8 = "",
 
-    /// Draws the keys and icons in its tip.
+    /// Draws keys and icons in the tip.
     marked: bool = false,
 };
 
-/// True when it's chosen.
 pub fn command(m: *Menu, o: Command) bool {
     const w = m.w;
     if (m.lined) m.divide();
@@ -128,7 +122,6 @@ fn drawKeys(w: *const Widgets, o: Command, right: f32, y: f32) void {
     for (o.keys.slice()) |one| x += caps.draw(w.p, &w.faces, .{ .x = x, .y = y }, one, keys_h, w.theme.colors.dim) + between;
 }
 
-/// A title for the items after it.
 pub fn heading(m: *Menu, label: []const u8) void {
     const w = m.w;
     if (m.lined) m.divide();
@@ -169,7 +162,7 @@ pub fn hear(w: *Widgets, source: Source) void {
     source.func(source.ctx, &m);
 }
 
-/// Shows menu `id` after `ImGui_OpenPopup`, at or near `at`, at least `least` wide. False if it isn't open, or has no commands.
+/// Shows menu `id` after `ImGui_OpenPopup`, near `at`. False if it's closed or has no commands.
 pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Source) bool {
     if (!c.ImGui_IsPopupOpen(id, 0)) return false;
     var sized: Menu = .{ .w = w, .big = source.big, .doing = .{ .measuring = .{ .wide = least } } };
@@ -200,14 +193,13 @@ pub fn show(w: *Widgets, id: [*:0]const u8, at: Vec2f, least: f32, source: Sourc
     return true;
 }
 
-/// How big `source`'s is, at least `least` wide.
 pub fn measure(w: *Widgets, least: f32, source: Source) Vec2f {
     var m: Menu = .{ .w = w, .big = source.big, .doing = .{ .measuring = .{ .wide = least } } };
     source.func(source.ctx, &m);
     return .{ .x = m.doing.measuring.wide, .y = m.doing.measuring.high };
 }
 
-/// Draws `source`'s menu filling `r`, at its measured size. Returns whether any was chosen.
+/// Fills `r`, at its measured size. True if an item was chosen.
 pub fn paint(w: *Widgets, r: Rect, source: Source) bool {
     ground(w, r);
     var m: Menu = .{ .w = w, .big = source.big, .doing = .{ .painting = .{ .x = r.x, .y = r.y + pad, .wide = r.w } } };

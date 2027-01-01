@@ -1,4 +1,4 @@
-//! What plugins add to every tool that takes it: panels, and ways to see what documents are about.
+//! Panels and views that plugins add to every tool that takes them.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,12 +22,12 @@ lock: os.sync.Mutex = .{},
 /// By their order.
 all: std.ArrayList(*Kind) = .empty,
 
-/// Goes up as one's added or gone.
+/// Raised when one is added or removed.
 changes: os.atomic.Value(u32) = .init(0),
 
 last: u64 = 0,
 
-/// The tools that have documents about something, each with a reference, the last used at the end.
+/// Tools with documents about something, each with a reference. The last used is last.
 showing: std.ArrayList(*Docked) = .empty,
 
 fn OpenOf(comptime function: []const u8, comptime i: usize) type {
@@ -43,23 +43,23 @@ pub fn init(a: Allocator) Added {
     return .{ .a = a };
 }
 
-/// Once no plugin's left.
+/// Call once no plugin is left.
 pub fn deinit(s: *Added) void {
     s.all.deinit(s.a);
     s.showing.deinit(s.a);
 }
 
-/// What it's for, with what opens it.
+/// What it's for, and what opens it.
 pub const What = union(enum) {
     panel: struct { options: W.ToolPanelOptions, open: OpenPanel },
     entity: struct { component: []const u8, open: OpenEntity },
 
-    /// Any, with no types.
+    /// Any asset if `types` is empty.
     asset: struct { types: []const skry.String, open: OpenAsset },
 
     named: struct { kind: []const u8, open: OpenNamed },
 
-    /// If it can't be added.
+    /// Call if it can't be added.
     pub fn drop(w: What) void {
         switch (w) {
             inline else => |x| x.open.drop(),
@@ -67,19 +67,18 @@ pub const What = union(enum) {
     }
 };
 
-/// What a view's opened for.
 pub const Shown = union(enum) { entity: W.EntityId, asset: W.ShownAsset, named: []const u8 };
 
-/// What a view's in. None for one beside a list, by `Tool.views`.
+/// Where a view is. `none` is beside a list, from `Tool.views`.
 pub const Place = union(enum) { none, panel: *ToolPanel, document: *ToolDocument };
 
-/// One that's added, a `Skry.Owned`.
+/// What a plugin added. Behind a `Skry.Owned`.
 pub const Kind = struct {
     thing: Things.Thing,
     of: *Added,
     id: u64,
 
-    /// Its text, and what's in `what`.
+    /// Holds its text, and what's in `what`.
     arena: std.heap.ArenaAllocator,
 
     what: What,
@@ -88,11 +87,11 @@ pub const Kind = struct {
     tools: []const []const u8,
     opens: Things.Callback(Opens),
 
-    /// Those open, under the lock.
+    /// Its open views. Under the lock.
     open: std.ArrayList(*Open) = .empty,
     is_over: bool = false,
 
-    /// What `opens` drops.
+    /// Dropped by `opens`.
     const Opens = struct {
         what: What,
 
@@ -138,7 +137,7 @@ pub const Kind = struct {
         t.unref();
     }
 
-    /// The last that's open, with a reference.
+    /// Removes the last open view, with a reference.
     fn take(k: *Kind) ?*Open {
         k.of.lock.lock();
         defer k.of.lock.unlock();
@@ -157,11 +156,11 @@ pub const Kind = struct {
     }
 };
 
-/// A plugin's `Wraith.ToolView`, open in a tool, which has it until `close`.
+/// A plugin's `Wraith.ToolView`, open in a tool until its `close`.
 pub const Open = struct {
     of: *Added,
 
-    /// Null once its plugin's taken it back. Under the lock.
+    /// Null once its plugin took it back. Under the lock.
     kind: ?*Kind,
 
     id: u64,
@@ -169,10 +168,10 @@ pub const Open = struct {
     page: *Page,
     view: Things.Callback(View),
 
-    /// The tool's, and its kind's as that ends.
+    /// The tool's, and its kind's while that ends.
     refs: os.atomic.Value(u32) = .init(1),
 
-    /// None if its plugin has nothing for this. Its guest frees the handlers it gave before it's dropped.
+    /// Empty if its plugin has nothing for this. `guest` frees the handlers it gave before it's dropped.
     const View = struct {
         guest: *Guest,
         view: W.ToolView,
@@ -211,7 +210,6 @@ pub const Open = struct {
         a.destroy(o);
     }
 
-    /// Its page's from here on.
     pub fn setPlace(o: *Open, to: Place) void {
         o.page.lock.lock();
         defer o.page.lock.unlock();
@@ -237,7 +235,6 @@ pub const Open = struct {
         return o.view.isOver();
     }
 
-    /// There's something to show.
     pub fn isShown(o: *const Open) bool {
         return !o.isOver() and o.view.func.view.table != null and o.page.shown.load(.acquire);
     }
@@ -251,7 +248,7 @@ pub const Open = struct {
         return if (n == Page.none) null else n;
     }
 
-    /// Whether it has another since.
+    /// Whether its title changed since the last call.
     pub fn takeTitle(o: *Open) bool {
         const p = o.page;
         p.lock.lock();
@@ -283,7 +280,7 @@ pub const Open = struct {
         return o.ask("detailedAsset", .{}) orelse null;
     }
 
-    /// Null if it's over. The places in `uis` are its plugin's to use as its own.
+    /// Null if it's over. The plugin can use the places in `uis` as its own.
     fn ask(o: *Open, comptime method: []const u8, uis: anytype) ?@typeInfo(@TypeOf(@field(View, method))).@"fn".return_type.? {
         const R = @typeInfo(@TypeOf(@field(View, method))).@"fn".return_type.?;
         if (o.view.func.view.table == null or !o.view.enter()) return null;
@@ -320,7 +317,7 @@ const Page = struct {
 
     lock: os.sync.Mutex = .{},
 
-    /// Its next, till its tool takes it.
+    /// Its next title, until its tool takes it.
     title: ?[]const u8 = null,
 
     place: Place = .none,
@@ -372,7 +369,7 @@ const Page = struct {
     }
 
     pub fn rename(p: *Page, name: []const u8, title: []const u8) void {
-        // It's only moved and closed on this thread
+        // Safe without the lock, as it only moves and closes on this thread
         const place = here: {
             p.lock.lock();
             defer p.lock.unlock();
@@ -394,12 +391,12 @@ const Page = struct {
     }
 };
 
-/// `what` is still the caller's on an error. Its text is copied.
+/// The caller still owns `what` on an error. Its text is copied.
 pub fn add(s: *Added, things: *Things, what: What, options: W.ToolViewOptions) error{ OutOfMemory, Closing }!*Kind {
     const a = s.a;
     const k = try a.create(Kind);
     errdefer a.destroy(k);
-    // Its holder's reference, and the list's
+    // For the holder, and the list
     k.* = .{ .thing = .{ .things = things, .end = Kind.end, .destroy = Kind.destroy, .refs = .init(2) }, .of = s, .id = undefined, .arena = .init(a), .what = what, .title = undefined, .order = options.order, .tools = undefined, .opens = .init(things, .{ .what = what }) };
     errdefer k.opens.forget();
     errdefer k.arena.deinit();
@@ -436,7 +433,7 @@ pub fn add(s: *Added, things: *Things, what: What, options: W.ToolViewOptions) e
     return k;
 }
 
-/// The panels for `tool`, in `a`, each with a reference to its `thing`.
+/// In `a`, each with a reference to its `thing`.
 pub fn panels(s: *Added, a: Allocator, tool: []const u8) error{OutOfMemory}![]const *Kind {
     s.lock.lock();
     defer s.lock.unlock();
@@ -448,20 +445,18 @@ pub fn panels(s: *Added, a: Allocator, tool: []const u8) error{OutOfMemory}![]co
     return out.items;
 }
 
-/// What tells which kinds there are for something.
+/// Says what a tool shows, to find the views for it.
 pub const About = struct {
     subject: W.Subject.Value,
 
-    /// An asset's.
     type: []const u8 = "",
 
     ctx: *anyopaque,
 
-    /// Whether an entity has a component.
     has: *const fn (ctx: *anyopaque, entity: W.EntityId, component: []const u8) bool,
 };
 
-/// Those for `tool` about it, as `panels`.
+/// Views in `tool` for it, in `a`, each with a reference.
 pub fn views(s: *Added, a: Allocator, tool: []const u8, about: *const About) error{OutOfMemory}![]const *Kind {
     s.lock.lock();
     defer s.lock.unlock();
@@ -483,7 +478,7 @@ pub fn views(s: *Added, a: Allocator, tool: []const u8, about: *const About) err
     return out.items;
 }
 
-/// Opens one of `k`, which the caller has a reference to, to `close`. `shown` is null for a panel. Null if its plugin's unloading.
+/// Call `close` on the result. Hold a reference to `k`. `shown` is null for a panel. Null if its plugin is unloading.
 pub fn open(s: *Added, k: *Kind, shown: ?Shown, place: Place) error{OutOfMemory}!?*Open {
     const a = s.a;
     if (!k.opens.enter()) return null;
@@ -503,7 +498,7 @@ pub fn open(s: *Added, k: *Kind, shown: ?Shown, place: Place) error{OutOfMemory}
     };
     errdefer guest.drop();
     const page = try a.create(Page);
-    // Its plugin's reference, and the tool's
+    // For the plugin, and the tool
     page.* = .{ .thing = .{ .things = things, .end = Page.end, .destroy = Page.destroy, .refs = .init(2) }, .a = a, .place = place };
     things.add(&page.thing) catch {
         a.destroy(page);
@@ -534,16 +529,15 @@ pub fn open(s: *Added, k: *Kind, shown: ?Shown, place: Place) error{OutOfMemory}
     return o;
 }
 
-/// `x` has documents about things.
+/// Call when `x` has documents about something.
 pub fn shows(s: *Added, x: *Docked) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
-    // Before the others, as it isn't used yet
+    // First, as it isn't used yet
     try s.showing.insert(s.a, 0, x);
     x.thing.ref();
 }
 
-/// `x` is in use.
 pub fn used(s: *Added, x: *Docked) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -552,7 +546,6 @@ pub fn used(s: *Added, x: *Docked) void {
     s.showing.appendAssumeCapacity(x);
 }
 
-/// `x` is over.
 pub fn left(s: *Added, x: *Docked) void {
     {
         s.lock.lock();
@@ -563,7 +556,7 @@ pub fn left(s: *Added, x: *Docked) void {
     x.thing.unref();
 }
 
-/// The one of `showing` that was last used, with a reference.
+/// With a reference.
 pub fn lastUsed(s: *Added) ?*Docked {
     s.lock.lock();
     defer s.lock.unlock();

@@ -1,12 +1,10 @@
-//! What other things are in.
-
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 const Shape = paint.Shape;
 const fade = paint.fade;
 
-/// A panel with a tube of light along its top.
+/// With a light tube along its top.
 pub fn panel(w: *const Widgets, r: Rect) void {
     const t = &w.theme.colors;
     const s: Shape = .cut(r, w.theme.cuts.panel, w.theme.cuts.panel);
@@ -16,7 +14,6 @@ pub fn panel(w: *const Widgets, r: Rect) void {
     w.neon(.{ .x = r.x, .y = r.y, .w = r.w, .h = 2 });
 }
 
-/// A card, lit from its edges if it's `on`.
 pub fn card(w: *const Widgets, r: Rect, on: bool) void {
     const t = &w.theme.colors;
     const s: Shape = .cut(r, w.theme.cuts.card, w.theme.cuts.card);

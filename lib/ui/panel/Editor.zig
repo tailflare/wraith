@@ -1,4 +1,4 @@
-//! A `Wraith.Ui.Editor`: a `CodeEditor` shared by its maker and the panel showing it. Each holds a reference.
+//! A `CodeEditor` shared by its maker and its panel, each with a reference.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,26 +14,25 @@ const log = std.log.scoped(.ui);
 a: std.mem.Allocator,
 refs: os.atomic.RefCount(u32) = .init(1),
 
-/// Has to outlast it.
+/// Must outlive it.
 languages: *Languages,
 
-/// Called as its maker drops it, in place of letting go of it.
+/// Called instead of releasing the maker's reference.
 dropped: ?Dropped = null,
 
-/// Over all after it.
+/// Guards the rest.
 lock: os.sync.Mutex = .{},
 code: CodeEditor,
 
-/// The run of the last reported change.
+/// The last reported `run`.
 said: u32 = 0,
 
-/// The text last given.
+/// What `text` last returned.
 given: std.ArrayList(u8) = .empty,
 
-/// Has the marks.
 marks: std.heap.ArenaAllocator,
 
-/// The text they're on, while there are some.
+/// What they were made for.
 marked: std.ArrayList(u8) = .empty,
 
 pub const Dropped = struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque) void };
@@ -52,7 +51,6 @@ pub fn create(a: std.mem.Allocator, languages: *Languages, options: Ui.EditorOpt
     return e;
 }
 
-/// The one `x` is, if it's one of these.
 pub fn of(x: Ui.Editor) ?*Editor {
     if (x.table == null) return null;
     if (x.table != Ui.Editor.from(@as(*Editor, undefined)).table) {
@@ -72,14 +70,14 @@ pub fn release(e: *Editor) void {
     e.a.destroy(e);
 }
 
-/// How tall it would be with all of its text seen.
+/// Showing all its text.
 pub fn height(e: *Editor) f32 {
     e.lock.lock();
     defer e.lock.unlock();
     return e.code.height();
 }
 
-/// With `lock` held, as its text's been changed.
+/// After a change, with `lock` held.
 pub fn moveMarks(e: *Editor) void {
     const all = e.code.marks;
     if (all.len == 0) return;
@@ -94,7 +92,6 @@ fn unmark(e: *Editor) void {
     _ = e.marks.reset(.retain_capacity);
 }
 
-/// It's as long as its text at most.
 fn within(e: *const Editor, range: Ui.TextRange) CodeEditor.Buffer.Range {
     const len = e.code.buffer.len();
     const start = @min(range.start, len);

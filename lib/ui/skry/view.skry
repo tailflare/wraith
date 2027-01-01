@@ -1,34 +1,32 @@
 namespace Wraith.Ui;
 
-/// `small` is for minor things, like filters, notes and small sections. `big` is for what a whole page is about, or a table with pictures.
+/// `small` is for minor things, like filters and notes. `big` is for a page's main thing, or a table with pictures.
 enum Size { small, usual, big }
 
-/// Of a canvas, or of any other place.
 enum Corner { topLeft, topRight, bottomLeft, bottomRight }
 
-/// How the next thing differs from usual.
+/// Options for the next thing.
 struct With {
-    /// Identifies it among its siblings, so it keeps its state as they come and go.
+    /// Unique among its siblings, so it keeps its state as they come and go.
     key: string = "",
 
     tone: Tone = plain,
     icon: string = "",
 
-    /// Shown as the mouse rests on it.
     tip: string = "",
 
-    /// Draws the keys and icons in its text and tip, like `[[key:Ctrl+F8]]`, `[[key:Ctrl]]`, `[[key:Pad1.A]]` and `[[icon:ghost]]`.
+    /// Draws keys and icons in its text and tip, like `[[key:Ctrl+F8]]`, `[[key:Ctrl]]`, `[[key:Pad1.A]]` and `[[icon:ghost]]`.
     marked: bool = false,
 
     enabled: bool = true,
 
-    /// Highlighted, like an active filter. On a chord, it starts listening for a key. On a field, search, finder or editor, it takes the keyboard when first shown.
+    /// Highlighted, like an active filter. A chord starts listening for a key. A field, search, finder or editor takes the keyboard when first shown.
     on: bool = false,
 
-    /// Off, but on for some of what it controls.
+    /// On for only some of what it controls.
     partly: bool = false,
 
-    /// Text stays on one line, cut short if it's long, with all of it as its tip. A button's is cut if its row has no room.
+    /// Keeps text on one line, with all of it as the tip if cut. A button's is cut if its row has no room.
     cut: bool = false,
 
     size: Size = usual,
@@ -39,74 +37,76 @@ struct With {
     /// 0 takes only what it needs.
     width: f32 = 0,
 
-    /// Between the things in a place.
+    /// Between things in a place.
     spacing: f32 = 10,
 
-    /// Extra space around the contents.
+    /// Around the contents.
     padding: f32 = 0,
 
-    /// At the top of its line, not in its middle.
+    /// At the top of its line, instead of its middle.
     top: bool = false,
 
     /// The section starts folded.
     folded: bool = false,
 
-    /// A canvas's width over its height, so it keeps its shape. 0 for the height it's given.
+    /// A canvas's width over its height. 0 for the height it's given.
     aspect: f32 = 0,
 
     /// How far past its edges a canvas may draw, like a glow.
     spill: f32 = 0,
 
-    /// Exactly there in its place, over the others and taking none of their room. A size of 0 is what it needs.
+    /// Placed exactly there, over the others and taking no room. A size of 0 is what it needs.
     at: ?Math.Rect = null,
 }
 
 struct Choice {
     value: i64,
     label: string,
+
+    /// Shown on the right, like a count. Hides all values, for choices that are only places in a list.
+    note: ?string = null,
 }
 
-/// With neither end, a number can be anything. An infinite end has no limit.
+/// Without either end, any number. An infinite end has no limit.
 struct Range {
     min: f64 = 0,
     max: f64 = 0,
 
-    /// 0 for any value between them.
+    /// 0 for any value.
     step: f64 = 0,
 
     /// Written after the value.
     unit: string = "",
 
-    /// How far a number moves for each pixel it's dragged. 0 for its step, or what suits it without one.
+    /// Change for each pixel dragged. 0 for its step, or a fitting speed without one.
     speed: f64 = 0,
 }
 
-/// The rows of a finder, the best first.
+/// A finder's rows, best first.
 struct Finding {
     count: u64,
 
-    /// Of each.
+    /// Of each row.
     height: f32,
 
-    /// The highlighted one, which Enter chooses.
+    /// The highlighted row, which Enter picks.
     at: u64 = 0,
 
-    /// How many it's as tall as at most, and scrolls past. With 0 it fills the rest of its place.
+    /// Most rows shown before it scrolls. 0 fills the rest of its place.
     seen: u32 = 8,
 
-    /// It's that tall with fewer too.
+    /// Keeps that height with fewer rows.
     full: bool = false,
 
-    /// Said while there are none.
+    /// Shown without any rows.
     none: string = "",
 }
 
-/// One of a finder's rows, by Enter or a click.
 struct FinderPick {
     at: u64,
     clicked: bool,
 
-    /// Ctrl was held, like to open it in another tab.
+    /// Like to open it in another tab.
     ctrl: bool,
 }
 
@@ -116,13 +116,13 @@ struct Column {
     /// Its share of the width.
     part: f32 = 1,
 
-    /// It always has room for this many digits.
+    /// Always has room for this many digits.
     digits: u8 = 0,
 
     align: TextAlign = left,
     sorts: bool = true,
 
-    /// Sorted by it, the biggest come first.
+    /// Biggest first.
     down: bool = false,
 
     /// Hidden until the player turns it on, by right clicking the titles.
@@ -134,22 +134,21 @@ struct Sort {
     down: bool = false,
 }
 
-/// How a row sits in its tree.
+/// A row's place in its tree.
 struct Shape {
-    /// How deep it's nested.
     depth: u32 = 0,
 
     folds: bool = false,
     open: bool = false,
 
-    /// It isn't dragged, where others are.
+    /// Can't be dragged.
     fixed: bool = false,
 
     /// Others can be dropped in it.
     takes: bool = false,
 }
 
-/// Where a row is dropped, next to another.
+/// Where a row is dropped on another.
 enum RowPlace {
     before,
 
@@ -160,76 +159,75 @@ enum RowPlace {
     into,
 }
 
-/// The worst first.
+/// Worst first.
 enum LineLevel { err, warn, info, debug, trace }
 
-/// One that was written.
 struct Line {
     level: LineLevel = info,
 
     /// Unix milliseconds, shown as the player's time of day.
     at: i64,
 
-    /// Who wrote it, or empty.
+    /// Who wrote it.
     from: string = "",
 
     text: string,
 }
 
-/// Some lines, and where the rest start.
+/// Lines, and where the rest start.
 struct LinesPage {
-    /// Oldest first. Empty if there are none yet.
+    /// Oldest first.
     lines: []const Line,
 
-    /// The position to continue from next time.
+    /// Where to continue from.
     next: u64,
 }
 
-/// How the player uses a table. Rows are identified by their keys. Only valid until the build returns.
+/// How the player uses a table. Rows go by their keys. Only valid until the build returns.
 trait Table {
-    /// Makes it a tree, with a shape for each key. Leave the contents of closed rows out of both.
+    /// Makes it a tree, with a shape for each key. Leave what's in closed rows out of both.
     fn tree(shapes: []const Shape) void;
 
-    /// `by` is how its rows are sorted. The plugin has them, so it sorts them.
+    /// `by` is the current order. The plugin sorts the rows itself.
     fn sorted(by: ?Sort, changed: fn(by: Sort) void) void;
 
-    /// Said while it has no rows.
+    /// Shown without any rows.
     fn empty(text: string) void;
 
     /// The selection changed. Gets every selected row, in order.
     fn picked(changed: fn(keys: []const u64) void) void;
 
-    /// Selects `keys`, for a selection shared with something else. The player's own selection shows until the next build. Scrolls to the last new one.
+    /// Selects `keys`, for a shared selection. The player's own shows until the next build. Scrolls to the last new one.
     fn picks(keys: []const u64) void;
 
-    /// Highlights `keys` without selecting them, like the parents of a selected row.
+    /// Highlights without selecting, like a selected row's parents.
     fn lit(keys: []const u64) void;
 
-    /// The mouse is on another row, or on none. The panel isn't built again for it.
+    /// The mouse is on another row, or none. Doesn't rebuild the panel.
     fn hovered(changed: fn(key: ?u64) void) void;
 
-    /// Double clicked, or Enter.
+    /// By a double click or Enter.
     fn opened(run: fn(key: u64) void) void;
 
     fn folded(changed: fn(key: u64, open: bool) void) void;
 
-    /// Lets rows be dragged. Called with where they're dropped, `to`. Other selected rows move too. They go between rows, or into some in a tree.
+    /// Lets rows be dragged between others, or into them in a tree. Other selected rows move too.
     fn dragged(dropped: fn(key: u64, to: u64, place: RowPlace) void) void;
 
-    /// Picks these and scrolls to the last, once for each lot it's given after another.
+    /// Selects these and scrolls to the last, once each time they change.
     fn show(keys: []const u64) void;
 }
 
-/// Builds a panel, or part of one, from top to bottom. Only valid until the build returns. The panel is rebuilt after any of its handlers run.
+/// Builds a panel or part of one, top to bottom. Only valid until the build returns. Rebuilt after any of its handlers run.
 trait View {
-    /// The same place, with `options` for the next control.
+    /// Applies `options` to the next control.
     fn with(options: With) View;
 
     // Places for things
 
     fn row() View;
 
-    /// A row that carries on under itself once it's full. A field gives up some of its width first.
+    /// A row that wraps when full. Fields shrink a bit first.
     fn flow() View;
 
     fn column() View;
@@ -242,44 +240,44 @@ trait View {
     /// A main part of a page, lit along its top.
     fn box() View;
 
-    /// A row of small controls above their content. Wraps when it's full, like `flow`, and takes no room while it's empty.
+    /// Small controls above their content. Wraps like `flow`, and takes no room while empty.
     fn toolbar() View;
 
-    /// Small controls over a corner of this area, like tools on a canvas. Stacked, and as big as they need.
+    /// Small controls over a corner of this, like tools on a canvas.
     fn over(at: Corner) View;
 
     /// A button that opens a menu of the commands in it, with a `heading` over any of them.
     fn menu(label: string) View;
 
-    /// A button that opens a popup `width` wide with this in it, until Escape or a click elsewhere.
+    /// A button that opens a popup, until Escape or a click elsewhere.
     fn popup(label: string, width: f32) View;
 
-    /// Under a title, which folds it.
+    /// With a title that folds it.
     fn section(title: string) View;
 
-    /// Controls at the right of this section's title, also shown when folded. A panel's are by its title or tab, or along its top.
+    /// Controls right of this section's title, shown when folded too. A panel's are by its title or tab, or along its top.
     fn corner() View;
 
     /// A row after its label, lined up with other controls.
     fn named(label: string) View;
 
-    /// Scrolls past `height`, which a table or anything else that fills is as tall as. With 0 it fills the rest of the panel.
+    /// Scrolls past `height`. Tables and other things that fill are that tall. 0 fills the rest of the panel.
     fn scroll(height: f32) View;
 
-    /// Puts the first thing above the second, with a divider to drag, filling the rest of the panel. The first gets `part` of the height, but no more than its rows need. A double click resets the divider.
+    /// Puts the first thing above the second, with a divider to drag, filling the rest of the panel. The first gets `part` of the height, at most what its rows need. A double click resets the divider.
     fn split(part: f32) View;
 
-    /// As `split`, with the first at the left of the second.
+    /// Like `split`, side by side.
     fn sides(part: f32) View;
 
-    /// A dialog over everything, shown while it's built, as wide as `With.width`. Its close button and Escape call `closed`, and without that nothing closes it, for work that has to finish first. Without a title it's a plain box near the top that a click elsewhere also closes.
+    /// A dialog over everything while it's built, `With.width` wide. Its close button and Escape call `closed`. Without that, nothing closes it, for work that has to finish. Without a title, it's a plain box near the top that a click elsewhere closes too.
     fn dialog(title: string, closed: ?fn() void) View;
 
     // To look at
 
     fn text(text: string) void;
 
-    /// What a whole page is.
+    /// For a whole page.
     fn title(text: string) void;
 
     fn heading(text: string) void;
@@ -289,16 +287,15 @@ trait View {
 
     fn tag(text: string) void;
 
-    /// Text that's clicked, like a link on a page. Wraps like `text`.
+    /// Wraps like `text`.
     fn link(text: string, clicked: fn() void) void;
 
-    /// Headings, paragraphs, bullets, tables, code blocks and links, enough for readmes and licences. A link's address goes to `opened`.
+    /// Headings, paragraphs, bullets, tables, code blocks and links. `opened` gets a link's address.
     fn markdown(text: string, opened: fn(url: string) void) void;
 
-    /// How much of something there is, from 0 to 1. Without it a part moves across, for work whose length isn't known.
+    /// From 0 to 1. Null for work of unknown length.
     fn bar(part: ?f32) void;
 
-    /// A gap.
     fn gap() void;
 
     // To use
@@ -308,97 +305,97 @@ trait View {
     /// A click anywhere in this place, except on another control.
     fn press(clicked: fn() void) void;
 
-    /// A button for something slow. Shows it's busy and can't be clicked until it's done, then the panel is rebuilt.
+    /// A button for something slow. Busy until it's done, then the panel is rebuilt.
     fn action(label: string, run: fn() Skry.Done) void;
 
     /// A switch after its label. `small` is a tick box before it.
     fn toggle(label: string, on: bool, changed: fn(on: bool) void) void;
 
-    /// Dragged, or typed by clicking its value. Typed values can be between its steps.
+    /// Drag it, or click its value to type. Typed values can be between steps.
     fn slider(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// A number to drag, or type with a click. Smaller than a slider. In a row its label goes inside, so keep it to a letter.
+    /// Drag it, or click to type. In a row its label goes inside, so keep it to a letter.
     fn number(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// A number with a button on each side, which change it by the range's step, or 1, and repeat while held. The number can be dragged by steps too, or typed with a click.
+    /// A number with buttons that change it by the range's step, or 1. They repeat while held. Can also be dragged, or typed with a click.
     fn stepper(label: string, value: f64, range: Range, changed: fn(value: f64) void) void;
 
-    /// Like `number`, for several values, with a dash where they differ. Dragging moves each by the same amount, typing sets them all, and `changed` gets every value in order. Read only without values.
+    /// Like `number`, for several values, with a dash where they differ. Dragging moves each by the same amount, typing sets all. `changed` gets every value in order. Read only without values.
     fn numbers(label: string, values: []const f64, range: Range, changed: fn(to: []const f64) void) void;
 
-    /// `changed` is called on every key, `entered` on Enter, and `done` when editing ends, by Enter, Escape or a click elsewhere. Escape restores the old text.
+    /// `changed` is called on every key, `entered` on Enter, and `done` after Enter, Escape or a click elsewhere. Escape restores the old text.
     fn field(label: string, text: string, changed: fn(text: string) void, entered: ?fn(text: string) void, done: ?fn(escaped: bool) void) void;
 
-    /// X, Y and Z side by side, as in a `named` row, each a `numbers` of what several things have.
+    /// X, Y and Z side by side, as in a `named` row. Each is a `numbers` of several things.
     fn vectors(values: []const Math.Vec3d, range: Range, changed: fn(to: []const Math.Vec3d) void) void;
 
-    /// As `vectors`, of how things are turned: in degrees, around X, then Y, then Z.
+    /// Like `vectors`, for rotations: degrees around X, then Y, then Z.
     fn rotations(values: []const Math.Quatd, changed: fn(to: []const Math.Quatd) void) void;
 
-    /// A swatch that opens a picker, with its hex, which can be typed. A dash where `values` differ, and one that's picked sets them all. With `isHdr` it has a brightness too, past white.
+    /// A swatch that opens a picker, with a hex that can be typed. A dash where `values` differ, and picking sets all. `isHdr` adds brightness past white.
     fn color(label: string, values: []const Math.Color, isHdr: bool, changed: fn(to: []const Math.Color) void) void;
 
-    /// A small arrow that resets what it's beside. `tip` shows the old value.
+    /// A small arrow that resets what it's beside. Show the old value in `tip`.
     fn reset(tip: string, clicked: fn() void) void;
 
-    /// Text that filters what's under it.
+    /// Filters what's under it.
     fn search(hint: string, text: string, changed: fn(text: string) void) void;
 
-    /// A search box over its results, with rows built as in `list`. Up and Down move the highlight and call `moved`. `typed` is called on every key, and should reset the highlight if the results changed.
+    /// A search box over its results, with rows built as in `list`. Up and Down call `moved`. `typed` is called on every key, and should reset the highlight if the results changed.
     fn finder(hint: string, text: string, rows: Finding, row: fn(ui: View, index: u64) void, typed: fn(text: string) void, moved: fn(at: u64) void, picked: fn(pick: FinderPick) void) void;
 
     fn choice(label: string, options: []const string, picked: u32, changed: fn(picked: u32) void) void;
 
-    /// A dropdown, with items by id. Ctrl or Shift click to type any value, even one not in `choices`.
+    /// A dropdown, by id. Ctrl or Shift click to type any value, even one not in `choices`.
     fn pick(label: string, choices: []const Choice, value: i64, changed: fn(value: i64) void) void;
 
-    /// Like `pick`, but the choices are only requested when it opens, and last until the next request. `now` is the current value's name.
+    /// Like `pick`, but asks for choices when it opens. They last until asked again. `now` is the current value's name.
     fn find(label: string, now: string, value: i64, choices: fn() []const Choice, changed: fn(value: i64) void) void;
 
-    /// A key with modifiers, like `Ctrl+F8`, or empty for none. Click it to press a new one, or Ctrl or Shift click to type it.
+    /// A key with modifiers, like `Ctrl+F8`, or empty for none. Click to press a new one, or Ctrl or Shift click to type it.
     fn chord(label: string, now: string, changed: fn(now: string) void) void;
 
-    /// Shows one at a time. Build the `picked` one's content after it.
+    /// Build the `picked` one's content after it.
     fn tabs(labels: []const string, picked: u32, changed: fn(picked: u32) void) void;
 
-    /// A command in the right-click menu here, also run by any of `keys`. Use a setting for keys the player can change. Controller keys do nothing here.
+    /// In the right-click menu here, and run by any of `keys`. Use a setting for keys the player can change. Controller keys do nothing here.
     fn command(label: string, keys: []const Chord, run: fn() void) void;
 
-    /// Between some commands and the next.
+    /// Separates commands.
     fn line() void;
 
     // For more than that
 
-    /// Part of the panel that rebuilds by itself every `ms`, or never for 0.
+    /// Rebuilds by itself every `ms`, or never for 0.
     fn live(ms: u32, build: fn(ui: View) void) void;
 
-    /// `count` rows of one `height`, each built when it comes into view, laid out like in `row`.
+    /// `count` rows of one `height`, built as they come into view, laid out like in `row`.
     fn list(count: u64, height: f32, row: fn(ui: View, index: u64) void) void;
 
-    /// A table with a row for each of `keys`, built as they scroll into view, filling the rest of the panel. What's added to a row goes in its columns in order, and commands are for the row they're used on. Has no header if its columns have no titles.
+    /// A row for each of `keys`, built as they come into view, filling the rest of the panel. What's added to a row goes in its columns in order. Commands are for the row they're used on. No header if no column has a title.
     fn tableOf(columns: []const Column, keys: []const u64, row: fn(ui: View, index: u64) void) Table;
 
-    /// A log view with filter and copy, filling the rest of the panel. Shows `none` when empty, and holds the newest `limit` bytes. Calls `since` every visible frame, on the drawing thread, with the last page's `next`, or 0 at the start. Its Clear button calls `cleared`.
+    /// A log view with filter and copy, filling the rest of the panel. Holds the newest `limit` bytes, and shows `none` when empty. Calls `since` every visible frame, on the drawing thread, with the last page's `next`, or 0 at first. Its Clear button calls `cleared`.
     fn lines(limit: u64, none: string, since: fn(from: u64) LinesPage, cleared: ?fn() void) void;
 
-    /// Shows `of`, as tall as its text up to `height`, then scrolls. With 0 it fills the rest of the panel. `With.on` gives it the keyboard when first shown.
+    /// As tall as its text up to `height`, then scrolls. 0 fills the rest of the panel. `With.on` gives it the keyboard when first shown.
     fn editor(of: Editor, height: f32) Editing;
 
-    /// Drawn by the plugin every visible frame, on the drawing thread. With 0 and no `aspect` it fills the rest of the panel.
+    /// `draw` is called every visible frame, on the drawing thread. With 0 and no `aspect` it fills the rest of the panel.
     fn canvas(height: f32, draw: fn(draw: Draw, size: Math.Vec2f) void) void;
 
-    /// As `canvas`, behind all of the place this is put in.
+    /// A `canvas` behind all of this place.
     fn backdrop(draw: fn(draw: Draw, size: Math.Vec2f) void) void;
 
-    /// A double click anywhere in this place. A `press` hears each of its clicks too.
+    /// A double click anywhere in this place. `press` gets both clicks too.
     fn doubled(clicked: fn() void) void;
 
-    /// What this place shows can be typed over with a Ctrl or Shift click, starting from `now`. `changed` is called on Enter or a click elsewhere, unless it's as it was.
+    /// Lets the player type over this place with a Ctrl or Shift click, starting from `now`. `changed` is called on Enter or a click elsewhere, if it differs.
     fn typed(now: string, changed: fn(text: string) void) void;
 
-    /// A sheet beside the panel, level with this place and over what's there, shown while it's built. The rest can still be used. `closed` is called on Escape, and on a click away from both it and this place. As big as `size`, or as there's room for.
+    /// A sheet beside the panel, level with this place, while it's built. The rest can still be used. `closed` is called on Escape, or a click outside both it and this place. Shrinks to the room there is.
     fn aside(size: Math.Vec2f, closed: fn(escaped: bool) void) View;
 
-    /// As `list`, scrolled to row `at` as it first appears.
+    /// A `list` that starts scrolled to row `at`.
     fn listAt(count: u64, height: f32, at: u64, row: fn(ui: View, index: u64) void) void;
 }

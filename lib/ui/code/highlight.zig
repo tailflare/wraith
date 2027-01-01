@@ -1,4 +1,4 @@
-//! Splits a line of code into coloured spans. Only goes by looks: a capital means a type, and a bracket after a name means a function.
+//! Goes by looks: a capital means a type, and a bracket after a name means a function.
 
 const std = @import("std");
 const Languages = @import("Languages.zig");
@@ -9,15 +9,15 @@ pub const Kind = enum { plain, comment, string, escape, number, constant, keywor
 
 pub const Span = struct { end: u32, kind: Kind };
 
-/// What a line starts inside: a string or comment from an earlier line, and any around it.
+/// The strings and comments a line starts inside.
 pub const State = struct {
     all: [deepest]Inside = @splat(.{}),
     len: u8 = 0,
 
-    /// Set for code embedded in another language's.
+    /// In code embedded in another language.
     within: ?Within = null,
 
-    /// Past this, code in a string is as the string.
+    /// Deeper code is coloured as its string.
     const deepest = 8;
 
     fn top(s: *State) ?*Inside {
@@ -36,10 +36,10 @@ pub const State = struct {
 };
 
 const Within = struct {
-    /// Null if there's no file for it, so it's plain.
+    /// Null if unknown, so it's plain.
     language: ?*const Language,
 
-    /// How far in the line it started on is. It ends at the first `}` as far in, or less.
+    /// Of the line it started on. Ends at a `}` indented as much or less.
     indent: u32,
 };
 
@@ -49,11 +49,11 @@ const Inside = struct {
     /// The string or comment it's in, or that its code is in.
     text: ?*const Text = null,
 
-    /// How many of its `fill` it has, or how many brackets are open in its code.
+    /// Its `fill` characters, or brackets open in its code.
     count: u32 = 0,
 };
 
-/// Writes `text`'s spans to `out` and returns the state for the next line. No newline in `text`. `all` has the languages for embedded code.
+/// Spans go to `out`. Returns the state for the next line. No newline in `text`.
 pub fn line(a: std.mem.Allocator, all: *Languages, language: *const Language, text: []const u8, from: State, out: *std.ArrayList(Span)) error{OutOfMemory}!State {
     out.clearRetainingCapacity();
     var state = from;
@@ -72,7 +72,7 @@ pub fn line(a: std.mem.Allocator, all: *Languages, language: *const Language, te
         if (in == null or in.?.what == .code) try s.code() else try s.inside(in.?);
         const x = s.begins orelse continue;
         s.begins = null;
-        // One that ends on its line does at its last `}`
+        // Ends at the last `}`, if that's on the same line
         const end = std.mem.findScalarLast(u8, text, '}') orelse 0;
         if (end >= s.at) {
             _ = try part(a, x, text[0..end], s.at, .{}, out);
@@ -85,7 +85,7 @@ pub fn line(a: std.mem.Allocator, all: *Languages, language: *const Language, te
     return s.over();
 }
 
-/// All of `text` from `at`, in `language`.
+/// From `at`, in `language`.
 fn part(a: std.mem.Allocator, language: ?*const Language, text: []const u8, at: usize, state: State, out: *std.ArrayList(Span)) error{OutOfMemory}!State {
     const l = language orelse {
         if (text.len > at) try out.append(a, .{ .end = @intCast(text.len), .kind = .plain });
@@ -111,24 +111,24 @@ const Scanner = struct {
     state: State,
     out: *std.ArrayList(Span),
 
-    /// What was before, past any space.
+    /// Ignoring spaces.
     before: enum { start, value, dot, type, attribute, other } = .start,
 
-    /// Brackets open in this line, and how many were as its attributes began.
+    /// Brackets open on this line, and when its attributes began.
     open: u32 = 0,
     attributes: ?u32 = null,
 
     /// The line ended in `\`, so a string continues.
     escaped_end: bool = false,
 
-    /// The last word was `code`, or a language's name with its code after it.
+    /// The last word was `code`, or a language's name before its code.
     said_code: bool = false,
     names: ??*const Language = null,
 
-    /// It's past the brace that starts code, in this.
+    /// The language whose opening brace was just passed.
     begins: ??*const Language = null,
 
-    /// The state for the next line. Anything that ends with its line is closed, along with what's in it.
+    /// Closes what ends with the line, and all inside it.
     fn over(s: *Scanner) State {
         for (s.state.all[0..s.state.len], 0..) |i, n| {
             if (i.what != .string or i.text.?.lines or s.escaped_end) continue;
@@ -151,7 +151,7 @@ const Scanner = struct {
         return s.text[s.at..];
     }
 
-    /// Scans to the end of a string or comment, or past an escape or the start of code in it.
+    /// Up to its end, an escape, or code in it.
     fn inside(s: *Scanner, in: *Inside) error{OutOfMemory}!void {
         const kind: Kind = if (in.what == .comment) .comment else .string;
         const t = s.rest();
@@ -284,7 +284,7 @@ const Scanner = struct {
         if (closes(c)) {
             if (s.attributes == s.open) {
                 s.attributes = null;
-                // What they're on is next, as at a line's start
+                // What they apply to is next
                 s.before = .other;
             }
             s.open -|= 1;
@@ -309,7 +309,6 @@ fn startsPast(t: []const u8, what: []const u8) bool {
     return std.mem.startsWith(u8, std.mem.trimStart(u8, t, " \t"), what);
 }
 
-/// How long what starts `x` is, or null if it's not at `t`.
 fn beginLen(x: *const Text, t: []const u8) ?usize {
     const fill = x.fill orelse return if (std.mem.startsWith(u8, t, x.begin)) x.begin.len else null;
     const last = x.begin.len - 1;
@@ -325,7 +324,7 @@ fn endLen(x: *const Text, count: u32, t: []const u8) ?usize {
     return if (n == count and std.mem.startsWith(u8, t[1 + n ..], end[1..])) n + end.len else null;
 }
 
-/// All of a string that ends in its line.
+/// Null if it doesn't end on this line.
 fn quotedLen(x: *const Text, t: []const u8) ?usize {
     var i = x.begin.len;
     while (i < t.len) : (i += 1) {
@@ -355,7 +354,7 @@ fn numberLen(t: []const u8) usize {
     return i;
 }
 
-/// A `\` and the character after it.
+/// With the character after the `\`.
 fn escapeLen(t: []const u8) usize {
     if (t.len < 2) return 1;
     const most: usize, const digits: []const u8 = switch (t[1]) {
@@ -366,12 +365,12 @@ fn escapeLen(t: []const u8) usize {
     };
     var i: usize = 2;
     while (i < t.len and i < most and std.mem.findScalar(u8, digits, t[i]) != null) i += 1;
-    // The whole character, if it's more than a byte
+    // The whole character
     while (i < t.len and t[i] & 0xc0 == 0x80) i += 1;
     return i;
 }
 
-/// `/a[/]b/g`, or null if it's a slash to divide by.
+/// Like `/a[/]b/g`, or null if it divides.
 fn regexLen(t: []const u8) ?usize {
     var i: usize = 1;
     var set = false;
@@ -385,7 +384,7 @@ fn regexLen(t: []const u8) ?usize {
     return null;
 }
 
-/// What's after `<int, List<T>>`, if that's next.
+/// Past type arguments like `<int, List<T>>`, if they're next.
 fn pastTypes(next: []const u8) []const u8 {
     if (next.len == 0 or next[0] != '<') return next;
     var open: usize = 0;
@@ -401,7 +400,7 @@ fn pastTypes(next: []const u8) []const u8 {
     return next;
 }
 
-/// It's a type if it has type arguments or a name after it.
+/// If type arguments or a name follow.
 fn isTypeBefore(next: []const u8) bool {
     if (next.len == 0) return false;
     return switch (next[0]) {
@@ -415,7 +414,7 @@ fn isTypeBefore(next: []const u8) bool {
 const tests = struct {
     const testing = std.testing;
 
-    /// Checks each of `text`'s lines comes to the letters under it, one for each kind.
+    /// Checks each line's kinds against the letters under it.
     fn expect(path: []const u8, comptime text: []const u8) !void {
         const letters = "._\"en#koTf@,";
         const a = testing.allocator;

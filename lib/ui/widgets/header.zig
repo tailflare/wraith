@@ -9,14 +9,14 @@ const Rect = paint.Rect;
 const fade = paint.fade;
 const mix = paint.mix;
 
-/// Their height, in a bar that's `frame.high`.
+/// In a title bar `frame.high` tall.
 pub const header_h = 33;
 
 pub fn menuNameWidth(w: *const Widgets, label: []const u8) f32 {
     return @ceil(w.strong(15).width(label)) + 18;
 }
 
-/// The name of a menu, which can be `open`. Returns true when the mouse goes down on it.
+/// True when the mouse goes down on it.
 pub fn menuName(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, tone: Ui.Tone, open: bool) bool {
     const t = &w.theme.colors;
     const s = item(w, id, r, false);
@@ -31,7 +31,6 @@ pub fn menuName(w: *Widgets, id: [*:0]const u8, r: Rect, label: []const u8, tone
     return pressed;
 }
 
-/// A clickable icon, lit while it's `on`.
 pub fn headerButton(w: *Widgets, id: [*:0]const u8, r: Rect, mark: []const u8, on: bool) bool {
     const t = &w.theme.colors;
     const s = item(w, id, r, on);
@@ -54,7 +53,6 @@ pub fn headerTabsWidth(w: *const Widgets, labels: []const [:0]const u8) f32 {
     return sum;
 }
 
-/// Returns a clicked one.
 pub fn headerTabs(w: *Widgets, id: [*:0]const u8, r: Rect, labels: []const [:0]const u8, picked: usize) ?usize {
     const t = &w.theme.colors;
     c.ImGui_PushID(id);
@@ -77,7 +75,7 @@ pub fn headerTabs(w: *Widgets, id: [*:0]const u8, r: Rect, labels: []const [:0]c
     return out;
 }
 
-/// The space around it drags the window, so the cursor looks the same on both
+/// Uses the normal cursor, like the title bar
 fn item(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool) Widgets.State {
     const s = w.item(id, r, on);
     if (s.entered != null) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_Arrow);

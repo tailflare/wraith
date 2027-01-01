@@ -1,4 +1,4 @@
-//! Keys and icons in text: `[[key:Ctrl+F8]]` and `[[icon:ghost]]`. What isn't one is text like the rest.
+//! Keys and icons in text, like `[[key:Ctrl+F8]]` and `[[icon:ghost]]`. The rest stays text.
 
 const std = @import("std");
 const keys = @import("lib_view").keys;
@@ -8,11 +8,11 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 pub const Mark = struct {
     what: union(enum) { key: Ui.Chord, icon: u16 },
 
-    /// All of it, with its brackets.
+    /// Includes its brackets.
     len: usize,
 };
 
-/// The one `text` starts with.
+/// At the start of `text`.
 pub fn first(text: []const u8) ?Mark {
     if (!std.mem.startsWith(u8, text, "[[")) return null;
     const end = std.mem.find(u8, text, "]]") orelse return null;

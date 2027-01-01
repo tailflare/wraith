@@ -1,4 +1,4 @@
-//! A table in a panel: its rows, built as they come into view, in the widget's columns.
+//! Builds rows as they come into view.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -11,17 +11,16 @@ const Table = @import("../widgets/Table.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Node = Tree.Node;
 
-/// Its state between frames.
 pub const State = struct {
     table: Table.State,
 
-    /// The picks its plugin's been told of.
+    /// The last selection version reported.
     told: u32 = 0,
 
-    /// The last it was asked to show.
+    /// Last asked to show.
     shown: std.ArrayList(u64) = .empty,
 
-    /// The row the mouse is on, as its plugin was last told.
+    /// As last reported.
     hovered: ?u64 = null,
 
     fn create(a: std.mem.Allocator) error{OutOfMemory}!*State {
@@ -103,7 +102,7 @@ pub fn paint(x: *Painting, n: *Node, r: Rect, v: *const Tree.Rowed) void {
     x.over = over;
     t.close();
     if (v.hovered.table != null and hovered != s.hovered) {
-        // Nothing's built for it, so nothing waits for that
+        // No build follows, so there's nothing to wait for
         _ = x.p.say(n.id, .{ .hovered = hovered }, false);
         s.hovered = hovered;
     }
@@ -134,7 +133,7 @@ fn takes(shapes: []const Table.Shape) bool {
     } else false;
 }
 
-/// The first text in `n` that isn't just an icon.
+/// The first that's more than an icon.
 fn named(n: *const Node) ?[]const u8 {
     if (n.what == .text) {
         const text = n.what.text;
@@ -147,7 +146,6 @@ fn named(n: *const Node) ?[]const u8 {
     return null;
 }
 
-/// Paints a row's contents, each in the next column.
 fn cells(x: *Painting, t: *Table, row: *Node, v: *const Tree.Rowed) void {
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(row.id))));
     defer c.ImGui_PopID();

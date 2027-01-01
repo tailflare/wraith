@@ -1,4 +1,4 @@
-//! The `Wraith.Ui.Editing` for an editor being built. Adds its handlers to the node.
+//! `Wraith.Ui.Editing` for an editor being built.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -7,7 +7,7 @@ const Tree = @import("Tree.zig");
 
 const EditorBuilder = @This();
 
-/// Null if it doesn't exist, so its handlers are dropped.
+/// Null drops its handlers.
 v: ?*Builder = null,
 
 n: *Tree.Node = undefined,

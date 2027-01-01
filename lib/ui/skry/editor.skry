@@ -1,25 +1,25 @@
 namespace Wraith.Ui;
 
-/// A range of bytes in a text. It can't start or end inside a character.
+/// In bytes. Can't split a character.
 struct TextRange { start: u32, end: u32 }
 
 enum MarkLevel { err, warn }
 
-/// A problem in part of a text, underlined, with a tooltip.
+/// A problem in a text, underlined, with a tooltip.
 struct Mark {
-    /// If it's empty, it covers the word there.
+    /// Empty covers the word there.
     range: TextRange,
 
     level: MarkLevel = err,
     message: string,
 }
 
-/// What the word being typed could be.
+/// A suggestion for the word being typed.
 struct Completion {
-    /// The text to insert, with its parent, like `Game.run` for `Game.r`.
+    /// Inserted, with its parent, like `Game.run` for `Game.r`.
     text: string,
 
-    /// Said after it, like its type.
+    /// Shown after it, like its type.
     detail: string = "",
 
     icon: string = "",
@@ -28,56 +28,56 @@ struct Completion {
 struct EditorOptions {
     text: string = "",
 
-    /// The language for highlighting, by name or file extension, like `js`. Plain if empty or unknown.
+    /// For highlighting, by name or file extension, like `js`. Plain if empty or unknown.
     language: string = "",
 
-    /// Shown while it's empty, with the keys and icons in it drawn, like `[[key:Enter]]`.
+    /// Shown while empty. Draws keys and icons, like `[[key:Enter]]`.
     hint: string = "",
 
-    /// Has line numbers, and room past its end, as a whole file does.
+    /// Line numbers, and room past its end.
     numbers: bool = false,
 
-    /// Read and copied, but not typed in.
+    /// Can still be copied.
     readOnly: bool = false,
 
-    /// The editor handles undo itself. If off, its owner does, like for files with history, and `Editing.changed` says what to group.
+    /// If off, the owner handles undo, like for files with history, and `Editing.changed` says what to group.
     undoes: bool = true,
 }
 
-/// Editable text with a caret and undo. Show it with `View.editor`, in one place at a time. Keeps its state between showings. Any thread.
+/// Editable text with a caret and undo. Show it with `View.editor`, in one place at a time. Keeps its state while hidden. Any thread.
 trait Editor: Skry.Owned {
     /// Valid until the next call.
     fn text() string;
 
-    /// Starts over, with nothing to undo, no marks and the caret at its end.
+    /// Clears undo and marks, with the caret at the end.
     fn set(text: string) void;
 
-    /// Like it was typed, so it can be undone. The caret and marks stay on the same text.
+    /// As if typed, so it can be undone. The caret and marks stay on their text.
     fn replace(range: TextRange, text: string) void;
 
     fn caret() u32;
     fn selection() TextRange;
 
-    /// Scrolled to, with the keyboard.
+    /// Scrolls to it and takes the keyboard.
     fn select(range: TextRange) void;
 
-    /// Replaces the old ones. They move with the text as it's edited.
+    /// Replaces the old marks. Edits move them with the text.
     fn mark(marks: []const Mark) void;
 
     fn setLanguage(language: string) void;
 }
 
-/// Handlers for an editor. Valid until the build it's made in returns.
+/// Handlers for an editor. Only valid until the build returns.
 trait Editing {
-    /// Called when the player changes the text. `goesOn` is true if it continues the last change, like a run of typing, and should undo with it.
+    /// The player changed the text. `goesOn` if it continues the last change, like typing, and should undo with it.
     fn changed(run: fn(goesOn: bool) void) void;
 
-    /// Called on Enter with the text. Return true if it was used, or false for a new line. Shift+Enter is always a new line.
+    /// Enter was pressed. Return true if you used it, false for a new line. Shift+Enter is always a new line.
     fn entered(run: fn(text: string) bool) void;
 
-    /// Called with -1 for Up on the first line and 1 for Down on the last. For going through a history.
+    /// -1 for Up on the first line, 1 for Down on the last, like for a history.
     fn stepped(run: fn(by: i32) void) void;
 
-    /// Provides completions for the word at `caret`, best first. Called while typing and on Ctrl+Space.
+    /// Completions for the word at `caret`, best first. Called while typing and on Ctrl+Space.
     fn completes(ask: fn(text: string, caret: u32) Skry.Promise<[]Completion>) void;
 }

@@ -1,4 +1,4 @@
-//! Brand logos from Simple Icons (CC0), by name, for `fonts/SimpleIcons.ttf`, which only has these. To add one, get its codepoint from simple-icons-font's CSS and subset the font again. `wraith` is `shared/resources/mark.svg`, in `fonts/Wraith.ttf`.
+//! Brand logos from Simple Icons (CC0), by name. To add one, get its codepoint from simple-icons-font's CSS and subset `fonts/SimpleIcons.ttf` again. `wraith` is `shared/resources/mark.svg`, in `fonts/Wraith.ttf`.
 
 const icons = @import("icons.zig");
 

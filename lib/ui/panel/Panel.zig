@@ -1,4 +1,4 @@
-//! A panel built with `Wraith.Ui.View`. `run` builds it and calls handlers on the plugin's side, and `show` draws it on the drawing thread. They only wait for each other to swap in a new build.
+//! `run` builds it and calls handlers on the plugin's side. `show` draws it on the drawing thread. They only wait to swap in a new build.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -16,11 +16,10 @@ const Menu = @import("../widgets/Menu.zig");
 const Tools = @import("../widgets/Tools.zig");
 const Id = Tree.Id;
 
-/// Has the commands of something else in the menu `ui` is for.
+/// Adds another source's commands to `ui`'s menu.
 pub const addCommands = @import("Builder.zig").addCommands;
 pub const addTabs = @import("Builder.zig").addTabs;
 
-/// One thing in a panel, as described.
 pub const Node = Tree.Node;
 
 const log = std.log.scoped(.ui);
@@ -31,23 +30,23 @@ pub const Options = struct {
     /// Any thread's.
     a: std.mem.Allocator,
 
-    /// Describes it. Dropped with the panel.
+    /// Dropped with the panel.
     build: Tree.Build,
 
     wake: Wake,
 
-    /// The margin around its contents, which scrolls with them.
+    /// Scrolls with the contents.
     padding: Vec2f = .zero,
 
     look: Tree.Look = .usual,
 
-    /// Whoever shows it has its corner and commands, with `corner` and `commands`.
+    /// Whoever shows it also shows `corner` and `commands`.
     docked: bool = false,
 
     open: bool = true,
 };
 
-/// Called as `run` has something to do, on any thread. It's not to call into the panel.
+/// On any thread, when `run` has work. Must not call the panel.
 pub const Wake = struct {
     ctx: *anyopaque,
     func: *const fn (ctx: *anyopaque) void,
@@ -75,31 +74,31 @@ lock: os.sync.Mutex = .{},
 
 tree: ?*Tree = null,
 
-/// What `show` has for `run`, in order, and how many there have been.
+/// From `show` to `run`, in order, and how many ever.
 said: std.ArrayList(Said) = .empty,
 count: u64 = 0,
 
-/// The options from the last one that asked when opened. Guarded by `lock`.
+/// Choices of the last `find` opened. Guarded by `lock`.
 found: ?Found = null,
 
 /// The last report handled before `tree` was built.
 answered: u64 = 0,
 
-// `run`'s
+// For `run`
 
 heard: u64 = 0,
 from: Tree.Maker,
 busy: std.ArrayList(Busy) = .empty,
 asked: std.ArrayList(Asked) = .empty,
 
-// `show`'s
+// For `show`
 
 laid: Laid,
 
-/// Whether the number a handler is getting was dragged rather than typed. One for every panel, as there's one player.
+/// A handler's number was dragged, not typed. For all panels, as there's one player.
 pub var dragged: os.atomic.Value(bool) = .init(false);
 
-/// Something the player did, or that scrolled into view.
+/// By the player, or as something scrolled into view.
 pub const Said = struct {
     n: u64,
     id: Id,
@@ -112,12 +111,12 @@ pub const Said = struct {
         value: f64,
         picked: u32,
 
-        /// A tab was dragged off the others.
+        /// Dragged off the others.
         torn: u32,
 
         number: f64,
 
-        /// The first number's new value. If `typed`, the others get the same value, or else they move by the same amount.
+        /// If `typed`, the others get `first` too, else they move as much.
         several: struct { first: f64, typed: bool },
 
         color: Color,
@@ -126,39 +125,38 @@ pub const Said = struct {
         lit: u64,
         taken: Ui.FinderPick,
 
-        /// The chosen value.
         choice: i64,
 
-        /// It opened and needs its options.
+        /// A `find` opened, and needs its choices.
         asked,
 
-        /// The panel's allocator's, as `keys` are.
+        shut,
+
+        /// In the panel's allocator, like `keys`.
         text: []const u8,
 
-        /// With Enter, likewise.
+        /// By Enter. Allocated like `text`.
         entered: []const u8,
 
-        /// A field or an aside is done, by Escape or not.
+        /// A field or aside closed. True by Escape.
         done: bool,
 
-        /// An editor's text changed: which one, and whether it continues the last change.
+        /// An editor's text. True if it continues the last change.
         typed: bool,
 
-        /// Enter was pressed here in an editor, with this text.
+        /// Enter in an editor, with its text.
         ran: struct { at: u32, text: []const u8 },
 
-        /// Up or Down was pressed at an end of it.
+        /// -1 up from an editor's first line, 1 down from its last.
         stepped: i32,
 
-        /// What the word at its caret could be is wanted.
         completing,
 
-        /// Every selected row of a table.
+        /// A table's selection.
         keys: []const u64,
 
         sorted: Ui.Sort,
 
-        /// The row the mouse is on now.
         hovered: ?u64,
 
         opened: u64,
@@ -200,7 +198,7 @@ const Busy = struct { id: Id, done: Skry.Done };
 
 const Completions = Skry.Promise(skry.Slice(Ui.Completion));
 
-/// Completions requested for an editor, which this holds a reference to, at this change count.
+/// At this change count. Holds the editor.
 const Asked = struct {
     of: *Editor,
     changes: u32,
@@ -212,7 +210,7 @@ const Asked = struct {
     }
 };
 
-/// What an action's promise signals when it's done, which can be after the panel is gone.
+/// An action's promise settled, maybe after the panel is gone.
 const Bell = struct {
     a: std.mem.Allocator,
     refs: os.atomic.RefCount(u32) = .init(1),
@@ -240,7 +238,7 @@ pub fn create(options: Options) error{OutOfMemory}!*Panel {
     return p;
 }
 
-/// Call when neither side uses it.
+/// Once neither side uses it.
 pub fn destroy(p: *Panel) void {
     p.bell.lock.lock();
     p.bell.wake = null;
@@ -259,26 +257,26 @@ pub fn destroy(p: *Panel) void {
     p.a.destroy(p);
 }
 
-/// What it shows has changed. Any thread.
+/// Rebuilds it. Any thread.
 pub fn changed(p: *Panel) void {
     if (!p.due.swap(true, .acq_rel) and p.open.load(.acquire)) p.bell.ring();
 }
 
-/// It's shown from its top again, once it's built again. Any thread.
+/// After the next build. Any thread.
 pub fn toTop(p: *Panel) void {
     p.top.store(true, .release);
 }
 
-/// A closed panel frees its description, but remembers what's folded, and isn't built. Any thread.
+/// Closed, it frees its tree and isn't built, but remembers what's folded. Any thread.
 pub fn setOpen(p: *Panel, open: bool) void {
-    // Set due first, or a run already in progress could build it in between
+    // First, as a run in progress could build in between
     if (open and !p.open.load(.acquire)) p.due.store(true, .release);
     if (p.open.swap(open, .acq_rel) != open) p.bell.ring();
 }
 
 // The plugin's side
 
-/// Builds it and calls its handlers, until there's nothing left to do.
+/// Until there's nothing left to do.
 pub fn run(p: *Panel) void {
     while (true) {
         p.finish();
@@ -327,7 +325,6 @@ fn rebuild(p: *Panel) void {
     if (old) |t| t.destroy();
 }
 
-/// Swaps in a part of the tree.
 fn replace(p: *Panel, n: *Tree.Node, made: *Tree, span: ?Tree.Span) void {
     p.lock.lock();
     const part = Tree.partOf(n);
@@ -339,7 +336,7 @@ fn replace(p: *Panel, n: *Tree.Node, made: *Tree, span: ?Tree.Span) void {
     if (old) |t| t.destroy();
 }
 
-/// Passes a report to the same thing in the newest description, if it still exists.
+/// To the same item in the newest tree, if it exists.
 fn told(p: *Panel, said: Said) void {
     const n = (p.tree orelse return).find(said.id) orelse return;
     switch (said.what) {
@@ -356,6 +353,7 @@ fn told(p: *Panel, said: Said) void {
             p.from.rows.put(p.a, n.id, wanted) catch {};
             return;
         },
+        .shut => return Tree.forgetRows(&p.from, n),
         .asked => return if (n.what == .find) p.ask(n.id, n.what.find.choices) catch log.err("Out of memory for the choices", .{}),
         else => {},
     }
@@ -429,7 +427,7 @@ fn ask(p: *Panel, id: Id, choices: Tree.Given("find", 4)) error{OutOfMemory}!voi
     const a = f.arena.allocator();
     const given = choices.call(.{});
     const all = try a.alloc(Tree.Choice, given.len);
-    for (all, given) |*to, *one| to.* = .{ .value = one.value, .label = try a.dupeSentinel(u8, one.label.slice(), 0) };
+    for (all, given) |*to, *one| to.* = .{ .value = one.value, .label = try a.dupeSentinel(u8, one.label.slice(), 0), .note = if (one.note.optional()) |note| try a.dupeSentinel(u8, note, 0) else null };
     f.all = all;
     p.lock.lock();
     const old = p.found;
@@ -438,7 +436,7 @@ fn ask(p: *Panel, id: Id, choices: Tree.Given("find", 4)) error{OutOfMemory}!voi
     if (old) |o| o.arena.deinit();
 }
 
-/// Asks for completions of the word in `e`, replacing its last question.
+/// Cancels the editor's last request.
 fn complete(p: *Panel, e: *Editor, asks: Tree.GivenIn(Ui.Editing, "completes", 1)) error{OutOfMemory}!void {
     for (p.asked.items, 0..) |x, i| if (x.of == e) {
         x.cancel();
@@ -461,7 +459,7 @@ fn complete(p: *Panel, e: *Editor, asks: Tree.GivenIn(Ui.Editing, "completes", 1
     promise.then(.owned(p.bell, Bell.ring, Bell.release), .none);
 }
 
-/// Gives editors the results they asked for, unless they've changed since.
+/// Unless their text changed since.
 fn answer(p: *Panel) void {
     var i: usize = 0;
     while (i < p.asked.items.len) {
@@ -501,7 +499,7 @@ fn start(p: *Panel, id: Id, run_: anytype) void {
     done.then(.owned(p.bell, Bell.ring, Bell.release), .none);
 }
 
-/// Drops finished actions, then rebuilds their panels.
+/// Drops finished actions, and rebuilds.
 fn finish(p: *Panel) void {
     var i: usize = 0;
     while (i < p.busy.items.len) {
@@ -519,7 +517,7 @@ fn finish(p: *Panel) void {
 
 // The side that draws
 
-/// Paints it in `r` of the current window, in a frame of `w`'s.
+/// In `r` of the current window, in a frame of `w`.
 pub fn show(p: *Panel, w: *Widgets, r: Rect) void {
     p.lock.lock();
     const before = p.count;
@@ -529,7 +527,7 @@ pub fn show(p: *Panel, w: *Widgets, r: Rect) void {
     if (more) p.bell.ring();
 }
 
-/// Paints its corner among `t`, where it's docked. Before it's shown.
+/// If docked, among `t`. Before `show`.
 pub fn corner(p: *Panel, t: *Tools) void {
     p.lock.lock();
     const before = p.count;
@@ -539,7 +537,7 @@ pub fn corner(p: *Panel, t: *Tools) void {
     if (more) p.bell.ring();
 }
 
-/// For a docked one: the commands of what's focused in it, then the panel's.
+/// If docked: the focused control's, then the panel's.
 pub fn commands(p: *Panel, m: *Menu) void {
     p.lock.lock();
     const before = p.count;
@@ -549,7 +547,7 @@ pub fn commands(p: *Panel, m: *Menu) void {
     if (more) p.bell.ring();
 }
 
-/// While docked, runs its commands when their shortcuts are pressed, wherever the focus is. Skips the ones on rows.
+/// If docked, by shortcut wherever the focus is. Skips commands on rows.
 pub fn hear(p: *Panel, w: *Widgets) void {
     p.lock.lock();
     const before = p.count;
@@ -559,14 +557,14 @@ pub fn hear(p: *Panel, w: *Widgets) void {
     if (more) p.bell.ring();
 }
 
-/// Its height when `wide` wide. 0 if it's empty.
+/// At width `wide`. 0 if empty.
 pub fn height(p: *Panel, w: *const Widgets, wide: f32) f32 {
     p.lock.lock();
     defer p.lock.unlock();
     return p.laid.height(p, w, wide);
 }
 
-/// For a title bar, the areas that take the mouse, as last drawn, in order. Drawing thread only.
+/// Where a title bar uses the mouse, as last drawn. Drawing thread only.
 pub fn taken(p: *const Panel) []const Rect {
     return p.laid.taken.items;
 }
@@ -585,14 +583,14 @@ fn colored(p: *Panel, x: @FieldType(Tree.What, "color"), one: Color) void {
     if (x.changed.table != null) x.changed.call(.{to});
 }
 
-/// Queues it for `run`. Call with `lock` held. Returns its number, or null if out of memory.
+/// For `run`. Call with `lock` held. Returns its number, or null if out of memory.
 pub fn say(p: *Panel, id: Id, what: Said.What, is_dragged: bool) ?u64 {
     var copy = what.copy(p.a) catch return null;
-    // For dragging, choosing or typing, only the last matters
+    // Only the last matters
     if (p.said.items.len > 0 and (what == .value or what == .number or what == .several or what == .color or what == .text or what == .typed or what == .completing or what == .keys or what == .hovered)) {
         const last = &p.said.items[p.said.items.len - 1];
         if (last.id == id and last.dragged == is_dragged and std.meta.activeTag(last.what) == std.meta.activeTag(what)) {
-            // Merged ones only follow what's before them if the first does
+            // Continues only if the first did
             if (what == .typed and !last.what.typed) copy.typed = false;
             last.what.free(p.a);
             p.said.items.len -= 1;

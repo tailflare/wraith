@@ -1,4 +1,4 @@
-//! Which row is highlighted, moved with Up and Down while typing in another box. Used by dropdown lists and finders.
+//! The highlighted row under a search box, moved with Up and Down.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -9,15 +9,14 @@ const Lit = @This();
 
 at: usize = 0,
 
-/// It's to be in view.
 reveal: bool = false,
 
-/// Call after the box, which then uses these keys, so the keyboard doesn't move away.
+/// Stops the arrow keys from moving focus. Call after the text box.
 pub fn claim() void {
     for ([_]c.ImGuiKey{ c.ImGuiKey_DownArrow, c.ImGuiKey_UpArrow, c.ImGuiKey_PageDown, c.ImGuiKey_PageUp }) |key| _ = c.ImGui_SetItemKeyOwner(key);
 }
 
-/// Of `n` rows of `row_h`, `high` of which is seen. True as Enter's pressed.
+/// For `n` rows of `row_h`, with `high` visible. True on Enter.
 pub fn keys(l: *Lit, n: usize, high: f32, row_h: f32) bool {
     const page: usize = @trunc(@max(high / row_h - 1, 1));
     const was = l.at;
@@ -31,7 +30,7 @@ pub fn keys(l: *Lit, n: usize, high: f32, row_h: f32) bool {
 
 pub const Row = struct { i: usize, r: Rect, over: bool, clicked: bool };
 
-/// The visible rows of `n` in `r`, with the first of all at `top`. Call inside the scroll area.
+/// The visible rows of `n`, the first at `top`. Call inside the scroll area.
 pub fn rows(l: *Lit, w: *Widgets, r: Rect, top: f32, n: usize, row_h: f32) Rows {
     const down = r.y - top;
     if (l.reveal) {
@@ -52,7 +51,7 @@ pub const Rows = struct {
     end: usize,
     within: bool = false,
 
-    /// Each has its own ID until the next. Call until it returns null.
+    /// Each row has its own ID until the next.
     pub fn next(s: *Rows) ?Row {
         if (s.within) c.ImGui_PopID();
         s.within = s.i < s.end;

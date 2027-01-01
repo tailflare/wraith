@@ -1,16 +1,14 @@
-//! Converts a panel's nodes to the widgets' styles.
-
 const Tree = @import("Tree.zig");
 const Widgets = @import("../widgets/Widgets.zig");
 const paint = @import("../draw/paint.zig");
 const Node = Tree.Node;
 
-/// The gap above a section's contents, and between things side by side.
+/// Above a section's contents, and between things side by side.
 pub const gap = 10;
 
 pub const card_edge = 16;
 
-/// Beside what scrolls, for its bar.
+/// Beside scrolling content.
 pub const bar = 12;
 
 pub fn style(w: *const Widgets, n: *const Node) paint.Style {
@@ -39,7 +37,6 @@ fn unmarked(w: *const Widgets, n: *const Node) paint.Style {
     };
 }
 
-/// Its tone's colour, null for one with none.
 pub fn tint(w: *const Widgets, n: *const Node) ?paint.Color {
     const t = &w.theme.colors;
     return switch (n.tone) {

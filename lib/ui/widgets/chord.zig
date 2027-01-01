@@ -1,4 +1,4 @@
-//! A key that's set by pressing it, or typed with a Ctrl or Shift click.
+//! A shortcut, set by pressing it or typed with a Ctrl or Shift click.
 
 const c = @import("lib_imgui").c;
 const icon = @import("../draw/icon.zig");
@@ -11,7 +11,6 @@ const Rect = paint.Rect;
 const off_w = 24;
 const caps_h = 18;
 
-/// What one likes to have.
 pub const chord_w = 150;
 
 /// `now` is the current key, or empty. Returns the new one as text, valid for this frame. `tips` shows help on hover.
@@ -31,7 +30,7 @@ pub fn chord(w: *Widgets, id: [*:0]const u8, r: Rect, now: []const u8, tips: boo
     const drawn = if (has and !listening) keys.parse(now) else null;
     if (drawn) |one| {
         const wide = caps.width(&w.faces, one, caps_h);
-        // One that's wider than the box starts at its left
+        // Too wide keys start at the left
         _ = caps.draw(w.p, &w.faces, .{ .x = key.x + @max((key.w - wide) / 2, 4), .y = key.y + (key.h - caps_h) / 2 }, one, caps_h, colors.text);
     } else {
         const style = if (listening) w.body(13).in(colors.accentLight) else w.mono(12).in(if (has) colors.text else paint.mix(colors.mute, colors.text, s.hover));
@@ -49,12 +48,12 @@ pub fn chord(w: *Widgets, id: [*:0]const u8, r: Rect, now: []const u8, tips: boo
     return if (o.clicked) "" else heard;
 }
 
-/// Whether `id`'s takes the next key pressed, which only one does.
+/// Only one can wait for a key.
 pub fn takesKey(w: *const Widgets, id: [*:0]const u8) bool {
     return if (w.chords) |from| from.isListening(c.ImGui_GetID(id)) else false;
 }
 
-/// Starts taking a key, without a click.
+/// Starts without a click.
 pub fn takeKey(w: *const Widgets, id: [*:0]const u8) void {
     if (w.chords) |from| from.toggle(c.ImGui_GetID(id));
 }

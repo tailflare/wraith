@@ -5,7 +5,7 @@ const kit = @import("lib_ui");
 const rt = @import("skry_rt_zig");
 const W = @import("wraith").Wraith;
 
-/// `api` outlives it.
+/// `api` must outlive it.
 pub fn of(api: *const W.Api) kit.Surface.Clipboard {
     return .{ .ctx = @constCast(api), .get = pasted, .set = copy };
 }

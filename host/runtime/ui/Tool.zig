@@ -20,10 +20,10 @@ const Tool = @This();
 
 const log = std.log.scoped(.tool);
 
-/// For the system's fonts, read once.
+/// For reading the system's fonts once.
 const io = std.Io.Threaded.global_single_threaded.io();
 
-/// How long it waits between frames that can't be shown.
+/// Between frames that can't be shown.
 const unseen_ms = 30;
 
 pub const Options = struct {
@@ -31,21 +31,19 @@ pub const Options = struct {
 
     at: ToolThread.At = .{},
 
-    /// Its theme, until `draw` gives the widgets another.
     theme: kit.Theme,
 
     ctx: *anyopaque,
 
-    /// Its widgets, each frame, in no ImGui window yet.
+    /// No ImGui window is open yet.
     draw: *const fn (ctx: *anyopaque, tool: *Tool, s: *kit.Surface) void,
 
-    /// Who says where its windows outside its own are. With none, only menus are.
+    /// Places its other windows. With none, only menus get their own.
     places: ?Viewports.Places = null,
 
-    /// Called when it opens, closes, or gains or loses the focus.
     changed: *const fn (ctx: *anyopaque, state: kit.Ui.TileState) void,
 
-    /// Its last call. Its window's gone.
+    /// Called last, once the window is gone.
     end: *const fn (ctx: *anyopaque) void,
 };
 
@@ -53,17 +51,16 @@ a: std.mem.Allocator,
 api: W.Api,
 options: Options,
 
-/// `open` has set `thread`.
+/// `thread` is set.
 ready: os.atomic.Value(bool) = .init(false),
 
 thread: *ToolThread = undefined,
 
-/// Whoever opened it, and the window's.
+/// One for its opener, one for the window.
 refs: os.atomic.RefCount(u32) = .init(2),
 
 window: W.Window = .none,
 
-/// For choosing keys in it.
 picker: Picker,
 
 fonts: ?kit.fonts.System = null,
@@ -72,27 +69,26 @@ shown: ?kit.Shown = null,
 /// Valid while `shown` is set.
 viewports: Viewports = undefined,
 
-/// There's been a frame since `Viewports.after`.
+/// A frame was built since `Viewports.after`.
 framed: bool = false,
 
-/// Its last frame's there to show.
 drawn: bool = false,
 
-/// It can't be drawn, which has been logged.
+/// Drawing failed, which was logged.
 broken: bool = false,
 
 state: ?kit.Ui.TileState = null,
 
-/// The focus has gone since the last frame that was drawn.
+/// Since the last drawn frame.
 lost: bool = false,
 
-/// The surface's been told the mouse isn't on it.
+/// The surface was told the mouse left.
 away: bool = true,
 
 held: u8 = 0,
 typing: W.TextBox = .none,
 
-/// `close` it. `end` is called if it can't be, too.
+/// Call `close` when done. `end` is called on failure too.
 pub fn open(a: std.mem.Allocator, things: *Things, options: Options) !*Tool {
     const x = a.create(Tool) catch |err| {
         options.end(options.ctx);
@@ -108,7 +104,7 @@ pub fn open(a: std.mem.Allocator, things: *Things, options: Options) !*Tool {
     return x;
 }
 
-/// In a task. `end` is called before it returns.
+/// Call in a task. `end` is called before it returns.
 pub fn close(x: *Tool) void {
     x.thread.drop();
     x.release();
@@ -118,33 +114,33 @@ fn release(x: *Tool) void {
     if (x.refs.release()) x.a.destroy(x);
 }
 
-/// Opens it, at the front. Any thread.
+/// Brings it to the front. Any thread.
 pub fn focus(x: *Tool) void {
     if (x.ready.load(.acquire)) x.thread.focus();
 }
 
-/// Its next frame comes now, though it's minimized. Any thread.
+/// Its next frame comes now, even if minimized. Any thread.
 pub fn wake(x: *Tool) void {
     if (!x.ready.load(.acquire)) return;
     if (x.thread.main.isMinimized()) x.thread.focus() else x.thread.setOpen(true);
 }
 
-/// Closes its window, which stays to be opened again. Any thread.
+/// It can be opened again. Any thread.
 pub fn hide(x: *Tool) void {
     if (x.ready.load(.acquire)) x.thread.setOpen(false);
 }
 
-/// Its window, or one of its others, has the focus, as of this frame. Its own thread.
+/// As of this frame, for any of its windows. Its own thread only.
 pub fn isFocused(x: *const Tool) bool {
     return if (x.state) |s| s.focused else false;
 }
 
-/// The window of `viewport`, or null if it doesn't exist yet. Only on its own thread.
+/// Its own thread only.
 pub fn windowOf(x: *Tool, viewport: c.ImGuiID) ?W.Window {
     return if (viewport == 0) null else x.viewports.windowOf(viewport);
 }
 
-/// `r` of its frame, or in view if there's nothing there. In `draw`.
+/// `r`, moved into view if it's off every monitor. Call in `draw`.
 pub fn fitted(x: *const Tool, r: kit.paint.Rect) kit.paint.Rect {
     const at = x.viewports.screenRect(r);
     const to = native.fitted(x.a, at) catch return r;
@@ -164,7 +160,7 @@ pub fn attach(x: *Tool, window: W.Window) void {
 fn make(x: *Tool) !void {
     x.fonts = .open(io);
     x.shown = try .init(x.a, @fromBackingInt(@bitCast(x.window.handle())), .{ .system = &x.fonts.?, .theme = x.options.theme, .clipboard = clipboard.of(&x.api) });
-    // The cursor and the IME are Wraith's window's to set
+    // Wraith's window sets the cursor and the IME
     x.shown.?.follows = false;
     x.viewports = .{ .a = x.a, .windows = x.api.windows(), .surface = &x.shown.?.surface, .owner = .{
         .ctx = x,
@@ -176,15 +172,13 @@ fn make(x: *Tool) !void {
     x.viewports.start();
 }
 
-// For `viewports`
-
 fn of(ctx: *anyopaque) *Tool {
     return @ptrCast(@alignCast(ctx));
 }
 
 fn createWindow(ctx: *anyopaque, shape: W.WindowShape) W.Window {
     const x = of(ctx);
-    // `open` hasn't it yet
+    // `open` hasn't set `thread` yet
     if (!x.ready.load(.acquire)) return .none;
     return x.thread.window(shape);
 }
@@ -243,7 +237,7 @@ fn give(x: *Tool, control: Ui.Control, down: bool) void {
     given.control(&x.shown.?.surface, x.api.input(), control, down);
 }
 
-/// On the screen.
+/// `at` is in screen pixels.
 fn mouseAt(x: *Tool, at: math.Point) void {
     x.away = false;
     x.viewports.mouseAt(at);
@@ -268,7 +262,7 @@ pub fn frame(x: *Tool) void {
     x.viewports.before(.{ .handle = x.window.handle(), .each = .{ .x = scale, .y = scale }, .one = scale });
     x.follow();
     x.drawn = on.drawn(.{ .ctx = x, .func = paint });
-    // There's none while it's minimized
+    // No frame is built while minimized
     if (!x.framed) return;
     x.framed = false;
     x.viewports.after();
@@ -286,7 +280,7 @@ pub fn show(x: *Tool) void {
     if (!x.drawn or !x.shown.?.show()) os.thread.sleepMs(unseen_ms);
 }
 
-/// On their edges and title bars it's told nothing of the mouse, and as it leaves them.
+/// Edges and title bars send no mouse input, and leaving them doesn't either.
 fn follow(x: *Tool) void {
     if (x.held != 0) return;
     const windows = x.api.windows();
@@ -303,7 +297,6 @@ fn follow(x: *Tool) void {
 fn paint(ctx: *anyopaque, s: *kit.Surface) void {
     const x = of(ctx);
     x.framed = true;
-    // Clears the focus in it, so no text box looks active and no menu stays open
     if (x.lost) c.ImGui_SetWindowFocusStr(null);
     x.lost = false;
     x.picker.step();

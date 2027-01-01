@@ -10,7 +10,7 @@ const Item = struct { name: []const u8, value: []const u8 = "", depth: u32 = 0, 
 
 const Place = struct { at: usize, depth: u32 };
 
-/// In the order they're shown, each group's after it.
+/// In display order.
 var items = [_]Item{
     .{ .name = "Player", .group = true },
     .{ .name = "Health", .value = "87 / 100", .depth = 1 },
@@ -82,7 +82,7 @@ fn placeOf(i: usize, place: Table.Place) Place {
     };
 }
 
-/// Moves the selected rows and their contents to `to`.
+/// With everything in them.
 fn move(to: Place) void {
     var out: [items.len]Item = undefined;
     var moved: [items.len]Item = undefined;

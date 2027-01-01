@@ -8,23 +8,21 @@ struct DrawVertex {
     color: u32,
 }
 
-/// A gradient's colour, `at` from 0 to 1 along it.
+/// `at` is from 0 to 1 along a gradient.
 struct ColorStop { at: f32, color: u32 }
 
-/// The player's fonts, with Wraith's icons in each.
+/// The player's fonts, each with Wraith's icons.
 enum Font { text, code, heading, title }
 
 enum TextAlign { left, center, right }
 
-/// What happens to text longer than its room.
+/// For text longer than its room.
 enum TextFit {
-    /// It carries on past it.
     spill,
 
-    /// It's cut short, with an ellipsis.
+    /// With an ellipsis.
     cut,
 
-    /// Wrap to the next line.
     wrap,
 }
 
@@ -33,15 +31,15 @@ struct TextStyle {
     size: f32 = 14,
     color: u32 = 0xFFFFFFFF,
 
-    /// Added between letters.
+    /// Between letters.
     spacing: f32 = 0,
 
-    /// How far its light reaches, 0 for none.
+    /// How far its light reaches.
     glow: f32 = 0,
 
     glowColor: u32 = 0xFFFFFFFF,
 
-    /// The space for the text, used by `align` and `fit`. 0 means as wide as its longest line.
+    /// Width for `align` and `fit`. 0 for its longest line.
     room: f32 = 0,
 
     align: TextAlign = left,
@@ -51,7 +49,6 @@ struct TextStyle {
     marked: bool = false,
 }
 
-/// How Wraith's ghost looks.
 enum Ghost {
     color,
 
@@ -63,29 +60,29 @@ enum Ghost {
 struct Grab {
     hovered: bool,
 
-    /// It was pressed and not released yet, wherever the mouse is.
+    /// Until released, wherever the mouse is.
     held: bool,
 
     pressed: bool,
     released: bool,
 
-    /// Where it was pressed, and where the mouse is.
+    /// Where it was pressed, and where the mouse is now.
     from: Math.Vec2f,
     at: Math.Vec2f,
 }
 
 /// The mouse selecting in part of the drawing, like rows of text.
 struct Area {
-    /// Relative to the top left of the canvas.
+    /// From the canvas's top left.
     at: Math.Vec2f,
 
     over: bool,
 
-    /// The left button just went down on it, for the second time in a row if it's `doubled`.
+    /// The left button just went down on it. `doubled` if it's a double click.
     pressed: bool,
     doubled: bool,
 
-    /// The left button's been down since, wherever the mouse is.
+    /// The left button is still down, wherever the mouse is.
     held: bool,
 
     /// The right button just went down on it.
@@ -94,111 +91,111 @@ struct Area {
     shift: bool,
     ctrl: bool,
 
-    /// How far to scroll this frame, while the mouse is held near or past its top or bottom.
+    /// How far to scroll this frame, as the mouse is held near or past its top or bottom.
     edge: f32,
 
-    /// How many notches the wheel's turned over it, down positive.
+    /// Notches over it, down positive.
     wheel: f32,
 }
 
-/// An image to draw, until it's dropped. Anything already drawn with it stays until it's off the screen.
+/// An image to draw. Dropping it is safe while it's on screen.
 trait Picture: Skry.Owned {
     /// In pixels.
     fn size() Math.Vec2f;
 }
 
-/// Draws this frame, on top of what's there, and is only valid until the draw function returns. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`.
+/// Draws this frame, on top of what's there. Only valid until the draw function returns. Positions are from the top left, in pixels at 100% display scale. Colours are `0xRRGGBBAA`.
 trait Draw {
-    /// Half of its thickness either side.
+    /// Centered on its thickness.
     fn line(from: Math.Vec2f, to: Math.Vec2f, color: u32, thickness: f32) void;
 
-    /// One from each even point to the next, in one call.
+    /// One from each even point to the next.
     fn lines(points: []const Math.Vec2f, color: u32, thickness: f32) void;
 
     /// Through every point, and back to the first if `closed`.
     fn path(points: []const Math.Vec2f, color: u32, thickness: f32, closed: bool) void;
 
-    /// Filled, or only its line, inside its edge, if `thickness` isn't 0.
+    /// Filled, or a line inside its edge if `thickness` isn't 0.
     fn rect(at: Math.Vec2f, size: Math.Vec2f, color: u32, rounding: f32, thickness: f32) void;
 
-    /// A filled background that replaces what's under it, like for titles. As see-through as the window.
+    /// A background that replaces what's under it, like for titles. As see-through as the window.
     fn ground(at: Math.Vec2f, size: Math.Vec2f, color: u32) void;
 
-    /// As `rect`, around `at`.
+    /// Like `rect`, around `at`.
     fn circle(at: Math.Vec2f, radius: f32, color: u32, thickness: f32) void;
 
-    /// Filled. Its corners in order, either way round, its edges not crossing.
+    /// Filled. Corners go in order, either way round, and edges can't cross.
     fn shape(points: []const Math.Vec2f, color: u32) void;
 
-    /// Fills a convex shape with a gradient from `from` to `to`. `stops` are in order, and the end colours continue past them.
+    /// Fills a convex shape with a gradient. `stops` are in order, and the end colours continue past them.
     fn shade(points: []const Math.Vec2f, from: Math.Vec2f, to: Math.Vec2f, stops: []const ColorStop) void;
 
-    /// Light around a convex shape, fading out over `radius`.
+    /// Around a convex shape, fading over `radius`.
     fn glow(points: []const Math.Vec2f, color: u32, radius: f32) void;
 
-    /// Triangles, three of `indices` each, for anything else.
+    /// Triangles, three `indices` each.
     fn mesh(vertices: []const DrawVertex, indices: []const u32) void;
 
-    /// Draws a picture that fills the area, cropped to keep its shape. White leaves its colours alone, others tint it. `sharp` keeps hard pixels, for pixel art.
+    /// Fills the area, cropped to keep its shape. `color` tints it, white for none. `sharp` keeps hard pixels, for pixel art.
     fn picture(picture: Picture, at: Math.Vec2f, size: Math.Vec2f, color: u32, sharp: bool) void;
 
     /// Like `picture`, but clipped to a convex shape.
     fn pictureIn(points: []const Math.Vec2f, picture: Picture, at: Math.Vec2f, size: Math.Vec2f, color: u32, sharp: bool) void;
 
-    /// From its top left. Returns its size.
+    /// From the top left. Returns the size.
     fn text(at: Math.Vec2f, text: string, style: TextStyle) Math.Vec2f;
 
-    /// One of Wraith's icons by name, like `camera`, centered on `at`. Draws nothing if the name doesn't exist.
+    /// One of Wraith's icons by name, like `camera`, centered on `at`.
     fn icon(name: string, at: Math.Vec2f, size: f32, color: u32) void;
 
-    /// The size it would take, without drawing it.
+    /// The size `text` would take.
     fn measure(text: string, style: TextStyle) Math.Vec2f;
 
-    /// Part of this, with positions from its top left. Nothing it draws leaves it.
+    /// A part of this, clipped, with positions from its top left.
     fn within(at: Math.Vec2f, size: Math.Vec2f) Draw;
 
-    /// The same place, where each `id` given is another than it is here, or in one with another `id`.
+    /// The same place, with its `id`s separate from any outside.
     fn apart(id: u64) Draw;
 
-    /// The player's current theme colors.
+    /// The player's theme.
     fn colors() Colors;
 
-    /// The mouse is over this, or over the place around it if that's clickable.
+    /// The mouse is over this, or the clickable place around it.
     fn hovered() bool;
 
-    /// Makes a circle take the mouse. `id` must be unique here and stay the same each frame. Where some overlap, the nearest wins.
+    /// Makes a circle take the mouse. `id` must be unique here and the same each frame. The nearest wins.
     fn grab(id: u64, at: Math.Vec2f, radius: f32) Grab;
 
-    /// As `grab`, for a rectangle. Round ones and lines over it come first, then the last rectangle.
+    /// Like `grab`, for a rectangle. Circles and lines over it win, then the last rectangle.
     fn grabIn(id: u64, at: Math.Vec2f, size: Math.Vec2f) Grab;
 
-    /// As `grab`, for within `radius` of a line through `points`, like a gizmo's ring.
+    /// Like `grab`, within `radius` of a line through `points`, like a gizmo's ring.
     fn grabAlong(id: u64, points: []const Math.Vec2f, radius: f32) Grab;
 
-    /// Makes a rectangle where dragging selects, like rows or text. Anything drawn later on top gets the mouse first. `id` is as in `grab`.
+    /// A rectangle where dragging selects, like text. What's drawn later on top gets the mouse first. `id` is as in `grab`.
     fn area(id: u64, at: Math.Vec2f, size: Math.Vec2f) Area;
 
-    /// A scroll bar for something you scroll yourself: `page` of `all` is visible, from `first`. Returns where it's dragged to, or null. `id` is as in `grab`.
+    /// For something you scroll yourself: `page` of `all` is visible, from `first`. Returns where it's dragged to. `id` is as in `grab`.
     fn scrollbar(id: u64, at: Math.Vec2f, size: Math.Vec2f, first: f64, page: f64, all: f64) ?f64;
 
-    /// The panel this is in has the keyboard, and nothing's typed in elsewhere.
+    /// This panel has the keyboard, and nothing else is being typed in.
     fn focused() bool;
 
-    /// True if any of `keys` is pressed while `focused`, with no modifiers. Repeats while held. The keys don't do anything else.
+    /// One of `keys` is pressed while `focused`, without modifiers. Repeats while held. The keys do nothing else.
     fn pressed(keys: []const Chord) bool;
 
-    /// The text typed this frame while it's `focused`. Valid until it's drawn.
+    /// Text typed this frame while `focused`. Valid until it's drawn.
     fn typed() string;
 
-    /// Animates to `to` over `seconds` and returns the current value. Starts at `to`, and resets if skipped for a frame.
+    /// Animates to `to` over `seconds`. Starts at `to`, and resets if skipped for a frame.
     fn ease(id: u64, to: f32, seconds: f32) f32;
 
-    /// How many seconds this has been called every frame, from 0. `id` is as in `ease`.
+    /// Seconds this has been called every frame. `id` is as in `ease`.
     fn elapsed(id: u64) f32;
 
-    /// Wraith's ghost, `side` across and centered on `at`. It only floats if the player hasn't reduced motion.
+    /// Wraith's ghost, centered on `at`. `floats` does nothing with reduced motion.
     fn mascot(at: Math.Vec2f, side: f32, look: Ghost, floats: bool) void;
 
-    /// How many of the screen's pixels one of its own is.
+    /// Screen pixels per canvas pixel.
     fn pixelScale() f32;
 }

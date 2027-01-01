@@ -1,5 +1,3 @@
-//! The ghost, floating over its shadow.
-
 const std = @import("std");
 const paint = @import("../draw/paint.zig");
 const motion = @import("../draw/motion.zig");
@@ -10,26 +8,26 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const Vec2f = @import("lib_math").Vec2f;
 const Rect = paint.Rect;
 
-/// How long it takes to go up and down, in seconds.
+/// Seconds to float up and down.
 const period = 3;
 
-/// How far, as part of its side.
+/// A part of its side.
 const far = 0.03;
 
 const leans = std.math.degreesToRadians(1.5);
 
-/// The icon's size, as part of its side. It's 1.3 times as tall, so this makes it as tall as the picture's.
+/// A part of its side. The icon is 1.3 times as tall as wide, so this matches the picture.
 const icon_part = 0.725;
 
 pub const Pose = struct {
     look: Ui.Ghost = .color,
 
-    /// Never, while motion's reduced.
+    /// Never while motion is reduced.
     floats: bool = true,
     shadow: bool = true,
 };
 
-/// Around `at`, `side` across.
+/// Centered at `at`.
 pub fn mascot(w: *Widgets, at: Vec2f, side: f32, pose: Pose) void {
     const p = w.p;
     const moves = pose.floats and !motion.isReduced();
@@ -67,7 +65,7 @@ const tests = struct {
             surface.ui.mascot(.{ .x = 200, .y = 200 }, 180, .{ .look = look, .floats = false, .shadow = false });
             const drawn = items(surface.ui.p.list.VtxBuffer)[from.vertex..];
             try std.testing.expect(drawn.len > 0);
-            // A pixel over, as a picture's edge is smoothed
+            // A pixel more, as picture edges are smoothed
             for (drawn) |v| {
                 try std.testing.expect(@abs(v.pos.x - 200) <= 91);
                 try std.testing.expect(@abs(v.pos.y - 200) <= 91);

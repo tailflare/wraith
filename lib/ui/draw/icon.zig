@@ -1,11 +1,9 @@
-//! Icons by name.
-
 const std = @import("std");
 const icons = @import("icons.zig");
 const brands = @import("brands.zig");
 const prompts = @import("prompts.zig");
 
-/// By name, Lucide's, a brand's or a button's. Null if it's not one.
+/// Lucide's, a brand's or a button's.
 pub fn find(name: []const u8) ?u16 {
     if (name.len == 0) return null;
     inline for (.{ icons.all, brands.all, prompts.all }) |all| {
@@ -19,7 +17,7 @@ pub fn find(name: []const u8) ?u16 {
     return null;
 }
 
-/// Looks one up at compile time.
+/// At compile time.
 pub fn named(comptime name: []const u8) u16 {
     @setEvalBranchQuota(10_000);
     return comptime find(name) orelse @compileError("no icon named " ++ name);

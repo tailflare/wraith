@@ -21,7 +21,6 @@ pub const Arrange = @typeInfo(@TypeOf(W.Tool.mode)).@"fn".param_types[2].?;
 a: std.mem.Allocator,
 things: *Things,
 
-/// Its tool, once added.
 of: ?*Docked = null,
 
 label: []const u8 = "",
@@ -32,22 +31,22 @@ plan: ?*const Dock.Plan = null,
 dock: Dock,
 empty: ?Empty = null,
 
-/// Where a layout's put something it can't.
+/// Gets what a layout puts where it can't go.
 spare: Place,
 
-/// There wasn't the memory for all of it.
+/// Out of memory for some of it.
 short: bool = false,
 
-/// Its dock's `signature` as last saved.
+/// The dock's `signature` when last saved.
 signed: u64 = 0,
 
-/// What to show while no documents are open.
+/// Shown while no documents are open.
 const Empty = struct {
     build: Things.Callback(Build),
     view: *kit.Panel,
 };
 
-/// An empty one. Put it in its final place first.
+/// Needs its final address before use.
 pub fn init(a: std.mem.Allocator, things: *Things) Mode {
     return .{ .a = a, .things = things, .arena = .init(a), .dock = .init(a), .spare = undefined };
 }
@@ -71,13 +70,13 @@ pub fn create(a: std.mem.Allocator, things: *Things, label: []const u8) !*Mode {
     return m;
 }
 
-/// One that was created.
+/// Only for an allocated one.
 pub fn destroy(m: *Mode) void {
     m.deinit();
     m.a.destroy(m);
 }
 
-/// Its plugin's called to.
+/// Has the plugin make the plan.
 pub fn arrange(m: *Mode, how: Arrange) error{OutOfMemory}!void {
     var root: Place = .{ .of = m, .room = 1 };
     how.call(.{W.Layout.from(&root)});
@@ -85,12 +84,11 @@ pub fn arrange(m: *Mode, how: Arrange) error{OutOfMemory}!void {
     m.plan = try root.plan();
 }
 
-/// It says where `page` is.
 pub fn has(m: *const Mode, page: *const Dock.Page) bool {
     return if (m.plan) |p| p.nameOf(page) != null else false;
 }
 
-/// Puts `pages` as in `saved`, or in the plan, or all as tabs without one.
+/// Puts `pages` as in `saved`, or the plan, or as tabs without either.
 pub fn put(m: *Mode, pages: []const *Dock.Page, saved: ?*const Dock.Saved) error{OutOfMemory}!void {
     if (m.empty != null) m.dock.documents = .{ .ctx = m, .menu = menu, .empty = showEmpty };
     if (saved) |s| return m.dock.restore(s, m.plan, pages);
@@ -121,7 +119,7 @@ fn showEmpty(ctx: *anyopaque, w: *kit.Widgets, r: kit.paint.Rect) void {
     view.show(w, r);
 }
 
-/// A `Wraith.Layout`. The plugin's while it arranges.
+/// A `Wraith.Layout`, valid while the plugin arranges.
 pub const Place = struct {
     of: *Mode,
 
@@ -193,7 +191,7 @@ pub const Place = struct {
         p.put(.{ .plan = .{ .documents = ids } });
     }
 
-    /// Null if it's empty. If it has one thing, returns just that.
+    /// Null if it's empty. One thing alone is returned as itself.
     fn plan(p: *const Place) error{OutOfMemory}!?*const Dock.Plan {
         const a = p.of.arena.allocator();
         var made: [2]*const Dock.Plan = undefined;

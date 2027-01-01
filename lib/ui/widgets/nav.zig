@@ -1,5 +1,3 @@
-//! A list down the side.
-
 const std = @import("std");
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
@@ -8,16 +6,16 @@ const Rect = paint.Rect;
 const Shape = paint.Shape;
 const fade = paint.fade;
 
-/// On one, like how many there are.
+/// Like a count.
 pub const Badge = struct {
     text: []const u8,
     color: Color,
 
-    /// Only its outline, for what counts for less.
+    /// For less important badges.
     hollow: bool = false,
 };
 
-/// A sidebar list with the selected item filled in and an occasional sheen. `badges` go on the right.
+/// `badges` go on the right.
 pub fn nav(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool, label: []const u8, badges: []const Badge) bool {
     const t = &w.theme.colors;
     const s = w.item(id, r, on);
@@ -48,7 +46,7 @@ pub fn nav(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool, label: []const u8,
     return s.clicked;
 }
 
-/// Light across it, every 9 seconds.
+/// A light that crosses it every 9 seconds.
 fn sheen(w: *const Widgets, s: Shape, color: Color) void {
     const at: f32 = @floatCast(@mod(w.time, 9) / 1.8);
     if (at >= 1) return;

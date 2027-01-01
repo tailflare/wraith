@@ -1,4 +1,4 @@
-//! One picking: what it shows, and what the player's chosen so far. Whoever builds it makes every call. After each build, `answer` is set once it's done.
+//! A file picker. Call it all on one thread, and check `answer` after each build.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,39 +20,39 @@ pub const What = enum { open, save, folder };
 pub const Kind = struct {
     name: []const u8,
 
-    /// Without a dot. None for any file.
+    /// Without the dot. Empty for any file.
     extensions: []const []const u8 = &.{},
 };
 
-/// A folder beside the files, listed before the user's folders.
+/// In the side list, above the user's folders.
 pub const Place = struct { name: []const u8, icon: []const u8 = "folder", path: []const u8 };
 
 pub const Options = struct {
     what: What = .open,
 
-    /// None for any file.
+    /// Empty for any file.
     kinds: []const Kind = &.{},
 
-    /// Where it opens: a whole path, or only a file's name. Empty for the tag's last folder.
+    /// A full path, or only a file name. Empty for the tag's last folder.
     start: []const u8 = "",
 
-    /// Pickings with the same one open where the last was.
+    /// Pickers with the same one share a last folder.
     tag: []const u8 = "",
 
-    /// Where the tag's first one opens. Empty for Documents.
+    /// Where the tag first opens. Empty for Documents.
     folder: []const u8 = "",
 
     places: []const Place = &.{},
 
-    /// The file with the last folders, or null to remember none.
+    /// The file for last folders. Null to remember none.
     memory: ?[]const u8 = null,
 
-    /// How tall its files are.
+    /// Height of the file list.
     high: f32 = 340,
 };
 
 pub const Answer = struct {
-    /// Null if it's cancelled. Lasts as long as the picker.
+    /// Null if cancelled. Lasts as long as the picker.
     path: ?[]const u8,
 };
 
@@ -61,49 +61,49 @@ const Sorting = enum(u32) { name, modified, size };
 a: Allocator,
 arena: std.heap.ArenaAllocator,
 
-/// A build's memory, till the next.
+/// A build's memory, until the next.
 last: std.heap.ArenaAllocator,
 
-/// A row's, till the next.
+/// A row's, until the next.
 said: std.heap.ArenaAllocator,
 
 options: Options,
 reader: Reader,
 answer: ?Answer = null,
 
-/// What's shown, and its folder.
+/// The folder shown.
 found: ?*Reader.Found = null,
 
-/// What's at the side, and a key for each.
+/// The side list, with a key for each.
 places: std.ArrayList(Place) = .empty,
 place_keys: std.ArrayList(u64) = .empty,
 
-/// Which of its `entries` are shown, in order.
+/// Indices of the `entries` shown, in order.
 rows: std.ArrayList(u64) = .empty,
 
-/// The folder as it's typed, and the file's name.
+/// The folder and file name fields.
 at: Text = .{},
 name: Text = .{},
 search: Text = .{},
 kind: usize = 0,
 sort: Ui.Sort = .{ .column = 0 },
 
-/// The folder that's highlighted, by its place in `entries`.
+/// The highlighted one, as an index in `entries`.
 folder: ?u64 = null,
 
-/// The name of the new folder, while it's asked for.
+/// A new folder is being named.
 making: bool = false,
 new_name: Text = .{},
 
 /// Waiting for the reader.
 busy: bool = true,
 
-/// There's already a file at this path, so it's asked first.
+/// Already exists, so the player is asked.
 replacing: ?[]const u8 = null,
 
 problem: Text = .{},
 
-/// `options` are copied. `wake` is called on another thread, for another build.
+/// Copies `options`. Calls `wake` on another thread for another build.
 pub fn create(a: Allocator, options: Options, wake: Wake) error{ OutOfMemory, SystemResources }!*Picker {
     const p = try a.create(Picker);
     errdefer a.destroy(p);
@@ -114,7 +114,7 @@ pub fn create(a: Allocator, options: Options, wake: Wake) error{ OutOfMemory, Sy
     return p;
 }
 
-/// Not in one of its builds or handlers.
+/// Not from a build or handler.
 pub fn destroy(p: *Picker) void {
     const picked = if (p.answer) |x| x.path else null;
     p.reader.stop(if (picked) |path| if (p.options.what == .folder) path else std.fs.path.dirname(path) else null);
@@ -139,7 +139,7 @@ fn copyOf(a: Allocator, o: Options) error{OutOfMemory}!Options {
         to.* = .{ .name = try a.dupe(u8, k.name), .extensions = extensions };
         any = any or extensions.len == 0;
     }
-    // Any file can be opened, whatever it's called
+    // Any file can always be opened
     out.kinds = if (any or o.what != .open) kinds else try std.mem.concat(a, Kind, &.{ kinds, &.{.{ .name = "Any file" }} });
     const beside = try a.alloc(Place, o.places.len);
     for (beside, o.places) |*to, x| to.* = .{ .name = try a.dupe(u8, x.name), .icon = try a.dupe(u8, x.icon), .path = try a.dupe(u8, x.path) };
@@ -151,7 +151,6 @@ fn copyOf(a: Allocator, o: Options) error{OutOfMemory}!Options {
     return out;
 }
 
-/// What a window with it is called, if nothing else is said.
 pub fn titleOf(what: What) []const u8 {
     return switch (what) {
         .open => "OPEN A FILE",
@@ -174,12 +173,11 @@ fn tell(p: *Picker, text: []const u8) void {
     p.problem.set(p.a, text) catch p.problem.clear();
 }
 
-/// The folder that's shown.
 fn here(p: *const Picker) []const u8 {
     return if (p.found) |f| f.path else "";
 }
 
-/// `path` as it's typed: in quotes as Explorer copies it, with either slash, or from the folder that's shown.
+/// Takes quotes as Explorer copies them, either slash, and paths from the shown folder.
 fn whole(p: *Picker, a: Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
     const typed = std.mem.trim(u8, path, " \"");
     // A drive alone means that drive's current folder
@@ -273,7 +271,7 @@ fn enteredName(p: *Picker, _: []const u8) void {
     p.done();
 }
 
-/// Checks what's chosen, which answers once it's there.
+/// The reader checks it, then answers.
 fn done(p: *Picker) void {
     const a = p.last.allocator();
     if (p.options.what == .folder) {
@@ -286,7 +284,7 @@ fn done(p: *Picker) void {
     p.ask(if (p.options.what == .save) p.withExtension(a, path) catch |err| return p.fail(err) else path, .pick);
 }
 
-/// The kind's first, unless it has one of them.
+/// Adds the kind's first, unless it has one.
 fn withExtension(p: *const Picker, a: Allocator, path: []const u8) error{OutOfMemory}![]const u8 {
     if (p.kind >= p.options.kinds.len) return path;
     const k = p.options.kinds[p.kind];
@@ -335,7 +333,7 @@ fn follow(p: *Picker) error{OutOfMemory}!void {
             .folder => p.tell("That's a file. Pick a folder."),
         },
         .missing => {
-            // From the path's field too, as that's where a whole one's pasted
+            // Also from the folder field, where full paths get pasted
             if (p.options.what == .save and f.has_parent and std.fs.path.basename(f.path).len > 0) return p.give(if (f.why == .pick) f.path else try p.withExtension(p.last.allocator(), f.path));
             p.tell(try std.fmt.allocPrint(p.last.allocator(), "There's nothing at {s}", .{f.path}));
         },
@@ -343,7 +341,6 @@ fn follow(p: *Picker) error{OutOfMemory}!void {
     }
 }
 
-/// Which entries are shown, in order.
 fn arrange(p: *Picker) error{OutOfMemory}!void {
     p.rows.clearRetainingCapacity();
     const f = p.found orelse return;
@@ -359,7 +356,7 @@ fn arrange(p: *Picker) error{OutOfMemory}!void {
     std.mem.sort(u64, p.rows.items, p, before);
 }
 
-/// Folders first, whichever way they're sorted.
+/// Folders first, either way.
 fn before(p: *Picker, x: u64, y: u64) bool {
     const a = p.entryOf(x).?;
     const b = p.entryOf(y).?;
@@ -376,7 +373,7 @@ fn before(p: *Picker, x: u64, y: u64) bool {
 
 // What it shows
 
-/// All of it, in a dialog or a panel. Look at `answer` after.
+/// In a dialog or a panel. Check `answer` after.
 pub fn build(p: *Picker, ui: Ui.View) void {
     _ = p.last.reset(.retain_capacity);
     p.describe(p.last.allocator(), ui) catch ui.with(.{ .tone = .danger }).text("Out of memory.");
@@ -399,7 +396,7 @@ fn describe(p: *Picker, a: Allocator, ui: Ui.View) !void {
 
     const middle = ui.with(.{ .key = .from("middle"), .spacing = 12 }).row();
     try p.listPlaces(a, middle.with(.{ .key = .from("places"), .width = 170, .top = true }).column().scroll(p.options.high));
-    // Another folder's starts at its top
+    // Another folder starts at its top
     const files = middle.with(.{ .key = .from(p.here()), .grow = 1, .top = true }).column().scroll(p.options.high);
     const columns = [_]Ui.Column{ .{ .title = .from("Name"), .part = 0.58 }, .{ .title = .from("Changed"), .part = 0.26, .down = true }, .{ .title = .from("Size"), .part = 0.16, .@"align" = .right, .down = true } };
     const t = files.with(.{ .size = .small }).tableOf(columns[0..if (p.options.what == .folder) 2 else 3], @as([]const u64, p.rows.items), .init(p, row_));
@@ -432,7 +429,7 @@ fn describe(p: *Picker, a: Allocator, ui: Ui.View) !void {
     ends.with(.{ .key = .from("cancel") }).button("Cancel", .init(p, cancel));
 }
 
-/// The highlighted folder, or the one that's shown.
+/// The highlighted folder, else the shown one.
 fn folderPicked(p: *Picker, a: Allocator) ![]const u8 {
     const e = p.entryOf(p.folder orelse return p.here()) orelse return p.here();
     return p.whole(a, e.name);
@@ -499,7 +496,7 @@ fn row_(p: *Picker, ui: Ui.View, i: u64) void {
     ui.with(.{ .tone = .quiet }).text(if (e.is_folder) "" else lib_view.numbers.size(a, e.size) catch "");
 }
 
-/// Like `2026-12-22 16:05`, where the player is.
+/// Like `2026-12-22 16:05`.
 fn dateOf(a: Allocator, at: i64) error{OutOfMemory}![]const u8 {
     const seconds: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@max(@divFloor(os.time.localOf(@max(at, 0)), 1000), 0)) };
     const year = seconds.getEpochDay().calculateYearDay();
@@ -511,7 +508,7 @@ fn dateOf(a: Allocator, at: i64) error{OutOfMemory}![]const u8 {
 const tests = struct {
     const testing = std.testing;
 
-    /// A picker in a folder of a test's, without a UI.
+    /// In a test folder, without a UI.
     const Trial = struct {
         tmp: std.testing.TmpDir,
         dir: [:0]u8,
@@ -549,7 +546,7 @@ const tests = struct {
             t.woken.set();
         }
 
-        /// What a build does, once the reader's answered.
+        /// Waits, then does what a build does.
         fn next(t: *Trial) !void {
             try testing.expect(t.woken.wait(10_000));
             try t.p.follow();
@@ -595,7 +592,7 @@ const tests = struct {
         var t: Trial = undefined;
         try t.init(.{ .what = .save, .kinds = &.{.{ .name = "Pictures", .extensions = &.{ "png", "bmp" } }}, .start = "gone\\new" });
         defer t.deinit();
-        // The nearest folder there is, with the name
+        // The nearest folder that exists, with the name
         try testing.expectEqualStrings(t.dir, t.p.here());
         try testing.expectEqualStrings("new", t.p.name.get());
         t.p.typeName("ONE");

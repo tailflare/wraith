@@ -1,4 +1,4 @@
-//! The overlay demo's settings, as a panel: where its bar and toasts are, and toasts to see.
+//! The demo's settings: where the bar and toasts are.
 
 const std = @import("std");
 const kit = @import("lib_ui");
@@ -21,7 +21,7 @@ pub fn close() void {
     panel.destroy();
 }
 
-/// Both its sides are this thread's here.
+/// All on this thread.
 pub fn show(w: *kit.Widgets, r: kit.paint.Rect) void {
     panel.run();
     panel.show(w, r.inset(18));

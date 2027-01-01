@@ -1,4 +1,4 @@
-//! The folders picked from before, in a file every picker shares.
+//! Folders picked before, in a file all pickers share.
 
 const std = @import("std");
 
@@ -6,18 +6,16 @@ const Memory = @This();
 
 const Allocator = std.mem.Allocator;
 
-/// The last folder of each tag.
 last: []const Last = &.{},
 
-/// Whatever the tag, the newest first.
+/// Of every tag, newest first.
 recent: []const []const u8 = &.{},
 
 pub const Last = struct { tag: []const u8, folder: []const u8 };
 
-/// How many of `recent` are worth showing.
 const most_recent = 8;
 
-/// What's in the file at `path`, all in `a`. Empty if it's missing or damaged.
+/// In `a`. Empty if missing or damaged.
 pub fn read(a: Allocator, io: std.Io, path: []const u8) error{OutOfMemory}!Memory {
     const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else .{};
     return std.json.parseFromSliceLeaky(Memory, a, text, .{ .ignore_unknown_fields = true }) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else .{};
@@ -28,7 +26,7 @@ pub fn of(m: *const Memory, tag: []const u8) ?[]const u8 {
     return null;
 }
 
-/// With `folder` as the last of `tag`, sharing the rest with `m`.
+/// With `folder` as `tag`'s last. Shares the rest with `m`.
 pub fn with(m: *const Memory, a: Allocator, tag: []const u8, folder: []const u8) error{OutOfMemory}!Memory {
     var last: std.ArrayList(Last) = .empty;
     try last.append(a, .{ .tag = tag, .folder = folder });
@@ -39,7 +37,7 @@ pub fn with(m: *const Memory, a: Allocator, tag: []const u8, folder: []const u8)
     return .{ .last = last.items, .recent = recent.items };
 }
 
-/// Saves that `folder` was the last of `tag`, and leaves the other tags as they are.
+/// As `tag`'s last. Leaves other tags alone.
 pub fn save(a: Allocator, io: std.Io, path: []const u8, tag: []const u8, folder: []const u8) !void {
     const now = try (try read(a, io, path)).with(a, tag, folder);
     const text = try std.json.Stringify.valueAlloc(a, now, .{ .whitespace = .indent_2 });

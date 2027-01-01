@@ -1,4 +1,4 @@
-//! Paints a frame of a panel with the widgets, and reports what's done to it.
+//! Paints a frame, and reports what the player does.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -26,45 +26,45 @@ l: *Laid,
 p: *Panel,
 w: *Widgets,
 
-/// What can be seen of it, on the screen.
+/// What's visible, on screen.
 view: Rect,
 
-/// The mouse is on it, with nothing over it.
+/// The mouse is on it, and it isn't covered.
 over: bool,
 
-/// Whether the mouse is on the clickable place around what's being painted, if there's one.
+/// Whether the mouse is on the clickable place around. Null without one.
 within: ?bool = null,
 
-/// The place that what's being painted is in.
+/// The place being painted in.
 around: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
 /// The mouse is on something floating above it.
 covered: bool = false,
 
-/// The mouse is on some of it, with nothing over it.
+/// The mouse is on some of it, not covered.
 hit: bool = false,
 
-/// Escape was pressed in an editor that had no use for it, so it can be a command's.
+/// An editor didn't use Escape, so a command can.
 escaped: bool = false,
 
-/// A text box has asked for the keyboard this frame, so a table doesn't take it back.
+/// A text box wants the keyboard, so a table doesn't take it back.
 is_asking: bool = false,
 
-/// What has the commands of the table's row that has the keyboard, if one does.
+/// Has the focused table row's commands.
 row: ?*const Node = null,
 
-/// The innermost place with commands around what's being painted, except the panel itself.
+/// The innermost with commands, except the panel.
 place: ?*const Node = null,
 
 /// The innermost under the mouse with a tip, and with commands.
 tip: ?*const Node = null,
 menu: ?*const Node = null,
 
-/// Paints `n`, whose parent is at `from` on the screen.
+/// `from` is its parent's place on screen.
 pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
     if (n.what == .aside) return menus.aside(x, n, from.y);
     const r: Rect = .{ .x = from.x + n.at.x, .y = from.y + n.at.y, .w = n.at.w, .h = n.at.h };
-    // A bit past what's visible, so the keyboard can get there
+    // A bit further, so the keyboard can get there
     if (r.bottom() < x.view.y - 400 or r.y > x.view.bottom() + 400) return x.unseen(n);
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(n.id))));
     defer c.ImGui_PopID();
@@ -98,7 +98,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
     if (n.press) |p_| if (p_.enabled) {
         const s = x.w.press("press", r);
         x.within = s.over;
-        // Canvases in it can take the mouse from it
+        // Canvases in it can take the mouse
         if (s.clicked and x.w.canvases.grabs.hovered == null) x.say(p_, .clicked);
     }
     if (n.doubled) |twice| if (twice.enabled) {
@@ -132,6 +132,11 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
         },
         .popup => |v| {
             if (x.pressed(n, r, v.label)) _ = c.ImGui_OpenPopup("sheet", 0);
+            if (x.l.state(n.id)) |k| {
+                const is_open = c.ImGui_IsPopupOpen("sheet", 0);
+                if (k.sheet and !is_open) x.say(n, .shut);
+                k.sheet = is_open;
+            }
             menus.popup(x, n, r, v.width);
         },
         .split => {
@@ -221,7 +226,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
             if (v.part) |part| x.inside(&part.root, at);
             const now = x.w.time;
             if (k) |one| if (one.n <= x.p.answered) {
-                // From when it's first visible, as it was just built
+                // From when it's first visible
                 if (one.n == 0 and one.due == 0) one.due = now;
                 if (v.ms > 0 and now - one.due >= @as(f64, @floatFromInt(v.ms)) / 1000) {
                     one.due = now;
@@ -249,7 +254,7 @@ pub fn paint(x: *Painting, n: *Node, from: Vec2f) void {
     }
 }
 
-/// Whether what's in `r` is being typed over, in place of being shown.
+/// It's being typed over, instead of shown.
 fn typesOver(x: *Painting, n: *const Node, r: Rect) bool {
     const me = c.ImGui_GetID("typed over");
     if (x.w.isTyping(me)) {
@@ -258,13 +263,13 @@ fn typesOver(x: *Painting, n: *const Node, r: Rect) bool {
     }
     const mouse = c.ImGui_GetIO().*.MousePos;
     if (!Widgets.typesInstead() or !x.over or !r.has(.{ .x = mouse.x, .y = mouse.y })) return false;
-    // It's before what's in the place, so that isn't clicked
+    // Before the contents, so they don't get the click
     if (x.w.item("types", r, false).clicked) x.w.typeOver(me, n.what.typed.now);
     if (c.ImGui_IsItemHovered(0)) c.ImGui_SetMouseCursor(c.ImGuiMouseCursor_TextInput);
     return false;
 }
 
-/// The mouse does something there, so a title bar isn't moved by it.
+/// Uses the mouse, so dragging there doesn't move the window.
 fn takes(n: *const Node) bool {
     if (n.press != null or n.doubled != null or n.typed != null or n.tip.len > 0) return true;
     return switch (n.what) {
@@ -307,7 +312,7 @@ pub fn inside(x: *Painting, n: *const Node, at: Vec2f) void {
     }
 }
 
-/// Floating content is painted last, and takes the mouse where it is.
+/// Painted last, and takes the mouse where it is.
 fn covers(x: *Painting, n: *const Node, at: Vec2f) void {
     (Layout{ .l = x.l, .w = x.w }).placeOver(n);
     const mouse = c.ImGui_GetIO().*.MousePos;
@@ -339,38 +344,38 @@ fn placed(n: *const Node, at: Vec2f) Rect {
     return .{ .x = at.x + n.at.x, .y = at.y + n.at.y, .w = n.at.w, .h = n.at.h };
 }
 
-/// What was being painted on, restored when the scroll area closes.
+/// Restored when a scroll area closes.
 const Held = struct { view: Rect, over: bool, s: Widgets.Scrolled, from: Vec2f };
 
-/// Paints in `r` until it's closed, scrolled to where the player left it, starting at `from`.
+/// Until closed, scrolled as the player left it, with contents from `from`.
 pub fn open(x: *Painting, id: [*:0]const u8, r: Rect) Held {
     const s = x.w.scroll(id, r);
     defer x.enter(r);
     return .{ .view = x.view, .over = x.over, .s = s, .from = s.from };
 }
 
-/// Paints in its own window from here on, visible in `r`.
+/// In the current window from here on, visible in `r`.
 pub fn enter(x: *Painting, r: Rect) void {
     x.view = r;
     x.over = c.ImGui_IsWindowHovered(c.ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     x.hit = x.hit or x.over;
 }
 
-/// It scrolls through `high`.
+/// `high` is its contents' height.
 pub fn close(x: *Painting, held: Held, high: f32) void {
     held.s.close(x.w, high);
     x.view = held.view;
     x.over = held.over;
 }
 
-/// It exists but is scrolled out of view, so keep its state.
+/// Scrolled out of view, so keep its state.
 pub fn unseen(x: *Painting, n: *const Node) void {
     if (x.l.states.get(n.id)) |k| k.frame = x.l.frame;
     var it = inner(n).first;
     while (it) |child| : (it = child.next) x.unseen(child);
 }
 
-/// The node with its contents: the root of its own tree, if it has one.
+/// Its own tree's root, if it has one.
 pub fn inner(n: *const Node) *const Node {
     const part = switch (n.what) {
         .live => |v| v.part,
@@ -380,7 +385,7 @@ pub fn inner(n: *const Node) *const Node {
     return if (part) |t| &t.root else n;
 }
 
-/// The value the player set, until the build knows about it.
+/// What the player set, until a build handles it.
 pub fn unanswered(x: *Painting, n: *const Node) ?Panel.Said.What {
     const k = x.l.states.get(n.id) orelse return null;
     k.frame = x.l.frame;
@@ -407,14 +412,14 @@ fn section(x: *Painting, n: *const Node, r: Rect, title: []const u8) void {
     }
     if (corner) |x_| x.inside(x_, .{ .x = r.x + x_.at.x, .y = r.y + x_.at.y });
     if (opened == 0) return x.unseen(n);
-    // Uncovered from its top as it opens
+    // Revealed from the top
     const partly = opened < 1;
     if (partly) x.w.p.clip(r);
     defer if (partly) x.w.p.unclip();
     x.inside(n, .{ .x = r.x, .y = r.y });
 }
 
-/// All of a list's or finder's, where they'd be if each were built.
+/// Paints built rows, and asks for missing rows.
 pub fn rows(x: *Painting, n: *Node, r: Rect, v: anytype) void {
     const part = v.part orelse return;
     x.inside(&part.root, .{ .x = r.x, .y = r.y });
@@ -426,12 +431,11 @@ pub fn rows(x: *Painting, n: *Node, r: Rect, v: anytype) void {
     x.wants(n, v.span, from, to);
 }
 
-/// Asks for rows that are seen but not built.
 pub fn wants(x: *Painting, n: *const Node, span: Tree.Span, from: u64, to: u64) void {
     if (span.has(.{ .from = from, .to = to })) return;
     const k = x.l.state(n.id) orelse return;
     if (k.n > x.p.answered) return;
-    // The same amount on each side, so small scrolls don't need more
+    // As many on each side, so small scrolls need none
     const more = to - from + 1;
     x.say(n, .{ .rows = .{ .from = from -| more, .to = to + more } });
 }

@@ -1,8 +1,7 @@
 namespace Wraith;
 
-/// A window's position and look.
 struct WindowShape {
-    /// Its client area, on the screen.
+    /// Its client area, in screen coordinates.
     rect: Math.Rect,
 
     /// With a title bar and border.
@@ -27,7 +26,7 @@ struct WindowShape {
     clear: bool = false,
 }
 
-/// What the player or Windows did to a window since it was last asked.
+/// What the player or Windows did to a window since the last call.
 bitfield WindowChanges: u8 {
     moved: bool,
     resized: bool,
@@ -37,7 +36,7 @@ bitfield WindowChanges: u8 {
 }
 
 struct Monitor {
-    /// On the screen.
+    /// In screen coordinates.
     area: Math.Rect,
 
     /// `area` less the taskbar and other docked bars.
@@ -68,7 +67,7 @@ enum CursorShape {
     progress,
     notAllowed,
 
-    /// Hidden, like when it's drawn by the window itself.
+    /// Hidden, like when the window draws its own.
     none,
 }
 
@@ -77,7 +76,7 @@ bitfield MouseButtons: u8 { left: bool, right: bool, middle: bool, x1: bool, x2:
 
 /// The real cursor position and held buttons, whatever the game sees.
 struct MouseState {
-    /// On the screen.
+    /// In screen coordinates.
     at: Math.Point,
 
     /// Whether the game is showing the cursor.
@@ -99,7 +98,7 @@ struct ShownWindow {
     minimized: bool,
 }
 
-/// The same as a window's own buttons, and the taskbar.
+/// As on a window's own buttons, and the taskbar.
 enum WindowAction {
     /// Brings it to the front and activates it. Restores it first if it's minimized.
     focus,
@@ -115,7 +114,7 @@ trait Window: Skry.Owned {
     /// Its `HWND`.
     fn handle() usize;
 
-    /// Its client area now, on the screen.
+    /// Its client area, in screen coordinates.
     fn rect() Math.Rect;
 
     /// Moves, sizes or restyles it soon after.
@@ -137,12 +136,11 @@ trait Window: Skry.Owned {
     fn isFocused() bool;
     fn isMinimized() bool;
 
-    /// Maximizes it or restores it.
     fn setMaximized(on: bool) void;
 
     fn isMaximized() bool;
 
-    /// Where in its client area a `drawnFrame` one is moved by, and maximized by a double click.
+    /// Where a `drawnFrame` window is dragged by, and maximized by a double click.
     fn setGrips(grips: []const Math.Rect) void;
 
     /// Windows' scale for it, 1 at 96 DPI.
@@ -151,7 +149,6 @@ trait Window: Skry.Owned {
     /// Changes since the last call.
     fn changes() WindowChanges;
 
-    /// Sets its cursor.
     fn setCursor(shape: CursorShape) void;
 
     /// Where the text caret is in its client area, for the IME's windows.

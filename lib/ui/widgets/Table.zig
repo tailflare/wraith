@@ -1,4 +1,4 @@
-//! A table that only draws visible rows. The owner sorts them by its `State`. `Options.shapes` makes it a tree, and `Options.drags` lets selected rows be dragged.
+//! A table that only draws visible rows. The owner sorts them by `State`. Can be a tree, and drag rows.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -23,28 +23,24 @@ state: *State,
 keys: []const u64,
 s: Widgets.Scrolled,
 
-/// Where its rows are seen.
 view: Rect,
 
-/// How wide its columns are together.
 wide: f32,
 
-/// The frame's.
 wides: []const f32,
 
-/// The row under the mouse.
 over: ?usize = null,
 
-/// A row that was double clicked, or Enter was pressed on.
+/// Double clicked, or opened with Enter.
 opened: ?usize = null,
 
-/// A row to fold or unfold, by its arrow or the keyboard. The owner does it.
+/// A row for the owner to fold or unfold.
 toggled: ?usize = null,
 
 /// Where the selected rows were dropped. The owner moves them.
 dropped: ?Drop = null,
 
-// The row being painted is before `row`
+// The row being painted is `row - 1`
 row: usize = 0,
 last: usize = 0,
 column: usize = 0,
@@ -57,22 +53,21 @@ const arrow_w = 16;
 const step_w = 14;
 
 pub const Size = enum {
-    /// For showing a lot at once.
     small,
 
     normal,
 
-    /// As `small`, with room for a picture in each row.
+    /// Like `small`, with room for a picture.
     pictures,
 
-    /// Names in a tree, with no titles over them and no row shaded.
+    /// A tree of names, without titles or row shading.
     names,
 
-    /// As `names`, with room for what changes them in their rows.
+    /// Like `names`, with room for controls.
     tall,
 };
 
-/// How high one is with `rows`, its titles too.
+/// Includes the titles.
 pub fn height(of: Size, rows: usize) f32 {
     const m: Measures = .of(of);
     return m.head + m.row * @as(f32, @floatFromInt(rows));
@@ -98,21 +93,19 @@ const Measures = struct {
 pub const Options = struct {
     size: Size = .normal,
 
-    /// How each row sits in its tree, as many as there are keys, or none.
+    /// One per key, or empty if it isn't a tree.
     shapes: []const Shape = &.{},
 
     drags: Drags = .none,
 
-    /// Gets the keyboard once its window does.
+    /// Takes the keyboard when its window does.
     takes_keys: bool = true,
 
-    /// Shown as selected because of what's in them.
+    /// Shown as selected because of what's inside them.
     lit: []const u64 = &.{},
 
-    /// What it says with no rows.
     empty: []const u8 = "",
 
-    /// Draws the keys and icons in `empty`.
     marked: bool = false,
 };
 
@@ -121,24 +114,20 @@ pub const Drags = enum {
     none,
     anywhere,
 
-    /// Only moves the pressed one, among its siblings.
+    /// Only the pressed row, among its siblings.
     siblings,
 };
 
-/// How a row sits in its tree.
 pub const Shape = struct {
-    /// How deep it's nested.
     depth: u32 = 0,
 
-    /// It has an arrow.
     folds: bool = false,
 
     open: bool = false,
 
-    /// Others can be dropped in it.
+    /// Rows can be dropped in it.
     takes: bool = false,
 
-    /// It isn't dragged.
     fixed: bool = false,
 };
 
@@ -148,40 +137,38 @@ pub const Place = enum {
     /// After it and its contents.
     after,
 
-    /// Last in it.
+    /// Inside it, at the end.
     into,
 };
 
 pub const Drop = struct { row: usize, place: Place };
 
-/// What a title has after it when they're sorted by it.
+/// Width of the sort arrow.
 const mark_w = 13;
 
 pub const Column = struct {
     title: [:0]const u8,
 
-    /// Its share of the extra space.
+    /// Share of the extra space.
     part: f32,
 
-    /// The least number of digits it fits.
+    /// The fewest digits that must fit.
     chars: u8 = 0,
 
     right: bool = false,
     centered: bool = false,
 
-    /// Sorted by it, the biggest come first.
     down: bool = false,
 
-    /// They can be sorted by it.
     sorts: bool = true,
 
-    /// Hidden until the player turns it on, by right clicking the titles.
+    /// Hidden until turned on from the titles' menu.
     extra: bool = false,
 };
 
 pub const Sort = struct { column: usize, down: bool = false };
 
-/// Its owner's, between frames.
+/// The owner holds it between frames.
 pub const State = struct {
     picks: Picks,
     sort: ?Sort,
@@ -189,32 +176,28 @@ pub const State = struct {
     /// The columns' relative widths, once the player has resized any.
     parts: std.ArrayList(f32) = .empty,
 
-    /// Whether each column's been put in or left out by the player, as far as the last that has.
+    /// Columns shown or hidden by the player, up to the last one changed.
     turned: std.ArrayList(bool) = .empty,
 
-    /// Where the columns' titles were last right clicked.
     menu: Vec2f = .{},
 
-    /// One to have in view at the next frame.
     show: ?u64 = null,
 
-    /// A menu was open at the last frame, so Escape may have been to close it.
+    /// A menu was open last frame, so Escape may have closed it.
     under: bool = false,
 
-    /// The mouse's button went down on a row, so dragged over others it picks them too.
+    /// The mouse went down on a row, so dragging selects.
     picking: bool = false,
 
-    /// The row being pressed, if rows can be dragged.
     press: ?struct {
         key: u64,
 
-        /// It was already selected, so releasing it here selects only it.
+        /// Already selected, so releasing here selects only it.
         alone: bool,
 
         moving: bool = false,
     } = null,
 
-    /// Its name, once it's been painted.
     pressed: Widgets.Text = .{},
 
     pub fn init(a: std.mem.Allocator, sort: ?Sort) State {
@@ -232,7 +215,7 @@ pub const State = struct {
         return columns[i].extra == (i < s.turned.items.len and s.turned.items[i]);
     }
 
-    /// The last visible one can't be hidden.
+    /// The last visible column can't be hidden.
     fn turn(s: *State, columns: []const Column, i: usize) void {
         if (i >= s.turned.items.len) s.turned.appendNTimes(s.picks.a, false, i + 1 - s.turned.items.len) catch return;
         const on = &s.turned.items[i];
@@ -241,7 +224,7 @@ pub const State = struct {
         on.* = !on.*;
     }
 
-    /// Sorts by the chosen column with `compare(ctx, column, a, b)`. Equal ones keep their order.
+    /// Sorts with `compare(ctx, column, a, b)`. Equal rows keep their order.
     pub fn arrange(s: *const State, T: type, rows: []T, ctx: anytype, comptime compare: fn (@TypeOf(ctx), usize, T, T) std.math.Order) void {
         const Less = struct {
             ctx: @TypeOf(ctx),
@@ -255,7 +238,7 @@ pub const State = struct {
     }
 };
 
-/// With a row for each of `keys`, which stay a row's as it moves. `close` it.
+/// Each row's key must stay the same when it moves. `close` it after.
 pub fn open(w: *Widgets, id: [*:0]const u8, r: Rect, columns: []const Column, state: *State, keys: []const u64, options: Options) Table {
     const m: Measures = .of(options.size);
     c.ImGui_PushID(id);
@@ -274,7 +257,7 @@ pub fn open(w: *Widgets, id: [*:0]const u8, r: Rect, columns: []const Column, st
     const focused = options.takes_keys and c.ImGui_IsWindowFocused(0) and !c.ImGui_IsAnyItemActive();
     var t: Table = .{ .w = w, .columns = columns, .options = options, .m = m, .state = state, .keys = keys, .s = w.scroll("rows", body), .view = body, .wide = wide, .wides = wides };
     if (focused) c.ImGui_SetWindowFocus();
-    // With fewer rows than it was scrolled through, it's back at the last, from this frame
+    // Rows were removed while scrolled down, so scroll back to the last
     const past_last = body.y - t.s.from.y - @max(high - body.h, 0);
     if (past_last > 0) {
         c.ImGui_SetScrollY(c.ImGui_GetScrollY() - past_last);
@@ -296,13 +279,12 @@ pub fn close(t: *Table) void {
     c.ImGui_PopID();
 }
 
-/// What column `i` needs, for its title and its figures.
 fn needs(w: *const Widgets, m: Measures, one: Column, sorted: bool) f32 {
     const title = w.body(m.title).width(one.title) + @as(f32, if (sorted) mark_w else 0);
     return @ceil(@max(title, w.mono(m.text).width("0") * @as(f32, @floatFromInt(one.chars)))) + 2 * pad + 1;
 }
 
-/// Writes each column's width to `to`, from `wide` in total, with 0 for hidden ones. `to` starts with what each needs.
+/// Shares `wide` out in `to`, 0 for hidden columns. `to` starts with what each needs.
 fn measure(columns: []const Column, state: *const State, wide: f32, to: []f32) void {
     const sized = state.parts.items.len == columns.len;
     var needed: f32 = 0;
@@ -317,7 +299,6 @@ fn measure(columns: []const Column, state: *const State, wide: f32, to: []f32) v
     }
 }
 
-/// The next visible one after `i`.
 fn after(columns: []const Column, state: *const State, i: usize) ?usize {
     for (i + 1..columns.len) |k| if (state.shows(columns, k)) return k;
     return null;
@@ -365,12 +346,11 @@ fn heads(w: *Widgets, m: Measures, r: Rect, wides: []const f32, columns: []const
     _ = Menu.show(w, "columns", state.menu, 160, .{ .ctx = &of, .func = Shown.list });
 }
 
-/// Which columns there are, each ticked if it's shown.
 const Shown = struct {
     columns: []const Column,
     state: *State,
 
-    /// The first is the tree, which stays.
+    /// The first column is the tree, and can't be hidden.
     tree: bool,
 
     fn list(ctx: *anyopaque, m: *Menu) void {
@@ -379,7 +359,7 @@ const Shown = struct {
     }
 };
 
-/// Column `i` is `to` wide, from what the next had, with the rest as `wides` has them.
+/// Resizes column `i` at the cost of the next one.
 fn size(columns: []const Column, state: *State, wides: []const f32, i: usize, to: f32) void {
     const least = 24;
     const next_ = after(columns, state, i) orelse return;
@@ -405,7 +385,6 @@ fn size(columns: []const Column, state: *State, wides: []const f32, i: usize, to
     state.parts.items.len = columns.len;
 }
 
-/// The mouse and keyboard on its rows, which are `high` together.
 fn hear(t: *Table, high: f32) void {
     const io = c.ImGui_GetIO();
     const picks = &t.state.picks;
@@ -470,7 +449,7 @@ fn reveal(t: *Table, i: usize) void {
     if (top < now) c.ImGui_SetScrollY(top) else if (top + t.m.row > now + t.view.h) c.ImGui_SetScrollY(top + t.m.row - t.view.h);
 }
 
-/// The right arrow unfolds the row or goes into it. The left one folds it or goes out.
+/// Right unfolds the row or goes into it. Left folds it or goes out.
 fn inward(t: *Table, in: bool) void {
     const i = std.mem.findScalar(u64, t.keys, t.state.picks.at orelse return) orelse return;
     const s = t.options.shapes[i];
@@ -483,7 +462,6 @@ fn inward(t: *Table, in: bool) void {
     t.reveal(to);
 }
 
-/// What row `i` is in.
 fn parent(shapes: []const Shape, i: usize) ?usize {
     var at = i;
     while (at > 0) {
@@ -501,7 +479,6 @@ fn past(shapes: []const Shape, i: usize) usize {
     return at;
 }
 
-/// How far in row `i`'s first column starts.
 fn inset(t: *const Table, i: usize) f32 {
     if (t.options.shapes.len == 0) return 0;
     return @as(f32, @floatFromInt(t.options.shapes[i].depth)) * step_w;
@@ -527,7 +504,6 @@ fn drag(t: *Table) void {
             t.state.press = null;
             return;
         }
-        // Held near an edge, it scrolls
         const y = c.ImGui_GetIO().*.MousePos.y;
         const past_edge = @min(y - t.view.y - t.m.row, 0) + @max(y - t.view.bottom() + t.m.row, 0);
         if (past_edge != 0) c.ImGui_SetScrollY(@max(c.ImGui_GetScrollY() + past_edge * 12 * t.w.step, 0));
@@ -537,7 +513,7 @@ fn drag(t: *Table) void {
     t.state.press = null;
 }
 
-/// Where they'd go from where the mouse is. Nowhere on one of them, or in one.
+/// Null over one of the dragged rows, or inside one.
 fn target(t: *const Table) ?Drop {
     if (t.keys.len == 0) return null;
     const mouse = c.ImGui_GetIO().*.MousePos;
@@ -551,7 +527,7 @@ fn target(t: *const Table) ?Drop {
     return .{ .row = i, .place = placeOf(at - @floor(at), shapes.len > 0 and shapes[i].takes) };
 }
 
-/// Where it'd go among the pressed row's siblings, from `part` of the way down row `i`.
+/// Where the pressed row goes among its siblings, `part` of the way down row `i`.
 fn beside(t: *const Table, i: usize, part: f32) ?Drop {
     const shapes = t.options.shapes;
     const from = std.mem.findScalar(u64, t.keys, (t.state.press orelse return null).key) orelse return null;
@@ -560,7 +536,7 @@ fn beside(t: *const Table, i: usize, part: f32) ?Drop {
     return .{ .row = to, .place = if (to == i) placeOf(part, false) else .after };
 }
 
-/// Row `i`, or its ancestor, that has the same parent as `of`.
+/// Row `i` or its ancestor with the same parent as `of`.
 fn sibling(shapes: []const Shape, of: usize, i: usize) ?usize {
     if (shapes.len == 0) return i;
     const in = parent(shapes, of);
@@ -574,13 +550,13 @@ fn placeOf(part: f32, takes: bool) Place {
     return if (part < 0.25) .before else if (part > 0.75) .after else .into;
 }
 
-/// Sets the name of the row being painted, if it has none yet. `cell` does this with its text.
+/// Names the row being painted, unless `cell` already did.
 pub fn called(t: *Table, name: []const u8) void {
     const press = t.state.press orelse return;
     if (press.key == t.keys[t.row - 1] and t.state.pressed.get().len == 0) t.state.pressed.set(t.w.a, name) catch {};
 }
 
-/// Paints the dragged rows at the mouse, and where they'd go.
+/// The dragged rows at the mouse, and where they'd drop.
 fn held(t: *Table) void {
     const to = t.target();
     if (to) |d| t.markDrop(d);
@@ -625,7 +601,7 @@ fn place(t: *const Table, i: usize) Rect {
     return .{ .x = t.view.x, .y = t.s.from.y + @as(f32, @floatFromInt(i)) * t.m.row, .w = t.view.w, .h = t.m.row };
 }
 
-/// The next column's, for something other than text.
+/// The next column's space, for something other than text.
 pub fn room(t: *Table) Rect {
     const r = t.place(t.row - 1);
     const wide = t.wides[t.column];
@@ -681,7 +657,7 @@ const tests = struct {
                 return wides;
             }
         }.expect;
-        // What they need first, then a share of the rest, or less each where there isn't that much
+        // Each gets what it needs plus a share of the rest, or less if there isn't enough
         _ = try expect(&s, .{ 100, 60, 40 }, 100, .{ 50, 30, 20 });
         const wides = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 500, 300, 200 });
         size(&columns, &s, &wides, 0, 700);
@@ -689,7 +665,7 @@ const tests = struct {
         size(&columns, &s, &after_, 0, 2000);
         _ = try expect(&s, .{ 100, 60, 40 }, 1000, .{ 776, 24, 200 });
 
-        // A hidden one has no width, and gives it to the rest. One is always visible
+        // A hidden column's width goes to the others. One is always visible
         s.turn(&columns, 1);
         const two = try expect(&s, .{ 100, 60, 40 }, 976, .{ 776, 0, 200 });
         size(&columns, &s, &two, 0, 500);
@@ -709,7 +685,7 @@ const tests = struct {
             try std.testing.expectEqual(in, parent(&shapes, i));
             try std.testing.expectEqual(end, past(&shapes, i));
         }
-        // Only `b` and `d` are in `a`, and `c` is in one of them
+        // Only `b` and `d` are directly in `a`
         for ([_]?usize{ null, 1, 1, 3, null }, 0..) |to, i| try std.testing.expectEqual(to, sibling(&shapes, 1, i));
         for ([_]f32{ 0.1, 0.4, 0.6, 0.9 }, [_]Place{ .before, .before, .after, .after }, [_]Place{ .before, .into, .into, .after }) |part, plain, takes| {
             try std.testing.expectEqual(plain, placeOf(part, false));

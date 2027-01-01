@@ -1,4 +1,4 @@
-//! A `Wraith.Guest`, by its host plugin's `Things`.
+//! A `Wraith.Guest`, made by its host plugin.
 
 const std = @import("std");
 const wraith = @import("wraith");

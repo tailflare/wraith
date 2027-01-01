@@ -1,41 +1,40 @@
 namespace Wraith;
 
-/// An asset by its `Asset.number`, or only one of the items `Assets.items` gives.
+/// An asset by its `Asset.number`, or one of its `Assets.items`.
 struct AssetPart {
     asset: u32,
     item: ?u64 = null,
 }
 
-/// What a view of an asset is of. Its text is valid until the call it's given to returns.
+/// The asset a view shows. Its text is only valid during the call.
 struct ShownAsset {
     /// Its `Asset.number`.
     number: u32,
 
-    /// Only this one of the items in it.
+    /// Only this item in it.
     item: ?AssetItem,
 
-    /// Without an `item`, those it holds, if it can hold several.
+    /// Its items, if it can hold several and there's no `item`.
     items: []const AssetItem,
 }
 
-/// Something only a plugin knows, like one of the game's sheets.
+/// Something only a plugin knows about, like a sheet of the game's.
 struct NamedSubject {
     /// Starts with its plugin's name, like `example.sheet`.
     kind: string,
 
-    /// Which one.
     name: string,
 
-    /// Its document's, or `name` if it's empty.
+    /// Its document's, or empty for `name`.
     title: string = "",
 
-    /// Before its title, by name.
+    /// An icon's name.
     icon: string = "",
 }
 
 enum SubjectKind { asset, entity, named }
 
-/// What a document is about. Its text is valid until the call it's given to returns.
+/// What a document is about. Its text is only valid during the call it's given to.
 union Subject: SubjectKind {
     asset: AssetPart,
     entity: EntityId,
@@ -43,97 +42,94 @@ union Subject: SubjectKind {
 }
 
 struct ToolPanelOptions {
-    /// Its name in layouts, unique among all plugins' and the same every session.
+    /// Its name in layouts, unique across plugins and the same every session.
     key: string,
 
     title: string,
 
-    /// Before its title, by name.
+    /// An icon's name.
     icon: string = "",
 
-    /// Only the tools with these keys, like `workbench`. All that take panels, if it's empty.
+    /// Only tools with these keys, like `workbench`. Empty for all that take panels.
     tools: []const string = {},
 
-    /// It's a tab with the panel that has this key, where there's one. Elsewhere it's closed until the player opens it.
+    /// A tab with the panel that has this key. In tools without one, it's closed until the player opens it.
     beside: string = "",
 
-    /// Of its own window.
+    /// Its own window's size.
     size: Math.Size = { width: 560, height: 420 },
 }
 
 struct ToolViewOptions {
-    /// On its tab.
     title: string,
 
-    /// The lowest is the first, then whichever was added first.
+    /// Lowest first, then in the order added.
     order: i32 = 0,
 
     /// As `ToolPanelOptions.tools`.
     tools: []const string = {},
 }
 
-/// Where a `ToolView` is. Any thread, for as long as it's held.
+/// Where a `ToolView` is. Any thread, while it's held.
 trait ToolPage: Skry.Owned {
     /// Builds the view again.
     fn changed() void;
 
     fn setTitle(title: string) void;
 
-    /// Whether its tab is there, for one that only finds out later if it has anything. It is at first.
+    /// Shows its tab or not, for a view that finds out later if it has anything. Shown at first.
     fn setShown(shown: bool) void;
 
-    /// Shows a count next to the title of its panel or document.
+    /// Shown next to its title.
     fn setCount(count: ?u64) void;
 
     /// Shows its panel or document.
     fn focus() void;
 
-    /// Whether its panel or document is the active one.
     fn isUsed() bool;
 
     /// Closes its document. A panel stays.
     fn close() void;
 
-    /// Something `named` is now called this, like a file that's moved. Its documents' views stay open. Only on the tool's thread.
+    /// Updates the name of its `named` subject, like after a file moves. Its documents' views stay open. Only on the tool's thread.
     fn rename(name: string, title: string) void;
 }
 
-/// One open panel, or one way to see what a document is about. It's only used on its tool's thread, but can be dropped on any, as it closes.
+/// An open panel, or one view of a document's subject. Only used on its tool's thread, but can be dropped on any, as it closes.
 trait ToolView: Skry.Owned {
-    /// `tools` is a row above `ui` for its controls, beside the tabs of its document.
+    /// `tools` is a row above `ui` for controls, beside the document's tabs.
     fn build(ui: Ui.View, tools: Ui.View) void;
 
-    /// Each frame it's visible, before it's built.
+    /// Called each visible frame, before it's built.
     fn seen() void = {};
 
-    /// Whether `details` has anything.
     fn hasDetails() bool = false;
 
-    /// What the tool shows of it while it's the last one used.
+    /// Shown by the tool while this was the last used.
     fn details(ui: Ui.View) void = {};
 
-    /// The asset plugins' sections are for under `details`. Null for the one its document's about, if it is.
+    /// The asset whose plugin sections go under `details`. Null for the document's own, if any.
     fn detailedAsset() ?AssetPart = null;
 }
 
-/// The views of one thing at a time, for a panel that picks it from a list. Only on the tool's thread.
+/// Views of one thing at a time, for a panel that picks it from a list. Only on the tool's thread.
 trait ToolViews: Skry.Owned {
-    /// Opens those there are for `subject`, in place of the last one's. The one picked stays, if there's one with its title.
+    /// Replaces the last subject's views. The picked tab stays if one has its title.
     fn show(subject: Subject) void;
 
-    /// Call each frame it's visible. Whether what `build` gives has changed.
+    /// Call each visible frame. Whether `build` would differ.
     fn follow() bool;
 
-    /// The title of the one picked, or empty with none.
+    /// The picked view's title, or empty.
     fn picked() string;
 
-    /// Picks the one with this title, or the first for an empty one.
+    /// Picks by title, or the first if empty.
     fn pick(title: string) void;
 
-    /// The tabs, if there's more than one, and the picked one under them.
+    /// Any tabs, and the picked view under them.
     fn build(ui: Ui.View) void;
 
-    /// As the picked one's.
+    /// The picked view's.
     fn count() ?u64;
 
     fn hasDetails() bool;
@@ -141,27 +137,26 @@ trait ToolViews: Skry.Owned {
     fn detailedAsset() ?AssetPart;
 }
 
-/// A document of a tool's, or a panel a plugin added to it. Dropping it leaves it open. Any thread, but for what says otherwise.
+/// A tool's document, or a panel a plugin added. Dropping it leaves it open. Any thread, unless noted.
 trait ToolPart: Skry.Owned {
     /// Valid until the next call.
     fn title() string;
 
-    /// It's closed for good. A panel is once its plugin takes it back, as the player can open it again till then.
+    /// Closed for good. The player can reopen a panel until its plugin removes it.
     fn isGone() bool;
 
-    /// Whether it's the active one.
     fn isUsed() bool;
 
     fn focus() void;
 
-    /// As its picked view's. Only on the tool's thread.
+    /// As its picked view. Only on the tool's thread.
     fn hasDetails() bool;
 
     fn details(ui: Ui.View) void;
     fn detailedAsset() ?AssetPart;
 }
 
-/// About one thing, with its views. One that's been dragged off has a document of its own, and goes back when that's closed.
+/// About one thing, with its views. A view dragged off gets its own document, and goes back when that closes.
 trait ToolDocument: ToolPart {
     /// Valid until it's dropped.
     fn subject() Subject;

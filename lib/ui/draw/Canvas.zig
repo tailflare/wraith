@@ -1,4 +1,4 @@
-//! Part of a UI drawn on through `Wraith.Ui.Draw`, by a plugin or a program, with `paint`.
+//! Where a plugin or program draws with `paint`, through `Wraith.Ui.Draw`.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -20,26 +20,26 @@ w: *Widgets,
 p: Painter,
 origin: Vec2f,
 
-/// Drawing and mouse input are limited to this, in screen coordinates.
+/// Limits drawing and the mouse, in screen coordinates.
 clip: Rect,
 
-/// ImGui's, the same for all of one and its parts.
+/// ImGui's, shared with its parts.
 id: c.ImGuiID,
 
 /// The mouse is over it, or over its parent, and no ImGui item is in the way.
 over: bool,
 
-/// State shared by a UI's canvases, some of it across frames.
+/// Shared by a UI's canvases.
 pub const Shared = struct {
-    /// What an open canvas draws with: its parts, and its position.
+    /// For open canvases, like parts and points.
     memory: std.heap.ArenaAllocator.State = .{},
 
-    /// Whose `clip` is set in its list.
+    /// The canvas whose `clip` is set.
     clipped: ?*const Canvas = null,
 
     grabs: Grabs = .{},
 
-    /// Animations from the last frame, and this one's.
+    /// Last frame's animations, and this one's.
     before: Moving = .empty,
     now: Moving = .empty,
 
@@ -51,7 +51,7 @@ pub const Shared = struct {
         s.now.deinit(a);
     }
 
-    /// As a frame ends.
+    /// At the end of a frame.
     pub fn settle(s: *Shared) void {
         s.grabs.settle();
         std.mem.swap(Moving, &s.before, &s.now);
@@ -66,20 +66,20 @@ pub const Shared = struct {
     }
 };
 
-/// Something of a canvas', by the id it was given.
+/// Something in a canvas, by its given id.
 const Key = struct { canvas: c.ImGuiID, id: u64, of: enum { grab, ease, elapsed } };
 
-/// Which grab has the mouse. The nearest isn't known until all are drawn, so each frame uses the last one's result.
+/// Which has the mouse. The nearest is only known once all are drawn, so it's a frame late.
 const Grabs = struct {
     hovered: ?Key = null,
     held: ?Key = null,
     pressed: ?Key = null,
     released: ?Key = null,
 
-    /// Where `held` was pressed.
+    /// Where it was pressed.
     from: Vec2f = .{ .x = 0, .y = 0 },
 
-    /// `held` has been drawn this frame.
+    /// `held` was drawn this frame.
     drawn: bool = false,
 
     nearest: ?struct { key: Key, distance: f32 } = null,
@@ -125,7 +125,7 @@ pub const Options = struct {
     /// How far past its edges it may draw.
     spill: f32 = 0,
 
-    /// Whether the mouse is over its parent, when that takes the mouse instead.
+    /// Whether the mouse is over its parent, which then takes it.
     within: ?bool = null,
 };
 
@@ -145,7 +145,7 @@ pub fn open(w: *Widgets, id: [*:0]const u8, r: Rect, options: Options) Canvas {
     return v;
 }
 
-/// What to draw with, until `close`. Don't move this before then.
+/// Until `close`. Don't move it before then.
 pub fn draw(v: *Canvas) Ui.Draw {
     return .from(v);
 }
@@ -154,13 +154,11 @@ pub fn close(v: *Canvas) void {
     const s = &v.w.canvases;
     if (s.clipped != null) v.p.unclip();
     s.clipped = null;
-    // Its memory is reused
     var arena = s.memory.promote(v.w.a);
     _ = arena.reset(.retain_capacity);
     s.memory = arena.state;
 }
 
-/// Its painter, clipped to it.
 fn on(v: *const Canvas) Painter {
     const s = &v.w.canvases;
     if (s.clipped != v) {
@@ -179,12 +177,12 @@ fn back(v: *const Canvas, at: Vec2f) Vec2f {
     return at.sub(v.origin);
 }
 
-/// Between `0xRRGGBBAA` and ImGui's.
+/// `0xRRGGBBAA` to ImGui's, or back.
 fn swap(color_: u32) u32 {
     return @byteSwap(color_);
 }
 
-/// `points` on the screen, none without the memory.
+/// On screen. None if out of memory.
 fn placed(v: *const Canvas, points: []const Vec2f) []Vec2f {
     const given = points;
     const out = v.w.canvases.room(v.w.a, Vec2f, given.len);
@@ -326,7 +324,7 @@ fn block(s: Ui.TextStyle) paint.Block {
 
 pub fn within(v: *Canvas, at: Vec2f, size: Vec2f) Ui.Draw {
     const room = v.w.canvases.room(v.w.a, Canvas, 1);
-    // Without the memory, it's drawn on the whole of this
+    // Out of memory, so use all of this
     if (room.len == 0) return .from(v);
     const part = &room[0];
     const from = v.place(at);
@@ -338,7 +336,7 @@ pub fn within(v: *Canvas, at: Vec2f, size: Vec2f) Ui.Draw {
 
 pub fn apart(v: *Canvas, id: u64) Ui.Draw {
     const room = v.w.canvases.room(v.w.a, Canvas, 1);
-    // Without memory, its ids are this one's
+    // Out of memory, so share its ids
     if (room.len == 0) return .from(v);
     const part = &room[0];
     part.* = v.*;
@@ -372,7 +370,7 @@ pub fn grabAlong(v: *Canvas, id: u64, points: []const Vec2f, radius: f32) Ui.Gra
     return v.grabbed(id, if (least <= radius) least else null);
 }
 
-/// Returns `away` from the mouse, or null if it can't be grabbed.
+/// `away` from the mouse. Null if it can't be grabbed.
 fn grabbed(v: *Canvas, id: u64, away: ?f32) Ui.Grab {
     const g = &v.w.canvases.grabs;
     const key: Key = .{ .canvas = v.id, .id = id, .of = .grab };
@@ -386,7 +384,7 @@ fn grabbed(v: *Canvas, id: u64, away: ?f32) Ui.Grab {
     return .{ .hovered = over, .held = held, .pressed = std.meta.eql(g.pressed, key), .released = std.meta.eql(g.released, key), .from = v.back(g.from), .at = v.back(mouse()) };
 }
 
-/// ImGui item `id` covers what's drawn until `unnamed`.
+/// Item `id` covers what's drawn until `unnamed`.
 fn named(v: *const Canvas, id: u64) void {
     c.ImGui_PushIDInt(@bitCast(v.id));
     c.ImGui_PushIDInt(@bitCast(@as(u32, @truncate(id))));
@@ -458,7 +456,7 @@ pub fn ease(v: *Canvas, id: u64, to: f32, seconds: f32) f32 {
     const now = c.ImGui_GetTime();
     var m = s.now.get(key) orelse s.before.get(key) orelse Motion{ .from = to, .to = to, .start = now };
     if (m.to != to) m = .{ .from = m.at(now, seconds), .to = to, .start = now };
-    // Without the memory, it's there at once next time
+    // Out of memory only skips the animation
     s.now.put(v.w.a, key, m) catch {};
     return m.at(now, seconds);
 }
@@ -492,7 +490,7 @@ const tests = struct {
 
     const test_size = 100;
 
-    /// A frame with one canvas, 10 from its left and top.
+    /// One canvas, 10 from the left and top.
     fn testFrame(s: *Surface, scale: f32, seconds: f32, ctx: anytype, drawn: fn (@TypeOf(ctx), Ui.Draw) void) void {
         const pixels: u32 = @intFromFloat(test_size * scale);
         s.begin(pixels, pixels, scale, seconds);
@@ -507,7 +505,7 @@ const tests = struct {
         drawn(ctx, v.draw());
     }
 
-    /// What it looks like on black, as `0xRRGGBB`s.
+    /// On black, as `0xRRGGBB`.
     const Seen = struct {
         pixels: []u8,
         scale: usize,
@@ -523,7 +521,7 @@ const tests = struct {
             var s: Surface = try .init(testing.allocator, Surface.test_options);
             defer s.deinit();
             defer s.release(&drawer);
-            // A new window's hidden its first frame
+            // New windows are hidden for a frame
             for (0..2) |_| testFrame(&s, @floatFromInt(scale), 0.01, {}, drawn);
             drawer.clear(seen.target, .{ 0, 0, 0, 1 });
             try s.draw(&drawer, seen.target);
@@ -548,11 +546,11 @@ const tests = struct {
                 // Relative to itself, and clipped to it
                 const part = d.within(.{ .x = 20, .y = 0 }, .{ .x = 10, .y = 10 });
                 part.rect(.{ .x = 5, .y = 5 }, .{ .x = 50, .y = 50 }, 0x00FF00FF, 0, 0);
-                // Goes past its parent, but is clipped to both
+                // Past its parent, so clipped to both
                 d.within(.{ .x = 70, .y = 0 }, .{ .x = 50, .y = 10 }).rect(.{ .x = 0, .y = 0 }, .{ .x = 50, .y = 50 }, 0x0000FFFF, 0, 0);
-                // Its parent isn't clicked after it
+                // Parts don't clip their parent
                 d.rect(.{ .x = 40, .y = 0 }, .{ .x = 10, .y = 20 }, 0xFFFFFFFF, 0, 2);
-                // A notch in its top, either way round
+                // A notch in the top, either way round
                 const notched = [_]Vec2f{ .{ .x = 0, .y = 30 }, .{ .x = 10, .y = 45 }, .{ .x = 20, .y = 30 }, .{ .x = 20, .y = 50 }, .{ .x = 0, .y = 50 } };
                 d.shape(&notched, 0xFF0000FF);
                 var other: [5]Vec2f = undefined;
@@ -563,7 +561,7 @@ const tests = struct {
                 d.shade(&square, .{ .x = 40, .y = 0 }, .{ .x = 60, .y = 0 }, &[_]Ui.ColorStop{ .{ .at = 0, .color = 0xFF0000FF }, .{ .at = 1, .color = 0x0000FFFF } });
                 const corners = [_]Ui.DrawVertex{ .{ .at = .{ .x = 0, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 8, .y = 72 }, .color = 0xFFFF00FF }, .{ .at = .{ .x = 0, .y = 80 }, .color = 0xFFFF00FF } };
                 d.mesh(&corners, &[_]u32{ 0, 1, 2 });
-                // No such corner, so none of it
+                // No corner 3, so none of it is drawn
                 d.mesh(&corners, &[_]u32{ 0, 1, 3, 0, 1, 2 });
             }
         };
@@ -578,7 +576,6 @@ const tests = struct {
             try testing.expectEqual(0, p.at(27, 12));
             try testing.expectEqual(0x0000FF, p.at(75, 5));
             try testing.expectEqual(0, p.at(82, 5));
-            // Its line's inside its edge
             try testing.expectEqual(0xFFFFFF, p.at(40, 15));
             try testing.expectEqual(0xFFFFFF, p.at(48, 15));
             try testing.expectEqual(0, p.at(45, 15));
@@ -604,7 +601,7 @@ const tests = struct {
                 std.debug.assert(key.x > 0 and key.x < written.x and key.y == written.y);
                 const same = d.text(.{ .x = 0, .y = 0 }, "[[key:Ctrl+F8]]", .{ .marked = true });
                 std.debug.assert(std.meta.eql(key, same));
-                // Never broken, even with no room for it
+                // Never split, even without room
                 std.debug.assert(d.measure("[[key:Ctrl+F8]]", .{ .marked = true, .room = 1, .fit = .wrap }).x == key.x);
                 const two = d.measure("[[key:Ctrl+F8]] [[icon:ghost]]", .{ .marked = true, .room = key.x + 2, .fit = .wrap });
                 std.debug.assert(two.x == key.x and two.y == 2 * key.y);
@@ -634,7 +631,7 @@ const tests = struct {
                 std.debug.assert(size.x == one.x and size.y == 3 * one.y);
                 cut = d.measure("Wraith Wraith", .{ .room = one.x * 1.5, .fit = .cut });
                 std.debug.assert(cut.x > one.x and cut.x <= one.x * 1.5 and cut.y == one.y);
-                // No spaces to wrap at, nor room for a letter
+                // No spaces to wrap at, or room for a letter
                 long = d.measure("日本", .{ .room = 1, .fit = .wrap });
                 std.debug.assert(long.y == 2 * one.y);
                 _ = d.text(.{ .x = 0, .y = 20 }, "I", .{ .room = 80, .@"align" = .right });
@@ -661,10 +658,10 @@ const tests = struct {
             gone: bool = false,
 
             fn all(t: *@This(), d: Ui.Draw) void {
-                // The last, drawn over them, is a rectangle, so they come first
+                // Circles and lines win over the rectangle drawn last
                 if (!t.gone) t.got[0] = d.grab(0, .{ .x = 20, .y = 20 }, 10);
                 t.got[1] = d.within(.{ .x = 20, .y = 0 }, .{ .x = 60, .y = 80 }).grabAlong(1, &[_]Vec2f{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 80 } }, 8);
-                // The first's id too, but apart from it
+                // The first's id, but apart
                 t.got[2] = d.apart(9).grabIn(0, .{ .x = 0, .y = 0 }, .{ .x = 80, .y = 80 });
             }
 
@@ -693,13 +690,13 @@ const tests = struct {
             Run.frames(&s, &t, 3);
             try testing.expectEqual(@as(usize, @intFromFloat(m[2])), t.hovered().?);
         }
-        // When it moves and presses at once, the press goes to what's under it after the move
+        // Moving and pressing at once presses what's there after the move
         s.mouse(.{ .x = 31, .y = 30 });
         s.button(.left, true);
         Run.frames(&s, &t, 2);
         try testing.expect(t.got[0].pressed and t.got[0].held and !t.got[1].held and !t.got[2].pressed);
         try testing.expectEqual(Vec2f{ .x = 21, .y = 20 }, t.got[0].from);
-        // Dragged over another, and out of the canvas, it's still the first's
+        // The first keeps it, over another and outside
         s.mouse(.{ .x = 95, .y = 70 });
         Run.frames(&s, &t, 2);
         try testing.expect(t.got[0].held and !t.got[0].pressed and t.hovered() == null);
@@ -709,7 +706,7 @@ const tests = struct {
         try testing.expect(t.got[0].released and !t.got[0].held);
         Run.frames(&s, &t, 1);
         try testing.expect(!t.got[0].released);
-        // If it disappears while held, it isn't held when it returns
+        // Gone while held, it isn't held on return
         s.mouse(.{ .x = 31, .y = 30 });
         s.button(.left, true);
         Run.frames(&s, &t, 2);
@@ -755,14 +752,14 @@ const tests = struct {
         s.button(.left, true);
         testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expect(t.got.pressed and t.got.held and !t.got.right);
-        // Past its bottom, it keeps scrolling down
+        // Past the bottom, it keeps scrolling
         s.mouse(.{ .x = 30, .y = 99 });
         for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expect(!t.got.pressed and t.got.held and t.got.edge > 0);
         s.button(.left, false);
         testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expect(!t.got.held and t.got.edge == 0);
-        // Its bar, from its top to its bottom
+        // The scroll bar, top to bottom
         try testing.expectEqual(null, t.to);
         s.mouse(.{ .x = 85, .y = 12 });
         for (0..2) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
@@ -778,7 +775,7 @@ const tests = struct {
         s.key(c.ImGuiKey_DownArrow, true);
         testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expectEqual([2]u32{ 1, 0 }, [2]u32{ t.down, t.more });
-        // Again while it's held
+        // Repeats while held
         for (0..60) |_| testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expect(t.down > 2);
         s.key(c.ImGuiKey_DownArrow, false);
@@ -818,7 +815,7 @@ const tests = struct {
             try testing.expect(if (i == 0) t.at.? == 1 else t.at.? < last and t.at.? > 0);
             last = t.at.?;
         }
-        // Turned back, with no jump
+        // Turns back without a jump
         t.to = 1;
         testFrame(&s, 1, 0.01, &t, Drawn.all);
         try testing.expect(t.at.? < last and last - t.at.? < 0.2);
@@ -840,7 +837,7 @@ const tests = struct {
 
             fn all(t: *@This(), d: Ui.Draw) void {
                 t.at = if (t.gone) null else d.elapsed(7);
-                // Apart from the time, with the same id
+                // The same id, but apart from the time
                 _ = d.ease(7, 1, 0.1);
             }
         };

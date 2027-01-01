@@ -1,5 +1,3 @@
-//! How a file's text looks.
-
 const std = @import("std");
 const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
@@ -16,14 +14,13 @@ const fade = draw.fade;
 const text_size = 12;
 pub const line_h = 18;
 
-/// Where its text is within the visible part.
 pub const Where = struct {
     r: Rect,
 
-    /// Where its first line starts, past the line numbers.
+    /// The first line's start, past the line numbers.
     text: Vec2f,
 
-    /// How wide the line numbers and a letter are.
+    /// Widths of the line numbers and a letter.
     numbers: f32,
     letter: f32,
     small: bool,
@@ -35,7 +32,7 @@ pub const Where = struct {
         return .{ .r = r, .text = .{ .x = from.x + numbers, .y = from.y + 4 }, .numbers = numbers, .letter = letter, .small = small };
     }
 
-    /// The lines that are seen, from the first to past the last.
+    /// The first visible line, and one past the last.
     pub fn shown(p: *const Where, b: *const Buffer) [2]u32 {
         const all: u32 = @intCast(b.lines.items.len);
         const first: u32 = @trunc(@max(p.r.y - p.text.y, 0) / line_h);
@@ -50,19 +47,19 @@ pub const Where = struct {
         return p.text.x + @as(f32, @floatFromInt(column)) * p.letter;
     }
 
-    /// The caret's top, at `at`.
+    /// The caret's top at `at`.
     pub fn of(p: *const Where, b: *const Buffer, at: u32) Vec2f {
         return .{ .x = p.left(b.columnOf(at)), .y = p.top(b.lineOf(at)) };
     }
 
-    /// What the mouse is on.
+    /// The offset under `mouse`.
     pub fn on(p: *const Where, b: *const Buffer, mouse: Vec2f) u32 {
         const last: f32 = @floatFromInt(b.lines.items.len - 1);
         const line: u32 = @trunc(std.math.clamp((mouse.y - p.text.y) / line_h, 0, last));
         return b.atColumn(line, @round(@max((mouse.x - p.text.x) / p.letter, 0)));
     }
 
-    /// Scrolls to the caret, as little as it takes.
+    /// As little as it takes.
     pub fn reveal(p: *const Where, b: *const Buffer) void {
         const at = p.of(b, b.cursor);
         const high = p.r.h - Widgets.scroll_w;
@@ -73,7 +70,7 @@ pub const Where = struct {
         if (x < p.numbers) c.ImGui_SetScrollX(@max(c.ImGui_GetScrollX() + x - p.numbers - 4 * p.letter, 0)) else if (x > wide) c.ImGui_SetScrollX(c.ImGui_GetScrollX() + x - wide);
     }
 
-    /// With room past its end, as there is in other editors, unless it's small.
+    /// With room past its end, unless `small`.
     pub fn size(p: *const Where, b: *const Buffer, widest: u32) Vec2f {
         return .{
             .x = p.numbers + @as(f32, @floatFromInt(widest + 4)) * p.letter,
@@ -122,7 +119,7 @@ pub fn paint(e: *const CodeEditor, w: *Widgets, at: *const Where, lines: [2]u32)
     }
 }
 
-/// Fills the part of `range` on `line`, plus `more` letters past it.
+/// Plus `more` letters past it.
 fn over(b: *const Buffer, w: *Widgets, at: *const Where, line: u32, range: Buffer.Range, color: Color, more: f32) void {
     const start = b.lineStart(line);
     const end = b.lineEnd(line);
@@ -144,7 +141,7 @@ fn found(e: *const CodeEditor, w: *Widgets, at: *const Where, line: u32) void {
     while (i < all.len and all[i] < b.lineEnd(line)) : (i += 1) over(b, w, at, line, .{ .start = all[i], .end = all[i] + len }, fade(w.theme.colors.warn, 0.3), 0);
 }
 
-/// Each span's letters, as many together as are a column each.
+/// Groups letters that are each a column wide.
 fn text(e: *const CodeEditor, w: *Widgets, at: *const Where, line: u32) void {
     const b = &e.buffer;
     const all = b.text.items[b.lineStart(line)..b.lineEnd(line)];
@@ -167,7 +164,7 @@ fn text(e: *const CodeEditor, w: *Widgets, at: *const Where, line: u32) void {
         }
         var to = i;
         while (to < end and all[to] != '\t' and all[to] < 0x80) to += 1;
-        // Other characters may be wider, so each is placed by itself
+        // Others may be wider, so go alone
         if (to == i) to = Buffer.nextChar(all, i);
         const kind: Kind = if (span < spans.len) spans[span].kind else .plain;
         _ = w.p.text(style.in(colorOf(&w.theme.code, kind)), x, y, all[i..to]);
@@ -176,7 +173,7 @@ fn text(e: *const CodeEditor, w: *Widgets, at: *const Where, line: u32) void {
     }
 }
 
-/// Wavy lines under problems, with tooltips.
+/// Wavy lines, with tooltips.
 fn marks(e: *const CodeEditor, w: *Widgets, at: *const Where, lines: [2]u32) void {
     const b = &e.buffer;
     const mouse = c.ImGui_GetIO().*.MousePos;

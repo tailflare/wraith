@@ -1,13 +1,13 @@
-// Dear ImGui as Wraith builds it, through IMGUI_USER_CONFIG, for its C++ and dcimgui's C alike.
+// Wraith's ImGui settings, for the C++ and dcimgui's C.
 
 #pragma once
 
-// A big panel's more than 65536 vertices
+// Big panels have over 65536 vertices
 #define ImDrawIdx unsigned int
 
 #define IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 
-// The IME goes through Wraith's Input, and nothing opens a browser
+// Wraith's Input does the IME, and nothing opens a browser
 #define IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS
 #define IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
 

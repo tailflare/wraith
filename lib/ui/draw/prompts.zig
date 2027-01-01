@@ -1,4 +1,4 @@
-//! Mouse and controller buttons from Kenney's Input Prompts (CC0), by name. The build makes their font from the SVGs in `prompts`. Our own key caps are in `caps.zig`.
+//! Mouse and controller buttons from Kenney's Input Prompts (CC0), by name. The build makes the font from the SVGs in `prompts`.
 const made = @import("prompts_made");
 const os = @import("lib_os");
 const icons = @import("icons.zig");
@@ -13,7 +13,7 @@ pub const all = all: {
     break :all out;
 };
 
-/// Whose buttons a controller's are shown as.
+/// Whose buttons controllers show.
 pub const Brand = enum(u8) { xbox, playstation };
 
 /// For the whole process, on any thread.
@@ -88,7 +88,7 @@ pub fn ofPadAxis(a: Ui.PadAxis) []const u8 {
     };
 }
 
-/// PlayStation's home button has no picture, so it's a cap.
+/// PlayStation's has no picture, so it's a cap.
 pub fn isGuideCap(b: Ui.PadButton) bool {
     return b == .guide and brand.load(.monotonic) == .playstation;
 }

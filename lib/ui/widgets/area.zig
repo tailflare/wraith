@@ -1,4 +1,4 @@
-//! An area where the mouse selects in a drawing, by pressing and dragging.
+//! An area for selecting by dragging.
 
 const c = @import("lib_imgui").c;
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -6,16 +6,15 @@ const paint = @import("../draw/paint.zig");
 const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 
-/// Where it is on the screen, and `edge` in pixels.
 pub const Area = Ui.Area;
 
-/// Near enough to scroll.
+/// How close to an edge scrolls.
 const near = 8;
 
-/// How many times as far as the mouse is past its edge, each second.
+/// Times the distance past the edge, per second.
 const speed = 12;
 
-/// Goes over its contents, which get the mouse first.
+/// Call before its contents, which get the mouse first.
 pub fn area(w: *Widgets, id: [*:0]const u8, r: Rect) Area {
     const io = c.ImGui_GetIO();
     c.ImGui_SetCursorScreenPos(paint.im(.{ .x = r.x, .y = r.y }));

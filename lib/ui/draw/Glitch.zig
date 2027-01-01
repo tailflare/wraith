@@ -1,4 +1,4 @@
-//! The glitch effect for showing and hiding: a fade, cut into three shifted strips with coloured edges. Only what's drawn shifts, not the mouse areas. With motion reduced, it only fades.
+//! Shows and hides with a fade, cut into three shifted strips. Mouse areas don't shift. With reduced motion, it only fades.
 
 const std = @import("std");
 const paint = @import("paint.zig");
@@ -13,18 +13,17 @@ pub const in = 0.3;
 pub const out = 0.4;
 const fade_in = 0.15;
 
-/// The largest element moved by the normal step.
+/// Bigger things shift more.
 const usual = 380;
 
-/// How far it's come, from 0 to 1.
+/// From 0 to 1.
 at: f32 = 0,
 
 alpha: f32 = 0,
 
-/// There, and still.
 pub const there: Glitch = .{ .at = 1, .alpha = 1 };
 
-/// How it's out of place: in three strips, each moved, with its colours at their ends.
+/// Three shifted strips, with coloured ends.
 pub const Jolt = struct {
     /// Where the strips meet, from 0 to 1 across it.
     cuts: [2]f32,
@@ -33,7 +32,7 @@ pub const Jolt = struct {
     apart: f32,
 };
 
-/// Fewer at the start, more at the end.
+/// Calmer toward the end.
 const jolts = [_]Jolt{
     .{ .cuts = .{ 0.3, 0.6 }, .by = .{ -6, 9, -3 }, .apart = 5 },
     .{ .cuts = .{ 0.45, 0.7 }, .by = .{ 4, -6, 2 }, .apart = 4 },
@@ -41,7 +40,7 @@ const jolts = [_]Jolt{
     .{ .cuts = .{ 0.55, 0.75 }, .by = .{ 0, 2, 0 }, .apart = 1.5 },
 };
 
-/// Each frame. From wherever it is, if it turns round.
+/// Each frame. Can turn back midway.
 pub fn step(g: *Glitch, seconds: f32, show: bool) void {
     if (show) {
         g.at = @min(1, g.at + seconds / in);
@@ -49,7 +48,7 @@ pub fn step(g: *Glitch, seconds: f32, show: bool) void {
         return;
     }
     const to = @max(0, g.at - seconds / out);
-    // Both end together
+    // Both reach 0 together
     g.alpha = if (g.at > 0) g.alpha * to / g.at else 0;
     g.at = to;
 }
@@ -58,13 +57,12 @@ pub fn isGone(g: *const Glitch) bool {
     return g.at == 0;
 }
 
-/// Null while it's still.
 pub fn jolt(g: *const Glitch) ?Jolt {
     if (g.at >= 1 or motion.isReduced()) return null;
     return jolts[@intFromFloat(g.at * jolts.len)];
 }
 
-/// Applies it to everything painted since `from`, covering `r` and its surroundings. Its ends have no `colors` if that's null.
+/// To all painted since `from`, around `r`. Null `colors` leaves the ends plain.
 pub fn apply(g: *const Glitch, p: paint.Painter, from: paint.Mark, r: Rect, colors: ?*const Theme.Colors) void {
     if (g.jolt()) |one| {
         var j = one;
@@ -120,7 +118,7 @@ const tests = struct {
         surface.ui.begin();
         const p: paint.Painter = .{ .list = c.ImGui_GetForegroundDrawList().? };
         for ([_]Rect{ .{ .x = 100, .y = 100, .w = 200, .h = 50 }, .{ .x = 100, .y = 100, .w = 50, .h = 200 } }) |r| {
-            // Not started yet
+            // Before `from`, so not affected
             p.fill(.{ .x = 0, .y = 0, .w = 10, .h = 10 }, paint.rgb(0xffffff));
             const from = p.mark();
             p.fill(r, paint.rgb(0xffffff));

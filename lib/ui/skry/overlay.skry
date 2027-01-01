@@ -1,44 +1,40 @@
 namespace Wraith.Ui;
 
-/// How a tile on the bar looks, like on a taskbar. A closed one is none of them.
+/// How a tile on the bar looks. None for a closed one.
 bitfield TileState: u8 {
-    /// Its window, or whatever it stands for, is open.
     open: bool,
 
-    /// Whether it's focused.
     focused: bool,
 
-    /// Wants looking at, like a finished task.
+    /// Wants attention, like a finished task.
     attention: bool,
 }
 
-/// What a toast is about, for its colour and icon.
+/// Sets its colour and icon.
 enum ToastKind { info, success, warning, failure }
 
-/// Where the bar is.
 enum BarPlace { bottom, left, right }
 
-/// Where toasts stack.
 enum ToastPlace { bottomRight, bottomMiddle, bottomLeft, topRight, topMiddle, topLeft }
 
-/// A short note over the game that disappears by itself.
+/// A short note over the game that goes away by itself.
 struct Toast {
     kind: ToastKind = info,
 
-    /// Over its text. Empty for none.
+    /// Above its text.
     title: string = "",
 
     text: string = "",
 
-    /// Draws the keys and icons in its text, like `[[key:Ctrl+F8]]` and `[[icon:ghost]]`.
+    /// Draws keys and icons in its text, like `[[key:Ctrl+F8]]` and `[[icon:ghost]]`.
     marked: bool = false,
 
-    /// How long it shows. Pauses while the mouse is on it. 0 keeps it until updated, dismissed or clicked, and with `info` shows it's still working.
+    /// Pauses under the mouse. 0 stays until updated, dismissed or clicked, and with `info` shows it's still working.
     seconds: f32 = 4,
 
-    /// Its progress, from 0 to 1.
+    /// From 0 to 1.
     progress: ?f32,
 
-    /// Wraith's ghost, in place of its icon.
+    /// Wraith's ghost as its icon.
     mascot: bool = false,
 }

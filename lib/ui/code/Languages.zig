@@ -1,4 +1,4 @@
-//! The languages code's coloured in, each described by a file in `languages`.
+//! Each described by a file in `languages`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -8,42 +8,42 @@ const Languages = @This();
 
 arena: std.heap.ArenaAllocator,
 
-/// Over `all`, and whether each is there to be found.
+/// Guards `all` and each `gone`.
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(*Language) = .empty,
 
 pub const Language = struct {
     words: std.hash_map.String(Kind) = .empty,
 
-    /// Words a type's name is after.
+    /// Words before a type's name.
     types_after: std.hash_map.String(void) = .empty,
 
     is: File,
 
-    /// Of what described it.
+    /// The JSON's hash.
     hash: u64,
 
-    /// Stops using it for new files, but existing ones may still show it.
+    /// Not for new files, but open files may still use it.
     gone: bool = false,
 };
 
-/// Text between a start and an end: a string or comment.
+/// Like a string or comment.
 pub const Text = struct {
     begin: []const u8,
 
     /// Null if it ends with the line.
     end: ?[]const u8 = null,
 
-    /// A character that can repeat before the last letter of `begin`, and must repeat as often after the first of `end`, like the `=` in Lua's `[==[`.
+    /// Repeats before the last letter of `begin`, and as often after the first of `end`, like the `=` in Lua's `[==[`.
     fill: ?[]const u8 = null,
 
     /// `\` escapes the next character. Others match exactly, like `""` for a quote.
     escapes: []const []const u8 = &.{},
 
-    /// Goes on past its line. Comments with an end always do.
+    /// Can span lines. Comments with an end always can.
     lines: bool = false,
 
-    /// The start and end of code inside it.
+    /// Around code inside it.
     code: ?[2][]const u8 = null,
 
     fn fits(t: Text) bool {
@@ -60,44 +60,44 @@ pub const File = struct {
     name: []const u8,
     extensions: []const []const u8,
 
-    /// The first that fits is used, of these and `strings`.
+    /// The first match here or in `strings` wins.
     comments: []const Text = &.{},
     strings: []const Text = &.{},
 
-    /// Has JavaScript's `/a/g`.
+    /// Like JavaScript's `/a/g`.
     regexes: bool = false,
 
-    /// Words of each kind, with spaces between.
+    /// Separated by spaces.
     words: struct { keyword: []const u8 = "", type: []const u8 = "", constant: []const u8 = "", function: []const u8 = "" } = .{},
 
     types_after: []const u8 = "",
 
-    /// Whether capitalized names are types, or only some, depending on what's around them.
+    /// Capitalized names are types. `some` goes by what's around them.
     capitals: enum { none, types, some } = .none,
 
-    /// What comes before an attribute: `[` for ones in brackets, or a prefix like `@`.
+    /// Starts an attribute: `[` for brackets, or a prefix like `@`.
     attributes: []const u8 = "",
 
-    /// What comes before a compiler directive, at the start of a line.
+    /// Starts a directive, at the start of a line.
     directives: []const u8 = "",
 
-    /// After this it's always a name, even if it's a string or a keyword.
+    /// Always a name after this, even if it's a string or keyword.
     named: []const u8 = "",
 
-    /// `words` are in any case, and written here in lower.
+    /// `words` match any case. Write them in lower.
     any_case: bool = false,
 
-    /// What names may have besides letters, digits, `_` and `$`.
+    /// Allowed in names, besides letters, digits, `_` and `$`.
     letters: []const u8 = "",
 
-    /// A line is an instruction, with any labels and keywords before it.
+    /// Lines are instructions, after any labels and keywords.
     instructions: bool = false,
 
-    /// Has others' code in braces after the language's name, as Skry's `code js { }` and functions do.
+    /// Has other languages' code in braces after their name, like Skry's `code js { }`.
     code: bool = false,
 };
 
-/// Adding a language is adding its file here.
+/// Add a language by adding its file.
 const files = [_][]const u8{
     @embedFile("languages/skry.json"),
     @embedFile("languages/lua.json"),
@@ -122,13 +122,13 @@ pub fn deinit(l: *Languages) void {
     l.arena.deinit();
 }
 
-/// Adds one, replacing any with its name or extensions, until it's removed.
+/// Replaces any with its name or extensions.
 pub fn add(l: *Languages, json: []const u8) !*Language {
     l.lock.lock();
     defer l.lock.unlock();
     const a = l.arena.allocator();
     const hash = std.hash.Wyhash.hash(0, json);
-    // Adding the same one again reuses it
+    // The same one again is reused
     for (l.all.items, 0..) |x, i| if (x.gone and x.hash == hash) {
         x.gone = false;
         _ = l.all.orderedRemove(i);
@@ -154,7 +154,6 @@ pub fn remove(l: *Languages, x: *Language) void {
     x.gone = true;
 }
 
-/// What a word is, if it's one of the language's.
 pub fn wordOf(l: *const Language, name: []const u8) ?Kind {
     if (!l.is.any_case) return l.words.get(name);
     var buf: [32]u8 = undefined;
@@ -164,13 +163,13 @@ pub fn wordOf(l: *const Language, name: []const u8) ?Kind {
     return l.words.get(lower);
 }
 
-/// By file name, or null for plain text.
+/// By file name. Null for plain text.
 pub fn of(l: *Languages, path: []const u8) ?*const Language {
     const end = std.fs.path.extension(path);
     return if (end.len < 2) null else l.named(end[1..]);
 }
 
-/// By its name, or what its files end with, as `js`.
+/// By name or extension, like `js`.
 pub fn named(l: *Languages, name: []const u8) ?*const Language {
     l.lock.lock();
     defer l.lock.unlock();

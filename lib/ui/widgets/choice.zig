@@ -1,4 +1,4 @@
-//! Chooses one of several from a list, or by typing with a Ctrl or Shift click if allowed.
+//! A dropdown. Ctrl or Shift click to type, if allowed.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -7,19 +7,18 @@ const Widgets = @import("Widgets.zig");
 const Rect = paint.Rect;
 const fade = paint.fade;
 
-/// What one likes to have.
 pub const choice_w = 200;
 
 pub const Choice = struct {
-    /// What it is, which can be none of them.
+    /// Doesn't have to be in the list.
     label: []const u8,
 
     list: List,
 
-    /// What typing over it starts from, if it can be typed.
+    /// The text to start typing from. Null if it can't be typed.
     typed: ?[]const u8 = null,
 
-    /// As a `filter`, lit while it's `on`.
+    /// Drawn like a `filter`.
     small: bool = false,
     on: bool = false,
 };
@@ -27,14 +26,13 @@ pub const Choice = struct {
 pub const Chosen = union(enum) {
     one: usize,
 
-    /// Good for this frame.
+    /// Valid for this frame.
     typed: []const u8,
 
-    /// Its list has just opened.
     opened,
 };
 
-/// Whether `id`'s list is open. Its options aren't needed until then.
+/// The options aren't needed until it's open.
 pub fn isChoosing(id: [*:0]const u8) bool {
     c.ImGui_PushID(id);
     defer c.ImGui_PopID();
@@ -55,7 +53,6 @@ pub fn choice(w: *Widgets, id: [*:0]const u8, r: Rect, o: Choice) ?Chosen {
         List.open(w, "list");
         return .opened;
     }
-    // Clear of its edges
     return switch (o.list.show(w, "list", .{ .x = r.x, .y = r.y - 4, .w = r.w, .h = r.h + 8 }) orelse return null) {
         .one => |i| .{ .one = i },
         .typed => |text| .{ .typed = text },

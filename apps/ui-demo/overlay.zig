@@ -14,7 +14,7 @@ const icon = kit.icon.named;
 
 const Page = enum { settings, tweaks, workbench, studio, console, drift, about, colour };
 
-/// On the bar, in its order.
+/// In order.
 const on_bar = [_]Page{ .settings, .tweaks, .workbench, .studio, .console, .drift, .about };
 
 var windows: Windows = undefined;
@@ -24,10 +24,9 @@ var pages: std.EnumArray(Page, *Windows.Page) = undefined;
 var shown = true;
 var called = true;
 
-/// The last toast's id.
 var last: u32 = 0;
 
-/// A toast about something still going, and how far it is.
+/// A save in progress.
 var saving: ?struct { id: u32, from: ?f64 = null } = null;
 
 pub fn open(a: std.mem.Allocator) !void {
@@ -112,7 +111,7 @@ pub fn push(toast: kit.Ui.Toast) u32 {
     return last;
 }
 
-/// As a plugin would while it saves something.
+/// As a plugin does.
 pub fn save() void {
     if (saving == null) saving = .{ .id = push(.{ .title = .from("Saving replay"), .text = .from("Lap 3 of 5, 48 MB"), .seconds = 0, .progress = .from(0) }) };
 }
@@ -129,7 +128,7 @@ fn going(time: f64) void {
     saving = null;
 }
 
-/// Something bright and busy, to test that text stays readable.
+/// Bright and busy, to check text stays readable.
 fn world(w: *Widgets, r: Rect) void {
     const p = w.p;
     const horizon = r.h * 0.62;
@@ -147,7 +146,7 @@ fn world(w: *Widgets, r: Rect) void {
     }
 }
 
-// The windows' contents
+// Window contents
 
 const Tweak = struct { id: [*:0]const u8, name: []const u8, note: []const u8, on: bool = false, value: ?f32 = null, unit: []const u8 = "", most: f32 = 1 };
 var tweaks = [_]Tweak{
