@@ -111,6 +111,9 @@ trait Api {
     /// For adding to what tools say about what's picked. Lasts until the plugin unloads.
     fn details() Details;
 
+    /// Easier names for the game's, like bones'.
+    fn aliases() Aliases;
+
     /// For showing what another plugin builds.
     fn guest() ?Guest;
 

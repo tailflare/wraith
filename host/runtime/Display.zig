@@ -12,6 +12,7 @@ const Editors = @import("ui/Editors.zig");
 const Panels = @import("ui/Panels.zig");
 const Places = @import("ui/Places.zig");
 const Tools = @import("ui/Tools.zig");
+const Aliases = @import("ui/Aliases.zig");
 const Added = @import("ui/Added.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Drawers = @import("drawers/Drawers.zig");
@@ -28,6 +29,7 @@ windows: Windows,
 overlay: Overlay,
 drawers: Drawers,
 details: Details,
+aliases: Aliases,
 
 /// What plugins add to every tool.
 added: Added,
@@ -65,6 +67,7 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.overlay = .init(heaps.overlay);
     d.drawers = .init(heaps.overlay);
     d.details = .init(heaps.overlay);
+    d.aliases = .init(heaps.overlay);
     d.added = .init(heaps.overlay);
     d.editors = .init(heaps.overlay);
     d.places = .{};
@@ -86,6 +89,7 @@ pub fn deinit(d: *Display, out: ?*Writer) bool {
     d.overlay.deinit();
     d.drawers.deinit();
     d.details.deinit();
+    d.aliases.deinit();
     d.added.deinit();
     d.editors.deinit();
     d.providers.deinit();

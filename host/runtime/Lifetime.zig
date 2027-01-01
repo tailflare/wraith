@@ -55,6 +55,7 @@ const CameraControls = @import("scene/CameraControls.zig");
 const Guest = @import("drawers/Guest.zig");
 const PluginDrawers = @import("drawers/PluginDrawers.zig");
 const PluginDetails = @import("scene/PluginDetails.zig");
+const PluginAliases = @import("ui/PluginAliases.zig");
 const PluginLists = @import("collections/PluginLists.zig");
 const PluginSettings = @import("settings/PluginSettings.zig");
 const PluginSkry = @import("PluginSkry.zig");
@@ -105,6 +106,9 @@ drawers: PluginDrawers,
 
 /// What's said of what's picked.
 details: PluginDetails,
+
+/// Every plugin's aliases.
+aliases: PluginAliases,
 
 /// Its tools, and what it adds to others'.
 tools: Tools,
@@ -189,6 +193,7 @@ pub fn init(l: *Lifetime, plugin: *Plugin, o: Options) error{OutOfMemory}!void {
         .scene = .{ .history = &l.history, .scene = h.scene, .views = .init(h.scene.a), .selected = .{ .scene = h.scene, .things = &l.things }, .locating = &l.locating, .game = &l.game, .things = &l.things, .arena = .init(game), .types = h.types },
         .drawers = .{ .things = &l.things },
         .details = .{ .things = &l.things, .scene = &l.scene },
+        .aliases = .{ .things = &l.things },
         .tools = .{ .things = &l.things, .scene = &l.scene },
         .lists = .{ .things = &l.things, .a = game },
         .types = .{ .types = h.types, .things = &l.things, .runtime = plugin.runtime },
@@ -519,6 +524,10 @@ const Handed = struct {
 
     pub fn details(h: *Handed) W.Details {
         return .from(&h.lifetime.details);
+    }
+
+    pub fn aliases(h: *Handed) W.Aliases {
+        return .from(&h.lifetime.aliases);
     }
 
     pub fn guest(h: *Handed) W.Guest {

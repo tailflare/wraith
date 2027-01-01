@@ -1,4 +1,4 @@
-//! Values in a panel, with fields and drawers, across plugins and after a drawer's plugin unloads.
+//! Values in panels, with drawers from other plugins, which can unload.
 
 const std = @import("std");
 const testing = std.testing;
@@ -16,7 +16,7 @@ const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 
-/// As `example_skry` has them.
+/// As in `example_skry`.
 const Stats = extern struct { might: f32 = 0, wit: f32 = 0 };
 const Grid = extern struct { m: [4]f32 = @splat(0) };
 const Deep = extern struct { n: i32 = 0, on: bool = false };
@@ -40,7 +40,7 @@ const example_skry =
     \\struct Grid { m: [4]f32 }
     \\[SameAs(Stats)] struct Pair { x: f32, y: f32 }
     \\struct Deep { [Control(stepper), Order(1)] n: i32, on: bool }
-    \\struct Hero { name: string, [Range(0, 10), Unit("pts"), Hdr] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(null, 9), StartsAt(5)] odds: ?f32 }
+    \\struct Hero { [Aliased(BoneNames)] name: string, [Range(0, 10), Unit("pts"), Hdr] stats: Stats, copy: Pair, far: Grid, deep: Deep, [Range(1, 9)] level: i32, [Nothing("Nobody")] maybe: ?Stats, list: []const Stats, [Nothing("Nothing said")] note: ?string, [Range(null, 9), StartsAt(5)] odds: ?f32 }
 ;
 
 const Test = struct {
@@ -52,10 +52,8 @@ const Test = struct {
     hero: Hero = .{},
     changes: u32 = 0,
 
-    /// It's only shown.
     is_fixed: bool = false,
 
-    /// What was in the last change that was only borrowed.
     listed: usize = 0,
 
     last: Stats = .{},
@@ -109,7 +107,7 @@ const Test = struct {
         p.skry.deinit();
     }
 
-    /// The drawers for the type `name`, which is `T` in code.
+    /// `name` is `T`'s in Skry.
     fn drawers(t: *Test, comptime T: type, plugin: usize, name: []const u8) W.Drawers(T) {
         const p = &t.plugins[plugin];
         const u = p.checked.seen().?.unit;
@@ -118,14 +116,14 @@ const Test = struct {
 
     fn woken(_: *anyopaque) void {}
 
-    /// The first plugin's.
+    /// In the first plugin's panel.
     fn build(t: *Test, ui: Ui.View) void {
         t.drawers(Hero, 0, "Example.Hero").show(ui, t.hero, if (t.is_fixed) .none else .init(t, set));
     }
 
     fn set(t: *Test, to: Hero) void {
         t.hero = to;
-        // Its contents are only borrowed
+        // Only valid in this call
         t.hero.name = .empty;
         t.hero.note = .empty;
         t.listed = to.list.len;
@@ -140,12 +138,10 @@ const Test = struct {
         t.panel.run();
     }
 
-    /// The rows of the live part.
     fn rows(t: *Test) ?*Node {
         return t.panel.tree.?.root.first.?.what.live.part.?.root.first;
     }
 
-    /// The row or section called `label`.
     fn at(t: *Test, label: []const u8) !*Node {
         return under(t.rows(), label) orelse error.NotThere;
     }
@@ -228,20 +224,20 @@ test "a value's fields are each changed in a row of their own, and it's put back
     defer t.deinit();
     t.hero = .{ .name = .from("Ann"), .level = 3, .deep = .{ .n = 4 }, .list = .from(&[_]Stats{ .{ .might = 1 }, .{ .might = 2 } }) };
     t.panel.run();
-    try testing.expectEqualStrings("Ann", (try t.at("Name")).first.?.what.field.text);
+    try testing.expectEqualStrings("Ann", (try t.at("Name")).first.?.first.?.what.field.text);
     const level = (try t.at("Level")).first.?;
     try testing.expectEqual(3, level.what.slider.value);
     const deep = try t.at("Deep");
     try testing.expect(deep.folded and deep.size == .small);
     try testing.expectEqualStrings("4, No", deep.corner.?.first.?.what.text);
-    // By their order, not as they are in memory
+    // In display order, not memory order
     var row = deep.first;
     while (row.?.what != .named) row = row.?.next;
     try testing.expectEqualStrings("On", row.?.what.named);
     try testing.expectEqual(4, Test.under(deep.first, "N").?.first.?.what.stepper.value);
     t.do(Test.under(deep.first, "On").?.first.?, .{ .on = true });
     try testing.expect(t.hero.deep.on and t.hero.deep.n == 4 and t.hero.level == 3);
-    // A box beside what can be none
+    // Optionals have a checkbox
     const maybe = try t.at("Maybe");
     try testing.expect(!maybe.first.?.what.toggle.on);
     try testing.expectEqualStrings("Nobody", maybe.last.?.what.text);
@@ -262,7 +258,7 @@ test "a value's fields are each changed in a row of their own, and it's put back
     t.again();
     try testing.expectEqualStrings("2, 0", Test.under((try t.at("List")).first, "1").?.corner.?.first.?.what.text);
 
-    // Its items are added and removed
+    // Add and remove list items
     t.do((try t.at("List")).corner.?.last.?, .clicked);
     try testing.expectEqual(3, t.listed);
     try testing.expectEqual(0, t.last.might);
@@ -272,7 +268,7 @@ test "a value's fields are each changed in a row of their own, and it's put back
     try testing.expectEqual(1, t.listed);
     try testing.expectEqual(2, t.last.might);
 
-    // Text that can be none is typed, and none once it's empty
+    // Typing sets it, emptying clears it
     const note = (try t.at("Note")).first.?;
     try testing.expectEqualStrings("Nothing said", note.what.field.label);
     t.do(note, .{ .text = "Hi" });
@@ -283,6 +279,42 @@ test "a value's fields are each changed in a row of their own, and it's put back
     try testing.expectEqualStrings("Hi", typed.what.field.text);
     t.do(typed, .{ .text = "" });
     try testing.expectEqual(0, t.noted);
+}
+
+test "a name's alias is shown with it, the newest there is, till its plugin unloads" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const aliases = &t.h.display.aliases;
+    _ = try aliases.add(&t.h.plugins[0].things, "Wraith.BoneNames", &.{ .{ .name = .from("j_kao"), .alias = .from("Face") }, .{ .name = .from("j_te_l"), .alias = .from("Left hand") } });
+    _ = try aliases.add(&t.h.plugins[1].things, "Wraith.BoneNames", &.{.{ .name = .from("j_kao"), .alias = .from("Head") }});
+    _ = try aliases.add(&t.h.plugins[1].things, "Wraith.ShapeNames", &.{.{ .name = .from("j_te_l"), .alias = .from("A shape") }});
+    const before = aliases.changes.load(.acquire);
+
+    // The alias is beside the field, which doesn't change
+    t.hero.name = .from("j_ka");
+    t.panel.run();
+    const field = (try t.at("Name")).first.?.first.?.id;
+    t.hero.name = .from("j_kao");
+    t.again();
+    const typed = (try t.at("Name")).first.?.first.?;
+    try testing.expectEqualStrings("Head", typed.what.text);
+    try testing.expectEqualStrings("j_kao", typed.next.?.what.field.text);
+    try testing.expectEqual(field, typed.next.?.id);
+
+    t.is_fixed = true;
+    t.again();
+    const shown = (try t.at("Name")).first.?.first.?;
+    try testing.expectEqualStrings("Head", shown.what.text);
+    try testing.expectEqualStrings("j_kao", shown.next.?.what.text);
+
+    t.unload(1);
+    try testing.expect(aliases.changes.load(.acquire) != before);
+    t.again();
+    try testing.expectEqualStrings("Face", (try t.at("Name")).first.?.first.?.what.text);
+    t.hero.name = .from("j_kubi");
+    t.again();
+    try testing.expectEqualStrings("j_kubi", (try t.at("Name")).first.?.what.text);
 }
 
 test "a long list that can't be changed only has the rows that are seen" {
@@ -316,13 +348,13 @@ test "another plugin's drawer is used for its type and those that are the same, 
     try testing.expectEqualStrings("B", drawn.what.number.label);
     added.drop();
     try testing.expect(newer.dropped);
-    // Its handlers work until it's drawn again, as the plugin is still loaded
+    // Handlers work until the next draw
     t.do(drawn, .{ .number = 5 });
     try testing.expectEqual(5, t.hero.stats.might);
     const other = (try t.at("Stats")).first.?;
     try testing.expectEqualStrings("A", other.what.number.label);
     try testing.expectEqual(10, other.what.number.range.max);
-    // Only the one that says so, and not its copy
+    // Only the field asking for it
     try testing.expectEqual(1, older.hdrs);
     t.do(other, .{ .number = 7 });
     try testing.expectEqual(7, t.hero.stats.might);

@@ -70,6 +70,12 @@ trait ToolDetails {
     /// The tabs there are for `of`, in order, but the first.
     fn tabs(of: Detailed) []const string;
 
+    /// Whether a plugin has added a section for `T`, so the tool needs none of its own.
+    fn has<T: struct>() bool;
+
+    /// As `has`, by the component's full name.
+    fn hasNamed(component: string) bool;
+
     /// Shows the sections on `tab` in one of its panels, or those on the first if it's empty. Rebuild it when `changes` does.
     fn show(ui: Ui.View, of: Detailed, tab: string) void;
 

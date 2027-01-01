@@ -73,6 +73,9 @@ const State = struct {
     /// An active chord started taking a key, or a field has had the keyboard.
     asked: bool = false,
 
+    /// A finder's rows were clicked, so its box takes the keyboard back once nothing else uses it.
+    clicked: bool = false,
+
     /// A list has been scrolled to where it starts.
     placed: bool = false,
 

@@ -1,0 +1,32 @@
+namespace Wraith;
+
+/// On a struct, for names that can have aliases, like bones.
+[On(struct)]
+attribute NameSet {}
+
+/// Text that's a name in a `NameSet`, like `Aliased(BoneNames)`. It's shown with its alias, and its value is still the name.
+[On(field, static)]
+attribute Aliased { names: name }
+
+/// The game's names for bones.
+[NameSet] struct BoneNames;
+
+/// The game's names for blend shapes.
+[NameSet] struct ShapeNames;
+
+struct Alias {
+    name: string,
+    alias: string,
+}
+
+/// Names that are easier to read than the game's, shown with them. Any thread.
+///
+///     api.aliases().add<BoneNames>({ { name: "j_te_l", alias: "Left hand" } });
+trait Aliases {
+    /// Until dropped. The newest is used if a name has several.
+    fn add<S: struct>(aliases: []const Alias) ?Skry.Owned;
+
+    fn of<S: struct>(name: string) ?string;
+
+    fn changes() u64;
+}

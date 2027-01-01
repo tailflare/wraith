@@ -3,6 +3,7 @@
 const std = @import("std");
 const lib_view = @import("lib_view");
 const wraith = @import("wraith");
+const names = @import("../names.zig");
 const pose = @import("../scene/pose.zig");
 const Steps = @import("../Steps.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -80,15 +81,16 @@ fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, 
     ui.with(.{ .key = .from("reset"), .enabled = edits.len > 0, .tip = .from("Back to the game's") }).reset("Reset", .init(reset, resetAll));
     const wanted = x.search.get();
     if (x.linked) {
-        var names: std.ArrayList([]const u8) = .empty;
+        var done: std.ArrayList([]const u8) = .empty;
         for (shapes, 0..) |s, i| {
             const name = s.name.slice();
-            if (contains(names.items, name)) continue;
-            try names.append(a, name);
-            if (wanted.len > 0 and std.ascii.findIgnoreCase(name, wanted) == null) continue;
+            if (contains(done.items, name)) continue;
+            try done.append(a, name);
+            const alias = try names.aliasOf(a, x.api, W.ShapeNames, name);
+            if (!names.matches(alias, name, wanted)) continue;
             var ids: std.ArrayList(W.PartId) = .empty;
             for (shapes) |o| if (std.mem.eql(u8, o.name.slice(), name)) try ids.append(a, o.id);
-            try x.slider(ui.with(.{ .key = .from(name) }), of, s, name, ids.items, weightOf(edits, weights, s, i));
+            try x.slider(ui.with(.{ .key = .from(name) }), of, s, try names.both(a, alias, name), ids.items, weightOf(edits, weights, s, i));
         }
         return;
     }
@@ -98,11 +100,12 @@ fn shown(x: *Shapes, ui: Ui.View, of: W.EntityId, shapes: []const W.BlendShape, 
         var in: ?Ui.View = null;
         for (shapes, 0..) |s, i| {
             if (!std.mem.eql(u8, s.mesh.slice(), mesh)) continue;
-            if (wanted.len > 0 and std.ascii.findIgnoreCase(s.name.slice(), wanted) == null) continue;
+            const alias = try names.aliasOf(a, x.api, W.ShapeNames, s.name.slice());
+            if (!names.matches(alias, s.name.slice(), wanted)) continue;
             const section = in orelse ui.with(.{ .key = .from(mesh), .spacing = 4 }).section(if (mesh.len > 0) mesh else "Mesh");
             in = section;
             const ids = try a.dupe(W.PartId, &.{s.id});
-            try x.slider(section.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{i})) }), of, s, s.name.slice(), ids, weightOf(edits, weights, s, i));
+            try x.slider(section.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{i})) }), of, s, try names.both(a, alias, s.name.slice()), ids, weightOf(edits, weights, s, i));
         }
     }
 }

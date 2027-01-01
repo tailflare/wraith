@@ -155,9 +155,14 @@ pub fn finder(x: *Painting, n: *Node, r: Rect, v: @FieldType(Tree.What, "finder"
     const text = typedText(x, n, v.text) orelse return;
     const answered = k.n <= x.p.answered;
     takesKeys(x, n);
+    if (k.clicked and !c.ImGui_IsAnyItemActive() and !c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopupId)) {
+        c.ImGui_SetKeyboardFocusHere();
+        x.is_asking = true;
+    }
     const changed = x.w.line("##text", .{ .x = r.x, .y = r.y, .w = r.w, .h = finder_h }, .{ .left = 10, .size = 13, .small = true, .hint = v.hint }, text);
     Lit.claim();
     const typing = c.ImGui_IsItemActive() or Widgets.entered();
+    if (c.ImGui_IsItemActive()) k.clicked = false;
     hasKeys(x, n);
     if (changed) x.say(n, .{ .text = text.get() });
     if (k.lit == null) k.lit = .{ .at = @intCast(v.at), .reveal = true };
@@ -177,6 +182,7 @@ pub fn finder(x: *Painting, n: *Node, r: Rect, v: @FieldType(Tree.What, "finder"
     const ctrl = c.ImGui_GetIO().*.KeyCtrl;
     if (entered) x.say(n, .{ .taken = .{ .at = lit.at, .clicked = false, .ctrl = ctrl } });
     const held = x.open("rows", area);
+    if (c.ImGui_IsMouseClicked(c.ImGuiMouseButton_Left)) k.clicked = x.over;
     const high = @as(f32, @floatCast(@as(f64, @floatFromInt(v.count)) * v.height));
     defer x.close(held, high);
     var seen = lit.rows(x.w, area, held.from.y, count, v.height);

@@ -1,65 +1,64 @@
 namespace Wraith;
 
-/// One of the things to choose from.
 struct ChooserItem {
-    /// The same however the list changes, like a row or a hash of its name, never its place.
+    /// Must stay the same as the list changes. Use a row or a hash of its name, never its place.
     id: u64,
 
     name: string,
 
-    /// Like `Start`. Those with one share a row with others of their name and kind.
+    /// Like `Start`. Items with one share a row with others of their name and kind.
     version: string = "",
 
-    /// What it's listed under, like `Emotes`.
+    /// Its category, like `Emotes`. Without one, it's only listed with everything.
     kind: string = "",
 
-    /// What its kind can be narrowed to, like the jobs it's for.
+    /// Filters within its kind, like the jobs it's for.
     groups: []const string = {},
 
     /// Shown under its name.
     about: string = "",
 
-    /// The game's own number or key for it, shown after `about`. Typed in full, it's the first found.
+    /// The game's own number or key for it, shown after `about`. Typed in full, it's found first.
     number: string = "",
 
-    /// Also finds it.
+    /// More search words.
     words: string = "",
 
-    /// Shown at its right, like its length.
+    /// Shown on the right, like its length.
     detail: string = "",
 
     /// The key for `load`, or 0 for none.
     picture: u64 = 0,
 
-    /// Comes after the others, and is only listed under its kind until something's typed.
+    /// Listed last, and only under its kind until something is typed.
     isMinor: bool = false,
 }
 
 struct ChooserOptions {
-    /// What the player's starred and recent ones are saved by. The same each session, and unique within its plugin.
+    /// Saves the player's starred and recent items. The same each session, and unique within its plugin.
     key: string,
 
-    /// In its search box while that's empty.
+    /// Shown in the empty search box.
     hint: string = "",
 
     size: Math.Size = { width: 480, height: 560 },
 }
 
-/// A search through many things beside a panel, like items or animations. It stays open as they're tried. Only for its panel's build and handlers.
+/// A search through many things beside a panel, like items or animations. Stays open while the player tries them. Only for its panel's build and handlers.
 trait Chooser: Skry.Owned {
-    /// Opens it for `items`, which are copied, listed in their order. What was typed and narrowed to under this title is as it was left.
+    /// Copies `items` and lists them in order. Restores the last search and filters under this title.
     fn open(title: string, items: []const ChooserItem) void;
 
-    /// The same as Enter. Keeps what's picked.
+    /// As Enter does, keeping the pick.
     fn close() void;
 
     fn isOpen() bool;
 
-    /// Shows it beside the panel, level with `ui`, if it's open. `now` is what's picked.
+    /// Shows it beside the panel, level with `ui`, if open. `now` is the pick, even before the game has it.
     fn show(ui: Ui.View, now: ?u64) void;
 }
 
 trait Choosers {
-    /// `picked` is called as one's clicked or reached with Up and Down, and with null to put back what was there as it opened. `load` is as in `Images.pictureCache`. Null if the plugin is unloading.
+    /// `picked` is called on a click or Up and Down, and with null to restore what was there at first. `load` is as in `Images.pictureCache`. Null if the plugin is unloading.
     fn make(options: ChooserOptions, picked: fn(id: ?u64) void, load: ?fn(key: u64) ?Ui.Picture) ?Chooser;
 }

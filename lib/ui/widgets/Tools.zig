@@ -1,4 +1,4 @@
-//! Buttons, ticks, boxes and the like in a row, from its left and then from its right.
+//! A row of buttons, ticks and boxes, placed from the left, then the right.
 
 const c = @import("lib_imgui").c;
 const paint = @import("../draw/paint.zig");
@@ -12,13 +12,11 @@ const Tools = @This();
 
 w: *Widgets,
 
-/// The space left.
 r: Rect,
 
-/// The next goes at the right.
+/// Place the next tool at the right.
 ending: bool = false,
 
-/// Ticks and picks from here on can be changed.
 enabled: bool = true,
 
 pub const Draw = struct {
@@ -30,7 +28,6 @@ pub const gap = 6;
 pub const tool_h = 24;
 const clear_w = 22;
 
-/// How much of a panel `along` takes.
 pub const along_h = 35;
 
 /// Along the top of a panel at `r`.
@@ -39,17 +36,16 @@ pub fn along(w: *Widgets, r: Rect) Tools {
     return .within(w, .{ .x = r.x + 8, .y = r.y, .w = r.w - 16, .h = along_h - 1 });
 }
 
-/// What tools along the top of a panel are on, all of `r`.
+/// The background behind a panel's tools.
 pub fn under(w: *Widgets, r: Rect) void {
     const t = &w.theme.colors;
     w.ground(r, t.card);
     w.p.fill(.{ .x = r.x, .y = r.bottom() - 1, .w = r.w, .h = 1 }, t.line);
 }
 
-/// How much of a panel `titled` takes.
 pub const titled_h = 24;
 
-/// What a part of a panel is, along its top, giving the rest of it for tools.
+/// Returns the space beside the title for tools.
 pub fn titled(w: *Widgets, r: Rect, label: []const u8) Tools {
     const left = 10;
     const t = &w.theme.colors;
@@ -63,17 +59,16 @@ pub fn titled(w: *Widgets, r: Rect, label: []const u8) Tools {
     return .within(w, .{ .x = r.x + left + 8 + wide, .y = all.y, .w = @max(r.w - left - 18 - wide, 0), .h = all.h });
 }
 
-/// Goes over what's already there.
+/// Drawn over what's there.
 pub fn within(w: *Widgets, r: Rect) Tools {
     return .{ .w = w, .r = .{ .x = r.x, .y = r.y + @round((r.h - tool_h) / 2), .w = r.w, .h = tool_h } };
 }
 
-/// From here on they go at the right, starting with the last.
+/// Places later tools from the right, rightmost first.
 pub fn end(t: *Tools) void {
     t.ending = true;
 }
 
-/// `wide` of it.
 pub fn take(t: *Tools, wide: f32) Rect {
     const x = if (t.ending) t.r.right() - wide else t.r.x;
     if (!t.ending) t.r.x += wide + gap;
@@ -87,7 +82,6 @@ pub const Kind = enum {
     /// The main action, filled in.
     main,
 
-    /// It's on.
     on,
 
     danger,
@@ -96,18 +90,21 @@ pub const Kind = enum {
 pub const Button = struct {
     icon: ?u21 = null,
 
-    /// Only its icon, with its label as its tip.
+    /// Only the icon, with the label as its tip.
     bare: bool = false,
 
     kind: Kind = .plain,
     enabled: bool = true,
+
+    /// 0 fits the label. A narrower one cuts it short.
+    width: f32 = 0,
+
     tip: []const u8 = "",
 
-    /// Draws the keys and icons in its tip.
+    /// Draws keys and icons in the tip.
     marked: bool = false,
 };
 
-/// The width of a plain one with `label`, which can include an icon.
 pub fn buttonWidth(w: *const Widgets, label: []const u8) f32 {
     return @ceil(w.strong(14).width(label)) + 22;
 }
@@ -115,10 +112,12 @@ pub fn buttonWidth(w: *const Widgets, label: []const u8) f32 {
 pub fn button(t: *Tools, label: [:0]const u8, o: Button) bool {
     const w = t.w;
     const style = w.strong(14);
-    const word = if (o.bare) 0 else @ceil(style.width(label));
     const mark: f32 = if (o.icon != null) 13 else 0;
-    const both: f32 = if (word > 0 and mark > 0) 6 else 0;
-    const r = t.take(word + mark + both + @as(f32, if (o.bare) 14 else 22));
+    const both: f32 = if (!o.bare and label.len > 0 and mark > 0) 6 else 0;
+    const edges = mark + both + @as(f32, if (o.bare) 14 else 22);
+    const whole = if (o.bare) 0 else @ceil(style.width(label));
+    const r = t.take(if (o.width > 0) o.width else whole + edges);
+    const word = @min(whole, @max(r.w - edges, 0));
     const colors = &w.theme.colors;
     c.ImGui_BeginDisabled(!o.enabled);
     const s = w.item(label, r, false);
@@ -148,7 +147,6 @@ pub fn tickWidth(w: *const Widgets, label: []const u8) f32 {
     return 20 + @ceil(w.body(14).width(label));
 }
 
-/// True when it changes.
 pub fn tick(t: *Tools, label: [:0]const u8, on: *bool, about: []const u8) bool {
     if (!t.ticked(label, .of(on.*), about)) return false;
     on.* = !on.*;
@@ -171,12 +169,11 @@ pub fn ticked(t: *Tools, label: [:0]const u8, now: Widgets.Ticked, about: []cons
     return s.clicked;
 }
 
-/// Over what can't be changed.
 fn fadeOut(t: *Tools, r: Rect) void {
     if (!t.enabled) t.w.p.fill(r, paint.fade(t.w.theme.colors.card, 0.5));
 }
 
-/// Where text's typed, with an icon before it or not. True as it changes.
+/// True when the text changes.
 pub fn field(t: *Tools, id: [*:0]const u8, wide: f32, of: ?u21, has: *Widgets.Text) bool {
     const r = t.take(wide);
     const changed = t.w.line(id, r, .{ .left = if (of == null) 8 else 26, .size = 12, .small = true }, has);
@@ -184,15 +181,13 @@ pub fn field(t: *Tools, id: [*:0]const u8, wide: f32, of: ?u21, has: *Widgets.Te
     return changed;
 }
 
-/// What one anywhere likes to have.
 pub const search_w = 200;
 
-/// A `field` for searching, with an x to clear it.
 pub fn search(t: *Tools, id: [*:0]const u8, wide: f32, has: *Widgets.Text) bool {
     return searchIn(t.w, id, t.take(wide), "", has);
 }
 
-/// Like `search`, anywhere, with `hint` shown while it's empty.
+/// `hint` shows while it's empty.
 pub fn searchIn(w: *Widgets, id: [*:0]const u8, r: Rect, hint: [*:0]const u8, has: *Widgets.Text) bool {
     const colors = &w.theme.colors;
     var changed = w.line(id, r, .{ .left = 26, .right = clear_w, .size = 12, .hint = hint, .small = true }, has);
@@ -217,7 +212,7 @@ pub fn note(t: *Tools, color: Color, text: []const u8) void {
     t.w.p.textIn(style, t.take(wide), .left, text);
 }
 
-/// Chooses one of `labels` from a searchable list. True if it changed.
+/// True when it changes.
 pub fn pick(t: *Tools, id: [*:0]const u8, wide: f32, labels: []const []const u8, picked: *usize) bool {
     const w = t.w;
     const r = t.take(wide);

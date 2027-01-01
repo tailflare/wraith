@@ -220,7 +220,7 @@ pub const Chooser = struct {
         _ = c.said.reset(.retain_capacity);
         if (c.now != now) {
             c.now = now;
-            c.light();
+            _ = c.lightNow();
         }
         c.build(ui) catch {};
     }
@@ -386,15 +386,19 @@ pub const Chooser = struct {
 
     /// Highlights what's picked, or what last was, or the first.
     fn light(c: *Chooser) void {
-        c.at = 0;
-        for (c.found.items, 0..) |f, i| {
-            const row = &c.rows.items[f.row];
-            if (c.now) |id| if (row.has(id) != null) {
-                c.at = i;
-                return;
-            };
-            if (c.last.len > 0 and std.mem.eql(u8, row.key, c.last)) c.at = i;
-        }
+        if (c.lightNow()) return;
+        c.at = for (c.found.items, 0..) |f, i| {
+            if (c.last.len > 0 and std.mem.eql(u8, c.rows.items[f.row].key, c.last)) break i;
+        } else 0;
+    }
+
+    /// Highlights what's picked. False if it isn't listed.
+    fn lightNow(c: *Chooser) bool {
+        const id = c.now orelse return false;
+        c.at = for (c.found.items, 0..) |f, i| {
+            if (c.rows.items[f.row].has(id) != null) break i;
+        } else return false;
+        return true;
     }
 
     // How it's shown
@@ -423,7 +427,10 @@ pub const Chooser = struct {
     fn tabs(c: *Chooser, ui: Ui.View) !void {
         const a = c.said.allocator();
         const saved = [_]struct { Tab, []const u8, *const Saved }{ .{ .starred, "Starred", &c.starred }, .{ .recent, "Recent", &c.recent } };
-        const has_kinds = c.kinds.items.len > 1;
+        // Those without one are only under `All`
+        const has_kinds = c.kinds.items.len - @intFromBool(for (c.kinds.items) |kind| {
+            if (kind.len == 0) break true;
+        } else false) > 1;
         var shown: [2]bool = undefined;
         for (saved, &shown) |one, *is| is.* = for (c.rows.items) |*row| {
             if (one[2].at(row.key) != null) break true;
@@ -431,8 +438,8 @@ pub const Chooser = struct {
         if (!has_kinds and !shown[0] and !shown[1]) return;
         const bar = ui.with(.{ .spacing = 4 }).flow();
         bar.with(.{ .size = .small, .on = c.tab == .all }).button("All", c.press(setTab, all_tab));
-        if (has_kinds) for (c.kinds.items, c.counts, 0..) |kind, count, i| {
-            const label = try std.fmt.allocPrint(a, "{s} {d}", .{ if (kind.len > 0) kind else "Other", count });
+        if (has_kinds) for (c.kinds.items, c.counts, 0..) |kind, count, i| if (kind.len > 0) {
+            const label = try std.fmt.allocPrint(a, "{s} {d}", .{ kind, count });
             bar.with(.{ .size = .small, .on = c.tab == .kind and c.tab.kind == i }).button(label, c.press(setTab, i));
         };
         for (saved, shown, 0..) |one, is, i| if (is) {
@@ -607,7 +614,7 @@ pub const Chooser = struct {
     fn choose(c: *Chooser, id: u64) void {
         c.now = id;
         c.has_tried = true;
-        c.light();
+        _ = c.lightNow();
         c.picked.call(.{@as(?u64, id)});
     }
 
@@ -923,8 +930,10 @@ const tests = struct {
         try t.init();
         defer t.h.deinit();
         const Shown = struct {
+            var now: ?u64 = 4;
+
             fn build(c: *Chooser, ui: Ui.View) void {
-                c.show(ui, 4);
+                c.show(ui, now);
             }
             fn rang(_: *anyopaque) void {}
         };
@@ -934,6 +943,11 @@ const tests = struct {
             panel.run();
             try testing.expect(t.c.thing.refs.load(.acquire) > 1);
             // `now` is highlighted
+            try testing.expectEqual(2, t.c.at);
+            // And stays there with nothing picked
+            Shown.now = null;
+            panel.changed();
+            panel.run();
             try testing.expectEqual(2, t.c.at);
             t.c.close();
             panel.changed();

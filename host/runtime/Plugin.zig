@@ -44,7 +44,6 @@ host: Host,
 id: []const u8,
 title: []const u8,
 
-/// Where it's installed, if it is.
 folder: ?[]const u8,
 
 code: union(enum) {
@@ -67,48 +66,43 @@ code: union(enum) {
     },
 } = .none,
 
-/// Whether its library unloads. Otherwise it stays loaded, stopped.
+/// Otherwise it stops but stays loaded.
 unloads: bool,
 
-/// Everything its library made.
 lifetime: Lifetime,
 
-/// Its `PluginMain`, guarded.
 plugin: W.PluginMain = .none,
 
-/// Between it and Wraith, if it was built with an older API of the same level.
+/// For a plugin built with an older API of the same level.
 older: ?*entry.Older = null,
 
-/// What it provides to plugins that depend on it.
+/// To plugins that depend on it.
 provided: Provided.List,
 
 /// Every dependency with code, direct or not. They keep running until this has unloaded.
 depends: []const *Plugin = &.{},
 
-/// What each of `depends` holds.
+/// Of each plugin in `depends`.
 needs: []const *const Things = &.{},
 
-/// skry_rt's, as it and its scripts are handed it, so their promises count as its own.
+/// Given to it and its scripts, so their promises count as its own.
 runtime: rt.Runtime,
 
-/// What its code sees.
 checked: ?*PluginSkry.Checked = null,
 
-/// Its own, if its library can be read.
 declared: ?*Types.Source = null,
 
-/// What it runs scripts with, by language, under the lock.
+/// By language. Guarded by `runners_lock`.
 runners: std.ArrayList(Runner) = .empty,
 
-/// What it loads .NET plugins with, if it does, under the lock too.
+/// Guarded by `runners_lock`.
 dotnet_loader: W.DotnetLoader = .none,
 
 runners_lock: os.sync.Mutex = .{},
 
-/// Why it couldn't start, if it said.
 why: []const u8 = "",
 
-/// Something of one of its files is still running, so it has to stay.
+/// A file's code is still running, so it can't unload.
 is_stuck: bool = false,
 
 pub const Error = os.Library.Error || skry_rt.Guards.Error || error{
@@ -117,7 +111,7 @@ pub const Error = os.Library.Error || skry_rt.Guards.Error || error{
     /// It was built with another API, which this Wraith can't run. `Options.problem` says why.
     OtherApi,
 
-    /// The plugin for its language has no `ScriptRunner` or `DotnetLoader`.
+    /// For its language, as `ScriptRunner` or `DotnetLoader`.
     NoRunner,
 
     /// .NET couldn't load it. `Options.problem` says why.
@@ -129,7 +123,6 @@ pub const Error = os.Library.Error || skry_rt.Guards.Error || error{
 
 const Runner = struct { language: []const u8, runner: W.ScriptRunner };
 
-/// What every plugin in a game has.
 pub const Host = struct {
     a: std.mem.Allocator,
     fibers: *Fibers,
@@ -140,10 +133,8 @@ pub const Host = struct {
 
     log: *Log,
 
-    /// Names in its game.
     names: *Game.Names,
 
-    /// The player's data for its game.
     player: *Game.Player,
 
     types: *Types,
@@ -152,31 +143,27 @@ pub const Host = struct {
     scene: *Scene,
     history: *History,
 
-    /// The plugins in its game, as seen by it.
     plugins: W.Plugins = .none,
 
     /// The same. Null in a test of one plugin.
     scripts: ?*Plugins = null,
 
-    /// The usage API, as seen by it.
     usage: W.Usage = .none,
 
-    /// Where it's running. Null in a test, which is nowhere.
     about: ?*About = null,
 
-    /// What reports say of that. Null in a test.
     environment: ?*Environment = null,
 
-    /// What files the game uses. Null in a test, which hooks nothing.
+    /// Null in tests, which hook nothing.
     game_files: ?*GameFiles = null,
 
-    /// What its plugins say it asks for. Null in a test with none.
+    /// The assets plugins say the game asks for. Null in some tests.
     assets: ?*Assets = null,
 
-    /// Its daemon, once it's joined. Null in a test with none.
+    /// Set once joined. Null in some tests.
     daemon: ?*const Link.Daemon = null,
 
-    /// Whose settings every plugin sees. Null in a test.
+    /// Every plugin sees its settings. Null in tests.
     host_plugin: ?*const HostPlugin = null,
 };
 
@@ -187,25 +174,24 @@ pub const Options = struct {
     title: []const u8 = "",
     code: union(enum) { none, native: Native, dotnet: Dotnet, script: Script },
 
-    /// Where it's installed, if it is.
     folder: ?[]const u8 = null,
 
     /// The `.skb` of each library its code was built with, as `entry.deps` in its folder.
     deps: ?[]const u8 = null,
 
-    /// What its code sees, if it's more than Wraith's.
+    /// Null for only Wraith's API.
     checked: ?*PluginSkry.Checked = null,
 
-    /// The dependencies with code, which keep running until this has unloaded.
+    /// They keep running until this has unloaded.
     depends: []const *Plugin = &.{},
 
-    /// Set to why it's `OtherApi`, `BadSkry` or `NotLoaded`, in this allocator.
+    /// Why it's `OtherApi`, `BadSkry` or `NotLoaded`.
     problem: ?struct { std.mem.Allocator, *[]const u8 } = null,
 
     pub const Native = struct {
         path: []const u8,
 
-        /// From its `NativeCode`.
+        /// Set from its `NativeCode`.
         unloads: bool = true,
 
         fibers: bool = true,
@@ -220,7 +206,6 @@ pub const Options = struct {
     };
 
     pub const Script = struct {
-        /// In its folder.
         path: []const u8,
 
         language: []const u8,
@@ -244,7 +229,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     const unloads, const on_fibers = switch (o.code) {
         .none => .{ true, true },
         .native => |n| .{ n.unloads, n.fibers },
-        // The collector looks for objects only on threads' own stacks
+        // The collector only scans threads' own stacks, so no fibers
         .dotnet => .{ true, false },
         .script => |x| .{ true, x.runner.lifetime.tasks.on_fibers },
     };
@@ -281,9 +266,9 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     switch (o.code) {
         .none => {},
         .native, .dotnet => {
-            // Its library runs code while loading, so it gets a thread where it can block
+            // Loading runs its code, so use a thread that can block
             var opening: Opening = .{ .plugin = p, .options = &o };
-            // .NET may wait as long as it takes for the game's, until it's cancelled
+            // .NET may wait for the game's runtime until it's cancelled
             if (o.code == .dotnet) h.fibers.runOnThread(&opening, Opening.run) else h.fibers.runBlocking(&opening, Opening.run);
             try opening.result;
         },
@@ -293,7 +278,7 @@ pub fn load(h: Host, o: Options) Error!*Plugin {
     return p;
 }
 
-/// Adds the names from its own address list, like a project's.
+/// From the plugin's saved address list.
 fn nameAddresses(p: *Plugin) error{OutOfMemory}!void {
     const folder = p.folder orelse return;
     var arena: std.heap.ArenaAllocator = .init(p.host.a);
@@ -327,7 +312,6 @@ fn seeSettings(p: *Plugin, o: Options) Error!void {
     try p.lifetime.settings.see(declared, depends);
 }
 
-/// Adds its types for everyone, if it has any.
 fn declareTypes(p: *Plugin, o: Options) Error!void {
     const checked = p.checked orelse return;
     if (!checked.sources.hasOwn()) return;
@@ -335,12 +319,11 @@ fn declareTypes(p: *Plugin, o: Options) Error!void {
     var from: SkryTypes = try .ofPlugin(h.types.a, h.fibers, h.names, &p.lifetime.game.owner, checked, false);
     p.declared = h.types.add(p.id, if (o.title.len > 0) o.title else p.id, .plugin, .{ .skry = from }) catch |err| {
         from.deinit();
-        // Another plugin offers one under its id
+        // Another plugin has types under this id
         return if (err == error.OutOfMemory) error.OutOfMemory else {};
     };
 }
 
-/// Runs its code with `x.runner`, which gives its `PluginMain`.
 fn openScript(p: *Plugin, x: Options.Script, o: Options) Error!void {
     const h = p.host;
     const with = x.runner.runnerOf(x.language) orelse return error.NoRunner;
@@ -379,7 +362,6 @@ const OpeningScript = struct {
     }
 };
 
-/// What it runs `language` with.
 pub fn runnerOf(p: *Plugin, language: []const u8) ?W.ScriptRunner {
     p.runners_lock.lock();
     defer p.runners_lock.unlock();
@@ -387,7 +369,6 @@ pub fn runnerOf(p: *Plugin, language: []const u8) ?W.ScriptRunner {
     return null;
 }
 
-/// What it loads .NET plugins with. None if it doesn't.
 fn dotnetLoader(p: *Plugin) W.DotnetLoader {
     p.runners_lock.lock();
     defer p.runners_lock.unlock();
@@ -427,7 +408,6 @@ const Opening = struct {
         const loader = n.runner.dotnetLoader();
         if (loader.table == null) return error.NoRunner;
         return loader.load(n.path, n.if_none) catch |err| {
-            // Why is in the loader's heap
             defer Tasks.letGo();
             const why = rt.explanation(n.runner.runtime, err);
             try o.say(why);
@@ -435,12 +415,11 @@ const Opening = struct {
         };
     }
 
-    /// Why it can't be loaded, to who asked, or logged.
     fn say(o: *Opening, why: []const u8) error{OutOfMemory}!void {
         if (o.options.problem) |x| x[1].* = try x[0].dupe(u8, why) else o.plugin.host.log.write(.err, o.plugin.id, why);
     }
 
-    /// `library`'s `Plugin`, from its export, with what its code looks up found by Wraith.
+    /// Sets its locators, then gets its `Plugin` export.
     fn enter(o: *Opening, library: anytype) Error!void {
         const p = o.plugin;
         errdefer p.lifetime.forgetLibrary();
@@ -454,7 +433,7 @@ const Opening = struct {
         errdefer if (p.older) |x| {
             x.destroy();
             p.older = null;
-        };
+        }
         p.lifetime.locating.see(library);
         p.plugin = try p.lifetime.guards.wrap(W.PluginMain, "Wraith.PluginMain", main.plugin);
     }
@@ -476,7 +455,7 @@ pub fn unload(p: *Plugin) void {
     const h = p.host;
     h.fibers.runBlocking(&p.lifetime, Lifetime.close);
     if (!p.lifetime.wait() or p.is_stuck) {
-        // What it runs on stays with it
+        // The plugin that runs it stays too
         switch (p.code) {
             .dotnet => |x| x.runner.unloads = false,
             .script => |x| x.runner.unloads = false,
@@ -505,9 +484,9 @@ pub fn unload(p: *Plugin) void {
             .dotnet => |x| x.assembly.drop(),
             else => {},
         }
-        // Its code could still use it until now
+        // Its code could use it until now
         if (p.older) |x| x.destroy();
-        // The rest of Wraith's is under no id too, and still there
+        // Wraith uses the empty id, and is still running
         if (p.id.len > 0) sayLeft(h.log, p.id);
     }
     p.timed("unload", started);
@@ -518,7 +497,7 @@ pub fn unload(p: *Plugin) void {
     h.a.destroy(p);
 }
 
-/// Logs what the code under `id` never freed, after it's gone.
+/// What `id` never freed. Call after it's gone.
 pub fn sayLeft(log: *Log, id: []const u8) void {
     var at = usage.heap.first();
     while (at) |r| : (at = r.next) {
@@ -535,7 +514,7 @@ fn timed(p: *Plugin, name: []const u8, started: u64) void {
     r.end(started);
 }
 
-/// Starts it and waits. False if it failed, with the reason in `why`, or if this task was cancelled.
+/// False if it failed, with the reason in `why`, or was cancelled.
 pub fn start(p: *Plugin) bool {
     if (p.code == .none) return true;
     const started = usage.timing.now();
@@ -558,18 +537,20 @@ const Starting = struct {
             return;
         };
         s.ok = true;
+        // The player can't undo what it did while starting
+        p.lifetime.history.pending.forgetAll();
     }
 };
 
-/// Undoes all that was done to the scene if any of that was to its, while its code can still give the game its values back.
+/// Undoes scene changes to its objects, while its code can still restore them.
 pub fn clearScene(p: *Plugin) error{OutOfMemory}!void {
     if (!try Making.clearOf(p.host.scene, p.host.history, &p.lifetime.things)) return;
     p.host.log.write(.debug, p.id, "what was done to the scene is undone, as it stops");
-    // Not for a game that has no frames now, like one that's paused in the background
+    // Times out without frames, like when the game is paused in the background
     _ = p.lifetime.tasks.timeout(.init(&p.lifetime, untilRound), 1000);
 }
 
-/// Waits till a whole round of the game's has been.
+/// One whole round of the game's update loop.
 fn untilRound(l: *Lifetime) void {
     const update = l.things.display.graphics.phases.phaseOf(W.Update);
     for (0..2) |_| l.tasks.withinPhase(update, .after, .init(l, passed)) catch return;
@@ -577,7 +558,7 @@ fn untilRound(l: *Lifetime) void {
 
 fn passed(_: *Lifetime) void {}
 
-/// Stops it and waits until it has, before it unloads.
+/// Call before unloading.
 pub fn stop(p: *Plugin) void {
     if (p.code == .none) return;
     const started = usage.timing.now();
@@ -599,14 +580,13 @@ pub fn setRunner(p: *Plugin, l: *Lifetime, language: []const u8, runner: W.Scrip
     for (p.runners.items) |*x| if (std.mem.eql(u8, x.language, language)) {
         x.runner = guarded;
         return p.host.a.free(copy);
-    };
+    }
     try p.runners.append(p.host.a, .{ .language = copy, .runner = guarded });
 }
 
 const tests = struct {
     const drawing = @import("graphics/tests.zig");
 
-    /// What a plugin's loaded with in a test.
     const Harness = struct {
         fibers: Fibers = undefined,
         api: Api = undefined,
@@ -679,7 +659,7 @@ const tests = struct {
             }
             const id = try std.fmt.allocPrint(std.testing.allocator, "language.{s}", .{language});
             defer std.testing.allocator.free(id);
-            // NativeAOT's neither unload nor run on fibers
+            // NativeAOT neither unloads nor runs on fibers
             const native = !std.mem.eql(u8, language, "cs");
             var why: []const u8 = "";
             var all: PluginSkry = .{ .id = id, .api = &h.api, .bridges = &h.bridges, .targets = null };
@@ -690,7 +670,7 @@ const tests = struct {
             const checked = try sources.check(null);
             defer checked.unref();
             var t: Life = .{ .host = h.host(), .options = .{ .id = id, .code = .{ .native = .{ .path = path, .unloads = native, .fibers = native } }, .folder = folders[0].path, .deps = std.fs.path.dirname(fakes.wraith_skb).?, .checked = checked } };
-            // As a game runs them, and from a thread
+            // In a task like in a game, and from a thread
             var group: Fibers.Group = .{};
             try group.start(&h.fibers, &t, Life.run);
             group.wait(&h.fibers);
@@ -703,7 +683,6 @@ const tests = struct {
             try std.testing.expectEqual(lines.len, h.log.entries.len);
             try std.testing.expectEqual(0, h.names.all.count());
             try std.testing.expectEqualStrings(id, h.log.at(0).?.scope);
-            // Each made its work's memory and timed it
             const heap = try usage.heap.find(id, "work");
             try std.testing.expectEqual(2, heap.allocs.load(.monotonic));
             try std.testing.expectEqual(0, heap.live_bytes.load(.monotonic));
@@ -713,7 +692,6 @@ const tests = struct {
         }
     }
 
-    /// One plugin's, from load to unload.
     const Life = struct {
         host: Host,
         options: Options,
@@ -728,7 +706,6 @@ const tests = struct {
             defer p.unload();
             try std.testing.expect(p.older == null);
             try std.testing.expect(p.start());
-            // Its promise came back guarded too
             const guards = p.lifetime.guards.guards.items.len;
             try std.testing.expect(guards >= 2);
             drawing.drawFrames(&l.host.display.graphics);

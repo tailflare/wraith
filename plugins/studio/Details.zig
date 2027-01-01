@@ -1,4 +1,4 @@
-//! Studio's Details panel, and what it says of what's selected: its numbers, then tabs for bones and the like, then plugins'. Window thread only.
+//! Studio's Details: numbers, then tabs for bones and more, then plugins' tabs. Window thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -32,60 +32,56 @@ posing: Posing,
 sections: W.ToolDetails,
 panel: W.DockPanel = .none,
 
-/// What the panel shows, the selection's `page` or a document.
+/// The selection's `page`, or a document.
 shown_in: plugins_shared.Details,
 
 page: plugins_shared.Page,
 
-/// For the Components tab, which is there once the player asks for it.
+/// For the Components tab, which the player can turn on.
 entities: plugins_shared.Entities,
 new: plugins_shared.NewComponent,
 components: plugins_shared.Components,
 has_components: bool = false,
 
-/// That tab's the one shown.
 on_components: bool = false,
 
-/// For the panel, until it's next built.
+/// The panel's memory, until the next build.
 building: std.heap.ArenaAllocator,
 
 numbers: Pool(Numbers),
 
-/// What the top says, each time it's built.
+/// The text at the top, until the next build.
 said: std.heap.ArenaAllocator,
 
-/// The tabs' `turns` as last followed.
 turns: u32 = 0,
 
-/// Holds the text and the selection below.
 arena: std.heap.ArenaAllocator,
 
 picks: []const W.Pick = &.{},
 
-/// Who they're of, each once.
+/// The picks' entities, once each.
 tops: []const W.EntityId = &.{},
 
 who: []const u8 = "",
 what: []const u8 = "",
 
-/// Why the one selected can't be made, or empty.
+/// Why the selected entity can't be made.
 problem: []const u8 = "",
 
-/// Those picked whole with a place, but cameras.
+/// Whole picked entities with a place, except cameras.
 placed: []const W.EntityId = &.{},
 
-/// Bones are picked, or something that's moved by its own.
+/// Bones are picked, or an entity its own bones move.
 has_bones: bool = false,
 
-/// Only cameras are selected.
 is_cameras: bool = false,
 
-/// Only plugins' own kinds are, like the game's weather.
+/// Only plugins' own kinds, like the game's weather.
 is_plugins: bool = false,
 
 extras: Extras,
 
-/// Of all that's shown, as last followed.
+/// Hash of what's shown, at the last `follow`.
 shown: u64 = 0,
 
 const components_title: skry.String = .from("Components");
@@ -113,18 +109,16 @@ pub fn close(p: *Details) void {
     p.arena.deinit();
 }
 
-/// As the player has them now.
 pub fn readSettings(p: *Details) void {
     p.has_components = p.api.settings().of(Settings.DetailsTabs).get().components;
 }
 
-/// The Components tab isn't seen.
+/// Call while the Components tab is hidden.
 pub fn hide(p: *Details) void {
     p.entities.finish();
     p.entities.letGo();
 }
 
-/// The selection's what was used last.
 pub fn use(p: *Details) void {
     p.shown_in.show(.{ .ctx = p, .page = &p.page, .build = describe, .moves = changes, .commands = commandsOf });
 }
@@ -149,17 +143,16 @@ pub fn entitiesOf(a: std.mem.Allocator, picks: []const W.Pick) error{OutOfMemory
     return out.toOwnedSlice(a);
 }
 
-/// Whether what's selected can be moved with its numbers.
+/// It can be moved with its numbers.
 pub fn hasPlace(p: *const Details) bool {
     return !p.is_cameras and (!p.is_plugins or p.extras.has_place);
 }
 
-/// Only the game itself is selected.
 fn isGame(p: *const Details) bool {
     return p.picks.len == 1 and p.picks[0].entity == W.game_entity;
 }
 
-/// Each frame, after `cast`.
+/// Call each frame, after `cast`.
 pub fn follow(p: *Details) void {
     p.look();
     const turns = p.shown_in.entity_tabs.turns;
@@ -177,7 +170,7 @@ pub fn follow(p: *Details) void {
     if (p.isGame()) std.hash.autoHash(&h, p.sections.toggleChanges());
     if (p.panel.table != null and p.panel.isSeen()) std.hash.autoHash(&h, p.posing.changes());
     std.hash.autoHash(&h, .{ turns, p.has_components, p.on_components });
-    // It reads the whole scene, so only while it's seen
+    // It reads the whole scene
     if (p.on_components and p.shown_in.built == @as(*anyopaque, p) and p.panel.table != null and p.panel.isSeen()) {
         p.entities.follow(p.api.windows().mouse().buttons.left);
         std.hash.autoHash(&h, p.components.fingerprint());
@@ -247,7 +240,7 @@ fn read(p: *Details) !void {
     p.tops = try entitiesOf(a, tops);
     if (p.tops.len == 1) if (scene.components(W.NotMade).read(v, p.tops[0])) |x| {
         p.problem = try a.dupe(u8, x.why.slice());
-    };
+    }
     const once = tops[0..p.tops.len];
     for (once, p.tops) |*to, one| to.* = .{ .entity = one };
     p.who = try p.cast.titleOf(a, once);
@@ -260,17 +253,16 @@ fn read(p: *Details) !void {
     if (is_on_one and first != p.tops[0]) p.what = try std.fmt.allocPrint(a, "{s} of {s}", .{ p.what, try p.cast.titleOf(a, &.{.{ .entity = first }}) });
 }
 
-/// What plugins' components have for the selected cameras, those that need one, or for a plugin's own kind.
+/// Plugins' components for the selection that need a camera, or are on a plugin's own kind.
 const Extras = struct {
     arena: std.heap.ArenaAllocator,
     all: []const Extra = &.{},
 
-    /// What it's of, and how often that's changed.
+    /// Hash of its source, and how often that changed.
     of: u64 = 0,
 
     changes: u64 = 0,
 
-    /// Any of it can be moved.
     has_place: bool = false,
 
     const Extra = struct { component: []const u8, title: []const u8 };
@@ -292,7 +284,7 @@ const Extras = struct {
             const infos = try v.components(pick.entity);
             for (infos) |c| if (std.mem.eql(u8, c.name.slice(), "Wraith.Transform")) {
                 x.has_place = true;
-            };
+            }
             if (i == 0) {
                 for (infos) |c| if (isExtra(&c, is_plugins)) try out.append(a, .{ .component = try a.dupe(u8, c.name.slice()), .title = try a.dupe(u8, c.label.slice()) });
                 continue;
@@ -323,7 +315,7 @@ const Extras = struct {
         if (x.all.len == 0) return;
         const picked = entitiesOf(p.a, p.picks) catch return;
         defer p.a.free(picked);
-        for (x.all) |one| p.api.scene().showNamed(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), picked, one.component, .from(changed));
+        for (x.all) |one| if (!p.sections.hasNamed(one.component)) p.api.scene().showNamed(ui.with(.{ .key = .from(one.component), .spacing = 6 }).section(one.title), picked, one.component, .from(changed));
     }
 };
 
@@ -369,7 +361,7 @@ fn turnComponents(p: *Details) void {
     p.api.settings().of(Settings.DetailsTabs).set(.{ .components = p.has_components });
 }
 
-/// After a click here it's rebuilt with the new selection, before the next `follow`.
+/// Looks again first, as a click rebuilds it before the next `follow`.
 fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     const p = of(ctx);
     p.look();
@@ -380,7 +372,7 @@ fn describe(ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) !void {
     if (p.problem.len > 0) top.with(.{ .key = .from("problem"), .tone = .danger, .icon = .from("triangle-alert") }).text(p.problem);
     if (p.hasPlace()) {
         if (p.placed.len > 0) p.api.scene().components(W.Transform).show(top.with(.{ .key = .from("place"), .spacing = 6 }).column(), p.placed, .from(changed));
-        // Empty ones too, so nothing below moves
+        // Even when empty, so nothing below moves
         if (p.has_bones or p.placed.len == 0) p.posing.numbers(top.with(.{ .key = .from("bones' numbers") }));
     }
     if (p.is_cameras or p.is_plugins) return p.plain(a, ui);

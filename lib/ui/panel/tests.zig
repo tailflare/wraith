@@ -1554,6 +1554,13 @@ test "a finder's lit row is moved and picked while it's typed in, and any is wit
     t.click(at.x + 40, at.y + 38 + 2 * 20 + 10);
     t.frames(2);
     try testing.expectEqual(Ui.FinderPick{ .at = 2, .clicked = true, .ctrl = false }, x.picked.?);
+
+    // The keys still work after a click
+    x.at = 0;
+    t.p.changed();
+    t.frames(4);
+    press(&t, c.ImGuiKey_DownArrow);
+    try testing.expectEqual(1, x.at);
 }
 
 /// Some rows over a key and a log, which fills the rest.
@@ -1832,6 +1839,22 @@ test "a tab that's dragged off is taken once, and one that's clicked is picked" 
     t.s.button(.left, false);
     t.frames(2);
     try testing.expectEqual(1, x.times);
+}
+
+test "a small button that grows is clicked anywhere in its room" {
+    var x: TypedOver = .{};
+    var t: Test = undefined;
+    try t.init(&x, TypedOver.build);
+    defer t.deinit();
+    t.p.look = .small;
+    t.p.changed();
+    t.frames(3);
+    const row = t.p.tree.?.root.first.?.next.?;
+    const wave = row.first.?.next.?.at;
+    try testing.expect(wave.w > 200);
+    t.click(row.at.x + wave.right() - 4, row.at.y + wave.y + 4);
+    t.frames(1);
+    try testing.expectEqual(1, x.clicks);
 }
 
 /// More than fits in a title bar.

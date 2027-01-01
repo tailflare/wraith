@@ -1,18 +1,22 @@
-//! An animation's bones as a tree, with the selected one, which its view and Details show too.
+//! An animation's bones as a tree. The view and Details share its selected bone.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
+const names = @import("../names.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
+const skry = @import("wraith").skry;
 
 const Bones = @This();
 
 a: std.mem.Allocator,
+aliases: W.Aliases,
 
-/// The animation's, each after its parent.
+/// Parents first.
 all: []const W.Bone = &.{},
 
-/// Of each bone, its first child and its next sibling.
+/// Each bone's first child and next sibling.
 first: []?u32 = &.{},
 next: []?u32 = &.{},
 top: ?u32 = null,
@@ -22,11 +26,10 @@ folded: std.hash_map.Auto(u32, void) = .empty,
 search: lib_view.Text = .{},
 picked: ?u32 = null,
 
-/// Under the mouse in the tree.
 hovered: ?u32 = null,
 
-pub fn init(a: std.mem.Allocator) Bones {
-    return .{ .a = a, .rows = .init(a) };
+pub fn init(a: std.mem.Allocator, aliases: W.Aliases) Bones {
+    return .{ .a = a, .aliases = aliases, .rows = .init(a) };
 }
 
 pub fn deinit(b: *Bones) void {
@@ -39,12 +42,12 @@ pub fn deinit(b: *Bones) void {
 pub fn clear(b: *Bones) void {
     b.a.free(b.first);
     b.a.free(b.next);
-    b.* = .{ .a = b.a, .rows = b.rows, .folded = b.folded, .search = b.search };
+    b.* = .{ .a = b.a, .aliases = b.aliases, .rows = b.rows, .folded = b.folded, .search = b.search };
     b.rows.cut(0);
     b.folded.clearRetainingCapacity();
 }
 
-/// `all` must last until it's cleared.
+/// `all` must last until `clear`.
 pub fn set(b: *Bones, all: []const W.Bone) !void {
     b.clear();
     b.first = try b.a.alloc(?u32, all.len);
@@ -66,13 +69,13 @@ fn keyOf(i: u32) u64 {
     return @as(u64, i) + 1;
 }
 
-/// The rows, by what's folded and searched for.
+/// By what's folded and searched for.
 fn arrange(b: *Bones) !void {
     b.rows.cut(0);
     const text = b.search.get();
     if (text.len == 0) return b.addIn(b.top, 0);
     for (b.all, 0..) |*bone, i| {
-        if (std.ascii.findIgnoreCase(bone.name.slice(), text) != null) try b.rows.add(@intCast(i), keyOf(@intCast(i)), .{});
+        if (names.matches(b.aliasOf(bone), bone.name.slice(), text)) try b.rows.add(@intCast(i), keyOf(@intCast(i)), .{});
     }
 }
 
@@ -85,7 +88,7 @@ fn addIn(b: *Bones, from: ?u32, depth: u32) error{OutOfMemory}!void {
     }
 }
 
-/// Null for none. It's shown in the tree, with what it's in unfolded.
+/// Null for none. Unfolds its parents and scrolls to it.
 pub fn pick(b: *Bones, to: ?u32) void {
     b.picked = to;
     var on = b.all[to orelse return].parent.get();
@@ -107,7 +110,12 @@ pub fn build(b: *Bones, ui: Ui.View) void {
 
 fn row(b: *Bones, ui: Ui.View, i: u64) void {
     const at = (b.rows.at(i) orelse return).*;
-    ui.with(.{ .grow = 1, .cut = true }).text(b.all[at].name.slice());
+    names.show(ui.with(.{ .grow = 1 }).row(), b.aliasOf(&b.all[at]), b.all[at].name.slice(), .plain);
+}
+
+/// Lasts until the next call.
+pub fn aliasOf(b: *const Bones, bone: *const W.Bone) ?[]const u8 {
+    return b.aliases.of(W.BoneNames, bone.name.slice());
 }
 
 fn setPicks(b: *Bones, keys: []const u64) void {
@@ -132,12 +140,28 @@ fn setSearch(b: *Bones, to: []const u8) void {
 const tests = struct {
     const testing = std.testing;
 
+    /// Has one alias.
+    const Named = struct {
+        pub fn add(_: *Named, _: Skry.TypeId, _: skry.ConstSlice(W.Alias)) Skry.Owned {
+            return .none;
+        }
+
+        pub fn of(_: *Named, _: Skry.TypeId, name: skry.String) skry.String {
+            return .from(if (std.mem.eql(u8, name.slice(), "elbow_l")) "Funny bone" else null);
+        }
+
+        pub fn changes(_: *Named) u64 {
+            return 0;
+        }
+    };
+
     fn expectRows(b: *const Bones, wanted: []const u32) !void {
         try testing.expectEqualSlices(u32, wanted, b.rows.rows.items);
     }
 
     test "children go under their parents, whatever order they're in" {
-        var b: Bones = .init(testing.allocator);
+        var aliases: Named = .{};
+        var b: Bones = .init(testing.allocator, .from(&aliases));
         defer b.deinit();
         const parents = [_]?u32{ null, 0, 0, 1, 2, 1 };
         var all: [parents.len]W.Bone = undefined;
@@ -148,12 +172,15 @@ const tests = struct {
 
         b.setFolded(keyOf(1), false);
         try expectRows(&b, &.{ 0, 1, 2, 4 });
-        // Picked in the view, so it's shown
+        // Picked in the view, so the tree shows it
         b.pick(3);
         try expectRows(&b, &.{ 0, 1, 3, 5, 2, 4 });
 
         b.setSearch("HAND");
         try expectRows(&b, &.{ 3, 4 });
+        b.setSearch("funny");
+        try expectRows(&b, &.{5});
+        b.setSearch("hand");
         b.setPicks(&.{keyOf(4)});
         try testing.expectEqual(4, b.picked);
     }

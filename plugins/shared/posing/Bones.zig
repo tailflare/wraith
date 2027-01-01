@@ -4,6 +4,7 @@ const std = @import("std");
 const lib_view = @import("lib_view");
 const wraith = @import("wraith");
 const Marks = @import("../scene/Marks.zig");
+const names = @import("../names.zig");
 const pose = @import("../scene/pose.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -47,7 +48,7 @@ seen: u64 = 0,
 /// Counts what it has to be built again for.
 turns: u64 = 0,
 
-const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, posed: bool, has_ik: bool = false };
+const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, alias: ?[]const u8 = null, posed: bool, has_ik: bool = false };
 
 /// An entity with bones, attached to another with bones.
 const Under = struct { entity: W.EntityId, name: []const u8, on: W.EntityId, bone: ?W.PartId };
@@ -203,8 +204,9 @@ fn bone(b: *Bones, v: W.SceneView, tree: *const Bony, i: u32, depth: u32, is_see
     const has = for (b.under) |*x| {
         if (x.on == tree.entity and std.meta.eql(x.bone, @as(?W.PartId, one.id))) break true;
     } else false;
+    const a = b.arena.allocator();
     if (is_seen) try b.add(
-        .{ .entity = tree.entity, .part = one.id, .name = try b.arena.allocator().dupe(u8, one.name.slice()), .posed = pose.find(tree.edits, one.id) != null, .has_ik = pose.chainAt(tree.chains, one.id) != null },
+        .{ .entity = tree.entity, .part = one.id, .name = try a.dupe(u8, one.name.slice()), .alias = try names.aliasOf(a, b.api, W.BoneNames, one.name.slice()), .posed = pose.find(tree.edits, one.id) != null, .has_ik = pose.chainAt(tree.chains, one.id) != null },
         .{ .depth = depth, .folds = has or tree.first[i] != null, .open = is_open },
     );
     if (has) for (b.under) |*x| if (x.on == tree.entity and std.meta.eql(x.bone, @as(?W.PartId, one.id))) {
@@ -222,14 +224,14 @@ fn unseen(b: *Bones, entity: W.EntityId) error{OutOfMemory}!void {
 }
 
 fn add(b: *Bones, one: Row, shape: Ui.Shape) !void {
-    if (b.isSearching() and std.ascii.findIgnoreCase(one.name, b.search.get()) == null) return;
+    if (b.isSearching() and !names.matches(one.alias, one.name, b.search.get())) return;
     try b.rows.add(one, keyOf(one.entity, one.part), if (b.isSearching()) .{} else shape);
 }
 
 fn row(b: *Bones, ui: Ui.View, i: u64) void {
     const one = b.rows.at(i) orelse return;
     const in = ui.with(.{ .grow = 1 }).row();
-    in.with(.{ .grow = 1, .cut = true, .icon = .from(if (one.part == null) "box" else ""), .tone = if (one.part == null) .second else .plain }).text(one.name);
+    if (one.part == null) in.with(.{ .grow = 1, .cut = true, .icon = .from("box"), .tone = .second }).text(one.name) else names.show(in, one.alias, one.name, .plain);
     if (one.has_ik) in.with(.{ .key = .from("ik"), .tone = .main, .size = .small }).tag("IK");
     if (one.posed) in.with(.{ .key = .from("posed"), .tone = .second, .size = .small }).tag("Posed");
 }
@@ -276,6 +278,7 @@ fn isSearching(b: *const Bones) bool {
 fn hashOf(b: *const Bones, v: W.SceneView) u64 {
     const scene = b.api.scene();
     var h: std.hash.Wyhash = .init(0);
+    std.hash.autoHash(&h, b.api.aliases().changes());
     for (b.models.items) |one| {
         std.hash.autoHash(&h, .{ @backingInt(one), scene.components(W.Skeleton).changes(v, one), scene.components(W.Parent).changes(v, one) });
         for (pose.editsOf(scene, v, one)) |*e| std.hash.autoHash(&h, e.bone);

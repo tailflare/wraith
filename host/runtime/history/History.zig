@@ -260,6 +260,13 @@ pub const Pending = struct {
         p.all.clearRetainingCapacity();
     }
 
+    /// None of them become a step.
+    pub fn forgetAll(p: *Pending) void {
+        p.lock.lock();
+        defer p.lock.unlock();
+        p.clear();
+    }
+
     /// As `what` is now, with references, or null if it's not been changed.
     pub fn get(p: *Pending, what: What) ?Ends {
         p.lock.lock();

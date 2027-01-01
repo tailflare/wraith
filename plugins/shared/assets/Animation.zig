@@ -1,7 +1,8 @@
-//! Shows an asset's animation on its skeleton, beside its bones: drag to look around it, with a playhead below and controls to play it. One that doesn't move, like a skeleton alone, has only the view.
+//! Shows an animation on its skeleton, beside its bones. Drag to look around. Has a playhead and controls if it moves.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
+const names = @import("../names.zig");
 const units = @import("../units.zig");
 const Bones = @import("Bones.zig");
 const Code = @import("../bytes/Code.zig");
@@ -26,17 +27,16 @@ const track_h = 20;
 /// How far the pointer can be from a joint to name or pick it.
 const reach = 10;
 
-/// Moved further than this, it's a drag and not a click.
+/// Further than this is a drag, not a click.
 const still = 4;
 
 common: *Common,
 name: Text = .{},
 asking: ?Asking = null,
 
-/// `none` until it's open.
+/// `none` until it has loaded.
 it: W.Animation = .none,
 
-/// Not every frame is the same.
 moves: bool = false,
 
 bones: Bones,
@@ -50,19 +50,19 @@ at: f64 = 0,
 playing: bool = false,
 loops: bool = true,
 
-/// When it was last moved on, in real time.
+/// The real time `at` last advanced.
 moved: f64 = 0,
 
 camera: Camera = .{},
 
-/// Where the pointer was as it was dragged.
+/// The pointer's last place while dragging.
 was: Vec2f = .zero,
 
-/// Where it went down, until it's a drag or let go.
+/// Where it was pressed, until it's a drag or released.
 click: ?Vec2f = null,
 
 pub fn init(common: *Common) Animation {
-    return .{ .common = common, .bones = .init(common.a) };
+    return .{ .common = common, .bones = .init(common.a, common.api.aliases()) };
 }
 
 pub fn deinit(x: *Animation) void {
@@ -72,7 +72,6 @@ pub fn deinit(x: *Animation) void {
     x.problem.deinit();
 }
 
-/// Shows nothing.
 pub fn clear(x: *Animation) void {
     if (x.asking) |p| p.drop();
     x.asking = null;
@@ -93,7 +92,7 @@ pub fn show(x: *Animation, number: u32, item: u64, name: []const u8) void {
     if (p.table != null) x.asking = p;
 }
 
-/// Each visible frame.
+/// Call each visible frame.
 pub fn follow(x: *Animation) void {
     const now = x.common.api.time().real();
     defer x.moved = now;
@@ -112,7 +111,7 @@ fn take(x: *Animation, got: anyerror!W.Animation) !void {
     const length = lengthOf(i);
     try x.bones.set(i.bones.slice());
     x.moves = x.isMoving(i);
-    // Two frames are a pose and the next, which only flicker
+    // Two frames would only flicker
     x.playing = x.moves and i.frames > 2;
     var box: Box = .{};
     for (0..5) |n| for (x.it.pose(length * @as(f64, @floatFromInt(n)) / 4)) |*m| box.add(m.getTranslation());
@@ -123,12 +122,10 @@ fn there(x: *const Animation) ?W.AnimationInfo {
     return if (x.it.table != null) x.it.info() else null;
 }
 
-/// It's a skeleton alone.
 pub fn isSkeleton(x: *const Animation) bool {
     return (x.there() orelse return false).frames == 1;
 }
 
-/// It's the same in every frame.
 fn isPose(x: *const Animation) bool {
     return x.it.table != null and !x.moves;
 }
@@ -148,9 +145,7 @@ fn lengthOf(i: W.AnimationInfo) f64 {
     return @as(f64, @floatFromInt(i.frames - 1)) / i.frameRate;
 }
 
-// Building
-
-/// Its controls go after the ones in `tools`.
+/// Its controls go after those in `tools`.
 pub fn build(x: *Animation, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !void {
     if (!x.isPose()) {
         const i = x.there();
@@ -170,11 +165,11 @@ pub fn build(x: *Animation, a: std.mem.Allocator, ui: Ui.View, tools: Ui.View) !
     row.with(.{ .tone = .danger, .grow = 1 }).text(try a.dupe(u8, x.problem.get()));
 }
 
-/// Allocates in `a`, until it's drawn.
+/// Uses `a` until it's drawn.
 pub fn draw(x: *Animation, a: std.mem.Allocator, d: Ui.Draw, all: Vec2f) void {
     const colors = d.colors();
     const i = x.there() orelse {
-        // Its problem's above it
+        // The problem is shown above it
         if (x.problem.get().len == 0) Ghost.draw(d, all, units.say(a, "Opening {s}", .{x.name.get()}));
         return;
     };
@@ -204,7 +199,6 @@ pub fn draw(x: *Animation, a: std.mem.Allocator, d: Ui.Draw, all: Vec2f) void {
     _ = d.text(.{ .x = 8, .y = all.y - status_h + 4 }, now, .{ .font = .code, .size = 12, .color = colors.dim, .room = @max(all.x - 16, 1), .fit = .cut });
 }
 
-/// For one draw.
 const Shown = struct {
     x: *Animation,
     a: std.mem.Allocator,
@@ -241,12 +235,12 @@ const Shown = struct {
             const n = one orelse continue;
             const at = places[n] orelse continue;
             s.d.circle(at, 5, colors.third, thickness);
-            _ = s.d.text(.{ .x = at.x + 10, .y = at.y - 8 }, s.bones[n].name.slice(), .{ .font = .code, .size = 12, .color = colors.text });
+            _ = s.d.text(.{ .x = at.x + 10, .y = at.y - 8 }, x.bones.aliasOf(&s.bones[n]) orelse s.bones[n].name.slice(), .{ .font = .code, .size = 12, .color = colors.text });
         }
     }
 };
 
-/// Let go of where it went down.
+/// Released where it was pressed.
 fn clicked(x: *Animation, area: Ui.Area) bool {
     if (area.pressed) x.click = area.at;
     const from = x.click orelse return false;
@@ -257,7 +251,7 @@ fn clicked(x: *Animation, area: Ui.Area) bool {
     return false;
 }
 
-/// Turned by a drag, moved by one with Shift, and closer with the wheel.
+/// Drag turns the camera, Shift drag moves it, and the wheel zooms.
 fn look(x: *Animation, area: Ui.Area, room: Vec2f) void {
     if (area.wheel != 0) x.camera.distance *= std.math.pow(f64, 1.15, area.wheel);
     if (area.held and !area.pressed) {
@@ -277,7 +271,7 @@ fn drawTrack(x: *Animation, d: Ui.Draw, top: f32, wide: f32, length: f64) void {
     d.line(.{ .x = at, .y = top }, .{ .x = at, .y = top + track_h }, colors.text, 2);
 }
 
-/// A grid where it stands, as wide as what's shown.
+/// As wide as the view.
 fn drawGround(world: W.WorldDraw, camera: Camera, color: u32) void {
     const each = std.math.pow(f64, 10, @floor(@log10(camera.size)));
     for (0..11) |n| {
@@ -290,7 +284,6 @@ fn drawGround(world: W.WorldDraw, camera: Camera, color: u32) void {
     }
 }
 
-/// What it is, for Details.
 pub fn describe(x: *Animation, a: std.mem.Allocator, f: Facts) void {
     const i = x.there() orelse return;
     const is = f.head("animation", if (i.frames == 1) "Skeleton" else if (x.moves) "Animation" else "Pose");
@@ -305,11 +298,12 @@ pub fn describe(x: *Animation, a: std.mem.Allocator, f: Facts) void {
     const bones = i.bones.slice();
     const pose = x.it.pose(x.at);
     const bone = f.head("bone", "Bone");
+    if (x.bones.aliasOf(&bones[n])) |alias| bone.say("Alias", .plain, a.dupe(u8, alias) catch return);
     bone.say("Name", .plain, bones[n].name.slice());
     const parent = bones[n].parent.get();
     if (parent) |on| {
         const r = bone.room("Parent");
-        r.with(.{ .tone = .main, .grow = 1, .cut = true }).text(bones[on].name.slice());
+        names.show(r, x.bones.aliasOf(&bones[on]), bones[on].name.slice(), .main);
         r.press(lib_view.handlers.press(a, Bones.pick, .{ &x.bones, on }) catch return);
     }
     const local = if (parent) |on| pose[n].mul(pose[on].inverse() orelse .identity) else pose[n];
@@ -323,8 +317,6 @@ pub fn describe(x: *Animation, a: std.mem.Allocator, f: Facts) void {
 fn sayAxes(a: std.mem.Allocator, comptime how: []const u8, v: Vec3d) []const u8 {
     return units.say(a, how, .{ v.x, v.y, v.z });
 }
-
-// Actions
 
 fn toggle(x: *Animation) void {
     const i = x.there() orelse return;
@@ -347,7 +339,7 @@ fn setFrame(x: *Animation, to: f64) void {
     x.seek(@round(to) / i.frameRate);
 }
 
-/// Of a frame, as a time on one can come out just before it.
+/// In frames, as rounding can put a time just before its frame.
 const slack = 1e-6;
 
 fn back(x: *Animation) void {
@@ -370,15 +362,15 @@ const Box = struct {
     }
 };
 
-/// Around `centre`, by the game's axes.
+/// Looks at `centre`, using the game's axes.
 const Camera = struct {
     centre: Vec3d = .splat(0),
     distance: f64 = 1,
 
-    /// How big what it was made for is.
+    /// The size of what it was framed on.
     size: f64 = 1,
 
-    /// In radians. 0 is from in front.
+    /// In radians. 0 looks at the front.
     yaw: f64 = 0.5,
 
     pitch: f64 = 0.15,
@@ -401,7 +393,7 @@ const Camera = struct {
         return c;
     }
 
-    /// From what it looks at to it.
+    /// The direction from `centre` to the camera.
     fn away(c: Camera) Vec3d {
         const flat = c.forward.scale(@cos(c.yaw)).add(c.side.scale(@sin(c.yaw)));
         return flat.scale(@cos(c.pitch)).add(c.up.scale(@sin(c.pitch)));
@@ -414,7 +406,7 @@ const Camera = struct {
         c.pitch = std.math.clamp(c.pitch + by.y * 0.01, -steepest, steepest);
     }
 
-    /// What's there follows the pointer.
+    /// The scene follows the pointer.
     fn move(c: *Camera, by: Vec2f, room: Vec2f) void {
         const view = c.viewed();
         const each = 2 * c.distance * @tan(field / 2.0) / room.y;
@@ -493,13 +485,13 @@ const tests = struct {
             try testing.expect(project(c, c.centre).approxEql(.{ .x = 100, .y = 50 }, 1e-3));
             try testing.expect(project(c, .init(0, 2, 0)).y < 50);
             try testing.expect(project(c, .init(0, 2, 1)).y > 0);
-            // What faces us has its left on our right in the usual axes, so x goes the other way in the others
+            // Facing us, its left is on our right with right handed axes. Left handed ones flip x
             const right = project(c, .init(1, 1, 1)).x;
             try testing.expect(if (left) right < 100 else right > 100);
-            // Its front goes right as it's dragged right
+            // The front goes right when dragged right
             c.turn(.{ .x = 20, .y = 0 });
             try testing.expect(project(c, .init(0, 1, 1)).x > 100);
-            // And all of it when it's moved
+            // Moving takes all of it along
             const before = project(c, c.centre);
             const at = c.centre;
             c.move(.{ .x = 10, .y = 5 }, room);

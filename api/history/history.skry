@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// The player's undo history, in one order for all plugins. Any thread. Scene changes are already in it and only need a `step`.
+/// The player's undo history, in one order for all plugins. Any thread. Scene changes are already in it and only need a `step`. What a plugin changes in its `start` isn't.
 trait History {
     /// Undo for this plugin's own data. `Of` says which thing and `V` is its value. Both are copied, so they can't have pointers, functions or objects.
     fn of<Of: struct, V: struct>() Changes<Of, V>;

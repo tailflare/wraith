@@ -656,7 +656,7 @@ fn ask(m: *Marks, picks: ?[]const W.Pick, how: Asked) void {
 }
 
 /// What those of `dots` are called, beside `at`, with which of them is meant. Scrolls to that one, and says how many there are, if they don't all fit.
-fn names(_: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, at: Vec2f, dots: []const Dot, which: []const u32, meant: usize) void {
+fn names(m: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, at: Vec2f, dots: []const Dot, which: []const u32, meant: usize) void {
     const colors = d.colors();
     const line = 18;
     const pad = 6;
@@ -665,13 +665,13 @@ fn names(_: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: 
     var buffer: [48]u8 = undefined;
     const count: []const u8 = if (shown.len < which.len) std.fmt.bufPrint(&buffer, "{d} of {d}", .{ meant + 1, which.len }) catch unreachable else "";
     var wide = d.measure(count, .{}).x;
-    for (shown) |i| wide = @max(wide, nameIn(d, scene, view, dots[i].spot, null, 0));
+    for (shown) |i| wide = @max(wide, m.nameIn(d, scene, view, dots[i].spot, null, 0));
     const size = Vec2f.init(wide + 2 * pad, @as(f32, @floatFromInt(shown.len + @intFromBool(count.len > 0))) * line + pad);
     const from = beside(at, size, world.size());
     d.rect(from, size, faded(colors.bg, 0xE0), 4, 0);
     var y = from.y + pad / 2;
     for (shown, first..) |i, n| {
-        _ = nameIn(d, scene, view, dots[i].spot, .init(from.x + pad, y), if (n == meant) colors.accent else colors.soft);
+        _ = m.nameIn(d, scene, view, dots[i].spot, .init(from.x + pad, y), if (n == meant) colors.accent else colors.soft);
         y += line;
     }
     if (count.len > 0) _ = d.text(.init(from.x + pad, y), count, .{ .color = colors.dim });
@@ -688,8 +688,8 @@ fn firstShown(count: usize, meant: usize) usize {
     return @min(meant -| most_named / 2, count -| most_named);
 }
 
-/// Draws the name of the bone or entity at `at`, if given, and returns its width. Says if it's the pole, and whose it is if it's on something else.
-fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f, color: u32) f32 {
+/// Draws the name of the bone, or its alias, or of the entity at `at`, if given, and returns its width. Says if it's the pole, and whose it is if it's on something else.
+fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f, color: u32) f32 {
     const one = spot.pick;
     const part = one.part.get() orelse {
         const name = scene.components(W.Name).read(view, one.entity);
@@ -697,7 +697,8 @@ fn nameIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f,
     };
     const bones = pose.bonesOf(scene, view, one.entity);
     const i = pose.indexOf(bones, part) orelse return 0;
-    var wide = writeIn(d, at, bones[i].name.slice(), color);
+    const name = bones[i].name.slice();
+    var wide = writeIn(d, at, m.api.aliases().of(W.BoneNames, name) orelse name, color);
     if (spot.pole) wide += writeIn(d, if (at) |to| .init(to.x + wide, to.y) else null, "'s pole", color);
     return besideIn(d, scene, view, if (pose.topOf(scene, view, one.entity) == one.entity) null else one.entity, at, wide);
 }

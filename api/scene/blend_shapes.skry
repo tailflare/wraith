@@ -1,9 +1,8 @@
 namespace Wraith;
 
-/// One blend shape on one of its meshes.
 struct BlendShape {
     [Hidden] id: PartId,
-    name: string,
+    [Aliased(ShapeNames)] name: string,
 
     /// The mesh it's on, like the face or body.
     mesh: string,

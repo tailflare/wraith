@@ -1,5 +1,3 @@
-//! A plugin's `Wraith.Details`: what it adds.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const ByType = @import("../ByType.zig");
@@ -19,17 +17,9 @@ fn everyones(p: *PluginDetails) *Details {
     return &p.things.display.details;
 }
 
-/// The full name of `A`, one of its plugin's or an API's, or null, logged, if it's no `Audience`.
+/// Null, and logged, if `A` isn't an `Audience`.
 pub fn audienceOf(things: *Things, A: Skry.TypeId) ?[]const u8 {
-    const name = A.name.slice();
-    // None in tests
-    const seen = things.phases.seen orelse return name;
-    var why: []const u8 = "it isn't an Audience";
-    if (ByType.declared(seen.unit, A, &why)) |d| {
-        if (seen.unit.attribute(seen.unit.decl(d).attributes, "Wraith.Audience") != null) return name;
-    } else |_| {}
-    things.say("can't use {s} for details: {s}", .{ name, why });
-    return null;
+    return ByType.marked(things, A, "Wraith.Audience", "it isn't an Audience", "details");
 }
 
 pub fn add(p: *PluginDetails, A: Skry.TypeId, T: Skry.TypeId, options: W.DetailsOptions, draw: Details.Draw) W.DetailsSection {

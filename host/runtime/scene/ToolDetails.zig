@@ -111,6 +111,19 @@ fn tabsOf(p: *ToolDetails, of: W.Detailed) error{OutOfMemory}![]const skry.Strin
     return out.items;
 }
 
+pub fn has(p: *ToolDetails, T: Skry.TypeId) bool {
+    return p.hasNamed(T.name.slice());
+}
+
+pub fn hasNamed(p: *ToolDetails, component: []const u8) bool {
+    const s = p.everyones();
+    s.lock.lock();
+    defer s.lock.unlock();
+    return for (s.all.items) |one| {
+        if (one.what == .picks and std.mem.eql(u8, one.what.picks.component, component) and Details.isIn(p.audiences.items, one.audience)) break true;
+    } else false;
+}
+
 pub fn show(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) void {
     p.describe(ui, of, tab) catch ui.with(.{ .tone = .danger }).text("Out of memory to show this");
 }

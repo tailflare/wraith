@@ -3,6 +3,7 @@
 const std = @import("std");
 const wraith = @import("wraith");
 const math = @import("wraith_math").Wraith.Math;
+const names = @import("../names.zig");
 const pose = @import("../scene/pose.zig");
 const Steps = @import("../Steps.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -34,6 +35,7 @@ const Chained = struct {
     of: *Ik,
     entity: W.EntityId,
     name: []const u8,
+    alias: ?[]const u8,
 
     /// How many bones it can have.
     most: u32,
@@ -100,7 +102,7 @@ fn gather(x: *Ik) !void {
         } else false;
         if (!is_again) for (chains) |*c| {
             const i = pose.indexOf(bones, c.tip) orelse continue;
-            try all.append(a, .{ .of = x, .entity = pick.entity, .name = try a.dupe(u8, bones[i].name.slice()), .most = pose.depthOf(bones, i), .chain = c.* });
+            try all.append(a, .{ .of = x, .entity = pick.entity, .name = try a.dupe(u8, bones[i].name.slice()), .alias = try names.aliasOf(a, x.api, W.BoneNames, bones[i].name.slice()), .most = pose.depthOf(bones, i), .chain = c.* });
         };
         const id = pick.part.get() orelse continue;
         if (pose.chainAt(chains, id) != null) continue;
@@ -157,7 +159,7 @@ fn chainRow(x: *Ik, ui: Ui.View, i: u64) void {
     const one = &x.all[@intCast(i)];
     const in = ui.with(.{ .grow = 1, .spacing = 8 }).row();
     in.with(.{ .key = .from("on"), .tip = .from("Enabled") }).toggle("", one.chain.enabled, .init(one, setEnabled));
-    in.with(.{ .grow = 1, .cut = true }).text(one.name);
+    names.show(in, one.alias, one.name, .plain);
     in.with(.{ .tone = .soft }).text(solverOf(one.chain.solver).title);
 }
 

@@ -833,6 +833,23 @@ test "it's edited as it's shown, and what one plugin does is undone a step at a 
     try testing.expectEqual(1, (try t.view().components(game)).len);
 }
 
+test "what a plugin sets as it starts isn't in its first step" {
+    var t: Test = undefined;
+    try t.init();
+    defer t.deinit();
+    const s = t.all(0);
+    const h = &t.plugins[0].history;
+    const wind: skry.String = .from("wind");
+    try s.setNamed(game, "Example.Weather", wind.slice(), .of(.{ .number = 0.75 }));
+    h.pending.forgetAll();
+    h.step("Nothing");
+    try testing.expect(h.undoes().optional() == null);
+    try s.setNamed(game, "Example.Weather", wind.slice(), .of(.{ .number = 0.1 }));
+    h.step("Gusts");
+    h.undo();
+    try testing.expectEqual(0.75, t.now(Weather, t.components(Weather, 1, "Example.Weather"), game).?.wind);
+}
+
 /// Something of a game's.
 const Actor = struct { id: u32, over: ?*Actor = null, name: ?[]const u8 = null };
 
@@ -2885,6 +2902,7 @@ test "details have each section that's for any of what's picked, with only those
     _ = theirs.addNamed(W.Author, "Example.Marked", .{ .title = .from("Other"), .tab = .from("Other") }, .init(&other, Section.draw));
 
     try testing.expectEqual(0, mine.tabs(shower.what()).len);
+    try testing.expect(mine.hasNamed("Example.Health") and !mine.hasNamed("Example.Pace"));
 
     // Each tab once, with those on it, titled unless it's the only one and called the same
     var more: Section = .{};

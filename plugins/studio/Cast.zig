@@ -7,6 +7,7 @@ const lib_view = @import("lib_view");
 const Nodes = @import("plugins_shared").Nodes;
 const Pool = @import("lib_memory").Pool;
 const wraith = @import("wraith");
+const names = @import("plugins_shared").names;
 const pose = @import("plugins_shared").pose;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -406,7 +407,10 @@ fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}
         if (view.table == null) return "";
         defer view.drop();
         const bones = pose.bonesOf(scene, view, pick.entity);
-        return if (pose.indexOf(bones, id)) |i| a.dupe(u8, bones[i].name.slice()) else "";
+        const name = bones[pose.indexOf(bones, id) orelse return ""].name.slice();
+        const alias = try names.aliasOf(a, c.api, W.BoneNames, name);
+        // It's gone once the view is
+        return if (alias != null) names.both(a, alias, name) else a.dupe(u8, name);
     }
     if (pick.entity == W.game_entity) return the_game;
     return a.dupe(u8, (c.infoOf(pick.entity) orelse return "").name.slice());

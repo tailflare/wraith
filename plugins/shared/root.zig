@@ -1,14 +1,14 @@
-//! What more than one of our tools has. Each has its own, with a `Common`.
+//! Shared by our tools. Each makes its own `Common`.
 
 pub const Common = @import("Common.zig");
 
-// The Details panel, and what's in it
+// Details and its contents
 pub const Abouts = @import("Abouts.zig");
 pub const Details = @import("Details.zig");
 pub const Page = @import("Page.zig");
 pub const Tabs = @import("Tabs.zig");
 
-// What's in the game
+// Actions on what's in the game
 pub const Actions = @import("scene/Actions.zig");
 pub const Changes = @import("scene/Changes.zig");
 pub const Components = @import("scene/Components.zig");
@@ -17,29 +17,28 @@ pub const NewComponent = @import("scene/NewComponent.zig");
 pub const Nodes = @import("scene/Nodes.zig");
 pub const pose = @import("scene/pose.zig");
 
-// The cameras, and views of them
+// Cameras and views
 pub const CameraViews = @import("camera/Views.zig");
 pub const Flight = @import("camera/Flight.zig");
 pub const Flights = @import("camera/Flights.zig");
 pub const Strip = @import("camera/Strip.zig");
 
-// Posing and animating it
+// Posing and animation
 pub const Posing = @import("posing/Posing.zig");
 pub const Steps = @import("Steps.zig");
 
-// The selection, in the game's world
+// The selection, drawn in the world
 pub const Handles = @import("scene/Handles.zig");
 pub const Marks = @import("scene/Marks.zig");
 pub const gizmo = @import("scene/gizmo.zig");
 
-// Building a panel
 pub const Facts = @import("Facts.zig");
 pub const Ghost = @import("Ghost.zig");
 pub const Rows = @import("Rows.zig");
+pub const names = @import("names.zig");
 pub const offers = @import("offers.zig");
 pub const units = @import("units.zig");
 
-// Files
 pub const disk = @import("disk.zig");
 pub const paths = @import("paths.zig");
 

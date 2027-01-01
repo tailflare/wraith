@@ -596,8 +596,11 @@ pub const Build = struct {
     /// What changes one of no parts. Whether it says itself that they differ.
     fn control(b: *Build, ui: Ui.View, p: *const Place) Error!bool {
         const value = p.as.shown(p.value);
+        const alias = try b.aliasOf(p.attributes, p.value);
         if (value == null or !b.now.can_set) {
-            b.say(ui, try b.brief(p.value));
+            const in = if (alias != null) ui.with(.{ .spacing = 6 }).row() else ui;
+            if (alias) |x| in.with(.{ .key = .from("alias") }).text(x);
+            b.say(if (alias != null) in.with(.{ .key = .from("name"), .tone = .quiet, .grow = 1, .cut = true }) else in, try b.brief(p.value));
             return false;
         }
         const using = try b.acting(p);
@@ -627,7 +630,10 @@ pub const Build = struct {
                 ui.choice("", options, i, .owned(using, Act.picked, Act.drop));
             },
             .text => |t| {
-                const in = if (p.as.path == null) ui else ui.with(.{ .spacing = 4 }).row();
+                // A name without an alias too, so what's being typed in stays the same as it gets one
+                const is_name = p.value.unit.attribute(p.attributes, "Wraith.Aliased") != null;
+                const in = if (p.as.path == null and !is_name) ui else ui.with(.{ .spacing = 4 }).row();
+                if (alias) |x| in.with(.{ .key = .from("alias") }).text(x);
                 in.with(.{ .key = .from("text"), .grow = 1 }).field(if (p.as.optional) nothingOf(p) orelse "" else "", t.slice(), .owned(using, Act.typed, Act.drop), .none, .none);
                 if (p.as.path != null) in.with(.{ .key = .from("pick"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", .owned(try b.acting(p), Act.pick, Act.drop));
             },
@@ -650,6 +656,18 @@ pub const Build = struct {
             return !hasFields(x);
         }
         return !hasFields(x) and x.kind() != .optional;
+    }
+
+    /// The alias of `x`, a field with these, if it's a name that has one.
+    fn aliasOf(b: *Build, attributes: []const Unit.Attribute, x: dyn.Value) Error!?[]const u8 {
+        const said = x.unit.attribute(attributes, "Wraith.Aliased") orelse return null;
+        const set = switch (Field.argument(said, 0) orelse return null) {
+            .name => |n| x.unit.decl(n.decl).name,
+            else => return null,
+        };
+        const text = if (x.kind() == .optional) try x.some() orelse return null else x;
+        if (text.kind() != .string) return null;
+        return b.root.things.display.aliases.find(b.arena.allocator(), set, try text.text() orelse return null);
     }
 
     /// It in a few words.
@@ -689,6 +707,8 @@ pub const Build = struct {
                         try w.writeAll("(");
                         try b.words(w, y);
                         try w.writeAll(")");
+                    } else if (try b.aliasOf(f.attributes, y)) |alias| {
+                        try w.print("{s} ({s})", .{ alias, try y.text() orelse "" });
                     } else try b.words(w, y);
                 };
             },

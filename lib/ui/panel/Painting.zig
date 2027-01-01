@@ -286,7 +286,7 @@ fn pressed(x: *Painting, n: *const Node, r: Rect, label: [:0]const u8) bool {
             .main => .main,
             .danger => .danger,
             else => .plain,
-        } });
+        }, .width = r.w });
     }
     return if (n.size == .small) x.w.filter("button", r, n.on, false, label) else x.w.button("button", r, if (n.joined != null and n.what != .menu) .split else looks.kind(n), label);
 }
