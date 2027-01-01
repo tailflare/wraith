@@ -1,4 +1,4 @@
-//! The selection's gizmo. Moves bones on top of the animation, or their IK target, and `Place`s. Sets `Transform` for the rest.
+//! The selection's gizmo. Moves bones, places and entities.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -39,6 +39,9 @@ pivot: atomic.Value(W.GizmoPivot) = .init(.each),
 
 snaps: atomic.Value(bool) = .init(false),
 
+/// What the gizmo does now, as poles can only be moved.
+does: atomic.Value(W.GizmoMode) = .init(.rotate),
+
 /// The camera the tool shows, if not the game's. Never gets the gizmo.
 seen_from: atomic.Value(W.EntityId) = .init(W.game_entity),
 
@@ -65,29 +68,11 @@ const Item = struct {
     first: u32,
     count: u32,
 
-    /// The chain this is the target of, in `base`'s space.
-    chain: ?W.IkChain = null,
-
-    base: Mat4d = .identity,
-
-    /// It's the chain's pole.
-    is_pole: bool = false,
-
     /// Set if it's a `Place`.
     place: ?W.PartId = null,
 
-    /// With its target or pole at `at`. Only turned if the target has a rotation.
-    fn aimed(x: *const Item, at: W.Transform) ?W.IkChain {
-        var c = x.chain.?;
-        const to = (x.base.inverse() orelse return null).transformPoint(at.position);
-        if (x.is_pole) {
-            c.pole = .from(to);
-            return c;
-        }
-        c.target = to;
-        if (c.rotation.get() != null) c.rotation = .from(at.rotation.mul(x.base.rotation().conjugate()).normalize());
-        return c;
-    }
+    /// The tip of its rig's IK, whose `place` is made once it's moved.
+    limb: ?W.PartId = null,
 };
 
 /// How the gizmo holds a bone, for when it's released.
@@ -170,9 +155,7 @@ fn place(h: *Handles) bool {
     const view = scene.view();
     if (view.table == null) return false;
     defer view.drop();
-    if (h.marks.poleOf(scene, view)) |x| {
-        h.holdPole(scene, view, x.entity, x.chain) catch return false;
-    } else h.hold(scene, view, picks) catch return false;
+    h.hold(scene, view, picks) catch return false;
     if (h.items.items.len == 0) return false;
     h.gizmo.place(h.places.items);
     return true;
@@ -180,7 +163,9 @@ fn place(h: *Handles) bool {
 
 fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !void {
     _ = h.arena.reset(.retain_capacity);
-    const mode = h.mode.load(.acquire);
+    const wanted = h.mode.load(.acquire);
+    const mode: W.GizmoMode = if (wanted != .move and areSpots(scene, view, picks)) .move else wanted;
+    h.does.store(mode, .release);
     const pivot = h.pivot.load(.acquire);
     // The parents' rotation, if all match
     var on: ?Quatd = null;
@@ -188,14 +173,20 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
     for (try pose.heldOf(h.arena.allocator(), scene, view, picks)) |*x| {
         // Moves with its parent, but a bone also rotates in place, so a finger curls
         if (x.is_carried and (pivot != .each or mode != .rotate or x.is_whole)) continue;
-        const under = if (x.bones.len > 0) try h.holdBones(scene, view, x) else try h.holdFree(scene, view, x.entity);
+        const under = if (x.bones.len > 0) try h.holdBones(scene, view, x, mode, picks) else try h.holdFree(scene, view, x.entity);
         const one = under orelse continue;
         if (on) |was| if (@abs(was.dot(one)) < 1 - 1e-5) {
             is_alike = false;
         }
         on = one;
     }
-    if (mode != .scale) for (picks) |pick| try h.holdPlace(view, pick, picks);
+    if (mode != .scale) for (picks) |pick| if (pose.placeOf(view, pick)) |x| {
+        const one = try h.holdPlace(view, pick.entity, x, picks, null) orelse continue;
+        if (on) |was| if (@abs(was.dot(one)) < 1 - 1e-5) {
+            is_alike = false;
+        }
+        on = one;
+    }
     const metre = view.worldOf(W.game_entity).unitsPerMetre;
     const options: W.GizmoOptions = .{
         .mode = mode,
@@ -206,14 +197,24 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
             .parent => .from(if (is_alike) on orelse Quatd.identity else Quatd.identity),
         },
         .snaps = h.snaps.load(.acquire),
-        .snapMove = if (h.grips.items.len > 0 or h.hasChain()) metre / 100 else metre / 10,
+        .snapMove = if (h.grips.items.len > 0 or h.hasPlace()) metre / 100 else metre / 10,
     };
     h.tell(options);
 }
 
-fn hasChain(h: *const Handles) bool {
-    for (h.items.items) |*x| if (x.chain != null) return true;
+fn hasPlace(h: *const Handles) bool {
+    for (h.items.items) |*x| if (x.place != null or x.limb != null) return true;
     return false;
+}
+
+/// All are a chain's places, and none can be turned.
+fn areSpots(scene: W.Scene, view: W.SceneView, picks: []const W.Pick) bool {
+    for (picks) |pick| {
+        const x = pose.placeOf(view, pick) orelse return false;
+        const of = pose.chainOf(pose.chainsOf(scene, view, pick.entity), x) orelse return false;
+        if (of.turns()) return false;
+    }
+    return true;
 }
 
 fn tell(h: *Handles, options: W.GizmoOptions) void {
@@ -222,28 +223,22 @@ fn tell(h: *Handles, options: W.GizmoOptions) void {
     h.gizmo.set(options);
 }
 
-fn holdPole(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId, chain: W.IkChain) !void {
-    const base = pose.baseOf(pose.worldsOf(scene, view, entity), chain.space);
-    try h.items.append(h.a, .{ .entity = entity, .first = 0, .count = 0, .chain = chain, .base = base, .is_pole = true });
-    try h.places.append(h.a, .{ .position = base.transformPoint(chain.pole.get().?), .rotation = .identity, .scale = .one });
-    h.tell(.{ .mode = .move, .axes = .from(Quatd.identity), .snaps = h.snaps.load(.acquire), .snapMove = view.worldOf(entity).unitsPerMetre / 100 });
-}
-
 /// The parent's rotation, or null if it can't move.
-fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held) !?Quatd {
+fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held, mode: W.GizmoMode, picks: []const W.Pick) !?Quatd {
     if (scene.components(W.SkeletonOverride).applied() != .yes) return null;
     const bones = pose.bonesOf(scene, view, x.entity);
     const worlds = pose.worldsOf(scene, view, x.entity);
     if (worlds.len != bones.len) return null;
-    if (!x.is_whole) if (pose.liveChain(pose.chainsOf(scene, view, x.entity), bones[x.bones[0]].id)) |c| {
-        const base = pose.baseOf(worlds, c.space);
-        const mode = h.mode.load(.acquire);
-        // The tip uses its own edit, unless the target has a rotation
-        if (mode == .move or (mode == .rotate and c.rotation.get() != null)) {
-            const turn = if (c.rotation.get()) |q| q.mul(base.rotation()) else worlds[x.bones[0]].rotation();
-            try h.items.append(h.a, .{ .entity = x.entity, .first = 0, .count = 0, .chain = c, .base = base });
-            try h.places.append(h.a, .{ .position = base.transformPoint(c.target), .rotation = turn, .scale = .one });
-            return base.rotation();
+    if (!x.is_whole) {
+        const tip = bones[x.bones[0]].id;
+        // The tip uses its own edit, unless the target has its rotation
+        if (pose.liveIkOf(scene, view, x.entity, tip)) |c| if (mode == .move or (mode == .rotate and c.turnsTip)) {
+            const chains = pose.chainsOf(scene, view, x.entity);
+            if (pose.targetOf(view, chains, x.entity, tip)) |target| return h.holdPlace(view, x.entity, target, picks, tip);
+            if (pose.chainAt(chains, tip) != null) return null;
+            try h.items.append(h.a, .{ .entity = x.entity, .first = 0, .count = 0, .limb = tip });
+            try h.places.append(h.a, pose.transformOf(worlds[x.bones[0]]));
+            return h.turnOverBone(scene, view, x.entity, bones, worlds, x.bones[0]);
         }
     }
     const edits = pose.editsOf(scene, view, x.entity);
@@ -259,17 +254,21 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
     if (h.grips.items.len == first) return null;
     try h.items.append(h.a, .{ .entity = x.entity, .first = @intCast(first), .count = @intCast(h.grips.items.len - first) });
     try h.places.append(h.a, start);
-    if (bones[x.bones[0]].parent.get()) |i| return worlds[i].rotation();
-    return h.turnOfParent(scene, view, x.entity);
+    return h.turnOverBone(scene, view, x.entity, bones, worlds, x.bones[0]);
 }
 
-/// Skips one that moves with something else that's picked.
-fn holdPlace(h: *Handles, view: W.SceneView, pick: W.Pick, picks: []const W.Pick) !void {
-    const x = pose.placeOf(view, pick) orelse return;
-    const on = x.place.on.get() orelse pick.entity;
-    for (picks) |one| if (one.entity == on and (one.part.get() == null or one.part.get() == x.place.part.get())) return;
-    try h.items.append(h.a, .{ .entity = pick.entity, .first = 0, .count = 0, .place = x.part });
+fn turnOverBone(h: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId, bones: []const W.Bone, worlds: []const Mat4d, at: u32) Quatd {
+    return if (bones[at].parent.get()) |i| worlds[i].rotation() else h.turnOfParent(scene, view, entity);
+}
+
+/// The rotation of what it's beside. Null if something picked already moves it, except `tip`, its chain's.
+fn holdPlace(h: *Handles, view: W.SceneView, entity: W.EntityId, x: *const W.PlaceInfo, picks: []const W.Pick, tip: ?W.PartId) !?Quatd {
+    const on = x.place.on.get() orelse entity;
+    for (picks) |one| if (tip != null and one.entity == entity and one.part.get() == tip) continue else if (one.entity == on and (one.part.get() == null or one.part.get() == x.place.part.get())) return null;
+    for (h.items.items) |*one| if (one.entity == entity and one.place == x.part) return null;
+    try h.items.append(h.a, .{ .entity = entity, .first = 0, .count = 0, .place = x.part });
     try h.places.append(h.a, x.at);
+    return if (pose.baseOf(view, entity, x.place)) |base| base.rotation else null;
 }
 
 fn holdFree(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId) !?Quatd {
@@ -294,7 +293,7 @@ fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.
 /// Runs on the dragging thread.
 fn moved(h: *Handles, to: []const W.Transform, done: bool) void {
     h.change(to) catch |err| std.log.warn("can't move it: {t}", .{err});
-    if (done) h.api.history().step(switch (h.mode.load(.acquire)) {
+    if (done) h.api.history().step(switch (h.does.load(.acquire)) {
         .move => "Move",
         .scale => "Scale",
         else => "Turn",
@@ -309,18 +308,26 @@ fn change(h: *Handles, to: []const W.Transform) !void {
     var edits: std.ArrayList(pose.Edit) = .empty;
     defer edits.deinit(h.a);
     for (h.items.items, to) |x, at| {
-        if (x.chain != null) {
-            try edits.append(h.a, .{ .entity = x.entity, .to = .{ .chain = x.aimed(at) orelse continue } });
-            continue;
-        }
-        if (x.place) |part| {
-            try scene.movePlace(x.entity, part, at);
-            continue;
-        }
+        if (x.limb) |tip| if (x.place == null) try edits.append(h.a, .{ .entity = x.entity, .to = .{ .target = .{ .tip = tip } } });
+        if (x.place != null or x.limb != null) continue;
         if (x.count == 0) try scene.components(W.Transform).set(x.entity, at);
         for (h.grips.items[x.first..][0..x.count]) |*grip| try edits.append(h.a, .{ .entity = x.entity, .to = .{ .bone = grip.to(at) orelse continue } });
     }
     try pose.write(h.a, scene, edits.items);
+    // After, as that writes the whole pose with its chains
+    for (h.items.items, to) |*x, at| {
+        if (x.limb) |tip| if (x.place == null) {
+            x.place = placeOfLimb(scene, x.entity, tip);
+        }
+        if (x.place) |part| try scene.movePlace(x.entity, part, at);
+    }
+}
+
+fn placeOfLimb(scene: W.Scene, entity: W.EntityId, tip: W.PartId) ?W.PartId {
+    const view = scene.view();
+    if (view.table == null) return null;
+    defer view.drop();
+    return (pose.targetOf(view, pose.chainsOf(scene, view, entity), entity, tip) orelse return null).part;
 }
 
 const tests = struct {
@@ -356,20 +363,6 @@ const tests = struct {
         bigger.scale = .init(2, 1, 1);
         const size = grip.to(bigger).?;
         try testing.expect(size.scale.get().?.approxEql(.init(2, 1, 1), 1e-4) and size.position.get() == null);
-    }
-
-    test "a target's where it's dragged to, in what it goes with" {
-        const base: Mat4d = .transform(.init(5, 0, 2), .fromAxisAngle(.unit_y, 0.9), .one);
-        const turn: Quatd = .fromAxisAngle(.unit_x, 0.3);
-        const x: Item = .{ .entity = W.game_entity, .first = 0, .count = 0, .base = base, .chain = .{ .tip = @fromBackingInt(1), .target = .zero, .rotation = .from(Quatd.identity), .pole = .none } };
-        const c = x.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
-        try testing.expect(base.transformPoint(c.target).approxEql(.init(6, 1, 2), 1e-4));
-        try testing.expect(@abs(c.rotation.get().?.mul(base.rotation()).dot(turn)) > 1 - 1e-5);
-        var of_pole = x;
-        of_pole.is_pole = true;
-        const p = of_pole.aimed(.{ .position = .init(6, 1, 2), .rotation = turn, .scale = .one }).?;
-        try testing.expect(base.transformPoint(p.pole.get().?).approxEql(.init(6, 1, 2), 1e-4));
-        try testing.expectEqual(x.chain.?.target, p.target);
     }
 
     test "several bones held as one keep how they're placed beside each other" {

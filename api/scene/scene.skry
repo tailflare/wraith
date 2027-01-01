@@ -510,6 +510,12 @@ trait SceneView: Skry.Owned {
     /// Entities that can have a `Place`. A copy, valid until it's dropped.
     fn havingPlaces() []const EntityId;
 
+    /// Bones that tools don't show, like those its `Rig` or the player hides.
+    fn hiddenBones(entity: EntityId) []const PartId;
+
+    /// Solvers for an `IkChain`, without hidden ones. Wraith's own are first.
+    fn ikSolverInfos() []const IkSolverInfo;
+
     /// Where `place` is, in the world of the `entity` it's in.
     fn whereIs(entity: EntityId, place: Place) ?Transform;
 
@@ -714,6 +720,9 @@ trait Scene {
     /// Moves a `Place` to `at`, in the entity's world. `part` is from `SceneView.places`.
     fn movePlace(entity: EntityId, part: PartId, at: Transform) SceneError!void;
 
+    /// Hides or shows a bone in tools, for every skeleton with the same `Rig` name. Saved for this game.
+    fn hideBone(entity: EntityId, part: PartId, hides: bool) SceneError!void;
+
     /// As `SceneView.whereIs`, but read now, on this thread. Always safe on the game's thread.
     fn whereIs(entity: EntityId, place: Place) ?Transform;
 
@@ -726,6 +735,9 @@ trait Scene {
 
     /// The entity's `SkeletonOverride` with the IK that ends at `tip` baked in. `NotFound` if it hasn't been posed yet.
     fn bakeIk(entity: EntityId, tip: PartId) SceneError![]const BoneOverride;
+
+    /// For adding, replacing and hiding solvers.
+    fn ikSolvers<T: struct>() IkSolvers<T>;
 
     /// Its text and lists are valid until the same task calls Wraith again.
     fn figures() SceneFigures;

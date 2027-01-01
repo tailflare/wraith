@@ -2,7 +2,9 @@
 
 const std = @import("std");
 const math = @import("lib_math");
+const placing = @import("placing.zig");
 const W = @import("wraith").Wraith;
+const Skry = @import("wraith").Skry;
 const posing = @import("posing.zig");
 const Allocator = std.mem.Allocator;
 const Mat4d = math.Mat4d;
@@ -11,32 +13,61 @@ const Vec3d = math.Vec3d;
 
 const tiny = 1e-6;
 
-/// Solves the enabled `chains` in order, on top of the pose in `worlds`. Bakes those ending at `baking`'s tip. False if nothing changed.
-pub fn apply(a: Allocator, bones: []const W.Bone, chains: []const W.IkChain, worlds: []Mat4d, baking: ?*Baking) error{OutOfMemory}!bool {
+/// Solves enabled `chains` in order on `worlds`, and adds each bone's turn to `turns`, in `a`. False if nothing changed.
+/// `around` has `limitsOf` and `solve` for solvers, and `whereIs` for other entities' places.
+pub fn apply(a: Allocator, around: anytype, bones: []const W.Bone, chains: []const W.IkChain, worlds: []Mat4d, turns: *std.ArrayList(Turn)) error{OutOfMemory}!bool {
     if (bones.len != worlds.len or bones.len == 0) return false;
     var any = false;
-    for (chains) |*c| {
-        const this = if (baking) |b| b.tip == c.tip else false;
-        if (!this and !(c.enabled and c.weight > 0)) continue;
-        if (try solve(a, bones, c, worlds, if (this) baking else null)) any = true;
-        if (this) break;
+    for (chains) |*c| if (c.enabled and c.weight > 0) {
+        if (try solve(a, around, bones, c, worlds, turns)) any = true;
     }
     return any;
 }
 
-/// The turns one chain gives its bones, in each bone's own axes.
-pub const Baking = struct {
-    tip: W.PartId,
-    turns: std.ArrayList(Turn) = .empty,
+/// How the chain ending at `tip` turned `bone`, in the bone's axes, and where it was before.
+pub const Turn = struct { tip: W.PartId, bone: W.PartId, by: Quatd, from: Mat4d };
 
-    pub const Turn = struct { bone: W.PartId, by: math.Quatd };
+/// How many bones a solver takes.
+pub const Limits = struct { fewest: usize = 2, most: usize = std.math.maxInt(usize) };
+
+/// A chain being solved.
+pub const Work = struct {
+    a: Allocator,
+    of: W.EntityId,
+    ids: []const W.PartId,
+    chain: []Mat4d,
+    goal: W.Transform,
+
+    context: *anyopaque,
+    where: *const fn (work: *Work, place: W.Place) error{OutOfMemory}!?W.Transform,
+
+    pub fn entity(w: *Work) W.EntityId {
+        return w.of;
+    }
+
+    pub fn parts(w: *Work) []const W.PartId {
+        return w.ids;
+    }
+
+    pub fn bones(w: *Work) []Mat4d {
+        return w.chain;
+    }
+
+    pub fn target(w: *Work) W.Transform {
+        return w.goal;
+    }
+
+    pub fn whereIs(w: *Work, place: W.Place) ?W.Transform {
+        return w.where(w, place) catch null;
+    }
 };
 
-/// `edits` with `turns` on top, in `a`.
-pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Baking.Turn) error{OutOfMemory}![]const W.BoneOverride {
+/// `edits` with the turns of the chain ending at `tip`, in `a`.
+pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Turn, tip: W.PartId) error{OutOfMemory}![]const W.BoneOverride {
     var out: std.ArrayList(W.BoneOverride) = .empty;
     try out.appendSlice(a, edits);
     for (turns) |t| {
+        if (t.tip != tip or @abs(t.by.w) >= 1 - 1e-7) continue;
         const had = for (out.items) |*e| {
             if (e.bone == t.bone) break e;
         } else null;
@@ -44,7 +75,7 @@ pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Baking.
             // Pinned with the game's rotation, so there's nothing to turn further
             if (e.mode != .onTop and e.rotation.get() == null) continue;
             e.rotation = .from(t.by.mul(e.rotation.get() orelse .identity).normalize());
-        } else if (@abs(t.by.w) < 1 - 1e-7) {
+        } else {
             try out.append(a, .{ .bone = t.bone, .position = .none, .rotation = .from(t.by), .scale = .none });
         }
     }
@@ -52,7 +83,7 @@ pub fn baked(a: Allocator, edits: []const W.BoneOverride, turns: []const Baking.
 }
 
 /// The tip and up to `count` bones above it, root first. Skips roots and bones that copy others.
-fn chainOf(a: Allocator, bones: []const W.Bone, tip: usize, count: u32) error{OutOfMemory}![]const u32 {
+fn chainOf(a: Allocator, bones: []const W.Bone, tip: usize, count: usize) error{OutOfMemory}![]const u32 {
     var out: std.ArrayList(u32) = .empty;
     var at = tip;
     while (out.items.len < count) {
@@ -65,28 +96,58 @@ fn chainOf(a: Allocator, bones: []const W.Bone, tip: usize, count: u32) error{Ou
     return out.toOwnedSlice(a);
 }
 
-fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat4d, baking: ?*Baking) error{OutOfMemory}!bool {
-    const tip = for (bones, 0..) |*b, i| {
-        if (b.id == c.tip) break i;
-    } else return false;
-    const at = try chainOf(a, bones, tip, c.bones);
+/// The target is already at the tip, so there's nothing to solve.
+fn isIdle(c: *const W.IkChain, entity: W.EntityId) bool {
+    const t = &c.target;
+    if (t.part.get() != c.tip or (t.on.get() orelse entity) != entity or !t.position.approxEql(.zero, tiny)) return false;
+    return !c.turnsTip or @abs(t.rotation.normalize().w) >= 1 - 1e-9;
+}
+
+fn solve(a: Allocator, around: anytype, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat4d, turns: *std.ArrayList(Turn)) error{OutOfMemory}!bool {
+    const tip = indexOf(bones, c.tip) orelse return false;
+    if (isIdle(c, around.entity)) {
+        try turns.append(a, .{ .tip = c.tip, .bone = c.tip, .by = .identity, .from = worlds[tip] });
+        return false;
+    }
+    const limits = around.limitsOf(&c.solver) orelse return false;
+    const at = try chainOf(a, bones, tip, @min(@max(c.bones, limits.fewest), limits.most));
     defer a.free(at);
-    if (at.len == 0) return false;
+    if (at.len == 0 or at.len < limits.fewest) return false;
     const chain = try a.alloc(Mat4d, at.len);
     defer a.free(chain);
-    for (chain, at) |*m, i| m.* = worlds[i];
-
-    const base = if (c.space == .world) Mat4d.identity else worlds[0];
-    const target = base.transformPoint(c.target);
-    switch (c.solver) {
-        .ccd => ccd(chain, target, c.iterations, c.tolerance),
-        .fabrik => try fabrik(a, chain, target, c.iterations, c.tolerance),
-        .lookAt => lookAt(chain, target, axisOf(c.axis)),
-        else => twoBone(chain, target, if (c.pole.get()) |p| base.transformPoint(p) else null),
+    const ids = try a.alloc(W.PartId, at.len);
+    defer a.free(ids);
+    for (chain, ids, at) |*m, *id_, i| {
+        m.* = worlds[i];
+        id_.* = bones[i].id;
     }
-    if (c.rotation.get()) |q| if (q.length() > tiny) {
+
+    const Around = @TypeOf(around);
+    const Inside = struct {
+        around: Around,
+        bones: []const W.Bone,
+        worlds: []const Mat4d,
+
+        fn where(w: *Work, place: W.Place) error{OutOfMemory}!?W.Transform {
+            const x: *const @This() = @ptrCast(@alignCast(w.context));
+            return x.whereIs(w.a, w.of, place);
+        }
+
+        /// Uses its own bones as posed so far.
+        fn whereIs(x: *const @This(), a_: Allocator, entity: W.EntityId, place: W.Place) error{OutOfMemory}!?W.Transform {
+            const part = place.part.get();
+            if (part == null or (place.on.get() orelse entity) != entity) return x.around.whereIs(a_, place);
+            const m = x.worlds[indexOf(x.bones, part.?) orelse return null];
+            return placing.beside(.{ .position = m.getTranslation(), .rotation = m.rotation() }, place);
+        }
+    };
+    var inside: Inside = .{ .around = around, .bones = bones, .worlds = worlds };
+    const goal = try inside.whereIs(a, around.entity, c.target) orelse return false;
+    var work: Work = .{ .a = a, .of = around.entity, .ids = ids, .chain = chain, .goal = goal, .context = &inside, .where = Inside.where };
+    if (!try around.solve(a, &c.solver, &work)) return false;
+    if (c.turnsTip) {
         const last = &chain[chain.len - 1];
-        last.* = .transform(last.getTranslation(), q.normalize().mul(base.rotation()), posing.sizeOf(last.*));
+        last.* = .transform(last.getTranslation(), goal.rotation, posing.sizeOf(last.*));
     }
 
     const weight = std.math.clamp(c.weight, 0, 1);
@@ -114,9 +175,31 @@ fn solve(a: Allocator, bones: []const W.Bone, c: *const W.IkChain, worlds: []Mat
         world.* = now;
         moves[i] = undo.mul(now);
         any = true;
-        if (baking) |b| try b.turns.append(a, .{ .bone = bones[i].id, .by = by });
+        try turns.append(a, .{ .tip = c.tip, .bone = bones[i].id, .by = by, .from = was });
     }
     return any;
+}
+
+fn indexOf(bones: []const W.Bone, part: W.PartId) ?usize {
+    return for (bones, 0..) |*b, i| {
+        if (b.id == part) break i;
+    } else null;
+}
+
+/// Solves with Wraith's own solvers. False for others.
+pub fn solveOwn(a: Allocator, settings: *const Skry.AnyStruct, w: *Work) error{OutOfMemory}!bool {
+    const target = w.goal.position;
+    if (settings.as(W.Ccd)) |x| {
+        ccd(w.chain, target, x.iterations, x.tolerance);
+    } else if (settings.as(W.Fabrik)) |x| {
+        try fabrik(a, w.chain, target, x.iterations, x.tolerance);
+    } else if (settings.as(W.LookAt)) |x| {
+        lookAt(w.chain, target, axisOf(x.axis));
+    } else if (settings.as(W.TwoBone)) |x| {
+        const at = if (x.pole.get()) |place| try w.where(w, place) else null;
+        twoBone(w.chain, target, if (at) |p| p.position else null, x.bends.get());
+    } else return false;
+    return true;
 }
 
 fn pos(chain: []const Mat4d, i: usize) Vec3d {
@@ -142,34 +225,41 @@ fn anyPerpendicular(v: Vec3d) Vec3d {
     return if (c.lengthSq() > tiny) c.normalize() else Vec3d.unit_y.cross(v).normalize();
 }
 
-/// Bends the middle joint to the right length, aims the root at the target, then twists the limb toward the pole.
-fn twoBone(chain: []Mat4d, target: Vec3d, pole: ?Vec3d) void {
-    if (chain.len != 3) return;
+/// Bends the joint to the right length, aims at the target, then twists toward the pole.
+fn twoBone(chain: []Mat4d, target: Vec3d, pole: ?Vec3d, bends: ?W.IkAxis) void {
+    if (chain.len < 3) return;
+    const tip = chain.len - 1;
+    const joint = tip - 1;
     const a = pos(chain, 0);
-    const b = pos(chain, 1);
-    const c = pos(chain, 2);
+    const b = pos(chain, joint);
+    const c = pos(chain, tip);
     const upper = b.distance(a);
     const lower = c.distance(b);
     const far = target.distance(a);
     if (upper < tiny or lower < tiny or far < tiny) return;
     const reach = std.math.clamp(far, @abs(upper - lower), upper + lower);
-    // The middle joint's inside angle for that reach
+    // The joint's inner angle for that reach
     const want = std.math.acos(std.math.clamp((upper * upper + lower * lower - reach * reach) / (2 * upper * lower), -1, 1));
     const u = a.sub(b).normalize();
     const w = c.sub(b).normalize();
     // Perpendicular to `u` in the bend's plane, on its current side, or away from the pole if it's straight
     var v = w.sub(u.scale(w.dot(u)));
-    if (v.lengthSq() < tiny) {
+    // Bent the wrong way
+    const usual: Vec3d = if (pole != null or bends == null) .zero else u.cross(chain[joint].rotation().rotate(axisOf(bends.?)));
+    // Nearly straight, so its own plane is unreliable
+    if (usual.length() > 0.1 and v.dot(usual.normalize()) < 0.1) {
+        v = usual;
+    } else if (v.lengthSq() < tiny) {
         const away = if (pole) |p| b.sub(p).normalize() else Vec3d.zero;
         v = away.sub(u.scale(away.dot(u)));
         if (v.lengthSq() < tiny) v = anyPerpendicular(u);
     }
     v = v.normalize();
-    turnToward(chain, 1, w, u.scale(@cos(want)).add(v.scale(@sin(want))));
-    turnToward(chain, 0, pos(chain, 2).sub(a), target.sub(a));
+    turnToward(chain, joint, w, u.scale(@cos(want)).add(v.scale(@sin(want))));
+    turnToward(chain, 0, pos(chain, tip).sub(a), target.sub(a));
     const toward = (pole orelse return).sub(a);
     const axis = target.sub(a).normalize();
-    const mid = pos(chain, 1).sub(a);
+    const mid = pos(chain, joint).sub(a);
     const from = mid.sub(axis.scale(mid.dot(axis)));
     const to = toward.sub(axis.scale(toward.dot(axis)));
     if (from.length() < tiny or to.length() < tiny) return;
@@ -275,8 +365,40 @@ const tests = struct {
         return .{ .bones = bones, .worlds = worlds };
     }
 
-    fn chainTo(solver: W.IkSolver, n: u32, target: Vec3d) W.IkChain {
-        return .{ .tip = id(n + 1), .solver = solver, .bones = n, .space = .world, .target = target, .rotation = .none, .pole = .none, .iterations = 64, .tolerance = 1e-4 };
+    const two_: W.TwoBone = .{};
+    const ccd_: W.Ccd = .{ .iterations = 64, .tolerance = 1e-4 };
+    const fabrik_: W.Fabrik = .{ .iterations = 64, .tolerance = 1e-4 };
+
+    fn chainTo(solver: Skry.AnyStruct, n: u32, target: Vec3d) W.IkChain {
+        return .{ .tip = id(n + 1), .solver = solver, .bones = n, .target = inWorld(target) };
+    }
+
+    fn inWorld(at: Vec3d) W.Place {
+        return .{ .on = .from(W.game_entity), .position = at };
+    }
+
+    /// Only Wraith's own solvers, and places in the world.
+    const Alone = struct {
+        entity: W.EntityId = @fromBackingInt(7),
+
+        pub fn limitsOf(_: Alone, settings: *const Skry.AnyStruct) ?Limits {
+            if (settings.as(W.TwoBone) != null) return .{ .fewest = 3 };
+            return if (settings.as(W.LookAt) != null) .{ .fewest = 1, .most = 1 } else .{};
+        }
+
+        pub fn solve(_: Alone, a: Allocator, settings: *const Skry.AnyStruct, w: *Work) error{OutOfMemory}!bool {
+            return solveOwn(a, settings, w);
+        }
+
+        pub fn whereIs(_: Alone, _: Allocator, place: W.Place) error{OutOfMemory}!?W.Transform {
+            return if (place.on.get() == W.game_entity) placing.beside(.{}, place) else null;
+        }
+    };
+
+    fn applied(bones: []const W.Bone, chains: []const W.IkChain, worlds: []Mat4d) !bool {
+        var turns: std.ArrayList(Turn) = .empty;
+        defer turns.deinit(testing.allocator);
+        return apply(testing.allocator, Alone{}, bones, chains, worlds, &turns);
     }
 
     fn expectLengths(before: []const Mat4d, after: []const Mat4d) !void {
@@ -285,11 +407,11 @@ const tests = struct {
     }
 
     test "every solver reaches what's in reach, with each bone as long and big as it was, and what's on the tip goes along" {
-        inline for (.{ .{ W.IkSolver.twoBone, 3 }, .{ W.IkSolver.ccd, 5 }, .{ W.IkSolver.fabrik, 5 } }) |x| {
+        inline for (.{ .{ Skry.AnyStruct.from(&two_), 3 }, .{ Skry.AnyStruct.from(&ccd_), 5 }, .{ Skry.AnyStruct.from(&fabrik_), 5 } }) |x| {
             const arm = armOf(x[1]);
             for ([_]Vec3d{ .init(2, 1, 0.5), .init(1.5, -0.5, 1) }) |target| {
                 var worlds = arm.worlds;
-                try testing.expect(try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], target)}, &worlds, null));
+                try testing.expect(try applied(&arm.bones, &.{chainTo(x[0], x[1], target)}, &worlds));
                 try testing.expect(pos(&worlds, x[1]).distance(target) < 1e-2);
                 try testing.expectEqual(arm.worlds[0], worlds[0]);
                 try testing.expect(pos(&worlds, 1).approxEql(pos(&arm.worlds, 1), 1e-4));
@@ -297,7 +419,7 @@ const tests = struct {
             }
             // Out of reach, it points straight at the target
             var worlds = arm.worlds;
-            _ = try apply(testing.allocator, &arm.bones, &.{chainTo(x[0], x[1], .init(1, 100, 0))}, &worlds, null);
+            _ = try applied(&arm.bones, &.{chainTo(x[0], x[1], .init(1, 100, 0))}, &worlds);
             try testing.expect(pos(&worlds, x[1]).sub(pos(&worlds, 1)).normalize().approxEql(.unit_y, 0.05));
         }
     }
@@ -306,22 +428,52 @@ const tests = struct {
         const arm = armOf(3);
         for ([_]Vec3d{ .init(0, 5, 0), .init(0, -5, 0), .init(0, 0, 5), .init(0, 0, -5) }) |pole| {
             var worlds = arm.worlds;
-            var c = chainTo(.twoBone, 3, .init(2.5, 0, 0));
-            c.pole = .from(pole);
-            _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-            try testing.expect(pos(&worlds, 3).approxEql(c.target, 1e-2));
+            const settings: W.TwoBone = .{ .pole = .from(inWorld(pole)) };
+            const c = chainTo(.from(&settings), 3, .init(2.5, 0, 0));
+            _ = try applied(&arm.bones, &.{c}, &worlds);
+            try testing.expect(pos(&worlds, 3).approxEql(c.target.position, 1e-2));
             try testing.expect(pos(&worlds, 2).dot(pole) > 0);
+        }
+    }
+
+    test "a limb of more than three bones only bends above its tip" {
+        const arm = armOf(4);
+        var worlds = arm.worlds;
+        const settings: W.TwoBone = .{ .pole = .from(inWorld(.init(0, 5, 0))) };
+        const c = chainTo(.from(&settings), 4, .init(2.5, 0, 0));
+        _ = try applied(&arm.bones, &.{c}, &worlds);
+        try testing.expect(pos(&worlds, 4).approxEql(c.target.position, 1e-2));
+        try expectLengths(&arm.worlds, &worlds);
+        try testing.expectApproxEqAbs(pos(&arm.worlds, 3).distance(pos(&arm.worlds, 1)), pos(&worlds, 3).distance(pos(&worlds, 1)), 1e-3);
+    }
+
+    test "a straight limb bends around its axis, also if it's bent the wrong way" {
+        const arm = armOf(3);
+        const target: Vec3d = .init(2.5, 0, 0);
+        for ([_]W.IkAxis{ .z, .minusZ }, [_]f64{ 1, -1 }) |axis, side| {
+            const settings: W.TwoBone = .{ .bends = .from(axis) };
+            const c = chainTo(.from(&settings), 3, target);
+            // Straight, then bent the other way
+            for ([_]f64{ 0, -0.4 * side }) |down| {
+                var worlds = arm.worlds;
+                worlds[2] = .translation(.init(2, 0, 0));
+                worlds[3] = .translation(.init(3, down, 0));
+                _ = try applied(&arm.bones, &.{c}, &worlds);
+                try testing.expect(pos(&worlds, 3).approxEql(target, 1e-2));
+                // Turned around +Z, the tip goes up, so the joint's below the line
+                try testing.expect(pos(&worlds, 2).y * side < -0.1);
+            }
         }
     }
 
     test "looking turns one bone's axis at the target" {
         const arm = armOf(3);
         var worlds = arm.worlds;
-        var c = chainTo(.lookAt, 1, .init(2, 5, 0));
+        const settings: W.LookAt = .{ .axis = .minusZ };
+        var c = chainTo(.from(&settings), 3, .init(2, 5, 0));
         c.tip = id(3);
-        c.axis = .minusZ;
-        _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-        const want = c.target.sub(pos(&worlds, 2)).normalize();
+        _ = try applied(&arm.bones, &.{c}, &worlds);
+        const want = c.target.position.sub(pos(&worlds, 2)).normalize();
         try testing.expect(worlds[2].transformDir(.init(0, 0, -1)).normalize().approxEql(want, 1e-4));
         try testing.expectEqual(arm.worlds[1], worlds[1]);
     }
@@ -332,25 +484,51 @@ const tests = struct {
         var elsewhere = arm.worlds;
         for (&elsewhere) |*w| w.* = w.mul(moved);
         const turn: Quatd = .fromAxisAngle(.unit_z, 1);
-        var c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
-        c.space = .entity;
-        c.rotation = .from(turn);
-        _ = try apply(testing.allocator, &arm.bones, &.{c}, &elsewhere, null);
-        try testing.expect(pos(&elsewhere, 3).approxEql(arm.worlds[0].mul(moved).transformPoint(c.target), 1e-2));
+        var c = chainTo(.from(&two_), 3, .zero);
+        c.target = .{ .part = .from(id(1)), .position = .init(2, 1, 0.5), .rotation = turn };
+        c.turnsTip = true;
+        _ = try applied(&arm.bones, &.{c}, &elsewhere);
+        try testing.expect(pos(&elsewhere, 3).approxEql(placing.beside(.{ .position = elsewhere[0].getTranslation(), .rotation = elsewhere[0].rotation() }, c.target).position, 1e-2));
         const want = turn.mul(arm.worlds[0].rotation()).mul(moved.rotation());
         try testing.expect(@abs(elsewhere[3].rotation().dot(want)) > 1 - 1e-4);
 
-        c = chainTo(.twoBone, 3, .init(2, 1, 0.5));
+        c = chainTo(.from(&two_), 3, .init(2, 1, 0.5));
         c.weight = 0.5;
         var worlds = arm.worlds;
-        _ = try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null);
-        const left = pos(&worlds, 3).distance(c.target);
-        try testing.expect(left > 0.1 and left < pos(&arm.worlds, 3).distance(c.target));
+        _ = try applied(&arm.bones, &.{c}, &worlds);
+        const left = pos(&worlds, 3).distance(c.target.position);
+        try testing.expect(left > 0.1 and left < pos(&arm.worlds, 3).distance(c.target.position));
         try expectLengths(&arm.worlds, &worlds);
         c.enabled = false;
         worlds = arm.worlds;
-        try testing.expect(!try apply(testing.allocator, &arm.bones, &.{c}, &worlds, null));
+        try testing.expect(!try applied(&arm.bones, &.{c}, &worlds));
         try testing.expectEqual(arm.worlds, worlds);
+    }
+
+    test "a target on the tip itself does nothing until it's moved, or turned if the tip turns with it" {
+        const arm = armOf(3);
+        var c = chainTo(.from(&two_), 3, .zero);
+        c.target = .{ .part = .from(c.tip) };
+        c.turnsTip = true;
+        var worlds = arm.worlds;
+        try testing.expect(!try applied(&arm.bones, &.{c}, &worlds));
+        try testing.expectEqual(arm.worlds, worlds);
+
+        const at: W.Transform = .{ .position = pos(&arm.worlds, 3), .rotation = arm.worlds[3].rotation() };
+        // Along its own axes
+        c.target.position = at.rotation.conjugate().rotate(.init(-0.3, 0.4, 0.1));
+        try testing.expect(try applied(&arm.bones, &.{c}, &worlds));
+        try testing.expect(pos(&worlds, 3).approxEql(placing.beside(at, c.target).position, 1e-2));
+        try testing.expect(@abs(worlds[3].rotation().dot(at.rotation)) > 1 - 1e-6);
+
+        c.target = .{ .part = .from(c.tip), .rotation = .fromAxisAngle(.unit_z, 0.5) };
+        worlds = arm.worlds;
+        try testing.expect(try applied(&arm.bones, &.{c}, &worlds));
+        try testing.expect(pos(&worlds, 3).approxEql(at.position, 1e-2));
+        try testing.expect(@abs(worlds[3].rotation().dot(placing.beside(at, c.target).rotation)) > 1 - 1e-6);
+        c.turnsTip = false;
+        worlds = arm.worlds;
+        try testing.expect(!try applied(&arm.bones, &.{c}, &worlds));
     }
 
     test "baked, the bones are where the chain had them" {
@@ -359,17 +537,14 @@ const tests = struct {
         const a = arena.allocator();
         const arm = armOf(4);
         const edits = [_]W.BoneOverride{.{ .bone = id(3), .position = .none, .rotation = .from(math.Quatd.fromAxisAngle(.unit_x, 0.6)), .scale = .none }};
-        const c = chainTo(.ccd, 4, .init(2, 1, 1));
+        const c = chainTo(.from(&ccd_), 4, .init(2, 1, 1));
         var solved = arm.worlds;
         _ = try posing.apply(a, &arm.bones, &edits, &solved, .all);
-        _ = try apply(a, &arm.bones, &.{c}, &solved, null);
+        var turns: std.ArrayList(Turn) = .empty;
+        _ = try apply(a, Alone{}, &arm.bones, &.{c}, &solved, &turns);
 
-        var baking: Baking = .{ .tip = c.tip };
-        var again = arm.worlds;
-        _ = try posing.apply(a, &arm.bones, &edits, &again, .all);
-        _ = try apply(a, &arm.bones, &.{c}, &again, &baking);
         var worlds = arm.worlds;
-        _ = try posing.apply(a, &arm.bones, try baked(a, &edits, baking.turns.items), &worlds, .all);
+        _ = try posing.apply(a, &arm.bones, try baked(a, &edits, turns.items, c.tip), &worlds, .all);
         for (solved, worlds) |want, got| try testing.expect(got.approxEql(want, 1e-3));
     }
 };

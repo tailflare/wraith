@@ -29,7 +29,7 @@ const Trial = struct {
     fn init(t: *Trial) !void {
         try t.h.init();
         t.api = try .init(testing.allocator);
-        t.bridges = .{ .a = testing.allocator };
+        t.bridges = .init(testing.allocator);
         t.arena = .init(testing.allocator);
         t.tweaks = &t.h.player.tweaks;
         t.broken = "";

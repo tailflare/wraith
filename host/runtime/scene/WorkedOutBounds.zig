@@ -14,6 +14,7 @@ const WorkedOutBounds = @This();
 scene: W.Scene = .none,
 bounds: W.Components(W.Bounds) = .none,
 poses: W.Components(W.Pose) = .none,
+skeletons: W.Components(W.Skeleton) = .none,
 posed: W.Components(W.BoundsFromPose) = .none,
 
 owned: [3]Skry.Owned = @splat(.none),
@@ -23,6 +24,7 @@ pub fn start(b: *WorkedOutBounds, scene: W.Scene) void {
     b.scene = scene;
     b.bounds = scene.components(W.Bounds);
     b.poses = scene.components(W.Pose);
+    b.skeletons = scene.components(W.Skeleton);
     b.posed = scene.components(W.BoundsFromPose);
     b.owned = .{
         b.bounds.map(.init(b, read)).asOwned(),
@@ -55,7 +57,8 @@ fn read(b: *WorkedOutBounds, entity: W.EntityId, into: *W.Bounds) bool {
     if (v.table == null) return false;
     defer v.drop();
     if (b.posed.read(v, entity)) |posed| {
-        into.* = around((b.poses.read(v, entity) orelse return false).bones.items(), posed.skin) orelse return false;
+        const bones = if (b.skeletons.read(v, entity)) |x| x.bones.slice() else &.{};
+        into.* = around((b.poses.read(v, entity) orelse return false).bones.items(), bones, v.hiddenBones(entity), posed.skin) orelse return false;
         return true;
     }
     var box: ?W.Bounds = null;
@@ -64,10 +67,11 @@ fn read(b: *WorkedOutBounds, entity: W.EntityId, into: *W.Bounds) bool {
     return true;
 }
 
-/// Skips bones at the exact middle of the world, which aren't placed.
-fn around(bones: []const Mat4d, skin: f64) ?W.Bounds {
+/// Skips hidden bones, and ones at exactly 0, which aren't placed.
+fn around(pose: []const Mat4d, bones: []const W.Bone, hidden: []const W.PartId, skin: f64) ?W.Bounds {
     var box: ?W.Bounds = null;
-    for (bones) |bone| {
+    for (pose, 0..) |bone, i| {
+        if (i < bones.len and std.mem.findScalar(W.PartId, hidden, bones[i].id) != null) continue;
         const at = bone.getTranslation();
         if (at.x == 0 and at.y == 0 and at.z == 0) continue;
         box = if (box) |was| .{ .min = was.min.min(at), .max = was.max.max(at) } else .{ .min = at, .max = at };

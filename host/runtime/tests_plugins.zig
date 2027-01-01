@@ -57,7 +57,7 @@ pub const Harness = struct {
         h.api = try .init(a);
         h.log = .init(a);
         h.log.lowest = .info;
-        h.bridges = .{ .a = a };
+        h.bridges = .init(a);
         try h.names.init(a);
         h.runtime = .from(try skry_rt.Runtime.create(a));
         try h.fibers.init(a, .{ .workers = workers, .stack = Runtime.task_stack });

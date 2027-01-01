@@ -110,6 +110,9 @@ trait Api {
     /// How a `T` is shown everywhere. `T` must be a named type in this plugin's Skry.
     fn drawers<T>() Drawers<T>;
 
+    /// Shows a struct in this plugin's panel. Read only without `changed`.
+    fn show(ui: Ui.View, value: Skry.AnyStruct, changed: ?fn(value: Skry.AnyStruct) void) void;
+
     /// Adds to what tools say about the picked item. Lasts until the plugin unloads.
     fn details() Details;
 

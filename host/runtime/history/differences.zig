@@ -39,6 +39,12 @@ const Walk = struct {
                     try w.walk(at, if (x) |v| try v.field(@intCast(i)) else null, if (y) |v| try v.field(@intCast(i)) else null);
                 }
             },
+            .any => {
+                const p = if (x) |v| try v.held() else null;
+                const q = if (y) |v| try v.held() else null;
+                if (p == null or q == null or p.?.unit != q.?.unit or p.?.type != q.?.type) return w.leaf(path, x, y);
+                return w.walk(path, p, q);
+            },
             .slice, .array => if (isBytes(one)) return w.leaf(path, x, y) else return w.list(path, x, y),
             else => return w.leaf(path, x, y),
         }

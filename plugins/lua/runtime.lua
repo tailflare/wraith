@@ -40,6 +40,11 @@ function require(name) end
 --- A struct itself, like `Example.Weather`, for what's asked of its type.
 ---@class Wraith.Script.Struct<T>
 
+--- A struct of any type, like an IK solver's settings.
+---@class Wraith.Script.Any
+---@field type Wraith.Script.Struct<any>|string The struct or its full name. Always the name when read.
+---@field value? table Missing fields get their defaults.
+
 --- A trait itself, like `Example.Counter`, for what's asked of its type.
 ---@class Wraith.Script.Trait<T>
 

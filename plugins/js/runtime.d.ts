@@ -38,6 +38,15 @@ declare namespace Wraith.Script {
     /** A struct itself, like `Example.Weather`, for what's asked of its type. */
     interface Struct<T> { at(address: Address): T | null; }
 
+    /** A struct of any type, like an IK solver's settings. */
+    interface Any<T = object> {
+        /** The struct or its full name. Always the name when read. */
+        type: Struct<T> | string;
+
+        /** Missing fields get their defaults. */
+        value?: Partial<T>;
+    }
+
     /** A trait itself, like `Example.Counter`, for what's asked of its type. */
     interface Trait<T> { readonly name: string; readonly type: T | undefined; }
 

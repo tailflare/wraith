@@ -96,6 +96,7 @@ pub fn gather(comptime Id: type, a: Allocator, x: dyn.Value, all: *std.ArrayList
             const i = try x.fieldIndex(try (try x.base() orelse return).member() orelse return) orelse return;
             if ((try x.fields())[i].type != null) try gather(Id, a, try x.field(i), all);
         },
+        .any => if (try x.held()) |y| try gather(Id, a, y, all),
         else => {},
     }
 }
@@ -182,11 +183,21 @@ pub fn as(s: *const Stored, a: Allocator, c: *const Component) error{OutOfMemory
 
 /// `x` as `c`'s type, converted in `a`, or `x` if it's the same. Null if it can't be converted, which `Bridges` logs.
 pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMemory}!?dyn.Value {
-    if (x.unit == c.unit and x.type == c.type and x.variant == c.variant) return x;
+    return convertedFrom(a, c.bridges, x, .{ .unit = c.unit, .variant = c.variant, .type = c.type }, c);
+}
+
+/// Like `converted`, for a type that isn't a component.
+pub fn convertedTo(a: Allocator, bridges: *Bridges, x: dyn.Value, T: Type) error{OutOfMemory}!?dyn.Value {
+    return convertedFrom(a, bridges, x, T, null);
+}
+
+/// Fields `x` lacks start as `c`'s.
+fn convertedFrom(a: Allocator, bridges: *Bridges, x: dyn.Value, T: Type, c: ?*const Component) error{OutOfMemory}!?dyn.Value {
+    if (x.unit == T.unit and x.type == T.type and x.variant == T.variant) return x;
     var why: []const u8 = "";
-    const found = try c.bridges.between(a, .{ .unit = x.unit, .variant = x.variant }, .{ .unit = c.unit, .variant = c.variant }, &why) orelse return null;
-    if (found.bridge.isAlike(found.first, x.type)) return .at(c.unit, c.variant, c.type, x.ptr);
-    const out = try c.start(a);
+    const found = try bridges.between(a, .{ .unit = x.unit, .variant = x.variant }, .{ .unit = T.unit, .variant = T.variant }, &why) orelse return null;
+    if (found.bridge.isAlike(found.first, x.type)) return .at(T.unit, T.variant, T.type, x.ptr);
+    const out = if (c) |y| try y.start(a) else try dyn.fill.make(a, T.unit, T.variant, T.type);
     found.bridge.convertValue(found.first, x, out) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return out;
 }
@@ -194,19 +205,8 @@ pub fn converted(a: Allocator, x: dyn.Value, c: *const Component) error{OutOfMem
 /// Copies `x` to `to` as `T`. Text and lists stay `x`'s, or go in this task's answers if converted. False if it can't be, which `Bridges` logs.
 pub fn copyAs(bridges: *Bridges, x: dyn.Value, T: Type, to: [*]u8) error{OutOfMemory}!bool {
     const n: usize = @intCast(T.unit.mem(T.type, T.variant).size);
-    if (x.unit == T.unit and x.type == T.type and x.variant == T.variant) {
-        @memcpy(to[0..n], x.ptr[0..n]);
-        return true;
-    }
-    const a = try Answers.fresh();
-    var why: []const u8 = "";
-    const found = try bridges.between(a, .{ .unit = x.unit, .variant = x.variant }, .{ .unit = T.unit, .variant = T.variant }, &why) orelse return false;
-    if (found.bridge.isAlike(found.first, x.type)) {
-        @memcpy(to[0..n], x.ptr[0..n]);
-        return true;
-    }
-    const out = try dyn.fill.make(a, T.unit, T.variant, T.type);
-    found.bridge.convertValue(found.first, x, out) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else false;
+    const is_same = x.unit == T.unit and x.type == T.type and x.variant == T.variant;
+    const out = if (is_same) x else try convertedTo(try Answers.fresh(), bridges, x, T) orelse return false;
     @memcpy(to[0..n], out.ptr[0..n]);
     return true;
 }

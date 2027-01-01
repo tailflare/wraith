@@ -36,7 +36,7 @@ fn readInto(a: Allocator, x: Value, text: []const u8, places: Places, why: *Name
         .optional => if (none) try x.setNone() else try readInto(a, try x.setSome(), text, places, why),
         .thin => try readInto(a, try x.inner(), text, places, why),
         .pointer => if (!none) try x.setAddress(try pointed(a, x, text, places, why)),
-        .@"struct", .@"union", .bitfield, .array, .slice => {
+        .@"struct", .@"union", .bitfield, .array, .slice, .any => {
             var problem: dyn.json.Problem = .{};
             dyn.json.readInto(a, x, text, &problem) catch |err| {
                 if (err == error.OutOfMemory) return err;

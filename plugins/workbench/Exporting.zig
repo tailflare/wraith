@@ -294,8 +294,8 @@ fn putIds(x: *Exporting, found: []const W.PluginGame) !void {
     try x.keep(x.plugin, games);
 }
 
-fn setPlugin(x: *Exporting, to: W.Plugin) void {
-    x.keep(to, x.games) catch |err| std.log.warn("can't change the plugin: {t}", .{err});
+fn setPlugin(x: *Exporting, to: Skry.AnyStruct) void {
+    x.keep((to.as(W.Plugin) orelse return).*, x.games) catch |err| std.log.warn("can't change the plugin: {t}", .{err});
 }
 
 /// One of its games, for handlers.
@@ -303,8 +303,8 @@ const At = struct {
     x: *Exporting,
     i: usize,
 
-    fn set(at: *At, to: W.PluginGame) void {
-        at.change(to) catch |err| std.log.warn("can't change a game: {t}", .{err});
+    fn set(at: *At, to: Skry.AnyStruct) void {
+        at.change((to.as(W.PluginGame) orelse return).*) catch |err| std.log.warn("can't change a game: {t}", .{err});
     }
 
     fn setArch(at: *At, to: u32) void {
@@ -312,7 +312,7 @@ const At = struct {
         var g = at.x.games[at.i];
         const only = [_]skry.String{.from(if (to == 1) "windows-x64" else "windows-x86")};
         g.platforms = if (to == 0) .empty else .from(@constCast(&only));
-        at.set(g);
+        at.set(.from(&g));
     }
 
     fn change(at: *At, to: W.PluginGame) !void {
@@ -384,7 +384,7 @@ pub fn build(x: *Exporting, a: Allocator, ui: Ui.View) !void {
     const api = x.shared.api;
     const in = ui.with(.{ .key = .from("what") }).scroll(440);
     const about = in.section("About");
-    api.drawers(W.Plugin).show(about, x.plugin, .init(x, setPlugin));
+    api.show(about, .from(&x.plugin), .init(x, setPlugin));
     const made = try names.nameFor(a, x.plugin.author.slice(), x.plugin.title.slice());
     about.with(.{ .key = .from("name"), .tip = .from("What code calls it. Has to be unique") }).named("Name").with(.{ .grow = 1 }).field(if (made.len > 0) made else "ExampleTools", x.name.get(), try handlers.typed(a, setName, .{x}), .none, .none);
     const id = try x.idMade(a);
@@ -422,7 +422,7 @@ fn describeGame(x: *Exporting, a: Allocator, ui: Ui.View, g: *const W.PluginGame
     corner.with(.{ .tone = .quiet, .icon = .from("x"), .tip = .from("Remove") }).button("", try handlers.press(a, removeGame, .{ x, i }));
     const at = try a.create(At);
     at.* = .{ .x = x, .i = i };
-    x.shared.api.drawers(W.PluginGame).show(in, g.*, .init(at, At.set));
+    x.shared.api.show(in, .from(g), .init(at, At.set));
     const arches = [_]skry.String{ .from("Any"), .from("x64"), .from("x86") };
     in.with(.{ .key = .from("arch") }).named("Architecture").with(.{ .grow = 1 }).choice("", &arches, archOf(g), .init(at, At.setArch));
 }

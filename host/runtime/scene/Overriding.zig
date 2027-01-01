@@ -7,7 +7,6 @@ const wraith = @import("wraith");
 const Applying = @import("Applying.zig");
 const blending = @import("blending.zig");
 const Component = @import("Component.zig");
-const ik = @import("ik.zig");
 const posing = @import("posing.zig");
 const Reader = @import("Reader.zig");
 const rt = @import("skry_rt_zig");
@@ -178,13 +177,33 @@ fn wanted(s: *Scene, d: *Applying, g: *Applying.Going, what: What) error{OutOfMe
     defer s.lock.unlock();
     if (k.written_by == 0 or (overrides.count() == 0 and s.overriding.all.count() == 0)) return &.{};
     if (g.only) |only| {
+        defer if (what == .bones) inOrder(s, out.items);
         for (only) |e| if ((overrides.contains(e) or s.overriding.all.contains(.{ .kind = k, .entity = e })) and s.putBy(k, e) == d) try out.append(a, e);
         return out.items;
     }
     var each = overrides.each();
     while (each.next()) |x| if (s.putBy(k, x[0]) == d) try out.append(a, x[0]);
     for (s.overriding.all.keys(), s.overriding.all.values()) |key, x| if (key.kind == k and x.by == d and !overrides.contains(key.entity)) try out.append(a, key.entity);
+    if (what == .bones) inOrder(s, out.items);
     return out.items;
+}
+
+/// Sorts entities after those their IK reaches for. Call with the scene's lock held.
+fn inOrder(s: *const Scene, all: []W.EntityId) void {
+    for (0..all.len) |at| {
+        // One that doesn't wait for the rest. They stay as they are if all wait
+        const next = for (all[at..], at..) |e, i| {
+            if (!waits(s, e, all[at..])) break i;
+        } else return;
+        std.mem.rotate(W.EntityId, all[at .. next + 1], next - at);
+    }
+}
+
+fn waits(s: *const Scene, e: W.EntityId, on: []const W.EntityId) bool {
+    const override = s.skeleton_overrides.values.get(e) orelse return false;
+    return for (override.entities) |x| {
+        if (x != e and std.mem.findScalar(W.EntityId, on, x) != null) break true;
+    } else false;
 }
 
 /// Null if another round has it.
@@ -248,9 +267,8 @@ fn put(s: *Scene, d: *Applying, a: Allocator, what: What, entity: W.EntityId, x:
                     }
                 }
                 const chains = p.override.chains.slice();
-                if (chains.len > 0) try s.keepUnposed(entity, game);
                 _ = try posing.apply(a, p.bones, edits, to, .lasting);
-                _ = try ik.apply(a, p.bones, chains, to, null);
+                if (chains.len > 0) _ = try s.solveIk(a, entity, p.bones, chains, to, true);
             }
             // Before it's written, as another thread can ask what's on
             noteBones(s, d, x, to, game, to, now.from_world);

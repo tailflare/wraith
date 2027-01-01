@@ -47,6 +47,9 @@ struct SkeletonStyle {
     /// Bones drawn in `pickedColor`.
     picked: []const PartId = {},
 
+    /// Bones not to draw.
+    hidden: []const PartId = {},
+
     pickedColor: u32 = 0xFFFFFFFF,
 
     /// The size of each joint's dot, 0 for none.

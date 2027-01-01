@@ -157,6 +157,7 @@ pub fn put(x: *Commands, ui: Ui.View) void {
         ui.with(.{ .key = .from("bring"), .enabled = now.things }).command("Move to camera", x.keys.now.bring.slice(), .init(x, bring));
         ui.line();
         ui.with(.{ .key = .from("parent"), .enabled = x.actions.now.above }).command("Select parent", &.{}, .init(&x.actions, Actions.pickParents));
+        x.actions.hiding(ui);
     }
     if (now.can_open) ui.with(.{ .key = .from("open") }).command("Open its view", &.{}, .init(x, openPicked));
     if (now.can_draw) ui.with(.{ .key = .from("draw") }).command("Show in the game", &.{}, .init(x, showInGame));

@@ -28,7 +28,7 @@ handles: ByType.ByType(PluginDrawers, Handle) = .{},
 /// For any type, as they all share one table.
 const Api = W.Drawers(Skry.AnyValue);
 
-const Changed = @typeInfo(@TypeOf(Api.show)).@"fn".param_types[3].?;
+pub const Changed = @typeInfo(@TypeOf(W.Api.show)).@"fn".param_types[3].?;
 
 /// The plugin's `Drawers` for one type.
 pub const Handle = struct {
@@ -38,10 +38,10 @@ pub const Handle = struct {
     /// Full.
     name: []const u8,
 
-    const table: Api.Table = .{ .add = add, .show = show };
+    const table: Api.Table = .{ .add = add };
 
     /// For failed calls, with the `PluginDrawers` as data.
-    const nothing: Api.Table = .{ .add = addNothing, .show = showNothing };
+    const nothing: Api.Table = .{ .add = addNothing };
 
     pub fn make(p: *PluginDrawers, T: Skry.TypeId, why: *[]const u8) ByType.Error!Handle {
         const seen, const t = try ByType.typeIn(p.checked, T, why);
@@ -57,70 +57,71 @@ pub const Handle = struct {
         });
     }
 
-    fn show(self: ?*anyopaque, ui: Ui.View, value: *const Skry.AnyValue, changed: Changed) callconv(.c) void {
-        const h: *Handle = @ptrCast(@alignCast(self));
-        Held.show(h, ui, .at(h.type.unit, h.type.variant, h.type.type, @ptrCast(@constCast(value))), changed) catch h.of.say("out of memory to show a value", .{});
-    }
-
     fn addNothing(_: ?*anyopaque, given: Drawers.Given) callconv(.c) Skry.Owned {
         given.drop();
         return .none;
     }
-
-    fn showNothing(_: ?*anyopaque, _: Ui.View, _: *const Skry.AnyValue, changed: Changed) callconv(.c) void {
-        changed.drop();
-    }
 };
 
 /// A shown value, with edits since.
-const Held = struct {
-    h: *Handle,
+pub const Held = struct {
+    of: *PluginDrawers,
     arena: std.heap.ArenaAllocator,
     value: dyn.Value,
     changed: Changed,
 
-    fn show(h: *Handle, ui: Ui.View, value: dyn.Value, changed: Changed) error{OutOfMemory}!void {
-        const d = h.of.all();
-        const x = d.a.create(Held) catch |err| {
+    fn start(p: *PluginDrawers, ui: Ui.View, value: dyn.Value, changed: Changed) error{OutOfMemory}!void {
+        const d = p.all();
+        const x = d.given.take() catch |err| {
             changed.drop();
             return err;
         };
-        x.* = .{ .h = h, .arena = .init(d.a), .value = undefined, .changed = changed };
+        x.* = .{ .of = p, .arena = x.arena, .value = undefined, .changed = changed };
         x.value = copied(x.arena.allocator(), value) catch |err| {
             drop(x);
             return err;
         };
-        return Values.Root.show(d, h.of.things, ui, .{ .ctx = x, .now = now, .alter = alter, .drop = drop }, "", 0);
+        return Values.Root.show(d, p.things, ui, .{ .ctx = x, .now = now, .alter = alter, .drop = drop }, "", 0);
     }
 
-    fn of(ctx: *anyopaque) *Held {
+    fn given(ctx: *anyopaque) *Held {
         return @ptrCast(@alignCast(ctx));
     }
 
     fn drop(ctx: *anyopaque) void {
-        const x = of(ctx);
-        const a = x.h.of.all().a;
+        const x = given(ctx);
         x.changed.drop();
-        x.arena.deinit();
-        a.destroy(x);
+        x.of.all().given.give(x);
     }
 
     fn now(ctx: *anyopaque, a: Allocator) error{OutOfMemory}!?Values.Now {
-        const x = of(ctx);
-        const checked = x.h.of.checked.?.checked;
+        const x = given(ctx);
+        const checked = x.of.checked.?.checked;
         checked.ref();
         errdefer checked.unref();
         return .{ .value = try copied(a, x.value), .can_set = x.changed.table != null, .can_resize = true, .checked = checked };
     }
 
     fn alter(ctx: *anyopaque, edit: *const Values.Edit) void {
-        const x = of(ctx);
+        const x = given(ctx);
         const f = x.changed;
         if (f.table == null) return;
         x.value = edit.apply(x.arena.allocator(), x.value) catch return;
-        f.table.?.call(f.self, @ptrCast(x.value.ptr));
+        const d = x.value.unit.decl(x.value.decl().?);
+        f.table.?.call(f.self, .{ .type = .{ .name = .from(d.name), .hash = d.hash }, .value = @ptrCast(x.value.ptr) });
     }
 };
+
+/// Like `Wraith.Api.show`.
+pub fn show(p: *PluginDrawers, ui: Ui.View, value: Skry.AnyStruct, changed: Changed) void {
+    const x = held: {
+        const at = value.value orelse break :held null;
+        const seen = p.checked orelse break :held null;
+        const t = seen.unit.findStruct(seen.variant, value.type.name.slice(), value.type.hash) orelse break :held null;
+        break :held dyn.Value.at(t.unit, t.variant, t.type, @ptrCast(@constCast(at)));
+    } orelse return changed.drop();
+    Held.start(p, ui, x, changed) catch p.say("out of memory to show a value", .{});
+}
 
 /// Skips pointers that can't be followed.
 pub fn copied(a: Allocator, x: dyn.Value) error{OutOfMemory}!dyn.Value {

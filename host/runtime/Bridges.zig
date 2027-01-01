@@ -4,6 +4,7 @@ const std = @import("std");
 const os = @import("lib_os");
 const lang = @import("skry_lang");
 const skry_rt = @import("skry_rt");
+const Structs = @import("Structs.zig");
 const Unit = lang.Unit;
 const Allocator = std.mem.Allocator;
 
@@ -14,6 +15,9 @@ const log = std.log.scoped(.plugins);
 a: Allocator,
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(Entry) = .empty,
+
+/// Finds the types in `any` fields.
+structs: Structs,
 
 /// The variant its code was built for.
 pub const Side = struct { unit: *const Unit, variant: usize };
@@ -29,6 +33,10 @@ const Entry = struct {
 
     why: []const u8,
 };
+
+pub fn init(a: Allocator) Bridges {
+    return .{ .a = a, .structs = .{ .a = a } };
+}
 
 /// Once no unit has any.
 pub fn deinit(b: *Bridges) void {

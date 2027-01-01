@@ -128,7 +128,7 @@ pub fn start(init: *const L.Init) !*Runtime {
     errdefer gpa.free(pipe);
     const runtime: rt.Runtime = .from(try skry_rt.Runtime.create(usage.heap.named("promises")));
     errdefer runtime.drop();
-    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .bridges = .{ .a = usage.heap.named("bridges") }, .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .plugins_from = init.pluginsFrom, .unit = undefined };
+    r.* = .{ .fibers = undefined, .runtime = runtime, .api = try .init(usage.heap.named("api")), .bridges = .init(usage.heap.named("bridges")), .log = .init(usage.heap.named("log")), .found = .init(gpa), .figures = .{ .runtime = runtime, .fibers = &r.fibers }, .about = undefined, .assets = undefined, .pipe = pipe, .plugins_from = init.pluginsFrom, .unit = undefined };
     errdefer r.found.deinit();
     r.about = try .init(r.found.allocator());
     r.assets = try .init(usage.heap.named("assets"));

@@ -24,6 +24,7 @@ pub fn start(h: *HostPlugin, host: Plugin.Host) !void {
             const p = x.plugin.?;
             x.cameras.start(p.lifetime.things.api, p.host.scene);
             p.host.scene.controls.start(p.lifetime.things.api, &p.lifetime.things.display.graphics.cameras);
+            p.host.scene.rigs.start(p.lifetime.things.api);
             x.bounds.start(p.lifetime.things.api.scene());
         }
     }.run);
@@ -51,6 +52,7 @@ pub fn stop(h: *HostPlugin) void {
             defer Tasks.letGo();
             x.plugin.?.host.scene.controls.stop();
             x.bounds.stop();
+            x.plugin.?.host.scene.rigs.stop();
             x.cameras.stop();
         }
     }.run);

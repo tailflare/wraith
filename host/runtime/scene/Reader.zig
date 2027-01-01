@@ -541,17 +541,18 @@ fn call(x: *Reader, asked: Asked, given: ?[]u32, memory: ?std.mem.Allocator) voi
         if (x.how.mapped.read) |*f| f.call(.{&held});
         return Objects.read(x.handle, &held, given);
     }
-    if (x.how == .given) return x.callGiven(asked);
+    if (x.how == .given) return x.callGiven(asked, memory);
     const at = x.address();
     for (asked.had, 0..) |*had, i| had.* = at != 0 and os.memory.readSafe(at, asked.at(i)[0..x.size()]);
 }
 
-fn callGiven(x: *Reader, asked: Asked) void {
+fn callGiven(x: *Reader, asked: Asked, memory: ?std.mem.Allocator) void {
     x.scene.lock.lock();
     defer x.scene.lock.unlock();
     for (asked.of, asked.had, 0..) |e, *had, i| {
         const value = (x.attached.get(e) orelse continue).value orelse continue;
-        x.handle.give(value.value, asked.at(i)) catch continue;
+        const copied = if (x.handle.component.is_plain) value.value else (dyn.copy.copy(memory orelse continue, value.value, .{}) catch continue).value;
+        @memcpy(asked.at(i)[0..x.size()], copied.ptr[0..x.size()]);
         had.* = true;
     }
 }
@@ -584,18 +585,21 @@ pub fn place(x: *Reader, f: *Live.Frame) void {
     }
 }
 
+/// The value with edits. Adds a reference.
+pub fn seenOf(x: *Reader, k: *Scene.Kind, one: W.EntityId) ?*Stored {
+    x.scene.lock.lock();
+    defer x.scene.lock.unlock();
+    const y = x.by.seenOf(k, one) orelse return null;
+    y.ref();
+    return y;
+}
+
 /// Reads one value into `to`, on this thread. False if it has none. Needs a reference.
 pub fn readOne(x: *Reader, one: W.EntityId, h: *const PluginScene.Handle, to: [*]u8) error{OutOfMemory}!bool {
     const room = try x.scene.scratch.take();
     defer x.scene.scratch.give(room);
     const a = room.arena.allocator();
-    const seen: ?*Stored = seen: {
-        x.scene.lock.lock();
-        defer x.scene.lock.unlock();
-        const y = x.by.seenOf(h.kind, one) orelse break :seen null;
-        y.ref();
-        break :seen y;
-    };
+    const seen = x.seenOf(h.kind, one);
     defer if (seen) |y| y.unref();
     const now_ = try x.now(a, one) orelse return false;
     const value = try Stored.converted(a, if (seen) |y| y.value else now_, &h.component) orelse return false;

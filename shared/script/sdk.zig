@@ -256,9 +256,9 @@ pub fn isByte(u: *const Unit, child: Unit.TypeId) bool {
     return c == .int and c.int.bits == 8 and !c.int.signed;
 }
 
-/// True with a default, if optional, or if only on some variants.
+/// True if it's optional, has a default, or is only on some variants.
 pub fn isLeftOut(u: *const Unit, x: *const Unit.Decl, f: Unit.Field) bool {
-    return f.default != null or (f.type != null and u.resolved(f.type.?) == .optional) or f.only.count() < x.only.count();
+    return f.default != null or f.any != null or (f.type != null and u.resolved(f.type.?) == .optional) or f.only.count() < x.only.count();
 }
 
 /// The rest can be null.

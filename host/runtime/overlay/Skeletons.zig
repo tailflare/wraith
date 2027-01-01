@@ -111,9 +111,19 @@ const Drawing = struct {
         return d.pose[i].getTranslation();
     }
 
+    /// The nearest drawn parent.
     fn parentOf(d: *const Drawing, i: usize) ?u32 {
-        const on = d.bones[i].parent.get() orelse return null;
-        return if (on < d.pose.len) on else null;
+        if (d.isHidden(i)) return null;
+        var under = i;
+        while (d.bones[under].parent.get()) |on| : (under = on) {
+            if (on >= under) return null;
+            if (!d.isHidden(on)) return on;
+        }
+        return null;
+    }
+
+    fn isHidden(d: *const Drawing, i: usize) bool {
+        return std.mem.findScalar(W.PartId, d.style.hidden.slice(), d.bones[i].id) != null;
     }
 
     fn colorOf(d: *const Drawing, i: usize) u32 {
@@ -132,7 +142,7 @@ pub fn draw(s: *Skeletons, w: *World, bones: []const W.Bone, pose: []const math.
     const n = @min(bones.len, pose.len);
     var d: Drawing = .{ .w = w, .bones = bones[0..n], .pose = pose[0..n], .style = &style };
     const shape = style.shape.get() orelse s.shape.load(.acquire);
-    defer if (style.joints > 0) for (0..n) |i| w.point(d.at(i), style.joints, d.colorOf(i));
+    defer if (style.joints > 0) for (0..n) |i| if (!d.isHidden(i)) w.point(d.at(i), style.joints, d.colorOf(i));
     const order = (if (shape == .line) null else s.take()) orelse {
         for (0..n) |i| if (d.parentOf(i)) |on| w.line(d.at(on), d.at(i), d.colorOf(on), style.thickness);
         return;

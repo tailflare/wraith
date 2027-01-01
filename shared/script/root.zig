@@ -832,6 +832,14 @@ pub fn Script(comptime L: type) type {
                     try pushFields(cx, rec, x);
                     return rec;
                 },
+                .any => {
+                    const name = try x.heldName() orelse return L.nil(on);
+                    const rec = L.record(on, 2);
+                    errdefer L.discard(on, rec);
+                    L.recordPut(on, rec, "type", L.text(on, name));
+                    if (try x.held()) |one| L.recordPut(on, rec, "value", try pushed(cx, one));
+                    return rec;
+                },
                 .@"union" => {
                     // An untagged union can't say
                     const tag = try x.base() orelse return error.WrongKind;
@@ -985,6 +993,20 @@ pub fn Script(comptime L: type) type {
                     if (!L.isNil(on, v) and !L.isRecord(on, v)) return cx.fail("expected {s} as a {s}, not {s}", .{ L.record_name, u.decl(x.decl().?).name, L.typeName(on, v) });
                     try fetchFields(cx, v, x, partly);
                 },
+                .any => {
+                    if (L.isNil(on, v)) return x.holdNone();
+                    if (!L.isRecord(on, v)) return wanted(cx, L.record_name, v);
+                    const what = L.recordGet(on, v, "type");
+                    defer L.drop(on, what);
+                    const d = L.typeAt(on, what) orelse u.find(try L.toText(on, what, cx.scratch) orelse return wanted(cx, "a struct as its type", what)) orelse return wanted(cx, "a struct as its type", what);
+                    const given = u.decl(d);
+                    if (given.kind != .@"struct" or given.type == null) return cx.fail("expected a struct as its type, not {s}", .{given.name});
+                    const one = try dyn.fill.make(cx.scratch, u, x.variant, given.type.?);
+                    const item = L.recordGet(on, v, "value");
+                    defer L.drop(on, item);
+                    try fetched(cx, item, one, false);
+                    try x.hold(one);
+                },
                 .@"union" => {
                     const tag = try x.base() orelse return error.WrongKind;
                     const named = u.decl(x.decl().?).name;
@@ -1043,7 +1065,7 @@ pub fn Script(comptime L: type) type {
                 if (partly) continue;
                 if (f.default) |d| {
                     dyn.fill.fill(cx.scratch, to, d) catch |err| return cx.refuse(to, err);
-                } else if (u.resolved(f.type.?) != .optional) return cx.fail("a {s} needs its {s}", .{ u.decl(x.decl().?).name, f.name });
+                } else if (f.any == null and u.resolved(f.type.?) != .optional) return cx.fail("a {s} needs its {s}", .{ u.decl(x.decl().?).name, f.name });
             }
         }
 

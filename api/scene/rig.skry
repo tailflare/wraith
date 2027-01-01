@@ -1,0 +1,58 @@
+namespace Wraith;
+
+/// How to pose a kind of skeleton, from the game's plugin.
+///
+///     { name: "Human", bones: { { name: "foot_l", ik: { solver: TwoBone { bends: z } } }, { name: "camera", hidden: true } } }
+[Component(cached), Needs(Skeleton), Icon("person-standing")]
+struct Rig {
+    /// Bones the player hides are hidden for every rig with this name.
+    name: string,
+
+    /// Only the bones that need settings. Ones the skeleton lacks are skipped.
+    bones: []const RigBone,
+}
+
+struct RigBone {
+    [Aliased(BoneNames)] name: string,
+
+    importance: BoneImportance = normal,
+
+    /// Tools don't show it.
+    hidden: bool = false,
+
+    /// It ends a chain and moves nothing, so rotating it does nothing.
+    tail: bool = false,
+
+    /// Tools move it by this IK, and the bones above follow.
+    ik: ?RigIk = null,
+}
+
+enum BoneImportance {
+    /// Like twists, armor and holsters.
+    minor,
+
+    normal,
+
+    /// The main bones of a pose, like the spine, head and limbs.
+    main,
+}
+
+/// As in `IkChain`.
+struct RigIk {
+    bones: u32 = 3,
+
+    /// `TwoBone` by default.
+    solver: any IkSolver,
+}
+
+/// Bones the player hid or showed.
+[Saved, Hidden, Scope(game)]
+struct HiddenBones { said: []const HiddenBone }
+
+struct HiddenBone {
+    /// The name of the `Rig`. Empty for skeletons without one.
+    rig: string,
+
+    bone: string,
+    hidden: bool,
+}

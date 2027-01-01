@@ -27,21 +27,22 @@ shown: os.atomic.Value(u32) = .init(0),
 /// Reused each frame.
 roots: Pool(Values.Root),
 builds: Pool(Values.Build),
+given: Pool(PluginDrawers.Held),
 held: Pool(Room),
 scratch: Pool(Room),
 
 pub fn init(a: std.mem.Allocator) Drawers {
-    return .{ .a = a, .roots = .init(a), .builds = .init(a), .held = .init(a), .scratch = .init(a) };
+    return .{ .a = a, .roots = .init(a), .builds = .init(a), .given = .init(a), .held = .init(a), .scratch = .init(a) };
 }
 
 pub fn deinit(d: *Drawers) void {
-    inline for (.{ &d.roots, &d.builds, &d.held, &d.scratch }) |x| x.deinit();
+    inline for (.{ &d.roots, &d.builds, &d.given, &d.held, &d.scratch }) |x| x.deinit();
     d.all.deinit(d.a);
 }
 
 /// A `Values.Root` is gone.
 pub fn hidden(d: *Drawers) void {
-    if (d.shown.fetchSub(1, .acq_rel) == 1) inline for (.{ &d.roots, &d.builds, &d.held, &d.scratch }) |x| x.clear();
+    if (d.shown.fetchSub(1, .acq_rel) == 1) inline for (.{ &d.roots, &d.builds, &d.given, &d.held, &d.scratch }) |x| x.clear();
 }
 
 /// As the plugin passes it.

@@ -195,9 +195,20 @@ pub fn walk(x: dyn.Value, path: []const u32) ?dyn.Value {
         .array, .slice => at.element(i) catch return null,
         .@"struct", .@"union" => if (i == base_step) (at.base() catch null) orelse return null else at.field(i) catch return null,
         .thin => at.inner() catch return null,
+        .any => {
+            const in = (at.held() catch null) orelse return null;
+            if (heldStep(in) != i) return null;
+            at = in;
+            continue;
+        },
         else => return null,
     };
     return at;
+}
+
+/// A path's step into an `any`. Uses its type, so the path ends if that changes.
+pub fn heldStep(in: dyn.Value) u32 {
+    return @truncate(in.unit.decl(in.decl().?).hash);
 }
 
 /// Sets `x`, zeroed, to its defaults.
@@ -411,6 +422,11 @@ pub const Build = struct {
                 // Editable items show their fields too
                 if (n > many and (!b.now.can_set or b.isLine(try x.element(0)))) return b.listed(ui, p, n);
                 for (0..@intCast(n)) |i| try b.item(ui, try b.element(p, i));
+            },
+            .any => {
+                const in = try x.held() orelse return b.say(ui, try b.brief(x));
+                const at = heldStep(in);
+                try b.fields(ui, &.{ .path = try b.step(p, at), .attributes = &.{}, .as = p.as, .name = p.name, .value = in, .start = if (p.start) |s| walk(s, &.{at}) else null });
             },
             else => b.say(ui, try b.brief(x)),
         }
@@ -681,6 +697,12 @@ pub const Build = struct {
             .@"enum", .error_set => if (try x.member()) |m| try w.writeAll(try Field.labelOf(b.arena.allocator(), x.unit, &.{}, m)) else try w.print("{d}", .{try x.int()}),
             .string => try w.writeAll(try x.text() orelse ""),
             .optional => if (try x.some()) |y| try b.words(w, y) else try w.writeAll("None"),
+            .any => {
+                const name = try x.heldName() orelse return w.writeAll("None");
+                const last = name[if (std.mem.findScalarLast(u8, name, '.')) |i| i + 1 else 0..];
+                const in = try x.held() orelse return w.print("{s}, from a plugin that isn't loaded", .{last});
+                try w.writeAll(try Field.labelOf(b.arena.allocator(), in.unit, in.unit.decl(in.decl().?).attributes, last));
+            },
             .array, .slice => {
                 const n = try x.len();
                 if (n == 0 or n > many or hasFields(try x.element(0))) return w.print("{d} items", .{n});
@@ -691,7 +713,7 @@ pub const Build = struct {
             },
             .@"struct" => {
                 var any = false;
-                for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null) {
+                for (try x.fields(), 0..) |f, i| if (f.only.contains(x.variant) and f.type != null and x.unit.attribute(f.attributes, "Wraith.Hidden") == null) {
                     const y = try x.field(@intCast(i));
                     if (any) try w.writeAll(", ");
                     any = true;
@@ -1010,6 +1032,7 @@ fn sameAs(p: *const Build.Place) ?Stored.Type {
 fn hasFields(x: dyn.Value) bool {
     return switch (x.kind()) {
         .@"struct", .@"union", .bitfield, .array, .slice => true,
+        .any => (x.held() catch null) != null,
         else => list.lenOf(x) != null,
     };
 }

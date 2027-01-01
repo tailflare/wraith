@@ -83,7 +83,7 @@ const Declarations = struct {
 fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) Error!void {
     const x = u.decl(d);
     // Lua has strings for bytes, and async calls return the value
-    if (std.mem.eql(u8, x.name, "Skry.Blob") or sdk.isPromise(x)) return;
+    if (std.mem.eql(u8, x.name, "Skry.Blob") or std.mem.eql(u8, x.name, "Skry.AnyStruct") or sdk.isPromise(x)) return;
     if (sdk.isOfField(u, d)) return;
     const ns, const leaf = sdk.split(x.name);
     const w: Writer = .{ .a = a, .u = u, .out = &file.types };
@@ -341,6 +341,7 @@ const Writer = struct {
     fn declName(w: Writer, d: Unit.DeclId) Error![]const u8 {
         const x = w.u.decl(d);
         if (std.mem.eql(u8, x.name, "Skry.Blob")) return "string";
+        if (std.mem.eql(u8, x.name, "Skry.AnyStruct")) return "Wraith.Script.Any?";
         if (try sdk.genericName(w.a, x, w.generic)) |name| return name;
         const i = x.instance orelse return x.name;
         var out: std.ArrayList(u8) = .empty;
@@ -435,6 +436,8 @@ const tests = struct {
             \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
             \\[Locates, On(struct)] attribute Where { at: string }
             \\[Where("boss")] struct Boss { hp: u32 }
+            \\[On(struct)] attribute Way {}
+            \\struct Plan { how: any Way, others: []const any Way }
         );
         try sdk.expectParts(try files.names.getPtr("t").?.text(a), &.{
             "--- A point.\n---@class T.Vec\n---@field x number\n---@field y? number\n---@field label? string?\n",
@@ -466,6 +469,7 @@ const tests = struct {
             "---@param this T.Mob\n---@param by integer\n---@return integer\nfunction T.Boar.heal(this, by) end\n",
             "---@class T.Saved\n---@field id integer\n---@field parts integer[]\n",
             "---@type T.Boss?\nT.Boss.instance = nil\n",
+            "---@class T.Plan\n---@field how? Wraith.Script.Any?\n---@field others? (Wraith.Script.Any?)[]\n",
         });
         try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
         // Lua's own types aren't declared

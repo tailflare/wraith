@@ -629,6 +629,7 @@ pub const Checked = struct {
                 if (left_out.items.len > before) continue;
                 return;
             };
+            c.unit.?.finder = s.bridges.structs.finder();
             return;
         }
     }

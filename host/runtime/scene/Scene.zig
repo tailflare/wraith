@@ -28,6 +28,7 @@ const Live = @import("Live.zig");
 const Making = @import("Making.zig");
 const list = @import("../collections/list.zig");
 const Reader = @import("Reader.zig");
+const Rigs = @import("Rigs.zig");
 const ReadIn = @import("ReadIn.zig");
 const Watcher = @import("Watcher.zig");
 const Selection = @import("Selection.zig");
@@ -44,6 +45,7 @@ const skry = wraith.skry;
 const math = @import("lib_math");
 const posing = @import("posing.zig");
 const ik = @import("ik.zig");
+const IkSolvers = @import("IkSolvers.zig");
 const Vec3d = math.Vec3d;
 const rt = @import("skry_rt_zig");
 const Unit = lang.Unit;
@@ -140,6 +142,8 @@ reading: Phases.Hook = undefined,
 
 controls: CameraControls,
 
+rigs: Rigs,
+
 /// Reused by `combined`. Under the lock.
 combining_arena: std.heap.ArenaAllocator,
 
@@ -191,6 +195,8 @@ blend_shapes_overrides: *Kind = undefined,
 animation_clips: *const Component = undefined,
 animation_clip_sets: *Kind = undefined,
 pose_type: *const Component = undefined,
+transform_type: *const Component = undefined,
+transforms: *Kind = undefined,
 poses: *Kind = undefined,
 blend_weights: *const Component = undefined,
 weighings: *Kind = undefined,
@@ -198,8 +204,11 @@ weighings: *Kind = undefined,
 /// Overrides on bones and blend shapes. Under the lock.
 overriding: Overriding = .{},
 
-/// The game's last pose for entities with IK, for `bakeIk`. Guarded by the lock.
-unposed: std.array_hash_map.Auto(W.EntityId, std.ArrayList(math.Mat4d)) = .empty,
+/// How IK last turned each entity's bones, for `bakeIk`. Guarded by the lock.
+ik_turns: std.array_hash_map.Auto(W.EntityId, std.ArrayList(ik.Turn)) = .empty,
+
+/// Oldest first. Guarded by the lock.
+ik_solvers: std.ArrayList(*IkSolvers.Added) = .empty,
 
 /// The `SkeletonOverride` generation each was last posed with, so `once` bones go on once. Under the lock.
 posed_at: std.array_hash_map.Auto(W.EntityId, u64) = .empty,
@@ -480,8 +489,8 @@ pub const Error = error{ OutOfMemory, NotFound, Invalid, ReadOnly };
 fn unheard(_: ?W.EntityId) void {}
 
 /// `unit` is the API's.
-pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
-    s.* = .{ .applying = .{ .scene = s, .going = .{ .arena = .init(a) } }, .a = a, .scratch = .{ .a = a, .limit = memory.scratch_room }, .log = log, .bridges = bridges, .arena = .init(a), .combining_arena = .init(a), .controls = .{ .a = a, .hands = .{} }, .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
+pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *Unit, variant: usize) error{OutOfMemory}!void {
+    s.* = .{ .applying = .{ .scene = s, .going = .{ .arena = .init(a) } }, .a = a, .scratch = .{ .a = a, .limit = memory.scratch_room }, .log = log, .bridges = bridges, .arena = .init(a), .combining_arena = .init(a), .controls = .{ .a = a, .hands = .{} }, .rigs = .{ .a = a }, .cameras = .{ .a = a }, .time = .{ .scene = s }, .timed = .{
         .reading = usage.timing.find("", .scope, "Scene reading") catch null,
         .cached = usage.timing.find("", .scope, "Scene reading cached") catch null,
         .live = usage.timing.find("", .scope, "Scene reading live") catch null,
@@ -494,6 +503,8 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
     } };
     errdefer s.deinit();
     s.platform = unit.variants[variant].platform;
+    unit.finder = bridges.structs.finder();
+    try bridges.structs.add(unit, variant, null);
     try s.tree.init(a);
     for (try componentsIn(s.arena.allocator(), .{ .unit = unit, .variant = variant, .bridges = bridges }, true)) |*c| {
         try s.declare(c);
@@ -559,6 +570,10 @@ pub fn init(s: *Scene, a: Allocator, log: *Log, bridges: *Bridges, unit: *const 
             s.blend_shapes_override = c;
             s.blend_shapes_overrides = k;
         }
+        if (std.mem.eql(u8, c.name, "Wraith.Transform")) {
+            s.transform_type = c;
+            s.transforms = k;
+        }
         if (std.mem.eql(u8, c.name, "Wraith.Pose")) {
             s.pose_type = c;
             s.poses = k;
@@ -613,8 +628,10 @@ pub fn deinit(s: *Scene) void {
     }
     s.created.deinit(s.a);
     s.spots.deinit(s.a);
-    for (s.unposed.values()) |*x| x.deinit(s.a);
-    s.unposed.deinit(s.a);
+    for (s.ik_turns.values()) |*x| x.deinit(s.a);
+    s.ik_turns.deinit(s.a);
+    s.ik_solvers.deinit(s.a);
+    s.rigs.deinit();
     s.posed_at.deinit(s.a);
     s.overriding.deinit(s.a);
     s.cameras.deinit();
@@ -677,6 +694,7 @@ pub fn deinit(s: *Scene) void {
     s.controls.deinit();
     s.combining_arena.deinit();
     s.scratch.deinit();
+    s.bridges.structs.clear();
 }
 
 /// Who `id` is in the tree, valid as long as the scene. Call with the lock held.
@@ -2246,11 +2264,11 @@ pub fn pose(s: *Scene, a: Allocator, entity: W.EntityId, bones: []math.Mat4d) er
     const posed = try s.posedOf(a, entity) orelse return false;
     defer posed.drop();
     const chains = posed.override.chains.slice();
-    if (chains.len > 0 and s.poses.written_by == 0) try s.keepUnposed(entity, bones);
     // `once` edits are already the game's where its `Pose` is applied
     const which: posing.Which = if (s.poses.written_by == 0 and try s.isNewPose(entity, posed.generation)) .all else .lasting;
     const is_edited = try posing.apply(a, posed.bones, posed.override.bones.slice(), bones, which);
-    return try ik.apply(a, posed.bones, chains, bones, null) or is_edited;
+    if (chains.len == 0) return is_edited;
+    return try s.solveIk(a, entity, posed.bones, chains, bones, s.poses.written_by == 0) or is_edited;
 }
 
 /// Like `Wraith.Scene.played`. Temporary memory comes from `a`.
@@ -2333,17 +2351,71 @@ pub fn bakeIk(s: *Scene, a: Allocator, entity: W.EntityId, tip: W.PartId) error{
     for (chains) |*c| {
         if (c.tip == tip) break;
     } else return error.NotFound;
-    const worlds = copied: {
+    const turns = copied: {
         s.lock.lock();
         defer s.lock.unlock();
-        break :copied try a.dupe(math.Mat4d, (s.unposed.get(entity) orelse return error.NotFound).items);
+        break :copied try a.dupe(ik.Turn, (s.ik_turns.get(entity) orelse return error.NotFound).items);
     };
-    if (worlds.len != posed.bones.len) return error.NotFound;
-    const edits = posed.override.bones.slice();
-    _ = try posing.apply(a, posed.bones, edits, worlds, .lasting);
-    var baking: ik.Baking = .{ .tip = tip };
-    _ = try ik.apply(a, posed.bones, chains, worlds, &baking);
-    return ik.baked(a, edits, baking.turns.items);
+    return ik.baked(a, posed.override.bones.slice(), turns, tip);
+}
+
+/// Where `bone` was before the chain ending at `tip` was last solved.
+pub fn beforeIk(s: *Scene, entity: W.EntityId, tip: W.PartId, bone: W.PartId) ?math.Mat4d {
+    s.lock.lock();
+    defer s.lock.unlock();
+    for ((s.ik_turns.get(entity) orelse return null).items) |*t| if (t.tip == tip and t.bone == bone) return t.from;
+    return null;
+}
+
+/// Solves `chains` on world-space `bones`. `is_last` records it for `bakeIk`. Temporary memory comes from `a`.
+pub fn solveIk(s: *Scene, a: Allocator, entity: W.EntityId, skeleton: []const W.Bone, chains: []const W.IkChain, bones: []math.Mat4d, is_last: bool) error{OutOfMemory}!bool {
+    var turns: std.ArrayList(ik.Turn) = .empty;
+    var solving: IkSolvers.Solving = .{ .scene = s, .entity = entity };
+    solving.begin();
+    defer solving.end();
+    const any = try ik.apply(a, &solving, skeleton, chains, bones, &turns);
+    if (is_last) try s.noteTurns(entity, turns.items);
+    return any;
+}
+
+/// The game's value now with edits, read on this thread. In `a`, as `c`'s type.
+fn valueNow(s: *Scene, a: Allocator, k: *Kind, c: *const Component, entity: W.EntityId) error{OutOfMemory}!?dyn.Value {
+    var i: usize = 0;
+    while (s.nextOf(k, entity, false, &i)) |x| {
+        defer letGo(x);
+        const seen = x.seenOf(k, entity);
+        defer if (seen) |y| y.unref();
+        const now = try x.now(a, entity) orelse continue;
+        const y = seen orelse return Stored.converted(a, now, c);
+        const was = dyn.copy.copy(a, y.value, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
+        return Stored.converted(a, was.value, c);
+    }
+    return null;
+}
+
+/// In the game's world.
+pub fn transformNow(s: *Scene, a: Allocator, entity: W.EntityId) error{OutOfMemory}!?W.Transform {
+    const x = try s.valueNow(a, s.transforms, s.transform_type, entity) orelse return null;
+    return @as(*const W.Transform, @ptrCast(@alignCast(x.ptr))).*;
+}
+
+/// Where a bone is posed now, in the game's world.
+pub fn boneNow(s: *Scene, a: Allocator, entity: W.EntityId, part: W.PartId) error{OutOfMemory}!?math.Mat4d {
+    const skeleton = held: {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const x = s.skeletons.values.get(entity) orelse return null;
+        x.ref();
+        break :held x;
+    };
+    defer skeleton.unref();
+    const bones: *const W.Skeleton = @ptrCast(@alignCast((try skeleton.as(a, s.skeleton) orelse return null).ptr));
+    const i = for (bones.bones.slice(), 0..) |*b, i| {
+        if (b.id == part) break i;
+    } else return null;
+    const x = try s.valueNow(a, s.poses, s.pose_type, entity) orelse return null;
+    const all = @as(*const W.Pose, @ptrCast(@alignCast(x.ptr))).bones.items();
+    return if (i < all.len) all[i] else null;
 }
 
 /// An entity's pose data, valid until it's dropped.
@@ -2402,23 +2474,23 @@ pub fn isNewPose(s: *Scene, entity: W.EntityId, generation: u64) error{OutOfMemo
     return if (was) |x| x.value != generation else true;
 }
 
-pub fn keepUnposed(s: *Scene, entity: W.EntityId, bones: []const math.Mat4d) error{OutOfMemory}!void {
+fn noteTurns(s: *Scene, entity: W.EntityId, turns: []const ik.Turn) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
-    if (!s.unposed.contains(entity)) {
+    if (!s.ik_turns.contains(entity)) {
         // Reuse removed ones, so there's at most one more than in use
-        var i = s.unposed.count();
+        var i = s.ik_turns.count();
         while (i > 0) {
             i -= 1;
-            if (s.skeleton_overrides.values.contains(s.unposed.keys()[i])) continue;
-            s.unposed.values()[i].deinit(s.a);
-            s.unposed.swapRemoveAt(i);
+            if (s.skeleton_overrides.values.contains(s.ik_turns.keys()[i])) continue;
+            s.ik_turns.values()[i].deinit(s.a);
+            s.ik_turns.swapRemoveAt(i);
         }
-        try s.unposed.put(s.a, entity, .empty);
+        try s.ik_turns.put(s.a, entity, .empty);
     }
-    const to = s.unposed.getPtr(entity).?;
-    try to.resize(s.a, bones.len);
-    @memcpy(to.items, bones);
+    const to = s.ik_turns.getPtr(entity).?;
+    try to.resize(s.a, turns.len);
+    @memcpy(to.items, turns);
 }
 
 // State
@@ -3392,4 +3464,6 @@ test {
     _ = posing;
     _ = @import("tests.zig");
     _ = @import("tests_making.zig");
+    _ = @import("tests_ik.zig");
+    _ = @import("tests_rigs.zig");
 }

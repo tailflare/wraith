@@ -199,6 +199,7 @@ pub fn valueOf(a: std.mem.Allocator, x: dyn.Value) error{OutOfMemory}!W.ManagedV
         .pointer => .of(.{ .object = @intCast(x.address() catch 0) }),
         .string, .cstring => if (x.text() catch null) |t| .of(.{ .text = .from(t) }) else .of(.none),
         .optional => if (x.some() catch null) |inner| valueOf(a, inner) else .of(.none),
+        .any => if (x.held() catch null) |inner| valueOf(a, inner) else .of(.none),
         .slice => blk: {
             const items = try a.alloc(W.ManagedValue, @intCast(x.len() catch 0));
             for (items, 0..) |*to, i| to.* = try valueOf(a, x.element(i) catch break :blk .of(.none));

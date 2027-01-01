@@ -16,6 +16,7 @@ const Component = @import("Component.zig");
 const list = @import("../collections/list.zig");
 const Applier = @import("Applier.zig");
 const Lacking = @import("Lacking.zig");
+const IkSolvers = @import("IkSolvers.zig");
 const Mapping = @import("Mapping.zig");
 const Objects = @import("Objects.zig");
 const Locating = @import("../Locating.zig");
@@ -82,6 +83,7 @@ history: *PluginHistory,
 handles: ByType(PluginScene, Handle) = .{},
 objects_: ByType(PluginScene, Objects) = .{},
 queries: ByType(PluginScene, Query) = .{},
+ik_solvers: ByType(PluginScene, IkSolvers.Handle) = .{},
 
 types: ?*Types = null,
 
@@ -818,6 +820,7 @@ pub const Query = struct {
 pub fn see(p: *PluginScene, checked: ?PluginSkry.Checked.Seen) error{OutOfMemory}!void {
     p.checked = checked;
     const x = checked orelse return;
+    try p.scene.bridges.structs.add(x.unit, x.variant, x.checked);
     var problems: std.ArrayList([]const u8) = .empty;
     p.mappings = try Mapping.all(p.arena.allocator(), x, &problems);
     for (problems.items) |why| p.say("{s}", .{why});
@@ -840,6 +843,7 @@ pub fn deinit(p: *PluginScene) void {
     p.drawn.deinit();
     p.handles.deinit(a);
     p.objects_.deinit(a);
+    p.ik_solvers.deinit(a);
     p.finders.deinit(a);
     p.arena.deinit();
 }
@@ -999,8 +1003,18 @@ pub const View = struct {
         return placing.having(v.of.scene, v.arena.allocator()) catch return &.{};
     }
 
+    pub fn ikSolverInfos(v: *View) []const W.IkSolverInfo {
+        v.lock.lock();
+        defer v.lock.unlock();
+        return IkSolvers.infos(v.of.scene, v.arena.allocator()) catch &.{};
+    }
+
+    pub fn hiddenBones(v: *View, entity: W.EntityId) []const W.PartId {
+        return v.of.scene.rigs.hiddenIn(v.of, .from(v), v.arena.allocator(), &v.lock, entity) catch &.{};
+    }
+
     pub fn whereIs(v: *View, entity: W.EntityId, place: W.Place) ?W.Transform {
-        return placing.whereIs(v.of, .from(v), .then, entity, place);
+        return placing.whereIs(v.of, .from(v), entity, place);
     }
 
     pub fn toWraith(v: *View, entity: W.EntityId, place: W.Transform) W.Transform {
@@ -1191,6 +1205,10 @@ fn bakedIk(p: *PluginScene, entity: W.EntityId, tip: W.PartId) W.SceneError.Erro
     });
 }
 
+pub fn ikSolvers(p: *PluginScene, T: Skry.TypeId) W.IkSolvers(Skry.AnyValue) {
+    return IkSolvers.of(p, T);
+}
+
 pub fn drawnFrom(p: *PluginScene, camera: W.EntityId) W.EntityId {
     return p.scene.drawnFrom(camera);
 }
@@ -1253,8 +1271,14 @@ pub fn movePlace(p: *PluginScene, entity: W.EntityId, place: W.PartId, at: W.Tra
     return p.said(entity, "", "", placing.move(p, entity, place, at));
 }
 
+pub fn hideBone(p: *PluginScene, entity: W.EntityId, bone: W.PartId, hides: bool) Error!void {
+    return p.scene.rigs.hide(p, entity, bone, hides) catch |err| if (err == error.NotFound) error.NotFound else error.Failed;
+}
+
 pub fn whereIs(p: *PluginScene, entity: W.EntityId, place: W.Place) ?W.Transform {
-    return placing.whereNow(p, entity, place);
+    const room = p.scene.scratch.take() catch return null;
+    defer p.scene.scratch.give(room);
+    return placing.whereNow(p.scene, room.arena.allocator(), entity, place) catch null;
 }
 
 pub fn pushActiveCamera(p: *PluginScene, camera: W.EntityId) Skry.Owned {

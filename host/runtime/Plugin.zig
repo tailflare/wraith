@@ -591,7 +591,7 @@ const tests = struct {
         fibers: Fibers = undefined,
         api: Api = undefined,
         log: Log = .init(std.testing.allocator),
-        bridges: Bridges = .{ .a = std.testing.allocator },
+        bridges: Bridges = .init(std.testing.allocator),
         names: Game.Names = undefined,
         player: Game.Player = undefined,
         types: Types = undefined,

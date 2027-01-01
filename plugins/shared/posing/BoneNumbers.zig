@@ -1,4 +1,4 @@
-//! The selected bones' rotation, position and scale, which are the change from the game's pose or the IK target. Tool's thread only.
+//! The selected bones' rotation, position and scale, as changes from the game's pose or an IK target. Tool's thread only.
 
 const std = @import("std");
 const Posing = @import("Posing.zig");
@@ -25,20 +25,25 @@ const Thing = struct {
 
     at: W.Transform,
 
-    /// The chain that ends at the bone and sets where it is.
-    chain: ?W.IkChain = null,
+    /// A chain ends at the bone, so its target sets the position.
+    has_chain: bool = false,
+
+    /// The target also sets its rotation.
+    turns: bool = false,
+
+    /// The target is on the bone itself.
+    is_on_tip: bool = false,
 
     /// Without edits, or null if `field` can't be reset.
     fn usual(x: *const Thing, field: Field) ?W.Transform {
-        return if (x.isChains(field)) null else .{ .position = .zero, .rotation = .identity, .scale = .one };
+        return if (x.isChains(field) and !x.is_on_tip) null else .{ .position = .zero, .rotation = .identity, .scale = .one };
     }
 
     /// `field` is the chain's, not the bone's.
     fn isChains(x: *const Thing, field: Field) bool {
-        const c = x.chain orelse return false;
         return switch (field) {
-            .position => true,
-            .rotation => c.rotation.get() != null,
+            .position => x.has_chain,
+            .rotation => x.turns,
             .scale => false,
         };
     }
@@ -97,11 +102,13 @@ fn look(x: *BoneNumbers, scene: W.Scene, v: W.SceneView) !void {
             .entity = held.entity,
             .edit = edit,
             .at = .{ .position = edit.position.get() orelse .zero, .rotation = edit.rotation.get() orelse .identity, .scale = edit.scale.get() orelse .one },
-            .chain = pose.liveChain(pose.chainsOf(scene, v, held.entity), id),
         };
-        if (now.chain) |*c| {
-            now.at.position = c.target;
-            if (c.rotation.get()) |q| now.at.rotation = q;
+        if (pose.liveIkOf(scene, v, held.entity, id)) |c| {
+            now.has_chain = true;
+            now.turns = c.turnsTip;
+            now.is_on_tip = pose.isOnTip(&c);
+            now.at.position = c.target.position;
+            if (c.turnsTip) now.at.rotation = c.target.rotation;
         }
         try x.things.append(x.of.common.a, now);
     }
@@ -161,10 +168,9 @@ fn change(x: *BoneNumbers, field: Field, edited_only: bool) !void {
     var edits: std.ArrayList(pose.Edit) = .empty;
     defer edits.deinit(a);
     for (x.things.items) |*one| if (one.isChains(field)) {
-        if (edited_only) continue;
-        const c = &one.chain.?;
-        if (field == .position) c.target = one.at.position else c.rotation = .from(one.at.rotation);
-        try edits.append(a, .{ .entity = one.entity, .to = .{ .chain = c.* } });
+        if (edited_only and !one.is_on_tip) continue;
+        const tip = one.edit.bone;
+        try edits.append(a, .{ .entity = one.entity, .to = .{ .target = if (field == .position) .{ .tip = tip, .position = one.at.position } else .{ .tip = tip, .rotation = one.at.rotation } } });
     } else {
         switch (field) {
             .rotation => one.edit.rotation = .from(one.at.rotation),

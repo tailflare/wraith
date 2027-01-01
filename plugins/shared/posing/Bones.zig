@@ -47,7 +47,7 @@ seen: u64 = 0,
 /// Counts changes that need a rebuild.
 turns: u64 = 0,
 
-const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, alias: ?[]const u8 = null, posed: bool, has_ik: bool = false };
+const Row = struct { entity: W.EntityId, part: ?W.PartId, name: []const u8, alias: ?[]const u8 = null, posed: bool, has_ik: bool = false, is_hidden: bool = false };
 
 /// An entity with bones, attached to another with bones.
 const Under = struct { entity: W.EntityId, name: []const u8, on: W.EntityId, bone: ?W.PartId };
@@ -110,7 +110,10 @@ fn gather(b: *Bones) !void {
 
 pub fn build(b: *Bones, ui: Ui.View) void {
     b.gather() catch |err| std.log.warn("can't show the bones: {t}", .{err});
-    ui.search("Search", b.search.get(), .init(b, setSearch));
+    const top = ui.with(.{ .key = .from("top"), .spacing = 4 }).row();
+    top.with(.{ .grow = 1 }).search("Search", b.search.get(), .init(b, setSearch));
+    const shown = b.marks.shows_hidden.load(.acquire);
+    top.with(.{ .key = .from("hidden"), .on = shown, .icon = .from(if (shown) "eye" else "eye-off"), .tip = .from("Show hidden bones") }).button("", .init(b, showHidden));
     const t = ui.with(.{ .key = .from("all"), .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, b.rows.keys.items), .init(b, row));
     t.empty(if (b.isSearching() and b.models.items.len > 0) "No matches." else if (b.chosen.len == 0) "Select a character to see their bones." else "No bones.");
     t.tree(@as([]const Ui.Shape, b.rows.shapes.items));
@@ -177,21 +180,20 @@ fn model(b: *Bones, v: W.SceneView, entity: W.EntityId, name: []const u8, depth:
     try b.add(.{ .entity = entity, .part = null, .name = name, .posed = pose.isPosed(scene, v, entity) }, .{ .depth = depth, .folds = true, .open = is_open });
 
     const bones = pose.bonesOf(scene, v, entity);
-    const tree: Bony = .{ .entity = entity, .bones = bones, .edits = edits, .chains = pose.chainsOf(scene, v, entity), .first = try a.alloc(?u32, bones.len), .next = try a.alloc(?u32, bones.len) };
+    const tree: Bony = .{ .entity = entity, .bones = bones, .edits = edits, .hidden = v.hiddenBones(entity), .shows_hidden = b.marks.shows_hidden.load(.acquire), .first = try a.alloc(?u32, bones.len), .next = try a.alloc(?u32, bones.len) };
     @memset(tree.first, null);
     var tops: ?u32 = null;
     var i = bones.len;
     while (i > 0) {
         i -= 1;
-        // A bone that only copies another can't be posed
-        if (bones[i].copies.get() != null) continue;
-        const on = if (bones[i].parent.get()) |p| (if (p < i and bones[p].copies.get() == null) &tree.first[p] else &tops) else &tops;
+        if (!tree.isListed(i)) continue;
+        const on = if (tree.parentOf(i)) |p| &tree.first[p] else &tops;
         tree.next[i] = on.*;
         on.* = @intCast(i);
     }
     // Its bone is unknown or gone
     for (b.under) |*x| if (x.on == entity) {
-        const is_known = if (x.bone) |id| pose.indexOf(bones, id) != null else false;
+        const is_known = if (x.bone) |id| (if (pose.indexOf(bones, id)) |at| tree.isListed(at) else false) else false;
         if (!is_known) if (is_open) try b.model(v, x.entity, x.name, depth + 1, true) else try b.unseen(x.entity);
     }
     var it = tops;
@@ -199,7 +201,30 @@ fn model(b: *Bones, v: W.SceneView, entity: W.EntityId, name: []const u8, depth:
 }
 
 /// A model's bones, each with its first child and next sibling.
-const Bony = struct { entity: W.EntityId, bones: []const W.Bone, edits: []const W.BoneOverride, chains: []const W.IkChain, first: []?u32, next: []?u32 };
+const Bony = struct {
+    entity: W.EntityId,
+    bones: []const W.Bone,
+    edits: []const W.BoneOverride,
+    hidden: []const W.PartId,
+    shows_hidden: bool,
+    first: []?u32,
+    next: []?u32,
+
+    /// Bones that copy another can't be posed.
+    fn isListed(t: *const Bony, i: usize) bool {
+        return t.bones[i].copies.get() == null and (t.shows_hidden or !pose.isHidden(t.hidden, t.bones[i].id));
+    }
+
+    /// The nearest listed parent.
+    fn parentOf(t: *const Bony, i: usize) ?u32 {
+        var at = i;
+        while (t.bones[at].parent.get()) |on| : (at = on) {
+            if (on >= at or t.bones[on].copies.get() != null) return null;
+            if (t.isListed(on)) return on;
+        }
+        return null;
+    }
+};
 
 fn bone(b: *Bones, v: W.SceneView, tree: *const Bony, i: u32, depth: u32, is_seen: bool) error{OutOfMemory}!void {
     const one = &tree.bones[i];
@@ -210,7 +235,7 @@ fn bone(b: *Bones, v: W.SceneView, tree: *const Bony, i: u32, depth: u32, is_see
     } else false;
     const a = b.arena.allocator();
     if (is_seen) try b.add(
-        .{ .entity = tree.entity, .part = one.id, .name = try a.dupe(u8, one.name.slice()), .alias = try names.aliasOf(a, b.api, W.BoneNames, one.name.slice()), .posed = pose.find(tree.edits, one.id) != null, .has_ik = pose.chainAt(tree.chains, one.id) != null },
+        .{ .entity = tree.entity, .part = one.id, .name = try a.dupe(u8, one.name.slice()), .alias = try names.aliasOf(a, b.api, W.BoneNames, one.name.slice()), .posed = pose.find(tree.edits, one.id) != null, .has_ik = pose.liveIkOf(b.api.scene(), v, tree.entity, one.id) != null, .is_hidden = pose.isHidden(tree.hidden, one.id) },
         .{ .depth = depth, .folds = has or tree.first[i] != null, .open = is_open },
     );
     if (has) for (b.under) |*x| if (x.on == tree.entity and std.meta.eql(x.bone, @as(?W.PartId, one.id))) {
@@ -237,6 +262,7 @@ fn row(b: *Bones, ui: Ui.View, i: u64) void {
     const in = ui.with(.{ .grow = 1 }).row();
     if (one.part == null) in.with(.{ .grow = 1, .cut = true, .icon = .from("box"), .tone = .second }).text(one.name) else names.show(in, one.alias, one.name, .plain);
     if (one.has_ik) in.with(.{ .key = .from("ik"), .tone = .main, .size = .small }).tag("IK");
+    if (one.is_hidden) in.with(.{ .key = .from("hidden"), .tone = .quiet, .size = .small }).tag("Hidden");
     if (one.posed) in.with(.{ .key = .from("posed"), .tone = .second, .size = .small }).tag("Posed");
 }
 
@@ -270,6 +296,11 @@ fn setFolded(b: *Bones, key: u64, _: bool) void {
     b.turns += 1;
 }
 
+fn showHidden(b: *Bones) void {
+    b.marks.shows_hidden.store(!b.marks.shows_hidden.load(.acquire), .release);
+    b.turns += 1;
+}
+
 fn setSearch(b: *Bones, to: []const u8) void {
     b.search.set(b.a, to) catch return;
     b.turns += 1;
@@ -286,7 +317,9 @@ fn hashOf(b: *const Bones, v: W.SceneView) u64 {
     for (b.models.items) |one| {
         std.hash.autoHash(&h, .{ @backingInt(one), scene.components(W.Skeleton).changes(v, one), scene.components(W.Parent).changes(v, one) });
         for (pose.editsOf(scene, v, one)) |*e| std.hash.autoHash(&h, e.bone);
-        for (pose.chainsOf(scene, v, one)) |*c| std.hash.autoHash(&h, .{ c.tip, true });
+        for (pose.chainsOf(scene, v, one)) |*c| std.hash.autoHash(&h, .{ c.tip, c.enabled });
+        std.hash.autoHash(&h, scene.components(W.Rig).changes(v, one));
+        for (v.hiddenBones(one)) |id| std.hash.autoHash(&h, id);
     }
     return h.final();
 }

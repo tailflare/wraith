@@ -33,6 +33,9 @@ pub const Now = struct {
 
     /// Some are attached.
     above: bool = false,
+
+    /// Whether all the picked bones are hidden. Null if they differ.
+    hidden: ?bool = null,
 };
 
 pub fn init(a: std.mem.Allocator, api: W.Api, steps: *Steps) Actions {
@@ -62,6 +65,7 @@ fn read(x: *Actions) !Now {
     for (all) |pick| if (above(scene, v, pick) != null) {
         now.above = true;
     }
+    now.hidden = areHidden(scene, v, all);
     const tops = try x.topsOf(scene, v, all);
     x.readFrozen(v, tops, &now);
     for (v.edits()) |one| if (isUnder(scene, v, one.entity, tops)) {
@@ -74,6 +78,31 @@ fn read(x: *Actions) !Now {
         } else false;
     }
     return now;
+}
+
+fn areHidden(scene: W.Scene, v: W.SceneView, all: []const W.Pick) ?bool {
+    var is: ?bool = null;
+    for (all) |pick| {
+        const id = pick.part.get() orelse return null;
+        if (pose.indexOf(pose.bonesOf(scene, v, pick.entity), id) == null) return null;
+        const one = pose.isHidden(v.hiddenBones(pick.entity), id);
+        if (is) |was| if (was != one) return null;
+        is = one;
+    }
+    return is;
+}
+
+/// Adds a command if bones are picked.
+pub fn hiding(x: *Actions, ui: Ui.View) void {
+    const is = x.now.hidden orelse return;
+    ui.with(.{ .key = .from("hide"), .tip = .from("For everyone with the same kind of skeleton") }).command(if (is) "Show bone" else "Hide bone", &.{}, .init(x, hideBones));
+}
+
+/// For every skeleton with the same rig.
+fn hideBones(x: *Actions) void {
+    const hides = !(x.now.hidden orelse return);
+    const scene = x.api.scene();
+    for (x.picks()) |pick| scene.hideBone(pick.entity, pick.part.get() orelse continue, hides) catch |err| std.log.warn("can't hide it: {t}", .{err});
 }
 
 fn hasRest(bones: []const W.Bone) bool {
@@ -199,7 +228,9 @@ pub fn restPose(x: *Actions) void {
             edits.append(x.a, .{ .bone = b.id, .mode = .pinned, .position = .from(t.position), .rotation = .from(t.rotation), .scale = .from(t.scale) }) catch return;
         }
         if (edits.items.len == 0) continue;
-        pose.set(scene, one, edits.items, pose.chainsOf(scene, v, one)) catch |err| std.log.warn("can't pose it: {t}", .{err});
+        var to = pose.overrideOf(scene, v, one);
+        to.bones = .from(edits.items);
+        pose.set(scene, one, to) catch |err| std.log.warn("can't pose it: {t}", .{err});
     }
     x.steps.did("Rest pose");
 }

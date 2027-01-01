@@ -165,7 +165,7 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
     h.runtime = .from(try skry_rt.Runtime.create(a));
     try h.fibers.init(a, .{ .workers = 2, .stack = 1 << 20 });
     h.api = try .init(a);
-    h.bridges = .{ .a = a };
+    h.bridges = .init(a);
     h.display.init(.of(a), &h.fibers);
     try h.display.graphics.declare(&h.api.unit, h.api.variant, &h.bridges);
     h.log = .init(a);

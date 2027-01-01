@@ -122,6 +122,11 @@ fn isOutside(u: *const Unit, t: Unit.TypeId) bool {
     };
 }
 
+/// Whether a `t` can contain a `Place`.
+pub fn reachesPlace(u: *const Unit, t: Unit.TypeId) bool {
+    return reaches(u, t, Field.isPlace, null);
+}
+
 /// The types it's nested in, as a struct can have a list of itself.
 const In = struct { decl: Unit.DeclId, next: ?*const In };
 
@@ -140,7 +145,14 @@ fn reaches(u: *const Unit, t: Unit.TypeId, is: *const fn (*const Unit, Unit.Type
             return switch (u.decl(d).kind) {
                 .@"struct", .@"union" => |x| {
                     if (x.base) |b| if (reaches(u, b, is, &here)) return true;
-                    for (x.fields) |f| if (f.type) |ft| if (reaches(u, ft, is, &here)) return true;
+                    for (x.fields) |f| {
+                        // An `any` only holds whole structs, and they can name anything
+                        if (f.any != null) {
+                            if (is == &isOutside) continue;
+                            return true;
+                        }
+                        if (f.type) |ft| if (reaches(u, ft, is, &here)) return true;
+                    }
                     return false;
                 },
                 .thin => |x| reaches(u, x.backing, is, &here),
@@ -188,7 +200,7 @@ pub fn of(a: Allocator, from: Source, t: Unit.TypeId) error{OutOfMemory}!?Compon
         .is_tight = isTight(u, variant, t),
         .names_entities = reaches(u, t, Field.isEntity, null),
         .names_parts = reaches(u, t, Field.isPart, null),
-        .names_places = reaches(u, t, Field.isPlace, null),
+        .names_places = reachesPlace(u, t),
         .is_made_from = kind == .state and u.attribute(d.attributes, "Wraith.MadeFrom") != null,
         .name = d.name,
         .label = try Field.labelOf(a, u, d.attributes, d.name[if (std.mem.findScalarLast(u8, d.name, '.')) |at| at + 1 else 0..]),
@@ -347,7 +359,7 @@ fn listsIn(a: Allocator, u: *const Unit, variant: usize, d: *const Unit.Decl) er
 fn gather(a: Allocator, u: *const Unit, variant: usize, fields: anytype, path: []const u32, under: ?*const Field, out: *std.ArrayList(Leaf)) error{OutOfMemory}!void {
     for (fields, 0..) |*f, i| {
         const t = f.type orelse continue;
-        if (!f.only.contains(variant)) continue;
+        if (!f.only.contains(variant) or f.any != null) continue;
         const here = try std.mem.concat(a, u32, &.{ path, &.{@intCast(i)} });
         var as: Field = try .of(a, u, variant, .{ .name = f.name, .doc = f.doc, .attributes = f.attributes, .type = t, .default = f.default, .entities = true });
         if (under) |x| {

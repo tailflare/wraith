@@ -46,26 +46,53 @@ struct BoneOverride {
     scale: ?Math.Vec3d,
 }
 
-enum IkSolver {
-    /// For arms and legs: exact, and bends toward a pole. Only for a chain of three.
-    twoBone,
+/// Marks the settings of a way to solve an `IkChain`. See `Scene.ikSolvers`.
+///
+///     [IkSolver(2, most: 4), Label("Hinge")] struct Hinge { axis: IkAxis = y }
+[On(struct)]
+attribute IkSolver {
+    /// The fewest bones it works with.
+    fewest: u32 = 2,
 
-    /// For any length, like tails and spines. It bends most by the tip.
-    ccd,
-
-    /// For any length, bent more evenly than by `ccd`.
-    fabrik,
-
-    /// Turns only the tip, so one of its axes points at the target, like a head or an eye.
-    lookAt,
+    /// The most bones it uses, from the tip up. Null for any number.
+    most: ?u32 = null,
 }
 
-/// What a target moves with.
-enum IkSpace {
-    /// The root bone of its entity, where it's posed.
-    entity,
+/// For arms and legs. Exact, and bends toward a pole. Only turns the first bone and the one above the tip.
+[IkSolver(3), Label("Two bones")]
+struct TwoBone {
+    /// Where it bends to, like a knee. Null for how it bends now.
+    pole: ?Place,
 
-    world,
+    /// The axis the joint above the tip bends around, right-handed. For limbs without a pole that are straight or bend the wrong way.
+    bends: ?IkAxis = null,
+}
+
+/// For any length, like tails and spines. Bends most near the tip.
+[IkSolver, Label("CCD")]
+struct Ccd {
+    /// The most tries.
+    [Range(1, 256)] iterations: u32 = 16,
+
+    /// How close to the target is enough.
+    [Length] tolerance: f64 = 0.001,
+}
+
+/// For any length. Bends more evenly than CCD.
+[IkSolver, Label("FABRIK")]
+struct Fabrik {
+    /// The most tries.
+    [Range(1, 256)] iterations: u32 = 16,
+
+    /// How close to the target is enough.
+    [Length] tolerance: f64 = 0.001,
+}
+
+/// Turns only the tip toward the target, like a head or an eye.
+[IkSolver(1, most: 1), Label("Look at")]
+struct LookAt {
+    /// The bone's axis that points at the target.
+    axis: IkAxis = x,
 }
 
 /// One of a bone's axes.
@@ -75,30 +102,60 @@ enum IkAxis { x, minusX, y, minusY, z, minusZ }
 struct IkChain {
     [Hidden] tip: PartId,
     enabled: bool = true,
-    solver: IkSolver = twoBone,
 
     /// How many bones, including the tip. Stops before the root.
     bones: u32 = 3,
 
-    space: IkSpace = entity,
-    [Length] target: Math.Vec3d,
+    /// On the tip itself, it follows the animation and does nothing until it's moved or turned.
+    /// On another of its bones, it uses the pose before this chain. On `game_entity`, it stays in the world.
+    target: Place,
 
-    /// The rotation of the tip. Null leaves it alone.
-    rotation: ?Math.Quatd,
-
-    /// Where `twoBone` bends to, like a knee. Null for how it bends now.
-    [Length] pole: ?Math.Vec3d,
-
-    /// The axis `lookAt` points.
-    axis: IkAxis = x,
+    /// Gives the tip the target's rotation too.
+    [Label("Match rotation")] turnsTip: bool = false,
 
     /// How much to apply, from 0 to 1.
-    weight: f64 = 1,
+    [Range(0, 1)] weight: f64 = 1,
 
-    /// Most tries for `ccd` and `fabrik`, and how close is close enough.
-    iterations: u32 = 16,
+    /// `TwoBone` by default.
+    solver: any IkSolver,
+}
 
-    [Length] tolerance: f64 = 0.001,
+/// A chain being solved.
+trait IkWork {
+    fn entity() EntityId;
+
+    /// Its bones in `Skeleton`, from the top down to the tip.
+    fn parts() []const PartId;
+
+    /// In the game's world. Solvers turn these, and the bones on them follow.
+    fn bones() []Math.Mat4d;
+
+    /// In the game's world.
+    fn target() Transform;
+
+    /// Where a `Place` in the settings is, in the game's world.
+    fn whereIs(place: Place) ?Transform;
+}
+
+/// Solves chains with settings `T`, a struct with `IkSolver`.
+trait IkSolvers<T> {
+    /// Solves until dropped, on the game's thread. The newest goes first. If it returns false, the next one tries.
+    /// `by` is shown after the label, like "CCD (Havok)".
+    fn add(by: string, solve: fn(work: IkWork, settings: *const T) bool) ?Skry.Owned;
+
+    /// Tools don't offer it until dropped. Chains can still use it.
+    fn hide() ?Skry.Owned;
+}
+
+/// A solver that tools can offer.
+struct IkSolverInfo {
+    label: string,
+    help: string,
+    fewest: u32,
+    most: ?u32,
+
+    /// With default settings.
+    settings: any IkSolver,
 }
 
 /// Changes to the game's pose, one per bone. Children follow.
@@ -108,4 +165,7 @@ struct SkeletonOverride {
 
     /// Each has another tip. Solved in order, after the bones are set.
     chains: []const IkChain,
+
+    /// Bones that don't use the IK in their `Rig`.
+    withoutIk: []const PartId,
 }

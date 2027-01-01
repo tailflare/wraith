@@ -41,7 +41,4 @@ trait Drawer<T>: Skry.Owned {
 trait Drawers<T> {
     /// Adds a drawer, until dropped. The newest wins. Without one, the fields are shown.
     fn add(drawer: Drawer<T>) ?Skry.Owned;
-
-    /// Shows a value in this plugin's panel. Read only without `changed`.
-    fn show(ui: Ui.View, value: T, changed: ?fn(value: T) void) void;
 }

@@ -50,6 +50,9 @@ has_bones: atomic.Value(bool) = .init(true),
 
 has_ik: atomic.Value(bool) = .init(true),
 
+/// Also shows hidden bones.
+shows_hidden: atomic.Value(bool) = .init(false),
+
 has_places: atomic.Value(bool) = .init(true),
 
 /// The next click picks an entity.
@@ -72,11 +75,6 @@ asked: ?Asked = null,
 
 asked_for: std.ArrayList(W.Pick) = .empty,
 
-asked_pole: bool = false,
-
-/// The selection's `changes` when a pole was clicked, as only the chain's tip is selected. Tool's thread only.
-pole_of: ?u64 = null,
-
 lit: ?W.Pick = null,
 
 /// The selection's models and all attached, and the versions they're from.
@@ -93,7 +91,7 @@ dots: std.ArrayList(Dot) = .empty,
 near: std.ArrayList(u32) = .empty,
 
 /// The spot the wheel moved to, until the spots or the mouse change.
-stepped: ?struct { to: Spot, among: u64, at: Vec2f } = null,
+stepped: ?struct { to: W.Pick, among: u64, at: Vec2f } = null,
 
 /// Notches since the last draw, and whether there are spots to cycle through.
 wheel: f32 = 0,
@@ -116,17 +114,14 @@ pub const Asker = struct {
     with: []const skry.String = &.{},
 };
 
-/// A bone, the pole of the chain that ends at it, or a `Place`.
-const Spot = struct {
+const Dot = struct {
     pick: W.Pick,
-    pole: bool = false,
+    at: Vec2f,
+    away: f32,
 
-    fn isSame(one: Spot, other: Spot) bool {
-        return one.pole == other.pole and pose.isSame(one.pick, other.pick);
-    }
+    /// A chain's target or pole, so a box doesn't select it.
+    is_ik: bool = false,
 };
-
-const Dot = struct { spot: Spot, at: Vec2f, away: f32 };
 
 /// From the mouse to a bone for a click, and the least drag for a box.
 const reach = 10;
@@ -247,7 +242,6 @@ fn takeInput(m: *Marks, picking: bool) void {
 fn answer(m: *Marks) !bool {
     var picks: std.ArrayList(W.Pick) = .empty;
     defer picks.deinit(m.a);
-    var is_pole = false;
     var asker: ?Asker = null;
     const asked = blk: {
         m.lock.lockUncancelable(io);
@@ -258,7 +252,6 @@ fn answer(m: *Marks) !bool {
             asker = m.asker;
             m.asker = null;
         }
-        is_pole = m.asked_pole;
         if (asked == .boxed_too) try picks.appendSlice(m.a, m.selection.all());
         for (m.asked_for.items) |one| if (!has(picks.items, one)) try picks.append(m.a, one);
         break :blk asked;
@@ -269,21 +262,7 @@ fn answer(m: *Marks) !bool {
         return false;
     }
     if (asked == .toggled) m.selection.toggle(picks.items[0]) else m.selection.set(@as([]const W.Pick, picks.items));
-    m.pole_of = if (is_pole and asked == .one) m.selection.changes() else null;
     return true;
-}
-
-/// The chain whose pole was clicked, if only that's selected. Tool's thread only.
-pub fn poleOf(m: *const Marks, scene: W.Scene, view: W.SceneView) ?struct { entity: W.EntityId, chain: W.IkChain } {
-    if (m.pole_of == null or m.pole_of != m.selection.changes()) return null;
-    const picks = m.selection.all();
-    if (picks.len != 1) return null;
-    const c = pose.liveChain(pose.chainsOf(scene, view, picks[0].entity), picks[0].part.get() orelse return null) orelse return null;
-    return if (hasPole(&c)) .{ .entity = picks[0].entity, .chain = c } else null;
-}
-
-fn hasPole(c: *const W.IkChain) bool {
-    return c.solver == .twoBone and c.pole.get() != null;
 }
 
 fn has(picks: []const W.Pick, one: W.Pick) bool {
@@ -343,12 +322,12 @@ fn drawBones(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
         m.lock.lockUncancelable(io);
         defer m.lock.unlock(io);
         m.gather(scene, view, picks);
-        for (m.models.items) |one| world.skeleton(pose.bonesOf(scene, view, one), pose.worldsOf(scene, view, one), .{ .color = faded(colors.text, 0x70), .thickness = 1, .joints = 1.5, .picked = .from(m.partsOf(one, picks)), .pickedColor = faded(colors.accent, 0xB0) });
+        for (m.models.items) |one| world.skeleton(pose.bonesOf(scene, view, one), pose.worldsOf(scene, view, one), .{ .color = faded(colors.text, 0x70), .thickness = 1, .joints = 1.5, .picked = .from(m.partsOf(one, picks)), .hidden = .from(pose.hiddenOf(view, one, m.shows_hidden.load(.acquire))), .pickedColor = faded(colors.accent, 0xB0) });
     }
     for (picks) |one| if (one.part.get()) |id| if (partAt(scene, view, one.entity, id)) |at| world.point(at, 5, colors.accent);
 }
 
-/// Draws each chain's target, with a line from its tip if out of reach, and its pole, with a line from the bend.
+/// Draws each chain's target and its solver's places, with lines from its bones.
 fn drawIk(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const in = m.marking.enter();
     defer m.marking.leave(in);
@@ -361,38 +340,60 @@ fn drawIk(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     defer m.lock.unlock(io);
     m.gather(scene, view, m.selection.all());
     for (m.models.items) |one| {
-        const bones = pose.bonesOf(scene, view, one);
-        const worlds = pose.worldsOf(scene, view, one);
-        if (bones.len != worlds.len) continue;
-        for (pose.chainsOf(scene, view, one)) |*c| {
-            const tip = pose.indexOf(bones, c.tip) orelse continue;
-            if (!c.enabled or c.weight <= 0) continue;
-            const base = pose.baseOf(worlds, c.space);
-            const target = base.transformPoint(c.target);
-            world.line(worlds[tip].getTranslation(), target, faded(colors.accent, 0xA0), 1);
-            if (world.project(target)) |at| d.circle(at, 8, colors.accent, 1.5);
-            if (!hasPole(c)) continue;
-            const pole = base.transformPoint(c.pole.get().?);
-            if (bones[tip].parent.get()) |middle| world.line(worlds[middle].getTranslation(), pole, faded(colors.second, 0xA0), 1);
-            world.point(pole, 5, colors.second);
+        var it: Reached = .of(scene, view, one);
+        while (it.next()) |x| {
+            const from = if (x.of.is_target) x.tip else it.bones[x.tip].parent.get() orelse x.tip;
+            world.line(it.worlds[from].getTranslation(), x.place.at.position, faded(if (x.of.is_target) colors.accent else colors.second, 0xA0), 1);
+            if (!x.of.is_target) world.point(x.place.at.position, 5, colors.second) else if (world.project(x.place.at.position)) |at| d.circle(at, 8, colors.accent, 1.5);
         }
     }
 }
 
-/// Names each, with a line from what it's beside. The crosshair can pick any, so then all have a dot.
+/// The places of an entity's active chains.
+const Reached = struct {
+    bones: []const W.Bone = &.{},
+    worlds: []const math.Mat4d = &.{},
+    chains: []const W.IkChain = &.{},
+    places: []const W.PlaceInfo = &.{},
+
+    /// Valid until `view` is dropped.
+    fn of(scene: W.Scene, view: W.SceneView, entity: W.EntityId) Reached {
+        const chains = pose.chainsOf(scene, view, entity);
+        if (chains.len == 0) return .{};
+        const bones = pose.bonesOf(scene, view, entity);
+        const worlds = pose.worldsOf(scene, view, entity);
+        return if (bones.len != worlds.len) .{} else .{ .bones = bones, .worlds = worlds, .chains = chains, .places = view.places(entity) };
+    }
+
+    fn next(x: *Reached) ?struct { place: *const W.PlaceInfo, of: pose.ChainPlace, tip: u32 } {
+        while (x.places.len > 0) {
+            const place = &x.places[0];
+            x.places = x.places[1..];
+            const chain = pose.chainOf(x.chains, place) orelse continue;
+            if (!chain.chain.enabled or chain.chain.weight <= 0) continue;
+            return .{ .place = place, .of = chain, .tip = pose.indexOf(x.bones, chain.chain.tip) orelse continue };
+        }
+        return null;
+    }
+};
+
+/// Draws places with their names, except chains'. With the crosshair, every place has a dot.
 fn drawPlaces(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const in = m.marking.enter();
     defer m.marking.leave(in);
-    const view = m.api.scene().view();
+    const scene = m.api.scene();
+    const view = scene.view();
     if (view.table == null) return;
     defer view.drop();
     const colors = d.colors();
     const picks = m.selection.all();
     for (picks, 0..) |pick, n| {
         if (isIn(picks[0..n], pick.entity)) continue;
+        const chains = pose.chainsOf(scene, view, pick.entity);
         for (view.places(pick.entity)) |*x| {
+            if (pose.chainOf(chains, x) != null) continue;
             const color = if (has(picks, .{ .entity = pick.entity, .part = .from(x.part) })) colors.accent else colors.second;
-            if (view.whereIs(pick.entity, .{ .on = x.place.on, .part = x.place.part })) |base| world.line(base.position, x.at.position, faded(color, 0xA0), 1);
+            if (x.place.on.get() != W.game_entity) if (pose.baseOf(view, pick.entity, x.place)) |base| world.line(base.position, x.at.position, faded(color, 0xA0), 1);
             world.point(x.at.position, 5, color);
             if (world.project(x.at.position)) |at| _ = d.text(.init(at.x + 9, at.y - 8), x.label.slice(), .{ .color = color });
         }
@@ -468,15 +469,15 @@ fn point(m: *Marks, scene: W.Scene, view: W.SceneView, ray: W.Ray, mouse: Vec2f,
     for (view.having(W.Skeleton)) |owner| {
         const skeleton = scene.components(W.Skeleton).read(view, owner) orelse continue;
         for (skeleton.bones.slice()) |b| if (b.entity.get()) |bone| {
-            for (m.dots.items) |*x| if (x.spot.pick.entity == bone) {
-                x.spot.pick.entity = owner;
+            for (m.dots.items) |*x| if (x.pick.entity == bone) {
+                x.pick.entity = owner;
             }
         }
     }
     var n: usize = 0;
     for (m.dots.items) |x| {
         if (for (m.dots.items[0..n]) |y| {
-            if (y.spot.isSame(x.spot)) break true;
+            if (pose.isSame(y.pick, x.pick)) break true;
         } else false) continue;
         m.dots.items[n] = x;
         n += 1;
@@ -494,7 +495,7 @@ fn pointed(m: *Marks, entity: W.EntityId, mouse: Vec2f) void {
     const i: u32 = @intCast(m.dots.items.len);
     m.dots.ensureUnusedCapacity(m.a, 1) catch return;
     m.near.append(m.a, i) catch return;
-    m.dots.appendAssumeCapacity(.{ .spot = .{ .pick = .{ .entity = entity } }, .at = mouse, .away = @floatFromInt(i) });
+    m.dots.appendAssumeCapacity(.{ .pick = .{ .entity = entity }, .at = mouse, .away = @floatFromInt(i) });
 }
 
 fn isIn(picks: []const W.Pick, entity: W.EntityId) bool {
@@ -527,7 +528,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const colors = d.colors();
     if (m.lit) |one| if (one.part.get()) |id| if (partAt(scene, view, one.entity, id)) |at| {
         world.point(at, 6, colors.text);
-        if (world.project(at)) |to| m.names(d, world, scene, view, to, &.{.{ .spot = .{ .pick = one }, .at = to, .away = 0 }}, &.{0}, 0);
+        if (world.project(at)) |to| m.names(d, world, scene, view, to, &.{.{ .pick = one, .at = to, .away = 0 }}, &.{0}, 0);
     }
     if (!mouse.hovered and !mouse.held and !mouse.released) {
         // Views draw in turn and only one has the mouse. The wheel also moves the camera over a handle
@@ -544,7 +545,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
         if (m.has_bones.load(.acquire)) m.project(scene, view, world, mouse.at);
         if (m.has_ik.load(.acquire)) m.projectIk(scene, view, world, mouse.at);
         if (m.has_places.load(.acquire)) for (picks, 0..) |pick, n| {
-            if (!isIn(picks[0..n], pick.entity)) m.projectPlaces(view, world, mouse.at, pick.entity);
+            if (!isIn(picks[0..n], pick.entity)) m.projectPlaces(scene, view, world, mouse.at, pick.entity);
         }
     }
     const more = m.ctrl.load(.acquire) or m.api.input().mods().ctrl;
@@ -560,14 +561,13 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     if (picking and asker == null and m.has_places.load(.acquire)) for (view.havingPlaces()) |entity| {
         if (!m.takesPlacesOf(view, entity)) continue;
         const first = m.dots.items.len;
-        m.projectPlaces(view, world, mouse.at, entity);
+        m.projectPlaces(scene, view, world, mouse.at, entity);
         // So they're picked before what's behind them
         for (m.dots.items[first..]) |*x| x.away -= reach;
     }
     m.sort();
     const chosen = m.choose(mouse.at, picking) orelse return;
-    const spot = m.dots.items[m.near.items[chosen]].spot;
-    const one = spot.pick;
+    const one = m.dots.items[m.near.items[chosen]].pick;
     if (!picking) {
         d.circle(m.dots.items[m.near.items[chosen]].at, 6, colors.text, 0);
         // With too many, only name the nearest
@@ -579,7 +579,6 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     }
     if (!mouse.released) return;
     m.ask(&.{one}, if (asker != null) .answered else if (more) .toggled else .one);
-    m.asked_pole = spot.pole;
     if (picking and (asker != null or !more)) m.picking.store(false, .release);
 }
 
@@ -589,43 +588,40 @@ fn project(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mou
         const bones = pose.bonesOf(scene, view, entity);
         const worlds = pose.worldsOf(scene, view, entity);
         if (bones.len != worlds.len) continue;
+        const hidden = pose.hiddenOf(view, entity, m.shows_hidden.load(.acquire));
         for (bones, worlds) |*bone, at| {
             // A copying bone can't be posed
-            if (bone.copies.get() != null) continue;
-            m.dot(world, mouse, .{ .pick = .{ .entity = entity, .part = .from(bone.id) } }, at.getTranslation());
+            if (bone.copies.get() != null or pose.isHidden(hidden, bone.id)) continue;
+            m.dot(world, mouse, .{ .entity = entity, .part = .from(bone.id) }, at.getTranslation(), false);
         }
     }
 }
 
-/// Adds poles, and targets away from their tips, as they can be clicked.
+/// Adds chains' places, except targets at their tip.
 fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f) void {
     for (m.models.items) |entity| {
-        const bones = pose.bonesOf(scene, view, entity);
-        const worlds = pose.worldsOf(scene, view, entity);
-        if (bones.len != worlds.len) continue;
-        for (pose.chainsOf(scene, view, entity)) |*c| {
-            if (!c.enabled or c.weight <= 0) continue;
-            const tip = pose.indexOf(bones, c.tip) orelse continue;
-            const pick: W.Pick = .{ .entity = entity, .part = .from(c.tip) };
-            const base = pose.baseOf(worlds, c.space);
-            const target = base.transformPoint(c.target);
-            if (hasPole(c)) m.dot(world, mouse, .{ .pick = pick, .pole = true }, base.transformPoint(c.pole.get().?));
-            const from = world.project(worlds[tip].getTranslation());
-            const to = world.project(target) orelse continue;
-            if (from == null or std.math.hypot(to.x - from.?.x, to.y - from.?.y) > reach) m.dot(world, mouse, .{ .pick = pick }, target);
+        var it: Reached = .of(scene, view, entity);
+        while (it.next()) |x| {
+            if (x.of.is_target) if (world.project(it.worlds[x.tip].getTranslation())) |from| {
+                const to = world.project(x.place.at.position) orelse continue;
+                if (std.math.hypot(to.x - from.x, to.y - from.y) <= reach) continue;
+            }
+            m.dot(world, mouse, .{ .entity = entity, .part = .from(x.place.part) }, x.place.at.position, true);
         }
     }
 }
 
-fn projectPlaces(m: *Marks, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f, entity: W.EntityId) void {
-    for (view.places(entity)) |*x| m.dot(world, mouse, .{ .pick = .{ .entity = entity, .part = .from(x.part) } }, x.at.position);
+/// Adds all except chains'.
+fn projectPlaces(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f, entity: W.EntityId) void {
+    const chains = pose.chainsOf(scene, view, entity);
+    for (view.places(entity)) |*x| if (pose.chainOf(chains, x) == null) m.dot(world, mouse, .{ .entity = entity, .part = .from(x.part) }, x.at.position, false);
 }
 
-fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2f, spot: Spot, at: math.Vec3d) void {
+fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2f, pick: W.Pick, at: math.Vec3d, is_ik: bool) void {
     const to = world.project(at) orelse return;
     const away = std.math.hypot(to.x - mouse.x, to.y - mouse.y);
     if (away <= reach) m.near.append(m.a, @intCast(m.dots.items.len)) catch return;
-    m.dots.append(m.a, .{ .spot = spot, .at = to, .away = away }) catch return;
+    m.dots.append(m.a, .{ .pick = pick, .at = to, .away = away, .is_ik = is_ik }) catch return;
 }
 
 fn sort(m: *Marks) void {
@@ -647,18 +643,18 @@ fn choose(m: *Marks, mouse: Vec2f, scrolls: bool) ?usize {
     }
     var among: u64 = near.len;
     for (near) |i| {
-        const spot = m.dots.items[i].spot;
-        among +%= std.hash.int(std.hash.int(@backingInt(spot.pick.entity)) ^ (if (spot.pick.part.get()) |id| @backingInt(id) else 0) ^ @intFromBool(spot.pole));
+        const one = m.dots.items[i].pick;
+        among +%= std.hash.int(std.hash.int(@backingInt(one.entity)) ^ (if (one.part.get()) |id| @backingInt(id) else 0));
     }
     var at: usize = 0;
     if (m.stepped) |x| if (x.among == among or (x.at.x == mouse.x and x.at.y == mouse.y)) for (near, 0..) |i, n| {
-        if (m.dots.items[i].spot.isSame(x.to)) at = n;
+        if (pose.isSame(m.dots.items[i].pick, x.to)) at = n;
     }
     if (@abs(m.wheel) >= 1) {
         const by: isize = @trunc(m.wheel);
         m.wheel -= @floatFromInt(by);
         at = @intCast(@mod(@as(isize, @intCast(at)) + by, @as(isize, @intCast(near.len))));
-        m.stepped = .{ .to = m.dots.items[near[at]].spot, .among = among, .at = mouse };
+        m.stepped = .{ .to = m.dots.items[near[at]].pick, .among = among, .at = mouse };
     }
     return at;
 }
@@ -672,8 +668,8 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
     }
     m.asked_for.clearRetainingCapacity();
     if (!picking) {
-        for (m.dots.items) |*x| if (!x.spot.pole and isInside(x.at, at, size)) {
-            if (done) m.asked_for.append(m.a, x.spot.pick) catch return else d.circle(x.at, 4, colors.accent, 0);
+        for (m.dots.items) |*x| if (!x.is_ik and isInside(x.at, at, size)) {
+            if (done) m.asked_for.append(m.a, x.pick) catch return else d.circle(x.at, 4, colors.accent, 0);
         }
     } else for (view.having(W.Character)) |entity| {
         const middle = if (scene.components(W.Bounds).read(view, entity)) |box| box.min.add(box.max).scale(0.5) else if (scene.components(W.Transform).read(view, entity)) |x| x.position else continue;
@@ -709,13 +705,13 @@ fn names(m: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: 
     var buffer: [48]u8 = undefined;
     const count: []const u8 = if (shown.len < which.len) std.fmt.bufPrint(&buffer, "{d} of {d}", .{ meant + 1, which.len }) catch unreachable else "";
     var wide = d.measure(count, .{}).x;
-    for (shown) |i| wide = @max(wide, m.nameIn(d, scene, view, dots[i].spot, null, 0));
+    for (shown) |i| wide = @max(wide, m.nameIn(d, scene, view, dots[i].pick, null, 0));
     const size = Vec2f.init(wide + 2 * pad, @as(f32, @floatFromInt(shown.len + @intFromBool(count.len > 0))) * line + pad);
     const from = beside(at, size, world.size());
     d.rect(from, size, faded(colors.bg, 0xE0), 4, 0);
     var y = from.y + pad / 2;
     for (shown, first..) |i, n| {
-        _ = m.nameIn(d, scene, view, dots[i].spot, .init(from.x + pad, y), if (n == meant) colors.accent else colors.soft);
+        _ = m.nameIn(d, scene, view, dots[i].pick, .init(from.x + pad, y), if (n == meant) colors.accent else colors.soft);
         y += line;
     }
     if (count.len > 0) _ = d.text(.init(from.x + pad, y), count, .{ .color = colors.dim });
@@ -732,9 +728,8 @@ fn firstShown(count: usize, meant: usize) usize {
     return @min(meant -| most_named / 2, count -| most_named);
 }
 
-/// Returns the width, and draws if `at` is set. Says if it's a pole, and who it belongs to if another entity.
-fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f, color: u32) f32 {
-    const one = spot.pick;
+/// Returns the width. Draws if `at` is set, with the entity's name if it's another.
+fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, one: W.Pick, at: ?Vec2f, color: u32) f32 {
     const part = one.part.get() orelse {
         const name = scene.components(W.Name).read(view, one.entity);
         return besideIn(d, scene, view, if (scene.components(W.Parent).read(view, one.entity)) |x| x.entity else null, at, writeIn(d, at, if (name) |x| x.text.slice() else "Unnamed", color));
@@ -745,8 +740,7 @@ fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: 
         return besideIn(d, scene, view, one.entity, at, writeIn(d, at, place.label.slice(), color));
     };
     const name = bones[i].name.slice();
-    var wide = writeIn(d, at, m.api.aliases().of(W.BoneNames, name) orelse name, color);
-    if (spot.pole) wide += writeIn(d, if (at) |to| .init(to.x + wide, to.y) else null, "'s pole", color);
+    const wide = writeIn(d, at, m.api.aliases().of(W.BoneNames, name) orelse name, color);
     return besideIn(d, scene, view, if (pose.topOf(scene, view, one.entity) == one.entity) null else one.entity, at, wide);
 }
 
@@ -777,7 +771,7 @@ const tests = struct {
         defer m.near.deinit(m.a);
         for ([_]f32{ 5, 1, 3 }, 1..) |away, id| {
             try m.near.append(m.a, @intCast(id - 1));
-            try m.dots.append(m.a, .{ .spot = .{ .pick = .{ .entity = @fromBackingInt(1), .part = .from(@as(W.PartId, @fromBackingInt(id))) } }, .at = .zero, .away = away });
+            try m.dots.append(m.a, .{ .pick = .{ .entity = @fromBackingInt(1), .part = .from(@as(W.PartId, @fromBackingInt(id))) }, .at = .zero, .away = away });
         }
         m.sort();
         try testing.expectEqual(1, chosen(&m, .zero, false));

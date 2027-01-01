@@ -9,6 +9,7 @@ const wraith = @import("wraith");
 const Audio = @import("audio/Audio.zig");
 const PluginTime = @import("time/PluginTime.zig").PluginTime;
 const W = wraith.Wraith;
+const Ui = @import("wraith_ui").Wraith.Ui;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
 const skry_rt = @import("skry_rt");
@@ -506,6 +507,10 @@ const Handed = struct {
 
     pub fn drawers(h: *Handed, T: Skry.TypeId) W.Drawers(Skry.AnyValue) {
         return h.lifetime.drawers.drawersOf(T);
+    }
+
+    pub fn show(h: *Handed, ui: Ui.View, value: Skry.AnyStruct, changed: PluginDrawers.Changed) void {
+        h.lifetime.drawers.show(ui, value, changed);
     }
 
     pub fn details(h: *Handed) W.Details {

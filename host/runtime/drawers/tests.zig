@@ -118,11 +118,14 @@ const Test = struct {
 
     /// In the first plugin's panel.
     fn build(t: *Test, ui: Ui.View) void {
-        t.drawers(Hero, 0, "Example.Hero").show(ui, t.hero, if (t.is_fixed) .none else .init(t, set));
+        const u = t.plugins[0].checked.seen().?.unit;
+        const id: Skry.TypeId = .{ .name = .from("Example.Hero"), .hash = u.decl(u.find("Example.Hero").?).hash };
+        t.plugins[0].drawers.show(ui, .{ .type = id, .value = @ptrCast(&t.hero) }, if (t.is_fixed) .none else .init(t, set));
     }
 
-    fn set(t: *Test, to: Hero) void {
-        t.hero = to;
+    fn set(t: *Test, given: Skry.AnyStruct) void {
+        const to: *const Hero = @ptrCast(@alignCast(given.value.?));
+        t.hero = to.*;
         // Only valid in this call
         t.hero.name = .empty;
         t.hero.note = .empty;

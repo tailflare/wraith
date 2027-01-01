@@ -184,7 +184,7 @@ const Writer = struct {
             .@"struct", .@"union" => |c| c,
             else => return false,
         };
-        if (std.mem.eql(u8, x.name, "Skry.Blob") or try params(w.a, x.*) == null) return false;
+        if (std.mem.eql(u8, x.name, "Skry.Blob") or std.mem.eql(u8, x.name, "Skry.AnyStruct") or try params(w.a, x.*) == null) return false;
         const is_tagged = x.kind == .@"union" and c.base != null;
         if (!is_tagged) {
             if (c.base) |b| if (try in.isGivenLooser(b)) return true;
@@ -209,7 +209,7 @@ const Writer = struct {
         const a = w.a;
         const u = w.u;
         // JS has its own bytes and promises
-        if (std.mem.eql(u8, x.name, "Skry.Blob") or sdk.isPromise(x)) return null;
+        if (std.mem.eql(u8, x.name, "Skry.Blob") or std.mem.eql(u8, x.name, "Skry.AnyStruct") or sdk.isPromise(x)) return null;
         var out: std.ArrayList(u8) = .empty;
         try doc(a, &out, "    ", x.doc);
         const generics = try params(a, x.*) orelse return null;
@@ -381,6 +381,7 @@ const Writer = struct {
         const a = w.a;
         const x = w.u.decl(d);
         if (std.mem.eql(u8, x.name, "Skry.Blob")) return "Uint8Array";
+        if (std.mem.eql(u8, x.name, "Skry.AnyStruct")) return "Wraith.Script.Any | null";
         if (try sdk.genericName(a, x, w.generic)) |name| return name;
         const i = x.instance orelse return x.name;
         var out: std.ArrayList(u8) = .empty;
@@ -486,6 +487,8 @@ const tests = struct {
         \\[Export("t.dll")] fn place(mob: Mob) void;
         \\struct Boss: Mob { rage: u32 }
         \\[BigEndian] struct Saved { id: u32, parts: [2]u16 }
+        \\[On(struct)] attribute Way {}
+        \\struct Plan { how: any Way, others: []const any Way }
     ;
 
     test "a script's types and game code, as TypeScript declarations" {
@@ -523,6 +526,8 @@ const tests = struct {
             "declare namespace T.Boss.addresses {\n    function heal(): number | bigint;\n}\n",
             "    interface Saved {\n        id: number;\n        parts: number[];\n    }\n",
             "    function place(mob: T.Mob.Given): void;\n",
+            "    interface Plan {\n        how: Wraith.Script.Any | null;\n        others: (Wraith.Script.Any | null)[];\n    }\n",
+            "    interface Given {\n        how?: Wraith.Script.Any | null;\n",
             "declare namespace T.Vec {\n",
             "    function at(address: Wraith.Script.Address): T.Vec | null;\n    const size: number;\n    const name: string;\n",
             "        give<T>(T: Wraith.Script.Trait<T>, it: Wraith.Script.Given<T>): void;\n        take<T>(T: Wraith.Script.Trait<T>): T | null;\n",
