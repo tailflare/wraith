@@ -49,12 +49,6 @@ pub fn writeStub(stub: []u8, gate: *Gate, kind: Kind, next: usize) void {
     wraith_hook_entered = entered;
     wraith_hook_reached = reached;
     wraith_hook_unwound = unwound;
-    if (!x86) {
-        const avx = struct {
-            extern var wraith_hook_avx: u32;
-        };
-        avx.wraith_hook_avx = @intFromBool(sys.ok(sys.Win32.System.Threading.IsProcessorFeaturePresent(.PF_AVX_INSTRUCTIONS_AVAILABLE)));
-    }
     native.writeStub(stub[0..stub_len], @intFromPtr(stub.ptr), @intFromPtr(gate), @intFromPtr(if (kind == .function) &wraith_hook_function else &wraith_hook_mid), next);
 }
 

@@ -302,7 +302,7 @@ fn sameRoot(x: ?[]const u8, y: ?[]const u8) bool {
 
 /// Writes `.wraith/zig`'s files from the SDK and the project's build files.
 fn zigFiles(s: Sdk, sdk: []const u8, dir: std.Io.Dir, d: plugins.Definition, modules: []const u8) !bool {
-    for ([_][]const u8{ "lib_math.zig", "skry_rt_zig.zig", "build.zig" }) |name| if (!try s.copy(sdk, dir, try std.fmt.allocPrint(s.a, "zig/{s}", .{name}), try std.fmt.allocPrint(s.a, "zig/{s}", .{name}))) return false;
+    for ([_][]const u8{ "lib_math.zig", "skry_rt_zig.zig", "build.zig", "target.zig" }) |name| if (!try s.copy(sdk, dir, try std.fmt.allocPrint(s.a, "zig/{s}", .{name}), try std.fmt.allocPrint(s.a, "zig/{s}", .{name}))) return false;
     var zig = try dir.createDirPathOpen(s.io, "zig", .{});
     defer zig.close(s.io);
     if (!try s.copyFolder(sdk, zig, "wraith_sdk")) return false;

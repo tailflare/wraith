@@ -862,13 +862,12 @@ test "a mid hook sees its ip and can jump elsewhere" {
 }
 
 fn clearsMaths(_: *anyopaque, _: *asm_.Cpu) void {
-    if (x86) asm volatile ("fninit") else asm volatile ("vzeroupper");
+    if (x86) asm volatile ("fninit");
+    asm volatile ("vzeroupper");
 }
 
 test "a mid hook leaves the game's maths registers be" {
     defer finish();
-    const avx = os.sys.ok(os.sys.Win32.System.Threading.IsProcessorFeaturePresent(.PF_AVX_INSTRUCTIONS_AVAILABLE));
-    if (!x86 and !avx) return error.SkipZigTest;
     _ = try Hook.createMid(@intFromPtr(&midTarget), .{ .ctx = undefined, .call = clearsMaths }, 0, .{});
     if (x86) {
         // The first is on the FPU stack during the call
@@ -886,8 +885,22 @@ test "a mid hook leaves the game's maths registers be" {
               [out] "{esi}" (&out),
             : .{ .eax = true, .ecx = true, .edx = true, .memory = true });
         try testing.expectEqual(2, out);
+    }
+    var high: [4]u64 align(32) = undefined;
+    if (x86) {
+        asm volatile (
+            \\vpcmpeqd %%xmm6, %%xmm6, %%xmm6
+            \\vinsertf128 $1, %%xmm6, %%ymm6, %%ymm6
+            \\pushl $5
+            \\calll *%[f]
+            \\addl $4, %%esp
+            \\vmovupd %%ymm6, (%[out])
+            \\vzeroupper
+            :
+            : [f] "{edi}" (&midTarget),
+              [out] "{esi}" (&high),
+            : .{ .eax = true, .ecx = true, .edx = true, .xmm0 = true, .xmm1 = true, .xmm2 = true, .xmm3 = true, .xmm4 = true, .xmm5 = true, .xmm6 = true, .xmm7 = true, .memory = true });
     } else {
-        var high: [4]u64 align(32) = undefined;
         asm volatile (
             \\vpcmpeqd %%xmm6, %%xmm6, %%xmm6
             \\vinsertf128 $1, %%xmm6, %%ymm6, %%ymm6
@@ -901,6 +914,6 @@ test "a mid hook leaves the game's maths registers be" {
             : [f] "{rdi}" (&midTarget),
               [out] "{rsi}" (&high),
             : .{ .rax = true, .rcx = true, .rdx = true, .r8 = true, .r9 = true, .r10 = true, .r11 = true, .xmm0 = true, .xmm1 = true, .xmm2 = true, .xmm3 = true, .xmm4 = true, .xmm5 = true, .xmm6 = true, .memory = true });
-        try testing.expectEqual(@as([4]u64, @splat(std.math.maxInt(u64))), high);
     }
+    try testing.expectEqual(@as([4]u64, @splat(std.math.maxInt(u64))), high);
 }

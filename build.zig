@@ -20,6 +20,7 @@ const launcher = @import("build/launcher.zig");
 const setup = @import("build/setup.zig");
 const sdk = @import("build/sdk.zig");
 const vscode = @import("build/vscode.zig");
+const targets = @import("sdk/zig/target.zig");
 
 const T = common.T;
 const Tests = common.Tests;
@@ -27,8 +28,7 @@ const Tests = common.Tests;
 pub fn build(b: *std.Build) void {
     common.info = .read(b);
     const release = b.option(bool, "release", "Build what ships") orelse false;
-    // Name the CPU, or dependencies target this machine's
-    const main: T = .{ .b = b, .target = b.standardTargetOptions(.{ .default_target = .{ .cpu_arch = .x86_64, .os_tag = .windows } }), .optimize = b.standardOptimizeOption(.{}), .release = release };
+    const main: T = .{ .b = b, .target = targets.with(b, b.standardTargetOptionsQueryOnly(.{ .default_target = .{ .cpu_arch = .x86_64, .os_tag = .windows } })), .optimize = b.standardOptimizeOption(.{}), .release = release };
     const tests: Tests = .init(b);
     _ = b.step("dist", "Build the release's folders into zig-out/dist, and wraith-package into zig-out/tools");
     _ = b.step("stop", "Stop the daemon and launchers and detach from games. zig build does this first");

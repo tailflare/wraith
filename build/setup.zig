@@ -3,13 +3,18 @@
 const std = @import("std");
 const common = @import("common.zig");
 const Layers = @import("layers.zig").Layers;
+const Skry = @import("skry.zig").Skry;
 
 pub fn add(l: Layers, tests: common.Tests) void {
     const b = l.t.b;
     const exe = b.addExecutable(.{ .name = "Wraith", .root_module = module(l) });
     exe.subsystem = .windows;
-    // MSVC would look for `WinMain`
-    if (!l.t.libCpp()) exe.entry = .{ .symbol_name = "mainCRTStartup" };
+    // Built for any x64 processor, so it can say if it's too old
+    const r = l.t.target.result;
+    const any: common.T = .{ .b = b, .target = b.resolveTargetQuery(.{ .cpu_arch = r.cpu.arch, .os_tag = r.os.tag, .abi = r.abi }), .optimize = .small };
+    const start = any.module("apps/setup/start.zig", .{ .win32 = Skry.module(any, l.types, l.v.win32) });
+    exe.root_module.addObject(b.addObject(.{ .name = "start", .root_module = start }));
+    exe.entry = .{ .symbol_name = "wraithStart" };
     common.addResources(b, exe, "Wraith", b.path("shared/resources/wraith.manifest"));
     common.ship(b, exe, "install");
 

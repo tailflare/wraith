@@ -168,6 +168,13 @@ comptime {
         \\mov ebx, esp
         \\mov esi, [ebx + 164]
         \\lock inc dword ptr [esi]
+        // Any call may clear the upper halves of YMM0 to 7
+        \\sub esp, 256
+        \\vmovdqu [esp + 0], ymm0;   vmovdqu [esp + 32], ymm1
+        \\vmovdqu [esp + 64], ymm2;  vmovdqu [esp + 96], ymm3
+        \\vmovdqu [esp + 128], ymm4; vmovdqu [esp + 160], ymm5
+        \\vmovdqu [esp + 192], ymm6; vmovdqu [esp + 224], ymm7
+        \\vzeroupper
         // The game may be mid x87 maths, so calls get an empty FPU with the same rounding
         \\sub esp, 108
         \\fnsave [esp]
@@ -179,6 +186,10 @@ comptime {
         \\push esi
         \\call dword ptr [_wraith_hook_reached]
         \\frstor [edi]
+        \\vmovdqu ymm0, [edi + 108 + 0];   vmovdqu ymm1, [edi + 108 + 32]
+        \\vmovdqu ymm2, [edi + 108 + 64];  vmovdqu ymm3, [edi + 108 + 96]
+        \\vmovdqu ymm4, [edi + 108 + 128]; vmovdqu ymm5, [edi + 108 + 160]
+        \\vmovdqu ymm6, [edi + 108 + 192]; vmovdqu ymm7, [edi + 108 + 224]
         \\lock dec dword ptr [esi]
         \\mov esp, ebx
         // For the `ret`

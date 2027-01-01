@@ -4,6 +4,9 @@
 const std = @import("std");
 const project = @import("project.zig");
 
+/// For a plugin's other modules.
+pub const target = @import("target.zig").target;
+
 const modules = [_][]const u8{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_gpu", "wraith_ui", "wraith", "wraith_sdk" } ++ project.libraries;
 
 pub const Options = struct {
@@ -40,13 +43,13 @@ pub fn addPlugin(b: *std.Build, options: Options) Plugin {
 
 fn testsFor(b: *std.Build, sdk: *std.Build.Dependency, options: Options, arch: std.Target.Cpu.Arch) *std.Build.Step {
     const zig = options.root_source_file orelse return b.step(b.fmt("test-{t}", .{arch}), "Nothing, as there's no Zig");
-    const root = b.createModule(.{ .root_source_file = zig, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }) });
+    const root = b.createModule(.{ .root_source_file = zig, .target = target(b, arch) });
     addImports(root, sdk, options);
     return &b.addRunArtifact(b.addTest(.{ .root_module = root })).step;
 }
 
 fn library(b: *std.Build, sdk: *std.Build.Dependency, options: Options, optimize: std.builtin.OptimizeMode, name: ?[]const u8, arch: std.Target.Cpu.Arch) ?*std.Build.Step.Compile {
-    const root = b.createModule(.{ .root_source_file = options.root_source_file, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }), .optimize = optimize });
+    const root = b.createModule(.{ .root_source_file = options.root_source_file, .target = target(b, arch), .optimize = optimize });
     // A module of only C has no imports
     if (options.root_source_file != null) addImports(root, sdk, options);
     addSources(b, root, options);

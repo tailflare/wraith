@@ -80,7 +80,6 @@ comptime {
         \\.global wraith_hook_mid
         \\.global wraith_hook_end
         \\.global wraith_hook_invoke
-        \\.global wraith_hook_avx
         \\.global wraith_hook_entered
         \\.global wraith_hook_reached
         \\.global wraith_hook_unwound
@@ -148,8 +147,6 @@ comptime {
         \\lock inc dword ptr [rcx]
         // The upper halves of YMM0 to 15, which any call may clear
         \\sub rsp, 512
-        \\cmp dword ptr [rip + wraith_hook_avx], 0
-        \\je .Lwraith_hook_mid_saved
         \\vmovdqu [rsp + 0], ymm0; vmovdqu [rsp + 32], ymm1
         \\vmovdqu [rsp + 64], ymm2; vmovdqu [rsp + 96], ymm3
         \\vmovdqu [rsp + 128], ymm4; vmovdqu [rsp + 160], ymm5
@@ -159,7 +156,6 @@ comptime {
         \\vmovdqu [rsp + 384], ymm12; vmovdqu [rsp + 416], ymm13
         \\vmovdqu [rsp + 448], ymm14; vmovdqu [rsp + 480], ymm15
         \\vzeroupper
-        \\.Lwraith_hook_mid_saved:
         // Like an interrupt's stack, so unwinding finds the game's code
         \\mov rax, ss; push rax
         \\push qword ptr [rbx + 344]
@@ -188,8 +184,6 @@ comptime {
         \\lock dec dword ptr [r12]
         // For the `ret`
         \\mov [rbx + 392], rax
-        \\cmp dword ptr [rip + wraith_hook_avx], 0
-        \\je .Lwraith_hook_mid_restore
         \\vmovdqu ymm0, [rbp + 40 + 0]; vmovdqu ymm1, [rbp + 40 + 32]
         \\vmovdqu ymm2, [rbp + 40 + 64]; vmovdqu ymm3, [rbp + 40 + 96]
         \\vmovdqu ymm4, [rbp + 40 + 128]; vmovdqu ymm5, [rbp + 40 + 160]
@@ -198,7 +192,6 @@ comptime {
         \\vmovdqu ymm10, [rbp + 40 + 320]; vmovdqu ymm11, [rbp + 40 + 352]
         \\vmovdqu ymm12, [rbp + 40 + 384]; vmovdqu ymm13, [rbp + 40 + 416]
         \\vmovdqu ymm14, [rbp + 40 + 448]; vmovdqu ymm15, [rbp + 40 + 480]
-        \\.Lwraith_hook_mid_restore:
         \\mov rsp, rbx
         \\movdqu xmm0, [rsp + 0];   movdqu xmm1, [rsp + 16]
         \\movdqu xmm2, [rsp + 32];  movdqu xmm3, [rsp + 48]
@@ -262,7 +255,6 @@ comptime {
         \\wraith_hook_entered: .quad 0
         \\wraith_hook_reached: .quad 0
         \\wraith_hook_unwound: .quad 0
-        \\wraith_hook_avx: .long 0
         \\.text
         \\.att_syntax prefix
     );

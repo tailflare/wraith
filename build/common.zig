@@ -3,6 +3,7 @@
 const std = @import("std");
 const rc = @import("rc");
 const zon = @import("../build.zig.zon");
+const targets = @import("../sdk/zig/target.zig");
 
 const Module = std.Build.Module;
 const LazyPath = std.Build.LazyPath;
@@ -43,7 +44,7 @@ pub const T = struct {
     /// The same, 32-bit.
     pub fn x86(t: T) T {
         const r = t.target.result;
-        return .{ .b = t.b, .target = t.b.resolveTargetQuery(.{ .cpu_arch = .x86, .os_tag = r.os.tag, .abi = r.abi }), .optimize = t.optimize, .release = t.release };
+        return .{ .b = t.b, .target = targets.with(t.b, .{ .cpu_arch = .x86, .os_tag = r.os.tag, .abi = r.abi }), .optimize = t.optimize, .release = t.release };
     }
 
     pub fn library(t: T, name: []const u8, root: *Module) *std.Build.Step.Compile {
