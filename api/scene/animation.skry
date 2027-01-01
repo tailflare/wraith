@@ -85,6 +85,22 @@ struct AnimationPlay {
 [Component(state), Label("Animation override"), Needs(AnimationClips), Icon("film")]
 struct AnimationOverride { plays: []const AnimationPlay }
 
+struct GamePlay {
+    /// Null for the whole body.
+    [Hidden] slot: ?PartId = null,
+
+    [Hidden] clip: PartId,
+
+    /// Seconds into the clip.
+    time: f64,
+
+    rate: f64 = 1,
+}
+
+/// What the game itself plays, also under an `AnimationOverride`.
+[Component(live), Label("Game's animations"), Needs(AnimationClips), Icon("film")]
+struct GameAnimations { plays: Collections.List<GamePlay> }
+
 /// How every tool shows animation times.
 [Saved, Hidden] struct AnimationTimes {
     /// In frames, not seconds.

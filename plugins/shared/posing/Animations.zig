@@ -57,8 +57,24 @@ const Row = struct {
 
     clip: Clip = .{},
 
+    /// What the game plays there, also under ours.
+    game: ?Game = null,
+
     /// Played to its end, and doesn't loop.
     is_over: bool = false,
+
+    fn pictureKey(row: *const Row) u64 {
+        return if (row.play != null) row.clip.picture else if (row.game) |game| game.picture else 0;
+    }
+};
+
+const Game = struct {
+    clip: W.PartId,
+    picture: u64,
+    loops: bool,
+
+    /// Frames a second.
+    rate: f64,
 };
 
 const Clip = struct {
@@ -100,6 +116,7 @@ const Target = struct {
 };
 
 const name_w = 76;
+const time_w = 56;
 
 pub fn init(a: std.mem.Allocator, api: W.Api, tool: W.Tool, selection: W.Selection, steps: *Steps) Animations {
     return .{ .a = a, .api = api, .tool = tool, .selection = selection, .steps = steps, .in_frames = api.settings().of(W.AnimationTimes).get().frames, .arena = .init(a) };
@@ -125,7 +142,7 @@ fn forget(x: *Animations) void {
     x.target = null;
 }
 
-/// Changes with what's shown, except the time played. Each frame.
+/// Changes with what's shown, except times. Each frame.
 pub fn changes(x: *const Animations) u64 {
     var h: std.hash.Wyhash = .init(0);
     const scene = x.api.scene();
@@ -142,9 +159,18 @@ pub fn changes(x: *const Animations) u64 {
             std.hash.autoHash(&h, .{ idOf(p.slot.get()), @backingInt(p.clip), p.loops, p.source });
             for ([_]f64{ p.at, p.rate, p.since.get() orelse -1 }) |n| std.hash.autoHash(&h, @as(u64, @bitCast(n)));
         }
+        if (gamesOf(scene, v, entity)) |all| {
+            std.hash.autoHash(&h, all.len);
+            for (all) |*p| std.hash.autoHash(&h, .{ idOf(p.slot.get()), @backingInt(p.clip) });
+        }
     }
     for (x.rows.items) |row| std.hash.autoHash(&h, x.isOver(row));
     return h.final();
+}
+
+/// Null if the game can't say.
+fn gamesOf(scene: W.Scene, v: W.SceneView, entity: W.EntityId) ?[]const W.GamePlay {
+    return (scene.components(W.GameAnimations).read(v, entity) orelse return null).plays.items();
 }
 
 fn idOf(slot: ?W.PartId) u64 {
@@ -189,15 +215,15 @@ fn describe(x: *Animations, in: Ui.View) !void {
         if (clips.len == 0) continue;
         count += 1;
         const slots = if (scene.components(W.AnimationSlots).read(v, entity)) |all| all.slots.slice() else &.{};
-        try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 8 }).column(), scene, v, entity, clips, slots, playsOf(scene, v, entity));
+        try x.shown(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "{d}", .{@backingInt(entity)})), .spacing = 8 }).column(), scene, v, entity, clips, slots, playsOf(scene, v, entity), gamesOf(scene, v, entity));
         if (x.target) |t| is_target_here = is_target_here or t.place.entity == entity;
     }
     if (x.target != null and !is_target_here) x.leave();
     if (count == 0) ui.with(.{ .tone = .quiet }).text(if (x.selection.all().len == 0) "Nothing selected." else "No animations.");
 }
 
-/// A row for each slot that's always shown, playing or added.
-fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.EntityId, clips: []const W.AnimationClip, slots: []const W.AnimationSlot, plays: []const W.AnimationPlay) !void {
+/// A row for each slot that's always shown, was played in or added.
+fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.EntityId, clips: []const W.AnimationClip, slots: []const W.AnimationSlot, plays: []const W.AnimationPlay, games: ?[]const W.GamePlay) !void {
     const a = x.arena.allocator();
     const counts = try a.alloc(usize, slots.len);
     @memset(counts, 0);
@@ -215,13 +241,18 @@ fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.
         }
     }
     const first = x.rows.items.len;
-    if (slots.len == 0 or anywhere > 0) _ = try x.rowOf(.{ .entity = entity, .slot = null }, "Whole body", clips, plays);
+    if (slots.len == 0 or anywhere > 0) _ = try x.rowOf(.{ .entity = entity, .slot = null }, "Whole body", clips, plays, games);
     var left: std.ArrayList(*Row) = .empty;
     var left_counts: std.ArrayList(usize) = .empty;
     for (slots, counts) |slot, n| {
         const place: Place = .{ .entity = entity, .slot = slot.id };
-        const row = try x.rowOf(place, slot.name.slice(), clips, plays);
+        const row = try x.rowOf(place, slot.name.slice(), clips, plays, games);
         if (slot.isMain or row.play != null or x.isAdded(place)) continue;
+        if (row.game != null) {
+            // Stays, or the rows would jump as the game plays
+            try x.added.append(x.a, place);
+            continue;
+        }
         _ = x.rows.pop();
         if (n + anywhere == 0) continue;
         try left.append(a, row);
@@ -240,13 +271,13 @@ fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.
     top.with(.{ .key = .from("again"), .size = .small, .enabled = plays.len > 0, .icon = .from("skip-back"), .tip = .from("All from their start") }).button("", .init(all, All.restart));
     top.with(.{ .key = .from("stop"), .size = .small, .enabled = plays.len > 0, .icon = .from("rotate-ccw"), .tip = .from("All back to the game's") }).button("", .init(all, All.stop));
 
-    for (rows) |row| try x.slotRow(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "slot {d}", .{idOf(row.place.slot)})), .spacing = 4 }).column(), row, clips, has_numbers);
+    for (rows) |row| try x.slotRow(ui.with(.{ .key = .from(try std.fmt.allocPrint(a, "slot {d}", .{idOf(row.place.slot)})), .spacing = 4 }).column(), row, clips, has_numbers, games != null);
     if (left.items.len == 0) return;
     const menu = ui.with(.{ .key = .from("add"), .icon = .from("plus"), .size = .small, .tip = .from("Play something in another slot") }).menu("Add");
     for (left.items, left_counts.items) |row, n| menu.with(.{ .key = .from(row.name) }).command(try std.fmt.allocPrint(a, "{s} ({d})", .{ row.name, n }), &.{}, .init(row, add));
 }
 
-fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.AnimationClip, plays: []const W.AnimationPlay) !*Row {
+fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.AnimationClip, plays: []const W.AnimationPlay, games: ?[]const W.GamePlay) !*Row {
     const a = x.arena.allocator();
     const row = try a.create(Row);
     row.* = .{ .of = x, .place = place, .name = try a.dupe(u8, name) };
@@ -257,9 +288,25 @@ fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.Animat
         row.clip = .{ .id = p.clip, .length = clips[at].length, .picture = x.pictureOf(&clips[at]), .file = x.fileOf(&clips[at]), .rate = if (clips[at].frameRate > 0) clips[at].frameRate else 30 };
         break;
     }
+    for (games orelse &.{}) |*p| {
+        if (p.slot.get() != place.slot) continue;
+        const clip = &clips[placeOf(clips, p.clip, null) orelse continue];
+        row.game = .{
+            .clip = p.clip,
+            .picture = x.pictureOf(clip),
+            .loops = clip.loops,
+            .rate = if (clip.frameRate > 0) clip.frameRate else 30,
+        };
+        break;
+    }
     row.is_over = x.isOver(row);
     try x.rows.append(a, row);
     return row;
+}
+
+/// With its version. Valid while the view is open.
+fn nameOf(a: std.mem.Allocator, clip: *const W.AnimationClip) ![]const u8 {
+    return if (clip.version.len > 0) std.fmt.allocPrint(a, "{s}, {s}", .{ clip.name.slice(), clip.version.slice() }) else clip.name.slice();
 }
 
 fn isAdded(x: *const Animations, place: Place) bool {
@@ -292,16 +339,15 @@ fn keyOf(clip: *const W.AnimationClip) u64 {
     return h.final();
 }
 
-fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationClip, has_numbers: bool) !void {
+fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationClip, has_numbers: bool, is_told: bool) !void {
     const a = x.arena.allocator();
     const top = ui.with(.{ .key = .from("top"), .spacing = 4 }).row();
     top.with(.{ .width = name_w, .cut = true, .tone = .quiet }).text(row.name);
     const at = if (row.clip.id) |id| x.indexOf(clips, id) else null;
-    if (row.clip.picture != 0) top.with(.{ .key = .from("picture"), .width = 24 }).canvas(24, .init(row, drawPicture));
-    const label = if (at) |i| label: {
-        const clip = &clips[i];
-        break :label if (clip.version.len > 0) try std.fmt.allocPrint(a, "{s}, {s}", .{ clip.name.slice(), clip.version.slice() }) else clip.name.slice();
-    } else "Game's";
+    const games = if (row.game) |game| if (placeOf(clips, game.clip, null)) |i| &clips[i] else null else null;
+    const theirs = if (row.play == null) games else null;
+    if (row.pictureKey() != 0) top.with(.{ .key = .from("picture"), .width = 24 }).canvas(24, .init(row, drawPicture));
+    const label = if (at) |i| try nameOf(a, &clips[i]) else if (theirs) |clip| try nameOf(a, clip) else if (is_told) "Nothing" else "Game's";
     const is_open = if (x.target) |t| x.isOpen() and std.meta.eql(t.place, row.place) else false;
     const number = if (at) |i| if (clips[i].number.get()) |number| try std.fmt.allocPrint(a, "{d}", .{number}) else "" else "";
     var tip: std.ArrayList(u8) = .empty;
@@ -309,6 +355,9 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
         // The button may cut it off
         try tip.appendSlice(a, label);
         if (clips[i].file.len > 0) try tip.print(a, "\n{s}", .{clips[i].file.slice()});
+    } else if (theirs) |clip| {
+        try tip.print(a, "The game plays {s}", .{label});
+        if (clip.file.len > 0) try tip.print(a, "\n{s}", .{clip.file.slice()});
     }
     if (number.len > 0) try tip.appendSlice(a, if (tip.items.len > 0) try std.fmt.allocPrint(a, "  {s}", .{number}) else number);
     if (tip.items.len > 0) try tip.append(a, '\n');
@@ -316,9 +365,13 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
     const place = top.with(.{ .key = .from("clip"), .grow = 1 }).row();
     if (has_numbers) place.typed(number, .init(row, playNumber));
     place.with(.{ .key = .from("name"), .grow = 1, .cut = true, .on = is_open, .tone = if (at == null) .quiet else .plain, .tip = .from(tip.items) }).button(label, .init(row, search));
+    if (theirs != null) {
+        top.with(.{ .key = .from("game time"), .width = time_w }).live(1, .init(row, gameTime));
+        top.with(.{ .key = .from("take"), .size = .small, .icon = .from("hand"), .tip = .from("Take over, from where it is now") }).button("", .init(row, takeOver));
+    }
     if (row.play) |*p| {
         const runs = p.since.get() != null and !row.is_over;
-        top.with(.{ .key = .from("stop"), .size = .small, .icon = .from("x"), .tip = .from("Back to the game's") }).button("", .init(row, stop));
+        top.with(.{ .key = .from("stop"), .size = .small, .icon = .from("x"), .tip = .from(if (games) |clip| try std.fmt.allocPrint(a, "Back to the game's: {s}", .{try nameOf(a, clip)}) else "Back to the game's") }).button("", .init(row, stop));
         const has_length = row.clip.length > 0;
         const through = ui.with(.{ .key = .from("through"), .spacing = 4 }).row();
         through.with(.{ .key = .from("back"), .size = .small, .enabled = has_length, .icon = .from("chevron-left"), .tip = .from("The frame before") }).button("", .init(row, stepBack));
@@ -354,6 +407,40 @@ fn time(row: *Row, ui: Ui.View) void {
     in.slider("", @round(played * 100) / 100, .{ .min = 0, .max = clip.length, .step = 0.01, .unit = .from(unit) }, .init(row, seek));
 }
 
+/// Each frame.
+fn gameTime(row: *Row, ui: Ui.View) void {
+    const p = row.of.gamePlayOf(row) orelse return;
+    var buffer: [64]u8 = undefined;
+    const said = if (row.of.in_frames) std.fmt.bufPrint(&buffer, "{d} f", .{@floor(p.time * row.game.?.rate + Clip.slack)}) else std.fmt.bufPrint(&buffer, "{d:.2} s", .{p.time});
+    ui.with(.{ .tone = .quiet }).text(said catch unreachable);
+}
+
+/// Null once it plays something else.
+fn gamePlayOf(x: *const Animations, row: *const Row) ?W.GamePlay {
+    const game = row.game orelse return null;
+    const scene = x.api.scene();
+    const v = scene.view();
+    if (v.table == null) return null;
+    defer v.drop();
+    return for (gamesOf(scene, v, row.place.entity) orelse return null) |p| {
+        if (p.slot.get() == row.place.slot and p.clip == game.clip) break p;
+    } else null;
+}
+
+/// Plays the game's clip as ours.
+fn takeOver(row: *Row) void {
+    const x = row.of;
+    const p = x.gamePlayOf(row) orelse return;
+    x.put(row.place, null, .{
+        .slot = p.slot,
+        .clip = p.clip,
+        .loops = row.game.?.loops,
+        .at = p.time,
+        .rate = p.rate,
+        .since = .from(x.api.time().now(row.place.entity, .simulation)),
+    }, "Take over animation");
+}
+
 fn setFrames(x: *Animations) void {
     x.in_frames = !x.in_frames;
     x.api.settings().of(W.AnimationTimes).set(.{ .frames = x.in_frames });
@@ -371,7 +458,7 @@ fn openFile(row: *Row) void {
 fn drawPicture(row: *Row, d: Ui.Draw, size: math.Vec2f) void {
     const x = row.of;
     if (x.pictures.table == null) x.pictures = x.api.images().pictureCache(.init(x, loadPicture));
-    if (x.pictures.table != null) _ = x.pictures.draw(d, row.clip.picture, .{ .x = 0, .y = 0 }, size);
+    if (x.pictures.table != null) _ = x.pictures.draw(d, row.pictureKey(), .{ .x = 0, .y = 0 }, size);
 }
 
 /// 0 for none.
