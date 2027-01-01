@@ -1,4 +1,3 @@
-
 --- This script's Wraith, in `.wrs` code and consoles. A plugin's `lua` file gets it in `start` instead.
 ---@type Wraith.Api
 wraith = nil
@@ -56,7 +55,7 @@ local Hook = {}
 
 function Hook:enable() end
 
---- Calls pass straight on till it's enabled.
+--- Skips the handler until it's enabled again.
 function Hook:disable() end
 
 function Hook:remove() end

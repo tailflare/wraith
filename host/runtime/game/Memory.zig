@@ -14,7 +14,7 @@ const skry = wraith.skry;
 const probe = mem.probe;
 const Error = W.MemoryError.Error;
 
-/// A plugin's `Game`, as its memory.
+/// A plugin's `Game`, for its `Wraith.Memory`.
 pub const Memory = opaque {
     pub const readU8 = reader(u8);
     pub const readU16 = reader(u16);
@@ -82,7 +82,7 @@ pub const Memory = opaque {
 
     pub fn readAvailable(_: *Memory, address: usize, size: u32, source: W.CodeSource) skry.ConstSlice(u8) {
         const a = Answers.fresh() catch return .from(&.{});
-        // No more than is there, as `size` can be anything
+        // `size` can be anything, so allocate only what exists
         const out = a.alloc(u8, extent(source, address, size)) catch return .from(&.{});
         return .from(out[0..available(source, address, out)]);
     }
@@ -138,7 +138,7 @@ pub const Memory = opaque {
         const g: *Game = @ptrCast(@alignCast(m));
         while (true) {
             const seen = g.names.changes.load(.acquire);
-            for (names) |name| if (mem.Module.find(name.slice())) |found| return moduleOf(found) else |_| {};
+            for (names) |name| if (mem.Module.find(name.slice())) |found| return moduleOf(found) else |_| {}
             if (!g.tasks.futexWait(&g.names.changes.raw, seen, -1, true)) return null;
         }
     }
@@ -158,7 +158,7 @@ pub const Memory = opaque {
         return os.module.findExport(found.base, name) orelse m.fail(error.NotFound, "{s} doesn't export {s}", .{ module_name, name });
     }
 
-    /// Windows' code page, or null for UTF-8.
+    /// A Windows code page, or null for UTF-8.
     fn pageOf(encoding: W.TextEncoding) ?u32 {
         return switch (encoding) {
             .latin1 => 28591,
@@ -195,7 +195,7 @@ pub const Memory = opaque {
 
     fn text16(m: *Memory, address: usize, most: u32) Error!skry.String {
         const wide = try m.untilZero(u16, address, most);
-        // A lone surrogate shouldn't lose the rest
+        // One bad surrogate shouldn't lose it all
         return .from(std.fmt.allocPrint(try m.answers(), "{f}", .{std.unicode.fmtUtf16Le(wide)}) catch return m.fail(error.Unreadable, "out of memory", .{}));
     }
 
@@ -203,7 +203,7 @@ pub const Memory = opaque {
         return Answers.fresh() catch m.fail(error.Unreadable, "out of memory", .{});
     }
 
-    /// Up to a 0 or `most`, or where what can be read ends.
+    /// Up to a 0, `most`, or unreadable memory.
     fn untilZero(m: *Memory, comptime T: type, address: usize, most: u32) Error![]T {
         const a = try m.answers();
         var out: std.ArrayList(T) = .empty;
@@ -259,7 +259,7 @@ fn writer(comptime T: type) fn (*Memory, usize, T) W.MemoryError {
     }.f;
 }
 
-/// How much of `size` from `address` could be in `source`.
+/// How much of `size` could be in `source`.
 fn extent(source: W.CodeSource, address: usize, size: usize) usize {
     if (source != .live) {
         const m = mem.Module.containing(address) catch return 0;
@@ -274,7 +274,7 @@ fn extent(source: W.CodeSource, address: usize, size: usize) usize {
     return @min(size, end - address);
 }
 
-/// Fills `out` from `address` in `source` as far as it reads, giving how far.
+/// Returns how many bytes could be read.
 pub fn available(source: W.CodeSource, address: usize, out: []u8) usize {
     if (out.len == 0 or address +% out.len < address) return 0;
     if (source != .live) {
@@ -288,7 +288,7 @@ pub fn available(source: W.CodeSource, address: usize, out: []u8) usize {
         if (lo > 0) @memcpy(out[0..lo], mem.originals.find(source, address, lo).?);
         return lo;
     }
-    // Page by page, as what reads changes only at a page
+    // Readability only changes between pages
     const page = os.memory.page_size;
     var n: usize = 0;
     while (n < out.len) {
@@ -320,7 +320,7 @@ fn regionOf(a: std.mem.Allocator, r: os.memory.Region) W.MemoryRegion {
     while (it.next()) |s| if (r.start >= s.start and r.start - s.start < s.len) {
         out.section = .from(a.dupe(u8, s.name()) catch "");
         break;
-    };
+    }
     return out;
 }
 
@@ -359,7 +359,7 @@ const tests = struct {
         try testing.expectEqualStrings("hello", (try m.readText(at, 100)));
         try testing.expectEqualStrings("hel", (try m.readText(at, 3)));
         var wide: [16]u16 = @splat(0xFFFF);
-        // What it just gave is good to hand it
+        // Its own result works as input
         try m.writeText16(@intFromPtr(&wide), try m.readText(at, 100));
         try testing.expectEqualStrings("hello", (try m.readText16(@intFromPtr(&wide), 100)));
         try testing.expectError(error.Unreadable, m.readText(0x10, 4));
@@ -433,9 +433,9 @@ const tests = struct {
         const text = try mem.Module.main().code();
         const live: [*]const u8 = @ptrFromInt(text.start);
         for ([_]W.CodeSource{ .live, .snapshot, .disk }) |source| try testing.expectEqualSlices(u8, live[0..32], m.readAvailable(text.start, 32, source));
-        // Past the section's end, only the part inside
+        // Only what's in the section
         try testing.expectEqual(16, m.readAvailable(text.start + text.len - 16, 64, .snapshot).len);
-        // Live, up to the first page that can't be read
+        // Up to the first unreadable page
         const two = try os.memory.allocAny(2 * os.memory.page_size);
         defer os.memory.free(two);
         const second = @intFromPtr(two.ptr) + os.memory.page_size;
@@ -448,7 +448,7 @@ const tests = struct {
         memory: W.Memory,
         names: []const skry.String,
 
-        /// Its base, as its name doesn't outlive the task.
+        /// The module's base, as its name goes with the task.
         found: ?usize = null,
 
         done: os.atomic.Value(bool) = .init(false),
@@ -470,7 +470,7 @@ const tests = struct {
         try testing.expect(h.tasks.spawn(.init(&missing, Awaiting.run)));
         for (0..500) |_| if (loaded.done.load(.acquire)) break else os.thread.sleepMs(10);
         try testing.expectEqual((try mem.Module.find("kernel32.dll")).base, loaded.found.?);
-        // A change it hears isn't the one it waits for
+        // An unrelated change doesn't end the wait
         h.names.managedMoved(false);
         os.thread.sleepMs(20);
         try testing.expect(!missing.done.load(.acquire));

@@ -1,4 +1,4 @@
-//! Hears a packed game's own code do something, as by then it's unpacked.
+//! Detects when a packed game is unpacked, by its own code's first calls.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -13,19 +13,18 @@ const log = std.log.scoped(.unpacking);
 
 a: std.mem.Allocator,
 
-/// Told once `did` is set, and when a DLL has loaded that `hookLoaded` may want.
+/// For `wake`, called once `did` is set, and when a DLL loads for `hookLoaded`.
 ctx: ?*anyopaque,
 wake: *const fn (ctx: ?*anyopaque) void,
 
 until: Until,
 
-/// The game's exe.
 exe: usize,
 
-/// The unpacker's own section, if Steam packed it.
+/// Steam's unpacker, if it's there.
 stub: ?os.module.Section = null,
 
-/// What its own code did first, as an index in `spots`. `nothing` till then.
+/// The game's first call, as an index in `spots`, or `nothing`.
 did: os.atomic.Value(u32) = .init(nothing),
 
 watch: os.module.Watch = undefined,
@@ -38,10 +37,10 @@ pub const Until = union(W.PackedUntilKind) {
     input,
     graphics,
 
-    /// Split at its `!`.
+    /// Like `dll!name`.
     call: Function,
 
-    /// From how `Packed` has it. Null if it's neither a way nor a function.
+    /// From `Packed`. Null if it's no known way or function.
     pub fn parse(text: []const u8) ?Until {
         inline for (.{ "auto", "steam", "window", "input", "graphics" }) |name| if (std.mem.eql(u8, text, name)) return @unionInit(Until, name, {});
         const at = std.mem.findScalar(u8, text, '!') orelse return null;
@@ -54,9 +53,9 @@ const Function = struct { dll: []const u8, name: []const u8 };
 
 const Place = struct { sign: std.meta.Tag(Until), function: Function };
 
-/// What only a game's own code calls from the exe.
+/// Called only by the game's own code.
 const places = [_]Place{
-    // The compiler's startup code asks for the time first, for its stack cookie. `kernel32.dll`'s jumps here
+    // Startup code first gets the time for its stack cookie. `kernel32.dll`'s version jumps here
     of(.steam, "kernelbase.dll", "GetSystemTimeAsFileTime"),
     of(.window, "user32.dll", "CreateWindowExW"),
     of(.window, "user32.dll", "CreateWindowExA"),
@@ -88,18 +87,18 @@ fn of(sign: std.meta.Tag(Until), dll: []const u8, name: []const u8) Place {
     return .{ .sign = sign, .function = .{ .dll = dll, .name = name } };
 }
 
-/// One place, hooked once its DLL has loaded.
+/// Hooked once its DLL loads.
 const Spot = struct {
     u: *Unpacking,
     index: u32,
     place: Place,
     hooked: ?*hook.Hook = null,
 
-    /// It isn't in its DLL, or can't be hooked.
+    /// Missing in its DLL, or can't be hooked.
     failed: bool = false,
 };
 
-/// Steam's unpacker, where `exe` starts, or null if it isn't packed by it.
+/// Null if Steam didn't pack the exe.
 pub fn steamsStub(exe: usize) ?os.module.Section {
     const entry = (os.module.entryPoint(exe) catch return null) orelse return null;
     var all = os.module.sections(exe) catch return null;
@@ -107,7 +106,7 @@ pub fn steamsStub(exe: usize) ?os.module.Section {
     return null;
 }
 
-/// Don't move it until `stop`. Call `hookLoaded` after, and when woken.
+/// Don't move `u` until `stop`. Call `hookLoaded` after, and when woken.
 pub fn start(u: *Unpacking) void {
     for (places, 0..) |place, i| u.spots[i] = .{ .u = u, .index = @intCast(i), .place = place };
     const last = places.len;
@@ -116,24 +115,23 @@ pub fn start(u: *Unpacking) void {
     u.watch.start() catch |err| log.warn("can't hear DLLs load: {t}", .{err});
 }
 
-/// False if a call never left, and then it has to stay.
+/// False if a hook still has a call in it, so this can't be freed.
 pub fn stop(u: *Unpacking) bool {
     u.watch.stop();
     var clear = true;
     for (&u.spots) |*s| if (s.hooked) |h| {
         if (!h.destroy()) clear = false;
         s.hooked = null;
-    };
+    }
     return clear;
 }
 
-/// What its own code did first, like `user32.dll!CreateWindowExW`. Null till then.
+/// The game's first call, like `user32.dll!CreateWindowExW`.
 pub fn first(u: *const Unpacking) ?Function {
     const at = u.did.load(.acquire);
     return if (at == nothing) null else u.spots[at].place.function;
 }
 
-/// Hooks what's wanted of the DLLs that have loaded.
 pub fn hookLoaded(u: *Unpacking) void {
     for (&u.spots) |*s| if (s.hooked == null and !s.failed and u.wants(s.place.sign)) u.hookAt(s);
 }
@@ -153,7 +151,7 @@ fn hookAt(u: *Unpacking, s: *Spot) void {
     }
     const at = os.module.findExport(dll.base(), f.name) orelse {
         s.failed = true;
-        // Older ones don't have all of ours
+        // Older DLLs lack some
         return if (s.place.sign == .call) log.err("Packed: {s} has no {s}", .{ f.dll, f.name }) else {};
     };
     s.hooked = hook.Hook.createMid(at, .{ .ctx = s, .call = called }, 0, .{ .by = .{ .name = "Wraith" }, .direct = true }) catch |err| {
@@ -177,7 +175,7 @@ fn called(ctx: *anyopaque, cpu: *Cpu) void {
     if (u.did.cmpxchgStrong(nothing, s.index, .acq_rel, .acquire) == null) u.wake(u.ctx);
 }
 
-/// Whether `address` is in the exe, but not its unpacker.
+/// In the exe, but not its unpacker.
 fn isGame(u: *const Unpacking, address: usize) bool {
     if (u.stub) |stub| if (address >= stub.start and address - stub.start < stub.len) return false;
     var all = os.module.sections(u.exe) catch return false;
@@ -217,7 +215,7 @@ const tests = struct {
             code = s;
         } else {
             other = s;
-        };
+        }
         const Case = struct { []const u8, ?os.module.Section, usize, ?[]const u8 };
         for ([_]Case{
             .{ "auto", null, exe, "CreateWindowExW" },

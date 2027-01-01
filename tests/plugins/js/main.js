@@ -1,4 +1,4 @@
-// The test plugin in JS. Logs when it starts, after its first await, when it draws and when it stops
+// The test plugin in JS
 const util = await import("./util");
 
 function found() {
@@ -9,7 +9,7 @@ function found() {
     util.raises("NotRunning", () => Example.heal(null, 1));
 }
 
-// Its settings are as declared, then as changed, which it hears
+// Settings start as declared, then change and notify
 async function saves() {
     const look = wraith.settings().of(Example.Look);
     const now = look.get();
@@ -24,7 +24,6 @@ async function saves() {
     util.assert(look.get().key[0].control.key === "f8");
 }
 
-// Writes a function, then patches and hooks it
 function change() {
     const code = wraith.code();
     const at = code.alloc(64, 0);
@@ -40,7 +39,7 @@ function change() {
         if (cpu.rax !== undefined) cpu.rax = 40; else cpu.eax = 40;
     }, { replace: 5 });
     const hook = hooks.hook(Example.code, (hook) => hook.original() + 2, { enabled: false });
-    // One's left for its unloading to take out
+    // One is left for unloading to remove
     hooks.hookAt(at, Example.code, function (hook, context) { return hook.original() + context.more; }, { context: { more: 3 } });
     util.assert(Example.code() === 43, Example.code());
     hook.enable();
@@ -54,7 +53,7 @@ function change() {
     util.assert(Example.code() === 4);
 }
 
-// Bindings. Unloading cleans up the context
+// Unloading cleans up the context
 function bind() {
     const input = wraith.input();
     const context = input.context(false);
@@ -63,7 +62,7 @@ function bind() {
     context.bind(chord, {}, (event) => {
         if (event.what.press) util.said(event.what.press.key === "f8" && event.to === "binding" ? "pressed" : "pressed wrong");
     });
-    // The newest gets it, with F8 too
+    // The newest binding gets the key
     context.bindKey(Example.Look, "key", {}, (event) => {
         if (event.what.press) util.said(event.to === "binding" ? "pressed" : "pressed wrong");
     });
@@ -78,7 +77,7 @@ function bind() {
     util.assert(told.length === 1 && input.gameHas("pad") && !input.mode().cursor);
 }
 
-// A hidden window, then a tool whose panel is built on its own thread
+// The tool's panel is built on its own thread
 async function opened() {
     const windows = wraith.windows();
     const shape = { rect: { x: 0, y: 0, width: 300, height: 200 }, decorated: false };
@@ -108,13 +107,13 @@ async function opened() {
     while (built === before) await wraith.tasks().delay(1);
     tool.setOpen(false);
     util.assert(!tool.isOpen());
-    // Dropped while its thread's JS is calling out, which has to come back first
+    // Dropped while its thread is in a call out of JS
     tool.setOpen(true);
     holding = true;
     while (!held) await wraith.tasks().delay(1);
     dropping = true;
     tool.drop();
-    // For unloading this plugin
+    // Left for unloading to close
     wraith.tools().add({ key: "left", title: "Left" }, () => {});
 }
 
@@ -125,7 +124,7 @@ function known(frame) {
     return d3d11 !== undefined && frame.size.width !== 0;
 }
 
-// On the game's frames, once for each device
+// Once per device
 let drew = false, hopped = false;
 wraith.graphics().render({
     attach(frame) {
@@ -152,7 +151,7 @@ wraith.phases().after(Wraith.DrawUi, () => {
     util.said(frame && known(frame) && wraith.phases().isOn(Wraith.Render) ? "drew" : "drew wrong");
 });
 
-// Has work run in two phases of a frame, then carries on on a worker
+// In two phases of a frame, then on a worker
 async function hop() {
     const phases = wraith.phases();
     const tasks = wraith.tasks();
@@ -163,7 +162,6 @@ async function hop() {
     util.said(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
 }
 
-// Its own file
 async function reads() {
     const files = wraith.files();
     const whole = await files.read("plugin", "main.js");

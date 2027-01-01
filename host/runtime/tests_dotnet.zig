@@ -1,4 +1,4 @@
-//! Tests plugins in Wraith's own .NET, for a game without it. A separate root, as a process can only have one.
+//! Plugins in Wraith's own .NET, for a game without one. A separate root, as a process can only have one .NET.
 
 const std = @import("std");
 const testing = std.testing;
@@ -8,7 +8,7 @@ const About = @import("About.zig");
 const managed = @import("tests_managed.zig");
 const Harness = @import("tests_plugins.zig").Harness;
 
-// First, as the next one loads .NET for good
+// First, as the next test loads .NET for good
 test "with no .NET in the game, one waits for it till it's turned off, and one fails" {
     try testing.expect(!clr.isRunning());
     var h: Harness = undefined;
@@ -38,7 +38,7 @@ test "a .NET plugin runs in Wraith's .NET, which starts for it, and unloads" {
     try managed.expectDotnet(&about, "start");
 }
 
-/// What has Wraith's DLL beside the .NET the build got, in `a`.
+/// Puts Wraith's DLL beside the built .NET, in `a`.
 fn withDotnet(a: std.mem.Allocator) !About {
     // `dotnet\<arch>\dotnet.exe` is beside Wraith's DLL
     const exe = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, fakes.dotnet, a);

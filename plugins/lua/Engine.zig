@@ -22,24 +22,23 @@ core: Core,
 source: script.W.ScriptSource,
 L: State,
 
-/// Makes the threads stand-ins run on and lets refs go, running nothing itself.
+/// Makes the threads stand-ins run on and releases refs. Runs nothing itself.
 maker: State,
 
 /// Held while Lua runs.
 lock: script.sync.Lock,
 
-/// Tasks waiting for it, and how often it's been taken, so Lua that runs long hands it over.
+/// Tasks that want the lock, and times it was taken, so long-running Lua hands it over.
 waiting: atomic.Value(u32) = .init(0),
 turns: atomic.Value(u32) = .init(0),
 yielding: atomic.Value(bool) = .init(false),
 
-/// Nothing more of it runs.
 stopping: atomic.Value(bool) = .init(false),
 
-/// Threads stand-ins run on, idle.
+/// Threads for stand-ins to run on.
 idle: std.ArrayList(State) = .empty,
 
-/// Coroutines that haven't finished, by thread.
+/// Unfinished coroutines, by thread.
 running: std.AutoHashMapUnmanaged(State, *runs.Run) = .empty,
 
 pub fn of(core: *Core) *Engine {
@@ -52,7 +51,7 @@ pub fn open(e: *Engine, o: script.Options) error{OutOfMemory}!void {
     errdefer e.core.deinit();
     e.L = c.lua_newstate(alloc, e, 0) orelse return error.OutOfMemory;
     errdefer c.lua_close(e.L);
-    // What it makes as it opens can run out of memory, which only a protected call survives
+    // Only a protected call survives running out of memory
     c.lua_pushcclosure(e.L, setUp, 0);
     c.lua_pushlightuserdata(e.L, e);
     if (c.lua_pcallk(e.L, 1, 0, 0, 0, null) != c.LUA_OK) return error.OutOfMemory;
@@ -71,7 +70,7 @@ fn setUp(state: ?*c.lua_State) callconv(.c) c_int {
     return 0;
 }
 
-/// Only what can't reach past the game: no `io`, `os`, `package` or `debug`.
+/// Only those that can't reach past the game: no `io`, `os`, `package` or `debug`.
 fn openLibraries(L: State) void {
     const libraries = [_]struct { [*:0]const u8, c.lua_CFunction }{
         .{ "_G", c.luaopen_base },
@@ -85,14 +84,14 @@ fn openLibraries(L: State) void {
         c.luaL_requiref(L, l[0], l[1], 1);
         c.lua_settop(L, -2);
     }
-    // Neither reads files from here
+    // These read files
     for ([_][*:0]const u8{ "dofile", "loadfile" }) |n| {
         c.lua_pushnil(L);
         c.lua_setglobal(L, n);
     }
 }
 
-/// Its globals are the script's: `start` runs once it has, and `tick` before each of the game's ticks.
+/// The global `start` runs after, and `tick` before each game tick.
 pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
@@ -104,7 +103,7 @@ pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8)
     return if (parts.callOwn(L, 1, 2, "start") and parts.startTicking(L, 1, 2)) null else try a.dupe(u8, values.topText(L));
 }
 
-/// The globals it sets are the script's.
+/// The script sees the globals it sets.
 pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
@@ -115,7 +114,7 @@ pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMe
     return if (c.lua_pcallk(L, 1, 0, 0, 0, null) == c.LUA_OK) null else try a.dupe(u8, values.topText(L));
 }
 
-/// A plugin's code, which returns its `PluginMain`.
+/// The code returns its `PluginMain`.
 pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
     e.enter();
     defer e.leave();
@@ -137,7 +136,7 @@ pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, 
     return .{ .self = @ptrFromInt(pair[0]), .table = @ptrFromInt(pair[1]) };
 }
 
-/// Its global `stop`, if it has one, once it isn't ticking.
+/// Stops `tick`, then calls the global `stop`.
 pub fn stop(e: *Engine) void {
     e.enter();
     defer e.leave();
@@ -159,7 +158,7 @@ pub fn close(e: *Engine) void {
     e.core.deinit();
 }
 
-/// Before running Lua.
+/// Call before running Lua.
 pub fn enter(e: *Engine) void {
     _ = e.waiting.fetchAdd(1, .monotonic);
     e.lock.lock();
@@ -173,13 +172,13 @@ pub fn leave(e: *Engine) void {
     e.lock.unlock();
 }
 
-/// Called after Lua has run for a while, so a waiting task gets a turn.
+/// Lets a waiting task run.
 fn yieldTurn(e: *Engine) void {
     if (e.waiting.load(.monotonic) == 0) return;
     const turn = e.turns.load(.acquire);
     e.yielding.store(true, .release);
     e.leave();
-    // Bounded, in case the one waiting gave up
+    // With a timeout, in case that task gave up
     _ = e.core.tasks.futexWait(&e.turns.raw, turn, 10_000_000, false);
     e.enter();
     e.yielding.store(false, .release);
@@ -192,7 +191,7 @@ fn checkTurn(state: ?*c.lua_State, _: ?*c.lua_Debug) callconv(.c) void {
         _ = c.lua_pushstring(L, "stopping");
         _ = c.lua_error(L);
     }
-    // It's only interrupted once, so end the next thing it runs too
+    // Lua is only interrupted once, so cancel what runs next too
     const tasks = e.core.tasks;
     if (tasks.checkCancel()) {
         tasks.recancel();
@@ -201,7 +200,7 @@ fn checkTurn(state: ?*c.lua_State, _: ?*c.lua_Debug) callconv(.c) void {
     e.yieldTurn();
 }
 
-/// A thread to run a stand-in's call on, under the lock.
+/// For a stand-in's call. Call with the lock held.
 pub fn takeThread(e: *Engine) State {
     if (e.idle.pop()) |T| return T;
     const T = c.lua_newthread(e.maker).?;
@@ -212,16 +211,16 @@ pub fn takeThread(e: *Engine) State {
 
 pub fn giveThread(e: *Engine, T: State) void {
     c.lua_settop(T, 0);
-    // Out of memory it's only not reused
+    // Out of memory, it's just not reused
     e.idle.append(e.core.gpa, T) catch {};
 }
 
-/// The engine a Lua thread's of.
+/// The engine a Lua thread belongs to.
 pub fn extra(L: State) **Engine {
     return @ptrFromInt(@intFromPtr(L) - @sizeOf(*Engine));
 }
 
-/// Lua's memory, aligned for anything.
+/// Blocks are aligned for any type.
 pub fn alloc(ud: ?*anyopaque, ptr: ?*anyopaque, old: usize, new: usize) callconv(.c) ?*anyopaque {
     const e: *Engine = @ptrCast(@alignCast(ud.?));
     const a = e.core.gpa;

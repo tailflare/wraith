@@ -1,4 +1,4 @@
-//! Code typed for a script: runs it as an expression if it can, and looks into Lua values.
+//! Runs typed code, as an expression if possible, and looks into Lua values.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -17,7 +17,7 @@ pub const separators = ".:";
 pub const method_separator = ":";
 pub const keywords: []const []const u8 = &.{ "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "global", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
 
-/// A table's are in no order.
+/// Tables have no order.
 pub const unordered = true;
 
 const name = "console";
@@ -60,7 +60,6 @@ pub fn knownOf(L: State, at: c_int) ?Known {
     return game.knownAt(L, at);
 }
 
-/// What `G` found, pushed.
 pub fn partOf(L: State, part: values.S.Game.Part) c_int {
     _ = game.pushPart(L, part);
     return c.lua_gettop(L);
@@ -74,7 +73,7 @@ pub fn hasMore(L: State, at: c_int) bool {
     return true;
 }
 
-/// As `tostring` gives it, or what that raised. Text is quoted.
+/// From `tostring`, or the error it raised. Strings are quoted.
 pub fn described(cx: *Call, at: c_int) Fail![]const u8 {
     const L = cx.on;
     if (c.lua_type(L, at) == c.LUA_TSTRING) return script.quoted(cx.scratch, values.textAt(L, at));
@@ -92,12 +91,12 @@ fn toText(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// Each field of the table at `at`, by `to.add`.
+/// Fields of the table at `at`.
 pub fn eachIn(cx: *Call, at: c_int, to: anytype) Fail!void {
     const L = cx.on;
     if (c.lua_type(L, at) != c.LUA_TTABLE) return;
     c.luaL_checkstack(L, 8, null);
-    // Listed first, as a `__tostring` could change the table
+    // List first, as a `__tostring` could change the table
     c.lua_createtable(L, 0, 0);
     const list = c.lua_gettop(L);
     defer c.lua_settop(L, list - 1);
@@ -114,7 +113,7 @@ pub fn eachIn(cx: *Call, at: c_int, to: anytype) Fail!void {
     }
 }
 
-/// A name as it is, or anything else in brackets. Doesn't change the key.
+/// Other keys than names are in brackets. Doesn't change the key.
 fn keyText(cx: *Call, at: c_int) Fail![]const u8 {
     const L = cx.on;
     const a = cx.scratch;
@@ -146,14 +145,14 @@ pub fn global(L: State) c_int {
     return c.lua_gettop(L);
 }
 
-/// `next`, where `at` was under it.
+/// Moves the top value to `at`, and pops everything above.
 pub fn replaced(L: State, at: c_int, _: c_int) c_int {
     c.lua_copy(L, -1, at);
     c.lua_settop(L, at);
     return at;
 }
 
-/// Field `key` of the table at `at`, or of its class, with none of its metamethods run.
+/// In the table at `at` or its class, without running metamethods.
 pub fn rawIn(cx: *Call, at: c_int, key: []const u8) Fail!?c_int {
     const L = cx.on;
     if (c.lua_type(L, at) != c.LUA_TTABLE) return null;
@@ -167,7 +166,7 @@ pub fn rawIn(cx: *Call, at: c_int, key: []const u8) Fail!?c_int {
     return null;
 }
 
-/// The names in the table at `at` and its class, only its functions' if `methods`.
+/// In the table at `at` and its class. Only functions if `methods`.
 pub fn namesIn(cx: *Call, at: c_int, methods: bool, names: *std.ArrayList([]const u8)) Fail!void {
     const L = cx.on;
     if (c.lua_type(L, at) != c.LUA_TTABLE) return;
@@ -177,7 +176,7 @@ pub fn namesIn(cx: *Call, at: c_int, methods: bool, names: *std.ArrayList([]cons
     if (pushClass(L, at)) try keysOf(cx, c.lua_gettop(L), methods, names);
 }
 
-/// The table that the one at `at` inherits from, if there is one.
+/// The table that the one at `at` inherits from. False if there's none.
 fn pushClass(L: State, at: c_int) bool {
     const top = c.lua_gettop(L);
     if (c.lua_getmetatable(L, at) != 0) {

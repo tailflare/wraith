@@ -11,23 +11,20 @@ pub const Error = error{
     OutOfMemory,
     Unexpected,
 
-    /// None's running here.
     NotRunning,
 
-    /// One's running, started by something other than hostfxr that gives no way in.
+    /// A .NET is running that hostfxr didn't start, and it gives no way in.
     NoWayIn,
 
-    /// There's no .NET in that folder.
     NoDotnet,
 
-    /// hostfxr wouldn't, as `Why` says, like for a newer .NET than is running.
+    /// hostfxr refused, like for a newer .NET than is running. `Why` has the reason.
     Refused,
 
-    /// It couldn't load or find that.
     NotFound,
 };
 
-/// What hostfxr had to say about an error.
+/// hostfxr's messages about an error.
 pub const Why = struct {
     a: Allocator,
     status: i32 = 0,
@@ -41,7 +38,6 @@ pub const Why = struct {
         w.said.deinit(w.a);
     }
 
-    /// For another go.
     pub fn clear(w: *Why) void {
         w.status = 0;
         w.said.clearRetainingCapacity();
@@ -62,14 +58,14 @@ load_bytes: fxr.LoadAssemblyBytes,
 
 const Clr = @This();
 
-/// Uses the one that's running. `config` is the full path of a `.runtimeconfig.json`, which has the .NET needed.
+/// `config` is the full path of a `.runtimeconfig.json`, which says the version needed.
 pub fn join(a: Allocator, config: []const u8, why: *Why) Error!Clr {
     if (!isRunning()) return error.NotRunning;
     const lib = try loaded(a, fxr.library_name) orelse return joinUnity(a);
     return open(a, lib, config, null, true, why);
 }
 
-/// Starts the .NET in the folder `root`, the version `config` says.
+/// `root` is a .NET folder, and `config` says the version.
 pub fn start(a: Allocator, io: std.Io, config: []const u8, root: []const u8, why: *Why) Error!Clr {
     const path = try dotnet.hostfxr(a, io, root) orelse return error.NoDotnet;
     defer a.free(path);
@@ -77,7 +73,7 @@ pub fn start(a: Allocator, io: std.Io, config: []const u8, root: []const u8, why
     return open(a, lib, config, root, false, why);
 }
 
-/// Whether one is in this process, or about to be.
+/// Or about to be.
 pub fn isRunning() bool {
     return os.module.findBase(fxr.coreclr_name) != null;
 }
@@ -102,9 +98,9 @@ fn open(a: Allocator, lib: os.Library, config: []const u8, root: ?[]const u8, jo
     why.status = api.initialize_for_runtime_config(config_w, &.{ .dotnet_root = if (root_w) |r| r.ptr else null }, &handle);
     if (!fxr.status.ok(why.status)) return error.Refused;
     const h = handle orelse return error.Refused;
-    // What it gives outlives it
+    // The delegates outlive the handle
     defer _ = api.close(h);
-    // It'd start one itself, before the game does
+    // hostfxr would start one itself, before the game does
     if (joining and why.status == 0) return error.NotRunning;
     return .{
         .get = @ptrCast(try delegate(&api, h, .get_function_pointer, why)),
@@ -122,7 +118,7 @@ fn loaded(a: Allocator, name: []const u8) Error!?os.Library {
     return os.Library.loaded(a, name) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.Unexpected;
 }
 
-/// What hostfxr's delegates come from, through what Unity's player gives to make one.
+/// Gets hostfxr's delegates through Unity's player instead.
 fn joinUnity(a: Allocator) Error!Clr {
     const lib = try loaded(a, fxr.coreclr_name) orelse return error.NotRunning;
     const Create = *const fn ([*:0]const u8, [*:0]const u8, [*:0]const u8) callconv(.c) ?*const anyopaque;
@@ -135,7 +131,7 @@ fn joinUnity(a: Allocator) Error!Clr {
     };
 }
 
-/// Loads the assembly in `bytes` next to the app's. Only one with the same name can be loaded.
+/// Each assembly name can only be loaded once.
 pub fn load(c: Clr, bytes: []const u8) Error!void {
     if (!fxr.status.ok(c.load_bytes(bytes.ptr, bytes.len, null, 0, null, null))) return error.NotFound;
 }
@@ -148,7 +144,7 @@ pub fn function(c: Clr, comptime F: type, comptime type_name: []const u8, compti
     return @ptrCast(out orelse return error.NotFound);
 }
 
-/// Who's asking on this thread, as hostfxr's writer is one a thread and takes nothing.
+/// hostfxr's callback has no context, and is set per thread.
 threadlocal var hearing: ?*Why = null;
 
 fn hear(message: fxr.Str) callconv(.c) void {

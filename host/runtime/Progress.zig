@@ -1,5 +1,3 @@
-//! A plugin's long job, shown in tools while it runs.
-
 const std = @import("std");
 const os = @import("lib_os");
 const usage = @import("lib_usage");
@@ -20,7 +18,7 @@ node: std.DoublyLinkedList.Node = .{},
 done: u64 = 0,
 total: ?u64 = null,
 
-/// Every plugin's, the oldest first.
+/// Oldest first.
 pub const All = struct {
     lock: os.sync.Mutex = .{},
     list: std.DoublyLinkedList = .{},

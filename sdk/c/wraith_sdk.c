@@ -141,7 +141,7 @@ void wraith_lock(Wraith_Lock *lock) { Wraith_Tasks_lock(tasks, lock, false); }
 
 void wraith_unlock(Wraith_Lock *lock) { Wraith_Tasks_unlock(tasks, lock); }
 
-// In place of the C library's heap
+// Replaces the C library's heap
 
 static void *__cdecl hooked_malloc(size_t size) { return wraith_alloc_by(size, DEFAULT_ALIGN, WRAITH_CALLER); }
 
@@ -227,7 +227,7 @@ static void redirect(bool freeing) {
         uintptr_t *slots = (uintptr_t *)(base + d->slots);
         for (; *names; names++, slots++) {
             if (*names & WRAITH_BY_ORDINAL) continue;
-            // After its hint
+            // After the 2-byte hint
             const char *name = base + *names + 2;
             for (size_t i = 0; i < sizeof hooks / sizeof hooks[0]; i++) {
                 if ((hooks[i].real != NULL) != freeing || strcmp(name, hooks[i].name) != 0) continue;

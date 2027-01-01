@@ -1,4 +1,4 @@
--- Every kind of value both ways, and objects made and taken, against tests/plugins/oracle.zig
+-- Every kind of value and object, both ways, against tests/plugins/oracle.zig
 local O = Example.Oracle
 
 local function raises(text, f, ...)
@@ -7,7 +7,6 @@ local function raises(text, f, ...)
     assert(tostring(why):find(text, 1, true), tostring(why))
 end
 
--- Structs, defaults, bitfields, optionals and 64 bits
 local p = O.echo({ id = 9, y = 1.5, flags = { on = true, level = 5 }, big = -1 })
 assert(p.id == 9 and p.x == 3 and p.y == 1.5 and p.color == "green" and p.note == nil and p.big == -1)
 assert(p.flags.on == true and p.flags.level == 5)
@@ -17,13 +16,11 @@ raises("Example.Oracle.Color has no pink", O.echo, { id = 1, y = 0, flags = {}, 
 raises("echo's point", O.echo, 5)
 raises("fit", O.echo, { id = -1, y = 0, flags = {} })
 
--- Lists, bytes and unions
 assert(O.sum({ p, { id = 1, x = 4, y = 0, flags = {} } }) == 7 and O.sum({}) == 0)
 assert(O.reversed("a\0b") == "b\0a")
 assert(O.either({ whole = 4 }).whole == 4 and O.either({ text = "t" }).text == "t" and O.either("none") == "none")
 raises("needs one of its members", O.either, {})
 
--- Constants, statics and views
 assert(O.answer == 42 and #O.primes == 3 and O.primes[3] == 5)
 assert(O.count == 5)
 O.count = 6
@@ -98,7 +95,7 @@ assert(not ok and e.error == "Missing" and e.message == "five", tostring(e))
 assert(O.waited(shape, 4) == 8)
 raises("Missing", O.waited, shape, 0)
 assert(O.dropped() == 9)
--- It's itself again, through a class too
+-- The same object comes back, also through a class
 assert(O.same(shape) == shape and O.same(nil) == nil)
 local derived = setmetatable({}, { __index = shape })
 assert(O.describe(derived) == "a lua shape")
@@ -119,7 +116,7 @@ end
 assert(square:side() == 0)
 raises("expected a Example.Oracle.Shape", O.measure, wraith)
 
--- Coroutines: async calls in them yield, and their promises are awaited
+-- Async calls yield in coroutines, whose promises can be awaited
 local tasks = wraith:tasks()
 local order = {}
 local a = wraith:async(function(n)

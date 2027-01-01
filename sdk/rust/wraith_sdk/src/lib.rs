@@ -54,7 +54,7 @@ fn tasks() -> Tasks {
     unsafe { *STARTED.tasks.get() }
 }
 
-/// Every allocation, through the plugin's `Heap`. One before it starts fails.
+/// Allocates on the plugin's `Heap`. Fails before the plugin starts.
 pub struct PluginHeap;
 
 #[global_allocator]
@@ -91,7 +91,7 @@ unsafe impl GlobalAlloc for PluginHeap {
     }
 }
 
-/// A lock over `Tasks.lock`, which suspends a task while another has it.
+/// A lock that suspends a task while another holds it.
 pub struct RawLock(UnsafeCell<Lock>);
 
 unsafe impl Sync for RawLock {}
@@ -118,7 +118,7 @@ unsafe impl lock_api::RawMutex for RawLock {
 pub type Mutex<T> = lock_api::Mutex<RawLock, T>;
 pub type MutexGuard<'a, T> = lock_api::MutexGuard<'a, RawLock, T>;
 
-/// A plugin, started with the heap and locks pointed at its own.
+/// Starts a plugin after pointing the heap and locks at its own.
 #[repr(transparent)]
 pub struct Plugin<T>(T);
 
@@ -139,7 +139,7 @@ impl<T: PluginMainInterface> PluginMainInterface for Plugin<T> {
     }
 }
 
-/// Exports `x`, a static implementing `PluginMainInterface`, as Wraith's plugin.
+/// Exports `x`, a static implementing `PluginMainInterface`, as the plugin.
 #[macro_export]
 macro_rules! entry {
     ($x:expr) => {

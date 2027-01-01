@@ -1,5 +1,3 @@
-//! Reads parts of a file into memory that's there already.
-
 const wraith = @import("wraith");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
@@ -12,7 +10,7 @@ pub const Error = error{
     Failed,
 };
 
-/// Fills `into` from `at`.
+/// Fills `to` from offset `at`.
 pub fn into(from: W.ByteReader, at: u64, to: []u8) Error!void {
     const blob = from.read(at, to.len) catch return error.Failed;
     defer drop(blob);

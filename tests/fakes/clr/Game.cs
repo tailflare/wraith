@@ -1,4 +1,4 @@
-// `csharp.zig`'s game in C#. Its calls into an engine are through a table, as Unity's are on CoreCLR.
+// `csharp.zig`'s game in C#. Calls its engine through a table, like Unity's on CoreCLR.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -35,7 +35,6 @@ namespace Game
         public string note;
     }
 
-    /// Returns its arguments, for checking.
     public static class Given
     {
         public static int Total(int[] counts) => System.Linq.Enumerable.Sum(counts);
@@ -53,12 +52,17 @@ namespace Game
         public static int Letter(char letter) => letter;
     }
 
+    public static class Shelf<T>
+    {
+        public static string Holds() => typeof(T).Name;
+    }
+
     public abstract class Thing
     {
         public abstract void Think();
     }
 
-    // The same layout as in `csharp.zig`, after the object header
+    // Must match `csharp.zig` after the object header
     [StructLayout(LayoutKind.Explicit)]
     public class Player
     {
@@ -141,7 +145,7 @@ namespace Game
         public override string get_Name() => "the boss";
     }
 
-    /// What the game does itself, for hooks to be in the way of.
+    /// The game's own calls, for hooks to catch.
     public static class Round
     {
         /// How many of `times` heals gave `wanted`.
@@ -198,7 +202,7 @@ namespace UnityEngine
 
         public static void setLayer(int layer, float scale) => Assembly_CSharp_BindingsFunctionPointers._functionPtrs->setLayer_method_ptr(layer, scale);
 
-        // Its IL doesn't name its field, so it's found by name
+        // The IL doesn't name the field, so it's found by name
         public static int get_frameCount() => (int)Assembly_CSharp_BindingsFunctionPointers.FrameCount();
     }
 }

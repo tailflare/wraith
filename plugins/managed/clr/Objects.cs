@@ -1,4 +1,4 @@
-// Objects by address for native code. Each stays pinned until 64 more have been returned, so the caller has time to hold it.
+// Objects by address for native code. Each stays pinned until 64 more were returned, so the caller has time to hold it.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -32,7 +32,7 @@ static unsafe class Objects
 
     public static void Release(nuint handle) => PinnedGCHandle<object?>.FromIntPtr((nint)handle).Dispose();
 
-    /// Overlays a boxed value, whose bytes come right after its `MethodTable`.
+    /// Overlays a boxed value, to reach the bytes after its `MethodTable`.
     sealed class Boxed
     {
 #pragma warning disable CS0649
@@ -59,7 +59,7 @@ static unsafe class Objects
 
     static object Pointer(Type t, nuint at) => System.Reflection.Pointer.Box((void*)at, t);
 
-    /// Puts `value` back where a `ref t` was read from.
+    /// Writes `value` back to where a `ref t` was read from.
     public static void Write(Type t, nuint at, object? value)
     {
         if (at == 0) return;

@@ -1,5 +1,3 @@
-//! The plugin's log, formatted.
-
 const std = @import("std");
 const rt = @import("skry_rt_zig");
 const sdk = @import("root.zig");
@@ -11,7 +9,6 @@ pub fn write(level: W.Level, comptime format: []const u8, args: anytype) void {
     sdk.api.log().write(level, text);
 }
 
-/// Why a call of Wraith's failed, else the error's name.
 pub fn explain(err: anyerror) []const u8 {
     const said = rt.explanation(sdk.api.runtime(), err);
     return if (said.len > 0) said else @errorName(err);

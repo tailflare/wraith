@@ -1,4 +1,4 @@
-//! Converts Wraith's values to and from Lua. An async call yields its coroutine, or parks its task, and returns the value.
+//! Values to and from Lua. An async call yields its coroutine, or parks its task, and returns the value.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -16,7 +16,7 @@ const Fail = script.Fail;
 const Object = script.Object;
 const State = *c.lua_State;
 
-/// Lua for `shared_script`. Values are stack indices, each pushed on top.
+/// Lua for `shared_script`. Values are stack indexes, each pushed on top.
 pub const Lang = struct {
     pub const name = "Lua";
     pub const list_name = "a table";
@@ -27,10 +27,10 @@ pub const Lang = struct {
     /// A registry ref.
     pub const Held = c_int;
 
-    /// Where the arguments start.
+    /// The index of the first argument.
     pub const Args = c_int;
 
-    /// How many values it returns.
+    /// How many values are returned.
     pub const Ret = c_int;
 
     pub const Result = c_int;
@@ -49,7 +49,7 @@ pub const Lang = struct {
     pub const hookObject = hooks.hookObject;
     pub const viewAt = game.viewAt;
 
-    /// The struct or trait itself, like `Example.Weather`.
+    /// Like `Example.Weather`.
     pub fn typeAt(L: On, at: c_int) ?script.DeclId {
         const known = game.knownAt(L, at) orelse return null;
         return if (known == .type) known.type else null;
@@ -77,12 +77,11 @@ pub const Lang = struct {
     pub const rawIn = typed.rawIn;
     pub const namesIn = typed.namesIn;
 
-    /// Null for one it isn't called by, as Lua waits in place.
+    /// Null for async versions, as Lua waits in the plain call.
     pub fn methodName(_: *const Core, m: script.Method) ?[]const u8 {
         return if (m.method.async_of != null) null else m.method.name;
     }
 
-    /// Whether what it calls can yield its coroutine.
     pub fn canYield(cx: *Call) bool {
         return runs.yieldable(cx) != null;
     }
@@ -91,7 +90,7 @@ pub const Lang = struct {
         Engine.of(core).enter();
     }
 
-    /// For what ends some of it: Lua that runs on hands it over anyway.
+    /// For ending part of a script. Running Lua hands over the lock by itself.
     pub const enterOver = enter;
 
     pub fn leave(core: *Core) void {
@@ -104,7 +103,7 @@ pub const Lang = struct {
         Engine.of(core).enter();
     }
 
-    /// Waits for the promise at `promise` without the lock, and returns its result.
+    /// With the lock released. Returns the promise's result.
     pub fn awaited(cx: *Call, what: []const u8, inner: ?script.TypeId, promise: *const anyopaque) Fail!c_int {
         const p: *const script.AnyPromise = @ptrCast(@alignCast(promise));
         if (p.table == null) return cx.fail("{s}: out of memory", .{what});
@@ -152,7 +151,7 @@ pub const Lang = struct {
         return top(L);
     }
 
-    /// The item's on top.
+    /// The item is on top of the stack.
     pub fn listPut(L: On, l: c_int, i: usize, _: c_int) void {
         c.lua_rawseti(L, l, @intCast(i + 1));
     }
@@ -185,7 +184,7 @@ pub const Lang = struct {
         return top(L);
     }
 
-    /// It's on top.
+    /// Already on top.
     pub fn ret(_: On, v: ?c_int) c_int {
         return @intFromBool(v != null);
     }
@@ -219,7 +218,7 @@ pub const Lang = struct {
     pub fn toText(L: On, at: c_int, a: std.mem.Allocator) error{OutOfMemory}!?[:0]const u8 {
         const kind = c.lua_type(L, at);
         if (kind != c.LUA_TSTRING and kind != c.LUA_TNUMBER) return null;
-        // A copy, as a number's turned into text where it is
+        // A copy, as Lua converts a number to text in place
         c.lua_pushvalue(L, at);
         defer c.lua_settop(L, -2);
         return try a.dupeSentinel(u8, textAt(L, -1), 0);
@@ -249,7 +248,6 @@ pub const Lang = struct {
         return top(L);
     }
 
-    /// Pops the last value made.
     pub fn drop(L: On, _: c_int) void {
         c.lua_settop(L, -2);
     }
@@ -281,26 +279,24 @@ pub const S = script.Script(Lang);
 pub const Core = S.Core;
 pub const Call = S.Call;
 
-/// In each object's metatable, by address.
+/// In every object's metatable, by address, to mark it as Wraith's.
 const object_mark: u8 = 0;
 
 pub fn upvalue(i: c_int) c_int {
     return c.LUA_REGISTRYINDEX - i;
 }
 
-/// The string at `at`.
 pub fn textAt(L: State, at: c_int) []const u8 {
     var len: usize = 0;
     const p = c.lua_tolstring(L, at, &len) orelse return "";
     return p[0..len];
 }
 
-/// The top of the stack as text, for an error.
 pub fn topText(L: State) []const u8 {
     return if (c.lua_type(L, -1) == c.LUA_TSTRING) textAt(L, -1) else "an error with no text";
 }
 
-/// Pushes `key` of table `at`, or nil if that fails. Uses a protected call, as metatables can throw.
+/// Nil if that fails. Uses a protected call, as metatables can throw.
 pub fn field(L: State, at: c_int, key: [*:0]const u8) void {
     const abs = c.lua_absindex(L, at);
     c.luaL_checkstack(L, 8, null);
@@ -322,7 +318,7 @@ fn getField(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// A message handler: the error as text, with its stack. One by name is held for `thrownError`.
+/// A message handler: the error as text with its stack. Saves named errors for `thrownError`.
 pub fn traced(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     if (isError(L, 1)) {
@@ -336,7 +332,7 @@ pub fn traced(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// The error at 1 as text. One by name thrown by Lua's own code has no `__tostring`.
+/// The error at 1 as text. A named one from Lua code may have no `__tostring`.
 pub fn describe(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     if (isError(L, 1) and c.luaL_getmetafield(L, 1, "__tostring") == c.LUA_TNIL) return errorText(L);
@@ -344,7 +340,7 @@ pub fn describe(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// `source` as a function on top, named `file` in errors, or why not.
+/// Pushes `source` as a function, named `file` in errors. False with the error on top.
 pub fn compile(L: State, file: []const u8, source: []const u8) bool {
     _ = c.lua_pushlstring(L, "@", 1);
     _ = c.lua_pushlstring(L, file.ptr, file.len);
@@ -355,7 +351,7 @@ pub fn compile(L: State, file: []const u8, source: []const u8) bool {
     return status == c.LUA_OK;
 }
 
-/// `wraith`, each namespace the script sees, `print` and `require`.
+/// `wraith`, the script's namespaces, `print` and `require`.
 pub fn install(L: State, e: *Engine) void {
     const core = &e.core;
     game.install(L, core);
@@ -383,20 +379,20 @@ pub fn guarded(L: State, comptime run: anytype, args: anytype) c_int {
             pushError(L, r);
             core.end(&cx);
             return c.lua_error(L);
-        };
+        }
         const text = if (err == error.Raise) cx.message else "out of memory";
         c.luaL_where(L, 1);
         _ = c.lua_pushlstring(L, text.ptr, text.len);
         c.lua_concat(L, 2);
         core.end(&cx);
-        // We have nothing left to clean up when it unwinds
+        // Nothing is left to clean up when this unwinds
         return c.lua_error(L);
     };
     core.end(&cx);
     return if (given == runs.yielding) runs.yieldNow(L) else given;
 }
 
-/// Raises that its task was cancelled.
+/// The task was cancelled.
 pub fn cancel(L: State) c_int {
     pushError(L, .{ .in = "its task", .err = script.cancelled, .said = "" });
     return c.lua_error(L);
@@ -409,7 +405,7 @@ pub fn isCancelled(L: State, at: c_int) bool {
     return std.mem.eql(u8, textAt(L, -1), script.cancelled);
 }
 
-/// An error by name, like `{ error = "NotFound", message = "no apple", where = "main.lua:3: Example.find" }`.
+/// Like `{ error = "NotFound", message = "no apple", where = "main.lua:3: Example.find" }`.
 fn pushError(L: State, r: script.Raised) void {
     c.lua_createtable(L, 0, 3);
     _ = c.lua_pushlstring(L, r.err.ptr, r.err.len);
@@ -425,11 +421,11 @@ fn pushError(L: State, r: script.Raised) void {
     _ = c.lua_setmetatable(L, -2);
 }
 
-/// Marks the metatable of errors, and holds the last one thrown in a call from native code.
+/// Registry keys, by address: the errors' metatable, and the last one thrown in a call from native code.
 var error_mark: u8 = 0;
 var thrown_mark: u8 = 0;
 
-/// `where: error: message`, as Lua's own errors read.
+/// `where: error: message`, like Lua's own errors.
 fn errorText(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     _ = c.lua_getfield(L, 1, "where");
@@ -450,21 +446,21 @@ fn errorText(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// Whether the value at `at` is an error by name: a table with a text `error`.
+/// A table with a string `error`.
 fn isError(L: State, at: c_int) bool {
     if (c.lua_type(L, at) != c.LUA_TTABLE) return false;
     defer c.lua_settop(L, -2);
     return c.lua_getfield(L, at, "error") == c.LUA_TSTRING;
 }
 
-/// The error by name thrown since `forgetThrown`, with what it says, in `a`.
+/// Since `forgetThrown`, in `a`.
 pub fn thrownError(L: State, a: std.mem.Allocator) ?script.Named {
     _ = c.lua_rawgetp(L, c.LUA_REGISTRYINDEX, &thrown_mark);
     defer c.lua_settop(L, -2);
     return namedError(L, -1, a);
 }
 
-/// The error by name at `at`, with what it says, in `a`.
+/// Includes its message. In `a`.
 pub fn namedError(L: State, at: c_int, a: std.mem.Allocator) ?script.Named {
     if (!isError(L, at)) return null;
     const abs = c.lua_absindex(L, at);
@@ -481,7 +477,7 @@ pub fn forgetThrown(L: State) void {
     c.lua_rawsetp(L, c.LUA_REGISTRYINDEX, &thrown_mark);
 }
 
-/// The metatable for objects of `t`, with a trait's functions, made once.
+/// The metatable for objects of type `t`. Made once.
 fn pushMeta(L: State, t: Object.Type) void {
     const core = &Engine.extra(L).*.core;
     const key: *const anyopaque = switch (t) {
@@ -516,7 +512,7 @@ fn pushMethods(L: State, core: *Core, d: script.DeclId) void {
     const a = core.arena.allocator();
     const methods = script.methodsOf(a, core.unit, d, core.variant) catch &.{};
     c.lua_createtable(L, 0, @intCast(methods.len));
-    // Its own last, over its bases'
+    // Its own go last, over its bases'
     var i = methods.len;
     while (i > 0) {
         i -= 1;
@@ -581,7 +577,6 @@ fn callMethod(state: ?*c.lua_State) callconv(.c) c_int {
     }.run, .{ m, d });
 }
 
-/// `f(...)` for a function of Wraith's or another plugin's.
 fn callFunction(state: ?*c.lua_State) callconv(.c) c_int {
     return guarded(state.?, struct {
         fn run(cx: *Call) Fail!c_int {
@@ -590,7 +585,7 @@ fn callFunction(state: ?*c.lua_State) callconv(.c) c_int {
     }.run, .{});
 }
 
-/// Its arguments to the log, as info.
+/// Logs as info.
 fn print(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const n = c.lua_gettop(L);

@@ -13,23 +13,23 @@ const Allocator = std.mem.Allocator;
 /// For lists that aren't part of a result.
 pub const gpa = usage.heap.named("lists");
 
-/// One of any type, as every one has the same table.
+/// A list of any type, as they all share one table.
 pub const Any = wraith.Wraith.Collections.List(Skry.AnyValue);
 
-/// The alignment of every list's items, so only their size matters.
+/// Alignment of every list's items, so only their size matters.
 pub const alignment: std.mem.Alignment = .@"16";
 
 pub const List = struct {
     a: Allocator,
 
-    /// Each item's.
+    /// Bytes per item.
     size: usize,
 
     ptr: ?[*]u8 = null,
     len: usize = 0,
     capacity: usize = 0,
 
-    /// Someone reads it, so it's not to change.
+    /// Being read, so it can't change.
     is_shut: bool = false,
 
     pub fn object(l: *List) Any {
@@ -47,7 +47,7 @@ pub const List = struct {
     pub fn resize(l: *List, n: usize) error{ OutOfMemory, Shut }!void {
         if (l.is_shut) return error.Shut;
         if (n > l.capacity) {
-            // As many as are asked for at first, as most stay as long as they start
+            // Exact at first, as most lists never grow
             const capacity = if (l.capacity == 0) n else @max(n, l.capacity +| l.capacity / 2);
             const all = std.math.mul(usize, capacity, l.size) catch return error.OutOfMemory;
             const was = l.room();
@@ -69,7 +69,7 @@ pub const List = struct {
         @memcpy(l.ptr.?[at..][0..l.size], item[0..l.size]);
     }
 
-    /// Frees its memory. Don't use it after.
+    /// The list can't be used after.
     fn free(l: *const List) void {
         const was = l.room();
         if (was.len > 0) l.a.rawFree(was, alignment, @returnAddress());
@@ -110,11 +110,10 @@ pub const List = struct {
     }
 };
 
-/// A list in a struct's field.
 pub const Field = struct {
     offset: usize,
 
-    /// Of each of its items, which are plain.
+    /// Of one item, which is plain data.
     size: usize,
 
     pub fn in(f: Field, x: [*]u8) *Any {
@@ -122,7 +121,6 @@ pub const Field = struct {
     }
 };
 
-/// The item type of `t`, if it's a list.
 pub fn itemOf(u: *const Unit, t: Unit.TypeId) ?Unit.TypeId {
     return switch (u.resolved(t)) {
         .decl => |d| itemOfDecl(u, u.decl(d)),
@@ -136,14 +134,13 @@ pub fn itemOfDecl(u: *const Unit, d: *const Unit.Decl) ?Unit.TypeId {
     return instance.args[0].type;
 }
 
-/// How many items `x` has, or null if it isn't a list.
 pub fn lenOf(x: dyn.Value) ?usize {
     if (itemOf(x.unit, x.type) == null) return null;
     const l: *const Any = @ptrCast(@alignCast(x.ptr));
     return if (l.table == null) 0 else l.items().len;
 }
 
-/// Item `i` of `x`, in place. Null if it isn't a list or is too short.
+/// In place. Null if `x` isn't a list or is too short.
 pub fn elementOf(x: dyn.Value, i: u64) ?dyn.Value {
     const item = itemOf(x.unit, x.type) orelse return null;
     if (i >= lenOf(x).?) return null;
@@ -169,7 +166,7 @@ pub const Rooms = struct {
         r.all.clearRetainingCapacity();
     }
 
-    /// For `n` values with `fields`, never fewer than there were.
+    /// Makes room for `n` values with `fields`. Never shrinks.
     pub fn fit(r: *Rooms, a: Allocator, fields: []const Field, n: usize) error{OutOfMemory}!void {
         if (!r.isFor(fields)) {
             r.clear();
@@ -196,7 +193,7 @@ pub const Rooms = struct {
         }
     }
 
-    /// Puts our lists back, in case the caller replaced them.
+    /// Puts our lists back if the caller replaced them.
     pub fn shut(r: *const Rooms, i: usize, fields: []const Field, x: [*]u8) void {
         for (fields, r.all.items[i * r.each ..][0..r.each]) |f, *l| {
             l.is_shut = true;
@@ -205,7 +202,7 @@ pub const Rooms = struct {
     }
 };
 
-/// Copies the lists in `x`, which are Wraith's, into `a`, which is freed all at once.
+/// Copies Wraith's lists into `a`, which is freed at once.
 pub fn copy(a: Allocator, fields: []const Field, x: [*]u8) error{OutOfMemory}!void {
     for (fields) |f| {
         const at = f.in(x);

@@ -1,11 +1,9 @@
-//! A runtime's exports, found by name.
-
 const std = @import("std");
 const W = @import("wraith").Wraith;
 
 pub const LoadError = error{ NoModule, MissingExport };
 
-/// Loads `Api`'s exports from `module`, named `prefix` plus the field. Sets `missing` to the first one not found. Optional ones are only in some versions.
+/// Exports are named `prefix` plus the field name. Sets `missing` to the first required one not found. Optional ones are only in some versions.
 pub fn load(comptime Api: type, memory: W.Memory, comptime prefix: []const u8, module: []const u8, missing: *[]const u8) LoadError!Api {
     _ = memory.module(module) catch return error.NoModule;
     var api: Api = undefined;

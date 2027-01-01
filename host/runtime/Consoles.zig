@@ -1,4 +1,4 @@
-//! Consoles: scripts with no code except what's typed. Each has a task and sees the project's Skry.
+//! Consoles: scripts with only typed code. Each has a task and sees the project's Skry.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -22,13 +22,11 @@ plugins: *Plugins,
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(*Console) = .empty,
 
-/// No more are opened.
 closed: bool = false,
 
 const Console = struct {
     consoles: *Consoles,
 
-    /// It has a reference to it.
     session: *Session,
 
     arena: std.heap.ArenaAllocator,
@@ -57,7 +55,6 @@ const Console = struct {
         c.script = s;
     }
 
-    /// Its task.
     fn run(c: *Console) void {
         const s = c.consoles;
         var why: []const u8 = "it's stopped";
@@ -122,7 +119,6 @@ pub fn deinit(s: *Consoles) void {
     s.all.deinit(gpa);
 }
 
-/// One in `language` for `session`. False if nothing runs that.
 pub fn open(s: *Consoles, session: *Session, language: []const u8) error{OutOfMemory}!bool {
     const p = s.plugins;
     if (!p.runs(language)) return false;
@@ -141,7 +137,7 @@ pub fn open(s: *Consoles, session: *Session, language: []const u8) error{OutOfMe
         return false;
     }
     try s.all.ensureUnusedCapacity(gpa, 1);
-    // The same ones again, as what each used stays counted under its id
+    // Reused, as usage stays counted under each id
     var number: usize = 1;
     const id = while (true) : (number += 1) {
         const id = try std.fmt.allocPrint(a, "{s}-console-{d}", .{ name, number });
@@ -164,17 +160,16 @@ fn named(s: *const Consoles, id: []const u8) ?*Console {
     return null;
 }
 
-/// Its session's done with it.
 pub fn end(s: *Consoles, session: *const Session) void {
     s.lock.lock();
     defer s.lock.unlock();
     for (s.all.items) |c| if (c.session == session and !c.done) {
         c.told = true;
         c.bell.ring();
-    };
+    }
 }
 
-/// The one called `id`, whoever's on it. False with none.
+/// Whoever uses it. False if there is none.
 pub fn endNamed(s: *Consoles, id: []const u8) bool {
     s.lock.lock();
     defer s.lock.unlock();
@@ -184,7 +179,7 @@ pub fn endNamed(s: *Consoles, id: []const u8) bool {
     return true;
 }
 
-/// Ends them all for good. Parks until they're gone.
+/// For good. Parks until they're gone.
 pub fn endAll(s: *Consoles) void {
     {
         s.lock.lock();
@@ -225,7 +220,6 @@ pub fn sweep(s: *Consoles) void {
     }
 }
 
-/// Whether any's still starting or ending.
 pub fn areMoving(s: *Consoles) bool {
     s.lock.lock();
     defer s.lock.unlock();
@@ -233,14 +227,13 @@ pub fn areMoving(s: *Consoles) bool {
     return false;
 }
 
-/// What runs their languages may have come or be going.
+/// Call when what runs their languages may have come or be going.
 pub fn ringAll(s: *Consoles) void {
     s.lock.lock();
     defer s.lock.unlock();
     for (s.all.items) |c| c.bell.ring();
 }
 
-/// Attaches `session` to the console `id`.
 pub fn attach(s: *Consoles, session: *Session, id: []const u8) ?bool {
     s.lock.lock();
     defer s.lock.unlock();
@@ -248,7 +241,7 @@ pub fn attach(s: *Consoles, session: *Session, id: []const u8) ?bool {
     return session.join(c.script orelse return false);
 }
 
-/// Every console, in `a`.
+/// In `a`.
 pub fn list(s: *Consoles, a: Allocator, out: *std.ArrayList(W.ScriptInfo)) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();

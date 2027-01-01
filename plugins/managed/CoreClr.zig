@@ -1,4 +1,4 @@
-//! CoreCLR, .NET's own runtime. It has no native API for this, so a C# helper in `clr/` does the work. Types, fields and methods are the runtime's handles, and a class and its type are the same.
+//! CoreCLR. It has no native API for this, so a C# helper in `clr/` does the work. Types, fields and methods are the runtime's handles, and a class and its type are the same.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -30,7 +30,7 @@ const word = @sizeOf(usize);
 pub const kind: W.ManagedKind = .coreclr;
 pub const modules = [_][]const u8{clr.fxr.coreclr_name};
 
-/// An object's first word is its `MethodTable`, which is its type's handle.
+/// An object's first word is its `MethodTable`, also its type's handle.
 pub const header_is_vtable = false;
 
 pub const layout: t.Layout = .{ .header = word, .count = word, .first = 2 * word };
@@ -40,20 +40,20 @@ shared: *Shared,
 
 const CoreClr = @This();
 
-/// Once, as a backend's copied about.
+/// Shared by copies of the backend.
 const Shared = struct {
     gpa: Allocator,
     memory: W.Memory,
     id: u32,
     doors: Doors,
 
-    /// For the rest.
+    /// Guards the fields below.
     lock: os.sync.Mutex = .{},
     threads: std.ArrayList(*Facts) = .empty,
     label: [64]u8 = undefined,
 };
 
-/// The helper's answers in this call, as each is only valid until the next question.
+/// The helper's answers in this call, copied as each is only valid until the next.
 const Facts = struct {
     arena: std.heap.ArenaAllocator,
     thread: u32,
@@ -73,12 +73,12 @@ const Facts = struct {
     }
 };
 
-/// This thread's, in the one of that id.
+/// This thread's, for the runtime with id `here_id`.
 threadlocal var here: ?*Facts = null;
 threadlocal var here_id: u32 = 0;
 var last_id: os.atomic.Value(u32) = .init(0);
 
-/// Over the helper in the game's, which `Dotnet` gives.
+/// `reflector` is the helper in .NET, from `Dotnet`.
 pub fn init(gpa: Allocator, api: W.Api, reflector: H.Reflector) error{OutOfMemory}!CoreClr {
     const s = try gpa.create(Shared);
     s.* = .{ .gpa = gpa, .memory = api.memory(), .id = last_id.fetchAdd(1, .monotonic) + 1, .doors = .{ .gpa = gpa, .memory = api.memory(), .code = api.code(), .reflector = reflector } };
@@ -96,12 +96,15 @@ pub fn deinit(m: *const CoreClr) void {
     s.gpa.destroy(s);
 }
 
+/// CoreCLR compiles any type arguments when needed.
+pub const fills_generics = true;
+
 /// Like `.NET 10.0.1`.
 pub fn label(m: *const CoreClr) []const u8 {
     return std.fmt.bufPrint(&m.shared.label, ".NET {s}", .{m.reflector.version()}) catch ".NET";
 }
 
-/// Puts doors where methods have been compiled again. True while there are any to watch.
+/// Updates hooks on methods compiled again. True while there are any to watch.
 pub fn watch(m: *const CoreClr) bool {
     return m.shared.doors.watch();
 }
@@ -115,7 +118,7 @@ pub fn attachedHere(m: *const CoreClr) bool {
     return here_id == m.shared.id and here.?.in;
 }
 
-/// Calling in registers the thread with .NET, so this only starts what it needs.
+/// Calling in registers the thread with .NET, so this only sets up its `Facts`.
 pub fn attach(m: *const CoreClr) ?*Thread {
     const f = m.factsHere() catch return null;
     f.reset();
@@ -131,7 +134,7 @@ fn factsHere(m: *const CoreClr) error{OutOfMemory}!*Facts {
     const id = os.thread.currentId();
     s.lock.lock();
     defer s.lock.unlock();
-    // If its thread has ended, the next one with that id takes it
+    // A new thread can have an ended one's id
     for (s.threads.items) |f| if (f.thread == id) return f;
     try s.threads.ensureUnusedCapacity(s.gpa, 1);
     const f = try s.gpa.create(Facts);
@@ -146,7 +149,7 @@ pub fn detach(_: *const CoreClr, _: *Thread) void {
 
 // Facts
 
-/// The result of `get` for `id`, asked for once per call.
+/// The result of `get`, asked once per call.
 fn list(m: *const CoreClr, comptime T: type, map: *std.hash_map.Auto(usize, []const T), id: usize, comptime get: anytype) []const T {
     const a = m.facts().arena.allocator();
     if (map.get(id)) |x| return x;
@@ -168,7 +171,7 @@ fn typeOf(m: *const CoreClr, handle: ?*const anyopaque) *const H.Type {
 
 const none = std.mem.zeroes(H.Type);
 
-/// `ty`, or what it's a `ref` to.
+/// `ty`, or the type it's a `ref` to.
 fn under(m: *const CoreClr, ty: *Type) *Type {
     const x = m.typeOf(ty);
     return if (kindIn(x) == .byref) at(Type, x.of) orelse ty else ty;
@@ -213,7 +216,7 @@ fn at(comptime T: type, id: usize) ?*T {
     return if (id == 0) null else @ptrFromInt(id);
 }
 
-/// The next of `all`, counted in `iter`.
+/// Counted in `iter`.
 fn next(comptime T: type, all: anytype, iter: Iter) ?*T {
     const i = @intFromPtr(iter.*);
     if (i == all.len) return null;
@@ -221,7 +224,7 @@ fn next(comptime T: type, all: anytype, iter: Iter) ?*T {
     return at(T, if (@TypeOf(all[i]) == usize) all[i] else all[i].id);
 }
 
-// Assemblies, each its one image
+// Assemblies, with one image each
 
 fn assembliesOf(m: *const CoreClr) error{OutOfMemory}![]const H.Assembly {
     const f = m.facts();
@@ -251,12 +254,12 @@ pub fn imageName(m: *const CoreClr, i: *Image) []const u8 {
     return if (m.imageOf(i)) |x| x.name.slice() else "";
 }
 
-/// The value at `classMark` in every class of `i`.
+/// `classMark`'s value for every class in `i`.
 pub fn imageMark(m: *const CoreClr, i: *Image) ?usize {
     return if (m.imageOf(i)) |x| x.module else null;
 }
 
-/// A `MethodTable`'s module, in the same place since .NET 9. Readable even if it isn't one.
+/// The `MethodTable`'s module, in the same place since .NET 9. Safe with any address.
 pub fn classMark(m: *const CoreClr, c: *Class) ?usize {
     return m.shared.memory.readPointer(@intFromPtr(c) + 0x10 + word) catch null;
 }
@@ -299,12 +302,12 @@ pub fn nextNested(m: *const CoreClr, c: *Class, iter: Iter) ?*Class {
     return next(Class, m.list(usize, &m.facts().nested, @intFromPtr(c), H.Reflector.nested), iter);
 }
 
-/// Whether a `c` can be given where a `to` is wanted.
+/// True if a `c` can be used as a `to`.
 pub fn isAssignable(m: *const CoreClr, to: *Class, c: *Class) bool {
     return m.reflector.isAssignable(@intFromPtr(to), @intFromPtr(c));
 }
 
-/// Whether it's one like `List<T>`, with no types given.
+/// Generic without type arguments, like `List<T>`.
 pub fn isOpen(m: *const CoreClr, c: *Class) bool {
     return m.typeOf(c).isOpen;
 }
@@ -342,7 +345,6 @@ pub fn typeClass(m: *const CoreClr, ty: *Type) ?*Class {
     return @ptrCast(m.under(ty));
 }
 
-/// The element type of array type `ty`.
 pub fn elementType(m: *const CoreClr, ty: *Type) ?*Type {
     return at(Type, m.typeOf(m.under(ty)).of);
 }
@@ -375,13 +377,13 @@ pub fn fieldFlags(m: *const CoreClr, f: *Field) u32 {
     return m.fieldOf(f).flags;
 }
 
-/// Where static `f` is, once its class's static constructor has run.
+/// Runs the class's static constructor first.
 pub fn staticAt(m: *const CoreClr, _: *Class, f: *Field) ?usize {
     const there = m.reflector.place(@intFromPtr(f));
     return if (there == 0) null else there;
 }
 
-/// A const's or static's value into `out`. A const's comes from its metadata.
+/// Consts come from metadata.
 pub fn staticValue(m: *const CoreClr, c: *Class, f: *Field, out: *anyopaque) bool {
     const to: *align(1) u64 = @ptrCast(out);
     if (m.fieldFlags(f) & t.field_literal != 0) {
@@ -393,7 +395,7 @@ pub fn staticValue(m: *const CoreClr, c: *Class, f: *Field, out: *anyopaque) boo
     return true;
 }
 
-/// False for one that can't be, like a `readonly`.
+/// False if it can't be set, like a `readonly`.
 pub fn setStaticValue(m: *const CoreClr, _: *Class, f: *Field, value: ?*anyopaque) bool {
     return m.reflector.set(@intFromPtr(f), 0, @intFromPtr(value));
 }
@@ -406,7 +408,7 @@ pub fn setValue(m: *const CoreClr, o: *Object, f: *Field, value: ?*anyopaque) bo
     return m.reflector.set(@intFromPtr(f), @intFromPtr(o), @intFromPtr(value));
 }
 
-/// Copies the value of `f` at `from`.
+/// From address `from`.
 fn copy(m: *const CoreClr, f: *Field, from: usize, out: *anyopaque) void {
     const x = m.typeOf(@ptrFromInt(m.fieldOf(f).type));
     const size = if (x.isValue) x.size - word else word;
@@ -446,7 +448,7 @@ pub fn methodFlags(m: *const CoreClr, method: *Method) u32 {
     return m.methodOf(method).flags;
 }
 
-/// Whether its code's in the engine, which Unity has a table of as none's `extern`.
+/// In the engine. Unity lists those in a table, as none are `extern`.
 pub fn isInternal(m: *const CoreClr, method: *Method) bool {
     return m.reflector.internal(@intFromPtr(method)) != 0;
 }
@@ -469,7 +471,7 @@ pub fn returnType(m: *const CoreClr, method: *Method) ?*Type {
     return at(Type, m.methodOf(method).gives);
 }
 
-/// Its current code. .NET compiles it again after enough calls.
+/// .NET compiles it again after enough calls.
 pub fn methodCode(m: *const CoreClr, method: *Method) ?usize {
     const stub = m.reflector.code(@intFromPtr(method));
     return if (stub == 0) null else m.shared.doors.follow(stub);
@@ -480,7 +482,7 @@ pub fn internalCode(m: *const CoreClr, _: Allocator, method: *Method) error{OutO
     return if (there == 0) null else there;
 }
 
-/// Where to hook it, as its own code can't be. Null with `why`.
+/// The address to hook, as the method's own code can't be. Null with `why`.
 pub fn entry(m: *const CoreClr, method: *Method, why: *[]const u8) ?usize {
     return m.shared.doors.entry(@intFromPtr(method), why);
 }
@@ -488,7 +490,7 @@ pub fn entry(m: *const CoreClr, method: *Method, why: *[]const u8) ?usize {
 // Objects
 
 pub fn objectClass(_: *const CoreClr, o: *Object) ?*Class {
-    // Its low bits are the collector's
+    // The garbage collector uses the low bits
     return at(Class, @as(*const usize, @ptrCast(@alignCast(o))).* & ~@as(usize, word - 1));
 }
 
@@ -500,17 +502,17 @@ pub fn unbox(_: *const CoreClr, o: *Object) ?*anyopaque {
     return @ptrFromInt(@intFromPtr(o) + word);
 }
 
-/// Not constructed: its `.ctor` is called next.
+/// Call `.ctor` next.
 pub fn newObject(m: *const CoreClr, c: *Class) ?*Object {
     return at(Object, m.reflector.create(@intFromPtr(c)));
 }
 
-/// Of `n` `c`s, each zero.
+/// Zeroed.
 pub fn newArray(m: *const CoreClr, c: *Class, n: usize) ?*Object {
     return at(Object, m.reflector.createArray(@intFromPtr(c), std.math.cast(u32, n) orelse return null));
 }
 
-/// The `i`th of array `o`, of `c`s: `value` is where a value's bytes are, or the object itself.
+/// `value` points to a value's bytes, or is the object itself.
 pub fn setItem(m: *const CoreClr, o: *Object, i: usize, _: *Class, value: ?*anyopaque) bool {
     return m.reflector.setItem(@intFromPtr(o), @intCast(i), @intFromPtr(value));
 }
@@ -532,7 +534,7 @@ pub fn invoke(m: *const CoreClr, method: *Method, this: ?*anyopaque, args: ?[*]c
     return at(Object, result);
 }
 
-/// A handle on `o` that keeps it where it is.
+/// Keeps `o` from moving.
 pub fn pin(m: *const CoreClr, o: *Object) usize {
     return m.reflector.hold(@intFromPtr(o));
 }
@@ -545,7 +547,7 @@ pub fn freeHandle(m: *const CoreClr, handle: usize) void {
     m.reflector.release(handle);
 }
 
-/// What one of the game's own GC handles has.
+/// What one of the game's GC handles holds.
 pub fn gcTarget(m: *const CoreClr, handle: usize) ?*Object {
     return at(Object, m.reflector.gcTarget(handle));
 }

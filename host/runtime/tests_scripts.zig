@@ -1,4 +1,4 @@
-//! Tests plugins in script languages: the same fake in each, and errors.
+//! Plugins in script languages: the same fake in each, and errors.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -11,13 +11,12 @@ const drawing = @import("graphics/tests.zig");
 
 const languages = .{ "lua", "js" };
 
-/// Loads a plugin in script `language`, with the `.skry` in `skry`.
 pub fn script(h: *Harness, comptime language: []const u8, skry: ?[]const u8) ![]const u8 {
     return h.folder(language ++ "-script", "example." ++ language, "title: \"Example\", wrs: { \"main." ++ language ++ "\" }", skry);
 }
 
 test "plugins in script languages, run by the plugin that runs each" {
-    // One after the other, as the oracle's statics are both's
+    // One at a time, as they share the oracle's statics
     inline for (languages) |language| try expectWhole(language);
 }
 
@@ -45,7 +44,6 @@ fn expectWhole(comptime language: []const u8) !void {
     const id = "example." ++ language;
     try testing.expectEqual(.running, plugins.named(id).?.state);
     try testing.expectEqual(.skipped, plugins.named("example.other").?.state);
-    // Running since its first wait
     try h.heard("worked");
     drawing.drawFrames(&h.display.graphics);
     try drawing.drawTillHopped(&h.display.graphics, &h.log, id);
@@ -53,7 +51,7 @@ fn expectWhole(comptime language: []const u8) !void {
     plugins.idle();
     try testing.expectEqual(.stopped, plugins.named(id).?.state);
 
-    // The one error is a function the oracle called back, with nobody but the log to tell
+    // One error is from a callback, which can only be logged
     var said: std.ArrayList(u8) = .empty;
     var errors: usize = 0;
     var entries = h.log.entries.iterator();
@@ -71,19 +69,18 @@ fn expectWhole(comptime language: []const u8) !void {
     try testing.expectEqual(1, errors);
 }
 
-/// A script's code in each language.
 const Code = struct { lua: []const u8, js: []const u8 };
 
 const Case = struct {
     main: Code,
 
-    /// Files it requires or imports, by name with no extension.
+    /// Files it requires or imports, by name without an extension.
     files: []const struct { []const u8, Code } = &.{},
 
-    /// Its `.skry`, if it's not empty.
+    /// Not written if empty.
     skry: []const u8 = "namespace Mine;\n",
 
-    /// What it is once it's started.
+    /// Its state after starting.
     state: Plugins.State = .failed,
 
     /// Text in an error it should log, if any.
@@ -150,7 +147,7 @@ test "a script that can't start says where and why" {
 test "JS modules import each other, again once one's failed, and while another's running" {
     const cases = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
         .{ "await import('./a')", "import { b } from './b'; export const a = 1; print('a saw ' + b);", "import { a } from './a'; export const b = 2;", "a saw 2" },
-        // What it loaded goes with it, so the second try's the same
+        // What it loaded is unloaded too, so the second try is the same
         .{ "for (const n of [1, 2]) await import('./a').catch((e) => print(n + ' ' + e.message));", "import './b'; import './gone';", "import './a';", "2 gone.js" },
         .{ "for (const n of [1, 2]) await import('./a').catch((e) => print(n + ' ' + e.message));", "import { c } from './b';", "export const b = 1;", "2 Could not find export 'c'" },
         .{
@@ -201,7 +198,7 @@ test "what a script plugin provides is had by one that depends on it, in any lan
         try h.heard("counted 2 5");
         plugins.stop();
         plugins.idle();
-    };
+    }
 }
 
 test "the project's code has what any plugin provides, and ends if that stops" {
@@ -244,9 +241,9 @@ test "the project's code has what any plugin provides, and ends if that stops" {
 
 test "a script's ended whatever it's doing" {
     const cases = [_]Case{
-        // In its main file, with nothing else to run
+        // In the main file, which blocks everything else
         .{ .main = .{ .lua = "print('looping') while true do end", .js = "print('looping'); while (true) {}" }, .state = .starting, .says = null },
-        // In a task, its `stop` run all the same. Only once the main file's done, as it holds up the rest
+        // In a task. `stop` still runs. Waits for the main file, which blocks the rest
         .{
             .main = .{
                 .lua = "local t, done = wraith:tasks(), false t:spawn(function() while not done do t:delay(1) end while true do end end) function stop() print('stopping now') end done = true",
@@ -255,7 +252,6 @@ test "a script's ended whatever it's doing" {
             .state = .running,
             .says = null,
         },
-        // Waiting
         .{
             .main = .{
                 .lua = "wraith:tasks():spawn(function() wraith:tasks():delay(600000) end)",
@@ -286,16 +282,15 @@ test "what runs scripts stops with none to run, and before one it's yet to run" 
         if (waiting) try plugins.read(io, try script(&h, language, null), .{});
         try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
         try plugins.start();
-        // Not moved on once it's running, so its script isn't started
+        // No `step` once it's running, so its script isn't started
         while (!plugins.running(plugins.named("wraith." ++ language).?)) os.thread.sleepMs(1);
         plugins.stop();
         plugins.idle();
         try testing.expectEqual(.stopped, plugins.named("wraith." ++ language).?.state);
         if (waiting) try testing.expectEqual(.skipped, plugins.named("example." ++ language).?.state);
-    };
+    }
 }
 
-/// Log lines from `id`, in order.
 fn saidBy(h: *Harness, id: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var entries = h.log.entries.iterator();
@@ -339,7 +334,7 @@ test "a plugin's scripts start in order in any language, share what's its own, t
     try tickTill(&h, "one ticks");
     try tickTill(&h, "two ticks");
 
-    // Each is there to run code in
+    // Each script is listed
     const a = h.arena.allocator();
     const listed = try plugins.listScripts(a);
     try testing.expectEqual(3, listed.len);
@@ -351,7 +346,7 @@ test "a plugin's scripts start in order in any language, share what's its own, t
     try testing.expect(std.mem.endsWith(u8, try saidBy(&h, e.id()), "three stops\ntwo stops\none stops\n"));
     try testing.expectEqual(0, (try plugins.listScripts(a)).len);
 
-    // Again, with the files' new contents
+    // Restarted with the files' new contents
     try h.write("many", "three.wrs", "namespace Three;\ncode lua { error('not three') }");
     try testing.expect(plugins.set(e.id(), true));
     plugins.idle();
@@ -400,7 +395,6 @@ fn expectMain(comptime language: []const u8, code: struct { main: []const u8, wo
     plugins.idle();
     try testing.expectEqualStrings("started\nafter\nafter stops\nstopped\n", try saidBy(&h, e.id()));
 
-    // One whose file gives none
     try h.write("moon", "src/plugin." ++ language, code.none);
     try testing.expect(plugins.set(e.id(), true));
     plugins.idle();
@@ -420,7 +414,7 @@ test "the project's scripts run with the game, one that can't holding up no othe
     try project.write("a.lua", "print('a ' .. require('./c').word .. ' ' .. Shared.much)\nfunction stop() print('a stops') end");
     try project.write("b.wrs", "namespace B;\ncode js { print(`b ${Shared.much}`); }");
     try project.write("c.lua", "return { word = 'c' }");
-    // It's after every plugin, so it can use any
+    // Runs after every plugin, so it can use them all
     try plugins.read(io, try h.folder("slow", "example.slow", "title: \"Slow\", wrs: { \"main.js\" }", null), .{});
     try h.write("slow", "main.js", "const until = Date.now() + 200; while (Date.now() < until) {} print('slow is up');");
     inline for (languages) |l| try plugins.read(io, try h.shipped(l, @field(fakes, l)), .{ .source = .builtin });

@@ -1,4 +1,4 @@
-//! `Wraith.Reservation`: the places a plugin's about to write, with its buffers and jumps, till it's dropped.
+//! `Wraith.Reservation`: places a plugin will write, with buffers and jumps, until dropped.
 
 const std = @import("std");
 const asm_ = @import("host_asm");
@@ -17,7 +17,7 @@ const Error = error{ OutOfReach, Failed };
 
 game: *Game,
 
-/// Guards `relays`.
+/// For `relays`.
 lock: os.sync.Mutex = .{},
 
 places: std.ArrayList(*claims.Claim) = .empty,
@@ -34,7 +34,7 @@ pub const Failure = struct {
     index: usize = 0,
 };
 
-/// Claims `places`, then finds room for `wanted`, which goes nowhere that's claimed.
+/// Claims `places`, then finds room for `wanted` around all claims.
 pub fn create(g: *Game, places: []const W.ReservedPlace, wanted: []const W.ReservedBuffer, failure: *Failure) !*Reservation {
     const r = try g.a.create(Reservation);
     r.* = .{ .game = g };
@@ -97,7 +97,7 @@ pub fn drop(r: *Reservation) void {
     r.free();
 }
 
-/// Off the list.
+/// Call once it's off the list.
 pub fn free(r: *Reservation) void {
     const a = r.game.a;
     for (r.relays.items) |*x| x.place.free();
@@ -135,7 +135,7 @@ const tests = struct {
             try testing.expect(found);
         }
 
-        // Its own plugin writes there, and nobody else
+        // Only its plugin can write there
         (try h.get(c.patchBytes(@ptrFromInt(at), &.{ 1, 2, 3, 4, 5 }, .{}))).drop();
         try testing.expect(claims.refuses(.patch, at, 5, .of("example.other")));
         const other = try claims.add(.reserved, at + 32, 4, .of("example.other"));
@@ -154,7 +154,7 @@ const tests = struct {
         try h.init();
         defer h.deinit();
         const from = @intFromPtr(&Game.Harness.init);
-        // Apart from the exe on every run
+        // Not near the exe
         const to = try os.memory.allocAny(64);
         defer os.memory.free(to);
         // mov eax, 43 then ret

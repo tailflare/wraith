@@ -1,4 +1,4 @@
-//! Every type, from plugins' Skry, Wraith's API and what plugins offer, by source id. Any thread.
+//! Every type: from plugins' Skry, Wraith's API and what plugins offer. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,18 +23,16 @@ pub const Error = W.TypeError.Error;
 a: std.mem.Allocator,
 fibers: *Fibers,
 
-/// Where Skry's statics and functions are.
 names: *Names,
 
-/// For `sources`.
+/// Guards `sources`.
 lock: os.sync.Mutex = .{},
 
-/// By origin, then as they came.
+/// By origin, then oldest first.
 sources: std.ArrayList(*Source) = .empty,
 
 changes: atomic.Value(u32) = .init(1),
 
-/// Wraith's own.
 api: *Source,
 
 pub const Source = struct {
@@ -53,7 +51,7 @@ pub const From = union(enum) {
 
 const owner: Names.Owner = .{ .id = "wraith" };
 
-/// With `api`'s, which outlasts this.
+/// Starts with the types of `api`, which must outlive it.
 pub fn init(t: *Types, a: std.mem.Allocator, fibers: *Fibers, names: *Names, api: *const Api) error{OutOfMemory}!void {
     t.* = .{ .a = a, .fibers = fibers, .names = names, .api = undefined };
     errdefer t.sources.deinit(a);
@@ -65,14 +63,14 @@ pub fn init(t: *Types, a: std.mem.Allocator, fibers: *Fibers, names: *Names, api
     };
 }
 
-/// Once plugins' have been removed.
+/// Call once plugins' sources are removed.
 pub fn deinit(t: *Types) void {
     t.remove(t.api);
     std.debug.assert(t.sources.items.len == 0);
     t.sources.deinit(t.a);
 }
 
-/// `from` is the source's from here on, unless it fails.
+/// Takes ownership of `from` on success.
 pub fn add(t: *Types, id: []const u8, title: []const u8, origin: W.TypeOrigin, from: From) error{ OutOfMemory, Taken }!*Source {
     const s = try t.a.create(Source);
     errdefer t.a.destroy(s);
@@ -94,7 +92,7 @@ pub fn add(t: *Types, id: []const u8, title: []const u8, origin: W.TypeOrigin, f
     return s;
 }
 
-/// Puts `from` in `s`'s place, and waits for calls in `s`.
+/// Puts `from` in place of `s`, and waits for running calls in `s`.
 pub fn replace(t: *Types, s: *Source, from: From) error{OutOfMemory}!*Source {
     const next = try t.a.create(Source);
     errdefer t.a.destroy(next);
@@ -140,7 +138,6 @@ fn moved(t: *Types) void {
     _ = t.changes.fetchAdd(1, .release);
 }
 
-/// Every source, allocated with `a`.
 pub fn all(t: *Types, a: std.mem.Allocator) error{OutOfMemory}![]W.TypeSourceState {
     t.lock.lock();
     defer t.lock.unlock();
@@ -158,7 +155,7 @@ fn enter(t: *Types, id: []const u8) ?*Source {
     for (t.sources.items) |s| if (std.mem.eql(u8, s.id, id)) {
         _ = s.gate.enter();
         return s;
-    };
+    }
     return null;
 }
 
@@ -170,7 +167,7 @@ fn enterAt(t: *Types, i: usize) ?*Source {
     return t.sources.items[i];
 }
 
-/// Calls `method` on the source `id`, or the first with an answer if empty. Copies the result with `a`.
+/// Asks source `id`, or if empty, every source until one answers. The result is copied to `a`.
 fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.TypeSource, method) {
     if (id.len > 0) {
         const s = t.enter(id) orelse {
@@ -187,7 +184,7 @@ fn ask(t: *Types, a: std.mem.Allocator, comptime method: []const u8, id: []const
         var other: Problem = .init(why.a);
         defer other.deinit();
         return t.askOf(a, method, s, args, &other) catch |err| switch (err) {
-            // One that can't be read keeps nothing from being found in the rest
+            // Continue, as an unreadable source doesn't affect the others
             error.NotFound, error.Unreadable => continue,
             else => {
                 why.set(other.message());

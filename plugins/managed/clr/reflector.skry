@@ -6,7 +6,7 @@ struct Assembly {
     /// Like `Assembly-CSharp.dll`.
     name: string,
 
-    /// The runtime's own for it, which each of its types' `MethodTable` has.
+    /// The runtime's, which its types' `MethodTable`s point to.
     module: usize,
 }
 
@@ -26,7 +26,7 @@ struct Type {
 
     assembly: usize,
 
-    /// An enum's number, or what an array, pointer or `ref` is of.
+    /// An enum's underlying type, or what an array, pointer or `ref` is of.
     of: usize,
 
     /// ECMA-335's `ElementType`.
@@ -34,15 +34,15 @@ struct Type {
     isValue: bool,
     isEnum: bool,
 
-    /// Like `List<T>`, with no types given.
+    /// Like `List<T>`, without type arguments.
     isOpen: bool,
 
-    /// Bytes in an object of it, its `MethodTable` counted, as a value's boxed is.
+    /// Bytes in an object, including the `MethodTable`, even for value types.
     size: u32,
 }
 
 struct Field {
-    /// A `const`'s is odd, as the runtime has none for it.
+    /// An odd number of ours for a `const`, as the runtime has no handle for one.
     id: usize,
 
     name: string,
@@ -52,10 +52,10 @@ struct Field {
     /// ECMA-335's `FieldAttributes`.
     flags: u32,
 
-    /// From the object's start. 0 for a static.
+    /// From the object's start. 0 for statics.
     offset: u32,
 
-    /// A static with a separate value for each thread.
+    /// Each thread has its own value.
     isPerThread: bool,
 }
 
@@ -76,12 +76,12 @@ struct Method {
     params: []const Param,
 }
 
-/// Where a method's calls go out to native code and come back.
+/// Stubs that take a method's calls to native code and back.
 struct Door {
-    /// What's called instead of the method.
+    /// Called instead of the method.
     bridge: usize,
 
-    /// What `bridge` calls, a C function. It calls the method.
+    /// A C function that `bridge` calls. It calls the method.
     entry: usize,
 
     /// Where `entry` finds the method's own code.
@@ -96,49 +96,49 @@ trait Reflector {
     fn assemblies() []const Assembly;
     fn types(assembly: usize) []const usize;
 
-    /// Not one in another.
+    /// Not nested types.
     fn find(assembly: usize, namespace: string, name: string) usize;
 
     fn describe(type: usize) Type;
     fn nested(type: usize) []const usize;
 
-    /// Its own, not its bases'.
+    /// Without its bases'.
     fn fields(type: usize) []const Field;
 
-    /// Its own and its constructors, not its bases'.
+    /// And constructors, without its bases'.
     fn methods(type: usize) []const Method;
 
     fn method(method: usize) Method;
     fn isAssignable(to: usize, from: usize) bool;
 
-    /// A `const`'s value into `into`, if it's a number, flag or text.
+    /// If it's a number, flag or text.
     fn constant(field: usize, into: *u64) bool;
 
     /// A static's address, after its type's static constructor has run. 0 if it has none.
     fn place(field: usize) usize;
 
-    /// `value` is where a value's bytes are, or the object itself. `object` is 0 for a static.
+    /// `value` points to a value's bytes, or is the object itself. `object` is 0 for a static.
     fn set(field: usize, object: usize, value: usize) bool;
 
-    /// What `object` has for a virtual `method`.
+    /// The override of a virtual `method` that `object` uses.
     fn overriding(object: usize, method: usize) usize;
 
-    /// A stub that jumps to its current code. 0 if it has none.
+    /// Jumps to the method's current code. 0 if it has none.
     fn code(method: usize) usize;
 
-    /// The engine's code for it, in Unity's table. 0 if it's nowhere.
+    /// From Unity's table of engine code. 0 if it isn't there.
     fn internal(method: usize) usize;
 
-    /// The same one each time. Null if it can't be, with `why`.
+    /// The same one each time. Null with `why` if it can't be hooked.
     fn door(method: usize, why: *string) ?Door;
 
-    /// `args` has where each value's bytes are, and objects themselves. Values come back boxed.
+    /// `args` has pointers to values' bytes, and objects themselves. Values come back boxed.
     fn invoke(method: usize, object: usize, args: ?*const usize, thrown: *usize) usize;
 
-    /// Not constructed.
+    /// Without running its constructor.
     fn create(type: usize) usize;
 
-    /// An array of `count` of them, each zero.
+    /// Zeroed.
     fn createArray(type: usize, count: u32) usize;
 
     /// `value` is the same as for `set`.
@@ -146,7 +146,7 @@ trait Reflector {
 
     fn text(text: string) usize;
 
-    /// Pins it until `release`.
+    /// Pinned until `release`.
     fn hold(object: usize) usize;
     fn held(handle: usize) usize;
     fn release(handle: usize) void;
@@ -154,16 +154,16 @@ trait Reflector {
     /// Loads the plugin assembly at `path`, for `unloadPlugin`. 0 with `why` on failure.
     fn loadPlugin(path: string, why: *string) usize;
 
-    /// Its `UnmanagedCallersOnly` method with `name` as its entry point. 0 if there isn't one.
+    /// An `UnmanagedCallersOnly` method, by its entry point. 0 if there isn't one.
     fn pluginExport(plugin: usize, name: string) usize;
 
-    /// False if it's still in memory, as something uses it.
+    /// False if something still uses it.
     fn unloadPlugin(plugin: usize) bool;
 
     /// Its `System.Type`.
     fn typeObject(type: usize) usize;
 
-    /// What one of the game's own GC handles has.
+    /// What one of the game's GC handles holds.
     fn gcTarget(handle: usize) usize;
     fn gcFree(handle: usize) void;
 }

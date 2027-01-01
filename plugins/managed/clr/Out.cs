@@ -21,11 +21,11 @@ sealed unsafe class Out
         foreach (var (at, _) in blocks) NativeMemory.Free((void*)at);
     }
 
-    /// This thread's, with what the last call gave gone.
+    /// This thread's, cleared.
     public static Out Fresh()
     {
         var o = here ??= new Out();
-        // Long results aren't cached
+        // Long results don't stay in memory
         for (var i = o.blocks.Count - 1; i > 0; i--)
         {
             NativeMemory.Free((void*)o.blocks[i].At);

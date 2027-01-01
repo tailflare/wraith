@@ -1,4 +1,4 @@
-//! Where calls into something pass: counted, so closing it waits them out and it can be freed after.
+//! Counts calls into something, so closing waits for them and it can be freed after.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,12 +6,11 @@ const Fibers = @import("host_fibers").Fibers;
 
 const Gate = @This();
 
-/// How many calls are in, and `closed` once no more can enter. A futex for `close`.
+/// Calls inside, plus `closed`. A futex for `close`.
 state: os.atomic.Value(u32) = .init(0),
 
 const closed: u32 = 1 << 31;
 
-/// For a `last` with nothing to do.
 pub fn nothing(_: void) void {}
 
 pub fn isClosed(g: *const Gate) bool {
@@ -27,9 +26,9 @@ pub fn enter(g: *Gate) bool {
     }
 }
 
-/// `last` runs if it's closed and this was the last call, before a waiting `close` returns.
+/// The last call out of a closed gate runs `last` before `close` returns.
 pub fn leave(g: *Gate, fibers: *Fibers, ctx: anytype, comptime last: fn (@TypeOf(ctx)) void) void {
-    // `close` can free it once woken, and the wake only uses its address
+    // May be freed once woken, and the wake only uses its address
     const word = &g.state.raw;
     const was = g.state.fetchSub(1, .acq_rel);
     if (was & closed == 0) return;
@@ -50,12 +49,11 @@ pub fn close(g: *Gate, fibers: *Fibers, ctx: anytype, comptime last: fn (@TypeOf
     }
 }
 
-/// Whether this task or thread is inside a call through it.
 pub fn isInside(g: *const Gate, fibers: *Fibers) bool {
     return inside(fibers, g) > 0;
 }
 
-/// Marks this task or thread as inside `g` while it calls through, so closing from there doesn't wait for itself.
+/// Inside `g` during a call, so closing it from there doesn't wait for itself.
 pub const Inside = struct {
     gate: *const Gate,
     outer: ?*Inside,
@@ -73,7 +71,7 @@ pub const Inside = struct {
 
 threadlocal var inside_thread: ?*anyopaque = null;
 
-/// Where those this task or thread is inside are listed.
+/// Gates this task or thread is inside.
 fn here(fibers: *Fibers) *?*anyopaque {
     if (fibers.current()) |task| return &task.local;
     return &inside_thread;

@@ -10,7 +10,7 @@ const Names = @import("Names.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
-/// A plugin's `Game`, as its addresses.
+/// A plugin's `Game`, for its `Wraith.Addresses`.
 pub const Addresses = opaque {
     pub fn get(x: *Addresses, name: []const u8) W.AddressError.Error!usize {
         const g = x.game();

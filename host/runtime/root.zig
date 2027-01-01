@@ -16,12 +16,12 @@ pub const Tasks = @import("Tasks.zig");
 pub const Usage = @import("Usage.zig");
 pub const Runtime = @import("Runtime.zig");
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls this
 comptime {
     _ = @import("skry_dyn");
 }
 
-// What loads the runtime calls, by the names the link gives
+// Called by the loader, under the names `shared_link` gives
 comptime {
     const L = @import("shared_link").Link;
     @export(&Runtime.wraithInit, .{ .name = std.mem.span(L.initExport) });

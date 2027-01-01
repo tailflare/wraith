@@ -1,4 +1,4 @@
-//! A test plugin using only its generated code. Logs when it starts, draws and stops, and from a task. Never starts if its id ends in `stuck`.
+//! A test plugin using only its generated code. Never starts if its id ends in `stuck`.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -42,7 +42,7 @@ const Fake = struct {
         f.wraith.log().write(.info, if (changed) "worked" else "couldn't change code");
     }
 
-    /// Leaves its context and bindings for unloading to clean up.
+    /// Left for unloading to clean up.
     fn bind(f: *Fake) bool {
         const input = f.wraith.input();
         const context = input.context(false);
@@ -59,7 +59,7 @@ const Fake = struct {
         f.wraith.log().write(.info, if (control == .key and control.key == .f8 and event.to == .binding) "pressed" else "pressed wrong");
     }
 
-    /// A window, hidden. One's left for its unloading to end.
+    /// One hidden window is left for unloading to close.
     fn opened(f: *Fake) bool {
         const windows = f.wraith.windows();
         const shape: W.WindowShape = .{ .rect = .{ .width = 300, .height = 200 }, .decorated = false };
@@ -70,7 +70,7 @@ const Fake = struct {
         return window.rect().width == 300 and windows.monitors().len != 0;
     }
 
-    /// Has work run in two phases of a frame, then carries on on its worker.
+    /// In two phases of a frame, then on its worker.
     fn hop(f: *Fake) void {
         const tasks = f.wraith.tasks();
         f.in_phases = 0;
@@ -83,7 +83,7 @@ const Fake = struct {
         if (f.wraith.phases().isOn(W.Render) and !f.wraith.tasks().isOnWorker()) f.in_phases += 1;
     }
 
-    /// On the game's frames, once for each device, then hops from one with none.
+    /// On the game's frames, once per device. A frame without one starts `hop`.
     fn draw(f: *Fake) void {
         if (drawing.drew) {
             if (f.hopped or f.wraith.graphics().frame() != null) return;
@@ -106,14 +106,14 @@ const Fake = struct {
         };
     }
 
-    /// Tests that `At` locations are found, by name too, or missing. Same for the game's C#.
+    /// Finds `At` locations, by name too, and a missing one. Same for the game's C#.
     fn found(f: *Fake) bool {
         f.wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
         if (Example.heal(null, 1).@"error" != .NotRunning) return false;
         return Example.process() != 0 and Example.again() == Example.process() and Example.nowhere() == null;
     }
 
-    /// Tests that settings start with their defaults, then change and notify. Resets them, as other plugins depend on it.
+    /// Settings start as declared, then change and notify. Resets them for other plugins.
     fn saves(f: *Fake) bool {
         const look = f.wraith.settings().of(Example.Look);
         var now = look.get();
@@ -139,7 +139,6 @@ const Fake = struct {
         f.heard_look.store(now.scale == 2.5 and std.mem.eql(u8, now.title.slice(), "second"), .release);
     }
 
-    /// Writes a function, then patches and hooks it.
     fn change(f: *Fake) !bool {
         const code = f.wraith.code();
         const at = try code.alloc(64, 0);
@@ -156,12 +155,12 @@ const Fake = struct {
         try hooks.add(Get, function, .init(&hooked, getDetour), &hooked, .{});
         const right = function() == 42;
         hooked.hook.drop();
-        // One's left for its unloading to take out
+        // One is left for unloading to remove
         try hooks.add(Get, function, .init(&left, getDetour), &left, .{});
         return right;
     }
 
-    /// In place of `mov eax, 1`.
+    /// Replaces `mov eax, 1`.
     fn writtenDetour(_: *Fake, cpu: *W.Cpu) void {
         if (@hasField(W.Cpu, "rax")) cpu.rax = 40 else cpu.eax = 40;
     }
@@ -205,7 +204,7 @@ fn getDetour(d: *W.Detour(Get)) u32 {
     return d.original() + 2;
 }
 
-/// Done already, with no error.
+/// Already done, with no error.
 const Started = struct {
     pub fn settled(_: *Started) bool {
         return true;

@@ -22,7 +22,6 @@ const original: Example.Oracle.Mob | null = hook.original(mob, 1);
 wraith.hooks().hookAt(at, Example.code, (context) => context.more, { context: { more: 3 } }).remove();
 await wraith.tasks().delay(1);
 
-// A type's functions on its views, `using`, and a plugin's main
 const healed: number = mob.heal(5) + Example.Oracle.Mob.heal(mob, 1);
 {
     using square = Example.Oracle.square(2);
@@ -37,7 +36,7 @@ const spot: Wraith.Script.Error = Object.assign(new Error('gone'), { name: 'Miss
 spot.where.length;
 print(hurt, size, later, original);
 
-// What it reads has every field, and what it writes needs only those without a default
+// Values it reads have every field. Values it writes can leave out defaults
 const echoed: boolean = Example.Oracle.echo({ id: 1, y: 2, flags: {} }).flags.on;
 Example.Oracle.echo(Example.Oracle.echo({ id: 1, y: 2, flags: { on: echoed } }));
 console.warn('done');

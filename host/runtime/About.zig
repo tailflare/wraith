@@ -13,10 +13,9 @@ const About = @This();
 started: u64,
 said: W.About,
 
-/// The player's theme, from the daemon.
 theme: os.atomic.Value(W.Theme) = .init(.neon),
 
-/// The engine a plugin said, over the install's. Its text stays in `engine_texts`.
+/// From a plugin, overriding the install's. Its text is in `engine_texts`.
 engine: ?W.EngineInfo = null,
 
 engine_texts: std.ArrayList([]u8) = .empty,
@@ -26,7 +25,7 @@ heap: std.mem.Allocator,
 
 lock: os.sync.Mutex = .{},
 
-/// Its text is put in `a`, for an arena.
+/// `a` should be an arena.
 pub fn init(a: std.mem.Allocator) !About {
     const ours = os.Library.containing(@ptrCast(&init)) orelse return error.Unexpected;
     const runtime = try ours.pathAlloc(a);
@@ -44,13 +43,13 @@ pub fn init(a: std.mem.Allocator) !About {
             .roaming = .empty,
             .local = .empty,
             .devPlugins = .empty,
-            // Till the daemon says, as a proxy loads it from there
+            // Until the daemon says, as a proxy loads from here
             .bin = .from(std.fs.path.dirname(runtime) orelse "."),
         },
     };
 }
 
-/// Sets what joining found. `install`, `roots` and `bin` have to outlive this.
+/// From joining the daemon. `install`, `roots` and `bin` must outlive this.
 pub fn joined(b: *About, a: std.mem.Allocator, install: W.Install, roots: core.Roots, bin: []const u8) !void {
     b.said.install = .from(install);
     b.said.bin = .from(bin);
@@ -68,7 +67,7 @@ pub fn get(b: *About) W.About {
         var with = in;
         with.engine = .from(e);
         out.install = .from(with);
-    };
+    }
     return out;
 }
 

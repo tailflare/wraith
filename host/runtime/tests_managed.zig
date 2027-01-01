@@ -1,5 +1,3 @@
-//! Tests the managed plugin and scripts on fake Mono, fake IL2CPP and a real .NET.
-
 const std = @import("std");
 const os = @import("lib_os");
 const testing = std.testing;
@@ -16,17 +14,17 @@ test "a script finds, calls, changes and hooks what's in the game's C#" {
         const game = try os.Library.open(testing.allocator, @field(fakes, runtime));
         defer game.close();
         try expectScript(language, runtime);
-        // Every thread it registered, and every object the script held, was released
+        // Every registered thread and held object was released
         try testing.expectEqual(0, game.find(*align(1) const i32, "fake_threads").?.*);
         try testing.expectEqual(0, game.find(*align(1) const i32, "fake_held").?.*);
-    };
-    // Last, as it stays in the process
+    }
+    // Last, as .NET stays in the process
     if (!try startNet()) return error.SkipZigTest;
     inline for (.{ "lua", "js" }) |language| {
         errdefer std.debug.print("in {s}, on .NET\n", .{language});
         try expectScript(language, "coreclr");
     }
-    // Plugins join it too
+    // Plugins use the same .NET
     try expectDotnet(null, "wait");
 }
 
@@ -46,7 +44,6 @@ pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
         \\title: "Example", dotnet: {{ x64: "Fake.dll", x86: "Fake.dll", ifNone: {s} }}
     , .{if_none}), "tests/plugins/skry");
     try h.tmp.dir.writeFile(io, .{ .sub_path = "fake/Fake.dll", .data = dll });
-    // An invalid DLL, which is logged
     const broken = try h.folder("broken", "example.broken", "title: \"Example\", dotnet: { x64: \"Broken.dll\", x86: \"Broken.dll\" }", null);
     try h.tmp.dir.writeFile(io, .{ .sub_path = "broken/Broken.dll", .data = "not one" });
     try plugins.read(io, at, .{});
@@ -76,7 +73,6 @@ pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
     var heard: usize = 0;
     var entries = h.log.entries.iterator();
     while (entries.next()) |e| {
-        // Its code's gone each time
         for ([_][]const u8{ "still in memory", "it leaked" }) |text| try testing.expect(std.mem.indexOf(u8, e.message, text) == null);
         if (!std.mem.eql(u8, e.scope, id)) continue;
         try testing.expectEqualStrings((life ++ life)[heard], e.message);
@@ -85,7 +81,7 @@ pub fn expectDotnet(about: ?*About, if_none: []const u8) !void {
     try testing.expectEqual(2 * life.len, heard);
 }
 
-/// Starts a .NET with the fake game in it. False if it isn't installed.
+/// Starts .NET with the fake game. False if it isn't installed.
 fn startNet() !bool {
     const dll = @import("test_clr_game").dll;
     if (dll.len == 0 or fakes.dotnet.len == 0) return false;
@@ -122,15 +118,15 @@ fn expectScript(comptime language: []const u8, comptime runtime: []const u8) !vo
     try plugins.read(io, try h.shipped("managed", fakes.managed), .{ .source = .builtin });
     try plugins.read(io, try h.shipped(language, @field(fakes, language)), .{ .source = .builtin });
     try plugins.read(io, script, .{});
-    // As it has them be, which would start the script again
+    // The managed plugin turns these off, which would restart the script
     _ = h.fibers.disable();
-    // Off till the script has tried without it
+    // Off until the script has tried without it
     try testing.expect(plugins.set("wraith.managed", false));
     try plugins.start();
     try h.heard("waiting for C#");
     try testing.expect(plugins.set("wraith.managed", true));
     try h.heard("worked on " ++ runtime);
-    // Missing ones are only logged once, as there's nowhere to return an error
+    // Logged once, as there's nowhere to return the error
     try h.heard("CSharp.dance failed: NotFound: no Game.Player:Dance");
     plugins.stop();
     plugins.idle();

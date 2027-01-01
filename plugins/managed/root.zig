@@ -18,16 +18,16 @@ const skry = wraith.skry;
 pub const std_options: std.Options = .{ .log_level = .info, .logFn = builtin.logFn };
 pub const panic = builtin.panic;
 
-/// How often it looks for a runtime to start.
+/// How often to look for a runtime.
 const look_ms = 250;
 
-/// How long after it starts before it's used, so the game's own setup isn't raced.
+/// The wait after it starts, as the game is still setting it up.
 const settle_ms = 1000;
 
-/// How often its assemblies are counted.
+/// How often to count its assemblies.
 const count_ms = 2000;
 
-/// How often to check things a runtime watches, and whether there are any.
+/// How often to check methods the runtime watches, or if there are any.
 const watch_ms = 10;
 const unwatched_ms = 100;
 
@@ -53,7 +53,7 @@ const Plugin = struct {
     }
 
     pub fn stop(p: *Plugin) Skry.Done {
-        // Its offer ends with it
+        // The offered runtime ends with it
         p.watching.drop();
         p.watching = .none;
         return .ready(p.api.runtime());
@@ -66,14 +66,14 @@ const Plugin = struct {
         var looking: []const skry.String = &names;
         while (true) {
             const found = p.api.memory().awaitModule(looking) orelse return;
-            // A plugin's call to a function that C# hooked would take its fiber into the runtime, which has to see threads end
+            // C# hooks can run on a plugin's fiber, and the runtime has to see threads end
             p.api.tasks().disableFibers();
             const name = found.name.slice();
             inline for (.{ Mono, Il2Cpp, CoreClr }) |B| for (B.modules) |m| if (std.ascii.eqlIgnoreCase(m, name)) {
                 if (B != CoreClr or !p.dotnet.isOurs()) return p.serve(B, m);
-                // Wraith's .NET, which the game won't load another of
+                // With Wraith's .NET here, the game won't load its own
                 looking = names[0 .. names.len - CoreClr.modules.len];
-            };
+            }
         }
     }
 
@@ -90,7 +90,7 @@ const Plugin = struct {
         p.offer(B, b, label, module);
     }
 
-    /// The game's .NET, once it's started. Null if the plugin is stopping, or if it failed, which is logged.
+    /// Once it's started. Null if stopping, or if it failed, which is logged.
     fn joined(p: *Plugin) ?CoreClr {
         var why: clr.Why = .init(p.heaps.get(.main));
         defer why.deinit();
@@ -101,7 +101,6 @@ const Plugin = struct {
         return CoreClr.init(p.heaps.get(.main), p.api, reflector) catch null;
     }
 
-    /// Offers the runtime, in `module`, until the plugin stops.
     fn offer(p: *Plugin, comptime B: type, b: B, label: []const u8, module: []const u8) void {
         var r: Runtime(B) = .init(b, p.heaps.get(.main), p.api, label);
         defer r.deinit();
@@ -132,17 +131,17 @@ const Plugin = struct {
         }
     }
 
-    /// False as it stops.
+    /// False if stopping.
     fn sleep(p: *Plugin, ms: i64) bool {
         return p.api.tasks().sleep(ms * std.time.ns_per_ms);
     }
 };
 
-/// Ends `R` as the game shuts its runtime down, before the game does, as a thread attaching after that is thrown at.
+/// Ends `R` before the game shuts its runtime down, as it throws at threads that attach later.
 fn Ending(comptime R: type) type {
     const shutdown = R.Backend.shutdown;
     return struct {
-        /// There before the detour's first call.
+        /// Set before the detour's first call.
         var runtime: *R = undefined;
         var no_args: W.Detour(fn () callconv(.c) void) = undefined;
         var an_arg: W.Detour(fn (usize) callconv(.c) void) = undefined;

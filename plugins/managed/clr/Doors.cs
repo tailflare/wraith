@@ -1,4 +1,4 @@
-// Stubs that let native code hook a .NET method. The garbage collector moves objects, so it can't be replaced directly.
+// Stubs that let native code hook a .NET method, which can't be replaced directly as the garbage collector moves objects.
 // The method jumps to `bridge`, which pins its objects and calls `entry`, a C function that calls the original. Hooks go on `entry`.
 // Arguments are as in C: objects, pointers and `ref`s are addresses, `bool` a byte, `char` two, enums numbers and structs bytes.
 
@@ -19,7 +19,7 @@ static unsafe class Doors
     static readonly object gate = new();
     static readonly Dictionary<MethodBase, Given.Door> doors = [];
 
-    // Native code has them
+    // Native code uses them
     static readonly List<object> lasting = [];
 
     public static Given.Door Of(MethodBase m)
@@ -31,25 +31,24 @@ static unsafe class Doors
         }
     }
 
-    /// How a type's passed to C and back.
+    /// How a type is passed to C and back.
     enum As
     {
         Nothing,
 
-        /// A plain number.
         Number,
         Object,
 
         /// A `ref` or pointer.
         Place,
 
-        /// A struct a register holds, as a number its size.
+        /// A struct that fits a register, as a number of its size.
         Bits,
 
-        /// A struct by where a copy of it is, as x64 has the rest.
+        /// Any other struct on x64, as the address of a copy.
         Copy,
 
-        /// A struct on the stack, as x86 has them, four bytes at a time.
+        /// A struct on x86, four bytes at a time.
         Words,
     }
 
@@ -59,7 +58,7 @@ static unsafe class Doors
         public readonly As How;
         public readonly uint Size;
 
-        /// What C has for it, `Words` as many of it.
+        /// C's type for it. `Words` has `Count` of these.
         public readonly Type Native;
 
         public int Count => How == As.Words ? (int)(Size + 3) / 4 : 1;
@@ -109,10 +108,10 @@ static unsafe class Doors
         return new() { bridge = Bridge(m, id, gives, all, native, entry), entry = entry, original = original };
     }
 
-    /// The method's replacement, which calls out to `entry`.
+    /// Replaces the method, and calls `entry`.
     static nuint Bridge(MethodBase m, int id, Passed gives, Passed[] all, Type[] native, nuint entry)
     {
-        // An instance's takes where to put a big struct after its object, not first as this would
+        // Instance methods take the address for a big struct result after the object, static ones take it first
         var placed = gives.How == As.Copy && !m.IsStatic;
         List<Type> takes = [.. all.Select(x => x.Type)];
         if (placed) takes.Insert(1, gives.Type.MakeByRefType());
@@ -120,7 +119,7 @@ static unsafe class Doors
         var il = made.GetILGenerator();
         var result = gives.How == As.Nothing ? null : il.DeclareLocal(gives.How == As.Copy ? gives.Type : gives.Native);
 
-        // Objects stay where they are while they're out
+        // Pins an object argument during the call
         LocalBuilder Pinned(int at, Type type)
         {
             var local = il.DeclareLocal(type, true);
@@ -181,7 +180,7 @@ static unsafe class Doors
         il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, gives.How == As.Copy ? typeof(nint) : gives.Native, native);
         if (gives.How == As.Copy) il.Emit(OpCodes.Pop);
         else if (result != null) il.Emit(OpCodes.Stloc, result);
-        // Throws what the method did
+        // Throws if the method threw
         il.Emit(OpCodes.Call, Method(nameof(Calls.Back)));
         switch (gives.How)
         {
@@ -220,7 +219,7 @@ static unsafe class Doors
         var back = gives.How == As.Object ? il.DeclareLocal(typeof(nint)) : null;
         var arg = gives.How == As.Copy ? 1 : 0;
 
-        // Only as `Warm` calls it
+        // No original yet when called from `Warm`
         var used = il.DefineLabel();
         Address(il, (nuint)original);
         il.Emit(OpCodes.Ldind_I);
@@ -229,7 +228,7 @@ static unsafe class Doors
         il.Emit(OpCodes.Ret);
         il.MarkLabel(used);
 
-        // Put together before the `try`, where the stack can't be used so
+        // Before the `try`, which must start with an empty stack
         var buffers = new Dictionary<Passed, LocalBuilder>();
         var from = arg + (on == null ? 0 : 1);
         foreach (var x in takes)
@@ -355,7 +354,7 @@ static unsafe class Doors
 
     public static bool IsOurs(Assembly a) => a == types.Assembly;
 
-    /// A delegate C can call that gives `gives` and takes `takes`, as a generic one can't be.
+    /// C can't use generic delegates.
     static Type DelegateOf(Type gives, Type[] takes)
     {
         var name = string.Join(' ', takes.Prepend(gives).Select(t => t.Name));
@@ -368,7 +367,7 @@ static unsafe class Doors
     }
 }
 
-/// This thread's calls that are out, so what a method throws gets past the native code between.
+/// This thread's calls out to native code. Carries exceptions past the native code.
 public static class Calls
 {
     struct Call
@@ -381,7 +380,7 @@ public static class Calls
 
     public static void Out(int door) => (here ??= []).Add(new() { Door = door });
 
-    /// The last out is back.
+    /// The last call out returned. Throws what the method threw.
     public static void Back()
     {
         var calls = here!;
@@ -390,10 +389,9 @@ public static class Calls
         if (thrown != null) ExceptionDispatchInfo.Throw(thrown);
     }
 
-    /// `door`'s method's being called.
     public static void In(int door) => Set(door, null);
 
-    /// It threw, which is rethrown when its call returns. Without a call out, there's nobody to tell.
+    /// Rethrown when its call out returns, or dropped if there is none.
     public static void Threw(Exception e, int door) => Set(door, e);
 
     static void Set(int door, Exception? e)

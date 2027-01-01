@@ -1,4 +1,4 @@
--- The fake plugin in Lua: it logs as it starts, works in a task, draws, and logs as it stops
+-- The fake plugin in Lua
 local util = require("./util")
 
 local function found()
@@ -11,7 +11,7 @@ local function found()
     assert(not ok and why.error == "NotRunning", tostring(why))
 end
 
--- Its settings are as declared, then as changed, which it hears
+-- Settings start as declared, then change and notify
 local function saves()
     local look, heard = wraith:settings():of(Example.Look), nil
     local now = look:get()
@@ -26,7 +26,6 @@ local function saves()
     assert(look:get().key[1].control.key == "f8")
 end
 
--- Writes a function, then patches and hooks it
 local function change()
     local code = wraith:code()
     local at = code:alloc(64, 0)
@@ -42,7 +41,7 @@ local function change()
         if pcall(function() return cpu.rax end) and cpu.rax then cpu.rax = 40 else cpu.eax = 40 end
     end, { replace = 5 })
     local hook = hooks:hook(Example.code, function(hook) return hook.original() + 2 end, { enabled = false })
-    -- One's left for its unloading to take out
+    -- One is left for unloading to remove
     hooks:hookAt(at, Example.code, function(hook, context) return hook.original() + context.more end, { context = { more = 3 } })
     assert(Example.code() == 43, Example.code())
     hook:enable()
@@ -56,7 +55,7 @@ local function change()
     assert(Example.code() == 4)
 end
 
--- Bindings, whose context stays for its unloading to end
+-- Unloading cleans up the context
 local function bind()
     local input = wraith:input()
     local context = input:context(false)
@@ -66,7 +65,7 @@ local function bind()
         if not event.what.press then return end
         util.said(event.what.press.key == "f8" and event.to == "binding" and "pressed" or "pressed wrong")
     end)
-    -- The newest takes it, as F8 too
+    -- The newest binding gets the key
     context:bindKey(Example.Look, "key", {}, function(event)
         if event.what.press then util.said(event.to == "binding" and "pressed" or "pressed wrong") end
     end)
@@ -81,7 +80,7 @@ local function bind()
     assert(#told == 1 and input:gameHas("pad") and not input:mode().cursor)
 end
 
--- A window, hidden, then a tool, which draws on a thread of its own
+-- The tool draws on a thread of its own
 local function opened()
     local windows = wraith:windows()
     local shape = { rect = { x = 0, y = 0, width = 300, height = 200 }, decorated = false }
@@ -107,7 +106,7 @@ local function opened()
     tool:setOpen(false)
     assert(not tool:isOpen())
     tool:drop()
-    -- This one's for its plugin's unloading
+    -- Left for unloading to close
     wraith:tools():add({ key = "left", title = "Left" }, function() end)
 end
 
@@ -118,15 +117,15 @@ local function known(frame)
     return frame.device.d3d11 ~= nil and frame.size.width ~= 0
 end
 
--- On the game's frames, once for each device
+-- Once per device
 local drew, hopped = false, false
 
--- Has work run in two phases of a frame, then carries on on a worker
+-- In two phases of a frame, then on a worker
 local function hop()
     local phases = wraith:phases()
     local tasks = wraith:tasks()
     local function there() return phases:isOn(Wraith.Render) and not tasks:isOnWorker() end
-    -- A coroutine waits alone, and its caller goes on
+    -- Only the coroutine waits
     local moving = wraith:async(function()
         local was
         tasks:within(Wraith.DrawUi, "before", function() was = there() end)
@@ -166,7 +165,7 @@ wraith:phases():after(Wraith.DrawUi, function()
     util.said(frame and known(frame) and wraith:phases():isOn(Wraith.Render) and "drew" or "drew wrong")
 end)
 
--- Its own file, waited for in place, then in a coroutine that yields
+-- Waits in place, then yields in a coroutine
 local function reads()
     local files = wraith:files()
     local whole = files:read("plugin", "main.lua")

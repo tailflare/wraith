@@ -28,15 +28,15 @@ const Asm = struct {
     names: []const W.AddressName = &.{},
     game: *Game,
 
-    /// `place`'s data and its address. Empty while it's being placed.
+    /// `place`'s data, and where it is. `placed` is empty until then.
     data: []const W.PlaceData = &.{},
     placed: []const mem.Placement = &.{},
     site: ?hook.Hook.InjectSite = null,
 
-    /// It uses `original` where that doesn't exist, so it has to go elsewhere.
+    /// Uses `original` where there's none, so it must be built elsewhere.
     no_original: bool = false,
 
-    /// It uses data out of reach of where it's built.
+    /// Its data is out of reach.
     far: bool = false,
 
     diagnostic: intel.Diagnostic,
@@ -64,9 +64,9 @@ const Asm = struct {
         }
         for (a.data, 0..) |d, i| for (d.names.slice()) |n| if (std.mem.eql(u8, n.name.slice(), name)) {
             if (i < a.placed.len and a.placed[i].data.len > 0) return a.seen(@intFromPtr(a.placed[i].data.ptr) + n.offset);
-            // A trial build before placing it, which assumes it goes near the code
+            // For a trial build, before the data is placed near the code
             return (a.site orelse return null).code + n.offset;
-        };
+        }
         for (a.names) |n| if (std.mem.eql(u8, n.name.slice(), name)) return a.seen(n.address);
         return a.seen(a.game.names.resolve(&a.game.owner, name) orelse return null);
     }
@@ -89,12 +89,11 @@ const Asm = struct {
         return .{ .context = a, .build = build };
     }
 
-    /// How it replaces code.
     fn replacing(a: *Asm, o: W.PatchOptions) hook.Patch.ReplaceOptions {
         return .{ .size = o.size, .expect = o.expect.slice(), .problem = &a.problem, .resolver = a.resolver() };
     }
 
-    /// The memory that `address` refers to, which must stay in reach. Nothing on errors, which the build reports.
+    /// Addresses the asm must reach. Empty on errors, which the build reports.
     fn reach(a: *Asm, arena: std.mem.Allocator, address: usize) error{OutOfMemory}![]const usize {
         var block: intel.Block = .init(arena);
         block.parse(a.source, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else &.{};
@@ -105,7 +104,7 @@ const Asm = struct {
             for (insn.operands[0..insn.operand_count]) |op| {
                 if (op != .mem) continue;
                 const at = resolve(a, op.mem.disp.name orelse continue) orelse continue;
-                // Data we placed far away is in reach once the code's beside it
+                // Our far data is in reach once the code is beside it
                 if (@max(at, address) - @min(at, address) < asm_.near_range or mem.Placement.holds(at)) try list.append(arena, at);
             }
         }
@@ -113,7 +112,7 @@ const Asm = struct {
     }
 };
 
-/// A plugin's `Game`, as its code.
+/// A plugin's `Game`, for its `Wraith.Code`.
 pub const Code = opaque {
     pub fn assemble(c: *Code, source: []const u8, address: usize) W.CodeError.Error![]const u8 {
         return c.assembled(source, address);
@@ -236,7 +235,7 @@ pub const Code = opaque {
         return (try c.answers()).dupe(u8, code.bytes) catch return c.outOfMemory();
     }
 
-    /// One change of all of `places`, each checked before any is written.
+    /// As one change. Every place is checked before any is written.
     fn patched(c: *Code, places: []const W.PatchPlace) Error!W.Patch {
         if (places.len == 0) return c.fail(error.Failed, "there's nothing to patch", .{});
         const g = c.game();
@@ -258,7 +257,7 @@ pub const Code = opaque {
         var first: hook.Patch.Replacement = undefined;
         for (places, 0..) |p, i| {
             const one = c.patchedOne(arena.allocator(), p) catch |err| {
-                // Undone newest first
+                // Undo newest first
                 var j = i;
                 while (j > 1) {
                     j -= 1;
@@ -274,7 +273,6 @@ pub const Code = opaque {
         return c.tracked(change, first, also);
     }
 
-    /// Writes one of `patched`'s places.
     fn patchedOne(c: *Code, arena: std.mem.Allocator, p: W.PatchPlace) Error!hook.Patch.Replacement {
         const g = c.game();
         const address = @intFromPtr(p.at.?);
@@ -300,7 +298,7 @@ pub const Code = opaque {
         return .{ .patch = one };
     }
 
-    /// Hex like `EB 02` or `EB02` as bytes.
+    /// Like `EB 02` or `EB02`.
     fn hexBytes(c: *Code, arena: std.mem.Allocator, text: []const u8) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         var tokens = std.mem.tokenizeAny(u8, text, " \t\r\n");
@@ -363,7 +361,7 @@ pub const Code = opaque {
             x.* = .{ .source = from.source.slice(), .names = from.options.names.slice(), .game = g, .data = data, .placed = spots, .diagnostic = .init(a), .problem = .init(a) };
             to.* = .{ .address = from.address, .build = x.builder(), .replace = if (from.before) null else x.replacing(from.options) };
         }
-        // Everything that can run out first, so nothing's left half in
+        // First, so running out of memory can't leave it half done
         const answer = try c.answers();
         const addresses = try answer.alloc(usize, data.len);
         const patches = try answer.alloc(W.Patch, code.len);
@@ -384,7 +382,7 @@ pub const Code = opaque {
             if (err == error.OutOfReach) return c.fail(error.OutOfReach, "no room for {d} bytes together", .{failure.bytes});
             return c.fail(error.Failed, "can't place it: {t}", .{err});
         };
-        // After its code is undone, the data stays until it unloads
+        // Data stays until the plugin unloads, even once undone
         for (spots, addresses) |s, *at| {
             at.* = @intFromPtr(s.data.ptr);
             g.holdIn(.{ .data = s });
@@ -476,25 +474,25 @@ pub const Code = opaque {
     }
 };
 
-/// The game's code before anything changed it, else as it is now, for `walk`.
+/// Code from before any changes if possible, for `walk`.
 const Earliest = struct {
     pub fn read(_: Earliest, at: usize, buf: []u8) []const u8 {
-        // Halved at a section's end
+        // Halve until it fits in the section
         var len = buf.len;
         while (len >= 16) : (len /= 2) if (mem.originals.earliest(at, len)) |copy| {
             @memcpy(buf[0..len], copy);
             return buf[0..len];
-        };
+        }
         return buf[0..available(.live, at, buf)];
     }
 };
 
-/// The first instruction in `bytes`, with its details in `a`. Null if it isn't valid.
+/// With details in `a`. Null if it isn't valid.
 fn instructionOf(a: std.mem.Allocator, bytes: []const u8, at: usize) error{OutOfMemory}!?W.Instruction {
     const d = intel.disasm.decode(bytes, at) orelse return null;
     const code = bytes[0..d.len];
     const layout = asm_.insn.layoutOf(code) catch return null;
-    // One on x86, where x64's are RIP-relative
+    // Absolute on x86, RIP-relative on x64
     const static = if (d.branch_target == null) asm_.insn.toStaticAddressOf(code, at) catch null else null;
     return .{
         .address = at,
@@ -509,7 +507,6 @@ fn instructionOf(a: std.mem.Allocator, bytes: []const u8, at: usize) error{OutOf
     };
 }
 
-/// What a scan looks for.
 const Finding = struct {
     address: usize,
     most: u32 = 0,
@@ -543,7 +540,7 @@ const Finding = struct {
     }
 };
 
-/// A module scan in a task. Stops if its waiter does.
+/// A module scan. Stops when nobody waits.
 fn Scan(comptime R: type) type {
     return struct {
         game: *Game,
@@ -591,7 +588,7 @@ fn Scan(comptime R: type) type {
 const tests = struct {
     const testing = std.testing;
 
-    /// `mov eax, 1` and `ret`, with room after.
+    /// `mov eax, 1` and `ret`, with space.
     const Page = struct {
         bytes: os.memory.PageSlice,
 
@@ -668,7 +665,7 @@ const tests = struct {
         const p: Page = try .init();
         defer os.memory.free(p.bytes);
 
-        // `mov eax, 1` gives 0x203, and the asm adds one
+        // `mov eax, 0x203`, and one more by the asm
         const all = try h.get(c.patchAll(&[_]W.PatchPlace{
             .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .bytes = .from(&[_]u8{3}) }), .options = .{ .expect = .from("01") } },
             .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }) },
@@ -677,7 +674,7 @@ const tests = struct {
         try testing.expectEqual(0x204, p.run());
         all.drop();
         try testing.expectEqual(1, p.run());
-        // One that doesn't match, or is already patched, and the rest aren't written
+        // One wrong or patched place stops them all
         try testing.expectError(error.UnexpectedBytes, c.patchAll(&[_]W.PatchPlace{
             .{ .at = @ptrFromInt(p.at() + 1), .code = .of(.{ .hex = .from("03") }) },
             .{ .at = @ptrFromInt(p.at() + 2), .code = .of(.{ .hex = .from("02") }), .options = .{ .expect = .from("90") } },
@@ -699,7 +696,7 @@ const tests = struct {
         const c = h.game.code();
         const p: Page = try .init();
         defer os.memory.free(p.bytes);
-        // Almost at the limit from `p`, so most places near `p` are too far from it
+        // Near the end of `p`'s range, so most places can't reach it
         const range = asm_.near_range;
         const width = 0x1000_0000;
         for ([_]usize{ p.at() +| (range - 2 * width), p.at() -| (range - width) }) |lowest| {
@@ -731,7 +728,7 @@ const tests = struct {
         @as(*u32, @ptrFromInt(tracked)).* = 0x12345678;
         @as(*u32, @ptrFromInt(freed)).* = 0x12345678;
         c.free(freed);
-        // Something else may be there by now
+        // Something else may be there
         try testing.expect(mem.probe.load(u32, freed) != 0x12345678);
 
         const names = [_]W.PlaceName{.{ .name = .from("v"), .offset = 4 }};
@@ -740,7 +737,7 @@ const tests = struct {
         const at = placed.data.slice()[0];
         @as(*u32, @ptrFromInt(at + 4)).* = 8;
         try testing.expectEqual(8, p.run());
-        // None go in if one can't
+        // If one fails, none are placed
         const other: Page = try .init();
         defer os.memory.free(other.bytes);
         try testing.expectError(error.InvalidAsm, c.place(&data, &[_]W.PlaceCode{
@@ -763,7 +760,7 @@ const tests = struct {
         const c = h.game.code();
         const from = @intFromPtr(&Game.Harness.init);
         mem.Placement.tiers = .initMany(&.{ .far, .cave });
-        // More than any cave has
+        // Too big for any cave
         const at = try h.get(c.alloc(4096, from));
         const beside = try h.get(c.alloc(4096, from));
         try testing.expect(@max(at, beside) - @min(at, beside) < asm_.near_range);
@@ -794,7 +791,7 @@ const tests = struct {
         try testing.expectEqual(.ret, two[1].flow);
         try testing.expectError(error.Unreadable, c.disassemble(0x10, 1, .live));
 
-        // What it assembles is good to hand it
+        // Its own result works as input
         const bytes = try h.get(c.assemble("call kernel32.dll!Sleep", os.module.findBase("kernel32.dll").?));
         try testing.expectEqual(.call, (try c.decode(bytes, p.at()))[0].flow);
         var cpu = std.mem.zeroes(W.Cpu);
@@ -817,14 +814,14 @@ const tests = struct {
         const c = h.game.code();
         std.mem.doNotOptimizeAway(lone(1));
         const at = @intFromPtr(&lone);
-        // On x86 it's only a guess
+        // Only a guess on x86
         if (@sizeOf(usize) == 8) try testing.expectEqual(at, try c.functionStart(at + 4));
         const found = (try h.get(rt.await(testing.io, c.signature(at)))).?;
         const sig = try mem.Location.eval(found.location.slice(), .{ .symbols = .local }, null);
         try testing.expectEqual(at, sig);
         _ = try rt.await(testing.io, c.references(at, 10));
         try testing.expectError(error.Failed, rt.await(testing.io, c.signature(0x10)));
-        // Given up on as it unloads
+        // Unloading stops it
         h.tasks.cancel();
         try testing.expectError(error.gone, rt.await(testing.io, c.signature(at)));
     }

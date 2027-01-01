@@ -1,4 +1,4 @@
-// Types' names, as Mono gives them, and what kind of type one is, as ECMA-335 numbers them.
+// Type names as Mono gives them, and kinds as in ECMA-335.
 
 using System;
 using System.Linq;

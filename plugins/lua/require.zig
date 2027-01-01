@@ -10,10 +10,10 @@ const Call = values.Call;
 const Fail = script.Fail;
 const State = *c.lua_State;
 
-/// What each gave, in the registry, by key.
+/// Registry table of each file's result.
 const modules = "wraith.modules";
 
-/// A `require` for code in the file `from`, on top.
+/// For code in the file `from`.
 pub fn push(L: State, from: []const u8) void {
     _ = c.lua_pushlstring(L, from.ptr, from.len);
     c.lua_pushcclosure(L, require, 1);
@@ -23,7 +23,7 @@ fn require(state: ?*c.lua_State) callconv(.c) c_int {
     return values.guarded(state.?, load, .{});
 }
 
-/// Runs the prelude whose key it's given, unless it has been.
+/// Once, by its key.
 pub fn prelude(state: ?*c.lua_State) callconv(.c) c_int {
     return values.guarded(state.?, struct {
         fn run(cx: *Call) Fail!c_int {
@@ -41,7 +41,7 @@ fn load(cx: *Call) Fail!c_int {
     return loadKey(cx, key);
 }
 
-/// Leaves what the file `key` gave on top.
+/// Pushes the file's result.
 fn loadKey(cx: *Call, key: [:0]const u8) Fail!c_int {
     const L = cx.on;
     const core = cx.core;
@@ -59,7 +59,7 @@ fn loadKey(cx: *Call, key: [:0]const u8) Fail!c_int {
     c.lua_pushcclosure(L, values.traced, 0);
     const handler = c.lua_gettop(L);
     if (!values.compile(L, key, blob.bytes.slice())) return cx.fail("{s}", .{values.topText(L)});
-    // Its own `require` over the global one
+    // Its own `require` hides the global one
     c.lua_createtable(L, 0, 1);
     push(L, key);
     c.lua_setfield(L, -2, "require");

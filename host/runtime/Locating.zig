@@ -1,4 +1,4 @@
-//! Where what a plugin's Skry declares is: its given functions, `At`, `Managed`, and plugins' own `[Locates]` attributes.
+//! Finds what a plugin's Skry declares: given functions, `At`, `Managed`, and plugins' `[Locates]` attributes.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -24,16 +24,16 @@ const Locating = @This();
 
 const gpa = usage.heap.named("locating");
 
-/// Null in tests, which only have `given`.
+/// Null in tests that only use `given`.
 lifetime: ?*Lifetime,
 
-/// Its library's functions for those declared without code.
+/// The library's functions, for declarations without code.
 given: std.hash_map.Auto(Unit.DeclId, usize) = .empty,
 
 /// Each attribute it uses that a plugin finds, under `lock`.
 asked: std.ArrayList(*Asked) = .empty,
 
-/// Every plugin finding an attribute, and everything asking, under `lock`. There's only one game.
+/// Guards finders and what asks them. Global, as there's one game.
 var lock: os.sync.Mutex = .{};
 var finders: std.ArrayList(*Finder) = .empty;
 var asking: std.ArrayList(*Locating) = .empty;
@@ -43,14 +43,13 @@ const Locate = *const fn (context: ?*anyopaque, name: [*:0]const u8, where: *con
 
 const SetLocator = *const fn (context: ?*anyopaque, locate: Locate) callconv(.c) void;
 
-/// An attribute a plugin finds, as one other uses it. The context of its generated code's locator.
+/// One plugin's use of a `[Locates]` attribute. The context of its generated locator.
 const Asked = struct {
     by: *Locating,
 
     /// Its full name, held by the unit using it.
     attribute: []const u8,
 
-    /// Already logged that nothing finds it.
     said: os.atomic.Value(bool) = .init(false),
 };
 
@@ -64,7 +63,7 @@ const Finder = struct {
 
     by: Things.Callback(W.DeclFinder),
 
-    /// What it found that's ours to hold, by `keyOf`, under `lock`.
+    /// By `keyOf`. Guarded by `lock`.
     found: std.array_hash_map.String(Held) = .empty,
 
     pub fn drop(f: *Finder) void {
@@ -115,7 +114,7 @@ const Held = struct {
     }
 };
 
-/// `Plugins.locate`: has `plugin` find `attribute` for every plugin using it. It has to be its own, and found by nobody else.
+/// `Plugins.locate`: `plugin` finds `attribute` for every plugin. It must be its own, with no other finder.
 pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFinder) ?*Finder {
     if (by.table == null or !declares(plugin, attribute)) return null;
     const f = gpa.create(Finder) catch return null;
@@ -135,12 +134,12 @@ pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFi
     } else if (finders.ensureUnusedCapacity(gpa, 1)) |_| {
         if (things.add(&f.thing)) |_| {
             finders.appendAssumeCapacity(f);
-            // What was missed is looked for again
+            // Ask again for what was missing
             for (asking.items) |l| for (l.asked.items) |x| {
                 if (!std.mem.eql(u8, x.attribute, attribute) or !uses(l, plugin)) continue;
                 l.addresses().clear(x, .all);
                 x.said.store(false, .monotonic);
-            };
+            }
             return f;
         } else |_| {}
     } else |_| {}
@@ -150,13 +149,13 @@ pub fn add(plugin: *Plugin, things: *Things, attribute: []const u8, by: W.DeclFi
     return null;
 }
 
-/// Whether `l` can use what `finder` finds: it's the same plugin or one it depends on.
+/// The same plugin, or a dependency.
 fn uses(l: *const Locating, finder: *Plugin) bool {
     const user = l.lifetime.?.provided.plugin;
     return user == finder or std.mem.indexOfScalar(*Plugin, user.depends, finder) != null;
 }
 
-/// Whether `attribute` is a `[Locates]` attribute in `plugin`'s own Skry, not a library's.
+/// A `[Locates]` attribute in the plugin's own Skry, not a library's.
 fn declares(plugin: *Plugin, attribute: []const u8) bool {
     const seen = plugin.lifetime.managed.checked orelse return false;
     const u = seen.unit;
@@ -169,7 +168,7 @@ fn addresses(l: *Locating) *Addresses {
     return &l.lifetime.?.game.names.addresses;
 }
 
-/// Its library has loaded, whatever its language. What its generated code looks up is found here.
+/// Sets the library's locators once it's loaded, in any language.
 pub fn see(l: *Locating, library: anytype) void {
     const x = l.lifetime.?;
     if (library.find(*const @TypeOf(W.At.setLocator), W.At.set_locator_symbol)) |set| set(&x.game, Game.locate);
@@ -202,12 +201,11 @@ fn isWraiths(name: []const u8) bool {
     } else false;
 }
 
-/// Declared function `d` is at `at`.
 pub fn give(l: *Locating, d: Unit.DeclId, at: usize) error{OutOfMemory}!void {
     try l.given.put(gpa, d, at);
 }
 
-/// Its code's going, with what it keeps addresses in.
+/// Call before its code unloads.
 pub fn forget(l: *Locating) void {
     l.given.clearRetainingCapacity();
     const x = l.lifetime orelse return;
@@ -238,7 +236,7 @@ fn takeHeld(l: *Locating) ?struct { *Finder, Held } {
         f.thing.ref();
         f.thing.things.begin();
         return .{ f, h };
-    };
+    }
     return null;
 }
 
@@ -247,7 +245,7 @@ pub fn deinit(l: *Locating) void {
     l.given.deinit(gpa);
 }
 
-/// The Skry of what has `id`, if it uses an attribute a plugin finds. Held till `unref`.
+/// Null if it uses no `[Locates]` attribute. The caller calls `unref`.
 pub fn checkedOf(id: []const u8) ?Seen {
     lock.lock();
     defer lock.unlock();
@@ -255,11 +253,11 @@ pub fn checkedOf(id: []const u8) ?Seen {
         const seen = l.lifetime.?.managed.checked orelse return null;
         seen.checked.ref();
         return seen;
-    };
+    }
     return null;
 }
 
-/// Where function or static `d` of `seen` is, or 0. Null while that can't be known. Saved in `slot`, which lasts as long as what it's for.
+/// 0 if it's nowhere, null if unknown yet. `slot` caches it, and must live as long as its owner.
 pub fn address(l: *Locating, seen: Seen, d: Unit.DeclId, slot: ?*usize) ?usize {
     if (slot) |s| switch (os.atomic.load(usize, s, .monotonic)) {
         0 => {},
@@ -290,12 +288,11 @@ pub fn address(l: *Locating, seen: Seen, d: Unit.DeclId, slot: ?*usize) ?usize {
     return find(l.askedFor(scheme) catch return 0, seen, d, attribute, where, slot);
 }
 
-/// Where function or static `name` of `seen` is, as `address`.
 pub fn addressNamed(l: *Locating, seen: Seen, name: []const u8) ?usize {
     return l.address(seen, seen.unit.find(name) orelse return 0, null);
 }
 
-/// Has one for each attribute, made as it's first asked for. `attribute` is held by the unit using it.
+/// Made on first use. The unit using it holds `attribute`.
 fn askedFor(l: *Locating, attribute: []const u8) error{OutOfMemory}!*Asked {
     lock.lock();
     defer lock.unlock();
@@ -308,7 +305,7 @@ fn askedFor(l: *Locating, attribute: []const u8) error{OutOfMemory}!*Asked {
     return x;
 }
 
-/// The generated code's locator, on whatever thread first calls `name`.
+/// Runs on any thread, when `name` is first called.
 fn located(context: ?*anyopaque, name: [*:0]const u8, where: *const anyopaque, slot: *usize) callconv(.c) usize {
     const x: *Asked = @ptrCast(@alignCast(context.?));
     const l = x.by.lifetime.?;
@@ -326,7 +323,7 @@ fn located(context: ?*anyopaque, name: [*:0]const u8, where: *const anyopaque, s
     return find(x, seen, d, attribute, where, slot) orelse 0;
 }
 
-/// Has the plugin finding `x`'s attribute find `d`, or gives what it found before.
+/// Asks the finder, or returns what it found before.
 fn find(x: *Asked, seen: Seen, d: Unit.DeclId, attribute: *const Unit.Attribute, where: *const anyopaque, slot: ?*usize) ?usize {
     const l = x.by;
     const its = l.lifetime.?;
@@ -382,7 +379,7 @@ fn know(l: *Locating, by: *const anyopaque, slot: ?*usize, at: usize) usize {
     return at;
 }
 
-/// The plugin finding `x`'s attribute, if `x` can use it, with a reference. With none, `slot` is missed till one starts.
+/// With a reference, if `x` can use it. Without one, `slot` is missing until a finder starts.
 fn finderFor(x: *Asked, slot: ?*usize) ?*Finder {
     lock.lock();
     defer lock.unlock();
@@ -395,7 +392,7 @@ fn finderFor(x: *Asked, slot: ?*usize) ?*Finder {
     return null;
 }
 
-/// Tells apart what's found: what it's for, its name, and where, as a script can be edited to move it.
+/// Has the attribute's values, as editing a script can move something.
 fn keyOf(a: std.mem.Allocator, id: []const u8, name: []const u8, attribute: *const Unit.Attribute, v: usize) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "{s}\x00{s}", .{ id, name });
@@ -423,7 +420,7 @@ const Gave = union(enum) {
     stub: *Calls.Stub,
 };
 
-/// Null to ask again later. Once entered.
+/// Null to ask again later. Call inside the finder's gate.
 fn ask(f: *Finder, a: std.mem.Allocator, user: *Lifetime, seen: Seen, id: Unit.DeclId, where: *const anyopaque) ?Gave {
     const log = user.plugin.host.log;
     const u = seen.unit;
@@ -463,7 +460,7 @@ fn ask(f: *Finder, a: std.mem.Allocator, user: *Lifetime, seen: Seen, id: Unit.D
     return nowhere;
 }
 
-/// `x`'s values as generated code has them, in `a`. Null if it isn't on variant `v`.
+/// Values laid out for generated code, in `a`. Null if it isn't on variant `v`.
 fn native(a: std.mem.Allocator, u: *const Unit, x: *const Unit.Attribute, v: usize) error{OutOfMemory}!?*const anyopaque {
     const fields = u.decl(x.decl).kind.attribute.fields;
     var size: usize = 0;
@@ -485,7 +482,7 @@ fn native(a: std.mem.Allocator, u: *const Unit, x: *const Unit.Attribute, v: usi
     return out.ptr;
 }
 
-/// Calls `at`, a function of `plan`, as the plugin's own code if it `is_given`.
+/// As the plugin's own code if `is_given`.
 pub fn call(l: *Locating, is_given: bool, plan: *const dyn.Plan, at: usize, args: []const *const anyopaque, result: *anyopaque) void {
     const C = struct {
         plan: *const dyn.Plan,

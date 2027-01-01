@@ -12,10 +12,10 @@ const Error = values.Error;
 const Value = values.Value;
 const W = wraith.Wraith;
 
-/// Over `R`, a `Runtime` of some backend.
+/// `R` is a `Runtime` of some backend.
 pub fn Said(comptime R: type) type {
     return struct {
-        /// Calls `m` of `c` with `args`, starting with the object if it needs one.
+        /// The object comes first, if it needs one.
         pub fn call(r: *R, a: Allocator, c: *t.Class, m: *t.Method, args: []const skry.String) Error![]const u8 {
             const skip: usize = @intFromBool(takesObject(r, m));
             const count = skip + r.b.paramCount(m);
@@ -36,7 +36,7 @@ pub fn Said(comptime R: type) type {
             return out.written();
         }
 
-        /// It's called on one, which a constructor makes itself.
+        /// Constructors make their own.
         pub fn takesObject(r: *R, m: *t.Method) bool {
             return r.b.methodFlags(m) & t.method_static == 0 and !std.mem.eql(u8, r.b.methodName(m), ".ctor");
         }
@@ -150,7 +150,7 @@ pub fn Said(comptime R: type) type {
             if (r.objectClass(a, o)) |c| try w.print(" {s}", .{try r.fullName(a, c)}) else |_| {}
         }
 
-        /// Struct `c`'s, from where its bytes are.
+        /// The bytes are at `at`.
         fn writeFields(r: *R, a: Allocator, w: *std.Io.Writer, c: *t.Class, at: [*]const u8) WriteError!void {
             try w.writeByte('{');
             var iter: ?*anyopaque = null;
@@ -219,7 +219,7 @@ fn isQuoted(text: []const u8) bool {
     return text.len >= 2 and text[0] == '"' and text[text.len - 1] == '"';
 }
 
-/// The text inside its JSON quotes, or the text itself.
+/// `text` itself if it has no quotes.
 fn unquoted(a: Allocator, text: []const u8) []const u8 {
     if (!isQuoted(text)) return text;
     return std.json.parseFromSliceLeaky([]const u8, a, text, .{ .allocate = .alloc_always }) catch text[1 .. text.len - 1];

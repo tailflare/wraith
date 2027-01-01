@@ -1,4 +1,4 @@
-//! The game's C# runtimes, offered by plugins, and C# names. Calls run on the thread's own stack, where the runtime sees their objects. Any thread.
+//! The game's C# runtimes, from plugins, and C# names. Calls run on the thread's own stack, where the runtime sees their objects. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -17,16 +17,16 @@ pub const Error = W.ManagedError.Error;
 
 gpa: std.mem.Allocator,
 
-/// For the rest.
+/// For the fields below.
 lock: os.sync.Mutex = .{},
 
-/// Never freed, as plugins keep them. A slot is reused when its runtime is gone.
+/// Never freed, as plugins hold them, but reused once their runtime is gone.
 slots: std.ArrayList(*Slot) = .empty,
 
-/// Which members have been found where, for as long as their runtimes are there.
+/// Members found, by address. Cleared with their runtime.
 found: std.hash_map.Auto(usize, []const u8) = .empty,
 
-/// What functions that are `Managed` call, by the address their plugins have for them.
+/// C# methods behind `Managed` functions, by the address called.
 stand_ins: std.hash_map.Auto(usize, StandIn) = .empty,
 
 changes: atomic.Value(u32) = .init(1),
@@ -34,7 +34,7 @@ changes: atomic.Value(u32) = .init(1),
 const StandIn = struct {
     method: []const u8,
 
-    /// Its method has it as an object, like text.
+    /// Takes or returns objects, like text.
     has_objects: bool,
 };
 
@@ -42,15 +42,15 @@ pub const Slot = struct {
     managed: *Managed,
     info: W.ManagedInfo,
 
-    /// Null if there's none. Call with the lock held.
+    /// Null if its runtime is gone. Under the lock.
     offer: ?*Offer,
 
-    /// Its offer, valid until `Offer.leave`.
+    /// Valid until `Offer.leave`.
     pub fn enter(s: *Slot) ?*Offer {
         s.managed.lock.lock();
         defer s.managed.lock.unlock();
         const o = s.offer orelse return null;
-        // Still in its slot, so open
+        // Can't fail while it's in its slot
         _ = o.gate.enter();
         return o;
     }
@@ -67,21 +67,21 @@ pub fn deinit(m: *Managed) void {
     m.stand_ins.deinit(m.gpa);
 }
 
-/// Under the lock, or once nothing uses it.
+/// Under the lock, or once unused.
 fn forgetFound(m: *Managed) void {
     var names = m.found.valueIterator();
     while (names.next()) |n| m.gpa.free(n.*);
     m.found.clearRetainingCapacity();
 }
 
-/// Lookups through them are done again. After one is removed, all of them.
+/// Repeats failed lookups, or all if a runtime is `gone`.
 fn moved(m: *Managed, gone: bool) void {
     _ = m.changes.fetchAdd(1, .release);
     const names: *Names = @alignCast(@fieldParentPtr("managed", m));
     names.managedMoved(gone);
 }
 
-/// A runtime a plugin offers, its `Things`' to end.
+/// A plugin's runtime, which ends with it.
 pub const Offer = struct {
     thing: Things.Thing,
     slot: *Slot,
@@ -93,12 +93,12 @@ pub const Offer = struct {
         o.gate.leave(o.thing.things.tasks.fibers, {}, Gate.nothing);
     }
 
-    /// Calls the runtime's `method`. Results last until this thread's next call into it. Call after `enter`.
+    /// Call after `enter`. Results last until this thread's next call into the runtime.
     pub fn ask(o: *Offer, comptime method: []const u8, args: anytype, why: *Problem) Error!offered.Answer(W.ManagedRuntime, method) {
         return offered.ask(W.ManagedError, o.thing.things.tasks.fibers, o.runtime, method, args, why);
     }
 
-    /// `call` on this thread's own stack.
+    /// On this thread's own stack.
     pub fn offFiber(o: *Offer, ctx: anytype, comptime call: fn (@TypeOf(ctx)) void) void {
         o.thing.things.tasks.runOffFiber(ctx, call);
     }
@@ -130,7 +130,7 @@ pub const Offer = struct {
     }
 };
 
-/// Offers `runtime` to everyone, for `things`' plugin.
+/// To every plugin. `things` are the offering one's.
 pub fn offer(m: *Managed, things: *Things, runtime: W.ManagedRuntime) error{ OutOfMemory, Closing }!*Offer {
     const info = runtime.info();
     const o = try m.gpa.create(Offer);
@@ -146,7 +146,7 @@ pub fn offer(m: *Managed, things: *Things, runtime: W.ManagedRuntime) error{ Out
             errdefer m.gpa.free(label);
             const s = try m.gpa.create(Slot);
             s.* = .{ .managed = m, .info = .{ .kind = info.kind, .label = .from(label), .game = info.game }, .offer = null };
-            // The game's own first
+            // The game's own goes first
             m.slots.insertAssumeCapacity(if (info.game) 0 else m.slots.items.len, s);
             break :made s;
         };
@@ -158,7 +158,7 @@ pub fn offer(m: *Managed, things: *Things, runtime: W.ManagedRuntime) error{ Out
     return o;
 }
 
-/// Each there is, the game's own first, with `a`.
+/// Running ones, the game's first. Allocated with `a`.
 pub fn all(m: *Managed, a: std.mem.Allocator) error{OutOfMemory}![]*Slot {
     m.lock.lock();
     defer m.lock.unlock();
@@ -167,7 +167,7 @@ pub fn all(m: *Managed, a: std.mem.Allocator) error{OutOfMemory}![]*Slot {
     return out.items;
 }
 
-/// The offer of the first from `at` on with one, entered, moving `at` past it.
+/// Enters the next offer, and moves `at` past it.
 pub fn next(m: *Managed, at: *usize) ?*Offer {
     m.lock.lock();
     defer m.lock.unlock();
@@ -182,13 +182,13 @@ pub fn next(m: *Managed, at: *usize) ?*Offer {
     return null;
 }
 
-/// Whether `name` is a C# one, like `Game.Player:Heal`.
+/// Like `Game.Player:Heal`.
 pub fn isMember(name: []const u8) bool {
     const colon = std.mem.indexOfScalar(u8, name, ':') orelse return false;
     return colon > 0 and colon + 1 < name.len;
 }
 
-/// Where `member` is, in the first runtime with it.
+/// In the first runtime that has it.
 pub fn find(m: *Managed, member: []const u8, why: *Problem) ?usize {
     return m.ask("address", member, why);
 }
@@ -209,17 +209,16 @@ fn ask(m: *Managed, comptime what: []const u8, member: []const u8, why: *Problem
     return null;
 }
 
-/// `member` is at `at`.
 pub fn foundAt(m: *Managed, at: usize, member: []const u8) void {
     m.lock.lock();
     defer m.lock.unlock();
     if (m.found.contains(at)) return;
-    // If out of memory, hooks it like any code
+    // Without it, it's hooked like other code
     const copy = m.gpa.dupe(u8, member) catch return;
     m.found.put(m.gpa, at, copy) catch m.gpa.free(copy);
 }
 
-/// Whether a member's at `at`.
+/// For known C# members.
 pub fn isManaged(m: *Managed, at: usize) bool {
     m.lock.lock();
     defer m.lock.unlock();
@@ -238,7 +237,7 @@ pub fn removeStandIn(m: *Managed, at: usize) void {
     _ = m.stand_ins.remove(at);
 }
 
-/// Where a hook on `at` should go. The runtime can move it if `at` is a C# method.
+/// Where to hook. For a C# method, its code, which the runtime can move.
 pub fn behind(m: *Managed, at: usize, why: *Problem) ?usize {
     const method = blk: {
         m.lock.lock();

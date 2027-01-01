@@ -1,4 +1,4 @@
-//! Something a task can park on until it's rung.
+//! A task can park on it until it's rung.
 
 const std = @import("std");
 const atomic = @import("lib_os").atomic;
@@ -10,7 +10,7 @@ fibers: *Fibers,
 rung: atomic.Value(u32) = .init(0),
 
 pub fn ring(b: *Bell) void {
-    // It can go once it's rung, and the wake only uses its address
+    // May be freed once rung, and the wake only uses its address
     const fibers = b.fibers;
     const word = &b.rung.raw;
     _ = b.rung.fetchAdd(1, .release);

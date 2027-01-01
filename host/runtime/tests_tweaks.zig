@@ -1,4 +1,4 @@
-//! A `.wrs`'s tweaks going in and out of a running game's code.
+//! A `.wrs`'s tweaks applied to and removed from running code.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -40,7 +40,7 @@ const Playing = struct {
         os.memory.free(x.page.bytes);
     }
 
-    /// The file, with `@` as where the page is.
+    /// Replaces `@` in `text` with the page's address.
     fn write(x: *Playing, text: []const u8) !void {
         const a = x.t.h.arena.allocator();
         const at = try std.fmt.allocPrint(a, "0x{x}", .{@intFromPtr(x.page.bytes.ptr)});
@@ -52,7 +52,6 @@ const Playing = struct {
         return null;
     }
 
-    /// Steps until the tweak whose id ends with `name` is in `state`.
     fn becomes(x: *Playing, name: []const u8, state: W.TweakState) !W.TweakInfo {
         var last: ?W.TweakInfo = null;
         for (0..1000) |_| {
@@ -133,12 +132,11 @@ test "tweaks patch the game while they're on, with the groups they're in" {
     try x.t.h.heard("fun on");
     try tweaks.set(five.id.slice(), "to", .of(.{ .number = 9 }));
     try testing.expectEqual(12, page.run());
-    // The game's current value
     const values = (try x.one("Five")).?.values.slice();
     try testing.expectEqual(9, values[0].value.get().?.number);
     try testing.expectEqual(2, values[1].value.get().?.number);
 
-    // Only one can be there, and the other fails alone
+    // Only one patch fits there, and the other fails alone
     try x.set("Seven", true);
     const seven = try x.becomes("Seven", .failed);
     try testing.expect(!seven.on and seven.problem.len > 0);
@@ -227,7 +225,7 @@ test "a tweak's code starts, hears of its values and its group's, and stops, and
         try tweaks.set(stays, "n", .of(.{ .number = 2 }));
         try h.heard("n 2 1");
         try testing.expectEqual(0, h.times("group 1"));
-        // Its own first, then what's in it
+        // The group hears it first, then its contents
         try tweaks.set("/G", "much", .of(.{ .number = 3 }));
         try h.heard("group 3");
         try h.heard("n 2 3");
@@ -259,7 +257,7 @@ test "a tweak's code starts, hears of its values and its group's, and stops, and
             try testing.expectEqualStrings(wanted[n], text);
             n += 1;
             break;
-        };
+        }
         try testing.expectEqual(wanted.len, n);
         Tasks.letGo();
     }
@@ -289,7 +287,7 @@ test "an edit waits for what's on to be run again, and what's set to start with 
         os.thread.sleepMs(5);
     } else return error.TestUnexpectedResult;
 
-    // Starting one applies all its current values, unless they're invalid
+    // Starting applies every current value, unless they're invalid
     try x.write("use Wraith;\n[Tweak] namespace A {\n[Patch(\"@\")] code bytes { B8 04 00 00 00 }\n}\n[Tweak] namespace B { static n: Gone = 0; }");
     _ = try x.becomes("/A", .running);
     try x.set("/B", true);
@@ -348,7 +346,7 @@ test "tweaks start in the order they were turned on, each once all of its groups
         try testing.expect(n < wanted.len);
         try testing.expectEqualStrings(wanted[n], e.message);
         n += 1;
-    };
+    }
     try testing.expectEqual(wanted.len, n);
     Tasks.letGo();
 }
@@ -415,7 +413,7 @@ test "code outside a file's tweaks runs with them all off, till the file's stopp
         \\}
     );
     _ = try x.becomes("/A", .off);
-    // One that isn't run is only in for its tweaks
+    // A file nobody ran only runs while its tweaks are on
     try x.set("/A", true);
     try x.t.h.heard("A on");
     try x.set("/A", false);
@@ -470,7 +468,7 @@ test "a plugin's file finds its tweaks as it starts, and they go on after its co
     while (h.log.at(i)) |e| : (i += 1) for (wanted) |text| if (std.mem.eql(u8, e.message, text)) {
         try testing.expectEqualStrings(wanted[n], text);
         n += 1;
-    };
+    }
     try testing.expectEqual(wanted.len, n);
     Tasks.letGo();
 }
@@ -502,7 +500,7 @@ test "a plugin's tweaks are there while it runs, and come out as it stops" {
             os.thread.sleepMs(5);
         }
         try testing.expectEqual(9, page.run());
-        // It's the player's, so it's on again as the plugin is
+        // The player turned it on, so it's on again with the plugin
         try testing.expect(plugins.set("example.patches", false));
         plugins.idle();
         try testing.expectEqual(1, page.run());
@@ -512,7 +510,7 @@ test "a plugin's tweaks are there while it runs, and come out as it stops" {
     }
 }
 
-/// A plugin with `script`, in `name`'s language, that attaches to its tweaks.
+/// A plugin in language `name` that attaches `script` to its tweaks.
 fn startAttaching(h: *Harness, comptime runner: []const u8, name: []const u8, script: []const u8) !void {
     const a = h.arena.allocator();
     const folder = try h.folder("does", "example.does", try std.fmt.allocPrint(a, "title: \"Does\", wrs: {{ \"{s}\" }}", .{name}), null);
@@ -598,7 +596,7 @@ test "a plugin's code does its tweaks: as they start, change and stop, and one i
         try testing.expectEqual(1, h.times(first));
         try tweaks.set(more, "which", .of(.{ .choice = 0 }));
         try h.heard(if (comptime std.mem.eql(u8, runner, "lua")) "now 2.0 1" else "now 2 1");
-        // Turning another on tells it nothing
+        // Another tweak turning on tells it nothing
         try tweaks.run(give);
         try h.heard("gave 5");
         try tweaks.set(give, "item", .of(.{ .choice = 1 }));
@@ -607,7 +605,7 @@ test "a plugin's code does its tweaks: as they start, change and stop, and one i
         try h.heard("gave 9");
         try testing.expectEqual(1, h.times(first));
 
-        // It was on, so it's told it's off
+        // It was on, so it's told it went off
         try tweaks.set(more, "times", .of(.{ .number = 13 }));
         const failed = try becomes(&h, more, .failed);
         try testing.expect(std.mem.find(u8, failed.problem.slice(), "unlucky") != null);
@@ -615,10 +613,10 @@ test "a plugin's code does its tweaks: as they start, change and stop, and one i
         try tweaks.set(more, "times", .of(.{ .number = 4 }));
         try tweaks.setOn(more, true, null);
         _ = try becomes(&h, more, .running);
-        // However soon after it failed, it's only running once its code's been told
+        // Counts as running only once its code was told, even right after failing
         try testing.expectEqual(1, h.times(if (comptime std.mem.eql(u8, runner, "lua")) "on 4.0 1" else "on 4 1"));
 
-        // It's off before the plugin stops, and on again with it
+        // Goes off before the plugin stops, and on again with it
         try testing.expect(h.plugins.set("example.does", false));
         h.plugins.idle();
         try testing.expectEqual(2, h.times("off"));
@@ -671,7 +669,7 @@ noinline fn patched(x: u32) callconv(.c) u32 {
     return n *% 3 +% 1;
 }
 
-/// 7, with room for a patch in place.
+/// Returns 7, with room for a patch in place.
 fn roomy() callconv(.naked) u32 {
     asm volatile (
         \\mov $7, %%eax
@@ -709,7 +707,7 @@ test "asm and its data go far away together, with no memory free near the game's
         \\    }}
         \\}}
     , .{ @intFromPtr(&patched), @intFromPtr(&roomy) + 5 }) });
-    // Not known until it runs, or it's inlined and its `ret` leaves this
+    // Hides the address, or the call is inlined and its `ret` returns from this test
     var at = @intFromPtr(&roomy);
     std.mem.doNotOptimizeAway(&at);
     const seven: *const fn () callconv(.c) u32 = @ptrFromInt(at);
@@ -799,7 +797,7 @@ test "what a tweak's own code makes goes as it goes off, and what it left of its
     _ = try x.becomes("/Stay", .off);
     try x.set("/Stay", true);
     inline for (.{ "/Lua", "/Js" }, .{ "lua", "js" }, .{ 2, 3 }) |name, language, value| {
-        // Again is as the first time
+        // The second time works like the first
         for (1..3) |n| {
             try x.set(name, true);
             _ = try x.becomes(name, .running);

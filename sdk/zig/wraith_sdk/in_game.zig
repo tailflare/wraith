@@ -1,10 +1,10 @@
-//! Plugins for several games, whose tag picks each one's code.
+//! For plugins with several games, each with its own code.
 
 const std = @import("std");
 const sdk = @import("root.zig");
 const W = @import("wraith").Wraith;
 
-/// `Parts(tag)` of the game it's in, from the plugin's `start` to its `stop`. Its own `start` takes the `W.Api`.
+/// `Parts(tag)` for the current game, from the plugin's `start` to its `stop`. Its own `start` takes the `W.Api`.
 pub fn InGame(comptime Tag: type, comptime Parts: fn (comptime tag: Tag) type) type {
     return struct {
         const Self = @This();
@@ -12,7 +12,7 @@ pub fn InGame(comptime Tag: type, comptime Parts: fn (comptime tag: Tag) type) t
         parts: ?*anyopaque = null,
         end: *const fn (parts: *anyopaque) void = undefined,
 
-        /// By the target `name` the game has. Does nothing in one without it.
+        /// Does nothing if the game's target `name` isn't one of them.
         pub fn start(x: *Self, given: W.Api, name: []const u8) W.StartError.Error!void {
             const current = given.targets().current(name) orelse return;
             inline for (Tag.here) |tag| if (std.mem.eql(u8, current, @tagName(tag))) return x.startAs(tag, given);

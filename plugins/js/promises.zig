@@ -1,4 +1,4 @@
-//! Turns host promises into JS ones, each settled by its own task. After whoever's code is waiting has stopped, nothing continues.
+//! Turns host promises into JS ones, each settled by its own task. Nothing continues once the waiting code stopped.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -12,7 +12,7 @@ const Value = qjs.Value;
 const Call = values.Call;
 const Fail = script.Fail;
 
-/// A Promise for the result of the promise at `promise`, which the script now owns.
+/// A Promise for the host promise at `promise`, which it takes.
 pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *const anyopaque) Fail!Value {
     const e = Engine.of(cx.core);
     const ctx = cx.on;
@@ -48,7 +48,7 @@ pub fn awaited(cx: *Call, name: []const u8, inner: ?script.TypeId, promise: *con
     return given;
 }
 
-/// Gives up on all of them, and waits for ones being settled.
+/// Waits for any being settled.
 pub fn giveUp(e: *Engine) void {
     while (true) {
         e.lock.lock();
@@ -70,7 +70,7 @@ pub fn giveUp(e: *Engine) void {
     }
 }
 
-/// Resolves a Promise with its result, or rejects it with the reason, and frees `settle`.
+/// Frees `settle`.
 fn settleWith(cx: *Call, settle: [2]Value, outcome: Fail!?Value) void {
     const ctx = cx.on;
     var which: usize = 0;
@@ -86,7 +86,7 @@ fn settleWith(cx: *Call, settle: [2]Value, outcome: Fail!?Value) void {
 const Waiter = struct {
     e: *Engine,
 
-    /// Whose code waits.
+    /// The waiting code's.
     life: *script.Life,
 
     name: []const u8,
@@ -96,21 +96,21 @@ const Waiter = struct {
 
     promise: script.AnyPromise,
 
-    /// Resolves its Promise, and rejects it.
+    /// The Promise's resolve and reject.
     settle: [2]Value,
 
     node: std.DoublyLinkedList.Node = .{},
 
-    /// False once it's settled or given up on.
+    /// In `waiters`. False once settled or cancelled.
     listed: bool = false,
 
-    /// Its arguments, if they're used until it settles.
+    /// The arguments, if they're used until it settles.
     room: ?*script.Room = null,
 
-    /// Held by native code, and by its task that will continue.
+    /// Held by native code, and by the task that settles it.
     refs: atomic.Value(u32) = .init(1),
 
-    /// That hasn't yet.
+    /// That task hasn't settled it yet.
     is_moving: bool = false,
 
     fn run(w: *Waiter) void {
@@ -141,7 +141,7 @@ const Waiter = struct {
         w.finish(&cx);
     }
 
-    /// Call with the lock held. Its Promise never settles, so nothing continues.
+    /// Call with the lock held. The Promise never settles, so nothing continues.
     fn abandon(w: *Waiter) void {
         w.e.waiters.remove(&w.node);
         w.listed = false;
@@ -153,19 +153,19 @@ const Waiter = struct {
         w.promise.drop();
     }
 
-    /// Call with the lock held. Its Promise is settled and the host's released.
+    /// Call with the lock held. Releases the host's promise.
     fn finish(w: *Waiter, cx: *Call) void {
         cx.life = w.life;
         defer w.promise.drop();
         settleWith(cx, w.settle, values.S.taken(cx, w.name, w.inner, &w.promise));
     }
 
-    /// Native code is done with it. Must be the last use of the script here, as it may already be closing.
+    /// Native code is done with it. Must be the last use of the script here, as it may be closing.
     fn gone(w: *Waiter) void {
         const e = w.e;
         if (w.refs.fetchSub(1, .acq_rel) > 1) return;
         if (w.is_moving) {
-            // Its task couldn't start
+            // The task couldn't start
             e.enter();
             defer e.leave();
             if (w.listed) w.abandon();

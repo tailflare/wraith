@@ -10,12 +10,11 @@ const Unit = lang.Unit;
 const Value = dyn.Value;
 const Fail = script.Fail;
 
-/// The outcome of a script's call: its result, or what it threw.
 pub fn Invoked(comptime Result: type) type {
     return union(enum) { ok: Result, thrown: Thrown };
 }
 
-/// What a script threw: its text with no position before it, and all of it with its stack.
+/// Its text without the position, and all of it with the stack.
 pub const Thrown = struct {
     message: []const u8,
     full: []const u8,
@@ -28,7 +27,7 @@ pub const Thrown = struct {
     }
 };
 
-/// Memory for what results point to. Valid for a few more calls.
+/// For what results point to. Valid for a few more calls.
 pub const Answers = @import("lib_memory").Turns(8);
 
 /// Serving `L`'s stand-ins, `S` being `Script(L)`.
@@ -41,19 +40,18 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             name: []const u8,
             wrapper: *dyn.Wrapper,
 
-            /// A trait's functions, by slot.
+            /// By slot.
             methods: []const ?script.Method = &.{},
 
-            /// The slot of an owned trait's `drop`.
+            /// Null unless it's owned.
             drop: ?u32 = null,
         };
 
-        /// A trait's stand-in is the same one each time, by its value.
+        /// The same object always gets the same stand-in.
         pub const Identity = struct { value: usize, trait: Unit.DeclId, of: ?Unit.DeclId, life: *script.Life };
 
         /// One stand-in, its address the data pointer native code holds.
         pub const Callback = struct {
-            /// The function or object it stands for.
             held: L.Held,
 
             kind: *Kind,
@@ -66,10 +64,10 @@ pub fn Serve(comptime L: type, comptime S: type) type {
 
             identity: ?Identity = null,
 
-            /// How many times it was handed out and not released, under the script's lock.
+            /// Times handed out and not released. Guarded by the script's lock.
             holders: usize = 1,
 
-            /// Releases since then, under `dead_lock`.
+            /// Releases not yet subtracted from `holders`. Guarded by `dead_lock`.
             holders_gone: usize = 0,
 
             answers: Answers,
@@ -83,7 +81,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             }
         };
 
-        /// An async function's promise, which what the script gives settles.
+        /// An async function's promise, settled by the script's result.
         pub const Pending = struct {
             core: *S.Core,
             life: *script.Life,
@@ -140,11 +138,10 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             args: []const *anyopaque,
             out: ?Out,
 
-            /// What it gives if the script leaves it out, like `drop`. Null if it's needed.
+            /// Used if the script leaves the function out, like `drop`. Null if it's required.
             default: ?Unit.Value,
         };
 
-        /// Where to write a generic's `T`.
         pub const Out = struct { x: Value, how: Unit.Result };
 
         /// What `sig` gives through its last parameter, zeroed.
@@ -155,7 +152,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             return .{ .x = x, .how = how };
         }
 
-        /// `taken` once an async function's run has taken its arguments.
+        /// Sets `taken` once an async function owns its arguments.
         fn serve(cx: *S.Call, cb: *Callback, c: Calling, result: Value, taken: *bool) Fail!void {
             const core = cx.core;
             const method: ?[]const u8 = if (cb.kind.type == .trait) c.name else null;
@@ -181,7 +178,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             cx.handOver();
         }
 
-        /// Pushes the function and its arguments as script values, which the script owns from here.
+        /// Pushes the function and its arguments, which the script then owns.
         fn prepare(cx: *S.Call, cb: *Callback, method: ?[]const u8, c: Calling) Fail!?struct { L.Callee, []const L.Value } {
             const callee = try L.callee(cx, cb.held, method) orelse return null;
             errdefer L.dropCallee(cx.on, callee);
@@ -200,7 +197,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             return .{ callee, args };
         }
 
-        /// An async function's promise, given back at once.
+        /// An async function's promise, returned at once.
         fn promise(cx: *S.Call, name: []const u8, inner: ?Unit.TypeId, result: Value) Fail!Pending {
             const core = cx.core;
             var resolver: rt.Resolver = .none;
@@ -212,13 +209,13 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 break :blk .{ @intFromPtr(p.self), @intFromPtr(p.table) };
             };
             if (pair[1] == 0) return error.OutOfMemory;
-            // It's settled under the lock, which what taken could want
+            // It settles under the lock, which the callbacks could need
             resolver.carry_on(core.tasks.queue());
             result.setPair(.{ .self = pair[0], .table = pair[1] }) catch unreachable;
             return .{ .core = core, .life = cx.life, .name = name, .type = inner, .resolver = resolver };
         }
 
-        /// Writes the script's result to `x`, or to `out` if given, or returns the error it threw.
+        /// Writes the script's result to `x` or `out`, or returns the error it threw.
         pub fn answer(cx: *S.Call, name: []const u8, outcome: Invoked(L.Result), x: Value, out: ?Out) Fail!void {
             const core = cx.core;
             const can_fail = x.kind() == .error_union;
@@ -242,7 +239,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 const is_there = !L.isNil(cx.on, v);
                 to.setBool(is_there) catch |err| return cx.refuse(to, err);
                 if (!is_there) return;
-            };
+            }
             S.fetch(cx, v, if (out) |o| o.x else to) catch |err| return if (err == error.Raise) cx.fail("{s} returned the wrong type: {s}", .{ name, cx.message }) else err;
         }
 
@@ -251,13 +248,13 @@ pub fn Serve(comptime L: type, comptime S: type) type {
             return cx.fail("{s}: {s}", .{ name, t.full });
         }
 
-        /// Being stopped or cancelled is nothing wrong.
+        /// Being stopped or cancelled isn't a failure.
         fn logFailure(cx: *S.Call, err: Fail) void {
             if (L.closed(cx.core) or cx.life.is_over or cx.was_cancelled) return;
             cx.core.log(.err, if (err == error.Raise) cx.message else "out of memory");
         }
 
-        /// Under the lock: the promise settled with what the script gave, or threw.
+        /// With the script's result or error. Needs the lock.
         pub fn settle(cx: *S.Call, p: Pending, outcome: Invoked(L.Result)) void {
             cx.life = p.life;
             settleWith(cx, p, outcome) catch |err| {
@@ -274,7 +271,7 @@ pub fn Serve(comptime L: type, comptime S: type) type {
                 return p.resolver.resolve(&none);
             };
             const into = try script.zeroed(cx.scratch, cx.core.sizeOf(t));
-            // Keeps everything it points to with it
+            // Keep the result's data as long as the promise
             cx.scratch = rt.holding(&p.resolver);
             try answer(cx, p.name, outcome, cx.core.valueAt(t, into), null);
             cx.handOver();

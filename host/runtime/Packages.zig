@@ -61,7 +61,7 @@ fn read(p: *Plugins, a: std.mem.Allocator, path: []const u8) Error!W.PluginPacka
     return .{ .id = .from(d.id), .version = .from(d.version), .plugin = d.plugin.*, .files = .from(files), .needs = .from(a.dupe(W.Dependency, d.depends) catch |err| return explained(p, err, "")), .installed = .from(installed) };
 }
 
-/// `files` as one at `path`. It's done in the caller's task, which theirs last for.
+/// Done in the caller's task, so `files` only has to last for the call.
 pub fn write(p: *Plugins, path: []const u8, files: []const W.FileData) Error!void {
     if (!std.fs.path.isAbsolute(path)) return needsWhole(p);
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -84,7 +84,6 @@ fn needsWhole(p: *const Plugins) Error {
     return rt.explain(p.runtime, error.NotFound, "enter a full path, like C:\\games\\mine.wrp", .{});
 }
 
-/// The install folder, if known.
 fn folderOf(p: *const Plugins, a: std.mem.Allocator) error{OutOfMemory}!?[]const u8 {
     const about = (p.host.about orelse return null).get();
     if (about.roaming.len == 0) return null;

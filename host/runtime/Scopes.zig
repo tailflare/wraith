@@ -8,13 +8,13 @@ const skry_rt = @import("skry_rt");
 const Usage = @import("Usage.zig");
 const W = @import("wraith").Wraith;
 
-/// There for good once it's found, like the rest of `lib_usage`'s.
+/// Lasts until the runtime unloads, like `lib_usage`'s records.
 pub const Record = struct {
     owner: []const u8,
     name: []const u8,
     next: ?*Record = null,
 
-    /// Found on first use, so a scope that's only used for its heap has no time.
+    /// Made on first use, so a scope with only a heap has no timing.
     time: atomic.Value(?*usage.timing.Record) = .init(null),
 
     pub fn same(_: *const Record, _: *const Record) bool {
@@ -56,12 +56,11 @@ pub const Record = struct {
 
 var records: Records(Record) = .{};
 
-/// `owner`'s called `name`.
 pub fn find(owner: []const u8, name: []const u8) error{OutOfMemory}!*Record {
     return records.find(.{ .owner = owner, .name = name });
 }
 
-/// As the runtime's unloaded, before `lib_usage`'s.
+/// Call before `lib_usage`'s.
 pub fn releaseAll() void {
     records.deinit();
 }
@@ -75,19 +74,17 @@ fn current() ?*Record {
     return in.scope;
 }
 
-/// The one this task's in, if it's `owner`'s.
 pub fn currentOf(owner: []const u8) ?*Record {
     const r = current() orelse return null;
     return if (std.mem.eql(u8, r.owner, owner)) r else null;
 }
 
-/// This task's in `scope` from here, or in none.
 pub fn set(scope: ?*Record) void {
     const in = (if (scope == null) each.there() else each.get()) orelse return;
     in.scope = scope;
 }
 
-/// Runs `function(ctx)` somewhere else, in this task's scope and timed as part of it.
+/// On another thread or task, in this task's scope and time.
 pub fn Carried(comptime C: type, comptime function: fn (C) void) type {
     return struct {
         ctx: C,

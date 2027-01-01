@@ -1,5 +1,3 @@
-//! One language's code in a file or console, for the plugin that runs the language.
-
 const std = @import("std");
 const usage = @import("lib_usage");
 const wraith = @import("wraith");
@@ -19,7 +17,7 @@ const gpa = usage.heap.named("scripts");
 plugins: *Plugins,
 about: About,
 
-/// What runs its language, which stays while this is here.
+/// Runs its language. Stays loaded while this exists.
 runner: *Plugins.Entry,
 
 lifetime: Lifetime,
@@ -31,16 +29,16 @@ guarded: W.Script,
 
 sessions: Sessions.Attached = .{},
 
-/// A script's origin and id. Owned by its maker, and outlives it.
+/// Owned by its maker, and outlives the script.
 pub const About = struct {
     id: []const u8,
     title: []const u8,
     language: []const u8,
 
-    /// What it logs and uses is under this.
+    /// Names it in logs and usage.
     scope: []const u8,
 
-    /// The plugin its file is in, or the project.
+    /// The one with its file, or the project.
     plugin: []const u8,
 
     kind: Kind,
@@ -55,7 +53,7 @@ pub const Error = error{
     Failed,
 };
 
-/// Takes over `runner`, from `Plugins.useRunner`, even if this fails. Call from a task.
+/// Owns `runner`, from `Plugins.useRunner`, even on failure. Call from a task.
 pub fn open(plugins: *Plugins, runner: *Plugins.Entry, checked: *PluginSkry.Checked, about: About) Error!*Script {
     errdefer plugins.letGo(runner);
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -106,7 +104,7 @@ const Loading = struct {
 /// Stops it and undoes what it made. Parks until done. False if a call is stuck in it.
 pub fn close(s: *Script) bool {
     s.plugins.removeScript(s);
-    // What it applies is undone while it still can
+    // While it still can
     s.plugins.host.scene.release(&s.lifetime.things);
     s.plugins.host.fibers.runBlocking(s, struct {
         fn run(x: *Script) void {
@@ -119,7 +117,7 @@ pub fn close(s: *Script) bool {
     return false;
 }
 
-/// Something of it's still running, so what that uses stays, with what runs its language.
+/// Code still running needs all this, and its language's plugin.
 pub fn stay(s: *Script) void {
     s.source.running = null;
     s.lifetime.provided.stay();
@@ -138,7 +136,6 @@ pub fn free(s: *Script) void {
     gpa.destroy(s);
 }
 
-/// Runs code typed for it. None out of memory.
 pub fn repl(s: *Script) W.ScriptRepl {
     const made = s.raw.repl();
     if (made.table == null) return .none;

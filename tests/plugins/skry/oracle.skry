@@ -1,4 +1,4 @@
-/// What script languages are tested against: every kind of value and object, both ways. Implemented in `tests/plugins/oracle.zig`.
+/// What script languages are tested against. Implemented in `tests/plugins/oracle.zig`.
 namespace Example.Oracle;
 
 enum Color { red, green, blue }
@@ -10,7 +10,7 @@ struct Base { id: u32 }
 /// `x` and `color` can be left out.
 struct Point: Base { x: i32 = 3, y: f32, color: Color = green, flags: Flags, note: ?string, big: u64 = 0 }
 
-/// What scripts see through views.
+/// Scripts see it through views.
 struct Mob { hp: i32, at: Spot, spots: [2]Spot, next: ?*Mob, name: cstring, flags: Flags, [Export("oracle.dll!Mob_heal")] fn heal(by: i32) i32; }
 struct Spot { x: f32, y: f32 }
 
@@ -32,7 +32,7 @@ trait Shape: Skry.Owned {
     async fn later(n: u32) OracleError!u32;
 }
 
-/// A trait with a base, for calling the base's functions.
+/// For calling a base's functions.
 trait Square: Shape { fn side() f32; }
 
 error OracleError { Missing, TooBig, Failed }
@@ -57,10 +57,9 @@ const primes: []const u32 = { 2, 3, 5 };
 [Export("oracle.dll")] fn waited(shape: Shape, n: u32) OracleError!u32;
 [Export("oracle.dll")] fn square(side: f32) Square;
 
-/// Returns `shape`.
 [Export("oracle.dll")] fn same(shape: ?Shape) ?Shape;
 
-/// How many shapes it was given have been dropped, by it.
+/// How many shapes it has dropped.
 [Export("oracle.dll")] fn dropped() u32;
 
 [Export("oracle.dll")] static mob: Mob;

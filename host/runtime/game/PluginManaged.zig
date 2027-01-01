@@ -25,28 +25,26 @@ const PluginManaged = @This();
 game: *Game,
 things: *Things,
 
-/// What its code sees, its plugin's.
+/// What the plugin's code can see.
 checked: ?PluginSkry.Checked.Seen = null,
 
-/// For the rest.
+/// For the fields below.
 lock: os.sync.Mutex = .{},
 
-/// What it got from each runtime.
 seen: std.ArrayList(*Seen) = .empty,
 
-/// By name.
 stand_ins: std.hash_map.String(*StandIn) = .empty,
 
 stubs: dyn.Stubs = .{},
 
-/// Where each `Managed` field is, by its name, for its generated code to read.
+/// `Managed` fields' places by name, for generated code.
 places: std.hash_map.String(*Skry.FieldPlace) = .empty,
 
 pub fn registry(p: *PluginManaged) *Managed {
     return &p.game.names.managed;
 }
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call once none of the plugin's code is running.
 pub fn deinit(p: *PluginManaged) void {
     const a = p.game.a;
     for (p.seen.items) |x| a.destroy(x);
@@ -67,26 +65,25 @@ pub fn say(p: *PluginManaged, level: W.Level, comptime fmt: []const u8, args: an
     p.game.log.print(level, p.game.owner.id, fmt, args);
 }
 
-/// Finds a `Managed` function or field for its generated code. Any thread.
+/// For generated `Managed` functions and fields. Any thread.
 pub fn locate(context: ?*anyopaque, name: [*:0]const u8, where: *const W.Managed, slot: *usize) callconv(.c) usize {
     const p: *PluginManaged = @ptrCast(@alignCast(context.?));
     return p.find(std.mem.span(name), where.member.slice(), slot) orelse 0;
 }
 
-/// Where `name`, which is `member` in C#, is, or 0. Null while the game's C# isn't running. Kept in `slot`, if there is one.
+/// `member` is its C# name. 0 if it failed, null until the game's C# runs. Saved in `slot` if given.
 pub fn find(p: *PluginManaged, name: []const u8, member: []const u8, slot: ?*usize) ?usize {
     const at = if (p.isField(name)) p.placeOf(member) orelse return null else p.standIn(name);
     if (slot) |s| p.game.names.addresses.put(s, .{ .user = &p.game.owner, .by = p }, at);
     return at;
 }
 
-/// Whether `name` is where a field is, not a function.
 fn isField(p: *const PluginManaged, name: []const u8) bool {
     const u = (p.checked orelse return false).unit;
     return u.decl(u.find(name) orelse return false).kind == .static;
 }
 
-/// The `FieldPlace` of `field`, like `Game.Player::health`. Null while the game's C# isn't running, 0 and logged if it can't be had.
+/// `FieldPlace` of a field like `Game.Player::health`. 0 if it failed, null until the game's C# runs.
 fn placeOf(p: *PluginManaged, field: []const u8) ?usize {
     {
         p.lock.lock();
@@ -100,7 +97,7 @@ fn placeOf(p: *PluginManaged, field: []const u8) ?usize {
     const runtime = p.gameRuntime() orelse return null;
     const fields = runtime.fields(field[0..split]) catch |err| {
         if (err == error.NotRunning) return null;
-        // Missing is the plugin's to handle, as some versions have it and some don't
+        // The plugin handles it, as only some versions have the field
         p.say(if (err == error.NotFound) .debug else .err, "can't find {s}: {t}", .{ field, err });
         return 0;
     };
@@ -133,7 +130,6 @@ fn placeOf(p: *PluginManaged, field: []const u8) ?usize {
     return @intFromPtr(stored);
 }
 
-/// The game's own C# runtime, if it's running.
 fn gameRuntime(p: *PluginManaged) ?*Seen {
     const a = Answers.fresh() catch return null;
     const slots = p.registry().all(a) catch return null;
@@ -141,7 +137,7 @@ fn gameRuntime(p: *PluginManaged) ?*Seen {
     return null;
 }
 
-/// The address of the stand-in for function `name`. 0 and logs why if it can't.
+/// 0 and logged if it failed.
 fn standIn(p: *PluginManaged, name: []const u8) usize {
     p.lock.lock();
     defer p.lock.unlock();
@@ -183,7 +179,7 @@ pub fn offer(p: *PluginManaged, runtime: W.ManagedRuntime) W.ManagedOffer {
     return .from(p.registry().offer(p.things, runtime) catch return .none);
 }
 
-/// A `Wraith.ManagedRuntime` for a plugin. Copies answers for the task that asked.
+/// A `Wraith.ManagedRuntime`. Copies answers for the task.
 const Seen = struct {
     of: *PluginManaged,
     slot: *Managed.Slot,
@@ -257,7 +253,7 @@ const Seen = struct {
         return x.held("holdGcHandle", handle);
     }
 
-    /// A hold from `method`, let go of as the plugin unloads.
+    /// Released when the plugin unloads.
     fn held(x: *Seen, comptime method: []const u8, of: usize) Given(method) {
         const o = x.slot.enter() orelse return x.explain(error.NotRunning, "");
         defer o.leave();
@@ -319,7 +315,7 @@ const Seen = struct {
         return x.ask("freeGcHandle", .{handle});
     }
 
-    /// Its work sees the caller's cancel.
+    /// `work` can see it's cancelled.
     pub fn within(x: *Seen, work: Within) Given("within") {
         defer work.drop();
         const For = struct {
@@ -337,11 +333,10 @@ const Seen = struct {
     }
 };
 
-/// An object a plugin holds, released when it's dropped or the plugin unloads.
+/// An object held until dropped or the plugin unloads.
 const Hold = struct {
     thing: Things.Thing,
 
-    /// Referenced, so it's there to ask.
     offer: *Managed.Offer,
 
     inner: W.ManagedHold,
@@ -357,11 +352,10 @@ const Hold = struct {
         return h;
     }
 
-    /// Enters its runtime, if that still exists.
     fn enter(h: *Hold) bool {
         const o = h.offer.slot.enter() orelse return false;
         if (o == h.offer) return true;
-        // Another's, since
+        // Another runtime is there now
         o.leave();
         return false;
     }
@@ -388,7 +382,7 @@ const Hold = struct {
 
     fn end(t: *Things.Thing) void {
         const h = t.as(Hold);
-        // Its runtime's plugin already released it
+        // The runtime's plugin released it
         if (!h.enter()) return;
         defer h.offer.leave();
         h.offer.offFiber(h.inner, W.ManagedHold.drop);

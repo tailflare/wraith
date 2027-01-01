@@ -13,7 +13,6 @@ const Skry = script.Skry;
 const skry = @import("wraith").skry;
 const SkryRt = rt.api.SkryRt;
 
-/// What an engine starts with.
 pub const Options = struct {
     /// Its plugin's heap, good until it's closed.
     gpa: Allocator,
@@ -21,7 +20,7 @@ pub const Options = struct {
     wraith: W.Api,
     source: W.ScriptSource,
 
-    /// Holds `unit`, and is the engine's, even if it can't start.
+    /// Holds `unit`. The engine owns it, even if it can't start.
     arena: std.heap.ArenaAllocator,
 
     unit: *const lang.Unit,
@@ -83,14 +82,13 @@ pub fn Runner(comptime Engine: type) type {
             return s;
         }
 
-        /// A file's code, or a console's.
         const Script = struct {
             source: W.ScriptSource,
             runtime: rt.Runtime,
             heap: sync.Heap,
             engine: Engine,
 
-            /// Held while its preludes run, which the first block to start does.
+            /// Held while preludes run, which the first block does.
             preparing: sync.Lock,
 
             is_prepared: bool = false,
@@ -199,13 +197,13 @@ pub fn Runner(comptime Engine: type) type {
     };
 }
 
-/// The explanation for `err`, in `a`.
+/// In `a`.
 pub fn whyOf(a: Allocator, runtime: rt.Runtime, err: anyerror) error{OutOfMemory}![]const u8 {
     const why = rt.explanation(runtime, err);
     return a.dupe(u8, if (why.len > 0) why else @errorName(err));
 }
 
-/// A script's unit and this platform's variant of it, in `a`, an arena. `temp` is for reading.
+/// With this platform's variant, in `a`, an arena. `temp` is for reading.
 pub fn unitOf(a: Allocator, temp: Allocator, source: W.ScriptSource, log: W.Log) error{ OutOfMemory, Failed }!struct { *const lang.Unit, usize } {
     const sources = source.sources();
     const inputs = try a.alloc(lang.CheckInput, sources.len);
@@ -246,7 +244,7 @@ pub fn unitOf(a: Allocator, temp: Allocator, source: W.ScriptSource, log: W.Log)
     return .{ unit, variant };
 }
 
-/// The file `name` is to code in the file `from`, like `./util` beside it, in the same plugin. Null if `name` isn't a relative path.
+/// A file like `./util` beside `from`, in the same plugin. Null if `name` isn't a relative path.
 pub fn fileBeside(a: Allocator, from: []const u8, name: []const u8, extension: []const u8) error{OutOfMemory}!?[:0]const u8 {
     if (!std.mem.startsWith(u8, name, "./") and !std.mem.startsWith(u8, name, "../")) return null;
     const file = if (std.mem.endsWith(u8, name, extension)) name else try std.mem.concat(a, u8, &.{ name, extension });

@@ -1,4 +1,4 @@
-//! Memory for directly returned text and lists, per task. Two buffers alternate, so a call can use the previous result.
+//! Memory for text and lists that calls return, per task. Two buffers take turns, so a call can use the last result.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -14,7 +14,7 @@ const gpa = usage.heap.named("answers");
 
 turns: Turns = .init(gpa),
 
-/// Memory for calls into the game, reused as there may be one each frame.
+/// For calls into the game. Reused, as there may be one each frame.
 inner: ?Turns = null,
 
 var each: skry_rt.task_local.TaskLocal(Answers) = .{};
@@ -24,13 +24,13 @@ pub fn deinit(x: *Answers) void {
     if (x.inner) |*t| t.deinit();
 }
 
-/// Memory for one call's answer. Frees the one before last.
+/// For one call's answer. Frees the one before last.
 pub fn fresh() error{OutOfMemory}!std.mem.Allocator {
     const x = each.get() orelse return error.OutOfMemory;
     return x.turns.next();
 }
 
-/// Sets aside this task's answers while something runs inside its call. `restore` puts them back.
+/// Call before plugin code runs inside a call, and `restore` after.
 pub fn setAside() ?Turns {
     const x = each.get() orelse return null;
     const outer = x.turns;
@@ -39,24 +39,24 @@ pub fn setAside() ?Turns {
     return outer;
 }
 
-/// Empties the memory used inside and keeps it for the next call.
+/// Empties the inner call's memory, for reuse.
 pub fn restore(aside: ?Turns) void {
     const outer = aside orelse return letGo();
     const x = each.get() orelse return;
     x.turns.clear();
-    // One from deeper in, which this has instead
+    // A deeper call's. This one's replaces it
     if (x.inner) |*t| t.deinit();
     x.inner = x.turns;
     x.turns = outer;
 }
 
-/// Empties this task's as it ends, with the room it had left for the next on its stack.
+/// Call as a task ends. The next on its stack reuses the memory.
 pub fn clear() void {
     const x = each.there() orelse return;
     x.turns.clear();
 }
 
-/// Frees this task's when it ends, as its stack is reused.
+/// Call when a task's stack is given up.
 pub fn letGo() void {
     const x = each.there() orelse return;
     x.deinit();

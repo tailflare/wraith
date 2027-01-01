@@ -1,4 +1,4 @@
-//! The running code of one namespace, in every language, started and stopped as one. A file that isn't Skry is one block.
+//! One namespace's running code in every language, started and stopped together. A file that isn't Skry is one block.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -18,34 +18,33 @@ const Block = @This();
 
 const gpa = usage.heap.named("scripts");
 
-/// How long `stop` has before it's ended, in nanoseconds.
+/// Nanoseconds `stop` can take before the code is ended.
 pub const patience = 2 * std.time.ns_per_s;
 
 running: *Running,
 
-/// Which of the unit's namespaces. 0 for a file that isn't Skry.
+/// The unit's namespace. 0 for a file that isn't Skry.
 part: u32,
 
 lifetime: *Lifetime,
 
-/// The script that owns the lifetime, for a file that isn't Skry.
+/// Owns the lifetime, for a file that isn't Skry.
 whole: ?*Script,
 
-/// In the order they start. Added to under the running's lock.
+/// In start order. Added to under `running`'s lock.
 codes: std.ArrayList(Code),
 
-/// Its code in one language.
 pub const Code = struct {
     script: *Script,
     raw: W.ScriptBlock,
 
-    /// The same, refusing calls once its lifetime's closed.
+    /// Refuses calls once its lifetime is closed.
     guarded: W.ScriptBlock,
 
     is_started: bool = false,
 };
 
-/// Starts nothing yet. `scripts` are the ones it has code for.
+/// Starts nothing yet. `scripts` has its code.
 pub fn create(r: *Running, part: u32, scripts: []const *Script) error{OutOfMemory}!*Block {
     const f = r.file;
     const plugins = f.files.plugins;
@@ -71,7 +70,7 @@ pub fn create(r: *Running, part: u32, scripts: []const *Script) error{OutOfMemor
     return b;
 }
 
-/// Runs its code in `languages`, in order. On failure, returns why, and what started stays until it's ended.
+/// Runs `languages` in order. Returns any error, and what started stays until `end`.
 pub fn start(b: *Block, a: Allocator, languages: []const []const u8) error{OutOfMemory}!?[]const u8 {
     for (languages) |language| if (if (Patches.runs(language)) try b.patch(a, language) else try b.startCode(a, language)) |why| return why;
     return null;
@@ -133,19 +132,19 @@ const Patching = struct {
     }
 };
 
-/// Where its function called `name` in `language` is, or 0. Under the running's lock, on any thread.
+/// The function's address, or 0. Under `running`'s lock, any thread.
 pub fn made(b: *const Block, language: []const u8, name: []const u8) usize {
     for (b.codes.items) |c| if (std.mem.eql(u8, c.script.about.language, language)) return c.guarded.made(name);
     return 0;
 }
 
-/// Tells its code a value changed. Why it couldn't, in `a`, or null.
+/// Tells its code a value changed. Returns any error, in `a`.
 pub fn changed(b: *Block, a: Allocator) error{OutOfMemory}!?[]const u8 {
     for (b.codes.items) |*c| if (c.is_started) if (try b.take(a, c, .changed)) |why| return why;
     return null;
 }
 
-/// Runs `c`'s part of `what`, as one of the lifetime's tasks. Why it couldn't, in `a`, or null.
+/// As one of the lifetime's tasks. Returns any error, in `a`.
 fn take(b: *Block, a: Allocator, c: *Code, what: Job.What) error{OutOfMemory}!?[]const u8 {
     const job: *Job = try .create(b, c, what);
     defer job.destroy();
@@ -154,7 +153,7 @@ fn take(b: *Block, a: Allocator, c: *Code, what: Job.What) error{OutOfMemory}!?[
     return if (job.why) |why| try a.dupe(u8, why) else null;
 }
 
-/// Stops its code, last started first, and undoes what it made. False if something never ended, so its memory has to stay.
+/// Stops its code, last first. False if something never ended, so its memory must stay.
 pub fn end(b: *Block) bool {
     const r = b.running;
     const log = r.file.files.plugins.host.log;
@@ -199,7 +198,6 @@ fn dropCodes(b: *Block) void {
     while (b.codes.pop()) |c| c.raw.drop();
 }
 
-/// One language's code starting, stopping or hearing of a changed value.
 const Job = struct {
     block: *Block,
     code: *Code,
@@ -207,7 +205,6 @@ const Job = struct {
     arena: std.heap.ArenaAllocator,
     stop: Fibers.Stop = .{},
 
-    /// Why it couldn't.
     why: ?[]const u8 = null,
 
     done: atomic.Value(bool) = .init(false),
@@ -231,13 +228,12 @@ const Job = struct {
         j.stop.enter(f.bell.fibers);
         j.block.lifetime.tasks.runHere(j, call);
         j.stop.leave();
-        // Whoever waits can free it once it's done
+        // The waiting task can free `j` once this is set
         j.done.store(true, .release);
         f.bell.ring();
     }
 
     fn call(j: *Job) void {
-        // Why it failed is in its script's heap
         defer Tasks.letGo();
         const code = j.code.guarded;
         rt.await(j.block.lifetime.tasks.fibers.io(), switch (j.what) {

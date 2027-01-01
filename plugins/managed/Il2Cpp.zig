@@ -23,7 +23,7 @@ const word = @sizeOf(usize);
 pub const kind: W.ManagedKind = .il2cpp;
 pub const modules = [_][]const u8{"GameAssembly.dll"};
 
-/// What the game calls as it shuts its runtime down, with the pointers it takes.
+/// What the game calls to shut the runtime down, and how many pointers it takes.
 pub const shutdown = .{ .name = "il2cpp_shutdown", .args = 0 };
 
 /// An object's first word is its class.
@@ -31,7 +31,7 @@ pub const header_is_vtable = false;
 
 pub const layout = t.unity_layout;
 
-/// Each `il2cpp_` export by its name after the prefix. Optional ones are only in some versions.
+/// Without the `il2cpp_` prefix. Optional ones are only in some versions.
 pub const Api = struct {
     get_corlib: *const fn () callconv(.c) ?*Image,
     domain_get: *const fn () callconv(.c) ?*Domain,
@@ -99,14 +99,14 @@ pub const Api = struct {
     object_new: *const fn (*Class) callconv(.c) ?*Object,
     array_new: *const fn (*Class, usize) callconv(.c) ?*Object,
 
-    /// Since Unity has collected a little at a time.
+    /// Added with Unity's incremental garbage collection.
     gc_wbarrier_set_field: ?*const fn (*Object, *?*Object, ?*Object) callconv(.c) void,
     string_new_len: *const fn ([*]const u8, u32) callconv(.c) ?*String,
     string_chars: *const fn (*String) callconv(.c) ?[*]const u16,
     string_length: *const fn (*String) callconv(.c) i32,
     runtime_invoke: *const fn (*Method, ?*anyopaque, ?[*]const ?*anyopaque, ?*?*Object) callconv(.c) ?*Object,
 
-    /// Handles are pointers from Unity 6, and `u32`s before, which only have the low half read.
+    /// Pointers from Unity 6 on. Before that they're `u32`s, so only the low half is read.
     gchandle_new: *const fn (*Object, bool) callconv(.c) usize,
     gchandle_get_target: *const fn (usize) callconv(.c) ?*Object,
     gchandle_free: *const fn (usize) callconv(.c) void,
@@ -122,11 +122,14 @@ pub fn load(memory: W.Memory, module: []const u8, missing: *[]const u8) exports.
     return .{ .api = try exports.load(Api, memory, "il2cpp_", module, missing) };
 }
 
+/// Generic classes only have code for the type arguments the game was built with.
+pub const fills_generics = false;
+
 pub fn label(_: []const u8) []const u8 {
     return "Unity IL2CPP";
 }
 
-/// Only reads a static, so it's safe before IL2CPP's started, unlike `domain_get`, which allocates.
+/// Only reads a static, so it's safe before IL2CPP starts. `domain_get` allocates.
 pub fn started(m: *const Il2Cpp) bool {
     return m.api.get_corlib() != null;
 }
@@ -194,12 +197,12 @@ pub fn nextNested(m: *const Il2Cpp, c: *Class, iter: Iter) ?*Class {
     return m.api.class_get_nested_types(c, iter);
 }
 
-/// Whether a `c` can be given where a `to` is wanted.
+/// True if a `c` can be used as a `to`.
 pub fn isAssignable(m: *const Il2Cpp, to: *Class, c: *Class) bool {
     return m.api.class_is_assignable_from(to, c);
 }
 
-/// Whether it's one like `List<T>`, with no types given.
+/// Generic without type arguments, like `List<T>`.
 pub fn isOpen(m: *const Il2Cpp, c: *Class) bool {
     return m.api.class_is_generic(c);
 }
@@ -208,12 +211,12 @@ pub fn classImage(m: *const Il2Cpp, c: *Class) ?*Image {
     return m.api.class_get_image(c);
 }
 
-/// Identifies `i` from one of its classes, like `classMark`.
+/// Equals `classMark` of its classes.
 pub fn imageMark(_: *const Il2Cpp, i: *Image) ?usize {
     return @intFromPtr(i);
 }
 
-/// The image `c` is in, which is read from it whatever it is.
+/// The image, read from `c` without checking it.
 pub fn classMark(m: *const Il2Cpp, c: *Class) ?usize {
     return @intFromPtr(m.classImage(c) orelse return null);
 }
@@ -247,7 +250,6 @@ pub fn typeClass(m: *const Il2Cpp, ty: *Type) ?*Class {
     return m.api.class_from_type(ty);
 }
 
-/// The element type of array type `ty`.
 pub fn elementType(m: *const Il2Cpp, ty: *Type) ?*Type {
     return m.classType(m.api.class_get_element_class(m.typeClass(ty) orelse return null) orelse return null);
 }
@@ -260,7 +262,7 @@ pub fn fieldName(m: *const Il2Cpp, f: *Field) []const u8 {
     return span(m.api.field_get_name(f));
 }
 
-/// `types.thread_static` for a thread static, whose -1 comes back widened.
+/// `types.thread_static` for a thread static, which IL2CPP gives as -1.
 pub fn fieldOffset(m: *const Il2Cpp, f: *Field) u32 {
     return @truncate(m.api.field_get_offset(f));
 }
@@ -277,7 +279,7 @@ pub fn fieldFlags(m: *const Il2Cpp, f: *Field) u32 {
     return @bitCast(m.api.field_get_flags(f));
 }
 
-/// A const's or static's value into `out`. A const's comes from its metadata.
+/// Consts come from metadata.
 pub fn staticValue(m: *const Il2Cpp, c: *Class, f: *Field, out: *anyopaque) bool {
     if (m.fieldFlags(f) & t.field_literal == 0) m.api.runtime_class_init(c);
     m.api.field_static_get_value(f, out);
@@ -333,7 +335,7 @@ pub fn methodFlags(m: *const Il2Cpp, method: *Method) u32 {
     return m.api.method_get_flags(method, null);
 }
 
-/// Whether it's `extern`, with its code in the engine.
+/// `extern`, with its code in the engine.
 pub fn isInternal(m: *const Il2Cpp, method: *Method) bool {
     var flags: u32 = 0;
     _ = m.api.method_get_flags(method, &flags);
@@ -348,7 +350,7 @@ pub fn paramType(m: *const Il2Cpp, method: *Method, i: u32) ?*Type {
     return m.api.method_get_param(method, i);
 }
 
-/// Fills `out`, which has one per parameter. False if this IL2CPP can't tell.
+/// One per parameter. False if this IL2CPP can't tell.
 pub fn paramNames(m: *const Il2Cpp, method: *Method, out: []Name) bool {
     const get = m.api.method_get_param_name orelse return false;
     for (out, 0..) |*n, i| n.* = get(method, @intCast(i));
@@ -359,7 +361,7 @@ pub fn returnType(m: *const Il2Cpp, method: *Method) ?*Type {
     return m.api.method_get_return_type(method);
 }
 
-/// The first word of every `MethodInfo`. Null if it was left out, as nothing in the game calls it.
+/// The first word of every `MethodInfo`. Null if it was stripped, as the game never calls it.
 pub fn methodCode(_: *const Il2Cpp, method: *Method) ?usize {
     const first: *const usize = @ptrCast(@alignCast(method));
     return if (first.* == 0) null else first.*;
@@ -388,12 +390,11 @@ pub fn internalCode(m: *const Il2Cpp, a: std.mem.Allocator, method: *Method) err
 /// Null in older Unity.
 fn staticData(m: *const Il2Cpp, c: *Class) ?usize {
     const get = m.api.class_get_static_field_data orelse return null;
-    // Null until its static constructor has run
+    // Null until the static constructor has run
     m.api.runtime_class_init(c);
     return @intFromPtr(get(c) orelse return null);
 }
 
-/// Where static `f` of `c` is.
 pub fn staticAt(m: *const Il2Cpp, c: *Class, f: *Field) ?usize {
     return (m.staticData(c) orelse return null) + m.fieldOffset(f);
 }
@@ -411,17 +412,17 @@ pub fn unbox(m: *const Il2Cpp, o: *Object) ?*anyopaque {
     return m.api.object_unbox(o);
 }
 
-/// Not constructed: its `.ctor` is called next.
+/// Call `.ctor` next.
 pub fn newObject(m: *const Il2Cpp, c: *Class) ?*Object {
     return m.api.object_new(c);
 }
 
-/// Of `n` `c`s, each zero.
+/// Zeroed.
 pub fn newArray(m: *const Il2Cpp, c: *Class, n: usize) ?*Object {
     return m.api.array_new(c, n);
 }
 
-/// The `i`th of array `o`, of `c`s: `value` is where a value's bytes are, or the object itself.
+/// `value` points to a value's bytes, or is the object itself.
 pub fn setItem(m: *const Il2Cpp, o: *Object, i: usize, c: *Class, value: ?*anyopaque) bool {
     if (!m.isValueType(c)) {
         const to: *?*Object = @ptrCast(@alignCast(t.itemAt(layout, o, i, word)));
@@ -431,7 +432,7 @@ pub fn setItem(m: *const Il2Cpp, o: *Object, i: usize, c: *Class, value: ?*anyop
     const size: usize = @intCast(m.instanceSize(c) - @as(i32, layout.header));
     const to: [*]u8 = @ptrCast(t.itemAt(layout, o, i, size));
     @memcpy(to[0..size], @as([*]const u8, @ptrCast(value orelse return false))[0..size]);
-    // Any of its words may be an object the collector's to know of
+    // Any word may be an object the garbage collector must know of
     if (size % word == 0) for (@as([*]?*Object, @ptrCast(@alignCast(to)))[0 .. size / word]) |*at| m.store(o, at, at.*);
     return true;
 }
@@ -453,7 +454,7 @@ pub fn invoke(m: *const Il2Cpp, method: *Method, this: ?*anyopaque, args: ?[*]co
     return m.api.runtime_invoke(method, this, args, exception);
 }
 
-/// A pinned handle on `o`. 0 if it couldn't.
+/// 0 on failure.
 pub fn pin(m: *const Il2Cpp, o: *Object) usize {
     return m.api.gchandle_new(o, true);
 }
@@ -466,6 +467,6 @@ pub fn freeHandle(m: *const Il2Cpp, handle: usize) void {
     m.api.gchandle_free(handle);
 }
 
-/// The game's own handles are ours too.
+/// The game's handles are the same kind.
 pub const gcTarget = handleTarget;
 pub const gcFree = freeHandle;

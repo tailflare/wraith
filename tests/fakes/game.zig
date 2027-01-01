@@ -1,6 +1,6 @@
 //! A game for boot tests. Runs until killed, and imports `version.dll` so a proxy loads.
 //!
-//! - `--exits <ms>` ends it after that long.
+//! - `--exits <ms>` exits after that long.
 //! - `--draws` draws with D3D11.
 //! - `--shows [api]` draws in a window with any API in `Game.Api`.
 //! - `--fullscreen` goes fullscreen and shows whether it thinks it still is.
@@ -13,15 +13,15 @@ const window = @import("lib_window");
 const devices = @import("lib_devices");
 const Game = devices.Game;
 
-/// Std's would take a crash before Wraith.
+/// Std's would catch a crash before Wraith does.
 pub const std_options: std.Options = .{ .enable_segfault_handler = false };
 
 extern "version" fn GetFileVersionInfoSizeW(path: [*:0]const u16, handle: ?*u32) callconv(.winapi) u32;
 
-/// Imported by `game_dxgi`, as many games do, so Wraith hooks it before our own code runs.
+/// `game_dxgi` imports it, as many games do, so Wraith hooks it before our own code runs.
 extern "dxgi" fn CreateDXGIFactory1(iid: *const anyopaque, out: *?*anyopaque) callconv(.winapi) i32;
 
-/// Something to look at in tools, as `game_x64.exe!car`. Drives while drawing.
+/// For tools to look at, as `game_x64.exe!car`. Drives while drawing.
 export var car: Car = .{};
 
 const Car = extern struct {
@@ -67,7 +67,6 @@ pub fn main(init: std.process.Init) !void {
         while (true) {
             window.pump();
             car.drive(0.005);
-            // A dusk sky, so the overlay stands out
             try game.paint(.{ 0.45, 0.32, 0.45, 1 });
             try game.present();
             if (fullscreen) try tellTitle(game.on.d3d11);
@@ -89,7 +88,7 @@ fn open() !void {
     if (os.sys.isNull(made)) return error.NoWindow;
 }
 
-/// Starts our fake Mono, if it's beside the exe.
+/// If it's beside the exe.
 fn startMono(a: std.mem.Allocator) !void {
     const exe = try os.Library.pathAlloc(null, a);
     const arch = if (@sizeOf(usize) == 8) "x64" else "x86";
@@ -102,10 +101,10 @@ fn startMono(a: std.mem.Allocator) !void {
 fn show(game: *Game) !void {
     const W = os.sys.Win32.UI.WindowsAndMessaging;
     const w = game.handle();
-    // Its class lets the mouse through without this, `SS_NOTIFY`
+    // Without `SS_NOTIFY` its class lets the mouse through
     _ = window.setLong(w, .GWL_STYLE, window.getLong(w, .GWL_STYLE) | 0x100);
     if (!window.setSize(w, .{ .width = 1280, .height = 800 })) return error.NoWindow;
-    // In front even where Windows won't make it active
+    // Stay in front even if Windows won't activate it
     _ = W.SetWindowPos(w, W.HWND_TOPMOST, 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true });
     try game.fit();
     _ = W.ShowWindow(w, .SW_SHOW);

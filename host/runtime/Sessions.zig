@@ -1,4 +1,4 @@
-//! `Wraith.Scripts`: runs code in a game's scripts. A session lasts until its script stops or it's dropped.
+//! `Wraith.Scripts`: runs code in a game's scripts. A session ends with its script, or when dropped.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,7 +21,6 @@ const Error = W.ScriptError.Error;
 
 const gpa = usage.heap.named("sessions");
 
-/// What a plugin's handed.
 pub const Api = struct {
     things: *Things,
 
@@ -70,7 +69,6 @@ pub const Api = struct {
         if (isProjects(path)) p.files.stop(path);
     }
 
-    /// A plugin's start and stop with it.
     fn isProjects(path: []const u8) bool {
         return ScriptFile.Place.of(path).isProject();
     }
@@ -92,7 +90,7 @@ pub const Api = struct {
         return p.files.changed.load(.acquire);
     }
 
-    /// Attaches a new session to the script called `name`.
+    /// On the script called `name`.
     fn make(x: *Api, p: *Plugins, comptime join: anytype, name: []const u8) W.ScriptSession {
         const s = gpa.create(Session) catch return .none;
         s.* = .{ .thing = .{ .things = x.things, .end = Session.ended, .destroy = Session.destroy }, .plugins = p, .fibers = x.things.tasks.fibers };
@@ -107,16 +105,14 @@ pub const Api = struct {
     }
 };
 
-/// A script's sessions.
 pub const Attached = struct {
     lock: os.sync.Mutex = .{},
     all: std.DoublyLinkedList = .{},
     closed: bool = false,
 
-    /// Code they're running now.
     running: atomic.Value(u32) = .init(0),
 
-    /// For closing: each one ends, and so does its code here. On a thread that can block.
+    /// As the script closes. On a thread that can block.
     pub fn close(x: *Attached) void {
         while (true) {
             const s: *Session = blk: {
@@ -130,7 +126,6 @@ pub const Attached = struct {
         }
     }
 
-    /// False once it's unloading.
     fn add(x: *Attached, s: *Session) bool {
         x.lock.lock();
         defer x.lock.unlock();
@@ -140,7 +135,6 @@ pub const Attached = struct {
         return true;
     }
 
-    /// Stops everything they're running.
     pub fn interrupt(x: *Attached) void {
         x.lock.lock();
         defer x.lock.unlock();
@@ -152,7 +146,7 @@ pub const Attached = struct {
         {
             x.lock.lock();
             defer x.lock.unlock();
-            // Whoever took it out of the list has the rest to do
+            // Whoever took it out of the list does the rest
             if (x.closed) return;
             x.all.remove(&s.node);
         }
@@ -161,7 +155,7 @@ pub const Attached = struct {
 };
 
 pub const Session = struct {
-    /// Its holder's, its script's while it's on it, its console's, and each thing it's asked's.
+    /// Held by its holder, its script while attached, its console and each request.
     thing: Things.Thing,
 
     plugins: *Plugins,
@@ -173,7 +167,7 @@ pub const Session = struct {
     /// For the rest. Never held as it calls the script.
     lock: os.sync.Mutex = .{},
 
-    /// A `Stage`, changed with the lock held. A futex for waiting on the start.
+    /// Changed under the lock. A futex for waiting on the start.
     stage: atomic.Value(u32) = .init(@backingInt(Stage.starting)),
 
     /// While it's on one.
@@ -181,18 +175,15 @@ pub const Session = struct {
 
     repl: W.ScriptRepl = .none,
 
-    /// Whoever's in its script. A futex for `part`.
+    /// Calls in its script. A futex for `part`.
     inside: atomic.Value(u32) = .init(0),
 
-    /// Its holder's done with it.
     dropped: bool = false,
 
-    /// Why it ended, if there's a reason.
     problem: []const u8 = "",
 
     asked: std.DoublyLinkedList = .{},
 
-    /// Among its script's.
     node: std.DoublyLinkedList.Node = .{},
 
     const Stage = enum(u32) { starting, on, over };
@@ -208,7 +199,7 @@ pub const Session = struct {
         gpa.destroy(s);
     }
 
-    /// Its holder's dropped it, or is unloading.
+    /// Dropped, or its holder is unloading.
     fn ended(t: *Things.Thing) void {
         const s = t.as(Session);
         s.plugins.consoles.end(s);
@@ -228,7 +219,6 @@ pub const Session = struct {
         s.id_ = try gpa.dupe(u8, id_);
     }
 
-    /// Its script's started.
     pub fn join(s: *Session, x: *Script) bool {
         if (!x.sessions.add(s)) return false;
         {
@@ -238,12 +228,11 @@ pub const Session = struct {
             s.inside.store(1, .monotonic);
             s.move(.on);
         }
-        // It could have been dropped by now
         s.leave();
         return true;
     }
 
-    /// Ends it, with `why` unless empty.
+    /// `why` can be empty.
     pub fn over(s: *Session, why: []const u8) void {
         s.lock.lock();
         defer s.lock.unlock();
@@ -258,7 +247,7 @@ pub const Session = struct {
         s.fibers.futexWake(&s.stage.raw, std.math.maxInt(u32));
     }
 
-    /// Its script's unloading, so it's out of it once this returns.
+    /// Its script is unloading, and nothing is inside it after this.
     fn part(s: *Session) void {
         {
             s.lock.lock();
@@ -275,7 +264,7 @@ pub const Session = struct {
         }
     }
 
-    /// Its script, valid until `leave`. Null if it has none.
+    /// Valid until `leave`.
     fn enter(s: *Session) ?*Script {
         s.lock.lock();
         defer s.lock.unlock();
@@ -284,7 +273,7 @@ pub const Session = struct {
         return s.script.?;
     }
 
-    /// The last to leave a dropped session releases the script.
+    /// The last out of a dropped session releases the script.
     fn leave(s: *Session) void {
         const fibers = s.fibers;
         const word = &s.inside.raw;
@@ -294,7 +283,7 @@ pub const Session = struct {
             const is_last = s.inside.load(.monotonic) == 1;
             if (!is_last or !s.dropped or s.at() != .on) {
                 _ = s.inside.fetchSub(1, .monotonic);
-                // It can go once the lock's free, and the wake only uses its address
+                // May be freed once unlocked, and the wake only uses its address
                 if (is_last) fibers.futexWake(word, std.math.maxInt(u32));
                 return;
             }
@@ -320,7 +309,7 @@ pub const Session = struct {
         s.fibers.futexWake(&s.inside.raw, std.math.maxInt(u32));
     }
 
-    /// The session's runner in the script, made once. Call after `enter`.
+    /// Made once. Call after `enter`.
     fn replOf(s: *Session, x: *Script) W.ScriptRepl {
         {
             s.lock.lock();
@@ -403,12 +392,10 @@ const What = union(enum) {
     suggest: []const u8,
 };
 
-/// Something a session's been asked.
 const Asked = struct {
     session: *Session,
     what: What,
 
-    /// The request's text, and any error.
     arena: std.heap.ArenaAllocator,
 
     stop: Fibers.Stop = .{},
@@ -503,7 +490,7 @@ fn Ask(comptime T: type) type {
             s.asked.remove(&x.asked.node);
         }
 
-        /// A task of its asker's.
+        /// Runs as the asking plugin's task.
         fn answer(x: *X) void {
             const s = x.asked.session;
             x.asked.stop.enter(s.fibers);
@@ -522,18 +509,17 @@ fn Ask(comptime T: type) type {
             defer s.leave();
             const repl = s.replOf(script);
             if (repl.table == null) return rt.explain(runtime, error.Failed, "out of memory", .{});
-            // It's the script's time from here
             script.lifetime.tasks.meter();
             const counts = x.asked.what == .run;
             if (counts) _ = script.sessions.running.fetchAdd(1, .monotonic);
             defer if (counts) {
                 _ = script.sessions.running.fetchSub(1, .monotonic);
-            };
+            }
             var c: Calling = .{ .x = x, .repl = repl, .script = script };
             script.lifetime.tasks.runHere(&c, Calling.run);
             const why = c.why;
             return c.result catch |err| switch (err) {
-                // It may have been the script's stopping that ended it
+                // The script stopping may have ended it
                 error.Failed => if (s.isOver()) rt.explain(runtime, error.Stopped, "{s}", .{x.whyStopped()}) else rt.explain(runtime, error.Failed, "{s}", .{why}),
                 else => |e| rt.explain(runtime, e, "{s}", .{why}),
             };
@@ -555,7 +541,7 @@ fn Ask(comptime T: type) type {
             why: []const u8 = "it ended without a result",
 
             fn run(c: *Calling) void {
-                // Its results are in the script's heap, which can be freed after leaving
+                // Results are in the script's heap, which can be freed after leaving
                 defer Tasks.letGo();
                 c.result = c.take() catch |err| switch (err) {
                     error.Stopped, error.Forgotten, error.Failed => |e| e,
@@ -563,7 +549,7 @@ fn Ask(comptime T: type) type {
                         c.why = "out of memory";
                         break :blk error.Failed;
                     },
-                    // Its promise has no result, as it didn't wait for its code to end
+                    // It didn't wait for its code to end, so there's no result
                     error.Canceled => if (T == W.ScriptRan) .{ .raised = .from("interrupted") } else error.Failed,
                     else => error.Failed,
                 };

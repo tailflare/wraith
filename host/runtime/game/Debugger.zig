@@ -1,4 +1,4 @@
-//! `Wraith.Debugger`: a plugin's way to the one debugger, in `host_debug`.
+//! `Wraith.Debugger`: a plugin's use of the one debugger, in `host_debug`.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -14,7 +14,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const debugger = debug.debugger;
 
-/// A plugin's `Things`, as its debugger.
+/// A plugin's `Things`, for its `Wraith.Debugger`.
 pub const Api = opaque {
     pub fn set(x: *Api, address: usize, options: W.BreakpointOptions) W.DebuggerError {
         return .from(if (debugger.set(address, options, x.by())) {} else |err| x.explained(err, address));
@@ -127,7 +127,7 @@ pub const Api = opaque {
         out: *std.ArrayList(usize),
         done: bool = false,
 
-        /// With its stack held, so it's quick.
+        /// The thread is stopped, so be quick.
         fn look(l: *Looking, at: *const Fibers.Context) void {
             l.done = debugger.threads.fill(l.out, at);
         }
@@ -171,7 +171,7 @@ const tests = struct {
     const testing = std.testing;
     const mem = @import("host_mem");
 
-    // With an asm barrier, or the call's folded
+    // The asm stops the call being folded
     noinline fn target(x: u32) callconv(.c) u32 {
         var y = x;
         asm volatile (""
@@ -217,7 +217,7 @@ const tests = struct {
             try testing.expectEqual(1, cpu.rcx);
             cpu.rcx = 10;
             try d.setCpu(stop.id, &cpu);
-            // The argument's on the stack, past the return address
+            // On the stack, past the return address
         } else try testing.expect(mem.probe.write(cpu.esp + 4, &std.mem.toBytes(@as(u32, 10))));
         const there = d.breakpoints();
         try testing.expectEqual(1, there[0].hits);
@@ -256,7 +256,7 @@ const tests = struct {
                 for (d.tasks()) |t| if (t.state == .waiting and t.from != 0 and std.mem.eql(u8, t.scope.slice(), name)) {
                     try testing.expectEqualStrings(h.plugins[0].things.id, t.plugin.slice());
                     break :found t.id;
-                };
+                }
                 os.thread.sleepMs(10);
             } else return error.TimedOut;
             try testing.expect(d.taskStack(id).len > 3);

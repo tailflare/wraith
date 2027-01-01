@@ -1,15 +1,15 @@
-//! Parses a JS function's parameter names, so handlers can ask for `hook` or `context`.
+//! A JS function's parameter names, so handlers can ask for `hook` or `context`.
 
 const std = @import("std");
 
-/// The parameters of a function like `(a, b) => a`. Destructured ones are "". Drops defaults and `...`.
+/// From a function like `(a, b) => a`. Destructured ones are "". Skips defaults and `...`.
 pub fn params(source: []const u8) Iterator {
     var s = std.mem.trimStart(u8, source, " \t\r\n");
     if (std.mem.startsWith(u8, s, "async")) s = std.mem.trimStart(u8, s["async".len..], " \t\r\n");
     if (s.len > 0 and s[0] != '(') {
         if (std.mem.indexOfScalar(u8, s, '(')) |open| {
             const arrow = std.mem.indexOf(u8, s, "=>");
-            // `x => x` has no list, so its one name is all there is
+            // `x => x` has no brackets, only the one name
             if (arrow == null or open < arrow.?) return .{ .list = inside(s[open..]) };
         }
         const end = std.mem.indexOf(u8, s, "=>") orelse return .{ .list = "" };
@@ -18,7 +18,6 @@ pub fn params(source: []const u8) Iterator {
     return .{ .list = inside(s) };
 }
 
-/// The text inside the brackets `s` starts with.
 fn inside(s: []const u8) []const u8 {
     var depth: usize = 0;
     for (s, 0..) |ch, i| switch (ch) {
@@ -63,7 +62,7 @@ pub const Iterator = struct {
     }
 };
 
-/// Every name in order, in `a`.
+/// In order, in `a`.
 pub fn names(a: std.mem.Allocator, source: []const u8) error{OutOfMemory}![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var it = params(source);

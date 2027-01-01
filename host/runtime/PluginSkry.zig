@@ -1,4 +1,4 @@
-//! A plugin's Skry files with the libraries they use. Public code is checked once and shared. The others don't see files with errors.
+//! A plugin's Skry files and their libraries. Public code is checked once and shared. Files with errors are left out.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,13 +23,11 @@ const gpa = usage.heap.named("scripts");
 
 pub const Error = lang.library.Error;
 
-/// The plugin's.
 id: []const u8,
 
-/// The API's units, which every plugin uses.
 api: *const Api,
 
-/// Told when a unit of its goes.
+/// Told when a unit is freed.
 bridges: *Bridges,
 
 /// The game's families. Null in tests.
@@ -37,26 +35,25 @@ targets: ?*Targets,
 
 lock: os.sync.Mutex = .{},
 
-/// The result for each file, by path, and for all public declarations under an empty one.
+/// By path. The empty path has all public declarations.
 known: std.hash_map.String(*Checked) = .empty,
 
-/// A plugin it sees, a library. What isn't a plugin has no path.
+/// The path is empty if it isn't from a plugin.
 pub const Folder = struct {
     id: []const u8,
 
-    /// Its library's.
     name: []const u8,
 
     path: []const u8,
 
-    /// The libraries of the plugins it uses, by name. The API's it always does.
+    /// Without the API's, which are always included.
     uses: []const []const u8 = &.{},
 
-    /// The project's files, as they're in memory. Null for one in its folder.
+    /// In memory. Null if read from the folder.
     inputs: ?[]const lang.CheckInput = null,
 };
 
-/// Call when nothing is checking it. Results stay valid until they're released.
+/// Nothing may be checking. Results stay valid until released.
 pub fn deinit(s: *PluginSkry) void {
     var it = s.known.iterator();
     while (it.next()) |x| {
@@ -66,7 +63,7 @@ pub fn deinit(s: *PluginSkry) void {
     s.known.deinit(gpa);
 }
 
-/// Reads the files, its own folder first. The project's are in memory, so its folder has no path.
+/// Its own folder first. The project's files are in memory, so its folder has no path.
 pub fn read(s: *PluginSkry, io: std.Io, folders: []const Folder, project: ?*Project, problem_a: Allocator, problem: *[]const u8) Error!*Sources {
     const x = try gpa.create(Sources);
     x.* = .{ .of = s, .api = s.api, .bridges = s.bridges, .arena = .init(gpa), .sees_all = project != null };
@@ -79,7 +76,6 @@ pub fn read(s: *PluginSkry, io: std.Io, folders: []const Folder, project: ?*Proj
     return x;
 }
 
-/// Forgets the file at `path`, which is gone.
 pub fn forget(s: *PluginSkry, path: []const u8) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -93,22 +89,21 @@ pub const Sources = struct {
     refs: os.atomic.Value(u32) = .init(1),
     of: *PluginSkry,
 
-    /// Its plugin's, as it can outlive that.
+    /// The plugin's, as this can outlive it.
     api: *const Api,
 
     bridges: *Bridges,
     arena: std.heap.ArenaAllocator,
 
-    /// It doesn't depend on the ones it sees, so broken ones are skipped.
+    /// Of libraries it doesn't depend on, so broken ones are skipped.
     sees_all: bool,
 
-    /// Its own library's.
     name: []const u8 = "",
 
-    /// The libraries it sees, the API's among them, each after those it uses.
+    /// With the API's. Each comes after the libraries it uses.
     libraries: []const Library = &.{},
 
-    /// Those its own files use, in `libraries`.
+    /// Indexes in `libraries`, used by its own files.
     uses: []const u32 = &.{},
 
     /// Of what's in `libraries`, so a check can be reused.
@@ -119,7 +114,7 @@ pub const Sources = struct {
 
     files: []File = &.{},
 
-    /// A library it sees: read from a `.skb`, or checked from its folder.
+    /// From a `.skb`, or checked from its folder.
     pub const Library = struct {
         name: []const u8,
 
@@ -142,10 +137,10 @@ pub const Sources = struct {
         source: []const u8,
         is_private: bool,
 
-        /// It's wrong, so nothing sees it.
+        /// It has errors, so others don't see it.
         is_broken: bool = false,
 
-        /// Whether it has code or tweaks. Null if it doesn't parse.
+        /// Code or tweaks. Null if it doesn't parse.
         pub fn runs(f: *const File, a: Allocator) error{OutOfMemory}!?bool {
             const ast = lang.parse(a, f.source, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
             return anyRuns(ast.items);
@@ -155,7 +150,7 @@ pub const Sources = struct {
             for (items) |item| {
                 for (item.attributes) |x| for ([_][]const u8{ "Tweak", "Group" }) |name| {
                     if (std.mem.eql(u8, x.name[x.name.len - 1], name)) return true;
-                };
+                }
                 switch (item.kind) {
                     .code => return true,
                     .function => |x| if (x.code != null) return true,
@@ -218,11 +213,11 @@ pub const Sources = struct {
         if (inputs_copy) |all| for (all) |*in| {
             in.path = try a.dupe(u8, in.path);
             in.source = try a.dupe(u8, in.source);
-        };
+        }
         return .{ .inputs = inputs_copy, .id = try a.dupe(u8, f.id), .name = try a.dupe(u8, f.name), .path = try a.dupe(u8, f.path), .uses = uses };
     }
 
-    /// Checks the libraries given as folders, and those built with other versions of what's here. Leaves out broken ones.
+    /// Libraries given as folders, or built with other versions of these. Leaves out broken ones.
     fn checkLibraries(s: *Sources, found: []const lang.library.Library) error{OutOfMemory}!void {
         const a = s.arena.allocator();
         const out = try a.alloc(Library, found.len);
@@ -245,7 +240,6 @@ pub const Sources = struct {
         s.libraries_hash = h.final();
     }
 
-    /// Makes each library's unit. Each is after those it uses.
     const Checking = struct {
         a: Allocator,
         found: []const lang.library.Library,
@@ -280,7 +274,6 @@ pub const Sources = struct {
             for (diagnostics.items) |d| try x.say("{s} has to be rebuilt before its types can be used: {s}", .{ l.name, d.message });
         }
 
-        /// Null if it's wrong, as `problems` says.
         fn check(x: *Checking, name: []const u8, files: []const lang.CheckInput, used: []const lang.CheckLibrary) error{OutOfMemory}!?*const lang.Unit {
             var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
             const unit = try x.a.create(lang.Unit);
@@ -305,7 +298,7 @@ pub const Sources = struct {
         }
     };
 
-    /// A library's are only its `.skry`, so these are read here.
+    /// A library only has its `.skry`, so the rest are read here.
     fn addPrivate(a: Allocator, io: std.Io, root: []const u8, files: *std.ArrayList(File)) Error!void {
         var dir = try std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true });
         defer dir.close(io);
@@ -315,20 +308,20 @@ pub const Sources = struct {
             const path = try a.dupe(u8, e.path);
             std.mem.replaceScalar(u8, path, '\\', '/');
             try files.append(a, .{ .path = path, .source = try dir.readFileAlloc(io, e.path, a, .unlimited), .is_private = true });
-        };
+        }
     }
 
-    /// `path`, in `root`, relative to it and with `/`.
+    /// With `/`.
     fn relative(a: Allocator, root: []const u8, path: []const u8) error{OutOfMemory}![]const u8 {
         const out = try a.dupe(u8, std.mem.trimStart(u8, path[root.len..], "\\/"));
         std.mem.replaceScalar(u8, out, '\\', '/');
         return out;
     }
 
-    /// The first of `folders` with what it uses, or the API alone. Each library is read once.
+    /// The first of `folders` with the libraries it uses, or only the API. Each is read once.
     fn load(a: Allocator, io: std.Io, api: *const Api, folders: []const Folder, problem: *[]const u8) Error!lang.library.Loaded {
         const root: Folder = if (folders.len > 0) folders[0] else .{ .id = "", .name = "", .path = "" };
-        // What it was built with, as `deps` has it. A real build has all it uses there
+        // A real build has every library it uses in `deps`
         const deps = if (root.path.len > 0) try std.fs.path.join(a, &.{ try std.fs.path.resolve(a, &.{root.path}), entry.deps }) else "";
         var given: std.ArrayList(lang.library.Given) = .empty;
         for (Api.skbs, api.all) |l, u| {
@@ -344,13 +337,13 @@ pub const Sources = struct {
             for (given.items) |g| {
                 if (std.mem.eql(u8, g.name, f.name)) break;
             } else try given.append(a, if (try builtIn(a, io, deps, f.name)) |path| .{ .name = f.name, .from = .{ .skb = path } } else try givenOf(a, io, f));
-        };
+        }
         try given.append(a, .{ .name = root.name, .from = .{ .folder = if (root.path.len > 0) try std.fs.path.resolve(a, &.{root.path}) else "" }, .uses = try usesOf(a, root) });
         const found = try lang.library.load(a, gpa, io, std.Io.Dir.cwd(), .{ .given = root.name }, given.items, problem);
         const all = try a.dupe(lang.library.Library, found.libraries);
         for (folders) |f| if (f.inputs) |its| for (all) |*l| {
             if (l.unit == null and std.mem.eql(u8, l.name, f.name)) l.inputs = its;
-        };
+        }
         return .{ .libraries = all, .read = found.read };
     }
 
@@ -392,7 +385,7 @@ pub const Sources = struct {
         return std.mem.concat(a, []const u8, &.{ &Api.names, f.uses });
     }
 
-    /// Adds `f` as if it were saved here.
+    /// As if `f` were saved with this text.
     pub fn write(s: *Sources, f: *File, text: []const u8) error{OutOfMemory}!void {
         f.source = try s.arena.allocator().dupe(u8, text);
     }
@@ -402,7 +395,7 @@ pub const Sources = struct {
         return null;
     }
 
-    /// Whether any plugin has more than a `plugin.skry`. Most don't.
+    /// Anything here declares something outside its `plugin.skry`. Most don't.
     pub fn declares(s: *const Sources) bool {
         if (s.hasOwn()) return true;
         for (s.libraries) |l| {
@@ -415,7 +408,7 @@ pub const Sources = struct {
         return false;
     }
 
-    /// Whether its own files are more than that.
+    /// Skry files other than its `plugin.skry`.
     pub fn hasOwn(s: *const Sources) bool {
         for (s.files) |f| if (!isManifest(f.path)) return true;
         return false;
@@ -430,7 +423,7 @@ pub const Sources = struct {
         return false;
     }
 
-    /// Whether its own files are checked without `l`: it has games and isn't named. Else a plugin's games would have to be these too.
+    /// `l` has games and isn't named in the files, which would be limited to its games.
     fn leavesOut(s: *const Sources, l: Library) bool {
         const unit = l.unit orelse return false;
         if (s.sees_all or unit.targets.len == 0) return false;
@@ -449,14 +442,13 @@ pub const Sources = struct {
         return out.items;
     }
 
-    /// What `whole` and its files can see, or for null, what they all can.
+    /// The files `whole` sees, or all shared ones for null.
     fn inputs(s: *const Sources, a: Allocator, whole: ?*const File) error{OutOfMemory}![]const lang.CheckInput {
         var out: std.ArrayList(lang.CheckInput) = .empty;
         for (s.files) |*f| if (!f.is_broken and f != whole) {
             const in = f.input(false);
-            // One with nothing for the others is nothing to them, wrong or not
             if (!f.is_private or try lang.hasShared(a, in)) try out.append(a, in);
-        };
+        }
         if (whole) |w| try out.append(a, w.input(true));
         return out.items;
     }
@@ -476,7 +468,7 @@ pub const Sources = struct {
         return h.final();
     }
 
-    /// Checks one file with what it sees, or with null, everything public. Files with errors are left out afterwards.
+    /// Checks one file with what it sees, or everything public. Then leaves out files with errors.
     pub fn check(s: *Sources, whole: ?*File) error{OutOfMemory}!*Checked {
         const path = if (whole) |w| w.path else "";
         var scratch: std.heap.ArenaAllocator = .init(gpa);
@@ -489,7 +481,7 @@ pub const Sources = struct {
                 for (had.left_out) |x| s.leaveOut(x);
                 had.ref();
                 return had;
-            };
+            }
         }
         const c = try Checked.create(s, whole, hash);
         errdefer c.unref();
@@ -505,13 +497,12 @@ pub const Sources = struct {
         return c;
     }
 
-    /// Leaves out the file at `path`.
     fn leaveOut(s: *Sources, path: []const u8) void {
         if (s.named(path)) |f| f.is_broken = true;
     }
 };
 
-/// The checked files and the results. Never changes, and is freed by its last holder.
+/// Never changes. The last holder frees it.
 pub const Checked = struct {
     refs: os.atomic.Value(u32) = .init(1),
     arena: std.heap.ArenaAllocator,
@@ -525,22 +516,19 @@ pub const Checked = struct {
 
     unit: ?lang.Unit = null,
 
-    /// This game's, or any on this platform if `unsure`, which is enough for viewing. Null if there isn't one.
+    /// This game's. If `unsure`, any for this platform, which is enough for viewing.
     variant: ?usize = null,
 
-    /// Why which game this is isn't known, if it isn't.
+    /// Why the game isn't known, or empty.
     unsure: []const u8 = "",
 
-    /// Problems in it and in what it uses.
     problems: []const Problem = &.{},
 
-    /// The main file's tweaks, if they're valid.
     defined: Definition = .{ .entries = &.{}, .parts = &.{}, .mistakes = &.{} },
 
-    /// The paths of files left out.
     left_out: []const []const u8 = &.{},
 
-    /// The checked unit, valid as long as that is.
+    /// Only valid while `checked` is.
     pub const Seen = struct { unit: *const lang.Unit, variant: usize, checked: *const Checked };
 
     fn create(s: *Sources, whole: ?*Sources.File, hash: u64) error{OutOfMemory}!*Checked {
@@ -551,7 +539,7 @@ pub const Checked = struct {
         const was_broken = if (whole) |w| w.is_broken else false;
         defer if (whole) |w| {
             w.is_broken = was_broken;
-        };
+        }
         try c.check(whole);
         if (c.unit) |*u| try c.place(u, whole);
         return c;
@@ -570,13 +558,13 @@ pub const Checked = struct {
         gpa.destroy(c);
     }
 
-    /// For code to run with it. Null if it can't, as `why` says.
+    /// Null if code can't run with it. See `why`.
     pub fn seen(c: *const Checked) ?Seen {
         if (c.unsure.len > 0) return null;
         return .{ .unit = if (c.unit) |*u| u else return null, .variant = c.variant orelse return null, .checked = c };
     }
 
-    /// Why there's no `seen`, in `a`.
+    /// Why `seen` is null, in `a`.
     pub fn why(c: *const Checked, a: Allocator) error{OutOfMemory}![]const u8 {
         if (c.unsure.len > 0) return a.dupe(u8, c.unsure);
         if (c.problems.len == 0) return "nothing in it supports this platform";
@@ -584,18 +572,17 @@ pub const Checked = struct {
         return if (p.file.len > 0) std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ p.file, p.line, p.column, p.message }) else a.dupe(u8, p.message);
     }
 
-    /// Whether `p` is in the main file, or in none and stops it.
+    /// `p` is in the main file, or has no file.
     pub fn isAbout(c: *const Checked, p: Problem) bool {
         return (p.file.len == 0 and c.unit == null) or (if (c.file()) |f| std.mem.eql(u8, p.file, c.inputs[f].path) else false);
     }
 
-    /// The main file's index in the unit.
     pub fn file(c: *const Checked) ?u32 {
         if (c.inputs.len == 0 or c.inputs[c.inputs.len - 1].outside) return null;
         return @intCast(c.inputs.len - 1);
     }
 
-    /// Its files and the `.skb` of each library they're checked with, in `a`, for running its code.
+    /// Its files and the `.skb` of each library, for running its code. In `a`.
     pub fn list(c: *const Checked, a: Allocator) error{OutOfMemory}!struct { []const rt.api.SkryRt.Source, []const rt.api.SkryRt.Library } {
         const files = try a.alloc(rt.api.SkryRt.Source, c.inputs.len);
         for (files, c.inputs) |*to, in| to.* = .{ .path = .from(try a.dupe(u8, in.path)), .text = .from(try a.dupe(u8, in.source)), .is_private = in.private, .is_outside = in.outside };
@@ -652,7 +639,7 @@ pub const Checked = struct {
         try all.append(a, p);
     }
 
-    /// Which game it's for, and what `whole` has for that.
+    /// Finds its game, and the main file's tweaks for it.
     fn place(c: *Checked, unit: *const lang.Unit, whole: ?*const Sources.File) error{OutOfMemory}!void {
         const a = c.arena.allocator();
         if (c.sources.of.targets) |t| switch (try t.variantOf(unit)) {
@@ -662,7 +649,7 @@ pub const Checked = struct {
                 for (unit.variants, 0..) |v, i| if (v.platform == dyn.platform.?) {
                     c.variant = i;
                     break;
-                };
+                }
             },
         } else c.variant = unit.variant(dyn.platform.?, &.{});
 

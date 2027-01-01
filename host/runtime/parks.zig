@@ -1,4 +1,4 @@
-//! Async versions of `[Parks]` methods. Runs the method as a task, starting when it's awaited.
+//! Async versions of `[Parks]` methods. Each runs as a task once awaited.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -6,7 +6,7 @@ const wraith = @import("wraith");
 const Tasks = @import("Tasks.zig");
 const Skry = wraith.Skry;
 
-/// Runs `function` later and returns its result. What `args` points to must last until then.
+/// What `args` points to must last until it's done.
 pub fn later(tasks: *Tasks, comptime function: anytype, args: anytype) Promise(Given(function)) {
     const L = Later(function, @TypeOf(args));
     const l = tasks.a.create(L) catch return .none;
@@ -14,7 +14,7 @@ pub fn later(tasks: *Tasks, comptime function: anytype, args: anytype) Promise(G
     return .from(l);
 }
 
-/// What a promise of `function`'s result holds: Skry's optional for Zig's.
+/// What the promise holds, with Skry's optional for Zig's.
 fn Given(comptime function: anytype) type {
     const R = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
     return if (@typeInfo(R) == .optional) wraith.skry.Opt(@typeInfo(R).optional.child) else R;
@@ -27,24 +27,23 @@ fn Promise(comptime T: type) type {
 fn Later(comptime function: anytype, comptime Args: type) type {
     const T = Given(function);
     return struct {
-        /// What it's freed with, as it can outlive `tasks`.
+        /// Frees it, as it can outlive `tasks`.
         a: std.mem.Allocator,
 
         tasks: *Tasks,
         args: Args,
         result: T = undefined,
 
-        /// Null once there's a result.
         failure: ?Skry.Failure = null,
 
         waiter: Tasks.Work = .none,
         where: Skry.Queue = .none,
         done: atomic.Value(bool) = .init(false),
 
-        /// Whoever sets it owns `waiter`: the finished task, or its holder giving up.
+        /// Whoever sets it owns `waiter`: the finished task, or the holder cancelling.
         claimed: atomic.Value(bool) = .init(false),
 
-        /// Its holder's, and the task's.
+        /// For the holder and the task.
         refs: atomic.Value(u32) = .init(1),
 
         const Self = @This();
@@ -64,7 +63,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
             if (l.claimed.swap(true, .acq_rel)) return;
             const waiter = l.waiter;
             if (l.where.table != null and l.where.post(waiter)) return;
-            // Here, wherever it's got to
+            // Call it here, on any thread
             if (l.tasks.usesFibers()) call(waiter) else l.tasks.runOffFiber(waiter, call);
         }
 
@@ -93,7 +92,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
             return @fromBackingInt(0);
         }
 
-        /// It begins now, so it can't be done before its waiter's there.
+        /// Starts the task only now, so it can't finish before it has a waiter.
         pub fn then(l: *Self, task: Tasks.Work, where: Skry.Queue) void {
             l.waiter = task;
             l.where = where;
@@ -103,7 +102,7 @@ fn Later(comptime function: anytype, comptime Args: type) type {
             l.settle();
         }
 
-        /// The task runs on, with nobody to hear.
+        /// The task keeps running, unheard.
         pub fn cancel(l: *Self) bool {
             defer l.unref();
             if (l.waiter.table == null) return false;

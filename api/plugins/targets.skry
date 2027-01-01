@@ -10,11 +10,11 @@ struct TargetSet {
     /// The current game: the player's pick, or the one whose `Exes` match. Null if unknown.
     current: ?string,
 
-    /// The detected one, without the player's choice.
+    /// The detected game, ignoring the player's pick.
     found: ?string,
 }
 
-/// The families here, and which game of each this is. Any thread.
+/// The game families here, and which game this is in each. Any thread.
 trait Targets {
     /// From the project, and from plugins that include this game.
     fn sets() []const TargetSet;

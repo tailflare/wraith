@@ -1,4 +1,4 @@
-//! The project's `.wrs` files: code in each language in one file, and how running one ends.
+//! The project's `.wrs` files: each language in one file, and how running one ends.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,7 +15,7 @@ const Skry = @import("wraith").Skry;
 
 pub const path = "scripts/x.wrs";
 
-/// The languages' runners, and a plugin that has the oracle's `.skry` and runs files.
+/// The languages' runners, and a plugin with the oracle's `.skry` that runs files.
 pub const Trial = struct {
     h: Harness,
     scripts: W.Scripts,
@@ -31,7 +31,7 @@ pub const Trial = struct {
         try t.start();
     }
 
-    /// Before its plugins start, so there can be more.
+    /// Doesn't start its plugins, so a test can add more.
     fn initWithout(t: *Trial, comptime runners: anytype) !void {
         const h = &t.h;
         try h.init(2);
@@ -53,7 +53,6 @@ pub const Trial = struct {
         t.h.deinit();
     }
 
-    /// Steps until no file is running.
     fn stopped(t: *Trial) !void {
         for (0..1000) |_| {
             t.h.plugins.step();
@@ -68,7 +67,7 @@ pub const Trial = struct {
         t.scripts.run(path);
     }
 
-    /// Steps until it's in `state`, or gone if that's null.
+    /// Null waits until it's gone.
     pub fn becomes(t: *Trial, state: ?W.ScriptFileState) !void {
         var last: ?W.ScriptFileState = null;
         for (0..1000) |_| {
@@ -83,7 +82,6 @@ pub const Trial = struct {
         return error.TestUnexpectedResult;
     }
 
-    /// Log lines in order, from scopes containing `by`.
     pub fn said(t: *Trial, by: []const u8) ![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         var i: usize = 0;
@@ -142,7 +140,6 @@ test "a file's languages share its data and functions, hook, and stop last first
         \\}
     );
     try t.becomes(.running);
-    // The address list can use its data by name while it runs
     var why: Names.Problem = .init(testing.allocator);
     defer why.deinit();
     const hits = try t.h.names.eval(&.{ .id = "" }, "Mine.Inner.hits", &.{}, &why);
@@ -162,7 +159,7 @@ test "a file's languages share its data and functions, hook, and stop last first
     , try t.said(path));
 }
 
-/// Runs each, and checks where it says it's wrong, and how.
+/// Runs each file, and checks where its error is and what it says.
 fn expectWrong(t: *Trial, cases: []const struct { []const u8, u32, []const u8 }) !void {
     for (cases) |c| {
         errdefer std.debug.print("running\n{s}\n", .{c[0]});
@@ -246,7 +243,7 @@ test "one fails as what runs a language of its is turned off, and Wraith's end s
     try t.becomes(.running);
     t.h.plugins.stop();
     t.h.plugins.idle();
-    // What ran it went once it had, the first time too
+    // Each runner stopped when its file did, both times
     try testing.expectEqual(2, t.h.times("js off"));
     try testing.expectEqual(2, t.h.times("lua off"));
 }
@@ -298,7 +295,6 @@ test "what ran of a project ends as another takes its place, and starts again if
     try t.h.heard("first runs");
     try t.becomes(.running);
 
-    // One that's the same goes on
     const other: @import("lib_files").File = .{ .path = "notes.txt", .data = "" };
     try project.replace(&.{ .{ .path = path, .data = first }, other });
     try t.becomes(.running);
@@ -310,7 +306,7 @@ test "what ran of a project ends as another takes its place, and starts again if
     try t.h.heard("second runs");
     try t.becomes(.running);
 
-    // An empty one, then what would have run it again
+    // Emptied, so this can't run it again
     try project.replace(&.{});
     try targets.pick("Trails", "Kuro");
     try t.h.heard("second ended");
@@ -320,7 +316,7 @@ test "what ran of a project ends as another takes its place, and starts again if
     while (t.h.log.at(i)) |e| : (i += 1) try testing.expect(std.mem.find(u8, e.message, "isn't in the project") == null);
 }
 
-/// What `id` lists once it's `count`, or 0 for once it's gone.
+/// What `id` lists once there are `count`, or 0 once it's gone.
 fn listedIn(t: *Trial, id: []const u8, count: usize) ![]const W.Declared {
     const a = t.h.arena.allocator();
     var why: @import("game/Names.zig").Problem = .init(a);
@@ -355,10 +351,9 @@ test "what's private to a file is a source of its own, where its names are its o
         try testing.expectEqual(size, o.size.get().?);
         try testing.expectEqualStrings(field, o.rows.slice()[0].name.slice());
     }
-    // Public declarations are included
+    // With public declarations
     try testing.expectEqual(4, (try t.h.types.outline(a, "project/b.wrs", "Spot", &why)).size.get().?);
 
-    // Checks text without saving it
     const checker = t.h.player.problems.checker.?;
     const wrong = try checker.check(checker.ctx, a, "b.wrs", "struct Hello {\n    test: health }");
     try testing.expectEqual(1, wrong.len);
@@ -368,12 +363,12 @@ test "what's private to a file is a source of its own, where its names are its o
     try testing.expectError(error.NotFound, checker.check(checker.ctx, a, "d.wrs", ""));
     try testing.expectEqualStrings("struct Hello { test: u32, at: Spot }", try project.read(a, "b.wrs"));
 
-    // With a syntax error it stays as it was
+    // A syntax error keeps the last version
     try project.write("b.wrs", "struct Hello { test: u32, u }");
     _ = try wrongIn(&t, 1, "u needs a type");
     try testing.expectEqual(8, (try t.h.types.outline(a, "project/b.wrs", "Hello", &why)).size.get().?);
 
-    // Removed when nothing private is left, or the file is gone
+    // Removed once nothing private is left, or the file is gone
     try project.write("b.wrs", "public struct Other { x: i32 }");
     _ = try listedIn(&t, "project/b.wrs", 0);
     project.remove("c.wrs");
@@ -383,7 +378,6 @@ test "what's private to a file is a source of its own, where its names are its o
     _ = try listedIn(&t, "project/a.skry", 0);
 }
 
-/// Steps until the project's last check found `count` problems, then returns them.
 fn wrongIn(t: *Trial, count: usize, text: []const u8) ![]const W.FileProblem {
     const found = &t.h.player.problems;
     var last: []const W.FileProblem = &.{};
@@ -423,7 +417,6 @@ test "files see what's public in another, and what's wrong in one is said as it'
     try t.h.heard("sees 12");
     try testing.expectEqual(0, t.h.times("not run"));
 
-    // The project's types, public ones only
     const types = &t.h.types;
     const a = t.h.arena.allocator();
     var why: @import("game/Names.zig").Problem = .init(a);
@@ -434,7 +427,7 @@ test "files see what's public in another, and what's wrong in one is said as it'
     try testing.expectEqualStrings("Kai.Pair", listed[0].name.slice());
     try testing.expectEqualStrings("scripts/kai.wrs", listed[0].file.slice());
 
-    // A broken file doesn't affect files that don't use it, and its types stay
+    // A broken file only affects files that use it, and its types stay
     try project.write("types/a.skry", "namespace A;\nstruct Bad { x: Gone }");
     var wrong = try wrongIn(&t, 1, "Gone");
     try testing.expectEqualStrings("types/a.skry", wrong[0].file.slice());
@@ -443,7 +436,7 @@ test "files see what's public in another, and what's wrong in one is said as it'
     try t.run(uses);
     try t.becomes(.running);
 
-    // Private declarations can't be used elsewhere
+    // Private declarations only work in their own file
     try project.write("types/a.skry", "");
     try project.write(path, "namespace Mine;\nstatic at: Own = { x: 1 };\ncode js { }");
     wrong = try wrongIn(&t, 1, "Mine.Own is private to scripts/kai.wrs");
@@ -485,13 +478,13 @@ test "a plugin's preludes run once, before the code of files that use it" {
         try testing.expectEqual(1, h.times(line));
     }
 
-    // One that doesn't use it has none
+    // A plugin that doesn't use it doesn't get it
     try t.run("namespace Mine;\ncode lua { print('times is ' .. type(times)) }\ncode js { print(`times is ${typeof times}`); }");
     try h.heard("times is nil");
     try h.heard("times is undefined");
     try testing.expectEqual(1, h.times("lua prelude"));
 
-    // What's wrong in one is the file's
+    // An error in a prelude names its file
     try h.write("tools", "lua/by.lua", "\nerror('broken')");
     try t.run(uses);
     try h.heard("example.tools:lua/by.lua:2: broken");
@@ -528,7 +521,7 @@ test "a plugin's script sees a built plugin that uses another one" {
     try h.heard("top runs, ");
 }
 
-/// The API as it'd be with `changes` made to its text, each from and to.
+/// The API with `changes` to its text, each from and to. A removed member's doc line goes too.
 fn otherApi(h: *Harness, changes: []const [2][]const u8) !*const lang.Unit {
     const a = h.arena.allocator();
     var files: std.ArrayList(lang.CheckInput) = .empty;
@@ -536,11 +529,14 @@ fn otherApi(h: *Harness, changes: []const [2][]const u8) !*const lang.Unit {
     for (h.api.unit.files) |f| if (f.library == null) {
         var text = f.source;
         for (changes) |c| {
+            const at = std.mem.find(u8, text, c[0]) orelse continue;
             made += std.mem.count(u8, text, c[0]);
-            text = try std.mem.replaceOwned(u8, a, text, c[0], c[1]);
+            const line = if (std.mem.findScalarLast(u8, text[0 .. at - 1], '\n')) |i| i + 1 else 0;
+            const documented = c[1].len == 0 and std.mem.startsWith(u8, text[line..at], "    /// ");
+            text = try std.mem.concat(a, u8, &.{ text[0..if (documented) line else at], c[1], text[at + c[0].len ..] });
         }
         try files.append(a, .{ .path = f.path, .source = text });
-    };
+    }
     try testing.expectEqual(changes.len, made);
     const all = try h.api.libraries(a);
     var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
@@ -550,7 +546,6 @@ fn otherApi(h: *Harness, changes: []const [2][]const u8) !*const lang.Unit {
     return unit;
 }
 
-/// A plugin called `name`, whose `source` was built with `api`.
 fn builtWith(h: *Harness, name: []const u8, source: []const u8, api: *const lang.Unit) !void {
     const a = h.arena.allocator();
     var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
@@ -561,7 +556,6 @@ fn builtWith(h: *Harness, name: []const u8, source: []const u8, api: *const lang
     try writeSkb(h, name, try std.fmt.allocPrint(a, "{s}.skb", .{name}), &unit);
 }
 
-/// The API's libraries, with `api` for `Wraith`.
 fn librariesWith(h: *Harness, api: *const lang.Unit) ![]const lang.CheckLibrary {
     const a = h.arena.allocator();
     const out = try a.dupe(lang.CheckLibrary, try h.api.libraries(a));
@@ -579,8 +573,8 @@ fn writeSkb(h: *Harness, folder: []const u8, file: []const u8, unit: *const lang
 /// Without `SyntaxPart`'s last field and `Syntax`'s last function.
 fn olderApi(h: *Harness) !*const lang.Unit {
     return otherApi(h, &.{
-        .{ "    /// The type of a field or variable as written, or empty.\n    type: string = \"\",\n", "" },
-        .{ "    /// An empty struct called `name`, after `type`, which sees it.\n    fn addStruct(text: string, type: string, name: string, size: u32) SyntaxError!SyntaxEdit;\n", "" },
+        .{ "    type: string = \"\",\n", "" },
+        .{ "    fn addStruct(text: string, type: string, name: string, size: u32) SyntaxError!SyntaxEdit;\n", "" },
     });
 }
 
@@ -638,7 +632,7 @@ test "a plugin built with an older API is used as it'd be built now, and one tha
     const broke = try otherApi(h, &.{.{ "    quoted: bool = false,\n", "    quoted: i64 = 0,\n" }});
     try builtWith(h, "Example.Broke", "namespace Example.Broke;\nstruct Holds { value: Wraith.SyntaxValue }", broke);
 
-    // Its struct can be used with this API's
+    // Its struct works with this API's
     try h.player.project.write("a.wrs",
         \\namespace A;
         \\struct Both { theirs: Example.Older.Holds, ours: Wraith.SyntaxPart, boxed: Example.Older.Boxed, reads: ?*Example.Older.Reads }
@@ -667,7 +661,7 @@ test "a plugin built with an older API is used as it'd be built now, and one tha
         defer checked.unref();
         try testing.expectEqual(std.mem.eql(u8, f.path, "a.wrs"), checked.unit != null);
         const u = &(checked.unit orelse continue);
-        // The whole of this API's, not what it was built with
+        // This API's full struct, not the one it was built with
         const part = u.decl(u.find("Wraith.SyntaxPart").?);
         try testing.expectEqual(h.api.unit.decl(h.api.unit.find("Wraith.SyntaxPart").?).hash, part.hash);
     }
@@ -710,7 +704,6 @@ test "the project takes the place of an installed plugin with its id, for what n
         for (infos) |info| if (std.mem.eql(u8, info.id.slice(), "example.base")) try testing.expectEqualStrings("The project is in its place", info.problem.optional().?);
     }
 
-    // Gone, so the installed one is back
     try project.replace(&.{});
     for (0..500) |_| {
         h.plugins.step();
@@ -722,7 +715,7 @@ test "the project takes the place of an installed plugin with its id, for what n
     try testing.expectEqual(.running, base.state);
     try testing.expectEqual(.running, top.state);
 
-    // With it back, they all still stop in order
+    // With the file again, they still stop in order
     try project.write("plugin.skry", "namespace Example.Base;\nconst plugin: Wraith.Plugin = { title: \"Mine\", version: \"1.3\" };");
     for (0..500) |_| {
         h.plugins.step();
@@ -773,7 +766,7 @@ test "a `.skry` runs too, and all but what's private in it is seen" {
     t.scripts.run(skry_path);
     try t.h.heard("a has 4");
 
-    // Another can't have an `A.hits` too, and has no `Hidden`
+    // Another file can use `A.hits`, but not redeclare it or see `Hidden`
     try project.write(path, "namespace A;\nstatic at: Pair = { x: 2 };\ncode js { print(`sees ${data.at.x + A.hits}`); }");
     t.scripts.run(path);
     try t.h.heard("sees 6");
@@ -784,7 +777,7 @@ test "a `.skry` runs too, and all but what's private in it is seen" {
     _ = try wrongIn(&t, 1, "A.Hidden is private to types/a.skry");
     project.remove(path);
 
-    // Problems in private declarations are reported, and the tweak can be turned on
+    // Problems in private declarations are reported, but the tweak still works
     try project.write(skry_path, "namespace A;\nprivate struct Hidden { x: Gone }");
     const wrong = try wrongIn(&t, 1, "Gone");
     try testing.expectEqual(2, wrong[0].line);
@@ -881,7 +874,7 @@ test "what uses a file that fails says why, and two can use each other" {
     const problems = t.scripts.files()[0].problems.slice();
     try testing.expect(std.mem.find(u8, problems[0].message.slice(), "scripts/shared.wrs: oh no (line 3)") != null);
 
-    // One's statics are there before its code has run, for one it waits for
+    // A file's statics exist before its code runs, for files it waits for
     try project.write(shared_path, "public namespace Party {\n    static healed: i32 = 5;\n    code lua { print('party ' .. Mine.count) }\n}");
     try t.run("public namespace Mine;\nstatic count: i32 = 2;\ncode js { print(`mine ${Party.healed}`); }");
     try t.h.heard("mine 5");

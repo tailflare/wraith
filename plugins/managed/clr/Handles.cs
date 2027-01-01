@@ -1,4 +1,4 @@
-// Turns types, fields, methods and assemblies into numbers for native code, and back. Null once unloaded, so nothing here blocks unloading.
+// Turns types, fields, methods and assemblies into numbers for native code, and back. Null once unloaded, and never blocks unloading.
 
 using System;
 using System.Collections.Generic;
@@ -20,13 +20,13 @@ static class Handles
     static readonly ConditionalWeakTable<Assembly, Id> assemblyIds = new();
     static readonly Dictionary<nuint, WeakReference<Assembly>> assemblies = [];
 
-    // Types that can unload. Entries stay after that, as their handles become null
+    // Types that can unload. Gives null once they have
     static readonly Dictionary<nint, WeakReference<Type>> unloadable = [];
 
-    // What declares each field and method, which finding one by its handle takes
+    // The declaring types, needed to find a field or method by its handle
     static readonly Dictionary<nint, WeakReference<Type>> owners = [];
 
-    // Consts, which the runtime has no handles for
+    // The runtime has no handles for consts
     static readonly ConditionalWeakTable<FieldInfo, Id> constIds = new();
     static readonly Dictionary<nuint, WeakReference<FieldInfo>> consts = [];
     static readonly List<FieldInfo> lasting = [];
@@ -71,7 +71,10 @@ static class Handles
         {
             if (unloadable.TryGetValue((nint)h, out var w)) return w.TryGetTarget(out var t) ? t : null;
         }
-        return System.Type.GetTypeFromHandle(RuntimeTypeHandle.FromIntPtr((nint)h));
+        var found = System.Type.GetTypeFromHandle(RuntimeTypeHandle.FromIntPtr((nint)h));
+        // A type from a call can unload too
+        if (found is { IsCollectible: true }) lock (gate) unloadable[(nint)h] = new(found);
+        return found;
     }
 
     public static nuint Of(FieldInfo f)
@@ -80,7 +83,7 @@ static class Handles
         lock (gate)
         {
             if (constIds.TryGetValue(f, out var id)) return id.Value;
-            // The runtime's handles are aligned, so an odd one is ours
+            // The runtime's handles are aligned, so odd ones are ours
             id = new Id(2 * (nuint)consts.Count + 1);
             constIds.Add(f, id);
             consts[id.Value] = new(f);

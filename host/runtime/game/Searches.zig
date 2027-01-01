@@ -1,4 +1,4 @@
-//! `Wraith.Searches`: value searches through `host_mem.Search`, on their own threads, with the game paused if asked.
+//! `Wraith.Searches`: value searches on their own threads, which can pause the game.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -19,16 +19,15 @@ const atomic = os.atomic;
 
 const gpa = usage.heap.named("searches");
 
-/// The most threads a pass has.
+/// Most threads for one pass.
 const most = 8;
 
-/// Resume the game if nothing is read for this long, as a read may be waiting on a paused thread.
+/// Resume the game after this long without a read, as one may need a paused thread.
 const stuck_after = 2 * std.time.ns_per_s;
 
-/// Files are told apart by it.
 var opened: atomic.Value(u32) = .init(0);
 
-/// A plugin's `Things`, as its searches.
+/// A plugin's `Things`, for its `Wraith.Searches`.
 pub const Api = opaque {
     pub fn open(x: *Api, options: W.SearchOptions) skry.Result(W.SearchError, W.Search) {
         const things = x.of();
@@ -61,13 +60,13 @@ const Search = struct {
     engine: mem.Search,
     options: W.SearchOptions,
 
-    /// Guards `said` and `engine`, though a running pass owns the engine.
+    /// For `said` and `engine`. A running pass has the engine.
     lock: os.sync.Mutex = .{},
 
-    /// `progress` is the engine's.
+    /// Except `progress`, the engine's.
     said: W.SearchState = .{},
 
-    /// It's to end, and so is its pass.
+    /// The search and its pass should stop.
     over: atomic.Value(bool) = .init(false),
 
     fn create(things: *Things, options: W.SearchOptions) !*Search {
@@ -139,7 +138,7 @@ const Search = struct {
         s.thing.drop();
     }
 
-    /// What the engine has now. Under the lock, with no pass running.
+    /// From the engine. Under the lock, with no pass running.
     fn say(s: *Search) void {
         s.said.count = s.engine.count();
         s.said.passes = s.engine.passes;
@@ -148,14 +147,14 @@ const Search = struct {
     }
 };
 
-/// One of a search's, as a task of its plugin's that has a thread to itself.
+/// In a task of the plugin, on its own thread.
 const Pass = struct {
     search: *Search,
     resolver: rt.Resolver,
     first: bool,
     compare: W.SearchCompare,
 
-    /// Holds a copy of the typed text, which is only valid until it starts.
+    /// For the typed text, which only lasts until the pass starts.
     arena: std.heap.ArenaAllocator,
 
     value: []const u8 = "",
@@ -187,7 +186,7 @@ const Pass = struct {
         return pair.promise;
     }
 
-    /// Its search is busy from here.
+    /// The search is busy from here.
     fn begin(p: *Pass, value: []const u8, to: []const u8) !void {
         if (!mem.values.known(p.compare)) return error.NoCompare;
         p.value = try p.arena.allocator().dupe(u8, value);
@@ -199,7 +198,7 @@ const Pass = struct {
         s.said.running = true;
     }
 
-    /// It isn't busy, having taken `took` if it got to its end.
+    /// No longer busy. `took` is null if unfinished.
     fn over(p: *Pass, took: ?u64) void {
         const s = p.search;
         s.lock.lock();
@@ -251,7 +250,7 @@ const Pass = struct {
         const all = try looking.make(a, @max(e.size, mem.values.sizeBound(s.options.kind, p.value)));
         defer for (all) |*x| x.worker.deinit(gpa);
         if (p.first) {
-            // After the search, which is Wraith's own too
+            // After the workers are made, to skip them too
             const images = try Game.images(a);
             const o = s.options;
             const spans = try mem.Search.spans(a, .{
@@ -262,7 +261,7 @@ const Pass = struct {
             }, try ours(a, images));
             try e.first(spans, p.compare, p.value, p.to);
         }
-        // From here to `end` nothing's allocated, as a stopped thread may hold a lock
+        // Allocate nothing until `end`, as a stopped thread may hold a lock
         try looking.start(all);
         const pause = s.options.pause or p.compare == .unknown;
         var stopped: ?os.freeze.Frozen = if (pause) p.stop(a) else null;
@@ -286,7 +285,7 @@ const Pass = struct {
         return e.count();
     }
 
-    /// Stops the game's threads. Null if they can't be.
+    /// The game's threads. Null if that fails.
     fn stop(p: *Pass, a: std.mem.Allocator) ?os.freeze.Frozen {
         const images = Game.images(a) catch return null;
         return os.freeze.threads(std.heap.page_allocator, .{ .loader_lock = true, .except = .{ .ctx = @ptrCast(@constCast(&images)), .func = isOurs } }) catch |err| {
@@ -328,7 +327,7 @@ const Pass = struct {
     }
 };
 
-/// The threads of one pass. Made before the game is paused, as starting threads takes locks.
+/// A pass's threads. Made before pausing, as starting them takes locks.
 const Looking = struct {
     engine: *mem.Search,
     ready: atomic.Value(u32) = .init(0),
@@ -349,7 +348,7 @@ const Looking = struct {
         }
     };
 
-    /// For values up to `room` bytes. At least one, and one fewer than the cores, so the game has one.
+    /// For values up to `room` bytes. A core is left for the game, if there are two.
     fn make(l: *Looking, a: std.mem.Allocator, room: usize) ![]One {
         const cores = std.Thread.getCpuCount() catch 2;
         const all = try a.alloc(One, std.math.clamp(cores -| 1, 1, most));
@@ -378,7 +377,7 @@ const Looking = struct {
     }
 };
 
-/// Wraith's own memory, which searches skip: heaps, code and thread stacks.
+/// Wraith's heaps, code and stacks, which searches skip.
 fn ours(a: std.mem.Allocator, images: []const Span) ![]Span {
     var out: std.ArrayList(Span) = .empty;
     try out.appendSlice(a, images);
@@ -387,8 +386,8 @@ fn ours(a: std.mem.Allocator, images: []const Span) ![]Span {
     while (each.next()) |t| for (images) |i| if (i.has(t.start)) {
         try out.append(a, .{ .start = t.stack.start, .len = t.stack.len });
         break;
-    };
-    // Last, with the timings of the others
+    }
+    // Last, to include pages the above took
     const pages = try usage.pages.copy(a);
     try out.ensureUnusedCapacity(a, pages.len);
     for (pages) |x| out.appendAssumeCapacity(.{ .start = x.start, .len = x.len });
@@ -399,7 +398,6 @@ const tests = struct {
     const testing = std.testing;
     const test_io = std.Io.Threaded.global_single_threaded.io();
 
-    /// A plugin that searches, and a value of the game's.
     const Trial = struct {
         h: @import("../Harness.zig"),
         tmp: testing.TmpDir,
@@ -435,7 +433,6 @@ const tests = struct {
             };
         }
 
-        /// What `s` read at `value`, if it found it.
         fn find(_: *Trial, s: W.Search, value: *const u32) ?u64 {
             var from: u64 = 0;
             while (true) {
@@ -459,7 +456,7 @@ const tests = struct {
             try testing.expectEqual(0, s.state().passes);
             const found = try t.got(s.first(.equal, "0x5EA2C411", ""));
             try testing.expectEqual(0x5EA2C411, t.find(s, value));
-            // Straight after, as it isn't busy once it's told
+            // Right away, as it isn't busy in its callback
             value.* += 1;
             try testing.expect(try t.got(s.next(.increasedBy, "1", "")) >= 1);
             try testing.expectEqual(0x5EA2C412, t.find(s, value));
@@ -548,7 +545,7 @@ const tests = struct {
         s.first(.unknown, "", "").drop();
         s.drop();
 
-        // Left running, and open
+        // Left open, mid-pass
         const left = try t.open(.{ .kind = .u8 });
         left.first(.unknown, "", "").drop();
     }

@@ -2,21 +2,23 @@ namespace Wraith;
 
 /// What Wraith offers a plugin. Text and lists returned directly last until the same task calls Wraith again.
 trait Api {
-    /// Its library's name, lowercase.
+    /// The plugin's library name, lowercase.
     fn id() string;
 
     /// Info about Wraith and the game.
     fn about() About;
 
-    /// All a report should say about where Wraith's running, as crash reports do.
+    /// Facts about Wraith, the game and the system, as in crash reports.
     fn environment() []const EnvironmentFact;
+
+    /// Adds or replaces a fact by group and name. An empty value removes it. Gone once the plugin unloads.
+    fn setFact(fact: EnvironmentFact) void;
 
     /// The player's theme. It can change at any time.
     fn theme() Theme;
 
     fn log() Log;
 
-    /// The plugins in this game.
     fn plugins() Plugins;
 
     /// Runs plugins written in `language` with `runner`. Call it before `start` ends, for each language in `runs`.
@@ -25,7 +27,7 @@ trait Api {
     /// The scripts in this game, to run code in.
     fn scripts() Scripts;
 
-    /// Loads .NET plugins with `loader`, as `runScripts` does scripts, if it `runs` `dotnet`.
+    /// Loads .NET plugins with `loader`. Needs `dotnet` in `runs`.
     fn loadDotnet(loader: DotnetLoader) void;
 
     /// The plugin's tasks, on Wraith's threads.
@@ -39,7 +41,7 @@ trait Api {
     /// The scope called `name`, always the same one. Lasts until the plugin unloads.
     fn scope(name: string) Scope;
 
-    /// What everyone in this game uses.
+    /// Memory and time used, by plugin.
     fn usage() Usage;
 
     fn memory() Memory;
@@ -71,7 +73,7 @@ trait Api {
     /// What the player can undo.
     fn history() History;
 
-    /// The families of games plugins and the project are for, and which game of each this is.
+    /// The game families plugins and the project are for, and which game this is in each.
     fn targets() Targets;
 
     /// The game's C# runtimes.
@@ -108,21 +110,21 @@ trait Api {
     /// How a `T` is shown everywhere. `T` must be a named type in this plugin's Skry.
     fn drawers<T>() Drawers<T>;
 
-    /// For adding to what tools say about what's picked. Lasts until the plugin unloads.
+    /// Adds to what tools say about the picked item. Lasts until the plugin unloads.
     fn details() Details;
 
-    /// Easier names for the game's, like bones'.
+    /// Easier names for the game's, like for bones.
     fn aliases() Aliases;
 
     /// For showing what another plugin builds.
     fn guest() ?Guest;
 
-    /// Text to type in, for its panels.
+    /// Text editors for the plugin's panels.
     fn editors() Editors;
 
     fn overlay() Overlay;
 
-    /// Sounds over the game, and the game muted.
+    /// Plays sounds over the game, and mutes it.
     fn audio() Audio;
 
     fn files() Files;
@@ -133,7 +135,7 @@ trait Api {
     /// The assets the game asks for.
     fn assets() Assets;
 
-    /// Animations in memory, like for `Assets` to show.
+    /// Animations in memory, like for `Assets`.
     fn animations() Animations;
 
     fn bytes() Bytes;
@@ -149,11 +151,11 @@ trait Api {
     /// Crashes the game with a report that says `message`, for a plugin's panics. Never returns.
     fn panic(message: string) void;
 
-    /// Says the game's engine, any engine, over what detection found.
+    /// Sets the game's engine, known to Wraith or not, overriding detection.
     fn setEngine(engine: EngineInfo) void;
 
     fn http() Http;
 
-    /// Searches through many things, for its panels.
+    /// Searchable lists for the plugin's panels.
     fn choosers() Choosers;
 }

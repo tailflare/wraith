@@ -19,20 +19,20 @@ checked: *const Checked,
 unit: *const Unit,
 variant: usize,
 
-/// One of the unit's namespaces.
+/// Of the unit's namespaces.
 part: u32,
 
-/// Addresses of the file's own statics, by name.
+/// By name.
 statics: *const std.hash_map.String(usize),
 
 const Fail = error{ OutOfMemory, Failed };
 
-/// Whether code in `language` is this.
+/// Asm and bytes.
 pub fn runs(language: []const u8) bool {
     return std.mem.eql(u8, language, "asm") or std.mem.eql(u8, language, "bytes");
 }
 
-/// Applies the patches in `language`. On failure, `why` has the reason, and what's applied stays until the lifetime ends.
+/// On failure, `why` has the reason, and applied patches stay until the lifetime ends.
 pub fn putIn(p: *const Patches, a: Allocator, language: []const u8, why: *[]const u8) Fail!void {
     const n = &p.unit.namespaces[p.part];
     const names = try p.namesIn(a);
@@ -50,7 +50,7 @@ pub fn putIn(p: *const Patches, a: Allocator, language: []const u8, why: *[]cons
 const Names = struct {
     list: []const W.AddressName,
 
-    /// Why each of the rest isn't anywhere.
+    /// Names that weren't found, and why.
     gone: []const struct { name: []const u8, why: []const u8 },
 };
 
@@ -92,7 +92,7 @@ fn whyOf(p: *const Patches, a: Allocator, err: anyerror) error{OutOfMemory}![]co
     return a.dupe(u8, if (said.len > 0) said else @errorName(err));
 }
 
-/// Why Wraith says it can't, and why any name it wants isn't anywhere.
+/// Wraith's error, and why a name in it wasn't found.
 fn explained(p: *const Patches, a: Allocator, err: anyerror, names: Names, why: *[]const u8) Fail {
     const said = try p.whyOf(a, err);
     for (names.gone) |g| if (mentions(said, g.name)) return failed(a, why, "{s}, as {s}", .{ said, g.why });
@@ -100,7 +100,7 @@ fn explained(p: *const Patches, a: Allocator, err: anyerror, names: Names, why: 
     return error.Failed;
 }
 
-/// The same for asm, converting its line to the file's.
+/// For asm, with its line converted to the file's.
 fn wrongAt(p: *const Patches, a: Allocator, err: anyerror, names: Names, line: *usize, why: *[]const u8) Fail {
     const result = p.explained(a, err, names, why);
     if (result != error.Failed) return result;
@@ -112,7 +112,7 @@ fn wrongAt(p: *const Patches, a: Allocator, err: anyerror, names: Names, line: *
     return result;
 }
 
-/// Whether `name` is a whole word of `text`.
+/// As a whole word.
 fn mentions(text: []const u8, name: []const u8) bool {
     var from: usize = 0;
     while (std.mem.findPos(u8, text, from, name)) |at| : (from = at + 1) {
@@ -126,7 +126,7 @@ fn isWord(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
-/// The statics that asm can name: the namespace's and those around it, by short and full name.
+/// Statics asm can name, in and around the namespace. By short and full name.
 fn namesIn(p: *const Patches, a: Allocator) error{OutOfMemory}!Names {
     var list: std.ArrayList(W.AddressName) = .empty;
     var gone: std.ArrayList(std.meta.Child(@FieldType(Names, "gone"))) = .empty;
@@ -135,7 +135,7 @@ fn namesIn(p: *const Patches, a: Allocator) error{OutOfMemory}!Names {
     while (part) |at| : (part = p.unit.namespaces[at].parent) for (p.unit.namespaces[at].decls) |d| {
         const x = p.unit.decl(d);
         if (x.kind == .static and x.only.contains(p.variant)) try all.append(a, d);
-    };
+    }
     for ([_]bool{ true, false }) |is_made| for (all.items) |d| {
         const x = p.unit.decl(d);
         if ((x.kind.static.found == .made) != is_made) continue;
@@ -146,7 +146,7 @@ fn namesIn(p: *const Patches, a: Allocator) error{OutOfMemory}!Names {
         const at = if (is_made) p.statics.get(x.name) orelse continue else try p.find(a, x, list.items, &gone, name) orelse continue;
         if (!taken) try list.append(a, .{ .name = .from(name), .address = at });
         if (name.len != x.name.len) try list.append(a, .{ .name = .from(x.name), .address = at });
-    };
+    }
     return .{ .list = list.items, .gone = gone.items };
 }
 
@@ -161,7 +161,7 @@ fn find(p: *const Patches, a: Allocator, x: *const Unit.Decl, names: []const W.A
     };
 }
 
-/// `90 0F 1F`, over as many lines as it likes, with `//` comments.
+/// Like `90 0F 1F`, over any number of lines, with `//` comments.
 fn read(a: Allocator, text: []const u8, line: *usize, why: *[]const u8) Fail![]const u8 {
     const first = line.*;
     var out: std.ArrayList(u8) = .empty;

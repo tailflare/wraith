@@ -1,4 +1,4 @@
-//! .NET with our helper loaded: the game's, or else our own, started when a plugin first needs it. Loads each .NET plugin into its own context.
+//! .NET with our helper loaded: the game's, or our own, started when first needed. Each .NET plugin gets its own context.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -13,7 +13,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const io = @import("shared_builtin").io;
 
-/// How often to look, how long to wait after its DLL loads so we don't race the game's setup, and how long the game has to start it.
+/// How often to check, the wait after .NET's DLL loads, as the game still sets it up, and how long it has to start.
 const look_ms = 250;
 const settle_ms = 1000;
 const start_ms = 30_000;
@@ -23,7 +23,7 @@ const config_name = "wraith-clr.runtimeconfig.json";
 gpa: std.mem.Allocator,
 api: W.Api,
 
-/// Guards the rest. Held while joining or starting one, so there's only ever one.
+/// Guards the fields below. Held while joining or starting .NET, so there's only one.
 lock: os.sync.Mutex = .{},
 reflector: H.Reflector = .none,
 
@@ -33,17 +33,15 @@ pub const Error = error{
     /// This Wraith was built without the .NET SDK.
     NoHelper,
 
-    /// It belongs to another Wraith.
+    /// The helper belongs to another Wraith.
     OtherHelper,
 
-    /// The game has no .NET, and this is only for games that do.
+    /// The plugin only runs in games with .NET.
     NoneInGame,
 
-    /// It's told to give up.
     Stopped,
 } || clr.Error;
 
-/// Why one couldn't be had.
 pub const Problem = struct {
     err: Error,
     why: clr.Why,
@@ -63,7 +61,7 @@ pub const Problem = struct {
     }
 };
 
-/// The game's, once it has started it.
+/// Once the game has started it.
 pub fn game(d: *Dotnet, why: *clr.Why) Error!H.Reflector {
     if (!d.sleep(settle_ms)) return error.Stopped;
     var waited: i64 = 0;
@@ -78,17 +76,16 @@ pub fn game(d: *Dotnet, why: *clr.Why) Error!H.Reflector {
     }
 }
 
-/// The one a plugin of `file` runs in.
 fn forPlugin(d: *Dotnet, file: []const u8, if_none: W.IfNoDotnet, why: *clr.Why) Error!H.Reflector {
     var waited: i64 = 0;
-    // One in the game first would stop it starting its own
+    // Ours first would stop the game from starting its own
     while (!clr.isRunning() and waited < start_ms and d.isDue()) : (waited += look_ms) if (!d.sleep(look_ms)) return error.Stopped;
     if (if_none == .wait and !clr.isRunning()) std.log.info("{s} is waiting for the game's .NET", .{file});
     while (true) {
         if (clr.isRunning()) {
             if (d.isOurs()) return d.open(.start, why);
             return d.game(why) catch |err| {
-                // Its DLL's there, with more time for the rest
+                // Its DLL is loaded, so give it more time
                 if (err == error.NotRunning and if_none == .wait) continue;
                 return err;
             };
@@ -114,7 +111,7 @@ fn open(d: *Dotnet, how: enum { join, start }, why: *clr.Why) Error!H.Reflector 
         break :blk try .start(d.gpa, io, config, root, why);
     };
     const Open = *const fn (skry.String) callconv(.c) H.Reflector;
-    // Keep one that exists. Asking .NET for it first would make it remember that it's missing
+    // Use a loaded helper. Asking .NET first would make it remember that it's missing
     net.load(helper.dll) catch {};
     const reflector = (try net.function(Open, "Wraith.Clr.Exports, wraith-clr", "Open"))(.from(H.Reflector.skry_hash));
     if (reflector.table == null) return error.OtherHelper;
@@ -123,21 +120,21 @@ fn open(d: *Dotnet, how: enum { join, start }, why: *clr.Why) Error!H.Reflector 
     return reflector;
 }
 
-/// Our config, which says the .NET the helper needs.
+/// Our config, which names the .NET the helper needs.
 fn beside(d: *Dotnet) Error![]u8 {
     const dll = try os.module.pathOf(d.gpa, os.module.selfBase()) orelse return error.Unexpected;
     defer d.gpa.free(dll);
     return std.fs.path.join(d.gpa, &.{ std.fs.path.dirname(dll) orelse ".", config_name });
 }
 
-/// Wraith's .NET, in `dotnet\x64` or `x86` in its folder. Null if it's missing, like in some tests.
+/// Wraith's .NET, `dotnet\x64` or `x86`. Null if missing, like in some tests.
 fn folder(d: *Dotnet) error{OutOfMemory}!?[]u8 {
     const dir = d.api.about().bin.slice();
     if (dir.len == 0) return null;
     return try std.fmt.allocPrint(d.gpa, "{s}\\dotnet\\{s}", .{ dir, if (builtin.cpu.arch == .x86) "x86" else "x64" });
 }
 
-/// Whether the .NET in this process is Wraith's, not the game's.
+/// This process's .NET is Wraith's, not the game's.
 pub fn isOurs(d: *Dotnet) bool {
     const base = os.module.findBase(clr.fxr.coreclr_name) orelse return false;
     const path = (os.module.pathOf(d.gpa, base) catch null) orelse return false;
@@ -147,7 +144,7 @@ pub fn isOurs(d: *Dotnet) bool {
     return std.ascii.startsWithIgnoreCase(path, root);
 }
 
-/// Whether the game has its own .NET that hasn't started yet, judging by the files next to its exe.
+/// The game has its own .NET that hasn't started yet, judging by its files.
 fn isDue(d: *Dotnet) bool {
     var looking: Looking = .{ .dotnet = d };
     d.api.tasks().blocking(.init(&looking, Looking.run));
@@ -169,22 +166,19 @@ fn look(d: *Dotnet) bool {
     const config = std.fmt.allocPrint(d.gpa, "{s}.runtimeconfig.json", .{std.fs.path.stem(exe)}) catch return false;
     defer d.gpa.free(config);
     if (d.has(config) or d.has(clr.fxr.coreclr_name)) return true;
-    // Unity's on neither of its others
+    // Unity with neither IL2CPP nor Mono
     return d.has("UnityPlayer.dll") and !d.has("GameAssembly.dll") and !d.has("MonoBleedingEdge") and !d.has("Mono");
 }
 
-/// In its folder.
 fn has(d: *Dotnet, name: []const u8) bool {
     _ = d.api.files().info(.game, name) catch return false;
     return true;
 }
 
-/// False as its task's cancelled.
+/// False if the task is cancelled.
 fn sleep(d: *Dotnet, ms: i64) bool {
     return d.api.tasks().sleep(ms * std.time.ns_per_ms);
 }
-
-// `Wraith.DotnetLoader`
 
 pub fn load(d: *Dotnet, path: []const u8, if_none: W.IfNoDotnet) W.DotnetError.Error!W.DotnetAssembly {
     return d.assembly(path, if_none);
@@ -206,7 +200,6 @@ fn assembly(d: *Dotnet, path: []const u8, if_none: W.IfNoDotnet) W.DotnetError.E
     return .from(a);
 }
 
-/// `Wraith.DotnetAssembly`.
 const Assembly = struct {
     gpa: std.mem.Allocator,
     reflector: H.Reflector,

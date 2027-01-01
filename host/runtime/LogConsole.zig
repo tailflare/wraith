@@ -45,7 +45,7 @@ fn run(c: *LogConsole) void {
         const last = c.stopping.load(.acquire);
         while (c.log.since(a, next)) |page| : (_ = arena.reset(.retain_capacity)) {
             const entries = page.entries.slice();
-            // Paused for long enough that some went
+            // Paused so long that lines were dropped
             const missed = page.next - entries.len - next;
             if (missed > 0) c.console.write(std.fmt.allocPrint(a, "\x1b[90m{d} lines dropped, the log was full\x1b[0m\n", .{missed}) catch "");
             next = page.next;

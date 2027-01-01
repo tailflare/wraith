@@ -13,7 +13,7 @@ const H = values.S.Hooks;
 
 const Method = enum { original, enable, disable, remove };
 
-/// `wraith.hooks()`'s own for scripts, on its prototype.
+/// What only scripts have on `wraith.hooks()`.
 pub fn addExtras(ctx: qjs.Context, proto: Value) void {
     for (std.enums.values(H.Extra)) |e| qjs.set(ctx, proto, @tagName(e), c.JS_NewCClosure(ctx, addHook, @tagName(e), null, 3, @backingInt(e), null));
 }

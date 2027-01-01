@@ -22,7 +22,7 @@ const Language = struct {
     pub const check = checkFiles;
 };
 
-/// Compiles each file, saying what doesn't. False if any doesn't.
+/// False if any failed.
 fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
     const L = lua.luaL_newstate() orelse return error.OutOfMemory;
     defer lua.lua_close(L);
@@ -46,7 +46,7 @@ fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
 const Declarations = struct {
     types: std.ArrayList(u8) = .empty,
 
-    /// Tables for game code and types themselves, parents first.
+    /// Parents first.
     tables: std.array_hash_map.String(Is) = .empty,
 
     code: std.ArrayList(u8) = .empty,
@@ -59,7 +59,7 @@ const Declarations = struct {
     pub fn text(f: *Declarations, a: Allocator) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(a, f.types.items);
-        // LuaLS infers a generic's `T` from a `---@type`, never from what a class inherits
+        // LuaLS infers a generic's `T` from `---@type`, but not from a parent class
         for (f.tables.keys(), f.tables.values()) |t, is| switch (is) {
             .space => try out.print(a, "\n---@class {s}\n{s} = {{}}\n", .{ t, t }),
             inline else => |k| {
@@ -79,10 +79,10 @@ const Declarations = struct {
     }
 };
 
-/// `d` as LuaLS declares it, if Lua holds it.
+/// Skipped if Lua can't hold it.
 fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) Error!void {
     const x = u.decl(d);
-    // Text, and an async call's value
+    // Lua has strings for bytes, and async calls return the value
     if (std.mem.eql(u8, x.name, "Skry.Blob") or sdk.isPromise(x)) return;
     if (sdk.isOfField(u, d)) return;
     const ns, const leaf = sdk.split(x.name);
@@ -105,7 +105,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
         inline .static, .constant => |v, kind| {
             try file.code.append(a, '\n');
             try code.doc(x.doc);
-            // Nil till the game's made it
+            // Nil until the game creates it
             const optional = if (kind == .static and v.instance) "?" else "";
             try file.code.print(a, "---@type {s}{s}\n{s} = nil\n", .{ try code.luaType(v.type), optional, try member(a, ns, ".", leaf) });
         },
@@ -119,7 +119,7 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
         },
     }
     if (x.kind == .constant) return;
-    // Where it is
+    // The function that gives its address
     const addresses = try std.fmt.allocPrint(a, "{s}.addresses", .{ns});
     try file.table(a, addresses);
     try file.code.append(a, '\n');
@@ -131,14 +131,13 @@ const Writer = struct {
     u: *const Unit,
     out: *std.ArrayList(u8),
 
-    /// The generic function this signature is from.
+    /// The generic this signature comes from.
     generic: ?Unit.OfType = null,
 
     fn print(w: Writer, comptime fmt: []const u8, args: anytype) Error!void {
         try w.out.print(w.a, fmt, args);
     }
 
-    /// A type.
     fn declare(w: Writer, x: *const Unit.Decl) Error!void {
         const a = w.a;
         switch (x.kind) {
@@ -190,24 +189,24 @@ const Writer = struct {
                     try w.print("---\n", .{});
                     try w.describe(m.doc, sig);
                     try w.print("---@field {s}{s} {s}\n", .{ try key(a, m.name), if (m.default != null) "?" else "", try w.funOn(name, sig) });
-                };
-                // What its methods are on
+                }
+                // The table its methods are on
                 const on = try a.dupe(u8, x.name);
                 std.mem.replaceScalar(u8, on, '.', '_');
                 try w.print("local {s} = {{}}\n", .{on});
                 for (t.functions) |m| if (m.async_of == null and sdk.isCallable(m) and !w.isField(x, m)) {
                     try w.print("\n", .{});
-                    // One that parks is waited for as its async version is
+                    // A function that parks waits like its async version
                     var of = w;
                     if (m.generics.len > 0) of.generic = m.generics[0];
                     try of.function(on, ":", m.name, m.doc, if (m.async_version) |i| t.functions[i].signature else m.signature);
-                };
+                }
             },
             .function, .static, .constant, .attribute, .table => unreachable,
         }
     }
 
-    /// Whether `m` is declared as a field: LuaLS gives a callback, or a script's own, its `T` only there.
+    /// LuaLS only knows `T` in fields, for callbacks and objects a script writes.
     fn isField(w: Writer, x: *const Unit.Decl, m: Unit.Trait.Method) bool {
         if (m.generics.len > 0 or m.async_of != null or !sdk.isCallable(m)) return false;
         if (sdk.hasDefaults(x)) return true;
@@ -229,7 +228,7 @@ const Writer = struct {
 
     fn fieldLine(w: Writer, name: []const u8, said: ?[]const u8, left_out: bool, t: []const u8) Error!void {
         try w.print("---@field {s}{s} {s}", .{ try key(w.a, name), if (left_out) "?" else "", t });
-        // On its line, so it's one line
+        // Must fit on the field's line
         if (said) |text| {
             const line = try w.a.dupe(u8, std.mem.trim(u8, text, " \n"));
             std.mem.replaceScalar(u8, line, '\n', ' ');
@@ -250,10 +249,9 @@ const Writer = struct {
         try w.print("{s}\n", .{try stub(w.a, on, sep, name, names.items)});
     }
 
-    /// A function's doc, and how it waits and fails.
+    /// With how it waits and fails.
     fn describe(w: Writer, text: ?[]const u8, sig: Unit.Signature) Error!void {
         const a = w.a;
-        // A blank line between each
         var parts: std.ArrayList([]const u8) = .empty;
         if (text) |t| try parts.append(a, std.mem.trim(u8, t, " \n"));
         if (sdk.promised(w.u, sig.ret) != null) try parts.append(a, "Waits till it's done, yielding a coroutine of `wraith:async`, else suspending the task.");
@@ -261,7 +259,7 @@ const Writer = struct {
         if (parts.items.len > 0) try w.doc(try std.mem.join(a, "\n\n", parts.items));
     }
 
-    /// A type's function on its views, `view:name(...)`, taking it as `this`.
+    /// `view:name(...)`, with the view as `this`.
     fn method(w: Writer, file: *Declarations, on: []const u8, name: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
         const local = try w.a.dupe(u8, on);
         std.mem.replaceScalar(u8, local, '.', '_');
@@ -280,21 +278,20 @@ const Writer = struct {
         while (lines.next()) |line| try w.print("---{s}{s}\n", .{ if (line.len > 0) " " else "", line });
     }
 
-    /// A call's result type, or `T` for a generic that returns it.
+    /// `T` for a generic function that returns it.
     fn resultType(w: Writer, sig: Unit.Signature) Error![]const u8 {
         const how = sig.result orelse return w.luaType(sig.ret);
         const t = sdk.lentOf(w.u, sig.params[sig.params.len - 1].type).type;
         return if (how == .optional) std.fmt.allocPrint(w.a, "{s}?", .{try w.grouped(t)}) else w.luaType(t);
     }
 
-    /// A parameter, a generic's lent `T` as itself.
+    /// A generic's lent `T` stays `T`.
     fn paramType(w: Writer, p: Unit.Param) Error![]const u8 {
         if (!p.lent) return w.luaType(p.type);
         const lent = sdk.lentOf(w.u, p.type);
         return if (lent.can_be_null) std.fmt.allocPrint(w.a, "{s}?", .{try w.grouped(lent.type)}) else w.luaType(lent.type);
     }
 
-    /// `t` as LuaLS writes it.
     fn luaType(w: Writer, t: Unit.TypeId) Error![]const u8 {
         const a = w.a;
         const u = w.u;
@@ -318,7 +315,7 @@ const Writer = struct {
             .function => |f| w.funType(f),
             .decl => |d| if (u.bigIn(d)) |held| w.luaType(held) else w.declName(d),
             .param => |p| u.decl(p.decl).generics[p.index].name,
-            // Only in attributes and what generated code's written with, which have no types here
+            // Only in attributes and generated code
             .of, .name => unreachable,
         };
     }
@@ -327,7 +324,7 @@ const Writer = struct {
         return w.funOn(null, sig);
     }
 
-    /// A function's type, a method's with the type it's on.
+    /// A method's starts with the type it's on.
     fn funOn(w: Writer, on: ?[]const u8, sig: Unit.Signature) Error![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         try out.appendSlice(w.a, "fun(");
@@ -340,7 +337,7 @@ const Writer = struct {
         return out.items;
     }
 
-    /// A declaration by its full name, an instance with its arguments.
+    /// With arguments if it's an instance.
     fn declName(w: Writer, d: Unit.DeclId) Error![]const u8 {
         const x = w.u.decl(d);
         if (std.mem.eql(u8, x.name, "Skry.Blob")) return "string";
@@ -359,7 +356,7 @@ const Writer = struct {
         return out.items;
     }
 
-    /// In parentheses when a suffix would bind to only part of it.
+    /// In parentheses if a suffix would bind to only part of it.
     fn grouped(w: Writer, t: Unit.TypeId) Error![]const u8 {
         const text = try w.luaType(t);
         if (std.mem.indexOfScalar(u8, text, '?') == null and !std.mem.startsWith(u8, text, "fun(")) return text;
@@ -367,7 +364,7 @@ const Writer = struct {
     }
 };
 
-/// A generic's parameters, like `<K, V>`.
+/// Like `<K, V>`.
 fn generics(a: Allocator, x: Unit.Decl) Error![]const u8 {
     if (x.generics.len == 0) return "";
     var out: std.ArrayList(u8) = .empty;
@@ -383,7 +380,6 @@ fn isReserved(name: []const u8) bool {
     return false;
 }
 
-/// A field's name in a type.
 fn key(a: Allocator, name: []const u8) Error![]const u8 {
     return if (isReserved(name)) std.fmt.allocPrint(a, "[\"{s}\"]", .{name}) else name;
 }
@@ -392,7 +388,7 @@ fn member(a: Allocator, on: []const u8, sep: []const u8, name: []const u8) Error
     return if (isReserved(name)) std.fmt.allocPrint(a, "{s}[\"{s}\"]", .{ on, name }) else std.fmt.allocPrint(a, "{s}{s}{s}", .{ on, sep, name });
 }
 
-/// A function doing nothing, for its annotations.
+/// An empty function, for its annotations.
 fn stub(a: Allocator, on: []const u8, sep: []const u8, name: []const u8, names: []const u8) Error![]const u8 {
     if (!isReserved(name)) return std.fmt.allocPrint(a, "function {s}{s}{s}({s}) end", .{ on, sep, name, names });
     const self = std.mem.eql(u8, sep, ":");
@@ -472,7 +468,7 @@ const tests = struct {
             "---@type T.Boss?\nT.Boss.instance = nil\n",
         });
         try std.testing.expectEqual(null, std.mem.indexOf(u8, try files.names.getPtr("t").?.text(a), "T_Mob:spawn"));
-        // Lua's own aren't named
+        // Lua's own types aren't declared
         const skry_text = try files.names.getPtr("skry").?.text(a);
         for ([_][]const u8{ "Skry.Blob", "Skry.Promise", "Skry.Done", "Skry.Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, n));
     }

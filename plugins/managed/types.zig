@@ -1,4 +1,4 @@
-//! The types every backend shares, and the metadata flags and element types, which are the same in all of them.
+//! Types every backend shares, and metadata flags and element types, the same in all of them.
 
 const std = @import("std");
 
@@ -15,22 +15,21 @@ pub const Thread = opaque {};
 pub const Name = ?[*:0]const u8;
 pub const Iter = *?*anyopaque;
 
-/// Where things are in objects, from their starts.
+/// From the start of objects.
 pub const Layout = struct {
     /// The size of the header before an object's fields, a string's length or a boxed value.
     header: u32,
 
-    /// How many an array has, and the first of them.
+    /// Offsets of an array's length and first item.
     count: u32,
     first: u32,
 };
 
 const word = @sizeOf(usize);
 
-/// Mono's and IL2CPP's: a class and a lock, and an array's bounds before its length.
+/// For Mono and IL2CPP: the header is a class and a lock, and bounds are before the length.
 pub const unity_layout: Layout = .{ .header = 2 * word, .count = 3 * word, .first = 4 * word };
 
-/// The `i`th of array `o`, each `size` bytes.
 pub fn itemAt(layout: Layout, o: *Object, i: usize, size: usize) *anyopaque {
     return @as([*]u8, @ptrCast(o)) + layout.first + i * size;
 }
@@ -41,13 +40,13 @@ pub const method_static = 0x10;
 pub const method_virtual = 0x40;
 pub const method_abstract = 0x400;
 
-/// Of its implementation flags: `extern`, with its code in the engine.
+/// Implemented as `extern`, with its code in the engine.
 pub const method_internal = 0x1000;
 
-/// A thread static's offset: each thread has its own.
+/// The offset given for thread statics, as each thread has its own.
 pub const thread_static = std.math.maxInt(u32);
 
-/// What a type is, from `type_get_type`, the same in both.
+/// From `type_get_type`, the same in every runtime.
 pub const ElementType = enum(u8) {
     end = 0x00,
     void = 0x01,

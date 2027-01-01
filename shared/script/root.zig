@@ -1,4 +1,4 @@
-//! Shared by every script language: types, values, calls, errors, game code and hooks. A language only provides how it makes and reads values, as `L`.
+//! Shared by every script language: types, values, calls, errors, game code and hooks. A language, `L`, only says how to make and read its values.
 
 const std = @import("std");
 const Pool = @import("lib_memory").Pool;
@@ -13,7 +13,7 @@ const serving = @import("serve.zig");
 const typed = @import("repl.zig");
 const parts = @import("parts.zig");
 
-// skry_dyn's assembly, linked whatever's used, calls back into it
+// skry_dyn's assembly is always linked, and calls back into it
 comptime {
     _ = dyn;
 }
@@ -46,23 +46,22 @@ pub const literal = parts.literal;
 pub const Invoked = serving.Invoked;
 pub const Thrown = serving.Thrown;
 
-/// `Raise` is the script's to throw, its call's `message` saying why.
+/// `Raise` throws in the script, with the call's `message`.
 pub const Fail = error{ OutOfMemory, Raise };
 
-/// A host object as a script holds it.
+/// A host object held by a script.
 pub const Object = struct {
     /// Its data pointer and table, or a COM or Virtual object's address alone.
     pair: [2]usize,
 
     type: Type,
 
-    /// What its `Skry.AnyValue`s or `Skry.Any`s are: the `T` a generic function was asked for.
+    /// The `T` of a generic call, for its `Skry.AnyValue`s or `Skry.Any`s.
     of: ?DeclId = null,
 
     /// The script frees this function value when it's collected.
     owned: bool = false,
 
-    /// Whose it is.
     life: *Life,
 
     /// In `life.owned`, while it's that.
@@ -74,7 +73,7 @@ pub const Object = struct {
     };
 };
 
-/// What code runs for: a part of a `.wrs`, or a whole script. Everything it's given or makes ends with it. Under the script's lock.
+/// What code runs for: a part of a `.wrs`, or a whole script. Everything it's given or makes ends with it. Guarded by the script's lock.
 pub const Life = struct {
     wraith: W.Api,
 
@@ -97,10 +96,10 @@ pub const Life = struct {
 /// Memory viewed as a struct.
 pub const View = struct { at: usize, type: DeclId };
 
-/// Promises all have the same table except for `take`, so any can be waited on as this.
+/// For waiting on any promise, as only `take` differs in their tables.
 pub const AnyPromise = Skry.Promise(u8);
 
-/// The signature the game uses for `d`, for hooks. A C# method's code doesn't return the error.
+/// For hooks. A C# method doesn't return the error.
 pub fn hookedSignature(unit: *const Unit, d: DeclId) Unit.Signature {
     const x = unit.decl(d);
     var sig = x.kind.function.signature;
@@ -115,7 +114,7 @@ pub fn hookedSignature(unit: *const Unit, d: DeclId) Unit.Signature {
     return sig;
 }
 
-/// Function `d` with signature `sig`, as `hookedSignature` gives.
+/// With the signature from `hookedSignature`.
 pub fn functionAs(unit: *const Unit, d: DeclId, sig: Unit.Signature) Unit.Function {
     var f = unit.decl(d).kind.function;
     f.signature = sig;
@@ -131,10 +130,8 @@ pub fn Script(comptime L: type) type {
         /// Native calls into its stand-ins.
         pub const Serve = serving.Serve(L, @This());
 
-        /// Game code: namespaces, structs, views, functions and where they are.
         pub const Game = @import("game.zig").Game(@This(), L);
 
-        /// Hooks on game functions, run by the script's handlers.
         pub const Hooks = @import("hooks.zig").Hooks(@This(), L);
 
         pub const Names = @import("names.zig").Names(@This(), L);
@@ -145,7 +142,7 @@ pub fn Script(comptime L: type) type {
         /// A `.wrs`'s code.
         pub const Parts = parts.Parts(@This(), L);
 
-        /// A script's unit, API, stand-ins and calls. The language's own struct has it as `core`.
+        /// A script's unit, API, stand-ins and calls. The language's struct has it as `core`.
         pub const Core = struct {
             gpa: Allocator,
 
@@ -165,26 +162,26 @@ pub fn Script(comptime L: type) type {
             variant: usize,
             names: std.hash_map.String(DeclId) = .empty,
 
-            /// Every namespace, including ones that only hold others, by name.
+            /// Includes namespaces that only contain others.
             spaces: std.hash_map.String(void) = .empty,
 
-            /// Game code it's told Wraith the place of.
+            /// Game code Wraith was given the address of.
             named: std.hash_map.Auto(DeclId, void) = .empty,
 
-            /// How each is called, once it has been.
+            /// How to call each, worked out on first use.
             plans: std.hash_map.Auto(PlanKey, *const dyn.Plan) = .empty,
 
             stubs: dyn.Stubs = .{},
 
-            /// Its stand-ins' tables, by type and by address.
+            /// By type and by address.
             kinds: std.hash_map.Auto(Object.Type, *Serve.Kind) = .empty,
             tables: std.hash_map.Auto(usize, *Serve.Kind) = .empty,
 
-            /// Every stand-in, newest first, and the ones for traits by their object.
+            /// Newest first, and trait stand-ins by their object.
             callbacks: ?*Serve.Callback = null,
             objects: std.hash_map.Auto(Serve.Identity, *Serve.Callback) = .empty,
 
-            /// Ones native code no longer uses, freed by whoever locks next.
+            /// No longer used by native code. Freed by the next to lock.
             dead: ?*Serve.Callback = null,
 
             dead_lock: sync.SpinLock = .{},
@@ -192,7 +189,7 @@ pub fn Script(comptime L: type) type {
             /// Files being required, by key.
             requiring: std.hash_map.String(void) = .empty,
 
-            /// Its hooks, newest first.
+            /// Newest first.
             hooked: ?*Hooks.Hooked = null,
 
             /// A `.wrs`'s functions in this language, once started, and its started parts, by index.
@@ -200,7 +197,6 @@ pub fn Script(comptime L: type) type {
             made_lock: sync.SpinLock = .{},
             parts: std.hash_map.Auto(u32, Parts.Started) = .empty,
 
-            /// Every `Repl` on it.
             repls: std.DoublyLinkedList = .{},
 
             repls_lock: sync.SpinLock = .{},
@@ -210,7 +206,7 @@ pub fn Script(comptime L: type) type {
 
             pub const PlanKey = union(enum) { method: *const Unit.Trait.Method, function: DeclId, hook: DeclId, detour: DeclId, value: TypeId };
 
-            /// Takes over `arena`, which has `unit`, even on failure.
+            /// Owns `arena`, which has `unit`, even on failure.
             pub fn init(core: *Core, gpa: Allocator, handed: W.Api, source: W.ScriptSource, arena: std.heap.ArenaAllocator, unit: *const Unit, variant: usize) error{OutOfMemory}!void {
                 core.* = .{
                     .gpa = gpa,
@@ -265,13 +261,13 @@ pub fn Script(comptime L: type) type {
                 core.arena.deinit();
             }
 
-            /// Starts a call, with the lock held. Its values are made on `on`.
+            /// Needs the lock. Its values are made on `on`.
             pub fn begin(core: *Core, on: On) error{OutOfMemory}!Call {
                 const room = try core.rooms.take();
                 return .{ .core = core, .on = on, .life = &core.life, .room = room, .scratch = room.arena.allocator() };
             }
 
-            /// Ends `cx`, with the lock held. Frees stand-ins made for a call that never happened.
+            /// Needs the lock. Also frees stand-ins for a call that never happened.
             pub fn end(core: *Core, cx: *Call) void {
                 for (cx.made.items) |cb| core.discard(cb);
                 if (!cx.is_room_taken) core.rooms.give(cx.room);
@@ -281,7 +277,7 @@ pub fn Script(comptime L: type) type {
                 core.life.wraith.log().write(level, text);
             }
 
-            /// A stand-in native code's done with, from any thread, the lock held or not.
+            /// Call when native code is done with a stand-in. Any thread, with or without the lock.
             pub fn bury(core: *Core, cb: *Serve.Callback) void {
                 core.dead_lock.lock();
                 defer core.dead_lock.unlock();
@@ -291,7 +287,7 @@ pub fn Script(comptime L: type) type {
                 core.dead = cb;
             }
 
-            /// Frees everything that was `bury`d. Call with the lock held.
+            /// Frees everything passed to `bury`. Needs the lock.
             pub fn reap(core: *Core) void {
                 while (true) {
                     const cb, const gone = blk: {
@@ -308,7 +304,7 @@ pub fn Script(comptime L: type) type {
                 }
             }
 
-            /// Under the lock: one holder fewer, and gone with the last.
+            /// Removes one holder, and frees it after the last. Needs the lock.
             fn discard(core: *Core, cb: *Serve.Callback) void {
                 cb.holders -= 1;
                 if (cb.holders > 0) return;
@@ -326,7 +322,7 @@ pub fn Script(comptime L: type) type {
                     .function => if (!L.isCallable(cx.on, v)) return cx.fail("expected a function, not {s}", .{L.typeName(cx.on, v)}),
                 }
                 const kind = try core.kindOf(cx, t);
-                // A trait's is always the same one, as most are never released
+                // Reuse a trait's stand-in, as most are never released
                 const identity: ?Serve.Identity = switch (t) {
                     .trait => |d| .{ .value = L.identity(cx.on, v), .trait = d, .of = cx.ofTrait(d), .life = cx.life },
                     .function => null,
@@ -336,13 +332,13 @@ pub fn Script(comptime L: type) type {
                     cb.holders += 1;
                     cx.made.appendAssumeCapacity(cb);
                     return .{ @intFromPtr(cb), kind.wrapper.tableAddress() };
-                };
+                }
                 const cb = try core.gpa.create(Serve.Callback);
                 errdefer core.gpa.destroy(cb);
                 if (identity) |id| try core.objects.put(core.gpa, id, cb);
                 errdefer if (identity) |id| {
                     _ = core.objects.remove(id);
-                };
+                }
                 cb.* = .{ .held = try L.hold(cx.on, v), .kind = kind, .of = if (identity) |id| id.of else cx.of, .life = cx.life, .identity = identity, .answers = .init(core.gpa), .next = core.callbacks };
                 if (core.callbacks) |head| head.prev = cb;
                 core.callbacks = cb;
@@ -350,7 +346,6 @@ pub fn Script(comptime L: type) type {
                 return .{ @intFromPtr(cb), kind.wrapper.tableAddress() };
             }
 
-            /// The table for stand-ins of `t`, made once.
             fn kindOf(core: *Core, cx: *Call, t: Object.Type) Fail!*Serve.Kind {
                 if (core.kinds.get(t)) |k| return k;
                 const u = core.unit;
@@ -380,7 +375,7 @@ pub fn Script(comptime L: type) type {
                 return k;
             }
 
-            /// A host object on `on`, or nil. For one of our stand-ins, returns the script's original.
+            /// Returns the script's original for one of our stand-ins.
             pub fn object(core: *Core, on: On, o: Object) Val {
                 const none = switch (o.type) {
                     .trait => |d| if (isNative(core.unit, d)) o.pair[0] == 0 else o.pair[1] == 0,
@@ -390,7 +385,7 @@ pub fn Script(comptime L: type) type {
                 if (core.tables.contains(o.pair[1])) {
                     const cb: *Serve.Callback = @ptrFromInt(o.pair[0]);
                     const v = L.fromHeld(on, cb.held);
-                    // The script's object again, with nothing to free
+                    // It's the script's own object, so release the stand-in
                     if (o.owned) core.bury(cb);
                     return v;
                 }
@@ -404,7 +399,7 @@ pub fn Script(comptime L: type) type {
                 return core.object(on, .{ .pair = .{ @intFromPtr(life.wraith.self), @intFromPtr(life.wraith.table) }, .type = .{ .trait = core.names.get("Wraith.Api").? }, .life = life });
             }
 
-            /// After this, none of `life`'s code is called, nor the objects it was given.
+            /// Its code is no longer called, and its objects can't be used.
             pub fn over(core: *Core, life: *Life) void {
                 life.is_over = true;
                 Hooks.disable(core, life);
@@ -417,7 +412,7 @@ pub fn Script(comptime L: type) type {
                 while (life.owned.first) |n| collected(@alignCast(@fieldParentPtr("node", n)));
             }
 
-            /// Frees a function value when it's garbage collected, under the lock.
+            /// Needs the lock.
             pub fn collected(o: *Object) void {
                 if (!o.owned) return;
                 given(o);
@@ -432,7 +427,6 @@ pub fn Script(comptime L: type) type {
                 o.life.owned.remove(&o.node);
             }
 
-            /// `o`'s type, by name.
             pub fn objectName(core: *const Core, o: *const Object) []const u8 {
                 return switch (o.type) {
                     .trait => |d| core.unit.decl(d).name,
@@ -440,7 +434,7 @@ pub fn Script(comptime L: type) type {
                 };
             }
 
-            /// How `key` is called, worked out once.
+            /// Worked out once.
             pub fn planOf(core: *Core, cx: *Call, name: []const u8, key: PlanKey, sig: Unit.Signature, dispatch: Unit.Trait.Dispatch) Fail!*const dyn.Plan {
                 if (core.plans.get(key)) |p| return p;
                 if (sig.variadic) return cx.fail("{s} takes any number of arguments, which {s} doesn't support yet", .{ name, L.name });
@@ -469,7 +463,7 @@ pub fn Script(comptime L: type) type {
                 return @intCast(core.unit.mem(t, core.variant).size);
             }
 
-            /// What `d` declares as `key`, or its nearest base's function that takes it as `this`.
+            /// What `d` declares, or its nearest base's function that takes it as `this`.
             pub fn memberOf(core: *const Core, scratch: Allocator, d: DeclId, key: []const u8) error{OutOfMemory}!?DeclId {
                 const u = core.unit;
                 var at: ?DeclId = d;
@@ -480,19 +474,19 @@ pub fn Script(comptime L: type) type {
                 return null;
             }
 
-            /// Whether scripts have `d` itself, to ask for it or for what's in it: a struct, or a trait that isn't Skry's.
+            /// True for structs, and traits that aren't Skry's.
             pub fn isType(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 if (x.kind == .trait) return x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !core.unit.isSkry(d);
                 return core.isViewed(d);
             }
 
-            /// Whether a pointer to `d` is a view of it: it's laid out, or one of the game's opaque types.
+            /// True if it has a layout, or is one of the game's opaque types.
             pub fn isViewed(core: *const Core, d: DeclId) bool {
                 return core.isLaidOut(d) or (core.unit.decl(d).kind == .@"opaque" and !core.unit.isSkry(d));
             }
 
-            /// Whether memory can be viewed as `d`: a struct or untagged union, laid out here.
+            /// True for a struct or untagged union with a layout on this platform.
             pub fn isLaidOut(core: *const Core, d: DeclId) bool {
                 const x = core.unit.decl(d);
                 // Read as the number it is
@@ -506,7 +500,7 @@ pub fn Script(comptime L: type) type {
             }
         };
 
-        /// One call's state: where it's called from, where values go, scratch memory, and any error.
+        /// One call's state.
         pub const Call = struct {
             core: *Core,
             on: On,
@@ -516,16 +510,16 @@ pub fn Script(comptime L: type) type {
 
             room: *Room,
 
-            /// Memory for copies during the call, and for results until they're taken.
+            /// For copies during the call, and for results until they're taken.
             scratch: Allocator,
 
             /// Why it failed, raised once its scratch is gone.
             message: []const u8 = "",
 
-            /// The error it failed with, if it's one of a set, which a language can raise as a value.
+            /// From an error set, which a language can raise as a value.
             raised: ?Raised = null,
 
-            /// What the script threw was only that it was cancelled.
+            /// It only threw because it was cancelled.
             was_cancelled: bool = false,
 
             /// Stand-ins made but not passed on yet.
@@ -534,16 +528,16 @@ pub fn Script(comptime L: type) type {
             /// The script owns function values and blobs pushed from here on.
             owned: bool = false,
 
-            /// Reading game memory, so pointers are checked first.
+            /// It's reading game memory, so check pointers first.
             in_game: bool = false,
 
-            /// What `Skry.AnyValue`, or `Skry.Any` for a trait, is while a generic's functions are called.
+            /// What `Skry.AnyValue`, or `Skry.Any` for a trait, stands for in a generic call.
             of: ?DeclId = null,
 
-            /// The generic it's calling asks for a trait.
+            /// The generic wants a trait, not a struct.
             asks_trait: bool = false,
 
-            /// The `[Parks]` function's async version it's calling.
+            /// Of the `[Parks]` function being called.
             async_version: ?*const Unit.Trait.Method = null,
 
             is_room_taken: bool = false,
@@ -560,7 +554,7 @@ pub fn Script(comptime L: type) type {
                 return error.Raise;
             }
 
-            /// The called function owns its arguments from here.
+            /// Call once the function owns its arguments.
             pub fn handOver(cx: *Call) void {
                 cx.made.clearRetainingCapacity();
             }
@@ -570,20 +564,19 @@ pub fn Script(comptime L: type) type {
                 return if (cx.standsIn(t)) cx.core.unit.decl(cx.of.?).type orelse t else t;
             }
 
-            /// Whether `t` is what the `T` asked for is in a table.
             fn standsIn(cx: *const Call, t: TypeId) bool {
                 const u = cx.core.unit;
                 return isNamed(u, t, if (u.decl(cx.of orelse return false).kind == .trait) "Skry.Any" else "Skry.AnyValue");
             }
 
-            /// What `d`'s stand-ins for `T` are, null if it has none.
+            /// Null if `d` has no `T`.
             fn ofTrait(cx: *const Call, d: DeclId) ?DeclId {
                 const i = cx.core.unit.decl(d).instance orelse return null;
                 for (i.args) |arg| if (arg == .type and cx.standsIn(arg.type)) return cx.of;
                 return null;
             }
 
-            /// The value at `ptr`, a pointer to a generic's `T` of type `t`, or null.
+            /// Reads a parameter that points to a generic's `T`, of type `t`.
             pub fn lent(cx: *const Call, t: TypeId, ptr: *const anyopaque) ?Value {
                 const at = @as(*const ?*anyopaque, @ptrCast(@alignCast(ptr))).* orelse return null;
                 return cx.core.valueAt(cx.actual(lentOf(cx.core.unit, t)), at);
@@ -599,7 +592,7 @@ pub fn Script(comptime L: type) type {
             }
         };
 
-        /// `o.name(...)`, or with no method, `o(...)`.
+        /// `o.name(...)`, or `o(...)` with no method.
         pub fn callObject(cx: *Call, o: *Object, m: ?Method, given: L.Args) Fail!L.Ret {
             const core = cx.core;
             const u = core.unit;
@@ -629,7 +622,7 @@ pub fn Script(comptime L: type) type {
                     // Dropped by the script, so not again when it's collected
                     if (o.owned and dispatch == .object and dropSlot(u, d) == x.slot) Core.given(o);
                     const gave = try call(cx, name, x.method.signature, plan, table[x.slot], args);
-                    // Ends the script's loops, as waiting again would only end at once
+                    // Ends the script's loop, as another wait would only return at once
                     if (x.method.async_version != null and core.tasks.checkCancel()) {
                         core.tasks.recancel();
                         return raise(cx, name, cancelled);
@@ -675,7 +668,7 @@ pub fn Script(comptime L: type) type {
             return L.ret(cx.on, try push(cx, cx.lent(sig.params[sig.params.len - 1].type, args[args.len - 1]).?));
         }
 
-        /// Writes each argument to memory as its parameter's type, after `self` if there is one.
+        /// Writes each argument as its parameter's type, after `self`.
         pub fn marshal(cx: *Call, name: []const u8, sig: Unit.Signature, self: ?usize, given: L.Args) Fail![]const *const anyopaque {
             const lead = @intFromBool(self != null);
             const args = try cx.scratch.alloc(*const anyopaque, sig.params.len + lead);
@@ -696,14 +689,14 @@ pub fn Script(comptime L: type) type {
                 if (p.default) |value| if (L.isNil(cx.on, v)) {
                     dyn.fill.fill(cx.scratch, x, value) catch |err| return cx.refuse(x, err);
                     continue;
-                };
+                }
                 (if (p.lent) fetchLent(cx, v, x) else if (isNamed(cx.core.unit, p.type, "Skry.TypeId")) fetchType(cx, v, x) else fetch(cx, v, x)) catch |err|
                     return if (err == error.Raise) cx.fail("{s}'s {s}: {s}", .{ name, p.name, cx.message }) else err;
             }
             return args;
         }
 
-        /// A generic's `T`, in memory for the call, `x` being the pointer to it.
+        /// Writes `v` as a generic's `T`, and points `x` at it.
         fn fetchLent(cx: *Call, v: Val, x: Value) Fail!void {
             if (x.kind() == .optional and L.isNil(cx.on, v)) return;
             const to = try dyn.fill.make(cx.scratch, cx.core.unit, cx.core.variant, cx.actual(lentOf(cx.core.unit, x.type)));
@@ -711,7 +704,7 @@ pub fn Script(comptime L: type) type {
             @as(*usize, @ptrCast(@alignCast(x.ptr))).* = @intFromPtr(to.ptr);
         }
 
-        /// Which type a generic function's asked for, and what its `T` is from here on.
+        /// The type a generic is called with, which is `T` from here on.
         fn fetchType(cx: *Call, v: Val, x: Value) Fail!void {
             const what = if (cx.asks_trait) "a trait" else "a struct";
             const d = L.typeAt(cx.on, v) orelse return wanted(cx, what, v);
@@ -742,7 +735,7 @@ pub fn Script(comptime L: type) type {
             return if (said.len > 0) cx.fail("{s}: {s}: {s}", .{ name, err, said }) else cx.fail("{s}: {s}", .{ name, err });
         }
 
-        /// A settled promise's value, or its error raised. `inner` is null for a `Done`.
+        /// Raises its error. `inner` is null for a `Done`.
         pub fn taken(cx: *Call, name: []const u8, inner: ?TypeId, promise: *const anyopaque) Fail!?Val {
             cx.owned = true;
             defer cx.owned = false;
@@ -840,7 +833,7 @@ pub fn Script(comptime L: type) type {
                     return rec;
                 },
                 .@"union" => {
-                    // Only a tagged one says which it is
+                    // An untagged union can't say
                     const tag = try x.base() orelse return error.WrongKind;
                     const name = try tag.member() orelse return error.WrongKind;
                     const i = try x.fieldIndex(name) orelse return L.text(on, name);
@@ -883,7 +876,7 @@ pub fn Script(comptime L: type) type {
             return cx.fail("{d} is too big for {s}", .{ n, L.name });
         }
 
-        /// Whether `n` items of `size` at `at` can be read, when it's the game that says they're there.
+        /// Checks `n` items of `size` at `at`, if the game gave the pointer.
         fn reach(cx: *Call, at: u64, n: u64, size: usize) Fail!void {
             if (!cx.in_game or n == 0) return;
             const len = std.math.cast(usize, std.math.mul(u64, n, size) catch std.math.maxInt(u64)) orelse std.math.maxInt(usize);
@@ -920,12 +913,12 @@ pub fn Script(comptime L: type) type {
                 },
                 .int => {
                     const n = try integer(cx, v);
-                    // A 64-bit one past a language's signed integers comes as a negative
+                    // Large values are negative in languages with only signed integers
                     x.setInt(n) catch |err| if (x.size() == 8 and n < 0) try x.setInt(@as(u64, @bitCast(n))) else return err;
                 },
                 .float => try x.setFloat(L.toFloat(on, v) orelse return wanted(cx, "a number", v)),
                 .string, .cstring, .osstring => {
-                    // Copied, as another task can drop it while this one calls
+                    // Another task can drop it during this call
                     const s = try L.toText(on, v, cx.scratch) orelse return wanted(cx, "text", v);
                     try dyn.fill.text(cx.scratch, x, s);
                 },
@@ -956,7 +949,7 @@ pub fn Script(comptime L: type) type {
                         if (o.type != .function) return wanted(cx, "a function", v);
                         if (o.life.is_over) return isOver(cx, o);
                         if (!o.owned) return cx.fail("it's been given away, or doesn't belong to the script", .{});
-                        // Whoever's handed it lets it go
+                        // The receiver frees it
                         Core.given(o);
                         return x.setPair(.{ .self = o.pair[0], .table = o.pair[1] });
                     }
@@ -988,7 +981,7 @@ pub fn Script(comptime L: type) type {
                 .@"struct" => {
                     if (isBlob(u, x)) return fetchBlob(cx, v, x);
                     if (L.viewAt(on, v)) |w| return copyView(cx, w, x);
-                    // With every field left out, so may it be
+                    // Nil works if every field has a default
                     if (!L.isNil(on, v) and !L.isRecord(on, v)) return cx.fail("expected {s} as a {s}, not {s}", .{ L.record_name, u.decl(x.decl().?).name, L.typeName(on, v) });
                     try fetchFields(cx, v, x, partly);
                 },
@@ -1024,7 +1017,7 @@ pub fn Script(comptime L: type) type {
             }
         }
 
-        /// Item `i` of `x`, as its actual type.
+        /// Gives the item its actual type.
         fn itemOf(cx: *Call, x: Value, i: usize) Value.Error!Value {
             const t = cx.core.unit.resolved(x.type);
             if (t != .slice or !cx.standsIn(t.slice.child)) return x.element(i);
@@ -1054,7 +1047,7 @@ pub fn Script(comptime L: type) type {
             }
         }
 
-        /// What a view's of, read from the game's memory.
+        /// Copies the struct from the game's memory.
         fn copyView(cx: *Call, w: View, x: Value) Walk!void {
             const u = cx.core.unit;
             if (x.decl() != w.type) return cx.fail("expected a {s}, not a {s}", .{ u.decl(x.decl().?).name, u.decl(w.type).name });
@@ -1070,7 +1063,7 @@ pub fn Script(comptime L: type) type {
             @as(*Skry.Blob, @ptrCast(@alignCast(x.ptr))).* = blob;
         }
 
-        /// An address for a `*child`, from a view, object, integer, text or a copied record.
+        /// From a view, object, integer, text or a copied record.
         fn pointerTo(cx: *Call, v: Val, to_any: TypeId) Walk!usize {
             const on = cx.on;
             const u = cx.core.unit;
@@ -1138,7 +1131,7 @@ fn isNamed(u: *const Unit, t: TypeId, name: []const u8) bool {
     return to == .decl and std.mem.eql(u8, u.decl(to.decl).name, name);
 }
 
-/// What `t` points at: a lent `T`, or where a result's to go.
+/// For a generic's `T`, or a result.
 fn lentOf(u: *const Unit, t: TypeId) TypeId {
     return switch (u.resolved(t)) {
         .optional => |child| u.resolved(child).pointer.child,
@@ -1152,14 +1145,13 @@ pub fn lastName(name: []const u8) []const u8 {
     return name[if (std.mem.findScalarLast(u8, name, '.')) |dot| dot + 1 else 0..];
 }
 
-/// A trait's function, its place in the table, and which trait declares it.
 pub const Method = struct {
     method: *const Unit.Trait.Method,
     slot: u32,
     trait: DeclId,
 };
 
-/// Every method of `d`, then its bases'. Skry traits nest each base's table, while COM and Virtual ones continue it.
+/// Then its bases'. Skry traits nest each base's table, while COM and Virtual ones continue it.
 pub fn methodsOf(a: Allocator, u: *const Unit, d: DeclId, variant: usize) error{OutOfMemory}![]const Method {
     var out: std.ArrayList(Method) = .empty;
     try addMethods(a, u, d, variant, 0, &out);
@@ -1179,13 +1171,13 @@ fn addMethods(a: Allocator, u: *const Unit, d: DeclId, variant: usize, at: u32, 
     }
 }
 
-/// `d`'s slot of `Skry.Owned.drop`, if it's owned.
+/// Null unless it's owned.
 fn dropSlot(u: *const Unit, d: DeclId) ?u32 {
     const owned = u.find("Skry.Owned") orelse return null;
     return (baseSlot(u, d, owned, 0) orelse return null) + u.decl(owned).kind.trait.functions[0].slot;
 }
 
-/// Where `base`'s table is in Skry trait `d`'s, if it's it or a base of it.
+/// Where `base`'s table starts in Skry trait `d`'s.
 fn baseSlot(u: *const Unit, d: DeclId, base: DeclId, at: u32) ?u32 {
     if (d == base) return at;
     var next = at;
@@ -1210,7 +1202,7 @@ pub fn promised(u: *const Unit, t: TypeId) ??TypeId {
     return i.args[0].type;
 }
 
-/// Whether `d` is a COM or Virtual trait, whose objects are a single address.
+/// COM or Virtual, whose objects are a single address.
 pub fn isNative(u: *const Unit, d: DeclId) bool {
     return switch (u.decl(d).kind) {
         .trait => |t| t.dispatch != .object,
@@ -1232,7 +1224,7 @@ fn pairOf(x: Value) Value.Error![2]usize {
     return .{ @intCast(p.self), @intCast(p.table) };
 }
 
-/// `n` zeroed bytes, aligned for any value.
+/// Aligned for any value.
 pub fn zeroed(a: Allocator, n: usize) error{OutOfMemory}!*anyopaque {
     const mem = try a.alignedAlloc(u8, .@"16", @max(n, 16));
     @memset(mem, 0);
@@ -1266,22 +1258,21 @@ pub fn errorNamed(a: Allocator, u: *const Unit, set: TypeId, name: []const u8, s
     return .{ .name = members[0].name, .said = whole };
 }
 
-/// A member of an error set, and what's said about it.
 pub const Named = struct { name: []const u8, said: []const u8 };
 
-/// The error in `set` that `text` starts with, like `Name` or `Name: explanation`. Defaults to `Failed`, or the first.
+/// From text like `Name` or `Name: explanation`. Defaults to `Failed`, or the first.
 pub fn errorOf(u: *const Unit, set: TypeId, text: []const u8) Named {
     const members = u.decl(u.resolved(set).decl).kind.error_set.members;
     for (members) |m| if (std.mem.startsWith(u8, text, m.name)) {
         const rest = text[m.name.len..];
         if (rest.len == 0) return .{ .name = m.name, .said = "" };
         if (std.mem.startsWith(u8, rest, ": ")) return .{ .name = m.name, .said = rest[2..] };
-    };
+    }
     for (members) |m| if (std.mem.eql(u8, m.name, "Failed")) return .{ .name = m.name, .said = text };
     return .{ .name = members[0].name, .said = text };
 }
 
-/// `text` without a `file:line: ` before it.
+/// `text` without a leading `file:line: `.
 pub fn withoutPosition(text: []const u8) []const u8 {
     const at = std.mem.indexOf(u8, text, ": ") orelse return text;
     const head = text[0..at];

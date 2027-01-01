@@ -14,10 +14,10 @@ trait Script: Skry.Owned {
     /// The code in `part`, one of its namespaces, or 0 for a whole file that isn't Skry. Null if out of memory.
     fn block(part: u32, wraith: Api) ?ScriptBlock;
 
-    /// Runs typed code in it. Null if out of memory.
+    /// For typed code. Null if out of memory.
     fn repl() ?ScriptRepl;
 
-    /// Runs its whole file, a plugin's code, and gives the `PluginMain` that returns. Null on failure, which gets logged.
+    /// Runs the whole file and returns its `PluginMain`. Null on failure, which gets logged.
     fn plugin(wraith: Api) ?PluginMain;
 }
 
@@ -29,7 +29,7 @@ trait ScriptBlock: Skry.Owned {
     /// Runs its `stop()` while everything it made still works. None of its code runs after that.
     async fn stop() ScriptError!void;
 
-    /// Runs its `changed()`, as a value changed while it's started.
+    /// Runs its `changed()`, after a value changes while it's started.
     async fn changed() ScriptError!void;
 
     /// The address of its function `name`, or 0. Valid as long as its `Script`. Doesn't suspend.
@@ -48,10 +48,10 @@ trait ScriptSource {
     /// Its main file's path in its folder, like `main.lua`. Empty for a console.
     fn file() string;
 
-    /// Whether the file is Skry, the last of `sources`, with code that runs one part at a time.
+    /// Whether the file is Skry, whose code runs a part at a time. It's the last of `sources`.
     fn isSkry() bool;
 
-    /// Its own `.skry`, the code's file last if it's Skry.
+    /// Its own `.skry` files, the code's last if it's Skry.
     fn sources() []const SkryRt.Source;
 
     /// The `.skb` of every library its `.skry` can use.
@@ -63,14 +63,14 @@ trait ScriptSource {
     /// The address of the `Managed` function `name`, or of something another file makes. Can suspend, as it runs that file first.
     fn located(name: string) ScriptFileError!usize;
 
-    /// Reads `path` from its plugin's folder, or one of `preludes` or a file beside it from that plugin's.
+    /// Reads `path` from its plugin's folder. `preludes` and files beside them are from their own plugin's.
     fn read(path: string) ScriptFileError!Skry.Blob;
 
     /// Files to run before any of its code, in order, like `example.tools:lua/init.lua`.
     fn preludes() []const string;
 }
 
-/// Something a script has, as a line of a tree.
+/// A value in a script, as a line of a tree.
 struct ScriptValue {
     /// Its name in its parent, or empty.
     name: string = "",
@@ -87,10 +87,10 @@ struct ScriptValue {
 
 /// The result of running code. Anything it printed is in the log, under its script.
 struct ScriptRan {
-    /// Why it ended early, with where, if it did.
+    /// The error that ended it early, and where, if any.
     raised: ?string,
 
-    /// What it gave, which for a statement is nothing.
+    /// What it returned. Empty for a statement.
     values: []ScriptValue = {},
 }
 
@@ -98,7 +98,7 @@ error ScriptError {
     /// It ended or never started. The explanation says why.
     Stopped,
 
-    /// What that was has been forgotten.
+    /// That value was forgotten.
     Forgotten,
 
     Failed,
@@ -106,7 +106,7 @@ error ScriptError {
 
 /// Runs code in a script and lets you look at the results, until they're forgotten.
 trait ScriptRepl: Skry.Owned {
-    /// What it leaves in globals is there for the next.
+    /// Globals it sets are there for the next run.
     async fn run(code: string) ScriptError!ScriptRan;
 
     /// The contents of the value with this id, which may be read from the game now.
@@ -127,7 +127,6 @@ trait ScriptSession: ScriptRepl {
     /// Its script's id, which is also its name in the log.
     fn id() string;
 
-    /// Stops the running code.
     fn interrupt() void;
 
     /// Whether its script has stopped, or never started.
@@ -145,7 +144,7 @@ enum ScriptState {
     starting,
     running,
 
-    /// Told to, and not over yet.
+    /// Told to stop, but not done yet.
     stopping,
 }
 
@@ -215,7 +214,7 @@ trait Scripts {
     /// Every file that's running or failed its last run.
     fn files() []const ScriptFile;
 
-    /// The paths of the project's files with code or tweaks in them, as they last parsed.
+    /// Project files with code or tweaks, as last parsed.
     fn runnable() []const string;
 
     /// Goes up when `files` or `runnable` changes.

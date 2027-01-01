@@ -11,11 +11,10 @@ const skry = wraith.skry;
 const Skry = wraith.Skry;
 const Error = W.HookError.Error;
 
-/// Any function, as the host sees it.
 const AnyFn = fn () callconv(.c) void;
 const Detour = W.Detour(AnyFn);
 
-/// A plugin's `Game`, as its hooks.
+/// A plugin's `Game`, for its `Wraith.Hooks`.
 pub const Hooks = opaque {
     pub fn add(h: *Hooks, F: *const Skry.FnShape, at: ?*const AnyFn, detour: Game.Detour, into: *Detour, options: W.HookOptions) W.HookError {
         return .from(h.said(void, options.without, h.added(.function, F, if (at) |a| @intFromPtr(a) else 0, detour, into, options)));
@@ -29,7 +28,7 @@ pub const Hooks = opaque {
         return .from(h.said(W.Hook, options.without, h.reached(if (at) |a| @intFromPtr(a) else 0, callback, options)));
     }
 
-    /// `made`, once the log says what's `without` it if it failed.
+    /// Returns `made`, logging a failure and what `without` it won't work.
     fn said(h: *Hooks, comptime T: type, without: skry.String, made: Error!T) Error!T {
         const g = h.game();
         if (without.slice().len > 0) _ = made catch |err| g.log.print(.err, g.owner.id, "can't hook the game, so {s}: {s}", .{ without.slice(), rt.explanation(g.runtime, err) });
@@ -40,7 +39,7 @@ pub const Hooks = opaque {
         return @ptrCast(@alignCast(h));
     }
 
-    /// Hooks `at` with `detour`, which it drops if it fails. Fills `into` before it's on.
+    /// `detour` is dropped on failure. `into` is filled before the hook is on.
     fn added(h: *Hooks, kind: enum { function, slot }, F: *const Skry.FnShape, at: usize, detour: Game.Detour, into: *Detour, o: W.HookOptions) Error!void {
         const g = h.game();
         const r = g.runtime;
@@ -79,7 +78,7 @@ pub const Hooks = opaque {
         made.setEnabled(o.enabled);
     }
 
-    /// How `F`'s calls get to a detour taking `value` first.
+    /// `F`'s arguments, after `value`.
     fn contextOf(a: std.mem.Allocator, value: usize, F: *const Skry.FnShape) error{ OutOfMemory, Unsupported }!hook.Hook.Context {
         const params = try a.alloc(hook.Hook.Value, F.params.len);
         defer a.free(params);
@@ -133,7 +132,7 @@ pub const Hooks = opaque {
         c.callback.call(.{cpu});
     }
 
-    /// Code that can't run on fibers is always direct, and so are C# hooks, as its runtime only scans real stacks.
+    /// Whether to call the detour directly: if asked, for code that can't be on fibers, and for C#, whose runtime only scans real stacks.
     fn direct(h: *Hooks, asked: bool, address: usize) bool {
         return asked or !h.game().tasks.usesFibers() or h.game().names.managed.isManaged(address);
     }
@@ -166,7 +165,7 @@ const tests = struct {
 
     const Target = fn (a: u32, b: u32) callconv(.c) u32;
 
-    // `noinline`, or optimized builds skip what's hooked
+    // Inlining would skip the hook
     noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
         return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
     }
@@ -185,7 +184,7 @@ const tests = struct {
         return 2 * hooked.original(a, b);
     }
 
-    /// A detour with data, which it gets first.
+    /// Passed as the detour's first argument.
     const Counter = struct {
         calls: u32 = 0,
         dropped: bool = false,
@@ -320,7 +319,7 @@ const tests = struct {
         try testing.expect(!h.game.stuck);
     }
 
-    /// A detour that waits forever, until it's cancelled.
+    /// Its detour waits until cancelled.
     const Waiter = struct {
         var tasks: W.Tasks = undefined;
         var in: os.atomic.Value(bool) = .init(false);

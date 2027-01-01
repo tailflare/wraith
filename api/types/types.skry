@@ -21,7 +21,6 @@ struct TypeSourceInfo {
     origin: TypeOrigin,
 }
 
-/// A source there is now.
 struct TypeSourceState {
     info: TypeSourceInfo,
 
@@ -48,7 +47,7 @@ enum DeclaredKind {
     function,
 }
 
-/// One of everything a source declares.
+/// Something a source declares.
 struct Declared {
     /// The full name, like `Game.Player`, or `Game.Player.Stats` for a nested type.
     name: string,
@@ -59,7 +58,7 @@ struct Declared {
     /// The file that declares it, like `game.skry` or `Assembly-CSharp.dll`, or a project path.
     file: string,
 
-    /// In bytes. Null if it has none, or finding out would take work.
+    /// In bytes. Null if it has none, or it's slow to find out.
     size: ?u32,
 }
 
@@ -68,7 +67,6 @@ enum TypeHolds { other, flag, signed, unsigned, number, character, structure }
 
 enum TypeCountKind { fixed, ended, behind, beside }
 
-/// How many items there are.
 union TypeCount: TypeCountKind {
     fixed: u32,
 
@@ -78,7 +76,7 @@ union TypeCount: TypeCountKind {
     /// The count is the `u32` at this offset in the target.
     behind: u32,
 
-    /// In the `usize` at this offset in the field.
+    /// The count is the `usize` at this offset in the field.
     beside: u32,
 }
 
@@ -92,7 +90,7 @@ struct TypeItems {
     /// Offset of the first item in the target or field.
     first: u32,
 
-    /// From one to the next.
+    /// Bytes between items.
     stride: u32,
 
     /// How one-byte characters are written.
@@ -101,28 +99,27 @@ struct TypeItems {
 
 enum TypeRowKind { field, member, variable, function }
 
-/// One in Skry, like `[Wraith.Range(0, 10)]`.
+/// Like `[Wraith.Range(0, 10)]`.
 struct TypeAttribute {
     name: string,
 
-    /// As text, with names in full. A list's are one by one, and what another attribute takes is left out.
+    /// As text, with full names. Lists are split up, and nested attributes' arguments left out.
     values: []const string,
 }
 
-/// What a function takes.
 struct TypeParam {
     name: string,
 
     /// As written, like `*Enemy`.
     type: string,
 
-    /// Like a row's, for one value. Text and lists are `other`.
+    /// As in `TypeRow`, for one value. Text and lists are `other`.
     holds: TypeHolds,
 
     opens: string,
     pointer: bool,
 
-    /// Bytes it takes, or 0 if that isn't known.
+    /// In bytes, or 0 if unknown.
     size: u32 = 0,
 
     /// For text and lists, how their items are laid out.
@@ -148,16 +145,16 @@ struct TypeRow {
     /// Where a field is in its type.
     offset: ?u32,
 
-    /// Bytes it takes.
+    /// In bytes.
     size: u32,
 
     /// What each item is, with `items`. For a function, it's the return type.
     holds: TypeHolds,
 
-    /// Its type in the same source, to expand it or name its value. Or empty.
+    /// Its type in the same source, to expand it or name its value, or empty.
     opens: string,
 
-    /// It points to one.
+    /// A pointer to that type.
     pointer: bool,
 
     items: ?TypeItems,
@@ -170,16 +167,15 @@ struct TypeRow {
     /// For a member or constant.
     value: ?i64,
 
-    /// Its bytes, or each item's, are the other way round.
+    /// It or its items are big endian.
     bigEndian: bool = false,
 
-    /// For a field an `extend` adds, the file that's in. Otherwise empty.
+    /// The file of the `extend` that added it, if any.
     extendedIn: string = "",
 
     attributes: []const TypeAttribute = {},
 }
 
-/// A type's members.
 struct TypeOutline {
     name: string,
     kind: DeclaredKind,
@@ -192,7 +188,7 @@ struct TypeOutline {
     /// The base class, an enum or bitfield's storage type, a union's tag, or what an alias is for. Otherwise empty.
     base: string,
 
-    /// Its own, without its base's. For a single static or function, only that.
+    /// Without its base's. For a single static or function, only that.
     rows: []const TypeRow,
 
     attributes: []const TypeAttribute = {},
@@ -200,13 +196,12 @@ struct TypeOutline {
 
 /// The explanation has the details.
 error TypeError {
-    /// No source or type of that name.
     NotFound,
 
     /// Its source can't be read, like a `.skry` with an error.
     Unreadable,
 
-    /// It has no address, or can't be called with that.
+    /// It has no address, or can't be called like that.
     Unsupported,
 
     Failed,
@@ -230,7 +225,7 @@ trait TypeSource {
 
 /// A type source offered by a plugin. Dropping it waits for running calls.
 trait TypeOffer: Skry.Owned {
-    /// Its declarations changed.
+    /// Call when its declarations change.
     fn changed() void;
 }
 

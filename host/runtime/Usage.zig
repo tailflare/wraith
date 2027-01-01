@@ -21,13 +21,12 @@ const Usage = @This();
 const Asked = Skry.Promise(skry.Slice(W.HeapTrace));
 const Described = Skry.Promise(skry.Slice(skry.String));
 
-/// What makes its promises, and where the slow ones are looked up.
 runtime: rt.Runtime,
 fibers: *Fibers,
 looking: Fibers.Group = .{},
 places: Places = .{},
 
-/// Before its fibers go, and once nothing asks.
+/// Call before the fibers go, once nothing asks.
 pub fn deinit(u: *Usage) void {
     u.looking.wait(u.fibers);
     usage.traces.stop();
@@ -66,7 +65,7 @@ pub fn trace(u: *Usage, heaps: []const W.HeapName) Skry.Done {
     return u.done();
 }
 
-/// In a task, as the first look at a module's symbols reads them from disk.
+/// In a task, as a module's first symbol lookup reads the disk.
 pub fn traces(u: *Usage) Asked {
     const pair = rt.make(u.runtime, Asked) catch return .none;
     u.looking.start(u.fibers, Look{ .usage = u, .resolver = pair.resolver }, Look.run) catch pair.resolver.fail(.internal);
@@ -75,7 +74,6 @@ pub fn traces(u: *Usage) Asked {
 
 pub fn describe(u: *Usage, addresses: []const usize) Described {
     const pair = rt.make(u.runtime, Described) catch return .none;
-    // Nobody else has them until this returns
     const all = rt.holding(&pair.resolver).dupe(usize, addresses) catch {
         pair.resolver.fail(.internal);
         return pair.promise;
@@ -88,19 +86,19 @@ fn done(u: *Usage) Skry.Done {
     return .ready(u.runtime);
 }
 
-/// Names for allocation places, saved between looks so each is only looked up once.
+/// Names of allocation places, each looked up once.
 const Places = struct {
     lock: os.sync.Mutex = .{},
 
-    /// Tracing's started over, and a module can have gone and another be where it was.
+    /// Tracing restarted, so another module may be where one was.
     over: os.atomic.Value(bool) = .init(false),
 
     by_address: std.hash_map.Auto(usize, skry.String) = .empty,
 
-    /// Text that results point to.
+    /// Results point to these.
     names: StringPool = .init(gpa),
 
-    /// One's text, till it's in `names`.
+    /// Text until it's in `names`.
     said: std.heap.ArenaAllocator = .init(gpa),
 
     found: std.ArrayList(usage.traces.Trace) = .empty,
@@ -114,7 +112,7 @@ const Places = struct {
 
     fn at(p: *Places, address: usize) error{OutOfMemory}!skry.String {
         if (p.by_address.get(address)) |name| return name;
-        // One back, as it's the return address, which can be on the next line
+        // A return address can be on the next line, so look one byte back
         _ = p.said.reset(.retain_capacity);
         const a = p.said.allocator();
         const text = try os.symbols.describe(a, address -| 1) orelse try std.fmt.allocPrint(a, "{X}", .{address});
@@ -123,7 +121,7 @@ const Places = struct {
         return name;
     }
 
-    /// Where the heaps followed are allocated from, in `a`.
+    /// Of traced heaps, in `a`.
     fn traces(p: *Places, a: std.mem.Allocator) error{OutOfMemory}![]W.HeapTrace {
         p.lock.lock();
         defer p.lock.unlock();
@@ -183,7 +181,7 @@ const Describing = struct {
     }
 };
 
-/// The current usage, in `a`, except for names, which are never freed. Skips unused ones.
+/// In `a`, except for names, which are never freed. Skips unused entries.
 fn read(a: std.mem.Allocator) error{OutOfMemory}!W.UsageFigures {
     // Each in one block, as they're read over and over
     var heap = usage.heap.first();
@@ -208,7 +206,7 @@ fn read(a: std.mem.Allocator) error{OutOfMemory}!W.UsageFigures {
         if (f.calls == 0) continue;
         const name = if (h.name.len == 0) @tagName(call) else try std.fmt.allocPrint(a, "{s} {t}", .{ h.name, call });
         try timings.append(a, timed(.heap, h.owner, name, f));
-    };
+    }
     const m = os.process.memory();
     return .{
         .heaps = .from(heaps.items),
@@ -250,7 +248,7 @@ fn timed(kind: W.TimingKind, owner: []const u8, name: []const u8, f: usage.timin
     return .{ .id = 0, .within = 0, .kind = kind, .owner = .from(owner), .name = .from(name), .calls = f.calls, .total = f.total, .longest = f.longest, .last = f.last };
 }
 
-/// How many there are from `from` on. New ones go before it.
+/// New records go before `from`.
 fn chain(from: anytype) usize {
     var n: usize = 0;
     var at = from;
@@ -258,12 +256,11 @@ fn chain(from: anytype) usize {
     return n;
 }
 
-/// `r` as a `Wraith.Heap`.
 pub fn heapOf(r: *usage.heap.Record) W.Heap {
     return heapBy(r);
 }
 
-/// `x`, which has an `allocator`, as a `Wraith.Heap`.
+/// `x` must have an `allocator`.
 pub fn heapBy(x: anytype) W.Heap {
     return .from(@as(*Heap(@typeInfo(@TypeOf(x)).pointer.child), @ptrCast(x)));
 }
@@ -300,7 +297,7 @@ fn aligned(alignment: usize) ?std.mem.Alignment {
     return .fromByteUnits(alignment);
 }
 
-/// No bytes are held as one, so they have an address of their own.
+/// 0 bytes count as 1, to get an address of their own.
 fn bytesOf(memory: *anyopaque, size: usize) []u8 {
     return @as([*]u8, @ptrCast(memory))[0..@max(size, 1)];
 }
@@ -373,18 +370,16 @@ const tests = struct {
         try testing.expectEqual(10, heap.liveBytes);
         try testing.expectEqual(1, heap.allocs);
         try testing.expectEqual(1, calls(f, "example.figures"));
-        // Parents come first
         for (f.timings.slice(), 0..) |t, i| if (t.within != 0) {
             for (f.timings.slice()[0..i]) |x| {
                 if (x.id == t.within) break;
             } else return error.TestUnexpectedResult;
-        };
+        }
         try testing.expect(f.process.privateBytes > 0);
 
         try rt.await(testing.io, w.resetTimings());
         try testing.expectEqual(null, calls(try rt.await(testing.io, w.figures()), "example.figures"));
 
-        // Traces allocations until told to stop, and times calls while asked to
         try rt.await(testing.io, w.trace(&[_]W.HeapName{.{ .owner = .from("example.figures"), .name = .empty }}));
         try rt.await(testing.io, w.timeCalls(true));
         const more = try r.allocator().alloc(u8, 30);

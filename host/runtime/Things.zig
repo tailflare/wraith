@@ -17,29 +17,24 @@ const Things = @This();
 
 display: *Display,
 
-/// Its plugin, by its id.
 id: []const u8,
 
-/// The plugin its code belongs to, and its title. `id` if empty.
+/// The plugin its code belongs to. `id` if empty.
 plugin: []const u8 = "",
 
 title: []const u8 = "",
 
 tasks: *Tasks,
 
-/// Those of every plugin its own depends on, direct or not.
+/// Of every plugin it depends on, direct or not.
 depends: []const *const Things = &.{},
 
-/// Null in tests.
 about: ?*About = null,
 
-/// Its API, for things we make with it.
 api: W.Api = .none,
 
-/// Its settings, as its bindings can use keys from them.
 settings: *PluginSettings,
 
-/// The phases and loops its code names.
 phases: PluginPhases.State = .{},
 
 /// For the lists and `closing`.
@@ -47,15 +42,15 @@ lock: os.sync.Mutex = .{},
 
 all: std.DoublyLinkedList = .{},
 
-/// Ended ones, kept until none of the plugin's code runs, as it can still drop them.
+/// They stay until none of the plugin's code runs, as it can still drop them.
 ended: std.DoublyLinkedList = .{},
 
 closing: bool = false,
 
-/// Callbacks not finished with, and drops under way. A futex for `close`.
+/// Unfinished callbacks and drops. A futex for `close`.
 working: os.atomic.Value(u32) = .init(0),
 
-/// Something it's handed, ended as it drops it or unloads.
+/// Given to a plugin. Ends when dropped or the plugin unloads.
 pub const Thing = struct {
     things: *Things,
 
@@ -64,16 +59,15 @@ pub const Thing = struct {
 
     destroy: *const fn (t: *Thing) void,
 
-    /// Its holder's, and whatever lists it.
+    /// Held by its holder, and its list.
     refs: os.atomic.Value(u32) = .init(1),
 
     node: std.DoublyLinkedList.Node = .{},
     over: bool = false,
 
-    /// What its plugin provides with it, till it ends.
     provides: ?*Providers.Item = null,
 
-    /// The one it's the `thing` of.
+    /// `t` is its `thing`.
     pub fn as(t: *Thing, comptime T: type) *T {
         return @alignCast(@fieldParentPtr("thing", t));
     }
@@ -86,7 +80,6 @@ pub const Thing = struct {
         if (t.refs.fetchSub(1, .acq_rel) == 1) t.destroy(t);
     }
 
-    /// Its holder's done with it.
     pub fn drop(t: *Thing) void {
         const s = t.things;
         s.lock.lock();
@@ -103,7 +96,7 @@ pub const Thing = struct {
         if (!over) s.finish();
     }
 
-    /// Ends it while its holder still has it. The caller needs a reference.
+    /// While its holder still has it. The caller needs a reference.
     pub fn expire(t: *Thing) void {
         const s = t.things;
         const provided = blk: {
@@ -120,14 +113,14 @@ pub const Thing = struct {
     }
 };
 
-/// Where its next goes in `list`, which has the newest last. One that depends on its plugin stays newer.
+/// Newest last, but items of plugins that depend on this one stay newer.
 pub fn placeIn(s: *const Things, list: anytype) usize {
     return for (list, 0..) |x, i| {
         if (std.mem.findScalar(*const Things, x.thing.things.depends, s) != null) break i;
     } else list.len;
 }
 
-/// Tracks `t` until it's dropped. The newest ends first.
+/// Until it's dropped. The newest ends first.
 pub fn add(s: *Things, t: *Thing) error{Closing}!void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -135,7 +128,7 @@ pub fn add(s: *Things, t: *Thing) error{Closing}!void {
     s.all.append(&t.node);
 }
 
-/// As `add`, and lists `what` as provided till `t` ends.
+/// Also lists `what` as provided until `t` ends.
 pub fn addProviding(s: *Things, t: *Thing, what: Providers.What) error{ OutOfMemory, Closing }!void {
     const p = &s.display.providers;
     const x = try p.make(s, what) orelse return s.add(t);
@@ -154,14 +147,14 @@ pub fn addProviding(s: *Things, t: *Thing, what: Providers.What) error{ OutOfMem
     p.moved();
 }
 
-/// Whether it provided anything, which it doesn't now. Under the lock.
+/// False if it provided nothing. Call under the lock.
 fn withdraw(s: *Things, t: *Thing) bool {
     s.display.providers.remove(t.provides orelse return false);
     t.provides = null;
     return true;
 }
 
-/// Tracks `t`, which is ended by its owner, before this if the plugin unloads.
+/// Its owner ends `t`. If the plugin unloads, the owner ends first.
 pub fn addUnder(s: *Things, t: *Thing) error{Closing}!void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -169,7 +162,7 @@ pub fn addUnder(s: *Things, t: *Thing) error{Closing}!void {
     s.all.prepend(&t.node);
 }
 
-/// Keeps `t`, only lent to its holder: dropping it doesn't end it, as its owner does.
+/// For a lent `t`, which its owner ends. Dropping it doesn't.
 pub fn lend(s: *Things, t: *Thing) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -177,26 +170,25 @@ pub fn lend(s: *Things, t: *Thing) void {
     s.ended.append(&t.node);
 }
 
-/// Whether the plugin is unloading, so nothing can be added.
 pub fn isClosing(s: *Things) bool {
     s.lock.lock();
     defer s.lock.unlock();
     return s.closing;
 }
 
-/// Starts something that `close` waits for, until `finish`.
+/// `close` waits until `finish`.
 pub fn begin(s: *Things) void {
     _ = s.working.fetchAdd(1, .monotonic);
 }
 
 pub fn finish(s: *Things) void {
-    // It can go once this is 0, and the wake only uses its address
+    // May be freed once this is 0, and the wake only uses its address
     const fibers = s.tasks.fibers;
     const word = &s.working.raw;
     if (s.working.fetchSub(1, .acq_rel) == 1) fibers.futexWake(word, std.math.maxInt(u32));
 }
 
-/// Ends everything, waits for running calls and refuses new ones. Only on a thread that can block.
+/// Ends everything and waits for running calls. Only on a thread that can block.
 pub fn close(s: *Things) void {
     while (s.take()) |t| {
         t.end(t);
@@ -213,7 +205,7 @@ pub fn close(s: *Things) void {
     }
 }
 
-/// One that hasn't ended, with a reference, as its holder can drop it any time.
+/// With a reference, as its holder can drop it any time.
 fn take(s: *Things) ?*Thing {
     var provided = false;
     defer if (provided) s.display.providers.moved();
@@ -229,7 +221,7 @@ fn take(s: *Things) ?*Thing {
     return t;
 }
 
-/// Frees the rest, once nothing of the plugin's runs.
+/// Call once none of the plugin's code runs.
 pub fn deinit(s: *Things) void {
     while (s.ended.popFirst()) |n| @as(*Thing, @fieldParentPtr("node", n)).unref();
     s.phases.deinit(s);
@@ -239,7 +231,7 @@ pub fn say(s: *const Things, comptime fmt: []const u8, args: anytype) void {
     s.settings.say(fmt, args);
 }
 
-/// A plugin's function or object we call. Ending it waits out running calls.
+/// A plugin's function or object we call. Ending it waits for running calls.
 pub fn Callback(comptime F: type) type {
     return struct {
         const Self = @This();
@@ -254,7 +246,6 @@ pub fn Callback(comptime F: type) type {
             return .{ .things = things, .func = func };
         }
 
-        /// It's the caller's again.
         pub fn forget(c: *Self) void {
             c.things.finish();
         }
@@ -263,12 +254,11 @@ pub fn Callback(comptime F: type) type {
             return c.gate.isClosed();
         }
 
-        /// Whether this task or thread is in a call to it.
         pub fn isInside(c: *const Self) bool {
             return c.gate.isInside(c.things.tasks.fibers);
         }
 
-        /// Whether it may be called. `leave` after each true, the last to touch it.
+        /// Call `leave` after each true, and don't touch it after.
         pub fn enter(c: *Self) bool {
             return c.gate.enter();
         }
@@ -277,7 +267,7 @@ pub fn Callback(comptime F: type) type {
             c.gate.leave(c.things.tasks.fibers, c, done);
         }
 
-        /// Stops new calls and waits out running ones, but those this task or thread is inside.
+        /// Waits for running calls, except any this task or thread is inside.
         pub fn end(c: *Self) void {
             c.gate.close(c.things.tasks.fibers, c, done);
         }
@@ -286,12 +276,12 @@ pub fn Callback(comptime F: type) type {
             return @typeInfo(@TypeOf(@field(F, method))).@"fn".return_type.?;
         }
 
-        /// Calls it, once entered.
+        /// Call `enter` first.
         pub fn invoke(c: *Self, args: anytype) Result("call") {
             return c.invokeMethod("call", .{args});
         }
 
-        /// Calls its `method`, once entered, so ending it from inside doesn't wait for itself.
+        /// Call `enter` first. Ending it from inside doesn't wait for itself.
         pub fn invokeMethod(c: *Self, comptime method: []const u8, args: anytype) Result(method) {
             const fibers = c.things.tasks.fibers;
             var in: Gate.Inside = undefined;
@@ -300,14 +290,14 @@ pub fn Callback(comptime F: type) type {
             return @call(.auto, @field(F, method), .{c.func} ++ args);
         }
 
-        /// Nothing of the plugin's is touched after. One with no `drop` stays its plugin's.
+        /// Touches nothing of the plugin's after. Without `drop`, the plugin owns `func`.
         fn done(c: *Self) void {
             const things = c.things;
             if (@hasDecl(F, "drop")) c.func.drop();
             things.finish();
         }
 
-        /// Calls it as the plugin's own code, unless it's over. The caller keeps `c`.
+        /// As the plugin's own code, unless it's over. The caller still owns `c`.
         pub fn call(c: *Self, args: anytype) void {
             if (!c.enter()) return;
             const C = struct { callback: *Self, args: @TypeOf(args) };
@@ -321,12 +311,12 @@ pub fn Callback(comptime F: type) type {
     };
 }
 
-/// What plugins hear changes with, each in its plugin's task, one at a time. Quick changes are merged. Drops `F`, called with `.{}`, once over.
+/// Plugins' change listeners. Each `F` is called with `.{}` in its plugin's task, one call at a time, with quick changes merged.
 pub fn Watches(comptime F: type) type {
     return struct {
         const Self = @This();
 
-        /// What has these, if it can be freed. It lasts as long as they do.
+        /// What these belong to, if it can be freed.
         of: ?*Thing = null,
 
         lock: os.sync.Mutex = .{},
@@ -384,11 +374,11 @@ pub fn Watches(comptime F: type) type {
             x.all.deinit(a);
         }
 
-        /// Owns `heard` once made. Always with the same `a`.
+        /// Owns `heard` on success. Always pass the same `a`.
         pub fn add(x: *Self, a: std.mem.Allocator, things: *Things, heard: F) error{ OutOfMemory, Closing }!Skry.Owned {
             const w = try a.create(Watch);
             errdefer a.destroy(w);
-            // Its holder's reference, and the list's
+            // One reference for the holder, one for the list
             w.* = .{ .thing = .{ .things = things, .end = Watch.end, .destroy = Watch.destroy, .refs = .init(2) }, .of = x, .a = a, .heard = .init(things, heard) };
             errdefer w.heard.forget();
             x.lock.lock();
@@ -400,7 +390,7 @@ pub fn Watches(comptime F: type) type {
             return .from(w);
         }
 
-        /// Tells those that `hears` says do, with `context`. Never waits for them.
+        /// Listeners that `hears` accepts. Never waits for them.
         pub fn tell(x: *Self, context: anytype, comptime hears: fn (@TypeOf(context), *const F) bool) void {
             x.lock.lock();
             defer x.lock.unlock();
@@ -410,7 +400,7 @@ pub fn Watches(comptime F: type) type {
                 w.thing.ref();
                 w.telling = w.thing.things.tasks.serve(w, Watch.run);
                 if (!w.telling) w.thing.unref();
-            };
+            }
         }
     };
 }
@@ -420,7 +410,7 @@ pub fn anyWatch(_: void, _: *const Tasks.Work) bool {
     return true;
 }
 
-/// A value several plugins can set, where the newest wins until dropped. `apply` gets changes, or null for none.
+/// Several plugins can set it, and the newest wins until dropped. `apply` gets changes, or null for none.
 pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
     return struct {
         const Self = @This();
@@ -469,18 +459,16 @@ pub fn Newest(comptime T: type, comptime apply: fn (?T) void) type {
             return n.last();
         }
 
-        /// The one that's `better` than the rest.
         pub fn best(n: *Self, comptime better: fn (T, T) bool) ?T {
             n.lock.lock();
             defer n.lock.unlock();
             var found = n.last() orelse return null;
             for (n.all.items) |s| if (better(s.value, found)) {
                 found = s.value;
-            };
+            }
             return found;
         }
 
-        /// The newest that `fits` says does, with `context`.
         pub fn find(n: *Self, context: anytype, comptime fits: fn (@TypeOf(context), T) bool) ?T {
             n.lock.lock();
             defer n.lock.unlock();

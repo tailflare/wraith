@@ -1,4 +1,4 @@
-//! Where code keeps the addresses it was given, so it asks again once they may have changed.
+//! Slots where code caches addresses, cleared when one may have changed.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,18 +6,17 @@ const atomic = os.atomic;
 
 const Addresses = @This();
 
-/// What a slot has for something that isn't anywhere. 0 is asked for again.
+/// In a slot when nothing was found. 0 makes the code ask again.
 pub const missing = 1;
 
 a: std.mem.Allocator,
 
-/// Taken last, and in the loader lock, so nothing else is taken with it.
+/// Taken last and in the loader lock, so take no other inside it.
 lock: os.sync.Mutex = .{},
 
 all: std.array_hash_map.Auto(*usize, From) = .empty,
 
 const From = struct {
-    /// Whose slot it is.
     user: *const anyopaque,
 
     /// What said where it is.
@@ -28,18 +27,18 @@ pub fn deinit(x: *Addresses) void {
     x.all.deinit(x.a);
 }
 
-/// Has `slot`, `user`'s, hold `at`, or that it isn't anywhere if 0.
+/// Tracks `slot`. An `at` of 0 is stored as `missing`.
 pub fn put(x: *Addresses, slot: *usize, from: From, at: usize) void {
     x.lock.lock();
     defer x.lock.unlock();
-    // Asked for again each time if there's no memory
+    // Out of memory, so the code asks each time
     x.all.put(x.a, slot, from) catch return;
     atomic.store(usize, slot, @max(at, missing), .monotonic);
 }
 
 pub const Which = enum { all, missed };
 
-/// What `by` said is asked for again.
+/// Addresses from `by` are asked for again.
 pub fn clear(x: *Addresses, by: *const anyopaque, which: Which) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -52,7 +51,6 @@ pub fn clear(x: *Addresses, by: *const anyopaque, which: Which) void {
     }
 }
 
-/// `user`'s slots are going.
 pub fn forget(x: *Addresses, user: *const anyopaque) void {
     x.lock.lock();
     defer x.lock.unlock();

@@ -1,4 +1,4 @@
-//! ES modules, each run once per script. QuickJS can't load one during another's call out, so `import()` waits its turn.
+//! ES modules, each run once per script. One can't load during another's call out, so `import()` waits.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -11,16 +11,16 @@ const Value = qjs.Value;
 const Call = values.Call;
 const Fail = script.Fail;
 
-/// An `import()` that hasn't been done yet.
+/// A waiting `import()`.
 const Import = struct { base: [:0]const u8, name: [:0]const u8, token: Value };
 
 pub const State = struct {
-    /// Each loaded module's file, which is its name.
+    /// Files of loaded modules, which are also their names.
     files: std.StringHashMapUnmanaged(void) = .empty,
 
     waiting: std.ArrayList(Import) = .empty,
 
-    /// One's code is running, or out on a call.
+    /// A module's code is running, or out on a call.
     running: bool = false,
 
     pub fn deinit(s: *State, e: *Engine) void {
@@ -37,7 +37,7 @@ pub fn install(e: *Engine) void {
     c.JS_SetDynamicImportFunc(e.jrt, import, e);
 }
 
-/// Runs a compiled module, taking it. Its Promise, or an exception.
+/// Takes the compiled `module`. Returns its Promise, or an exception.
 pub fn run(e: *Engine, module: Value) Value {
     e.imports.running = true;
     defer e.imports.running = false;
@@ -45,14 +45,14 @@ pub fn run(e: *Engine, module: Value) Value {
     return c.JS_EvalFunction(e.ctx, module);
 }
 
-/// `text` as a module named `file`, with what it imports, or an exception.
+/// With its imports. An exception on failure.
 pub fn compile(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!Value {
     const module = try e.evaluate(a, file, text, c.JS_EVAL_TYPE_MODULE | c.JS_EVAL_FLAG_COMPILE_ONLY);
     if (c.JS_IsException(module)) wraith_js_forget_unlinked(e.ctx);
     return module;
 }
 
-/// Does the first waiting `import()`. False if none can be done now.
+/// False if no `import()` can run now.
 pub fn importNext(e: *Engine) bool {
     const s = &e.imports;
     if (s.running or s.waiting.items.len == 0) return false;
@@ -69,7 +69,7 @@ pub fn importNext(e: *Engine) bool {
     return true;
 }
 
-/// Settles an `import()` as `promise` does, or with what was thrown.
+/// Settles an `import()` like `promise`, or with the thrown error.
 fn finish(ctx: qjs.Context, token: Value, promise: Value) void {
     const why = if (c.JS_IsException(promise)) c.JS_GetException(ctx) else qjs.undefined_value;
     if (c.JS_FinishDynamicImport(ctx, token, promise, why) < 0) qjs.forget(ctx);
@@ -94,7 +94,7 @@ fn wait(e: *Engine, base: []const u8, name: []const u8, token: Value) error{OutO
     e.imports.waiting.appendAssumeCapacity(.{ .base = from, .name = try gpa.dupeSentinel(u8, name, 0), .token = token });
 }
 
-/// The module's own name for `name`, as `base` imports it. Null if it threw.
+/// Null if it threw.
 fn normalize(ctx: ?*c.JSContext, base: [*c]const u8, name: [*c]const u8, _: ?*anyopaque) callconv(.c) [*c]u8 {
     const given = values.guarded(ctx, struct {
         fn run(cx: *Call, from: []const u8, wanted: []const u8) Fail!Value {
@@ -114,7 +114,7 @@ fn normalize(ctx: ?*c.JSContext, base: [*c]const u8, name: [*c]const u8, _: ?*an
     return c.js_strndup(ctx, text.ptr, text.len);
 }
 
-/// The module in the file `key`, compiled. Null if it threw.
+/// Null if it threw.
 fn load(ctx: ?*c.JSContext, key: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*c.JSModuleDef {
     const module = values.guarded(ctx, struct {
         fn run(cx: *Call, name: []const u8) Fail!Value {
@@ -126,7 +126,7 @@ fn load(ctx: ?*c.JSContext, key: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*c.
         }
     }.run, .{std.mem.span(key)});
     if (c.JS_IsException(module)) return null;
-    // The context has it from here
+    // The context holds it from here
     defer c.JS_FreeValue(ctx, module);
     return @ptrFromInt(qjs.pointer(module));
 }

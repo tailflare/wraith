@@ -7,6 +7,8 @@ namespace Wraith;
 ///         [Managed("Game.Player:Heal")] fn heal(this, amount: f32) void;
 ///     }
 ///
+/// A generic class has its type arguments, like `Game.Shelf<Game.Item>:Count`. IL2CPP can't do those, as it only has code for the ones the game was built with.
+///
 /// Hooks go on the method's code, so they miss calls that .NET inlined. Fields are looked for again while the game's C# isn't running.
 [Locates, On(fn, field)]
 attribute Managed { member: string }
@@ -22,10 +24,10 @@ error ManagedError {
     /// Not an object, or the wrong type.
     Unreadable,
 
-    /// What this runtime can't do.
+    /// This runtime can't do that.
     Unsupported,
 
-    /// The method did.
+    /// The method threw.
     Threw,
 
     Failed,
@@ -43,7 +45,6 @@ struct ManagedInfo {
     game: bool,
 }
 
-/// What a class is.
 enum ManagedShape { object, value, enumeration }
 
 struct ManagedClass {
@@ -92,7 +93,6 @@ struct ManagedMethod {
 
 enum ManagedValueKind { none, flag, integer, number, text, object, list, fields }
 
-/// A named field.
 struct ManagedPart {
     name: string,
     value: ManagedValue,
@@ -139,10 +139,10 @@ trait ManagedRuntime {
 
     fn find(class: string) ManagedError!ManagedClass;
 
-    /// Its own, not its bases'.
+    /// Without its bases'.
     fn fields(class: string) ManagedError![]const ManagedField;
 
-    /// Its own, not its bases'.
+    /// Without its bases'.
     fn methods(class: string) ManagedError![]const ManagedMethod;
 
     /// The address of a method or static. Can run the class's static constructor. `Class::name` is an `extern` method's native code.
@@ -154,16 +154,14 @@ trait ManagedRuntime {
     /// Calls `method`, with the object first for instance methods. Picks the best overload. `.ctor` makes a new object.
     fn invoke(method: string, args: []const ManagedValue) ManagedError!ManagedValue;
 
-    /// Keeps `object` where it is, for code of yours that has its address between calls.
+    /// Keeps `object` in place, for code that stores its address between calls.
     fn hold(object: usize) ManagedError!ManagedHold;
 
-    /// The name of its class.
     fn classOf(object: usize) ManagedError!string;
 
-    /// The text of a C# string.
     fn textOf(object: usize) ManagedError!string;
 
-    /// Its field, or one of its bases'.
+    /// Includes its bases' fields.
     fn get(object: usize, field: string) ManagedError!ManagedValue;
 
     fn set(object: usize, field: string, value: ManagedValue) ManagedError!void;
@@ -173,39 +171,38 @@ trait ManagedRuntime {
 
     fn setStatic(member: string, value: ManagedValue) ManagedError!void;
 
-    /// The `System.Type` of `class`, as `typeof` gives it. The runtime's, so `hold` it to keep it.
+    /// The `System.Type` of `class`, like `typeof`. The runtime owns it, so `hold` it to keep it.
     fn typeObject(class: string) ManagedError!usize;
 
     /// The runtime's handle for `class`, as `typeof(T).TypeHandle.Value` gives it.
     fn typeHandle(class: string) ManagedError!usize;
 
-    /// The name of the class a handle from the runtime is for, like one `typeHandle` gives.
+    /// The class name for a runtime handle, like `typeHandle`'s.
     fn classOfType(handle: usize) ManagedError!string;
 
-    /// Calls `function`, which takes nothing and gives a word, on this thread while it's attached to the runtime.
+    /// Calls `function`, which takes nothing and gives a word, with this thread attached to the runtime.
     fn callNative(function: usize) ManagedError!usize;
 
-    /// What one of the game's own GC handles has, as `GCHandle.Target` gives it.
+    /// The object of one of the game's GC handles, like `GCHandle.Target`.
     fn gcHandleTarget(handle: usize) ManagedError!usize;
 
-    /// Holds what one of the game's GC handles has. The handle stays the game's.
+    /// Holds a game GC handle's object. The handle stays the game's.
     fn holdGcHandle(handle: usize) ManagedError!ManagedHold;
 
-    /// Frees one of the game's GC handles that was handed over, as some engine calls do.
+    /// Frees a GC handle the game handed over, as some engine calls do.
     fn freeGcHandle(handle: usize) ManagedError!void;
 
-    /// Runs `work` on a thread attached to the runtime, and waits for it. Its calls go straight in, so many in a row are
-    /// fast. It's no task, so it can't wait for one. `checkCancel` sees the caller's.
+    /// Runs `work` on a thread attached to the runtime, and waits. Its calls go straight in, so many in a row are fast.
+    /// It isn't a task, so it can't suspend. `checkCancel` checks the caller's.
     fn within(work: fn() void) ManagedError!void;
 }
 
 /// A runtime offered by a plugin. Dropping it waits for running calls.
 trait ManagedOffer: Skry.Owned {
-    /// Something new loaded, like an assembly. Looks up missing names again.
+    /// Call when something new loads, like an assembly. Looks up missing names again.
     fn changed() void;
 }
 
-/// The C# runtimes in the game.
 trait ManagedRuntimes {
     /// Every runtime, the game's first. Valid until the plugin unloads.
     fn all() []const ManagedRuntime;
@@ -213,6 +210,6 @@ trait ManagedRuntimes {
     /// Goes up when one is added, removed or loads more.
     fn changes() u32;
 
-    /// Offers `runtime` to everyone. Its answers only have to last until its next call on the same thread.
+    /// Offers `runtime` to everyone. Its results only have to last until its next call on the same thread.
     fn offer(runtime: ManagedRuntime) ?ManagedOffer;
 }

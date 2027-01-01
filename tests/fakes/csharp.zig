@@ -1,4 +1,4 @@
-//! A small C# game for the fake runtimes, `mono.zig` and `il2cpp.zig`. Like a real one, it panics on threads it doesn't know.
+//! A small C# game for `mono.zig` and `il2cpp.zig`. Like a real one, it panics on threads that aren't attached.
 
 const std = @import("std");
 
@@ -7,7 +7,7 @@ pub const Name = [*:0]const u8;
 
 pub const Image = struct { name: Name, classes: []const *Class };
 
-/// `kind` is the metadata's type kind, and `class` its class.
+/// The metadata's type kind.
 pub const Type = struct { kind: u8, class: ?*Class = null, name: Name, by_ref: bool = false };
 
 pub const Field = struct {
@@ -30,7 +30,7 @@ pub const Method = struct {
     names: []const Name = &.{},
     gives: *Type = &void_type,
 
-    /// First, like in IL2CPP
+    /// Must be first, as in IL2CPP.
     code: ?*const anyopaque align(16) = null,
 
     run: ?Run = null,
@@ -74,8 +74,6 @@ const virtual = 0x40;
 pub const abstract = 0x400;
 pub const literal = 0x40;
 
-// Types
-
 var void_type: Type = .{ .kind = 0x01, .name = "System.Void" };
 var bool_type: Type = .{ .kind = 0x02, .class = &boolean, .name = "System.Boolean" };
 var char_type: Type = .{ .kind = 0x03, .class = &char, .name = "System.Char" };
@@ -100,7 +98,6 @@ pub var corlib: Image = .{ .name = "mscorlib.dll", .classes = &.{ &module, &obje
 var module: Class = .{ .name = "<Module>", .image = &corlib };
 var object: Class = .{ .name = "Object", .namespace = "System", .image = &corlib };
 
-/// Arrays of some of them.
 var ints: Class = .{ .name = "Int32[]", .namespace = "System", .image = &corlib, .parent = &object, .element = &int32 };
 var strings: Class = .{ .name = "String[]", .namespace = "System", .image = &corlib, .parent = &object, .element = &string };
 
@@ -124,8 +121,6 @@ var get_message: Method = .{ .name = "get_Message", .class = &exception, .flags 
 
 const Exception = extern struct { head: Object, message: *String };
 pub const String = extern struct { head: Object, length: i32 };
-
-// Assembly-CSharp.dll
 
 const Spot = extern struct { x: f32, y: f32 };
 
@@ -202,7 +197,7 @@ var player_heal: Method = .{
     .code = &heal,
     .run = struct {
         fn run(this: ?*anyopaque, args: [*]const ?*anyopaque, _: *?*Object) ?*Object {
-            // Through its code, so a hook on it's called
+            // Through its code, so its hooks run
             const code: *const volatile *const fn (*Player, f32) callconv(.c) i32 = &heal_code;
             return boxed(i32, &int32, code.*(of(Player, this), of(f32, args[0]).*));
         }
@@ -279,7 +274,6 @@ var spot_sum: Method = .{ .name = "Sum", .class = &spot, .gives = &float_type, .
 
 const Loot = extern struct { name: ?*String, kind: i32, to: Spot, counts: ?*Object };
 
-/// A struct with objects in it.
 var loot: Class = .{ .name = "Loot", .namespace = "Game", .image = &game, .parent = &object, .shape = .value, .size = header + @sizeOf(Loot), .fields = &.{ &loot_name, &loot_kind, &loot_to, &loot_counts } };
 var loot_name: Field = .{ .name = "name", .type = &string_type, .class = &loot, .offset = header + @offsetOf(Loot, "name") };
 var loot_kind: Field = .{ .name = "kind", .type = &kind_type, .class = &loot, .offset = header + @offsetOf(Loot, "kind") };
@@ -288,7 +282,7 @@ var loot_counts: Field = .{ .name = "counts", .type = &ints_type, .class = &loot
 
 const Order = extern struct { head: Object, amount: i32, note: ?*String };
 
-/// An object with a constructor that takes nothing.
+/// Has a constructor without arguments.
 var order: Class = .{ .name = "Order", .namespace = "Game", .image = &game, .parent = &object, .size = @sizeOf(Order), .fields = &.{ &order_amount, &order_note }, .methods = &.{&order_new} };
 var order_amount: Field = .{ .name = "amount", .type = &int_type, .class = &order, .offset = @offsetOf(Order, "amount") };
 var order_note: Field = .{ .name = "note", .type = &string_type, .class = &order, .offset = @offsetOf(Order, "note") };
@@ -299,7 +293,6 @@ var order_new: Method = .{ .name = ".ctor", .class = &order, .run = struct {
     }
 }.run };
 
-/// Returns its arguments, for checking.
 var given: Class = .{ .name = "Given", .namespace = "Game", .image = &game, .parent = &object, .methods = &.{ &given_total, &given_join, &given_last, &given_loot, &given_order, &given_any, &given_letter } };
 
 var given_total: Method = .{ .name = "Total", .class = &given, .flags = static, .params = &.{&ints_type}, .names = &.{"counts"}, .gives = &int_type, .run = struct {
@@ -440,11 +433,9 @@ pub fn unbox(o: *Object) *anyopaque {
     return @as([*]u8, @ptrCast(o)) + header;
 }
 
-// What runtimes do
-
 pub threadlocal var here: bool = false;
 
-/// Registered threads and held objects that aren't released yet, for tests to check.
+/// Not released yet, for tests to check.
 export var fake_threads: i32 = 0;
 export var fake_held: i32 = 0;
 
@@ -521,13 +512,12 @@ pub fn bytesOf(base: *anyopaque, f: *Field) []u8 {
     return (@as([*]u8, @ptrCast(base)) + f.offset)[0..size];
 }
 
-/// A value's given by where it is, an object as itself.
+/// Structs are given by address, objects as they are.
 pub fn put(to: []u8, f: *Field, value: ?[*]u8) void {
     const at: [*]const u8 = if (f.type.class.?.shape != .object) value.? else @ptrCast(&value);
     @memcpy(to, at[0..to.len]);
 }
 
-/// `c`'s override of `m`.
 pub fn overrideOf(c: *Class, m: *Method) ?*Method {
     known();
     var at: ?*Class = c;
@@ -549,14 +539,14 @@ pub fn invoke(m: *Method, this: ?*anyopaque, args: [*]const ?*anyopaque, thrown:
 
 var held: [64]?*Object = @splat(null);
 
-/// A handle on `o`, from 1, or 0 if full.
+/// Counted from 1. 0 if full.
 pub fn hold(o: *Object, pinned: bool) u32 {
     known();
     if (!pinned) @panic("it isn't pinned");
     for (&held, 1..) |*h, i| if (@cmpxchgStrong(?*Object, h, null, o, .acq_rel, .monotonic) == null) {
         _ = @atomicRmw(i32, &fake_held, .Add, 1, .monotonic);
         return @intCast(i);
-    };
+    }
     return 0;
 }
 

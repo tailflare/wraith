@@ -1,4 +1,4 @@
-//! Calls to and from native code by signatures known at run time: `Code.caller`, and what a `DeclFinder` has called.
+//! Calls to and from native code by signatures known at run time: `Code.caller`, and a `DeclFinder`'s functions.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,15 +21,15 @@ const gpa = usage.heap.named("calls");
 
 things: *Things,
 
-/// Wraith's own, for code that sees no more.
+/// For plugins with no Skry.
 api: *const Api,
 
-/// What its code sees.
+/// What the plugin's code can see.
 checked: ?PluginSkry.Checked.Seen = null,
 
 entries: Entries = .{},
 
-/// Once its things are gone.
+/// Call once its things are gone.
 pub fn deinit(c: *Calls) void {
     c.entries.deinit();
 }
@@ -38,20 +38,20 @@ pub fn caller(c: *Calls, signature: W.CallSignature, why: *Problem) Error!W.Call
     return .from(try Caller.create(c, signature, why));
 }
 
-/// Native code with function `decl` of `sees`' signature, for `to`, which it owns, until dropped.
+/// Native code with `decl`'s signature, calling `to`. Owns `to` until dropped.
 pub fn stub(c: *Calls, sees: PluginSkry.Checked.Seen, decl: Unit.DeclId, to: To, why: *Problem) Error!*Stub {
     return Stub.create(c, sees, decl, to, why);
 }
 
-/// What a stub hands its arguments to.
+/// Gets the stub's arguments.
 pub const To = @FieldType(W.FoundCall, "run");
 
-/// Where a plugin's stubs' entries are, freed once its code's gone.
+/// Stubs' entry points, freed after the plugin's code.
 const Entries = struct {
     lock: os.sync.Mutex = .{},
     stubs: dyn.Stubs = .{},
 
-    /// Dropped stubs, kept as code can still call them.
+    /// Dropped, but code can still call them.
     retired: std.DoublyLinkedList = .{},
 
     pub fn deinit(e: *Entries) void {
@@ -60,7 +60,7 @@ const Entries = struct {
     }
 };
 
-/// The unit types are named in, held till `unref`.
+/// Call `unref` after.
 const Sees = struct {
     unit: *const Unit,
     variant: usize,
@@ -71,7 +71,7 @@ const Sees = struct {
     }
 };
 
-/// This plugin's own if `id` is empty, else that of one asking for something found by a plugin.
+/// This plugin's, or that of plugin `id`, which is asking a finder.
 fn seen(c: *const Calls, id: []const u8, why: *Problem) Error!Sees {
     if (id.len == 0) {
         const s = c.checked orelse return .{ .unit = &c.api.unit, .variant = c.api.variant, .checked = null };
@@ -85,7 +85,7 @@ fn seen(c: *const Calls, id: []const u8, why: *Problem) Error!Sees {
     return .{ .unit = s.unit, .variant = s.variant, .checked = s.checked };
 }
 
-/// Native code with a declared function's signature, handing its arguments to `to`.
+/// Native code that passes its arguments to `to`.
 pub const Stub = struct {
     thing: Things.Thing,
     entries: *Entries,
@@ -138,12 +138,12 @@ pub const Stub = struct {
         s.to.invoke(.{ args, result });
     }
 
-    /// Waits out running calls. Later ones do nothing.
+    /// Waits for running calls. Later ones do nothing.
     fn end(t: *Things.Thing) void {
         t.as(Stub).to.end();
     }
 
-    /// Kept till its entries go, as code can still call it.
+    /// The entries free it, as code can still call it.
     fn destroy(t: *Things.Thing) void {
         const s = t.as(Stub);
         s.entries.lock.lock();
@@ -151,7 +151,7 @@ pub const Stub = struct {
         s.entries.retired.append(&s.retired);
     }
 
-    /// Once nothing can call it.
+    /// Call once nothing can call it.
     fn free(s: *Stub) void {
         s.closure.destroy(gpa, &s.entries.stubs);
         s.plan.deinit(gpa);
@@ -166,7 +166,7 @@ fn release(e: *Entries, c: *dyn.Closure) void {
     c.destroy(gpa, &e.stubs);
 }
 
-/// Calls native code with one signature, planned once.
+/// Calls native code by one prepared signature.
 const Caller = struct {
     thing: Things.Thing,
     plan: dyn.Plan,
@@ -210,7 +210,7 @@ const Caller = struct {
     }
 };
 
-/// `u` with every type that has no name of its own, as it only has those it uses.
+/// Adds every primitive type, as `u` only has those it uses.
 fn withPlain(a: std.mem.Allocator, u: *const Unit) Error!Unit {
     var out = u.*;
     out.types = std.mem.concat(a, Unit.Type, &.{ u.types, &plain }) catch return error.Failed;
@@ -234,7 +234,7 @@ fn conventionOf(c: W.CallConvention) ?Unit.Convention {
     };
 }
 
-/// The type spelled `name` in `u`, like `i32`, `*Transform` or `Math.Vec3f`.
+/// Like `i32`, `*Transform` or `Math.Vec3f`.
 fn typeNamed(a: std.mem.Allocator, u: *const Unit, name: []const u8, why: *Problem) Error!Unit.TypeId {
     if (u.find(name)) |d| if (u.decl(d).type) |t| return t;
     var out: std.Io.Writer.Allocating = .init(a);

@@ -18,12 +18,12 @@ fibers: *Fibers,
 snapshot: ?mem.CodeSnapshot = null,
 disk: ?mem.DiskImage = null,
 
-/// 1 once the exe's read, or couldn't be, as a futex.
+/// A futex. 1 once the exe was read, or failed.
 read: atomic.Value(u32) = .init(0),
 
 reading: Fibers.Group = .{},
 
-/// Used by `provideDisk`, as there's only one game.
+/// For `provideDisk`.
 var current: ?*Originals = null;
 
 /// Copies the code before anything hooks. `held` has the bytes from before our loader. Don't move it until `release`.
@@ -39,7 +39,7 @@ pub fn take(o: *Originals, fibers: *Fibers, held: *const L.Held) void {
     o.reading.start(fibers, o, readDisk) catch o.done();
 }
 
-/// Copies the code again, once a packed game has unpacked it. Before anything asks for it.
+/// Call once a packed game is unpacked, before anything reads the copies.
 pub fn takeUnpacked(o: *Originals) void {
     _ = mem.originals.setProvider(.disk, null);
     o.reading.wait(o.fibers);
@@ -57,7 +57,7 @@ fn copied() ?mem.CodeSnapshot {
     };
 }
 
-/// Once nothing asks for either.
+/// Call once nothing reads the copies.
 pub fn release(o: *Originals) void {
     _ = mem.originals.setProvider(.disk, null);
     o.reading.wait(o.fibers);
@@ -66,7 +66,7 @@ pub fn release(o: *Originals) void {
     if (o.disk) |*d| d.deinit();
 }
 
-/// The exe's copy of `start..start+len`. Waits until it's loaded.
+/// From the exe on disk. Waits until it's read.
 fn provideDisk(start: usize, len: usize) ?[*]const u8 {
     const o = current orelse return null;
     while (o.read.load(.acquire) == 0) o.fibers.futexWait(&o.read.raw, 0, false, null) catch unreachable;
@@ -108,7 +108,7 @@ const tests = struct {
             try testing.expectEqual(null, mem.originals.find(source, text.start, text.len + 1));
         }
         try testing.expectEqualSlices(u8, &.{ 0xF1, 0xF1, live[66] }, mem.originals.find(.snapshot, text.start + 64, 3).?);
-        // As it is in memory now, once that's unpacked
+        // As in memory, once unpacked
         o.takeUnpacked();
         try testing.expectEqualSlices(u8, live[64..67], mem.originals.find(.snapshot, text.start + 64, 3).?);
         try testing.expectEqual(null, mem.originals.find(.disk, text.start, 16));

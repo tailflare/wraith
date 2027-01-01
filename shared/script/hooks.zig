@@ -26,7 +26,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
         const Call = S.Call;
         const Core = S.Core;
 
-        /// What a handler's parameter gets: the next argument, the hook, or the context.
+        /// The next argument, the hook, or the context.
         const Use = enum { arg, hook, context };
 
         /// What `wraith.hooks()` has beyond the API's.
@@ -37,7 +37,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return std.meta.stringToEnum(Extra, name);
         }
 
-        /// A script's hook. Lasts as long as the script, since it can still refer to it, but its resources go with `life`.
+        /// A script's hook. Lasts as long as the script, which can still refer to it, but its resources go with `life`.
         pub const Hooked = struct {
             core: *Core,
             life: *script.Life,
@@ -56,24 +56,24 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             /// Its detour's, which calls `closure`.
             calls: Detour.Table = undefined,
 
-            /// Its hook and original. None for a function a `.wrs` declares.
+            /// Unused for a function a `.wrs` declares.
             made: W.Detour(AnyFn) = .{ .hook = .none, .original = undefined },
 
-            /// It's a function a `.wrs` declares, which the script's next start uses again.
+            /// Declared by a `.wrs`. The script's next start reuses it.
             in_script: bool = false,
 
             enabled: atomic.Value(bool) = .init(false),
             removed: bool = false,
             answers: serving.Answers,
 
-            /// Handlers of it running, under the lock.
+            /// Handlers running. Guarded by the script's lock.
             inside: u32 = 0,
 
             next: ?*Hooked,
             prev: ?*Hooked = null,
         };
 
-        /// `hook(target, handler, options)`, or `hookAt(address, ...)` if `at`, on `self`. Under the lock.
+        /// `hook(target, handler, options)`, or `hookAt(address, ...)` if `at`, on `self`. Needs the lock.
         pub fn add(cx: *Call, self: ?*const script.Object, target: L.Value, at: ?L.Value, handler: L.Value, options: L.Value) Fail!*Hooked {
             const o = self orelse return cx.fail("call hook on wraith's hooks", .{});
             const is_hooks = switch (o.type) {
@@ -121,7 +121,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return hk;
         }
 
-        /// The native function `handler` is, as `f` or its detour, in no hook yet.
+        /// Makes `handler` native, as `f` or its detour. Hooks nothing yet.
         fn create(cx: *Call, f: DeclId, handler: L.Value, uses: []const Use, as: enum { function, detour }) Fail!*Hooked {
             const core = cx.core;
             const name = core.unit.decl(f).name;
@@ -173,7 +173,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             core.made.putAssumeCapacity(f, hk);
         }
 
-        /// Where function `f`, declared in a `.wrs` in this language, is while its part's started. Any thread.
+        /// For a function a `.wrs` declares, while its part is started. Any thread.
         pub fn madeAt(core: *Core, f: DeclId) ?usize {
             core.made_lock.lock();
             defer core.made_lock.unlock();
@@ -181,13 +181,12 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return if (hk.enabled.load(.acquire)) hk.closure.code else null;
         }
 
-        /// None of `life`'s handlers are called any more.
         pub fn disable(core: *Core, life: *const script.Life) void {
             var at = core.hooked;
             while (at) |hk| : (at = hk.next) if (hk.life == life) enable(hk, false);
         }
 
-        /// Frees the resources of `life`'s removed hooks. Functions the `.wrs` declares stay for the next start.
+        /// Frees `life`'s removed hooks. Functions a `.wrs` declares stay for its next start.
         pub fn forget(core: *Core, life: *const script.Life) void {
             var at = core.hooked;
             while (at) |hk| {
@@ -252,12 +251,12 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return if (L.isNil(on, v)) default else L.truthy(on, v);
         }
 
-        /// Calls go to its handler, or pass straight on to its original.
+        /// If off, calls go to the original.
         pub fn enable(hk: *Hooked, on: bool) void {
             hk.enabled.store(on and !hk.removed and !hk.life.is_over, .release);
         }
 
-        /// Removes it and waits for its calls, without the lock. From inside its handler, only disables it until the script stops.
+        /// Waits for its calls, without the lock. Inside its handler, only disables it until the script stops.
         pub fn remove(cx: *Call, hk: *Hooked) void {
             enable(hk, false);
             if (hk.removed or hk.inside > 0 or hk.life.is_over) return;
@@ -274,7 +273,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return S.Game.callAt(cx, hk.name, hk.signature, hk.plan, if (hk.in_script) 0 else @intFromPtr(hk.made.original), args);
         }
 
-        /// Once Wraith's taken them all out, after the engine.
+        /// Call once Wraith removed every hook and the engine closed.
         pub fn freeAll(core: *Core) void {
             while (core.hooked) |hk| {
                 core.hooked = hk.next;
@@ -296,7 +295,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             dyn.call(hk.plan, @intFromPtr(hk.made.original), @ptrCast(args), result);
         }
 
-        /// Whether the handler replaced the call. If not, the original runs.
+        /// False if the original should run.
         fn handled(hk: *Hooked, args: []const *anyopaque, result: *anyopaque) bool {
             const core = hk.core;
             L.enter(core);
@@ -316,7 +315,7 @@ pub fn Hooks(comptime S: type, comptime L: type) type {
             return true;
         }
 
-        /// Runs the handler with the call's arguments. Its result replaces the call's.
+        /// The result replaces the call's.
         fn handle(cx: *Call, hk: *Hooked, given: []const *anyopaque, result: *anyopaque) Fail!void {
             const core = hk.core;
             const sig = hk.signature;

@@ -1,4 +1,4 @@
-//! A `.wrs`'s JS. Each part is an async function inside its parent's scope, with its own `wraith`, so what it makes goes with it.
+//! A `.wrs` file's JS. Each part is an async function in its parent's scope, with its own `wraith`, so what it makes ends with it.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -17,13 +17,13 @@ const H = values.S.Hooks;
 pub const Writer = struct {
     unit: *const script.Unit,
 
-    /// The functions it calls that it doesn't write.
+    /// Functions the code calls but doesn't write.
     names: []const []const u8,
 
     pub const tail = "\n}})";
     pub const after_block = ";";
 
-    /// Its own code is in a block, so it can redeclare names from outside.
+    /// In a block, so the code can redeclare names from outside.
     pub fn head(how: Writer, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.writeAll("(async function($part){const data=$part.data,wraith=$part.wraith,{");
         for (how.names) |n| try w.print("{s},", .{n});
@@ -33,7 +33,7 @@ pub const Writer = struct {
 
     pub fn open(how: Writer, w: *std.Io.Writer, f: script.PartFunction) std.Io.Writer.Error!void {
         if (f.is_hook) try w.print("$part.hook(\"{s}\",function(hook", .{f.name}) else {
-            // What gives nothing can wait for things
+            // Functions that return nothing can be async
             if (how.unit.resolved(f.signature.ret) == .void) try w.writeAll("async ");
             try w.print("function {s}(", .{f.name});
         }
@@ -53,14 +53,14 @@ pub const Writer = struct {
     }
 };
 
-/// What its code has as `$part`.
+/// The part's `$part`.
 pub fn new(cx: *Call, part: u32) Fail!Value {
     const ctx = cx.on;
     const o = c.JS_NewObject(ctx);
     errdefer c.JS_FreeValue(ctx, o);
     qjs.set(ctx, o, "wraith", cx.core.api(ctx, cx.life));
     qjs.set(ctx, o, "data", game.make(ctx, .{ .data = part }));
-    // It has no prototype, so only they're in it
+    // No prototype, so only the functions are in it
     const functions = c.JS_NewObjectProto(ctx, qjs.null_value);
     qjs.set(ctx, o, "functions", functions);
     for (try Parts.callable(cx, part)) |d| {
@@ -106,7 +106,7 @@ pub fn changed(cx: *Call, held: Value, parent: ?Value) Fail!void {
     return callOwn(cx, held, parent, "changed");
 }
 
-/// Calls its own `name`, if it has one, and waits for the Promise it may give.
+/// Waits for the Promise it may return.
 fn callOwn(cx: *Call, held: Value, parent: ?Value, name: [*:0]const u8) Fail!void {
     const ctx = cx.on;
     const function = functionOf(ctx, held, parent, name) orelse return;
@@ -125,7 +125,7 @@ pub fn end(cx: *Call, held: Value, parent: ?Value) Fail!void {
     try callOwn(cx, held, parent, "stop");
 }
 
-/// Its own function `name`, not one from the code around it.
+/// The part's own, not one from the code around it.
 fn functionOf(ctx: qjs.Context, held: Value, parent: ?Value, name: [*:0]const u8) ?Value {
     const f = functionIn(ctx, held, name) orelse return null;
     const outer = functionIn(ctx, parent orelse return f, name) orelse return f;
@@ -153,7 +153,7 @@ fn startTicking(cx: *Call, held: Value, parent: ?Value) Fail!void {
     qjs.set(ctx, held, "ticking", ticking);
 }
 
-/// Runs `tick` on each of `wraith`'s ticks from now on. Returns what stops it, or an exception.
+/// Returns a function that stops it, or an exception.
 pub fn ticked(ctx: qjs.Context, scratch: std.mem.Allocator, tick: Value, wraith: Value) error{OutOfMemory}!Value {
     const source =
         \\((tick,wraith)=>{let on=wraith.phases().before(Wraith.Update,()=>{try{tick()}catch(e){console.error(`tick failed, so it's stopped: ${e}\n${e.stack??""}`);on?.drop();on=null}});return{drop(){on?.drop();on=null}}})
@@ -193,7 +193,7 @@ fn thrown(cx: *Call, file: []const u8) Fail {
     return said(cx, why, file);
 }
 
-/// The file name for a nested part's lines, as its parent runs it.
+/// QuickJS's file name for a nested part's lines.
 const evaluated = "<input>";
 
 fn said(cx: *Call, why: Value, file: []const u8) Fail {

@@ -1,4 +1,4 @@
-//! Game code for script languages: finding names, reading and writing statics and fields, and calling functions. The language wraps the results in its own objects.
+//! Game code for script languages: names, statics, fields and calls. The language wraps the results in its own objects.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -16,17 +16,16 @@ pub fn Game(comptime S: type, comptime L: type) type {
     return struct {
         const Call = S.Call;
 
-        /// What a name is: a value just read, or one to wrap. Names are good as long as the script.
+        /// What a name refers to: a value just read, or something to wrap. Lasts as long as the script.
         pub const Part = union(enum) {
             value: L.Value,
             function: DeclId,
 
-            /// A struct or trait itself.
             type: DeclId,
 
             space: []const u8,
 
-            /// `addresses` in a namespace.
+            /// A namespace's `addresses`.
             addresses: []const u8,
 
             /// A struct's `at`, which views memory as it.
@@ -54,7 +53,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
         pub fn partOf(cx: *Call, d: DeclId) Fail!?Part {
             const core = cx.core;
             const u = core.unit;
-            // A view has it, by its field's name
+            // Views have it, by its field's name
             if (sdk.isOfField(u, d)) return null;
             return switch (u.decl(d).kind) {
                 .constant => |k| .{ .value = blk: {
@@ -100,7 +99,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             return partOf(cx, try cx.core.memberOf(cx.scratch, d, key) orelse return null);
         }
 
-        /// `T.at(v)`: where a view of `T` is, from a view or an address. Null for nil or 0.
+        /// `T.at(v)`: the address for a view of `T`. Null for nil or 0.
         pub fn viewOf(cx: *Call, v: L.Value) Fail!?usize {
             if (L.isNil(cx.on, v)) return null;
             const at = try S.address(cx, v);
@@ -155,13 +154,13 @@ pub fn Game(comptime S: type, comptime L: type) type {
         }
 
         fn callGiven(cx: *Call, name: []const u8, sig: Unit.Signature, plan: *const dyn.Plan, at: usize, given: []const *const anyopaque) Fail!L.Ret {
-            // What it gives is the game's word
+            // The game's pointers can be bad
             cx.in_game = true;
             defer cx.in_game = false;
             return S.call(cx, name, sig, plan, at, given);
         }
 
-        /// Where `object`'s own table has function `x`.
+        /// From `object`'s own table.
         fn inTable(cx: *Call, x: *const Unit.Decl, object: usize) Fail!usize {
             const n = x.kind.function.found.slot.on(x.*, cx.core.variant) orelse return cx.fail("{s} isn't on this platform", .{x.name});
             const table = try readWord(cx, object);
@@ -172,12 +171,12 @@ pub fn Game(comptime S: type, comptime L: type) type {
             return std.mem.bytesToValue(usize, (try readMem(cx, at, @sizeOf(usize)))[0..@sizeOf(usize)]);
         }
 
-        /// Function `d` as a hook on it is.
+        /// As hooks see it.
         pub fn signatureOf(core: *const S.Core, d: DeclId) Unit.Signature {
             return script.hookedSignature(core.unit, d);
         }
 
-        /// `space.addresses.key`, if it can be found.
+        /// `space.addresses.key`, if it has an address.
         pub fn located(cx: *Call, space: []const u8, key: []const u8) Fail!?DeclId {
             const core = cx.core;
             const found = if (core.names.get(space)) |t| try core.memberOf(cx.scratch, t, key) else core.names.get(try std.fmt.allocPrint(cx.scratch, "{s}.{s}", .{ space, key }));
@@ -188,7 +187,6 @@ pub fn Game(comptime S: type, comptime L: type) type {
             };
         }
 
-        /// Where function or static `d` is.
         pub fn addressOf(cx: *Call, d: DeclId) Fail!usize {
             const core = cx.core;
             const x = core.unit.decl(d);
@@ -224,7 +222,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             }
         }
 
-        /// The address of `name`, with the lock released, as it may have to run another file.
+        /// Releases the lock, as it may have to run another file.
         fn find(cx: *Call, name: []const u8) Fail!usize {
             const core = cx.core;
             const lent = L.letGo(core);
@@ -236,12 +234,12 @@ pub fn Game(comptime S: type, comptime L: type) type {
             return there;
         }
 
-        /// A view as text, in `a`: its struct's name and where it is.
+        /// Its struct's name and address, in `a`.
         pub fn viewText(core: *const S.Core, a: std.mem.Allocator, view: View) error{OutOfMemory}![]u8 {
             return std.fmt.allocPrint(a, "{s} 0x{x}", .{ core.unit.decl(view.type).name, view.at });
         }
 
-        /// `len` bytes of the game's, copied.
+        /// Copied from the game.
         pub fn readMem(cx: *Call, at: usize, len: usize) Fail![]u8 {
             const mem: []u8 = @as([*]u8, @ptrCast(try script.zeroed(cx.scratch, len)))[0..len];
             cx.core.memory.read(at, mem) catch |err| return S.raise(cx, "can't read it", @errorName(err));
@@ -259,14 +257,13 @@ pub fn Game(comptime S: type, comptime L: type) type {
             /// A counted array's length.
             count: ?u64 = null,
 
-            /// Its bit, for a bool that's only one.
+            /// Its bit, for a one-bit bool.
             mask: u8 = 0,
 
             /// It's an opaque, only pointed at.
             is_inside: bool = false,
         };
 
-        /// Field `name` of an opaque.
         fn fieldIn(cx: *Call, view: View, name: []const u8) Fail!?FieldAt {
             const u = cx.core.unit;
             const get = u.decl(try cx.core.memberOf(cx.scratch, view.type, name) orelse return null);
@@ -279,7 +276,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             return .{ .at = view.at +% place.offset, .type = get.kind.function.signature.ret, .mask = place.mask, .is_inside = field.does == .points };
         }
 
-        /// Field `name` of what `view`'s of, or of a base, which is first.
+        /// Includes bases, which come first.
         fn fieldOf(cx: *Call, view: View, name: []const u8) Fail!?FieldAt {
             const u = cx.core.unit;
             const v = cx.core.variant;
@@ -311,7 +308,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
             }
         }
 
-        /// The value at `at`: a view for a struct, or read for anything else.
+        /// A view for a struct, or read for anything else.
         fn read(cx: *Call, t: Unit.TypeId, at: usize, count: ?u64) Fail!L.Value {
             const core = cx.core;
             switch (core.unit.resolved(t)) {
@@ -343,7 +340,7 @@ pub fn Game(comptime S: type, comptime L: type) type {
         fn readStatic(cx: *Call, d: DeclId) Fail!L.Value {
             const s = cx.core.unit.decl(d).kind.static;
             const at = try addressOf(cx, d);
-            // Only a place, so it's where it is
+            // Only marks a place, so give its address
             if (cx.core.unit.resolved(s.type) == .void) return L.uint(cx.on, at);
             // The game hasn't made it yet
             if (s.instance and at == 0) return L.nil(cx.on);
@@ -352,13 +349,13 @@ pub fn Game(comptime S: type, comptime L: type) type {
     };
 }
 
-/// `e` on `variant`: the one that says, else the one for the rest.
+/// For `variant`, or else the default.
 fn exportOf(e: Unit.Export, variant: usize) ?Unit.Export.Name {
     var rest: ?Unit.Export.Name = null;
     for (e.names) |n| if (n.when) |w| {
         if (w.contains(variant)) return n;
     } else {
         rest = n;
-    };
+    }
     return rest;
 }

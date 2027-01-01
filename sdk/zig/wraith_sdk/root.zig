@@ -1,4 +1,4 @@
-//! What Zig plugins get besides generated code. `start` sets up all but `Heap` and `Io`, which built-ins use alone.
+//! What Zig plugins get besides generated code. `start` sets up all but `Heap` and `Io`.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -10,16 +10,15 @@ pub const InGame = @import("in_game.zig").InGame;
 pub const log = @import("log.zig");
 pub const reading = @import("reading.zig");
 
-/// Wraith, from `start`.
+/// Set by `start`.
 pub var api: W.Api = .none;
 
-/// Its scene.
+/// Set by `start`.
 pub var scene: W.Scene = .none;
 
 var heap: Heap = .{ .heap = .none };
 var tasks: Io = .{ .tasks = .none, .heap = .none };
 
-/// The plugin's heap.
 pub const allocator = heap.allocator();
 
 /// The plugin's tasks, as Zig's `std.Io`, so its locks suspend tasks.
@@ -33,7 +32,7 @@ pub fn start(given: W.Api) void {
     tasks = .{ .tasks = given.tasks(), .heap = given.heap() };
 }
 
-/// For the plugin's root, so a crash report has what a panic said.
+/// For the plugin's root, so crash reports have panic messages.
 pub const panic = std.debug.FullPanic(panicked);
 
 fn panicked(message: []const u8, _: ?usize) noreturn {
@@ -41,7 +40,7 @@ fn panicked(message: []const u8, _: ?usize) noreturn {
     @trap();
 }
 
-/// Drops `x` if there's one, and clears it. A hook waits for calls in it.
+/// Drops and clears `x` if set. Dropping a hook waits for calls in it.
 pub fn drop(x: anytype) void {
     x.drop();
     x.* = .none;

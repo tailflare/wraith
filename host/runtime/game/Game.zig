@@ -31,65 +31,62 @@ const W = wraith.Wraith;
 
 const Game = @This();
 
-/// `fn(cpu: *Cpu) void`, as the API hands it over.
+/// `fn(cpu: *Cpu) void`.
 pub const MidCallback = @typeInfo(@TypeOf(W.Hooks.mid)).@"fn".param_types[2].?;
 
-/// A hook's detour, which the host sees as `fn() void`.
+/// The host sees it as `fn() void`.
 pub const Detour = @typeInfo(@typeInfo(@FieldType(W.Hooks.Table, "add")).pointer.child).@"fn".param_types[3].?;
 
 a: std.mem.Allocator,
 
-/// Its plugin, by its id.
 owner: Names.Owner,
 
-/// The plugin its code belongs to, if that's another id, as a script's of the project is.
+/// Whose code it is, if another id, like for project scripts.
 plugin: []const u8 = "",
 
 log: *Log,
 
-/// Makes its promises and explains its errors.
 runtime: rt.Runtime,
 
 tasks: *Tasks,
 
-/// Everyone's in the game.
+/// Shared by every plugin.
 names: *Names,
 
-/// Their project and list, for this game.
 player: *Player,
 
-/// What `plugin.skry` is read with.
+/// For reading `plugin.skry`.
 api: *const Api,
 
-/// Null in tests of only the game.
+/// Null in some tests.
 calls: ?*Calls = null,
 
-/// Guards the fields below.
+/// For the fields below.
 lock: os.sync.Mutex = .{},
 
 /// Oldest first.
 changes: std.DoublyLinkedList = .{},
 
-/// Changes undone while closing, kept until none of the plugin's code runs, as it can still drop them.
+/// Undone while closing. The plugin's code can still drop them.
 undone: std.DoublyLinkedList = .{},
 
 closing: bool = false,
 
-/// Memory it has, by where it starts.
+/// Memory by start address.
 held: std.hash_map.Auto(usize, Held) = .empty,
 
 reservations: std.DoublyLinkedList = .{},
 
-/// Reserved space.
+/// Entries reserved in `held`.
 rooms: u32 = 0,
 
 /// In `everyone`, from `enter` to `deinit`.
 node: std.DoublyLinkedList.Node = .{},
 
-/// Its code's library, while it's loaded. Under `everyone`'s lock.
+/// The loaded library with its code. Under `everyone`'s lock.
 image: ?mem.Search.Span = null,
 
-/// Set once a call's never left one of its hooks, so its code and this have to stay. Read once closed.
+/// A call never left a hook, so its code and this stay. Read after `close`.
 stuck: bool = false,
 
 pub fn memory(g: *Game) W.Memory {
@@ -128,13 +125,13 @@ pub fn addressList(g: *Game) W.AddressList {
     return .from(@as(*ListApi, @ptrCast(g)));
 }
 
-/// Finds what its generated code has `At` a location. Any thread.
+/// For generated code's `At`. Any thread.
 pub fn locate(context: ?*anyopaque, name: [*:0]const u8, where: *const W.At, slot: *usize) callconv(.c) usize {
     const g: *Game = @ptrCast(@alignCast(context.?));
     return g.find(std.mem.span(name), where.location.slice(), slot);
 }
 
-/// The address of `name`, whose location is `text`. 0 if not found, logged once. Kept in `slot`, if there is one.
+/// Name `name` at location `text`, saved in `slot`. 0 if not found, logged once.
 pub fn find(g: *Game, name: []const u8, text: []const u8, slot: ?*usize) usize {
     var why: Names.Problem = .init(g.a);
     defer why.deinit();
@@ -143,20 +140,19 @@ pub fn find(g: *Game, name: []const u8, text: []const u8, slot: ?*usize) usize {
     return found.at;
 }
 
-/// Every plugin's, as there's only one game.
 var everyone: struct {
     lock: os.sync.Mutex = .{},
     list: std.DoublyLinkedList = .{},
 } = .{};
 
-/// Call once it's in its final place, so its changes can be reported.
+/// Call once it stays put, to report its changes.
 pub fn enter(g: *Game) void {
     everyone.lock.lock();
     defer everyone.lock.unlock();
     everyone.list.append(&g.node);
 }
 
-/// Its code is in the library at `address`, or null before that's unloaded.
+/// Any address in the library with its code. Set null before unloading that.
 pub fn setImage(g: *Game, address: ?usize) void {
     const image = if (address) |at| imageOf(at) else null;
     everyone.lock.lock();
@@ -197,7 +193,7 @@ pub fn close(g: *Game) void {
     }
 }
 
-/// Frees the rest, once nothing of the plugin's runs. Not if it's `stuck`.
+/// Call once the plugin's code is gone, and never if it's `stuck`.
 pub fn deinit(g: *Game) void {
     {
         everyone.lock.lock();
@@ -212,28 +208,28 @@ pub fn deinit(g: *Game) void {
     while (g.reservations.popFirst()) |n| Reservation.of(n).free();
 }
 
-/// Whose a hook or patch is.
+/// Owner of its hooks and patches.
 pub fn by(g: *Game) hook.Hook.By {
     return .{ .owner = @ptrCast(g), .name = g.owner.id, .plugin = g.plugin };
 }
 
-/// A hook or patch, as its `Wraith.Hook` or `Wraith.Patch`.
+/// A `Wraith.Hook` or `Wraith.Patch`.
 pub const Change = struct {
     game: *Game,
     what: hook.Patch.Replacement,
 
-    /// Patches made with it, in `game.a`, undone with it.
+    /// Made and undone with it. In `game.a`.
     also: []hook.Patch.Replacement = &.{},
 
-    /// What a mid hook calls.
+    /// For a mid hook.
     callback: MidCallback = .none,
 
-    /// What a hook calls.
+    /// For a hook.
     detour: Detour = .none,
 
     node: std.DoublyLinkedList.Node = .{},
 
-    /// In `changes`, under the lock.
+    /// In `changes`. Under the lock.
     tracked: bool = true,
 
     fn of(n: *std.DoublyLinkedList.Node) *Change {
@@ -258,7 +254,6 @@ pub const Change = struct {
         {
             g.lock.lock();
             defer g.lock.unlock();
-            // It's being closed
             if (!c.tracked) return;
             g.changes.remove(&c.node);
         }
@@ -269,12 +264,12 @@ pub const Change = struct {
         }.run);
     }
 
-    /// Undoes and frees it, off the list.
+    /// It must be off the list.
     fn end(c: *Change) void {
         if (c.undo()) c.game.a.destroy(c) else c.game.stay(c);
     }
 
-    /// False if a call's never left it. Then it's left there doing nothing.
+    /// False if a call never left. The hook then stays, doing nothing.
     fn undo(c: *Change) bool {
         // Newest first
         var done = true;
@@ -291,7 +286,7 @@ pub const Change = struct {
     }
 };
 
-/// A call's still in a hook, with `c` if it's on no list.
+/// A call is still in a hook, so free nothing. `c` if it's in no list.
 fn stay(g: *Game, c: ?*Change) void {
     g.lock.lock();
     defer g.lock.unlock();
@@ -299,12 +294,12 @@ fn stay(g: *Game, c: ?*Change) void {
     if (c) |x| g.undone.append(&x.node);
 }
 
-/// Allocated first, so the change can always be tracked.
+/// Call before the change, so tracking can't fail.
 pub fn newChange(g: *Game) error{OutOfMemory}!*Change {
     return g.a.create(Change);
 }
 
-/// Tracks `c`, from `newChange`. Undoes it again if closing.
+/// `c` is from `newChange`. Undone if the game is closing.
 pub fn track(g: *Game, c: *Change) error{Closing}!void {
     c.tracked = true;
     c.node = .{};
@@ -318,23 +313,22 @@ pub fn track(g: *Game, c: *Change) error{Closing}!void {
     return error.Closing;
 }
 
-/// Memory we allocated.
 pub const Held = union(enum) {
     pages: struct { bytes: os.memory.PageSlice, claimed: *mem.claims.Claim },
     data: mem.Placement,
 
-    /// `size` bytes of 0 for `plugin`, near `near` if there's room. 0 is anywhere.
+    /// Zeroed, and near `near` if possible. 0 is anywhere.
     pub fn make(plugin: []const u8, size: usize, near: usize) !Held {
         if (near != 0) {
             const p = try mem.Placement.place(.{ .target = near, .data = size, .owner = plugin });
-            // A cave had padding in it
+            // Caves are padding
             @memset(p.data, 0);
             return .{ .data = p };
         }
         return claimed(plugin, try os.memory.allocAny(size));
     }
 
-    /// The same, at `address`.
+    /// Exactly at `address`.
     pub fn makeAt(plugin: []const u8, size: usize, address: usize) !Held {
         return claimed(plugin, try os.memory.allocAt(address, size) orelse return error.InUse);
     }
@@ -369,7 +363,7 @@ pub const Held = union(enum) {
     }
 };
 
-/// Tracks `h` until it's freed. On an error the caller still owns it.
+/// Until it's freed. On an error the caller still owns `h`.
 pub fn hold(g: *Game, h: Held) error{OutOfMemory}!void {
     g.lock.lock();
     defer g.lock.unlock();
@@ -377,7 +371,7 @@ pub fn hold(g: *Game, h: Held) error{OutOfMemory}!void {
     g.held.putAssumeCapacity(h.start(), h);
 }
 
-/// Keeps room for `n` more, so `holdIn` can't fail.
+/// Reserves space for `n`, so `holdIn` can't fail.
 pub fn room(g: *Game, n: u32) error{OutOfMemory}!void {
     g.lock.lock();
     defer g.lock.unlock();
@@ -385,14 +379,13 @@ pub fn room(g: *Game, n: u32) error{OutOfMemory}!void {
     g.rooms += n;
 }
 
-/// Releases space reserved for `n`.
 pub fn unroom(g: *Game, n: u32) void {
     g.lock.lock();
     defer g.lock.unlock();
     g.rooms -= n;
 }
 
-/// Like `hold`, but uses reserved space.
+/// With space from `room`.
 pub fn holdIn(g: *Game, h: Held) void {
     g.lock.lock();
     defer g.lock.unlock();
@@ -400,14 +393,14 @@ pub fn holdIn(g: *Game, h: Held) void {
     g.held.putAssumeCapacity(h.start(), h);
 }
 
-/// What starts at `address`, the caller's to free.
+/// Stops tracking it. The caller frees it.
 pub fn letGo(g: *Game, address: usize) ?Held {
     g.lock.lock();
     defer g.lock.unlock();
     return if (g.held.fetchRemove(address)) |kv| kv.value else null;
 }
 
-/// Text like `, by example.other` for whose the code at `address` is, or empty.
+/// Like `, by example.other`, for the code at `address`, or empty.
 pub fn holder(address: usize) []const u8 {
     const a = Answers.fresh() catch return "";
     for (mem.claims.found(a, address, mem.insn.max_len) catch return "") |c| {
@@ -416,14 +409,14 @@ pub fn holder(address: usize) []const u8 {
     return "";
 }
 
-/// Text like `, by example.other` for whose claim keeps `g` out, or empty.
+/// Like `, by example.other`, for the claim blocking `g`, or empty.
 pub fn blocker(g: *Game, kind: mem.claims.Kind, address: usize, size: usize) []const u8 {
     const a = Answers.fresh() catch return "";
     const c = (mem.claims.blocker(a, kind, address, size, g.by().who()) catch null) orelse return "";
     return if (c.owner.len == 0) "" else std.fmt.allocPrint(a, ", by {s}", .{c.owner}) catch "";
 }
 
-/// Runs detours as tasks of their plugins'. `fibers` outlives it.
+/// Runs detours as their plugins' tasks. `fibers` must outlive it.
 pub fn runner(fibers: *Fibers) hook.Runner {
     return .{ .ctx = fibers, .run = runDetour };
 }
@@ -444,7 +437,6 @@ fn runDetour(ctx: *anyopaque, owner: ?*const hook.Hook.Owner, arg: *anyopaque, c
     g.tasks.runDetour(c, C.run);
 }
 
-/// A plugin's game, with nothing but it.
 pub const Harness = struct {
     fibers: Fibers,
     runtime: rt.Runtime,
@@ -475,7 +467,7 @@ pub const Harness = struct {
         hook.setRunner(&h.runner);
     }
 
-    /// What `r`, an error union, gave, saying why if it failed.
+    /// Prints the explanation if it failed.
     pub fn get(h: *Harness, r: anytype) !@typeInfo(@TypeOf(r)).error_union.payload {
         return r catch |err| {
             std.debug.print("{t}: {s}\n", .{ err, rt.explanation(h.runtime, err) });
@@ -483,7 +475,6 @@ pub const Harness = struct {
         };
     }
 
-    /// As `get`, for an error code.
     pub fn check(h: *Harness, e: anytype) !void {
         return e catch |err| {
             std.debug.print("{t}: {s}\n", .{ err, rt.explanation(h.runtime, err) });

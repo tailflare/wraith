@@ -1,4 +1,4 @@
-//! The host's plugin, Wraith, for what the host does through the plugin API, like the overlay.
+//! Wraith's own plugin, for what the host does through the API, like the overlay.
 
 const std = @import("std");
 const Plugin = @import("Plugin.zig");
@@ -43,7 +43,7 @@ fn load(host: Plugin.Host) !*Plugin {
     return Plugin.load(host, .{ .id = "", .title = "Wraith", .code = .none, .checked = checked, .problem = .{ a, &why } });
 }
 
-/// Once every other plugin's unloaded, and the overlay's stopped. In a task, or on a thread that may block.
+/// After every other plugin and the overlay. In a task, or on a thread that can block.
 pub fn stop(h: *HostPlugin) void {
     const p = h.plugin orelse return;
     p.lifetime.tasks.runHere(h, struct {

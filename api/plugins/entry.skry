@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// `Failed` is anything else. Log the reason.
+/// Anything. Log the reason.
 error StartError { Failed }
 
 /// The API level, raised for each breaking change. Within a level, only add things, with struct fields and enum values at the end.

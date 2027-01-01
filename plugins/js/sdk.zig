@@ -22,7 +22,7 @@ const Language = struct {
     pub const check = checkFiles;
 };
 
-/// Compiles each file as a module, saying what doesn't. False if any doesn't.
+/// As modules. False if any failed.
 fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
     const c = qjs.c;
     const jrt = c.JS_NewRuntime() orelse return error.OutOfMemory;
@@ -48,7 +48,7 @@ fn checkFiles(a: Allocator, io: std.Io, paths: []const []const u8) !bool {
     return whole;
 }
 
-/// Stands in for what's imported, as only the file itself is compiled.
+/// Stands in for imports, as only the file itself is compiled.
 fn anyModule(ctx: ?*qjs.c.JSContext, name: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*qjs.c.JSModuleDef {
     return qjs.c.JS_NewCModule(ctx, name, struct {
         fn init(_: ?*qjs.c.JSContext, _: ?*qjs.c.JSModuleDef) callconv(.c) c_int {
@@ -57,7 +57,7 @@ fn anyModule(ctx: ?*qjs.c.JSContext, name: [*c]const u8, _: ?*anyopaque) callcon
     }.init);
 }
 
-/// A file's declarations, each namespace's together.
+/// A file's declarations, by namespace.
 const Declarations = struct {
     namespaces: std.array_hash_map.String(std.ArrayList(u8)) = .empty,
 
@@ -76,7 +76,7 @@ const Declarations = struct {
     }
 };
 
-/// `d` as TypeScript declares it, if JS holds it.
+/// Skipped if JS can't hold it.
 fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) Error!void {
     const x = u.decl(d);
     const ns, const leaf = sdk.split(x.name);
@@ -88,13 +88,13 @@ fn declareIn(a: Allocator, u: *const Unit, d: Unit.DeclId, file: *Declarations) 
             const outer, const of = sdk.split(ns);
             try w.method(try file.in(a, outer), of, leaf, x);
         }
-        // Where it is
+        // The function that gives its address
         const addresses = try file.in(a, try std.fmt.allocPrint(a, "{s}.addresses", .{ns}));
         return addresses.print(a, "    function {s}(): number | bigint;\n", .{leaf});
     }
     const text = try w.declText(leaf, x) orelse return;
     try (try file.in(a, ns)).appendSlice(a, text);
-    // `type` is only for TypeScript to know its `T`
+    // `type` only tells TypeScript what `T` is
     if (sdk.isAskedFor(u, d)) try (try file.in(a, x.name)).print(a, "    const name: string;\n    const type: {s} | undefined;\n\n", .{x.name});
     if (try w.givenText(d)) |given| try (try file.in(a, x.name)).appendSlice(a, given);
     if (sdk.isViewed(u, d)) {
@@ -107,15 +107,15 @@ const Writer = struct {
     a: Allocator,
     u: *const Unit,
 
-    /// The generic function this signature is from.
+    /// The generic this signature comes from.
     generic: ?Unit.OfType = null,
 
-    /// Those whose fields are being written, as one can have its own type in it.
+    /// Types being written, as a type can contain itself.
     within: ?*const Within = null,
 
     const Within = struct { decl: Unit.DeclId, up: ?*const Within };
 
-    /// A function to call or static to read.
+    /// A function to call, or a static to read.
     fn gameCode(w: Writer, out: *std.ArrayList(u8), leaf: []const u8, x: *const Unit.Decl) Error!void {
         switch (x.kind) {
             .function => |f| {
@@ -124,14 +124,14 @@ const Writer = struct {
             },
             .static => |s| {
                 try doc(w.a, out, "    ", x.doc);
-                // Null till the game's made it
+                // Null until the game creates it
                 try out.print(w.a, "    let {s}: {s}{s};\n\n", .{ leaf, try w.tsType(s.type), if (s.instance) " | null" else "" });
             },
             else => unreachable,
         }
     }
 
-    /// Type `of`'s function on its views, `view.name(...)`, taking it as `this`.
+    /// `view.name(...)`, with the view as `this`.
     fn method(w: Writer, out: *std.ArrayList(u8), of: []const u8, name: []const u8, x: *const Unit.Decl) Error!void {
         var sig = x.kind.function.signature;
         sig.params = sig.params[1..];
@@ -140,7 +140,7 @@ const Writer = struct {
         try out.print(w.a, "        {s}({s}): {s};\n    }}\n\n", .{ name, try w.paramList(sig, true), try w.resultType(sig) });
     }
 
-    /// `d` as a call's given it, for its namespace, if that takes more than JS reads.
+    /// The `Given` of `d`, if calls accept more than JS reads.
     fn givenText(w: Writer, d: Unit.DeclId) Error!?[]const u8 {
         const a = w.a;
         const x = w.u.decl(d);
@@ -171,7 +171,7 @@ const Writer = struct {
         try out.appendSlice(w.a, "    }\n\n");
     }
 
-    /// Whether `d` has a `Given`: a call takes more than JS reads, or it has functions a script doesn't write.
+    /// Calls accept more than JS reads, or it has functions a script doesn't write.
     fn isLooser(w: Writer, d: Unit.DeclId) Error!bool {
         var at = w.within;
         while (at) |x| : (at = x.up) if (x.decl == d) return false;
@@ -191,7 +191,7 @@ const Writer = struct {
             for (w.u.decls) |f| if (f.kind == .function) {
                 const ns, _ = sdk.split(f.name);
                 if (std.mem.eql(u8, ns, x.name) and sdk.takesThis(w.u, f.kind.function.signature, ns)) return true;
-            };
+            }
         }
         for (c.fields) |f| {
             if (!is_tagged and sdk.isLeftOut(w.u, x, f)) return true;
@@ -204,11 +204,11 @@ const Writer = struct {
         return !std.mem.eql(u8, try w.givenType(t), try w.tsType(t));
     }
 
-    /// A type or constant inside its namespace, or null for what JS doesn't hold.
+    /// Null if JS can't hold it.
     fn declText(w: Writer, leaf: []const u8, x: *const Unit.Decl) Error!?[]const u8 {
         const a = w.a;
         const u = w.u;
-        // Bytes, and promises, are JS's own
+        // JS has its own bytes and promises
         if (std.mem.eql(u8, x.name, "Skry.Blob") or sdk.isPromise(x)) return null;
         var out: std.ArrayList(u8) = .empty;
         try doc(a, &out, "    ", x.doc);
@@ -263,7 +263,7 @@ const Writer = struct {
                 try out.appendSlice(a, " {\n");
                 for (t.functions) |f| {
                     if (f.async_of != null or !sdk.isCallable(f)) continue;
-                    // One that parks is its async version, by its own name
+                    // A function that parks is declared as its async version
                     var m = if (f.async_version) |i| t.functions[i] else f;
                     m.name = f.name;
                     try w.functionDoc(&out, "        ", m.doc, m.signature);
@@ -293,14 +293,14 @@ const Writer = struct {
         try out.appendSlice(w.a, "    }\n\n");
     }
 
-    /// `text`, then the errors a call throws.
+    /// `text`, then the errors the call throws.
     fn functionDoc(w: Writer, out: *std.ArrayList(u8), pad: []const u8, text: ?[]const u8, sig: Unit.Signature) Error!void {
         const set = sdk.errorSet(w.u, sig.ret) orelse return doc(w.a, out, pad, text);
         const fails = try std.fmt.allocPrint(w.a, "Throws a `Wraith.Script.Error` of {s}.", .{try w.tsType(set)});
         try doc(w.a, out, pad, if (text) |t| try std.fmt.allocPrint(w.a, "{s}\n\n{s}", .{ std.mem.trimEnd(u8, t, " \n"), fails }) else fails);
     }
 
-    /// `t` as JS holds it.
+    /// What JS holds for `t`.
     fn tsType(w: Writer, t: Unit.TypeId) Error![]const u8 {
         const a = w.a;
         const u = w.u;
@@ -322,26 +322,26 @@ const Writer = struct {
             .function => |f| std.fmt.allocPrint(a, "({s}) => {s}", .{ try w.paramList(f, false), try w.resultType(f) }),
             .decl => |d| if (u.bigIn(d)) |held| w.tsType(held) else w.declName(d),
             .param => |p| u.decl(p.decl).generics[p.index].name,
-            // Only in attributes and what generated code's written with, which have no types here
+            // Only in attributes and generated code
             .of, .name => unreachable,
         };
     }
 
-    /// A call's result type, or `T` for a generic that returns it.
+    /// `T` for a generic function that returns it.
     fn resultType(w: Writer, sig: Unit.Signature) Error![]const u8 {
         const how = sig.result orelse return w.tsType(sig.ret);
         const t = sdk.lentOf(w.u, sig.params[sig.params.len - 1].type).type;
         return if (how == .optional) std.fmt.allocPrint(w.a, "{s} | null", .{try w.grouped(t)}) else w.tsType(t);
     }
 
-    /// A parameter, a generic's lent `T` as itself.
+    /// A generic's lent `T` stays `T`.
     fn paramType(w: Writer, p: Unit.Param, given: bool) Error![]const u8 {
         if (!p.lent) return if (given) w.givenType(p.type) else w.tsType(p.type);
         const lent = sdk.lentOf(w.u, p.type);
         return if (lent.can_be_null) std.fmt.allocPrint(w.a, "{s} | null", .{try w.grouped(lent.type)}) else w.tsType(lent.type);
     }
 
-    /// `t` as a call's given it: more than JS is ever handed back.
+    /// What a call accepts for `t`, which can be wider than `tsType`.
     fn givenType(w: Writer, t: Unit.TypeId) Error![]const u8 {
         const a = w.a;
         const u = w.u;
@@ -353,7 +353,7 @@ const Writer = struct {
             .array => |x| std.fmt.allocPrint(a, "{s}[]", .{try grouping(a, try w.givenType(x.child))}),
             .error_union => |eu| w.givenType(eu.payload),
             .pointer => |p| if (sdk.pointee(u, p.child)) |d| w.givenDecl(d) else w.tsType(t),
-            // JS's own, which gives what it returns
+            // A JS function, so its result is given to us
             .function => |f| if (f.result != null) w.tsType(t) else std.fmt.allocPrint(a, "({s}) => {s}", .{ try w.paramList(f, false), try w.givenType(f.ret) }),
             // A script's own needs no `drop`
             .decl => |d| if (sdk.isOwned(u, t)) std.fmt.allocPrint(a, "Wraith.Script.Given<{s}>", .{try w.tsType(t)}) else w.givenDecl(d),
@@ -376,7 +376,7 @@ const Writer = struct {
         return std.fmt.allocPrint(w.a, "{s}.Given{s}", .{ name[0..generic], name[generic..] });
     }
 
-    /// A declaration by its full name, an instance with its arguments.
+    /// With arguments if it's an instance.
     fn declName(w: Writer, d: Unit.DeclId) Error![]const u8 {
         const a = w.a;
         const x = w.u.decl(d);
@@ -396,7 +396,7 @@ const Writer = struct {
         return out.items;
     }
 
-    /// In parentheses when `[]` would bind to only part of it.
+    /// In parentheses if `[]` would bind to only part of it.
     fn grouped(w: Writer, t: Unit.TypeId) Error![]const u8 {
         return grouping(w.a, try w.tsType(t));
     }
@@ -406,7 +406,7 @@ const Writer = struct {
         return std.fmt.allocPrint(a, "({s})", .{text});
     }
 
-    /// The parameters of a function JS calls if `given`, else of one that's called with them.
+    /// `given` for a function JS calls, not one it implements.
     fn paramList(w: Writer, sig: Unit.Signature, given: bool) Error![]const u8 {
         const a = w.a;
         const needed = if (given) sdk.needed(w.u, sig) else sdk.paramsOf(sig).len;
@@ -421,7 +421,7 @@ const Writer = struct {
     }
 };
 
-/// A generic's parameters, like `<K, V>`, empty if it has none, null if one is a number.
+/// Like `<K, V>`. Empty if it has none, null if one is a number.
 fn params(a: Allocator, x: Unit.Decl) Error!?[]const u8 {
     if (x.generics.len == 0) return "";
     var out: std.ArrayList(u8) = .empty;
@@ -437,7 +437,6 @@ fn params(a: Allocator, x: Unit.Decl) Error!?[]const u8 {
 
 const reserved = [_][]const u8{ "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield", "await", "arguments", "eval" };
 
-/// Nothing can be declared by it.
 fn isReserved(name: []const u8) bool {
     for (reserved) |k| if (std.mem.eql(u8, k, name)) return true;
     return false;
@@ -529,7 +528,7 @@ const tests = struct {
             "        give<T>(T: Wraith.Script.Trait<T>, it: Wraith.Script.Given<T>): void;\n        take<T>(T: Wraith.Script.Trait<T>): T | null;\n",
             "declare namespace T.Mover {\n    const name: string;\n    const type: T.Mover | undefined;\n}\n",
         });
-        // Skry's own, once, in their own file
+        // Skry's types go in their own file, once
         try sdk.expectParts(skry_text, &.{ "    interface Map<K, V> {\n        entries: Skry.Entry<K, V>[];\n    }\n", "        [Symbol.dispose](): void;\n" });
         for ([_][]const u8{ "Blob", "Promise", "Done", "Big" }) |n| try std.testing.expectEqual(null, std.mem.indexOf(u8, skry_text, try std.fmt.allocPrint(a, "interface {s}", .{n})));
     }

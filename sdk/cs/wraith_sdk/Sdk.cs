@@ -15,13 +15,13 @@ public static unsafe class Sdk
 {
     static Tasks tasks;
 
-    /// Posts to the plugin's tasks. Set while the plugin runs, so awaits come back to them.
+    /// Posts to the plugin's tasks. Set while the plugin runs, so awaits return to them.
     public static readonly SynchronizationContext Context = new TasksContext();
 
     /// Runs `Task`s on the plugin's tasks, for `Task.Factory.StartNew`.
     public static readonly TaskScheduler Scheduler = new TasksScheduler();
 
-    /// `plugin`, with its tasks given to the SDK as it starts.
+    /// `plugin`, giving its tasks to the SDK as it starts.
     public static IPluginMain Plugin(IPluginMain plugin) => new Started(plugin);
 
     static Tasks Tasks => tasks.IsNull ? throw new InvalidOperationException("the plugin hasn't started") : tasks;
@@ -78,7 +78,7 @@ public static unsafe class Sdk
         protected override IEnumerable<Task>? GetScheduledTasks() => null;
     }
 
-    /// A lock over `Tasks.lock`, which suspends a task while another has it.
+    /// A lock that suspends a task while another holds it.
     public sealed class Lock
     {
         // On the pinned heap, so it never moves
@@ -86,7 +86,7 @@ public static unsafe class Sdk
 
         global::Wraith.Lock* At => (global::Wraith.Lock*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(word));
 
-        /// Suspends till it has it. Dispose what it gives to unlock.
+        /// Suspends until it's free. Dispose the result to unlock.
         public Task<Held> LockAsync() => Tasks.@lock(At, false).ContinueWith(_ => new Held(this), TaskContinuationOptions.ExecuteSynchronously);
 
         public bool TryLock(out Held held)

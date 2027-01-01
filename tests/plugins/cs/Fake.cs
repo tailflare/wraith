@@ -1,4 +1,4 @@
-// A test plugin using only its generated code. Logs when it starts, draws and stops, and from a task.
+// A test plugin using only its generated code.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -37,7 +37,7 @@ sealed class Fake : IPluginMain
         done.Set();
     }
 
-    /// A task: uses some memory, timed, with a collection walking its stack.
+    /// A task: uses some memory, timed, while a collection walks its stack.
     unsafe void Work()
     {
         var scope = wraith.scope("work"u8);
@@ -50,7 +50,7 @@ sealed class Fake : IPluginMain
         scope.leave(entered);
     }
 
-    /// Leaves its context and bindings for unloading to clean up.
+    /// Left for unloading to clean up.
     void Bind()
     {
         var input = wraith.input();
@@ -63,7 +63,7 @@ sealed class Fake : IPluginMain
         context.enable(true);
     }
 
-    /// A window, hidden. One's left for its unloading to end.
+    /// One hidden window is left for unloading to close.
     bool Opened()
     {
         var windows = wraith.windows();
@@ -77,7 +77,7 @@ sealed class Fake : IPluginMain
 
     static readonly Detour<Example.Get> hooked = new(), left = new();
 
-    /// Tests that `At` locations are found, by name too, or missing. Same for the game's C#
+    /// Finds `At` locations, by name too, and a missing one. Same for the game's C#
     unsafe bool found()
     {
         wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
@@ -93,7 +93,7 @@ sealed class Fake : IPluginMain
         }
     }
 
-    /// Tests that settings start with their defaults, then change and notify. Resets them, as other plugins depend on it.
+    /// Settings start as declared, then change and notify. Resets them for other plugins.
     unsafe bool Saves()
     {
         var look = wraith.settings().of<Example.Look>();
@@ -111,7 +111,6 @@ sealed class Fake : IPluginMain
         return right;
     }
 
-    /// Writes a function, then patches and hooks it.
     unsafe bool change()
     {
         var code = wraith.code();
@@ -123,7 +122,7 @@ sealed class Fake : IPluginMain
         if (function() != 2) return false;
         patch.Dispose();
 
-        // In place of `mov eax, 1`
+        // Replaces `mov eax, 1`
         var hooks = wraith.hooks();
         var mid = hooks.mid(written, cpu =>
         {
@@ -137,7 +136,7 @@ sealed class Fake : IPluginMain
         var right = function() == 42;
         hooked.hook.Dispose();
         mid.Dispose();
-        // Left for its unloading to take out
+        // Left for unloading to remove
         hooks.add(function, () => left.original() + 2, left, new());
         return right;
     }
@@ -171,7 +170,7 @@ sealed class Drawing(Api wraith) : IRenderer
 
     public void Dispose() { }
 
-    /// Has work run in two phases of a frame, waiting for each.
+    /// In two phases of a frame, waiting for each.
     async void Hop()
     {
         var phases = wraith.phases();
@@ -189,7 +188,7 @@ sealed class Drawing(Api wraith) : IRenderer
         wraith.log().write(Level.info, right ? "hopped"u8 : "hopped wrong"u8);
     }
 
-    /// On the game's frames, once for each device, then hops from one with none.
+    /// On the game's frames, once per device. A frame without one starts `Hop`.
     public void Draw()
     {
         if (drew)

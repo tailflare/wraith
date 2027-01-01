@@ -1,5 +1,3 @@
-//! A plugin's `Wraith.Types`.
-
 const std = @import("std");
 const wraith = @import("wraith");
 const rt = @import("skry_rt_zig");
@@ -51,7 +49,7 @@ pub fn offer(p: *PluginTypes, source: W.TypeSource) W.TypeOffer {
     return .from(Offer.create(p, source) catch return .none);
 }
 
-/// A source it offers, its `Things`' to end.
+/// A source it offers, ended by its `Things`.
 const Offer = struct {
     thing: Things.Thing,
     types: *Types,

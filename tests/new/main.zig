@@ -1,4 +1,4 @@
-//! `zig build test-new`: makes a project with `wraith new` for each language and build, then builds it.
+//! `zig build test-new`: makes and builds a `wraith new` project for each language and build.
 
 const std = @import("std");
 
@@ -45,7 +45,7 @@ pub fn main(init: std.process.Init) !u8 {
     return 1;
 }
 
-/// Runs `argv`, printing its output only if it fails.
+/// Only prints its output if it fails.
 fn ran(a: std.mem.Allocator, io: std.Io, name: []const u8, argv: []const []const u8) !bool {
     const r = try std.process.run(a, io, .{ .argv = argv });
     if (r.term == .exited and r.term.exited == 0) return true;

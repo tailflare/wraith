@@ -25,13 +25,11 @@ lock: os.sync.Mutex = .{},
 all: std.ArrayList(*ScriptFile) = .empty,
 uses: Uses = .{},
 
-/// How many times any has been run.
 runs: u64 = 0,
 
-/// The project's that have code or tweaks in Skry, sorted.
+/// The project's files with code or tweaks in Skry, sorted.
 runnable: std.ArrayList([]const u8) = .empty,
 
-/// No more of the project's are run.
 closed: bool = false,
 
 changed: os.atomic.Value(u32) = .init(0),
@@ -45,7 +43,7 @@ pub fn deinit(s: *ScriptFiles) void {
     s.runnable.deinit(gpa);
 }
 
-/// Whether the file at `path` has anything to run. False can't fail.
+/// Can't fail if `runs` is false.
 pub fn setRunnable(s: *ScriptFiles, path: []const u8, runs: bool) error{OutOfMemory}!void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -68,7 +66,7 @@ fn fibers(s: *ScriptFiles) *Fibers {
     return s.plugins.host.fibers;
 }
 
-/// Something `list` or `listRunnable` has did.
+/// `list` or `listRunnable` changed.
 pub fn moved(s: *ScriptFiles) void {
     _ = s.changed.fetchAdd(1, .release);
     s.fibers().futexWake(&s.changed.raw, std.math.maxInt(u32));
@@ -79,7 +77,7 @@ pub fn wait(s: *ScriptFiles, seen: u32, cancelable: bool) std.Io.Cancelable!void
     return s.fibers().futexWait(&s.changed.raw, seen, cancelable, null);
 }
 
-/// Parks until it has started or had nothing to start. Returns whether it worked.
+/// Until it started or had nothing to start. Returns whether it worked.
 pub fn awaitStart(s: *ScriptFiles, key: []const u8) std.Io.Cancelable!bool {
     while (true) {
         const seen = s.changed.load(.acquire);
@@ -94,7 +92,7 @@ pub fn awaitStart(s: *ScriptFiles, key: []const u8) std.Io.Cancelable!bool {
     }
 }
 
-/// What the first thing wrong with it is, with where, in `a`.
+/// The first problem and where it is, in `a`.
 pub fn whyOf(s: *ScriptFiles, a: std.mem.Allocator, key: []const u8) error{OutOfMemory}![]const u8 {
     s.lock.lock();
     defer s.lock.unlock();
@@ -104,7 +102,7 @@ pub fn whyOf(s: *ScriptFiles, a: std.mem.Allocator, key: []const u8) error{OutOf
     return if (p.line > 0) std.fmt.allocPrint(a, "{s}:{d}: {s}", .{ p.file, p.line, p.message }) else std.fmt.allocPrint(a, "{s}: {s}", .{ p.file, p.message });
 }
 
-/// Stops all of a plugin's files and tweaks for good, newest first. Parks until they're gone.
+/// For good, newest first. Parks until they're gone.
 pub fn endAll(s: *ScriptFiles, id: []const u8) void {
     s.close(id);
     s.tweaks().undefineAll(id);
@@ -155,7 +153,7 @@ pub fn run(s: *ScriptFiles, path: []const u8) error{OutOfMemory}!void {
     try s.start(f);
 }
 
-/// Runs the project's that failed again, as what they needed may be here now.
+/// The project's failed files, as what they needed may be here now.
 pub fn retry(s: *ScriptFiles) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -194,15 +192,14 @@ pub fn made(s: *ScriptFiles, path: []const u8) error{OutOfMemory}!*ScriptFile {
     return f;
 }
 
-/// Starts its task if there isn't one. Call with the lock held.
+/// If there isn't one. Call under the lock.
 pub fn start(s: *ScriptFiles, f: *ScriptFile) error{OutOfMemory}!void {
     if (f.busy) return f.ring();
-    // Its last has only to return
+    // The last task has only to return
     f.task.start(s.plugins.host.fibers, f, ScriptFile.run) catch return error.OutOfMemory;
     f.busy = true;
 }
 
-/// Turns its tweaks off too.
 pub fn stop(s: *ScriptFiles, path: []const u8) void {
     if (s.tweaks().has(path)) s.tweaks().allOff(path);
     s.lock.lock();
@@ -210,7 +207,7 @@ pub fn stop(s: *ScriptFiles, path: []const u8) void {
     s.end(s.named(path) orelse return);
 }
 
-/// The project's file at `path` is gone or replaced, so what ran of it ends, then starts again on what's there.
+/// The file is gone or replaced. Ends it, then starts what's there now.
 pub fn left(s: *ScriptFiles, path: []const u8) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -230,22 +227,21 @@ fn close(s: *ScriptFiles, id: []const u8) void {
     if (std.mem.eql(u8, id, ScriptFile.Place.project)) s.closed = true;
     for (s.all.items) |f| if (std.mem.eql(u8, f.place.plugin, id)) {
         f.closing = true;
-    };
+    }
 }
 
-/// It ends, if it's running. Under the lock.
+/// Call under the lock.
 pub fn end(s: *ScriptFiles, f: *ScriptFile) void {
     f.again = false;
     f.woken = false;
     f.is_on = false;
     f.told = true;
-    // One that failed is forgotten
     f.state = .starting;
     s.moved();
     f.ring();
 }
 
-/// Restarts it, or ends it if it isn't wanted by then. Call with the lock held.
+/// Ends it instead if it isn't wanted by then. Call under the lock.
 pub fn again(s: *ScriptFiles, f: *ScriptFile) void {
     f.again = true;
     f.told = true;
@@ -255,7 +251,7 @@ pub fn again(s: *ScriptFiles, f: *ScriptFile) void {
     f.ring();
 }
 
-/// It ends, as the one at `path`, which it uses, failed. Under the lock.
+/// It uses the file at `path`, which failed. Call under the lock.
 pub fn fail(s: *ScriptFiles, f: *ScriptFile, path: []const u8) void {
     if (f.broken.len > 0) return;
     f.broken = f.said.allocator().dupe(u8, path) catch return s.again(f);
@@ -268,9 +264,9 @@ pub fn named(s: *ScriptFiles, path: []const u8) ?*ScriptFile {
     return null;
 }
 
-/// For its task: whether to run it. If so, clears its last problem.
+/// For its task: whether to run. If so, clears its last problem.
 pub fn next(s: *ScriptFiles, f: *ScriptFile) bool {
-    // Woken as its tweaks went, it has nothing to run
+    // Nothing to run, if woken by its tweaks going
     const any = s.tweaks().has(f.key);
     s.lock.lock();
     defer s.lock.unlock();
@@ -302,7 +298,7 @@ pub fn set(s: *ScriptFiles, f: *ScriptFile, state: W.ScriptFileState) void {
     s.moved();
 }
 
-/// For its task: starts a check. False if it should stop instead.
+/// For its task. False if it should stop instead.
 pub fn look(s: *ScriptFiles, f: *ScriptFile) bool {
     s.lock.lock();
     defer s.lock.unlock();
@@ -310,14 +306,14 @@ pub fn look(s: *ScriptFiles, f: *ScriptFile) bool {
     return !f.told;
 }
 
-/// What runs their languages may have come or be going.
+/// A language's plugin may have come or be going.
 pub fn ringAll(s: *ScriptFiles) void {
     s.lock.lock();
     defer s.lock.unlock();
     for (s.all.items) |f| if (f.busy) f.ring();
 }
 
-/// For its task: its file has changed, so it ends and runs again.
+/// For its task, as the file changed.
 pub fn renew(s: *ScriptFiles, f: *ScriptFile) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -330,7 +326,7 @@ pub fn setFamily(s: *ScriptFiles, f: *ScriptFile, in_family: bool) void {
     f.in_family = in_family;
 }
 
-/// The chosen game of a family changed, so restarts running files that use one.
+/// Restarts files for a family of games, as the chosen game changed.
 pub fn retarget(s: *ScriptFiles) void {
     s.lock.lock();
     defer s.lock.unlock();
@@ -342,7 +338,7 @@ pub fn retarget(s: *ScriptFiles) void {
     }
 }
 
-/// The project's with something to run, in `a`.
+/// The project's, in `a`.
 pub fn listRunnable(s: *ScriptFiles, a: std.mem.Allocator) error{OutOfMemory}![]const skry.String {
     var out: std.ArrayList(skry.String) = .empty;
     for (try s.plugins.host.player.project.list(a, "", "")) |path| if (!folders.isSkry(path) and s.plugins.runs(folders.languageOf(path))) try out.append(a, .from(path));
@@ -352,7 +348,7 @@ pub fn listRunnable(s: *ScriptFiles, a: std.mem.Allocator) error{OutOfMemory}![]
     return out.items;
 }
 
-/// The project's that are running or failed, in `a`.
+/// The project's running or failed files, in `a`.
 pub fn list(s: *ScriptFiles, a: std.mem.Allocator) error{OutOfMemory}![]const W.ScriptFile {
     s.lock.lock();
     defer s.lock.unlock();

@@ -1,4 +1,4 @@
-//! Shared by the tools that make script types, like `wraith-lua-sdk.exe`. Writes a file for each library, with the language `L` writing the declarations.
+//! Shared by the tools that make script types, like `wraith-lua-sdk.exe`. Writes a file per library, with `L` writing the declarations.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -39,7 +39,7 @@ pub fn main(comptime L: type, init: std.process.Init) !u8 {
             else => (try checked(a, io, .{ .given = l.name }, libraries.items) orelse return 1)[0],
         };
         try files.add(unit, try lang.library.fileName(a, l.name));
-    };
+    }
     for (inputs.items) |path| {
         if (std.mem.endsWith(u8, path, ".json")) {
             var problem: []const u8 = "";
@@ -72,7 +72,7 @@ fn usage(comptime L: type) u8 {
     return 2;
 }
 
-/// Parses and checks `root`, as scripts see it, with its name. Null after printing why.
+/// As scripts see it. Null after printing why.
 fn checked(a: Allocator, io: std.Io, root: lang.library.Root, libraries: []const lang.library.Given) !?struct { *const Unit, []const u8 } {
     var problem: []const u8 = "";
     const loaded = lang.library.load(a, a, io, std.Io.Dir.cwd(), root, libraries, &problem) catch |err| {
@@ -100,13 +100,13 @@ fn readSkb(a: Allocator, io: std.Io, path: []const u8) !?*const Unit {
     return unit;
 }
 
-/// The files of types, by name: one for each library, and `stem`'s for what the unit declares.
+/// One for each library, and `stem` for what the unit itself declares.
 pub fn Files(comptime L: type) type {
     return struct {
         a: Allocator,
         names: std.array_hash_map.String(L.File) = .empty,
 
-        /// Full names written already, as libraries come with every unit using them.
+        /// Full names written already, as units repeat the libraries they use.
         written: std.hash_map.String(void) = .empty,
 
         const Self = @This();
@@ -115,10 +115,10 @@ pub fn Files(comptime L: type) type {
             const whole = try fs.a.create(Unit);
             whole.* = (try lang.inherited(fs.a, given)).*;
             const decls = try fs.a.dupe(Unit.Decl, whole.decls);
-            // An inherited function takes and gives what its base's does
+            // An inherited function has its base's signature
             for (decls) |*x| if (x.kind == .function) if (x.kind.function.base) |b| {
                 x.kind.function.signature = whole.decl(b).kind.function.signature;
-            };
+            }
             whole.decls = decls;
             const u: *const Unit = whole;
             for (u.decls, 0..) |x, i| {
@@ -141,13 +141,12 @@ pub fn split(name: []const u8) struct { []const u8, []const u8 } {
     return .{ name[0..dot], name[dot + 1 ..] };
 }
 
-/// Whether `sig` is a function of type `on`, which its views take as `this`.
+/// `sig` takes a `this` of type `on`.
 pub fn takesThis(u: *const Unit, sig: Unit.Signature, on: []const u8) bool {
     const d = u.find(on) orelse return false;
     return isViewed(u, d) and sig.params.len > 0 and std.mem.eql(u8, sig.params[0].name, "this");
 }
 
-/// Whether `d` is one a script views memory as.
 pub fn isViewed(u: *const Unit, d: Unit.DeclId) bool {
     const x = u.decl(d);
     if (x.generics.len > 0 or u.bigIn(d) != null) return false;
@@ -159,7 +158,7 @@ pub fn isViewed(u: *const Unit, d: Unit.DeclId) bool {
     };
 }
 
-/// Whether `d` is what an opaque's field is made of. Its views have the field itself.
+/// `d` implements an opaque's field, which views have as the field.
 pub fn isOfField(u: *const Unit, d: Unit.DeclId) bool {
     return switch (u.decl(d).kind) {
         .function => |f| f.found == .field,
@@ -170,7 +169,7 @@ pub fn isOfField(u: *const Unit, d: Unit.DeclId) bool {
 
 pub const OpaqueField = struct { name: []const u8, doc: ?[]const u8, type: Unit.TypeId };
 
-/// The fields of opaque `d`, its bases' too, in `a`.
+/// Includes its bases, in `a`.
 pub fn fieldsOfOpaque(a: Allocator, u: *const Unit, d: Unit.DeclId) Error![]const OpaqueField {
     var out: std.ArrayList(OpaqueField) = .empty;
     var at: ?Unit.DeclId = d;
@@ -178,11 +177,11 @@ pub fn fieldsOfOpaque(a: Allocator, u: *const Unit, d: Unit.DeclId) Error![]cons
         if (x.kind != .function or x.kind.function.found != .field or x.kind.function.found.field.does == .sets) continue;
         const ns, const leaf = split(x.name);
         if (x.kind.function.base == null and std.mem.eql(u8, ns, u.decl(t).name)) try out.append(a, .{ .name = leaf, .doc = x.doc, .type = x.kind.function.signature.ret });
-    };
+    }
     return out.items;
 }
 
-/// What a pointer is to a script: a view or object of a declaration, or null for an address.
+/// A view or object of this declaration, or an address if null.
 pub fn pointee(u: *const Unit, child: Unit.TypeId) ?Unit.DeclId {
     const d = switch (u.resolved(child)) {
         .decl => |d| d,
@@ -196,7 +195,7 @@ fn isNative(u: *const Unit, d: Unit.DeclId) bool {
     return k == .trait and k.trait.dispatch != .object;
 }
 
-/// Whether `t` is a Skry trait with a `drop`, which scripts' objects don't need.
+/// Has a `drop`, which scripts' own objects can leave out.
 pub fn isOwned(u: *const Unit, t: Unit.TypeId) bool {
     const x = switch (u.resolved(t)) {
         .decl => |d| u.decl(d),
@@ -208,14 +207,14 @@ pub fn isOwned(u: *const Unit, t: Unit.TypeId) bool {
     return false;
 }
 
-/// Whether scripts can leave some of a trait's functions out, as they have defaults.
+/// Some functions have defaults, which scripts can leave out.
 pub fn hasDefaults(x: *const Unit.Decl) bool {
     if (x.kind != .trait) return false;
     for (x.kind.trait.functions) |m| if (m.default != null) return true;
     return false;
 }
 
-/// Whether scripts can use it. Not yet supported for ones found by their namespace's loader.
+/// Scripts can use it. Not supported yet if found by its namespace's loader.
 pub fn isFound(u: *const Unit, d: Unit.DeclId) bool {
     return switch (u.decl(d).kind) {
         .function => |f| f.found != .table and f.found != .entry and !f.signature.variadic,
@@ -224,7 +223,7 @@ pub fn isFound(u: *const Unit, d: Unit.DeclId) bool {
     };
 }
 
-/// The error set a call's result fails with, through its promise, if it has one.
+/// Directly or through its promise.
 pub fn errorSet(u: *const Unit, ret: Unit.TypeId) ?Unit.TypeId {
     var t = ret;
     if (promised(u, t)) |inner| t = inner orelse return null;
@@ -247,30 +246,29 @@ pub fn promised(u: *const Unit, t: Unit.TypeId) ??Unit.TypeId {
     return i.args[0].type;
 }
 
-/// Skry's promises, which become the language's.
+/// Becomes the language's own.
 pub fn isPromise(x: *const Unit.Decl) bool {
     return std.mem.eql(u8, x.name, "Skry.Promise") or std.mem.eql(u8, x.name, "Skry.Done");
 }
 
-/// Whether a slice of it is bytes.
 pub fn isByte(u: *const Unit, child: Unit.TypeId) bool {
     const c = u.resolved(child);
     return c == .int and c.int.bits == 8 and !c.int.signed;
 }
 
-/// Whether a field can be left out: it has a default, is optional, or is only on some variants.
+/// True with a default, if optional, or if only on some variants.
 pub fn isLeftOut(u: *const Unit, x: *const Unit.Decl, f: Unit.Field) bool {
     return f.default != null or (f.type != null and u.resolved(f.type.?) == .optional) or f.only.count() < x.only.count();
 }
 
-/// How many of `sig`'s parameters are required. The rest can be null.
+/// The rest can be null.
 pub fn needed(u: *const Unit, sig: Unit.Signature) usize {
     var n = paramsOf(sig).len;
     while (n > 0 and u.resolved(sig.params[n - 1].type) == .optional) n -= 1;
     return n;
 }
 
-/// `sig`'s parameters as a script sees them, without the result pointer.
+/// Without the result pointer.
 pub fn paramsOf(sig: Unit.Signature) []const Unit.Param {
     return sig.params[0 .. sig.params.len - @intFromBool(sig.result != null)];
 }
@@ -284,12 +282,12 @@ pub fn lentOf(u: *const Unit, t: Unit.TypeId) struct { type: Unit.TypeId, can_be
     };
 }
 
-/// Whether scripts can call it. Not if it asks for more than one type.
+/// False with more than one type, which scripts can't do.
 pub fn isCallable(m: Unit.Trait.Method) bool {
     return m.generics.len <= 1;
 }
 
-/// Whether a generic function can be asked for trait `d`, whose name is then a value. Not Skry's traits.
+/// Generics can take `d`, so its name is a value. Never for Skry's own traits.
 pub fn isAskedFor(u: *const Unit, d: Unit.DeclId) bool {
     const x = u.decl(d);
     return x.kind == .trait and x.generics.len == 0 and x.instance == null and x.kind.trait.dispatch == .object and !u.isSkry(d);
@@ -304,7 +302,7 @@ pub fn genericName(a: Allocator, d: *const Unit.Decl, of: ?Unit.OfType) Error!?[
     return null;
 }
 
-/// `name`, with `_` after it if it's one of `reserved`.
+/// Adds a `_` if it's one of `reserved`.
 pub fn unreserved(a: Allocator, name: []const u8, reserved: []const []const u8) Error![]const u8 {
     for (reserved) |k| if (std.mem.eql(u8, k, name)) return std.fmt.allocPrint(a, "{s}_", .{name});
     return name;
@@ -323,10 +321,9 @@ pub fn testFiles(comptime L: type, a: Allocator, source: []const u8) !Files(L) {
     return files;
 }
 
-/// That each of `parts` is in `text`.
 pub fn expectParts(text: []const u8, parts: []const []const u8) !void {
     for (parts) |part| if (std.mem.indexOf(u8, text, part) == null) {
         std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, text });
         return error.TestUnexpectedResult;
-    };
+    }
 }

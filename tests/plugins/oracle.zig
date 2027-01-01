@@ -1,4 +1,4 @@
-//! Implements `Oracle` from `skry/oracle.skry` as a DLL, so calls work like game code.
+//! `skry/oracle.skry`'s `Oracle` as a DLL, so calls work like game code.
 
 const std = @import("std");
 const V = @import("wraith").Skry;
@@ -148,7 +148,7 @@ fn haunt(g: *O.Ghost, by: i32) callconv(skry.thiscall) i32 {
     return g.hp;
 }
 
-/// As MSVC does, its struct goes through a pointer after the object.
+/// As in MSVC, the struct goes through a pointer after the object.
 fn ghostAt(g: *O.Ghost, out: *O.Place, scale: f32) callconv(skry.thiscall) *O.Place {
     out.* = .{ .x = scale, .y = 2 * scale, .z = @floatFromInt(g.hp) };
     return out;

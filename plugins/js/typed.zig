@@ -1,4 +1,4 @@
-//! Code typed for a script: runs it as global code, including `await`, and looks into JS values.
+//! Runs typed code as global code, including `await`, and looks into JS values.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -18,7 +18,7 @@ const Known = values.S.Names.Known;
 pub const separators = ".";
 pub const keywords: []const []const u8 = &.{ "async", "await", "break", "case", "catch", "class", "const", "continue", "default", "delete", "do", "else", "extends", "false", "finally", "for", "function", "if", "in", "instanceof", "let", "new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "yield" };
 
-/// They're in the order they were put there.
+/// JS has insertion order.
 pub const unordered = false;
 
 const name = "console";
@@ -40,7 +40,7 @@ pub fn evaluate(cx: *Call, code: []const u8) Fail!script.Outcome(Value) {
         return .{ .raised = qjs.thrownText(ctx, thrown, cx.scratch, true) };
     }
     defer c.JS_FreeValue(ctx, promise);
-    // What it throws is told here, not logged
+    // Returned here, not logged
     c.JS_PromiseMarkAsHandled(ctx, promise);
     if (!e.settled(promise)) return .{ .raised = "cancelled" };
     const result = c.JS_PromiseResult(ctx, promise);
@@ -51,7 +51,7 @@ pub fn evaluate(cx: *Call, code: []const u8) Fail!script.Outcome(Value) {
     return .{ .gave = try cx.scratch.dupe(Value, &.{value}) };
 }
 
-/// What starts like a block's an object if it can be, else null.
+/// Code starting with `{`, read as an object instead of a block.
 fn asObject(a: std.mem.Allocator, code: []const u8) error{OutOfMemory}!?[]const u8 {
     if (!std.mem.startsWith(u8, std.mem.trimStart(u8, code, " \t\r\n"), "{")) return null;
     return try std.mem.concat(a, u8, &.{ "(", code, "\n)" });
@@ -63,7 +63,7 @@ pub fn isComplete(core: *Core, code: []const u8) bool {
     defer c.JS_FreeRuntime(jrt);
     const ctx = c.JS_NewContextRaw(jrt) orelse return true;
     defer c.JS_FreeContext(ctx);
-    // Nothing compiles without both
+    // Nothing compiles without these two
     _ = c.JS_AddIntrinsicBaseObjects(ctx);
     _ = c.JS_AddIntrinsicEval(ctx);
     var arena: std.heap.ArenaAllocator = .init(core.gpa);
@@ -108,7 +108,7 @@ pub fn hasMore(ctx: Context, v: Value) bool {
     return c.JS_IsArray(v) or values.Lang.isRecord(ctx, v);
 }
 
-/// Text as JSON, an error's message, arrays by how many they have, and objects as JSON if they can be.
+/// Strings and objects as JSON, errors by message, arrays by length.
 pub fn described(cx: *Call, v: Value) Fail![]const u8 {
     const ctx = cx.on;
     const a = cx.scratch;
@@ -124,7 +124,7 @@ pub fn described(cx: *Call, v: Value) Fail![]const u8 {
     return qjs.textOf(ctx, v, a);
 }
 
-/// Each of `v`'s own properties, by `to.add`.
+/// Its own properties.
 pub fn eachIn(cx: *Call, v: Value, to: anytype) Fail!void {
     const ctx = cx.on;
     const is_array = c.JS_IsArray(v);
@@ -142,11 +142,10 @@ pub fn eachIn(cx: *Call, v: Value, to: anytype) Fail!void {
     }
 }
 
-/// An object's own keys.
 const Keys = struct {
     ctx: Context,
 
-    /// Called when it's freed.
+    /// Freed by QuickJS.
     tab: [*c]c.JSPropertyEnum,
 
     all: []const c.JSPropertyEnum,
@@ -176,13 +175,13 @@ pub fn global(ctx: Context) Value {
     return c.JS_GetGlobalObject(ctx);
 }
 
-/// `next`, in place of `at`.
+/// Frees `at`.
 pub fn replaced(ctx: Context, at: Value, next: Value) Value {
     c.JS_FreeValue(ctx, at);
     return next;
 }
 
-/// `o`'s `key`, or its prototype's, with no getter run.
+/// `o[key]`, or its prototypes', without running getters.
 pub fn rawIn(cx: *Call, o: Value, key: []const u8) Fail!?Value {
     const ctx = cx.on;
     if (!isPlain(o) or !isName(key)) return null;
@@ -204,7 +203,7 @@ pub fn rawIn(cx: *Call, o: Value, key: []const u8) Fail!?Value {
     const all = global(ctx);
     defer c.JS_FreeValue(ctx, all);
     if (qjs.pointer(all) != qjs.pointer(o)) return null;
-    // `let` and `const` variables aren't in any object, so read them by name
+    // `let` and `const` aren't in any object, so evaluate the name
     const v = qjs.got(ctx, try Engine.from(ctx).evaluate(cx.scratch, name, key, 0));
     return if (c.JS_IsUndefined(v)) null else v;
 }
@@ -225,7 +224,7 @@ pub fn namesIn(cx: *Call, o: Value, _: bool, names: *std.ArrayList([]const u8)) 
     }
 }
 
-/// An object that runs no code when its contents are read.
+/// Reading it runs no code.
 fn isPlain(v: Value) bool {
     return c.JS_IsObject(v) and !c.JS_IsProxy(v);
 }

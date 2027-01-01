@@ -1,4 +1,4 @@
-//! What a function takes and gives as text, for `Types.call`.
+//! A function's arguments and result as text, for `Types.call`.
 
 const std = @import("std");
 const dyn = @import("skry_dyn");
@@ -8,10 +8,10 @@ const Names = @import("../game/Names.zig");
 const Value = dyn.Value;
 const Allocator = std.mem.Allocator;
 
-/// Where location text is looked for.
+/// Where to look up locations in text.
 pub const Places = struct { names: *Names, owner: *const Names.Owner };
 
-/// `OutOfMemory` aside, `why` says more.
+/// `why` explains all but `OutOfMemory`.
 pub const Error = error{ OutOfMemory, Unsupported };
 
 /// Parses `text` into zeroed `x`. Anything it points to is in `a`.
@@ -97,7 +97,7 @@ fn kindName(x: Value) []const u8 {
     };
 }
 
-/// What the game gave, its texts read into `a` on the way. Nothing it points to is trusted to be there.
+/// `x`, which the game returned. Text it points to is read in `a`, and anything may be unreadable.
 pub fn write(a: Allocator, w: *std.Io.Writer, x: Value, names: *Names) error{ WriteFailed, OutOfMemory }!void {
     writeValue(a, w, x, names) catch |err| switch (err) {
         error.WriteFailed, error.OutOfMemory => |e| return e,
@@ -198,7 +198,7 @@ fn textAt(a: Allocator, at: u64, len: ?u64, size: usize) ![]u8 {
         if (len == null) while (looked + size <= out.items.len) : (looked += size) if (std.mem.allEqual(u8, out.items[looked..][0..size], 0)) {
             out.items.len = looked;
             return out.toOwnedSlice(a);
-        };
+        }
     }
     out.items.len -= out.items.len % size;
     return out.toOwnedSlice(a);
@@ -259,7 +259,7 @@ const tests = struct {
             try write(a, &out.writer, x, &names);
             try testing.expectEqualStrings(case[2], out.written());
         }
-        // All of it, over more than a page
+        // Longer than a page
         const long: [10_000]u8 = @splat('x');
         for ([_][]const u8{ "name", "title", "path" }) |name| {
             const x = try dyn.fill.make(a, &u, variant, typeNamed(f, name));
@@ -277,7 +277,6 @@ const tests = struct {
         try write(a, &out.writer, letters, &names);
         try testing.expect(std.mem.endsWith(u8, out.written(), " \"abc\""));
 
-        // Invalid ones are reported
         for ([_][2][]const u8{ .{ "on", "maybe" }, .{ "small", "256" }, .{ "part", "x" }, .{ "side", "up" }, .{ "spot", "{\"z\": 1}" }, .{ "player", "nowhere" }, .{ "three", "[1]" } }) |case| {
             errdefer std.debug.print("{s}: {s}\n", .{ case[0], case[1] });
             var why: Names.Problem = .init(a);
@@ -286,7 +285,7 @@ const tests = struct {
             try testing.expect(why.message().len > 0);
         }
 
-        // A whole struct, with nothing there to point to
+        // A whole struct, with pointers to nothing
         const player = try dyn.fill.make(a, &u, variant, f.signature.ret);
         try (try (try player.get("next")).setSome()).setAddress(0x10);
         try (try player.get("flags")).setBits(0, 1);

@@ -1,4 +1,4 @@
-//! What plugins provide: an entry from the call that registers it until that's dropped, and one for each of their settings.
+//! What plugins provide, listed until dropped. Each setting has an entry too.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,19 +13,19 @@ const Providers = @This();
 a: Allocator,
 lock: os.sync.Mutex = .{},
 
-/// The newest last.
+/// Oldest first.
 all: std.DoublyLinkedList = .{},
 
-/// Goes up as any comes or goes.
+/// Goes up when an entry comes or goes.
 changes: os.atomic.Value(u32) = .init(0),
 
 pub const What = struct {
     kind: W.ProviderKind,
 
-    /// The full name of its type, or its own if it has none.
+    /// The full name of its type, or its own.
     name: []const u8,
 
-    /// Says the game doesn't need any, in place of those before it.
+    /// The game doesn't need this kind, which hides earlier ones.
     is_none: bool = false,
 };
 
@@ -33,7 +33,7 @@ pub const Item = struct {
     things: *const Things,
     what: What,
 
-    /// What it's provided with, but for a setting.
+    /// Null for a setting.
     thing: ?*Things.Thing = null,
 
     node: std.DoublyLinkedList.Node = .{},
@@ -43,12 +43,12 @@ pub const Item = struct {
     }
 };
 
-/// Once no plugin's left. Those of ones that never unloaded are freed.
+/// Call once plugins are gone. Frees what stuck plugins left too.
 pub fn deinit(p: *Providers) void {
     while (p.all.popFirst()) |n| p.free(.of(n));
 }
 
-/// One for `things`' plugin, to `put` or `free`. Null for Wraith's own. The name is copied.
+/// For `put` or `free`. Null for Wraith's own plugin. Copies the name.
 pub fn make(p: *Providers, things: *const Things, what: What) error{OutOfMemory}!?*Item {
     if (things.id.len == 0) return null;
     const x = try p.a.create(Item);
@@ -63,7 +63,7 @@ pub fn free(p: *Providers, x: *Item) void {
     p.a.destroy(x);
 }
 
-/// Call `moved` after, once its plugin's lock isn't held.
+/// Call `moved` after, without the plugin's lock.
 pub fn put(p: *Providers, x: *Item) void {
     p.lock.lock();
     defer p.lock.unlock();
@@ -84,7 +84,7 @@ pub fn moved(p: *Providers) void {
     _ = p.changes.fetchAdd(1, .release);
 }
 
-/// Those named `name`, or all for null, the newest first, in `a`.
+/// Newest first, in `a`. All for null.
 pub fn list(p: *Providers, a: Allocator, name: ?[]const u8) error{OutOfMemory}![]const W.Provider {
     var out: std.ArrayList(W.Provider) = .empty;
     p.lock.lock();
@@ -106,7 +106,7 @@ pub fn list(p: *Providers, a: Allocator, name: ?[]const u8) error{OutOfMemory}![
     return out.items;
 }
 
-/// What `plugin` provides it with, the newest first, with a reference.
+/// The newest, with a reference.
 pub fn find(p: *Providers, kind: W.ProviderKind, plugin: []const u8, name: []const u8) ?*Things.Thing {
     p.lock.lock();
     defer p.lock.unlock();
@@ -132,7 +132,7 @@ pub fn has(p: *Providers, name: []const u8) bool {
     return false;
 }
 
-/// Whether it provides anything, with no newer one saying there's no need. Under the lock.
+/// No newer entry says there's no need. Under the lock.
 fn isCounted(x: *Item) bool {
     if (x.what.is_none) return false;
     var at = x.node.next;
@@ -145,7 +145,7 @@ fn isCounted(x: *Item) bool {
 
 // For one plugin
 
-/// `providers` or `provided`, in this task's answers.
+/// The result lasts as long as the task's answers.
 pub fn answer(p: *Providers, name: ?[]const u8) skry.ConstSlice(W.Provider) {
     const a = @import("game/Answers.zig").fresh() catch return .empty;
     return .from(p.list(a, name) catch return .empty);
@@ -155,7 +155,7 @@ const tests = struct {
     const Harness = @import("Harness.zig");
     const testing = std.testing;
 
-    /// One of a test's, dropped with nothing to end.
+    /// For tests, with nothing to end.
     const Held = struct {
         thing: Things.Thing,
 
@@ -192,7 +192,7 @@ const tests = struct {
         try testing.expectEqualStrings("example.first", both[1].plugin.slice());
         try testing.expectEqual(3, (try p.list(a, null)).len);
 
-        // It takes the place of those before it alone, and only of its kind
+        // It hides only earlier entries of its kind
         const none = try Held.add(first, .{ .kind = .applies, .name = "Example.Hide", .is_none = true });
         try testing.expect(!p.has("Example.Hide") and p.has("Example.Tick"));
         none.thing.drop();

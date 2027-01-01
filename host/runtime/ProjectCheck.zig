@@ -1,4 +1,4 @@
-//! Checks the project's Skry shortly after a change, for `Project.problems` and its types. Reads plugins' tweaks too.
+//! Checks the project's Skry shortly after a change, and reads plugins' tweaks.
 
 const std = @import("std");
 const usage = @import("lib_usage");
@@ -27,7 +27,7 @@ const owner: Names.Owner = .{ .id = source_id };
 plugins: *Plugins,
 task: Fibers.Group = .{},
 
-/// A check is about to start, so it'll see any change made before that.
+/// The scheduled check will see any change before it starts.
 asked: atomic.Value(bool) = .init(false),
 
 closed: atomic.Value(bool) = .init(false),
@@ -35,10 +35,9 @@ closed: atomic.Value(bool) = .init(false),
 /// Guards the rest. Held during a check.
 working: std.Io.Mutex = .init,
 
-/// What each came to, by path.
 files: std.hash_map.String(File) = .empty,
 
-/// The project's public declarations, if any, and the hash of their source.
+/// Public declarations, with a hash of their source.
 types: ?*Types.Source = null,
 types_hash: u64 = 0,
 
@@ -49,18 +48,17 @@ const File = struct {
     /// Of all that it was checked with. 0 before it has been.
     hash: u64 = 0,
 
-    /// A file's private declarations, if any, from when it was last valid.
+    /// Private declarations, from when it was last valid.
     types: ?*Types.Source = null,
 };
 
-/// Starts listening for changes.
 pub fn listen(x: *ProjectCheck) void {
     x.plugins.host.player.project.listeners[2] = .{
         .ctx = x,
         .changed = struct {
             fn changed(ctx: *anyopaque, path: ?[]const u8) void {
                 const c: *ProjectCheck = @ptrCast(@alignCast(ctx));
-                // A script may have been added or removed
+                // A script may have come or gone
                 c.plugins.files.moved();
                 if (path) |p| if (!folders.isSkry(p)) return;
                 c.ask();
@@ -86,7 +84,7 @@ pub fn listen(x: *ProjectCheck) void {
     }.uses };
 }
 
-/// Nothing's asking by now.
+/// Call once nothing uses `ask`.
 pub fn deinit(x: *ProjectCheck) void {
     x.closed.store(true, .release);
     x.plugins.host.player.project.listeners[2] = null;
@@ -101,13 +99,12 @@ pub fn deinit(x: *ProjectCheck) void {
     x.files.deinit(gpa);
 }
 
-/// Has it checked in a moment.
 pub fn ask(x: *ProjectCheck) void {
     if (x.closed.load(.acquire) or x.asked.swap(true, .acq_rel)) return;
     x.task.start(x.plugins.host.fibers, x, run) catch x.asked.store(false, .release);
 }
 
-/// The problems `path` would have with `text` in it. Any thread.
+/// With `text` in it. Any thread.
 fn checkWith(x: *ProjectCheck, to: Allocator, path: []const u8, text: []const u8) error{ OutOfMemory, NotFound }![]const W.FileProblem {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -146,7 +143,7 @@ fn check(x: *ProjectCheck) error{OutOfMemory}!void {
         return host.player.problems.set(&.{});
     };
     defer sources.unref();
-    // If they're empty and nothing is cached, don't read any libraries
+    // Read no libraries if the files are empty and nothing is cached
     if (x.files.count() == 0) for (sources.files) |f| {
         if (f.source.len > 0) break;
     } else return host.player.problems.set(&.{});
@@ -161,13 +158,12 @@ fn check(x: *ProjectCheck) error{OutOfMemory}!void {
     try host.player.problems.set(out);
 }
 
-/// Adds a problem in `file`, without duplicates, as public declarations are also checked alone.
+/// Skips duplicates, as public declarations are also checked alone.
 fn add(a: Allocator, all: *std.ArrayList(Problem), file: []const u8, p: Problem) error{OutOfMemory}!void {
     for (all.items) |x| if (x.line == p.line and x.column == p.column and std.mem.eql(u8, x.file, file) and std.mem.eql(u8, x.message, p.message)) return;
     try all.append(a, .{ .file = try a.dupe(u8, file), .line = p.line, .column = p.column, .message = try a.dupe(u8, p.message) });
 }
 
-/// All that every file sees.
 fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all: *std.ArrayList(Problem)) error{OutOfMemory}!void {
     const checked = try sources.check(null);
     defer checked.unref();
@@ -178,13 +174,13 @@ fn checkPublic(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, all
         if (f.is_broken) break true;
     } else false;
     if (checked.inputs.len == 0) return if (!is_part) x.dropTypes();
-    // Till they're right, they're as they last were
+    // With errors, keep the last valid types
     if (checked.unit == null or checked.variant == null or (x.types != null and (is_part or x.types_hash == checked.hash))) return;
     try x.give(&x.types, source_id, checked, false);
     x.types_hash = checked.hash;
 }
 
-/// Logs why plugins were left out, as no file shows it.
+/// No file shows this.
 fn sayOnce(x: *ProjectCheck, sources: *const PluginSkry.Sources) void {
     var h: std.hash.Wyhash = .init(0);
     for (sources.problems) |p| if (p.file.len == 0) h.update(p.message);
@@ -194,7 +190,7 @@ fn sayOnce(x: *ProjectCheck, sources: *const PluginSkry.Sources) void {
     for (sources.problems) |p| if (p.file.len == 0) x.plugins.host.log.print(.warn, "wraith.project", "{s}", .{p.message});
 }
 
-/// Updates the private declarations of the main file in `checked`.
+/// Of the main file in `checked`.
 fn givePrivate(x: *ProjectCheck, a: Allocator, path: []const u8, checked: *PluginSkry.Checked, to: *?*Types.Source) error{OutOfMemory}!void {
     for (checked.unit.?.decls) |*d| {
         if (d.visibility == .private and d.source.file == checked.file().?) break;
@@ -206,7 +202,7 @@ fn givePrivate(x: *ProjectCheck, a: Allocator, path: []const u8, checked: *Plugi
     try x.give(to, try std.mem.concat(a, u8, &.{ source_id, "/", path }), checked, true);
 }
 
-/// Updates source `to`, called `id`, from the valid parts of `checked`: its file's private declarations, or all.
+/// From the valid parts of `checked`: its file's private declarations, or all.
 fn give(x: *ProjectCheck, to: *?*Types.Source, id: []const u8, checked: *PluginSkry.Checked, private: bool) error{OutOfMemory}!void {
     const host = &x.plugins.host;
     var from: SkryTypes = try .ofPlugin(host.types.a, host.fibers, host.names, &owner, checked, private);
@@ -223,7 +219,7 @@ fn dropTypes(x: *ProjectCheck) void {
     x.types = null;
 }
 
-/// Adds the problems in `f`. Returns its types if it or anything it sees changed.
+/// Updates types if `f` or anything it sees changed.
 fn checkFile(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, f: *PluginSkry.Sources.File, all: *std.ArrayList(Problem)) error{OutOfMemory}!void {
     const checked = try sources.check(f);
     defer checked.unref();
@@ -246,7 +242,6 @@ fn checkFile(x: *ProjectCheck, a: Allocator, sources: *PluginSkry.Sources, f: *P
     file.hash = checked.hash;
 }
 
-/// Updates `Tweaks` with a file's tweaks, if it has no errors.
 fn tellTweaks(x: *ProjectCheck, a: Allocator, id: []const u8, path: []const u8, checked: *PluginSkry.Checked, stage: Tweaks.Stage) error{OutOfMemory}!void {
     if (checked.unit == null or checked.variant == null or checked.defined.mistakes.len > 0) return;
     const key = try (ScriptFile.Place{ .plugin = id, .path = path }).keyIn(a);
@@ -255,7 +250,7 @@ fn tellTweaks(x: *ProjectCheck, a: Allocator, id: []const u8, path: []const u8, 
     try tweaks.define(key, try x.plugins.pluginTitle(a, id), checked, stage);
 }
 
-/// Adds a plugin's tweaks, first as it starts and then once its files have. Logs problems once it has.
+/// As it starts, and again after its files have run. Only the second logs errors.
 pub fn readPlugin(x: *ProjectCheck, id: []const u8, stage: Tweaks.Stage) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -289,7 +284,7 @@ fn forget(x: *ProjectCheck, sources: *const PluginSkry.Sources) void {
             x.files.removeByPtr(f.key_ptr);
             gpa.free(path);
             continue :again;
-        };
+        }
         return;
     }
 }

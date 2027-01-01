@@ -1,4 +1,3 @@
-//! A `Wraith.Log` that writes under one scope.
 const wraith = @import("wraith");
 const Log = @import("shared_log");
 const explain = @import("skry_rt").explain;

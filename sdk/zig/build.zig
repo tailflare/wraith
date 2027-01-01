@@ -1,23 +1,21 @@
-//! Copied by `wraith sdk`, each time it runs, beside `project.zig`, which it writes. A plugin's `build.zig` calls `addPlugin`,
+//! Copied by `wraith sdk` each time it runs, beside the `project.zig` it writes. A plugin's `build.zig` calls `addPlugin`,
 //! with `const wraith = @import("wraith")`.
 
 const std = @import("std");
 const project = @import("project.zig");
 
-/// What its code imports.
 const modules = [_][]const u8{ "skry", "skryrt", "skry_rt_zig", "wraith_math", "wraith_gpu", "wraith_ui", "wraith", "wraith_sdk" } ++ project.libraries;
 
 pub const Options = struct {
-    /// Its Zig, if it has any.
     root_source_file: ?std.Build.LazyPath = null,
 
-    /// Its Zig's other modules, like a package's.
+    /// Other modules for the Zig code, like a package's.
     imports: []const std.Build.Module.Import = &.{},
 
-    /// Its C and C++, by path, with `.wraith/include`'s headers. C is C11 and C++ is C++20.
+    /// By path, with `.wraith/include`'s headers. C is C11 and C++ is C++20.
     sources: []const []const u8 = &.{},
 
-    /// Keeps the C++ library's `new` and `delete`, not the plugin's heap's.
+    /// Keeps the C++ library's `new` and `delete`, off the plugin's heap.
     keep_new: bool = false,
 };
 
@@ -27,11 +25,10 @@ pub const Plugin = struct {
 
     x86: ?*std.Build.Step.Compile,
 
-    /// `zig build test`, for tests of its other modules to be added to.
+    /// `zig build test`. Add tests of other modules to it.
     tests: *std.Build.Step,
 };
 
-/// Builds and installs a library for each architecture `native` names.
 pub fn addPlugin(b: *std.Build, options: Options) Plugin {
     const sdk = b.dependency("wraith", .{});
     const optimize = b.standardOptimizeOption(.{});
@@ -50,7 +47,7 @@ fn testsFor(b: *std.Build, sdk: *std.Build.Dependency, options: Options, arch: s
 
 fn library(b: *std.Build, sdk: *std.Build.Dependency, options: Options, optimize: std.builtin.OptimizeMode, name: ?[]const u8, arch: std.Target.Cpu.Arch) ?*std.Build.Step.Compile {
     const root = b.createModule(.{ .root_source_file = options.root_source_file, .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows }), .optimize = optimize });
-    // Zig's alone, as a module of only C has none
+    // A module of only C has no imports
     if (options.root_source_file != null) addImports(root, sdk, options);
     addSources(b, root, options);
     const lib = b.addLibrary(.{ .name = name orelse return null, .linkage = .dynamic, .root_module = root });
@@ -73,10 +70,9 @@ fn addSources(b: *std.Build, root: *std.Build.Module, options: Options) void {
     if (cpp and !options.keep_new) _ = addSource(b, root, ".wraith/src/wraith_sdk_new.cpp");
 }
 
-/// Whether it's C++.
 fn addSource(b: *std.Build, root: *std.Build.Module, path: []const u8) bool {
     const cpp = !std.mem.endsWith(u8, path, ".c");
-    // Zig's own C++ library, as there's no MSVC one
+    // Zig's own, as there's no MSVC one
     if (cpp) root.link_libcpp = true;
     root.addCSourceFile(.{ .file = b.path(path), .flags = if (cpp) &.{"-std=c++23"} else &.{"-std=c11"} });
     return cpp;

@@ -7,7 +7,7 @@ const sources = @import("sources");
 
 const Unit = @This();
 
-/// Null for one from `other`.
+/// Null if made by `other`.
 arena: ?std.heap.ArenaAllocator,
 
 unit: lang.Unit,
@@ -15,16 +15,16 @@ unit: lang.Unit,
 /// Each of `skbs` as a unit, read once.
 all: []const *const lang.Unit,
 
-/// This platform's.
+/// The platform's.
 variant: usize,
 
-/// The `.skb` of the API and Wraith's conversations, each after those it uses.
+/// The `.skb`s of the API and Wraith's protocols, each after those it uses.
 pub const skbs = sources.skbs;
 
 /// The API's libraries, which every plugin uses.
 pub const names = [_][]const u8{ "SkryRt", "Wraith.Math", "Wraith.Gpu", "Wraith.Ui", "Wraith" };
 
-/// The API's `.skb`, as plugins built with it have it in their `deps`.
+/// The API's `.skb`, which plugins built with it have in `deps`.
 pub const wraith_skb = sources.wraith_skb;
 
 pub const Error = error{ OutOfMemory, Unsupported };
@@ -58,7 +58,7 @@ fn named(all: []const *const lang.Unit, name: []const u8) error{Unsupported}!Uni
     return .{ .arena = null, .unit = unit, .all = all, .variant = variant };
 }
 
-/// Each of `skbs` as a unit, in `a`, an arena. What's only for reading is `temp`'s.
+/// Reads each of `skbs` into `a`, an arena. `temp` is only for reading.
 pub fn read(a: std.mem.Allocator, temp: std.mem.Allocator) error{OutOfMemory}![]const *const lang.Unit {
     var problem: []const u8 = "";
     return lang.skb.readAll(a, temp, &skbs, &problem) catch |err| switch (err) {
@@ -96,17 +96,16 @@ pub fn decl(u: *const Unit, name: []const u8) lang.Unit.DeclId {
     return u.unit.find(name).?;
 }
 
-/// The type declared as `name`.
 pub fn typeOf(u: *const Unit, name: []const u8) lang.Unit.TypeId {
     return u.unit.decl(u.decl(name)).type.?;
 }
 
-/// Copies the value at `x`, of the type `name`, and everything it points to, into `a`.
+/// Copies `x`, of type `name`, and all it points to, into `a`.
 pub fn copyOf(u: *const Unit, name: []const u8, x: anytype, a: std.mem.Allocator) dyn.copy.Error!dyn.copy.Copy {
     return dyn.copy.copy(a, .at(&u.unit, u.variant, u.typeOf(name), @ptrCast(@constCast(x))), .{});
 }
 
-/// As `copyOf`, each of `list`. All of it's `a`'s, for an arena.
+/// `a` should be an arena.
 pub fn copiesOf(u: *const Unit, name: []const u8, comptime T: type, list: []const T, a: std.mem.Allocator) dyn.copy.Error![]T {
     const out = try a.alloc(T, list.len);
     for (list, out) |*i, *o| {

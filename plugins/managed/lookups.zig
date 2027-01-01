@@ -1,16 +1,15 @@
-//! Classes and members by name, over any backend's functions. `b` is a `*const Mono` or another's.
+//! Finds classes and members by name. `b` is a backend, like `*const Mono`.
 
 const std = @import("std");
 const t = @import("types.zig");
 
 const Allocator = std.mem.Allocator;
 
-/// A member, as written in a location.
 pub const Member = struct {
     class: []const u8,
     name: []const u8,
 
-    /// The contents of its brackets, if it has any.
+    /// The text in its parentheses.
     params: ?[]const u8,
 
     /// `Class::name`, the native function of an `extern` method.
@@ -31,7 +30,27 @@ pub const Member = struct {
     }
 };
 
-/// Like `Game.Player`, or `Game.Player.Stats` for a nested one.
+/// A class with its type arguments, like `Game.Shelf<Game.Item, System.Int32>`.
+pub const Generic = struct {
+    /// Like `Game.Shelf`.
+    open: []const u8,
+
+    inside: []const u8,
+
+    /// Null if it isn't generic, like C#'s own `Game.<Module>`.
+    pub fn parse(name: []const u8) ?Generic {
+        if (!std.mem.endsWith(u8, name, ">")) return null;
+        const at = std.mem.indexOfScalar(u8, name, '<') orelse return null;
+        if (at == 0 or name[at - 1] == '.' or at + 2 == name.len) return null;
+        return .{ .open = name[0..at], .inside = name[at + 1 .. name.len - 1] };
+    }
+
+    pub fn args(g: Generic) Types {
+        return .{ .text = g.inside };
+    }
+};
+
+/// Like `Game.Player`, or `Game.Player.Stats` for a nested class.
 pub fn fullName(b: anytype, a: Allocator, c: *t.Class) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     if (b.classOuter(c)) |outer| {
@@ -48,7 +67,7 @@ fn bare(name: []const u8) []const u8 {
     return if (std.ascii.endsWithIgnoreCase(name, ".dll")) name[0 .. name.len - 4] else name;
 }
 
-/// The image called `name`, like `Assembly-CSharp`, `.dll` or not.
+/// Like `Assembly-CSharp`, with or without `.dll`.
 pub fn findImage(b: anytype, a: Allocator, name: []const u8) error{OutOfMemory}!?*t.Image {
     for (try b.assemblies(a)) |x| {
         const image = b.assemblyImage(x) orelse continue;
@@ -69,13 +88,13 @@ pub fn findClass(b: anytype, a: Allocator, name: []const u8) error{OutOfMemory}!
         if (outer_z.len > 0) for (all) |x| {
             const outer = b.classFromName(b.assemblyImage(x) orelse continue, namespace_z, outer_z) orelse continue;
             if (nested(b, outer, rest)) |c| return c;
-        };
+        }
         if (namespace.len == 0) return null;
         namespace = if (std.mem.lastIndexOfScalar(u8, namespace, '.')) |dot| namespace[0..dot] else "";
     }
 }
 
-/// The class at `path` in `outer`, itself if it's empty.
+/// `outer` itself if `path` is empty.
 fn nested(b: anytype, outer: *t.Class, path: []const u8) ?*t.Class {
     if (path.len == 0) return outer;
     var here = outer;
@@ -97,7 +116,7 @@ pub fn isLiteral(b: anytype, f: *t.Field) bool {
     return b.fieldFlags(f) & t.field_literal != 0;
 }
 
-/// A field of `c`'s or one it inherits, its own first so one hiding a base's wins.
+/// Its own first, as they can hide a base's.
 pub fn findField(b: anytype, c: *t.Class, name: []const u8) ?*t.Field {
     var here: ?*t.Class = c;
     while (here) |class| : (here = b.classParent(class)) {
@@ -107,7 +126,7 @@ pub fn findField(b: anytype, c: *t.Class, name: []const u8) ?*t.Field {
     return null;
 }
 
-/// Every method called `name`, a class's own before its base's.
+/// A class's own before its bases'.
 pub fn Methods(comptime B: type) type {
     return struct {
         b: B,
@@ -119,7 +138,7 @@ pub fn Methods(comptime B: type) type {
             while (m.class) |c| {
                 while (m.b.nextMethod(c, &m.iter)) |method| if (std.mem.eql(u8, m.b.methodName(method), m.name)) return method;
                 m.iter = null;
-                // Its bases' constructors don't make one
+                // A base's constructor doesn't create this class
                 m.class = if (std.mem.eql(u8, m.name, ".ctor")) null else m.b.classParent(c);
             }
             return null;
@@ -131,7 +150,7 @@ pub fn methods(b: anytype, class: *t.Class, name: []const u8) Methods(@TypeOf(b)
     return .{ .b = b, .class = class, .name = name };
 }
 
-/// Whether it takes `params`, like `System.Int32, System.String`. Anything if it's null.
+/// `params` is like `System.Int32, System.String`. Null matches anything.
 pub fn takes(b: anytype, a: Allocator, method: *t.Method, params: ?[]const u8) error{OutOfMemory}!bool {
     var types: Types = .{ .text = params orelse return true };
     for (0..b.paramCount(method)) |i| {
@@ -141,11 +160,11 @@ pub fn takes(b: anytype, a: Allocator, method: *t.Method, params: ?[]const u8) e
     return types.next() == null;
 }
 
-/// Each of `A, B<C, D>`.
-const Types = struct {
+/// Types in a list like `A, B<C, D>`.
+pub const Types = struct {
     text: []const u8,
 
-    fn next(x: *Types) ?[]const u8 {
+    pub fn next(x: *Types) ?[]const u8 {
         x.text = std.mem.trimStart(u8, x.text, " ");
         if (x.text.len == 0) return null;
         var depth: usize = 0;
@@ -160,7 +179,7 @@ const Types = struct {
     }
 };
 
-/// Whatever's between their parts, as runtimes differ on spaces and on what a class in another has.
+/// Ignores spaces and the nested class separator, as runtimes differ on both.
 fn sameType(a: []const u8, b: []const u8) bool {
     var i: usize = 0;
     var j: usize = 0;
@@ -191,6 +210,16 @@ const tests = struct {
         try std.testing.expect(internal.internal);
         try std.testing.expectEqualStrings("get_deltaTime", internal.name);
         for ([_][]const u8{ "Game.Player", ":Heal", "Player:", "Player:Heal(x" }) |bad| try std.testing.expectEqual(null, Member.parse(bad));
+    }
+
+    test "generic classes" {
+        const one = Generic.parse("Game.Shelf<Game.Shelf<Game.Item, System.Int32>, Game.Item[]>").?;
+        try std.testing.expectEqualStrings("Game.Shelf", one.open);
+        var args = one.args();
+        try std.testing.expectEqualStrings("Game.Shelf<Game.Item, System.Int32>", args.next().?);
+        try std.testing.expectEqualStrings("Game.Item[]", args.next().?);
+        try std.testing.expectEqual(null, args.next());
+        for ([_][]const u8{ "Game.Player", "<Module>", "Game.<Made>", "Game.Shelf<>", "Game.Shelf`1", "Game>" }) |not| try std.testing.expectEqual(null, Generic.parse(not));
     }
 
     test "types are the same however they're written" {

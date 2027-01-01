@@ -1,4 +1,4 @@
-//! `Wraith.ManagedRuntime` over a backend. Calls run here if the runtime knows this thread, else on one of its own.
+//! `Wraith.ManagedRuntime` over a backend. Calls run here if the runtime knows this thread, or else on one of ours.
 //! That's only attached while it has calls: games wait for attached threads on exit, and IL2CPP leaks a bit per attach.
 
 const std = @import("std");
@@ -16,9 +16,9 @@ const Error = values.Error;
 const Within = @typeInfo(@TypeOf(W.ManagedRuntime.within)).@"fn".param_types[1].?;
 const Value = values.Value;
 
-/// Memory for call results, per thread and valid until its next call, by thread id.
+/// Memory for call results, by thread id. Valid until the thread's next call.
 const Threads = struct {
-    /// Calls in calls, as a method called may be hooked by what calls in again, have a level each.
+    /// One level per nested call, as a hook on a called method can call in again.
     const Thread = struct { levels: std.ArrayList(*std.heap.ArenaAllocator) = .empty, depth: usize = 0 };
 
     gpa: Allocator,
@@ -64,17 +64,17 @@ const Threads = struct {
     }
 };
 
-/// A call handed to the runtime's thread, on the caller's stack while it waits.
+/// For the runtime's thread. On the caller's stack, which waits.
 const Job = struct {
     node: std.DoublyLinkedList.Node = .{},
     work: *const fn (*Job) void,
     done: os.sync.Signal = .{},
 };
 
-/// How long the runtime's thread stays attached without calls, so calls one after another attach once.
+/// How long the thread stays attached without calls.
 const linger_ms = 100;
 
-/// Over backend `B`, like `Mono`.
+/// `B` is a backend, like `Mono`.
 pub fn Runtime(comptime B: type) type {
     return struct {
         b: B,
@@ -85,34 +85,32 @@ pub fn Runtime(comptime B: type) type {
         label: []const u8,
         threads: Threads,
 
-        /// Held for the rest.
+        /// Guards the fields below.
         lock: os.sync.Mutex = .{},
 
-        /// Classes found so far, by name. Classes never go away.
+        /// Found so far, by name. Classes are never unloaded.
         named: std.hash_map.String(*t.Class) = .empty,
 
-        /// Methods `invoke` picked, by its text and argument count, where only one takes that many.
+        /// Methods `invoke` picked, by text and argument count, if only one takes that many.
         picked: std.hash_map.String(Picked) = .empty,
 
-        /// The marks of loaded images, to recognize a class by.
+        /// Marks of loaded images, to recognize classes.
         loaded: std.hash_map.Auto(usize, void) = .empty,
 
         holds: std.DoublyLinkedList = .{},
 
-        /// The game's shutting its runtime down, so nothing more calls in.
+        /// The game is shutting its runtime down, so no more calls.
         ended: os.atomic.Value(bool) = .init(false),
 
-        /// Calls running, on any thread.
         calls: os.atomic.Value(u32) = .init(0),
 
-        /// The runtime's thread and its calls, under `jobs_lock`. Made with the first call it's given.
+        /// The runtime's thread, started by the first call. Its calls are guarded by `jobs_lock`.
         thread: ?os.thread.Thread = null,
         jobs: std.DoublyLinkedList = .{},
         jobs_lock: os.sync.Mutex = .{},
         wake: os.sync.Signal = .{},
         stopping: os.atomic.Value(bool) = .init(false),
 
-        /// The runtime's thread is attached.
         attached: os.atomic.Value(bool) = .init(false),
 
         const Self = @This();
@@ -123,7 +121,7 @@ pub fn Runtime(comptime B: type) type {
             return .{ .b = b, .gpa = gpa, .runtime = api.runtime(), .memory = api.memory(), .addresses = api.addresses(), .label = label, .threads = .{ .gpa = gpa } };
         }
 
-        /// Call once nothing is running in it. Releases anything still held.
+        /// Call once nothing is running in it. Releases what's still held.
         pub fn deinit(r: *Self) void {
             if (r.holds.first != null) _ = r.run(letGo, .{}) catch {};
             while (r.holds.popFirst()) |n| r.gpa.destroy(@as(*Hold, @fieldParentPtr("node", n)));
@@ -170,7 +168,7 @@ pub fn Runtime(comptime B: type) type {
                 args: @TypeOf(args),
                 result: Result = error.NotRunning,
 
-                /// Why it failed, as explanations are each thread's.
+                /// Copied, as explanations are per thread.
                 why: []const u8 = "",
 
                 fn go(j: *Job) void {
@@ -212,7 +210,7 @@ pub fn Runtime(comptime B: type) type {
                         held = r.b.attach();
                         r.attached.store(held != null, .release);
                     }
-                    // Without it, the call fails as not running
+                    // Without it, the call fails with `NotRunning`
                     if (held != null) job.work(job);
                     job.done.set();
                     continue;
@@ -226,7 +224,7 @@ pub fn Runtime(comptime B: type) type {
             }
         }
 
-        /// As the game shuts the runtime down: fails new calls, waits for those running, and detaches.
+        /// The game is shutting the runtime down. Fails new calls, waits for running ones, and detaches.
         pub fn end(r: *Self) void {
             r.ended.store(true, .seq_cst);
             while (r.calls.load(.acquire) != 0) os.thread.sleepMs(1);
@@ -238,7 +236,6 @@ pub fn Runtime(comptime B: type) type {
             return rt.explain(r.runtime, err, fmt, args);
         }
 
-        /// How many assemblies there are.
         pub fn count(r: *Self) Error!usize {
             return r.run(countWork, .{});
         }
@@ -253,12 +250,45 @@ pub fn Runtime(comptime B: type) type {
                 defer r.lock.unlock();
                 if (r.named.get(name)) |c| return c;
             }
-            const c = (look.findClass(&r.b, a, name) catch return error.Failed) orelse return r.fail(error.NotFound, "no class {s}", .{name});
+            const c = if (look.Generic.parse(name)) |g|
+                try r.filled(a, name, g)
+            else
+                (look.findClass(&r.b, a, name) catch return error.Failed) orelse return r.fail(error.NotFound, "no class {s}", .{name});
             r.remember(name, c);
             return c;
         }
 
-        /// Finds `c` by `name` from now on. If out of memory, it's looked up again.
+        /// Made by C#'s own reflection.
+        fn filled(r: *Self, a: Allocator, name: []const u8, g: look.Generic) Error!*t.Class {
+            if (!B.fills_generics) return r.fail(error.Unsupported, "{s} is generic, and IL2CPP only has code for the ones the game was built with", .{name});
+            var given: std.ArrayList(W.ManagedValue) = .empty;
+            var args = g.args();
+            while (args.next()) |arg| given.append(a, .of(.{ .object = try r.typeOf(a, arg) })) catch return error.Failed;
+            const open = try r.typeOf(a, std.fmt.allocPrint(a, "{s}`{d}", .{ g.open, given.items.len }) catch return error.Failed);
+            const made = try r.ask(a, open, "MakeGenericType", "System.Type[]", &.{.{ .list = .from(given.items) }});
+            const handle = try r.ask(a, made.object, "get_TypeHandle", "", &.{});
+            const ty = try r.ask(a, handle.object, "get_Value", "", &.{});
+            return r.b.typeClass(@ptrFromInt(@as(usize, @bitCast(@as(isize, @intCast(ty.integer)))))) orelse r.fail(error.Failed, "no class for {s}", .{name});
+        }
+
+        /// The `System.Type` of a class, or of an array like `Game.Item[]`.
+        fn typeOf(r: *Self, a: Allocator, name: []const u8) Error!usize {
+            if (std.mem.cutSuffix(u8, name, "[]")) |of| return (try r.ask(a, try r.typeOf(a, of), "MakeArrayType", "", &.{})).object;
+            return r.typeObjectWork(a, name);
+        }
+
+        /// The result of `method` on `object`.
+        fn ask(r: *Self, a: Allocator, object: usize, method: []const u8, params: []const u8, args: []const Value) Error!Value {
+            const c = try r.objectClass(a, object);
+            var all = look.methods(&r.b, c, method);
+            while (all.next()) |m| if (look.takes(&r.b, a, m, params) catch return error.Failed) {
+                const given = std.mem.concat(a, Value, &.{ &.{.{ .object = object }}, args }) catch return error.Failed;
+                return V.call(r, a, c, m, given);
+            }
+            return r.fail(error.NotFound, "no {s} in {s}", .{ method, try r.fullName(a, c) });
+        }
+
+        /// If out of memory, it's looked up again.
         pub fn remember(r: *Self, name: []const u8, c: *t.Class) void {
             r.lock.lock();
             defer r.lock.unlock();
@@ -279,10 +309,10 @@ pub fn Runtime(comptime B: type) type {
             return look.Member.parse(text) orelse r.fail(error.NotFound, "{s} should look like Game.Player:Heal", .{text});
         }
 
-        /// How much of a class is read before trusting it.
+        /// Must be readable before a class is trusted.
         const class_bytes = 0x80;
 
-        /// The class of the object at `address`, if it's really one: the runtime crashes on what isn't.
+        /// Checks that it's an object, as the runtime crashes on anything else.
         pub fn objectClass(r: *Self, a: Allocator, object: usize) Error!*t.Class {
             const word = @sizeOf(usize);
             check: {
@@ -355,9 +385,9 @@ pub fn Runtime(comptime B: type) type {
             var out: std.ArrayList(W.ManagedClass) = .empty;
             for (0..r.b.classCount(image)) |i| {
                 const c = r.b.classAt(image, i) orelse continue;
-                // Every image has one, and it's never anything
+                // Every image has one, and it's never useful
                 if (std.mem.eql(u8, r.b.className(c), "<Module>")) continue;
-                // Asking for its size initializes it, which shouldn't happen to every class at once
+                // No size, as that would initialize every class
                 out.append(a, try r.classInfo(a, c, 0)) catch return error.Failed;
             }
             return out.items;
@@ -456,7 +486,7 @@ pub fn Runtime(comptime B: type) type {
             return r.b.entry(method, &why) orelse r.fail(error.Unsupported, "can't hook {s}: {s}", .{ text, why });
         }
 
-        /// The method of `c` that's `m`, with code. Null if none has its name.
+        /// With code. Null if none has the name.
         fn codedNamed(r: *Self, a: Allocator, c: *t.Class, m: look.Member, text: []const u8) Error!?*t.Method {
             var named = false;
             var all = look.methods(&r.b, c, m.name);
@@ -470,7 +500,7 @@ pub fn Runtime(comptime B: type) type {
             return if (named) r.fail(error.NotFound, "no {s}:{s} takes ({s})", .{ m.class, m.name, m.params.? }) else null;
         }
 
-        /// The engine code for `m`, found by name, even if the game's C# was stripped of it.
+        /// By name, even if the game's C# method was stripped.
         fn internalWork(r: *Self, a: Allocator, m: look.Member, text: []const u8) Error!usize {
             if (@hasDecl(B, "internalNamed")) if (r.b.internalNamed(a, text) catch return error.Failed) |at| return at;
             const c = try r.classNamed(a, m.class);
@@ -647,7 +677,7 @@ pub fn Runtime(comptime B: type) type {
         }
 
         fn classOfTypeWork(r: *Self, a: Allocator, handle: usize) Error![]const u8 {
-            // The runtime crashes on what isn't one, and only this much can be checked
+            // The runtime crashes on bad handles, and this is all we can check
             if (handle == 0 or handle % @sizeOf(usize) != 0 or !r.memory.isReadable(handle, @sizeOf(usize))) return r.fail(error.Unreadable, "no type at 0x{x}", .{handle});
             const c = r.b.typeClass(@ptrFromInt(handle)) orelse return r.fail(error.NotFound, "no class for the type at 0x{x}", .{handle});
             return try r.fullName(a, c);

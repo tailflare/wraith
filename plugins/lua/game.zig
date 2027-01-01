@@ -1,4 +1,4 @@
-//! Game code in Lua, each namespace a global: `Game.spawn(3)`, `Game.count = 2`, `Game.Mob.at(address)`, `Game.addresses.spawn()`.
+//! Game code in Lua. Each namespace is a global: `Game.spawn(3)`, `Game.count = 2`, `Game.Mob.at(address)`, `Game.addresses.spawn()`.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -22,10 +22,9 @@ const data_meta = "wraith.data";
 
 const Declared = struct { d: DeclId };
 
-/// A namespace, or its `addresses`. Its name's the core's.
+/// A namespace, or its `addresses`. The core holds the name.
 const Space = struct { name: []const u8 };
 
-/// What a `.wrs`'s part has as `data`.
 const Data = struct { part: u32 };
 
 const Field = struct { [*:0]const u8, c.lua_CFunction };
@@ -64,7 +63,6 @@ pub fn pushData(L: State, part: u32) void {
     new(Data, L, .{ .part = part }, data_meta);
 }
 
-/// The function at `at`, if it's one of the game's.
 pub fn functionAt(L: State, at: c_int) ?DeclId {
     const r: *Declared = @ptrCast(@alignCast(c.luaL_testudata(L, at, function_meta) orelse return null));
     return r.d;
@@ -93,7 +91,6 @@ fn self(comptime T: type, L: State, meta: [*:0]const u8) T {
     return p.*;
 }
 
-/// What `G` found, pushed.
 pub fn pushPart(L: State, part: ?G.Part) c_int {
     switch (part orelse return 0) {
         .value => {},
@@ -109,7 +106,7 @@ pub fn pushPart(L: State, part: ?G.Part) c_int {
     return 1;
 }
 
-/// The name being indexed with, if it's one.
+/// Null if it isn't a string.
 fn keyOf(L: State) ?[]const u8 {
     return if (c.lua_type(L, 2) == c.LUA_TSTRING) values.textAt(L, 2) else null;
 }
@@ -182,14 +179,13 @@ fn typeIndex(state: ?*c.lua_State) callconv(.c) c_int {
     }.run, .{ s.d, keyOf(L) orelse return 0 });
 }
 
-/// A type's or function's name.
 fn declString(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const r: *Declared = @ptrCast(@alignCast(c.lua_touserdata(L, 1).?));
     return text(L, Engine.extra(L).*.core.unit.decl(r.d).name);
 }
 
-/// `T.at(address)`: a view of a `T` there, nil for nil or 0.
+/// `T.at(address)`: a view of the `T` there. Nil for nil or 0.
 fn viewOf(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     return values.guarded(L, struct {
@@ -236,7 +232,7 @@ fn viewString(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const core = &Engine.extra(L).*.core;
     const view = self(View, L, view_meta);
-    // Made by Lua, as running out of its memory leaves here at once
+    // Made by Lua, as running out of its memory jumps straight out of here
     var buf: [20]u8 = undefined;
     const at = std.fmt.bufPrint(&buf, " 0x{x}", .{view.at}) catch unreachable;
     _ = text(L, core.unit.decl(view.type).name);
@@ -252,7 +248,7 @@ fn callGame(state: ?*c.lua_State) callconv(.c) c_int {
     return values.guarded(L, G.callFunction, .{ self(Declared, L, function_meta).d, 2 });
 }
 
-/// `addresses.name`: a function giving where it is, for what can be found.
+/// `addresses.name`: a function that returns its address.
 fn addressIndex(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const s = self(Space, L, addresses_meta);

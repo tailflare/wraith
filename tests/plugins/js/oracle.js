@@ -1,9 +1,8 @@
-// Tests every kind of value both ways, and objects given and received, against tests/plugins/oracle.zig
+// Every kind of value and object, both ways, against tests/plugins/oracle.zig
 import { assert, raises, rejects } from "./util";
 const O = Example.Oracle;
 
 export async function run() {
-    // Structs, defaults, bitfields, optionals and 64 bits
     const p = O.echo({ id: 9, y: 1.5, flags: { on: true, level: 5 }, big: 2n ** 64n - 1n });
     assert(p.id === 9 && p.x === 3 && p.y === 1.5 && p.color === "green" && p.note === null && p.big === 2n ** 64n - 1n, p);
     assert(p.flags.on === true && p.flags.level === 5);
@@ -16,7 +15,6 @@ export async function run() {
     raises("expected an integer", () => O.echo({ id: 1.5, y: 0, flags: {} }));
     raises("expected an integer", () => O.echo({ id: 1, y: 0, flags: {}, big: 2n ** 64n }));
 
-    // Lists, bytes and unions
     assert(O.sum([p, { id: 1, x: 4, y: 0, flags: {} }]) === 7 && O.sum([]) === 0);
     const bytes = O.reversed(new Uint8Array([97, 0, 98]));
     assert(bytes instanceof Uint8Array && bytes.join() === "98,0,97");
@@ -24,7 +22,6 @@ export async function run() {
     assert(O.either({ whole: 4 }).whole === 4 && O.either({ text: "t" }).text === "t" && O.either("none") === "none");
     raises("needs one of its members", () => O.either({}));
 
-    // Constants, statics and views
     assert(O.answer === 42 && O.primes.length === 3 && O.primes[2] === 5);
     assert(O.count === 5);
     O.count = 6;
@@ -67,7 +64,7 @@ export async function run() {
     assert(O.Boss.instance.hp === 70);
     O.boss = null;
 
-    // Functions as arguments, and held after the call
+    // Functions as arguments, also after the call
     assert(O.apply((n) => n * 2, 21) === 42);
     assert(O.apply(() => { throw new Error("no"); }, 1) === 0);
     let times = 0;
@@ -99,7 +96,7 @@ export async function run() {
     assert(O.waited(shape, 4) === 8);
     raises("Missing", () => O.waited(shape, 0));
     assert(O.dropped() === 7, O.dropped());
-    // It's itself again
+    // The same object comes back
     assert(O.same(shape) === shape && O.same(null) === null);
 
     // The oracle's, and where its base is wanted

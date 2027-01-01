@@ -1,4 +1,4 @@
-// Where the runtime has things, read from its own structures as it gives no other way.
+// Where the runtime stores things, read from its structures as there's no API.
 
 using System;
 using System.Collections.Concurrent;
@@ -10,10 +10,10 @@ namespace Wraith.Clr;
 
 static unsafe class Layout
 {
-    /// From an object's start, its `MethodTable` pointer counted.
+    /// From the object's start, including the `MethodTable` pointer.
     public static uint Offset(nuint field)
     {
-        // A `FieldDesc` is its type, flags, then this in 27 bits, the same since .NET Core 1
+        // Type, flags, then the offset in 27 bits. Unchanged since .NET Core 1
         var offset = *(uint*)((byte*)field + sizeof(nint) + 4) & 0x7ffffff;
         return offset + (uint)sizeof(nint);
     }
@@ -22,11 +22,11 @@ static unsafe class Layout
     {
         if (t.ContainsGenericParameters || t.IsInterface || t.IsByRef || t.IsPointer || t.IsFunctionPointer || t == typeof(void)) return 0;
         if (t.IsValueType) return (uint)(sizeof(nint) + RuntimeHelpers.SizeOf(t.TypeHandle));
-        // `MethodTable` has flags, then the size before the object. Unchanged since .NET Core 1
+        // Flags, then the size including the word before the object. Unchanged since .NET Core 1
         return *(uint*)((byte*)t.TypeHandle.Value + 4) - (uint)sizeof(nint);
     }
 
-    /// The `Module` an assembly's types have in their `MethodTable`s.
+    /// The `Module` in the `MethodTable`s of its types.
     public static nuint Module(Assembly a)
     {
         // Every module has this type
@@ -39,13 +39,13 @@ static class Statics
 {
     static readonly ConcurrentDictionary<FieldInfo, nuint> places = new();
 
-    /// Its address, after its type's static constructor has run, or 0 if it has no fixed one.
+    /// Runs the static constructor first. 0 if it has no fixed address.
     public static nuint Place(FieldInfo f)
     {
         if (!f.IsStatic || f.IsLiteral || f.DeclaringType is not { ContainsGenericParameters: false } owner || IsPerThread(f)) return 0;
         if (places.TryGetValue(f, out var at)) return at;
         RuntimeHelpers.RunClassConstructor(owner.TypeHandle);
-        // Uses C#'s `&Type.field`, as there's no other way to ask
+        // IL's `&Type.field`, as there's no API for it
         var get = new DynamicMethod("", typeof(nuint), Type.EmptyTypes, owner.Module, true);
         var il = get.GetILGenerator();
         il.Emit(OpCodes.Ldsflda, f);

@@ -1,4 +1,4 @@
-//! A `.wrs`'s code in one language. Each namespace is a scope inside its parent's, and lines keep their numbers for errors. Functions hook what they're found at.
+//! A `.wrs`'s code in one language. Each namespace is a scope inside its parent's, and lines keep their numbers for errors. Functions with an address hook it.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -13,22 +13,20 @@ const Skry = script.Skry;
 const skry = @import("wraith").skry;
 const Fail = script.Fail;
 
-/// A function of a part's, for how a language writes it.
 pub const Function = struct {
     decl: DeclId,
 
-    /// In its namespace.
+    /// Without its namespace.
     name: []const u8,
 
     signature: Unit.Signature,
 
-    /// It hooks a function that's found, rather than declaring one.
+    /// Hooks an existing function instead of declaring one.
     is_hook: bool,
 
     code: []const u8,
 };
 
-/// Something of a part's in the language.
 const Item = struct {
     code: Unit.Code,
 
@@ -40,7 +38,6 @@ const Item = struct {
     }
 };
 
-/// Whether `part` has any code in `language` on `variant`.
 pub fn has(unit: *const Unit, variant: usize, part: u32, language: []const u8) bool {
     var it: Iterator = .{ .unit = unit, .variant = variant, .language = language, .in = &unit.namespaces[part] };
     return it.next() != null;
@@ -76,7 +73,7 @@ const Iterator = struct {
     }
 };
 
-/// Writes `part`'s code in `language` as one piece. `how` writes what goes around it, on the same lines, so it can't end in a line comment.
+/// As one piece. `how` writes the code around it on the same lines, so it can't end in a line comment.
 pub fn written(a: Allocator, unit: *const Unit, variant: usize, part: u32, language: []const u8, file: []const u8, how: anytype) error{OutOfMemory}![]const u8 {
     var items: std.ArrayList(Item) = .empty;
     var it: Iterator = .{ .unit = unit, .variant = variant, .language = language, .in = &unit.namespaces[part] };
@@ -100,7 +97,7 @@ fn write(w: *std.Io.Writer, unit: *const Unit, items: []const Item, file: []cons
         if (function) |f| try how.open(w, f);
         try w.writeAll(item.code.text);
         line += std.mem.countScalar(u8, item.code.text, '\n');
-        // Code on a single line could end in a comment
+        // Single-line code may end in a comment
         if (std.mem.findScalar(u8, item.code.text, '\n') == null) {
             try w.writeByte('\n');
             line += 1;
@@ -133,7 +130,7 @@ pub const Statics = struct {
     }
 };
 
-/// The functions `part`'s code can call by name, except those it has in the same language.
+/// Functions `part`'s code can call by name, except its own in the same language.
 pub const Callable = struct {
     unit: *const Unit,
     variant: usize,
@@ -155,7 +152,7 @@ pub const Callable = struct {
     }
 };
 
-/// A default as both languages write it. False for one neither has, like a struct's.
+/// Valid in both languages. False if it can't be, like a struct's.
 pub fn literal(w: *std.Io.Writer, unit: *const Unit, t: Unit.TypeId, v: Unit.Value) std.Io.Writer.Error!bool {
     switch (v) {
         .int => |x| try w.print("{d}", .{x}),
@@ -174,7 +171,7 @@ pub fn literal(w: *std.Io.Writer, unit: *const Unit, t: Unit.TypeId, v: Unit.Val
     return true;
 }
 
-/// Escapes anything that can't be in a string as `\x` and two digits, which both languages support.
+/// Writes what a string can't contain as `\x` and two digits, which both languages support.
 fn quoted(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     try w.writeByte('"');
     for (text) |ch| switch (ch) {
@@ -192,10 +189,9 @@ pub fn Parts(comptime S: type, comptime L: type) type {
         pub const Hooks = S.Hooks;
         const Promise = Skry.Promise(W.ScriptError);
 
-        /// One that has, as the language holds it.
         pub const Started = struct { held: L.Held, life: *script.Life };
 
-        /// A part's code, from before it starts until everything it made is gone.
+        /// Lives from before the code starts until everything it made is gone.
         pub const Block = struct {
             core: *Core,
             part: u32,
@@ -228,7 +224,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             /// Call when nothing made through its `wraith` is running.
             pub fn drop(b: *Block) void {
                 const core = b.core;
-                // Its code can be in a call that another task continued
+                // It can be in a call another task continued
                 while (true) {
                     const n = b.life.calls.load(.acquire);
                     if (n == 0) break;
@@ -249,7 +245,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             try L.partChanged(cx, held, parentOf(core, b.part));
         }
 
-        /// Already exists, as the lock is released while it waits
+        /// Returns a settled promise. The lock is released while waiting.
         fn answer(core: *Core, comptime enter: fn (*Core) void, comptime function: anytype, with: anytype) Promise {
             return .ready(core.runtime, inLock(core, enter, function, with));
         }
@@ -281,7 +277,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             const held = try L.newPart(cx, part);
             core.parts.putAssumeCapacity(part, .{ .held = held, .life = b.life });
             L.runPart(cx, held, parentOf(core, part), core.source.file(), text) catch |err| {
-                // What it says is in what stopping uses too
+                // Stopping overwrites the message
                 const message = cx.message;
                 end(cx, b) catch |other| if (other == error.Raise) core.log(.err, cx.message);
                 cx.message = message;
@@ -289,7 +285,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             };
         }
 
-        /// Its `stop()` runs while it's all there still.
+        /// Calls `stop()` while everything it made still exists.
         fn end(cx: *Call, b: *Block) Fail!void {
             const core = cx.core;
             const held = (core.parts.get(b.part) orelse return).held;
@@ -302,14 +298,13 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             try L.endPart(cx, held, parentOf(core, b.part));
         }
 
-        /// The result of the closest part around it with code in this language.
+        /// From the closest parent with code in this language.
         pub fn parentOf(core: *const Core, part: u32) ?L.Held {
             var at = core.unit.namespaces[part].parent;
             while (at) |p| : (at = core.unit.namespaces[p].parent) if (core.parts.get(p)) |x| return x.held;
             return null;
         }
 
-        /// `part`'s function called `name`.
         pub fn functionOf(cx: *Call, part: u32, name: []const u8) Fail!DeclId {
             const u = cx.core.unit;
             for (u.namespaces[part].decls) |d| {
@@ -319,7 +314,7 @@ pub fn Parts(comptime S: type, comptime L: type) type {
             return cx.fail("no function {s} here", .{name});
         }
 
-        /// What `Callable` has that a name can be.
+        /// Leaves out keywords.
         pub fn callable(cx: *Call, part: u32) error{OutOfMemory}![]const DeclId {
             const u = cx.core.unit;
             var out: std.ArrayList(DeclId) = .empty;

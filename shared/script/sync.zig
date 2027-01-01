@@ -1,4 +1,4 @@
-//! A lock, an allocator and promise waiting for scripts, using what Wraith gives its plugin.
+//! A lock, an allocator and promise waiting for scripts, on the plugin's Wraith API.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -24,7 +24,7 @@ pub const Lock = struct {
     }
 };
 
-/// For a few instructions, from any thread.
+/// For a few instructions only. Any thread.
 pub const SpinLock = atomic.SpinLock;
 
 /// Parks this task until `p` settles. False if cancelled, which also cancels `p` and the task's next wait.
@@ -33,7 +33,7 @@ pub fn settled(tasks: W.Tasks, p: anytype) bool {
     var w: Waiting = .{ .tasks = tasks };
     p.then(.owned(&w, Waiting.ready, Waiting.gone), .none);
     defer {
-        // The last the settling thread touches
+        // The settling thread touches `w` until here
         while (w.done.load(.acquire) == 0) _ = tasks.futexWait(&w.done.raw, 0, 100_000, false);
     }
     while (w.word.load(.acquire) == 0) {

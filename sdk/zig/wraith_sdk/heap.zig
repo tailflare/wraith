@@ -1,4 +1,4 @@
-//! A `Wraith.Heap` as a Zig allocator, so what a plugin allocates is counted for it, traced to what asked.
+//! A `Wraith.Heap` as a Zig allocator, with allocations traced to their caller.
 //!
 //!     p.heap = .{ .heap = api.heap() };
 //!     const a = p.heap.allocator();

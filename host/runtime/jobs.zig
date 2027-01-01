@@ -13,7 +13,7 @@ const Skry = wraith.Skry;
 
 const gpa = usage.heap.named("jobs");
 
-/// A promise answered at once with what `work` gives for `ctx` and an allocator for the result.
+/// A promise already answered by `work`, given `ctx` and an allocator for the result.
 pub fn now(runtime: rt.Runtime, comptime R: type, ctx: anytype, comptime work: anytype) Skry.Promise(R) {
     const pair = rt.make(runtime, Skry.Promise(R)) catch return .none;
     if (work(ctx, rt.holding(&pair.resolver))) |given| rt.resolve(pair.resolver, given) else |_| pair.resolver.fail(.internal);
@@ -25,12 +25,12 @@ pub fn start(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comp
     return startOn(.blocking, tasks, R, held, args, work);
 }
 
-/// As `start`, for long work that ends early once nobody wants its result: it's also given the promise's resolver, to ask if it's `cancelled`.
+/// As `start`, but `work` also gets the promise's resolver, to stop early once it's `cancelled`.
 pub fn checked(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     return startOn(.checked, tasks, R, held, args, work);
 }
 
-/// As `start`, but on the task itself, for what waits on other calls and doesn't block.
+/// As `start`, but on the task itself. `work` must not block.
 pub fn later(tasks: *Tasks, comptime R: type, held: ?*Thing, args: anytype, comptime work: anytype) Skry.Promise(R) {
     return startOn(.task, tasks, R, held, args, work);
 }
@@ -49,7 +49,7 @@ fn startOn(comptime on: enum { blocking, checked, task, stoppable }, tasks: *Tas
         args: @TypeOf(args),
         stop: Fibers.Stop = .{},
 
-        /// Its own, and that of what hears of a cancel.
+        /// For the job, and for its cancel callback.
         refs: atomic.Value(u32) = .init(1),
 
         const Job = @This();
@@ -114,10 +114,10 @@ fn startOn(comptime on: enum { blocking, checked, task, stoppable }, tasks: *Tas
     return pair.promise;
 }
 
-/// Waits for a call from `start`, giving its own errors, or `Failed` if it was cancelled or couldn't run.
+/// Waits for a call from `start`. `Failed` if it was cancelled or couldn't run.
 pub fn wait(tasks: *Tasks, comptime E: type, p: anytype) E!@typeInfo(rt.Awaited(@TypeOf(p), E)).error_union.payload {
     return rt.await(tasks.fibers.io(), p) catch |err| {
-        // For whatever the task waits on next
+        // For the task's next wait
         if (err == error.Canceled) tasks.recancel();
         if (!rt.isFailure(err)) return @errorCast(err);
         return switch (err) {
@@ -128,7 +128,7 @@ pub fn wait(tasks: *Tasks, comptime E: type, p: anytype) E!@typeInfo(rt.Awaited(
     };
 }
 
-/// What `given` has, if it's an object or a blob.
+/// Drops the object or blob in `given`, if any.
 pub fn drop(comptime R: type, given: R) void {
     if (!@hasDecl(R, "get")) return;
     const value = given.get() catch return;

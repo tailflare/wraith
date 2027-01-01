@@ -1,4 +1,4 @@
-//! Tracks files using each other's statics and functions. Using one runs it. As one ends, those using it restart or fail.
+//! Files' uses of each other's statics and functions. When a used file ends, its users restart or fail.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -14,29 +14,27 @@ const Uses = @This();
 
 const gpa = usage.heap.named("scripts");
 
-/// Under the files' lock, as all here is.
+/// All under the files' lock.
 all: std.ArrayList(Use) = .empty,
 
-/// One file's of one of another's.
 const Use = struct {
     by: *ScriptFile,
     of: *ScriptFile,
     name: []const u8,
     state: State = .asked,
 
-    /// Why it was refused.
     why: []const u8 = "",
 
     const State = enum {
-        /// It's to have begun.
+        /// Not started yet.
         asked,
 
-        /// Its file has started everything that was wanted.
+        /// The file started everything wanted.
         seen,
 
         has,
 
-        /// Its file failed. Not tried again for this run of `by`.
+        /// The file failed. Not tried again for this run of `by`.
         refused,
     };
 
@@ -72,7 +70,7 @@ pub fn find(u: *Uses, r: *Running, d: *const Unit.Decl, a: Allocator, why: *[]co
         if (try u.look(r, d, key, a, why)) |in| break in;
         files.wait(seen, false) catch unreachable;
     };
-    // It stays, as it's still used
+    // In use, so `in` can't go away
     const at = in.located(d.name) orelse 0;
     if (at == 0) {
         why.* = try in.whyNot(a, d.name);
@@ -86,7 +84,7 @@ pub fn find(u: *Uses, r: *Running, d: *const Unit.Decl, a: Allocator, why: *[]co
     return at;
 }
 
-/// For a console, which keeps nothing running: where `d` is now.
+/// Where `d` is now, for a console. Doesn't keep its file running.
 pub fn peek(u: *Uses, c: *const Checked, d: *const Unit.Decl, plugin: []const u8, a: Allocator, why: *[]const u8) Error!usize {
     const files = u.filesOf();
     if (d.source.file >= c.inputs.len) {
@@ -110,7 +108,7 @@ pub fn peek(u: *Uses, c: *const Checked, d: *const Unit.Decl, plugin: []const u8
     return if (at == 0) error.NotThere else at;
 }
 
-/// The running file that has `key`, or null until it's ready to use.
+/// Null until the file is ready to use.
 fn look(u: *Uses, r: *Running, d: *const Unit.Decl, key: []const u8, a: Allocator, why: *[]const u8) Error!?*Running {
     const files = u.filesOf();
     const by = r.file;
@@ -144,7 +142,7 @@ fn look(u: *Uses, r: *Running, d: *const Unit.Decl, key: []const u8, a: Allocato
         return null;
     };
     if (!isSame(in, r.checked.unit, r.checked.variant, d)) {
-        // The older one is from before the file changed
+        // The older file ran before the change
         if (of.order < by.order) {
             files.again(of);
             return null;
@@ -153,7 +151,7 @@ fn look(u: *Uses, r: *Running, d: *const Unit.Decl, key: []const u8, a: Allocato
         why.* = try std.fmt.allocPrint(a, "{s} has changed, running this again", .{of.place.path});
         return error.NotThere;
     }
-    // One that waits for this has begun as much of it as it can
+    // Files waiting for each other can't start any further
     if (!u.waits(of, by, u.all.items.len)) {
         of.ring();
         return null;
@@ -162,14 +160,13 @@ fn look(u: *Uses, r: *Running, d: *const Unit.Decl, key: []const u8, a: Allocato
     return in;
 }
 
-/// The running instance of `of`, if it's ready.
 fn readyIn(_: *const Uses, of: ?*ScriptFile) ?*Running {
     const f = of orelse return null;
     const r = f.running orelse return null;
     return if (f.told or f.broken.len > 0 or r.is_ending) null else r;
 }
 
-/// Whether `r`'s version of `d` is the same as the one in `u`.
+/// Whether `r` and `u` have the same version of `d`.
 fn isSame(r: *const Running, u: *const Unit, variant: usize, d: *const Unit.Decl) bool {
     const mine = r.checked.unit;
     const index = r.skry.?.file() orelse return false;
@@ -188,13 +185,13 @@ fn isSame(r: *const Running, u: *const Unit, variant: usize, d: *const Unit.Decl
     }
 }
 
-/// A type from another file can change without changing the text that names it
+/// Compares layouts too, as a type can change and keep its name.
 fn isAsBig(u: *const Unit, v: usize, t: Unit.TypeId, other: *const Unit, w: usize, x: Unit.TypeId) bool {
     if (u.resolved(t) == .void or other.resolved(x) == .void) return u.resolved(t) == .void and other.resolved(x) == .void;
     return std.meta.eql(u.mem(t, v), other.mem(x, w));
 }
 
-/// Whether `f` waits for `on`, or for one that does. `most` is how many there can be between.
+/// Directly, or through at most `most` other files.
 fn waits(u: *const Uses, f: *const ScriptFile, on: *const ScriptFile, most: usize) bool {
     if (f == on) return true;
     if (most == 0) return false;
@@ -202,7 +199,7 @@ fn waits(u: *const Uses, f: *const ScriptFile, on: *const ScriptFile, most: usiz
     return false;
 }
 
-/// Whether `f` uses `of`, or one that does.
+/// Directly, or through at most `most` other files.
 fn needs(u: *const Uses, f: *const ScriptFile, of: *const ScriptFile, most: usize) bool {
     if (f == of) return true;
     if (most == 0) return false;
@@ -229,7 +226,7 @@ pub fn want(u: *Uses, r: *const Running, wanted: []bool) void {
         if (is_off) continue;
         at = inner;
         while (at) |e| : (at = entries[e].parent) wanted[e] = true;
-    };
+    }
 }
 
 /// Everything wanted from `f` has started, so earlier requests are ready.
@@ -238,7 +235,7 @@ pub fn settle(u: *Uses, f: *const ScriptFile) void {
     for (u.all.items) |*x| if (x.of == f and x.state == .seen) {
         x.state = .has;
         any = true;
-    };
+    }
     if (any) u.filesOf().moved();
 }
 
@@ -260,23 +257,23 @@ pub fn refuse(u: *Uses, f: *const ScriptFile, r: ?*const Running, entry: ?u32, w
     u.filesOf().moved();
 }
 
-/// `f` is about to end, so each using it is too: it runs again, or fails if `f` did.
+/// `f` is about to end. Its users run again, or fail if `f` failed.
 pub fn tell(u: *Uses, f: *ScriptFile, has_failed: bool) void {
     const files = u.filesOf();
     for (u.all.items) |x| if (x.of == f and x.state == .has and x.by != f and !x.by.told) {
         if (x.by.closing) files.end(x.by) else if (has_failed) files.fail(x.by, f.place.path) else files.again(x.by);
-    };
+    }
 }
 
 /// Whether something still uses `f`. With `to_stop`, ignores files that `f` also uses, so cycles can end.
 pub fn isHeld(u: *const Uses, f: *const ScriptFile, to_stop: bool) bool {
     for (u.all.items) |x| if (x.of == f and x.state == .has) {
         if (!to_stop or !u.needs(f, x.by, u.all.items.len)) return true;
-    };
+    }
     return false;
 }
 
-/// `f` has ended and uses nothing, unless part of it never ended. Then what it used stays.
+/// `f` ended and uses nothing now. If part of it is stuck, files it used stay loaded.
 pub fn drop(u: *Uses, f: *const ScriptFile, is_stuck: bool) void {
     var i: usize = 0;
     while (i < u.all.items.len) {

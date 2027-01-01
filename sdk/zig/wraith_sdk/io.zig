@@ -11,11 +11,10 @@ const VTable = std.Io.VTable;
 const Alignment = std.mem.Alignment;
 const AnyFuture = std.Io.AnyFuture;
 
-/// Don't move it while its `std.Io` is in use. Its public functions are what it does instead of Zig's own.
+/// Don't move it while its `std.Io` is in use. Its public functions replace Zig's own.
 pub const Io = struct {
     tasks: W.Tasks,
 
-    /// Holds what tasks are given.
     heap: W.Heap,
 
     pub fn io(x: *Io) std.Io {
@@ -79,7 +78,7 @@ pub const Io = struct {
         };
     }
 
-    /// Not cancelled by this task's cancel, as Zig's isn't.
+    /// This task's cancel doesn't cut it short, as in Zig's own.
     pub fn await(userdata: ?*anyopaque, any: *AnyFuture, result: []u8, _: Alignment) void {
         const f: *Task = @ptrCast(@alignCast(any));
         const tasks = of(userdata);
@@ -124,7 +123,7 @@ pub const Io = struct {
         m.end(g);
     }
 
-    /// The `TaskGroup` behind `g`, made by whichever task spawns first.
+    /// The `TaskGroup` behind `g`, made by the first task to spawn.
     fn groupOf(x: *Io, g: *std.Io.Group) ?W.TaskGroup {
         if (@atomicLoad(?*anyopaque, &g.token.raw, .acquire)) |token| return @as(*Members, @ptrCast(@alignCast(token))).group;
         const group = x.tasks.group();
@@ -188,7 +187,7 @@ const Task = struct {
         t.free();
     }
 
-    /// Gives the result once it's done, and ends it.
+    /// Copies out the result and ends the task, which must be done.
     fn finish(t: *Task, result: []u8) void {
         @memcpy(result, (t.bytes() + t.result_at)[0..t.result_len]);
         t.end();
@@ -204,7 +203,6 @@ const Task = struct {
     }
 };
 
-/// A `std.Io.Group`'s tasks.
 const Members = struct {
     heap: W.Heap,
     group: W.TaskGroup,
@@ -217,7 +215,7 @@ const Members = struct {
     }
 };
 
-/// What isn't Wraith's.
+/// For what Wraith doesn't replace.
 const zig = std.Io.Threaded.global_single_threaded.io();
 
 const vtable: VTable = blk: {

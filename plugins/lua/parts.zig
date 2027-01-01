@@ -1,4 +1,4 @@
-//! A `.wrs`'s Lua. Each part has an environment inside its parent's, and its own `wraith`, so what it makes goes with it.
+//! A `.wrs` file's Lua. Each part has an environment in its parent's, and its own `wraith`, so what it makes ends with it.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -15,13 +15,13 @@ const H = values.S.Hooks;
 pub const Writer = struct {
     unit: *const script.Unit,
 
-    /// The functions it calls that it doesn't write, which its environment has.
+    /// Functions the code calls but doesn't write.
     names: []const []const u8,
 
     pub const tail = "\nend";
     pub const after_block = " ";
 
-    /// What it ends with can be a `return`, so the code's in a block.
+    /// In a block, as the code can end with a `return`.
     pub fn head(_: Writer, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.writeAll("local __hook,__made=... do ");
     }
@@ -38,7 +38,7 @@ pub const Writer = struct {
             try w.print("if {s}==nil then {s}=", .{ p.name, p.name });
             if (!try script.literal(w, how.unit, p.type, v)) try w.writeAll("nil");
             try w.writeAll(" end ");
-        };
+        }
     }
 
     pub fn close(_: Writer, w: *std.Io.Writer, f: script.PartFunction) std.Io.Writer.Error!void {
@@ -46,7 +46,7 @@ pub const Writer = struct {
     }
 };
 
-/// Its environment, held.
+/// A ref to the part's environment.
 pub fn new(cx: *Call, part: u32) Fail!c_int {
     const L = cx.on;
     c.luaL_checkstack(L, 16, null);
@@ -54,7 +54,7 @@ pub fn new(cx: *Call, part: u32) Fail!c_int {
     defer c.lua_settop(L, top);
     c.lua_createtable(L, 0, 8);
     const env = c.lua_gettop(L);
-    // What it doesn't have is its parent's, or everyone's
+    // Looked up in the parent, then in the globals
     c.lua_createtable(L, 0, 1);
     if (Parts.parentOf(cx.core, part)) |p| _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, p) else _ = c.lua_rawgeti(L, c.LUA_REGISTRYINDEX, c.LUA_RIDX_GLOBALS);
     c.lua_setfield(L, -2, "__index");
@@ -68,13 +68,13 @@ pub fn new(cx: *Call, part: u32) Fail!c_int {
         _ = game.pushPart(L, .{ .function = d });
         c.lua_setfield(L, env, name);
     }
-    // For what hands over its functions
+    // For when the code hands over its functions
     c.lua_pushinteger(L, part);
     c.lua_rawsetp(L, env, part_key);
     return values.Lang.hold(L, env);
 }
 
-/// In an environment, by address: its part, and what `tick` runs on.
+/// In an environment, by address: its part, and what its `tick` runs on.
 const keys = [2]u8{ 0, 0 };
 const part_key = &keys[0];
 const ticking_key = &keys[1];
@@ -96,7 +96,7 @@ pub fn run(cx: *Call, held: c_int, _: ?c_int, file: []const u8, text: []const u8
         c.lua_pushinteger(L, is_hook);
         c.lua_pushcclosure(L, give, 2);
     }
-    // The function under its arguments
+    // The function goes under its arguments
     c.lua_rotate(L, env, -1);
     c.lua_settop(L, -2);
     if (c.lua_pcallk(L, 2, 0, top + 1, 0, null) != c.LUA_OK) return raised(cx);
@@ -134,7 +134,7 @@ const ticker =
     \\end
 ;
 
-/// Runs the `tick` of the environment at `env` each tick, if it has one, with `traced` at that index. On failure returns false with the error on the stack.
+/// If it has a `tick`. `traced` and `env` are stack indexes. False with the error on the stack.
 pub fn startTicking(L: State, traced: c_int, env: c_int) bool {
     if (!pushOwn(L, env, "tick")) return true;
     if (!values.compile(L, "tick", ticker)) return false;
@@ -161,7 +161,7 @@ pub fn changed(cx: *Call, held: c_int, _: ?c_int) Fail!void {
     if (!callOwn(L, top + 1, top + 2, "changed")) return raised(cx);
 }
 
-/// Calls `stop`, whatever ticking returned.
+/// Stops ticking, then calls `stop`.
 pub fn end(cx: *Call, held: c_int, _: ?c_int) Fail!void {
     const L = cx.on;
     c.luaL_checkstack(L, 16, null);
@@ -173,12 +173,12 @@ pub fn end(cx: *Call, held: c_int, _: ?c_int) Fail!void {
     if (!callOwn(L, top + 1, top + 2, "stop")) return raised(cx);
 }
 
-/// Calls the environment's own `name`, if it has one, with `traced` at that index. On failure returns false with the error on the stack.
+/// Calls the environment's `name`, if it has one. `traced` and `env` are stack indexes. False with the error on the stack.
 pub fn callOwn(L: State, traced: c_int, env: c_int, name: [*:0]const u8) bool {
     return !pushOwn(L, env, name) or c.lua_pcallk(L, 0, 0, traced, 0, null) == c.LUA_OK;
 }
 
-/// The function `name` from the environment at `env` itself, not from one around it.
+/// The environment's own, not one around it.
 fn pushOwn(L: State, env: c_int, name: [*:0]const u8) bool {
     _ = c.lua_pushstring(L, name);
     if (c.lua_rawget(L, env) == c.LUA_TFUNCTION) return true;

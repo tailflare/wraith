@@ -1,5 +1,5 @@
-//! Coroutines whose async calls yield instead of parking their task: `wraith:async(f)`, and async functions written in Lua.
-//! Calls that have to answer at once, and the script's own coroutines, park the task. `[Parks]` calls always do.
+//! Coroutines whose async calls yield instead of parking their task: `wraith:async(f)`, and async functions in Lua.
+//! Calls that must answer at once, `[Parks]` calls and the script's own coroutines park the task.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -13,22 +13,21 @@ const Fail = script.Fail;
 const State = *c.lua_State;
 const Pending = values.S.Serve.Pending;
 
-/// What `awaited` gives back to say its call yields.
+/// `awaited`'s result when its call yields.
 pub const yielding: c_int = -1;
 
 const promise_meta = "Wraith.Promise";
 
-/// A coroutine of the script's, while it hasn't finished.
 pub const Run = struct {
     e: *Engine,
     T: State,
     life: *script.Life,
     ends: Ends,
 
-    /// The Skry promise it yielded for.
+    /// The Skry promise it's waiting for.
     awaiting: ?Awaiting = null,
 
-    /// It yielded in a `Promise`'s `await`.
+    /// Waiting in a `Promise`'s `await`.
     on_promise: bool = false,
 
     /// Its task ran, so it isn't left waiting.
@@ -49,29 +48,28 @@ const Awaiting = struct {
     life: *script.Life,
     of: ?script.DeclId,
 
-    /// Its arguments, if they're used until it settles.
+    /// The arguments, if they're used until it settles.
     room: ?*script.Room,
 };
 
-/// What `wraith:async` gives.
+/// What `wraith:async` returns.
 const Promise = struct {
     /// 0 pending, 1 done, 2 failed. A futex for tasks parked on it.
     state: atomic.Value(u32) = .init(0),
 
-    /// A registry ref to a table of what it gave, or to what it raised.
+    /// A registry ref to the results, or to the error.
     value: c_int = c.LUA_NOREF,
 
-    /// What it raised, with its stack, for when nothing awaits it.
+    /// The error with its stack, for when nothing awaits it.
     trace: c_int = c.LUA_NOREF,
 
-    /// Runs that yielded in `await` for it.
+    /// Runs waiting for it in `await`.
     waiters: std.ArrayList(*Run) = .empty,
 
-    /// Something awaited it, so its error was seen.
+    /// Something awaited it.
     seen: bool = false,
 };
 
-/// The run `cx` is on, if its call can yield.
 pub fn yieldable(cx: *Call) ?*Run {
     const run = Engine.of(cx.core).running.get(cx.on) orelse return null;
     return if (c.lua_isyieldable(cx.on) != 0) run else null;
@@ -109,7 +107,7 @@ fn giveRoom(e: *Engine, w: Awaiting) void {
     if (w.room) |room| e.core.rooms.give(room);
 }
 
-/// Starts a run of what's on `T`: a function and its `n` arguments.
+/// Runs the function on `T` with its `n` arguments.
 pub fn start(e: *Engine, T: State, life: *script.Life, ends: Run.Ends, from: ?State, n: c_int) error{OutOfMemory}!void {
     const run = try e.core.gpa.create(Run);
     errdefer e.core.gpa.destroy(run);
@@ -118,7 +116,7 @@ pub fn start(e: *Engine, T: State, life: *script.Life, ends: Run.Ends, from: ?St
     drive(run, from, n);
 }
 
-/// Resumes `run` with `n` values on its thread, under the lock, until it waits or ends.
+/// Resumes with `n` values on its thread, until it waits or ends. Call with the lock held.
 fn drive(run: *Run, from: ?State, n: c_int) void {
     const T = run.T;
     var got: c_int = 0;
@@ -133,7 +131,7 @@ fn drive(run: *Run, from: ?State, n: c_int) void {
     finish(run, from, status, got);
 }
 
-/// Once the promise it awaits has settled.
+/// The awaited promise has settled.
 fn ready(run: *Run) void {
     run.resumed = true;
     const e = run.e;
@@ -151,10 +149,10 @@ fn ready(run: *Run) void {
     drive(run, null, 0);
 }
 
-/// One whose task never ran is freed with the engine.
+/// A run whose task never ran is freed with the engine.
 fn gone(_: *Run) void {}
 
-/// Settles what it ends, frees it, and pools its thread.
+/// Settles its promise, frees it, and pools its thread.
 fn finish(run: *Run, from: ?State, status: c_int, got: c_int) void {
     const e = run.e;
     const T = run.T;
@@ -179,7 +177,7 @@ fn serve(e: *Engine, T: State, pending: Pending, status: c_int, got: c_int) void
     values.S.Serve.settle(&cx, pending, .{ .thrown = failure(e, T, cx.scratch) });
 }
 
-/// What the dead thread `T` raised, read with `e.maker`, as the thread can't run code.
+/// Read with `e.maker`, as the dead thread `T` can't run code.
 fn failure(e: *Engine, T: State, a: std.mem.Allocator) script.Thrown {
     const M = e.maker;
     const base = c.lua_gettop(M);
@@ -192,7 +190,7 @@ fn failure(e: *Engine, T: State, a: std.mem.Allocator) script.Thrown {
     return .{ .message = script.withoutPosition(message), .full = full, .err = if (named) |n| .{ .name = n.name, .said = n.said } else null };
 }
 
-/// Pushes the error on top of `M`, which `T` raised, as text with `T`'s stack.
+/// Turns `T`'s error, on top of `M`, into text with `T`'s stack.
 fn trace(M: State, T: State) void {
     c.lua_pushcclosure(M, values.describe, 0);
     c.lua_pushvalue(M, -2);
@@ -241,7 +239,7 @@ fn settle(e: *Engine, T: State, ref: c_int, from: ?State, status: c_int, got: c_
     }
 }
 
-/// `wraith:async(f, ...)`: runs `f(...)` as a coroutine of its own, and gives its `Promise`.
+/// `wraith:async(f, ...)`: runs `f(...)` as a coroutine, and returns its `Promise`.
 pub fn async(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const o = values.Lang.objectAt(L, 1) orelse return c.luaL_error(L, "call async with ':'");
@@ -265,7 +263,7 @@ pub fn async(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// `promise:await()`: what its function gave, or its error raised.
+/// `promise:await()`: the function's results, or its error raised.
 fn awaitPromise(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const p: *Promise = @ptrCast(@alignCast(c.luaL_checkudata(L, 1, promise_meta)));
@@ -276,8 +274,8 @@ fn awaitPromise(state: ?*c.lua_State) callconv(.c) c_int {
         p.waiters.append(e.core.gpa, run) catch return c.luaL_error(L, "out of memory");
         run.on_promise = true;
         return c.lua_yieldk(L, 0, 0, promiseResumed);
-    };
-    // Parked, as what called this needs the answer now
+    }
+    // Park, as the caller needs the answer now
     const tasks = e.core.tasks;
     e.leave();
     while (p.state.load(.acquire) == 0) {
@@ -308,7 +306,7 @@ fn settled(L: State, p: *Promise) c_int {
     return n;
 }
 
-/// Says what failed when nothing awaited it.
+/// Logs an error that nothing awaited.
 fn collect(state: ?*c.lua_State) callconv(.c) c_int {
     const L = state.?;
     const p: *Promise = @ptrCast(@alignCast(c.lua_touserdata(L, 1).?));
@@ -336,7 +334,6 @@ fn toString(state: ?*c.lua_State) callconv(.c) c_int {
     return 1;
 }
 
-/// The `Promise` metatable.
 pub fn install(L: State) void {
     _ = c.luaL_newmetatable(L, promise_meta);
     c.lua_createtable(L, 0, 1);
@@ -350,14 +347,14 @@ pub fn install(L: State) void {
     c.lua_settop(L, -2);
 }
 
-/// Runs still waiting as the engine closes: their promises are dropped and what they serve fails.
+/// For runs still waiting when the engine closes. The calls they serve fail.
 pub fn freeAll(e: *Engine) void {
     var it = e.running.valueIterator();
     while (it.next()) |run| {
         if (run.*.awaiting) |w| if (!run.*.resumed) {
             w.promise.drop();
             giveRoom(e, w);
-        };
+        }
         if (run.*.ends == .serve) run.*.ends.serve.fail();
         e.core.gpa.destroy(run.*);
     }

@@ -13,7 +13,7 @@ const PluginLists = @This();
 
 things: *Things,
 
-/// What its code sees, its plugin's.
+/// What the plugin's code can see.
 checked: ?PluginSkry.Checked.Seen = null,
 
 /// For `items`.
@@ -21,7 +21,7 @@ a: std.mem.Allocator,
 
 items: ByType.ByType(PluginLists, Item) = .{},
 
-/// A list item, of which only the size is known.
+/// Only its size is known.
 const Item = struct {
     size: usize,
 
@@ -34,9 +34,8 @@ const Item = struct {
     }
 };
 
-/// A list the plugin made.
 const Made = struct {
-    /// First, as its table takes that.
+    /// First, as its table casts to it.
     list: list.List,
 
     thing: Things.Thing,
@@ -73,7 +72,7 @@ pub fn say(p: *PluginLists, comptime fmt: []const u8, args: anytype) void {
 pub fn make(p: *PluginLists, T: Skry.TypeId) list.Any {
     const item = p.items.get(p.a, p, T) orelse return .none;
     const m = list.gpa.create(Made) catch return .none;
-    // Its holder's reference, and what lists it
+    // For the holder and the plugin's list
     m.* = .{ .list = .{ .a = list.gpa, .size = item.size }, .thing = .{ .things = p.things, .end = Made.end, .destroy = Made.destroy, .refs = .init(2) } };
     p.things.add(&m.thing) catch {
         Made.destroy(&m.thing);

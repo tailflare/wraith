@@ -1,4 +1,4 @@
-//! Mono, through `mono_` exports from mono-2.0-bdwgc.dll or its other names. Anything that reads classes or runs code needs a thread Mono knows.
+//! Mono, through `mono_` exports from mono-2.0-bdwgc.dll or its other names. Reading classes and running code need a thread attached to Mono.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
@@ -27,10 +27,10 @@ const Bool = i32;
 
 pub const kind: W.ManagedKind = .mono;
 
-/// Its DLL's names, newest first.
+/// Newest first.
 pub const modules = [_][]const u8{ "mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll", "mono-2.0-boehm.dll", "mono.dll" };
 
-/// What the game calls as it shuts its runtime down, with the pointers it takes.
+/// What the game calls to shut the runtime down, and how many pointers it takes.
 pub const shutdown = .{ .name = "mono_jit_cleanup", .args = 1 };
 
 /// An object starts with its vtable, which starts with its class.
@@ -41,7 +41,7 @@ pub const layout = t.unity_layout;
 const typedef_table = 2;
 const typedef_token = 0x02000000;
 
-/// Each `mono_` export by its name after the prefix. Optional ones are only in some versions.
+/// Without the `mono_` prefix. Optional ones are only in some versions.
 pub const Api = struct {
     get_corlib: *const fn () callconv(.c) ?*Image,
     get_root_domain: *const fn () callconv(.c) ?*Domain,
@@ -108,7 +108,7 @@ pub const Api = struct {
     gchandle_get_target: *const fn (u32) callconv(.c) ?*Object,
     gchandle_free: *const fn (u32) callconv(.c) void,
 
-    /// Unity's Mono from 2021 has pointer-wide handles, which the `u32` ones cut short.
+    /// Unity's Mono has pointer-wide handles from 2021, which the `u32` ones cut short.
     gchandle_new_v2: ?*const fn (*Object, Bool) callconv(.c) usize,
     gchandle_get_target_v2: ?*const fn (usize) callconv(.c) ?*Object,
     gchandle_free_v2: ?*const fn (usize) callconv(.c) void,
@@ -116,10 +116,10 @@ pub const Api = struct {
     lookup_internal_call: *const fn (*Method) callconv(.c) ?*anyopaque,
     method_get_param_names: ?*const fn (*Method, [*]Name) callconv(.c) void,
 
-    /// Whether it needs types given, in Unity's.
+    /// Only in Unity's Mono.
     class_is_generic: ?*const fn (*Class) callconv(.c) Bool,
 
-    /// The thread's own, null on threads Mono doesn't know.
+    /// This thread's. Null on threads Mono doesn't know.
     domain_get: *const fn () callconv(.c) ?*Domain,
 };
 
@@ -131,11 +131,14 @@ pub fn load(memory: W.Memory, module: []const u8, missing: *[]const u8) exports.
     return .{ .api = try exports.load(Api, memory, "mono_", module, missing) };
 }
 
+/// Mono compiles any type arguments when needed.
+pub const fills_generics = true;
+
 pub fn label(module: []const u8) []const u8 {
     return if (std.ascii.startsWithIgnoreCase(module, "mono-2.0")) "Unity Mono" else "Mono";
 }
 
-/// Only reads statics, so it's safe before Mono's started and on any thread.
+/// Only reads statics, so it's safe on any thread, even before Mono starts.
 pub fn started(m: *const Mono) bool {
     return m.api.get_root_domain() != null and m.api.get_corlib() != null;
 }
@@ -188,7 +191,7 @@ pub fn classCount(m: *const Mono, i: *Image) usize {
     return @intCast(@max(0, m.api.image_get_table_rows(i, typedef_table)));
 }
 
-/// The image's type definitions by row. Row 1 is `<Module>`.
+/// By row. Row 1 is `<Module>`.
 pub fn classAt(m: *const Mono, i: *Image, n: usize) ?*Class {
     return m.api.class_get(i, typedef_token | @as(u32, @intCast(n + 1)));
 }
@@ -217,12 +220,12 @@ pub fn nextNested(m: *const Mono, c: *Class, iter: Iter) ?*Class {
     return m.api.class_get_nested_types(c, iter);
 }
 
-/// Whether a `c` can be given where a `to` is wanted.
+/// True if a `c` can be used as a `to`.
 pub fn isAssignable(m: *const Mono, to: *Class, c: *Class) bool {
     return m.api.class_is_assignable_from(to, c) != 0;
 }
 
-/// Whether it's one like `List<T>`, with no types given.
+/// Generic without type arguments, like `List<T>`.
 pub fn isOpen(m: *const Mono, c: *Class) bool {
     const is = m.api.class_is_generic orelse return std.mem.indexOfScalar(u8, m.className(c), '`') != null;
     return is(c) != 0;
@@ -232,12 +235,12 @@ pub fn classImage(m: *const Mono, c: *Class) ?*Image {
     return m.api.class_get_image(c);
 }
 
-/// Identifies `i` from one of its classes, like `classMark`.
+/// Equals `classMark` of its classes.
 pub fn imageMark(_: *const Mono, i: *Image) ?usize {
     return @intFromPtr(i);
 }
 
-/// The image `c` is in, which is read from it whatever it is.
+/// The image, read from `c` without checking it.
 pub fn classMark(m: *const Mono, c: *Class) ?usize {
     return @intFromPtr(m.classImage(c) orelse return null);
 }
@@ -271,7 +274,6 @@ pub fn typeObject(m: *const Mono, ty: *Type) ?*Object {
     return m.api.type_get_object(m.domain() orelse return null, ty);
 }
 
-/// The element type of array type `ty`.
 pub fn elementType(m: *const Mono, ty: *Type) ?*Type {
     return m.classType(m.api.class_get_element_class(m.typeClass(ty) orelse return null) orelse return null);
 }
@@ -301,14 +303,14 @@ pub fn fieldFlags(m: *const Mono, f: *Field) u32 {
     return m.api.field_get_flags(f);
 }
 
-/// A const's or static's value into `out`, false if it couldn't.
+/// False on failure.
 pub fn staticValue(m: *const Mono, c: *Class, f: *Field, out: *anyopaque) bool {
     const vt = m.api.class_vtable(m.domain() orelse return false, c) orelse return false;
     m.api.field_static_get_value(vt, f, out);
     return true;
 }
 
-/// As `setValue`, false if it couldn't.
+/// False on failure.
 pub fn setStaticValue(m: *const Mono, c: *Class, f: *Field, value: ?*anyopaque) bool {
     const vt = m.api.class_vtable(m.domain() orelse return false, c) orelse return false;
     m.api.field_static_set_value(vt, f, value);
@@ -355,7 +357,7 @@ pub fn methodFlags(m: *const Mono, method: *Method) u32 {
     return m.api.method_get_flags(method, null);
 }
 
-/// Whether it's `extern`, with its code in the engine.
+/// `extern`, with its code in the engine.
 pub fn isInternal(m: *const Mono, method: *Method) bool {
     var flags: u32 = 0;
     _ = m.api.method_get_flags(method, &flags);
@@ -375,7 +377,7 @@ pub fn paramType(m: *const Mono, method: *Method, i: u32) ?*Type {
     return null;
 }
 
-/// Fills `out`, which has one per parameter. False if this Mono can't tell.
+/// One per parameter. False if this Mono can't tell.
 pub fn paramNames(m: *const Mono, method: *Method, out: []Name) bool {
     const get = m.api.method_get_param_names orelse return false;
     @memset(out, null);
@@ -388,12 +390,11 @@ pub fn returnType(m: *const Mono, method: *Method) ?*Type {
     return m.api.signature_get_return_type(sig);
 }
 
-/// Its native code, compiled now if it isn't yet.
+/// Compiled now if it isn't yet.
 pub fn methodCode(m: *const Mono, method: *Method) ?usize {
     return @intFromPtr(m.api.compile_method(method) orelse return null);
 }
 
-/// The native code behind an internal call, by its method.
 pub fn internalCode(m: *const Mono, _: std.mem.Allocator, method: *Method) error{OutOfMemory}!?usize {
     return @intFromPtr(m.api.lookup_internal_call(method) orelse return null);
 }
@@ -403,7 +404,6 @@ fn staticData(m: *const Mono, c: *Class) ?usize {
     return @intFromPtr(m.api.vtable_get_static_field_data(vt) orelse return null);
 }
 
-/// Where static `f` of `c` is.
 pub fn staticAt(m: *const Mono, c: *Class, f: *Field) ?usize {
     return (m.staticData(c) orelse return null) + m.fieldOffset(f);
 }
@@ -421,17 +421,17 @@ pub fn unbox(m: *const Mono, o: *Object) ?*anyopaque {
     return m.api.object_unbox(o);
 }
 
-/// Not constructed: its `.ctor` is called next.
+/// Call `.ctor` next.
 pub fn newObject(m: *const Mono, c: *Class) ?*Object {
     return m.api.object_new(m.domain() orelse return null, c);
 }
 
-/// Of `n` `c`s, each zero.
+/// Zeroed.
 pub fn newArray(m: *const Mono, c: *Class, n: usize) ?*Object {
     return m.api.array_new(m.domain() orelse return null, c, n);
 }
 
-/// The `i`th of array `o`, of `c`s: `value` is where a value's bytes are, or the object itself.
+/// `value` points to a value's bytes, or is the object itself.
 pub fn setItem(m: *const Mono, o: *Object, i: usize, c: *Class, value: ?*anyopaque) bool {
     const to = t.itemAt(layout, o, i, if (m.isValueType(c)) @intCast(m.instanceSize(c) - @as(i32, layout.header)) else word);
     if (m.isValueType(c)) m.api.gc_wbarrier_value_copy(to, value orelse return false, 1, c) else m.api.gc_wbarrier_set_arrayref(o, to, @ptrCast(@alignCast(value)));
@@ -451,7 +451,7 @@ pub fn invoke(m: *const Mono, method: *Method, this: ?*anyopaque, args: ?[*]cons
     return m.api.runtime_invoke(method, this, args, exception);
 }
 
-/// The pointer-wide handle calls, if this Mono has all three.
+/// The pointer-wide handle functions, if this Mono has all three.
 fn wide(m: *const Mono) ?struct {
     new: *const fn (*Object, Bool) callconv(.c) usize,
     target: *const fn (usize) callconv(.c) ?*Object,
@@ -464,7 +464,7 @@ fn wide(m: *const Mono) ?struct {
     };
 }
 
-/// A pinned handle on `o`, pointer-wide where it can be. 0 if it couldn't.
+/// Pointer-wide if possible. 0 on failure.
 pub fn pin(m: *const Mono, o: *Object) usize {
     if (m.wide()) |w| return w.new(o, 1);
     return m.api.gchandle_new(o, 1);
@@ -480,6 +480,6 @@ pub fn freeHandle(m: *const Mono, handle: usize) void {
     m.api.gchandle_free(@truncate(handle));
 }
 
-/// The game's own handles are ours too.
+/// The game's handles are the same kind.
 pub const gcTarget = handleTarget;
 pub const gcFree = freeHandle;

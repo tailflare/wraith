@@ -1,4 +1,4 @@
-//! `Wraith.Watches`: a plugin's watches, through `host_debug`.
+//! `Wraith.Watches`: a plugin's memory watches, in `host_debug`.
 const os = @import("lib_os");
 const usage = @import("lib_usage");
 const debug = @import("host_debug");
@@ -11,7 +11,7 @@ const skry = wraith.skry;
 
 const gpa = usage.heap.named("watches");
 
-/// A plugin's `Things`, as its watches.
+/// A plugin's `Things`, for its `Wraith.Watches`.
 pub const Api = opaque {
     const R = skry.Result(W.WatchError, W.Watch);
 
@@ -96,7 +96,7 @@ const tests = struct {
 
     const testing = std.testing;
 
-    /// The watched value and the one after it.
+    /// The watched value, and the next.
     var pair: [2]u32 align(8) = @splat(0);
     const speed = &pair[0];
 

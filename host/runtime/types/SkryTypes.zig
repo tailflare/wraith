@@ -1,4 +1,4 @@
-//! A checked Skry unit as a `Wraith.Types` source, from a plugin, the project or Wraith's API.
+//! A checked Skry unit as a `Wraith.Types` source. From a plugin, the project or Wraith's API.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -24,10 +24,10 @@ arena: std.heap.ArenaAllocator,
 fibers: *Fibers,
 names: *Names,
 
-/// Whose names its statics and functions are found by.
+/// Used to find its statics and functions by name.
 owner: *const Names.Owner,
 
-/// Its unit, unless it's Wraith's own.
+/// Null for Wraith's own.
 checked: ?*Checked = null,
 
 whole: Whole,
@@ -37,7 +37,7 @@ const Whole = struct {
     variant: usize,
     list: []const W.Declared,
 
-    /// The file whose private declarations it has, which its names refer to first.
+    /// The file whose private declarations it lists. Names refer to those first.
     file: ?u32 = null,
 
     fn find(w: *const Whole, name: []const u8, why: *Problem) Error!*const Unit.Decl {
@@ -50,7 +50,7 @@ const Whole = struct {
         return error.NotFound;
     }
 
-    /// A base's function, by the name of a type that comes from it.
+    /// A base's function, by a derived type's name, like `Derived.func`.
     fn inheritedAs(w: *const Whole, name: []const u8) ?Unit.DeclId {
         const dot = std.mem.findScalarLast(u8, name, '.') orelse return null;
         return w.unit.memberOf(w.unit.find(name[0..dot]) orelse return null, name[dot + 1 ..]);
@@ -77,7 +77,7 @@ const Whole = struct {
                     var r = row(.member, m.name, m.doc);
                     r.value = .from(std.math.cast(i64, m.value) orelse @as(i64, @bitCast(@as(u64, @truncate(@as(u128, @bitCast(m.value)))))));
                     try rows.append(a, r);
-                };
+                }
             },
             .thin => |x| base = try w.spelled(a, x.backing),
             .alias => |x| base = try w.spelled(a, x),
@@ -92,7 +92,7 @@ const Whole = struct {
                     var r = row(.function, m.name, m.doc);
                     try w.sign(a, m.signature, &r);
                     try rows.append(a, r);
-                };
+                }
             },
             .attribute => |x| for (x.fields) |*f| {
                 var r = row(.field, f.name, f.doc);
@@ -136,7 +136,7 @@ const Whole = struct {
         };
     }
 
-    /// In the order they're in memory, or as written without a layout.
+    /// By offset, or as written without a layout.
     fn addFields(w: *const Whole, a: Allocator, d: *const Unit.Decl, x: Unit.Container, rows: *std.ArrayList(W.TypeRow)) OutOfMemory!void {
         const layout = if (w.variant < d.layout.len) d.layout[w.variant] else null;
         const in = d.source.file;
@@ -163,11 +163,10 @@ const Whole = struct {
         }
     }
 
-    /// Whether what's at `at` is in an `extend`.
     fn isExtended(items: []const lang.Ast.Item, at: u32) bool {
         for (items) |item| {
             const inside = switch (item.kind) {
-                // `namespace X;` ends before what's in it
+                // `namespace X;` has no items of its own
                 .namespace => |n| n.items orelse continue,
                 .container => |x| if (x.extends and at >= item.at and at < item.end) return true else continue,
                 else => continue,
@@ -246,7 +245,7 @@ const Whole = struct {
         return out.written();
     }
 
-    /// What function `r` takes and gives, like `(hp: i32) bool`.
+    /// Parameters and result of `r`, like `(hp: i32) bool`.
     fn sign(w: *const Whole, a: Allocator, s: Unit.Signature, r: *W.TypeRow) OutOfMemory!void {
         var out: std.Io.Writer.Allocating = .init(a);
         w.writeSigned(&out.writer, s) catch return error.OutOfMemory;
@@ -264,7 +263,7 @@ const Whole = struct {
         describe(r, gives);
     }
 
-    /// What one value is, which several aren't.
+    /// Copies what `one` holds, unless it's several values.
     fn describe(to: anytype, one: W.TypeRow) void {
         if (one.items.get() != null) return;
         to.holds = one.holds;
@@ -284,7 +283,7 @@ const Whole = struct {
         try w.unit.spell(out, s.ret);
     }
 
-    /// What `r`'s value of type `t` is.
+    /// Describes a value of type `t` in `r`.
     fn hold(w: *const Whole, a: Allocator, t: Unit.TypeId, r: *W.TypeRow) OutOfMemory!void {
         const u = w.unit;
         const word: u32 = u.variants[w.variant].platform.pointerSize();
@@ -296,7 +295,7 @@ const Whole = struct {
         r.type = .from(try w.spelled(a, t));
         r.size = std.math.lossyCast(u32, w.sized(t));
         var at = u.resolved(t);
-        // A pointer that's null when empty is the same as without the optional
+        // A pointer that's null when empty works like one that isn't optional
         if (at == .optional and u.nullable(at.optional)) at = u.resolved(at.optional);
         switch (at) {
             .cstring => r.* = run(r.*, .character, .of(.ended), true, 1),
@@ -306,7 +305,7 @@ const Whole = struct {
                 r.* = run(r.*, .other, .of(.{ .beside = word }), true, std.math.lossyCast(u32, w.sized(s.child)));
                 try w.holdItem(a, s.child, r);
             },
-            // Its length is in another field, so there's no fixed size
+            // Its length is in another field, so its size isn't fixed
             .array => |s| if (s.count == null and s.len_param == null) {
                 r.* = run(r.*, .other, .of(.{ .fixed = std.math.lossyCast(u32, s.len) }), false, std.math.lossyCast(u32, w.sized(s.child)));
                 try w.holdItem(a, s.child, r);
@@ -315,7 +314,7 @@ const Whole = struct {
         }
     }
 
-    /// Its text's `Encoding`.
+    /// Fills in its `Encoding`.
     fn encode(w: *const Whole, attributes: []const Unit.Attribute, r: *W.TypeRow) void {
         var items = r.items.get() orelse return;
         const written = w.unit.attribute(attributes, "Wraith.Encoding") orelse return;
@@ -333,7 +332,7 @@ const Whole = struct {
         return out;
     }
 
-    /// 0 in a generic, which isn't laid out.
+    /// 0 in a generic, which has no layout.
     fn sized(w: *const Whole, t: Unit.TypeId) u64 {
         return switch (w.unit.typeOf(t)) {
             .decl => |d| if (w.unit.decl(d).kind == .alias or w.unit.decl(d).kind == .trait or w.unit.decl(d).kind == .error_set or sizeOf(w.unit.decl(d), w.variant) != null) w.unit.mem(t, w.variant).size else 0,
@@ -351,7 +350,7 @@ const Whole = struct {
         w.holdOne(w.unit.resolved(held), r);
     }
 
-    /// One value, which isn't several.
+    /// Like `hold`, for a single value.
     fn holdOne(w: *const Whole, t: Unit.Type, r: *W.TypeRow) void {
         const u = w.unit;
         switch (t) {
@@ -395,7 +394,7 @@ const Whole = struct {
     }
 };
 
-/// Everything in `unit`, libraries' too, which outlasts this.
+/// Everything in `unit` and its libraries. `unit` must outlive it.
 pub fn of(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Names.Owner, unit: *const Unit, variant: usize) error{OutOfMemory}!SkryTypes {
     var arena: std.heap.ArenaAllocator = .init(a);
     errdefer arena.deinit();
@@ -403,7 +402,7 @@ pub fn of(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Names.Owne
     return .{ .arena = arena, .fibers = fibers, .names = names, .owner = owner, .whole = .{ .unit = unit, .variant = variant, .list = all } };
 }
 
-/// What `checked` declares itself, without its libraries. With `private`, only its file's private ones.
+/// What `checked` declares itself, without libraries. `private` limits it to that file's private declarations.
 pub fn ofPlugin(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Names.Owner, checked: *Checked, private: bool) error{OutOfMemory}!SkryTypes {
     var arena: std.heap.ArenaAllocator = .init(a);
     errdefer arena.deinit();
@@ -415,7 +414,7 @@ pub fn ofPlugin(a: Allocator, fibers: *Fibers, names: *Names, owner: *const Name
     return .{ .arena = arena, .fibers = fibers, .names = names, .owner = owner, .checked = checked, .whole = .{ .unit = unit, .variant = variant, .list = all, .file = file } };
 }
 
-/// What function `s` takes and gives, as `Wraith.Located` has them, in `a`.
+/// Parameters and result of `s` for `Wraith.Located`, in `a`.
 pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signature, to: *W.Located) OutOfMemory!void {
     const w: Whole = .{ .unit = unit, .variant = variant, .list = &.{} };
     var r = Whole.row(.function, "", null);
@@ -424,7 +423,7 @@ pub fn located(a: Allocator, unit: *const Unit, variant: usize, s: Unit.Signatur
     try locatedStatic(a, unit, variant, s.ret, to);
 }
 
-/// A static of type `t` as a `Wraith.Located`: no params, `t` as the result.
+/// `t` as the result, with no parameters.
 pub fn locatedStatic(a: Allocator, unit: *const Unit, variant: usize, t: Unit.TypeId, to: *W.Located) OutOfMemory!void {
     const w: Whole = .{ .unit = unit, .variant = variant, .list = &.{} };
     var gives = Whole.row(.field, "", null);
@@ -439,13 +438,13 @@ pub fn deinit(v: *SkryTypes) void {
 }
 
 const Which = union(enum) {
-    /// Of no library.
+    /// Not from a library.
     local,
 
-    /// Every library's but Skry's.
+    /// From every library but Skry's.
     libraries,
 
-    /// Only a file's private declarations.
+    /// Only this file's private declarations.
     private: u32,
 
     fn has(w: Which, u: *const Unit, id: Unit.DeclId) bool {
@@ -462,7 +461,7 @@ fn listOf(a: Allocator, u: *const Unit, variant: usize, which: Which) error{OutO
     for (u.decls, 0..) |*d, i| {
         const id: Unit.DeclId = @fromBackingInt(@intCast(i));
         if (!which.has(u, id)) continue;
-        // Generic instances are only made where they're used
+        // Generic instances only exist where they're used
         if (d.instance != null or !d.only.contains(variant)) continue;
         const kind = kindOf(d) orelse continue;
         try out.append(a, .{ .name = .from(d.name), .kind = kind, .doc = .from(d.doc orelse ""), .file = fileOf(u, d.source.file), .size = .from(sizeOf(d, variant)) });
@@ -491,7 +490,7 @@ fn kindOf(d: *const Unit.Decl) ?W.DeclaredKind {
 
 fn fileOf(u: *const Unit, file: u32) skry.String {
     const f = u.files[file];
-    // The project's own comes from the project
+    // The project's files have relative paths
     return .from(if (f.library == null and !std.fs.path.isAbsolute(f.path)) f.path else std.fs.path.basename(f.path));
 }
 
@@ -517,7 +516,7 @@ pub fn address(v: *SkryTypes, _: Allocator, name: []const u8, why: *Problem) Err
     const d = try w.find(name, why);
     if (w.unit.attribute(d.attributes, "Wraith.At")) |at| if (at.arg(0, w.variant)) |text| {
         return v.names.eval(v.owner, text.string, &.{}, why) catch error.NotFound;
-    };
+    }
     if (methodOf(w, d)) |method| return v.names.managed.find(method, why) orelse error.NotFound;
     const in_table = d.kind == .function and d.kind.function.found == .slot;
     why.print("{s} {s}", .{ d.name, if (in_table) "is in each object's table, so it has no address of its own" else "has no address in the game" });
@@ -585,7 +584,7 @@ pub fn call(v: *SkryTypes, a: Allocator, name: []const u8, args: []const skry.St
                 dyn.call(c.plan, c.at, c.args, c.out);
             }
         };
-        // The game's code wants a whole stack
+        // Game code needs a full stack
         var calling: Calling = .{ .plan = &plan, .at = at, .args = pointers, .out = out.ptr };
         v.fibers.runOffFiber(&calling, Calling.run);
     }
@@ -595,7 +594,7 @@ pub fn call(v: *SkryTypes, a: Allocator, name: []const u8, args: []const skry.St
     };
 }
 
-/// `out` as text, or if it's an error, `why` says which.
+/// `out` as text. If it's an error, `why` says which.
 fn answer(a: Allocator, out: dyn.Value, names: *Names, why: *Problem) ![]const u8 {
     const gave = if (out.kind() == .error_union) try out.payload() else out;
     const failure: ?dyn.Value = switch (out.kind()) {
@@ -606,14 +605,14 @@ fn answer(a: Allocator, out: dyn.Value, names: *Names, why: *Problem) ![]const u
     if (failure) |f| if (try f.int() != 0) {
         if (try f.member()) |m| why.print("it returned {s}", .{m}) else why.print("it returned error {d}", .{try f.int()});
         return error.Gave;
-    };
+    }
     if (failure != null and out.kind() == .error_set) return "";
     var text: std.Io.Writer.Allocating = .init(a);
     try said.write(a, &text.writer, gave, names);
     return text.written();
 }
 
-/// The C# method `d` is for, if it's `Managed`.
+/// The C# method `d` stands for, from `Managed`.
 fn methodOf(w: *const Whole, d: *const Unit.Decl) ?[]const u8 {
     if (d.kind != .function) return null;
     const at = w.unit.attribute(d.attributes, "Wraith.Managed") orelse return null;
@@ -775,7 +774,7 @@ const tests = struct {
         try testing.expect(side.holds == .unsigned and std.mem.eql(u8, side.opens.slice(), "Game.Side"));
         try testing.expect(spawn.pointer and std.mem.eql(u8, spawn.opens.slice(), "Game.Player"));
 
-        // A big-endian one says so, as the type it's written with
+        // Big-endian fields say so, with the type they're written as
         const saved = (try w.outlineOf(a, unit.decl(unit.find("Game.Saved").?))).rows.slice();
         for (saved, [_][]const u8{ "u32", "[2]u16", "u8" }, [_]bool{ true, true, false }) |r, wanted, big| {
             try testing.expectEqualStrings(wanted, r.type.slice());
@@ -784,7 +783,7 @@ const tests = struct {
         var why: Problem = .init(a);
         try testing.expectEqualStrings("Game.Player.heal", (try w.find("Game.Boss.heal", &why)).name);
 
-        // A generic has its fields, nowhere
+        // A generic has fields without offsets
         const box = try w.outlineOf(a, unit.decl(unit.find("Game.Box").?));
         try testing.expectEqual(null, box.size.get());
         try testing.expectEqual(null, box.rows.slice()[0].offset.get());

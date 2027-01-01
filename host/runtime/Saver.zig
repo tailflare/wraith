@@ -1,4 +1,4 @@
-//! Saves something a while after it changes, once for all that changes until then. Any thread.
+//! Saves a while after a change, once for all in that time. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -6,10 +6,8 @@ const Fibers = @import("host_fibers").Fibers;
 
 const Saver = @This();
 
-/// How long it waits.
 after: std.Io.Duration,
 
-/// The task that saves.
 group: Fibers.Group = .{},
 
 is_due: os.atomic.Value(bool) = .init(false),
@@ -17,7 +15,7 @@ is_due: os.atomic.Value(bool) = .init(false),
 /// One at a time saves.
 saving: std.Io.Mutex = .init,
 
-/// Has `save(x)` called later. `x` must last until `close` or `cancel`.
+/// `x` must live until `close` or `cancel`.
 pub fn changed(s: *Saver, f: *Fibers, x: anytype, comptime save: fn (@TypeOf(x)) void) void {
     if (s.is_due.swap(true, .acq_rel)) return;
     const Due = struct {
@@ -35,13 +33,11 @@ pub fn changed(s: *Saver, f: *Fibers, x: anytype, comptime save: fn (@TypeOf(x))
     s.group.start(f, Due{ .saver = s, .fibers = f, .x = x }, Due.run) catch s.is_due.store(false, .release);
 }
 
-/// Saves now.
 pub fn close(s: *Saver, f: *Fibers, x: anytype, comptime save: fn (@TypeOf(x)) void) void {
     s.cancel(f);
     s.now(f, x, save);
 }
 
-/// Doesn't save.
 pub fn cancel(s: *Saver, f: *Fibers) void {
     s.group.cancel(f);
     s.is_due.store(false, .release);

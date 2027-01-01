@@ -1,4 +1,4 @@
-//! Completions for Wraith's objects and the game's code, from types alone, so nothing runs.
+//! Completions for Wraith's objects and the game's code, from types, so nothing runs.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -11,14 +11,12 @@ const DeclId = Unit.DeclId;
 
 pub fn Names(comptime S: type, comptime L: type) type {
     return struct {
-        /// What a script's value is, when it's one of these.
         pub const Known = union(enum) {
             /// An object of a trait.
             trait: DeclId,
 
             space: []const u8,
 
-            /// A struct or trait itself.
             type: DeclId,
 
             /// Memory viewed as a struct.
@@ -30,7 +28,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
             kind: enum { function, static, constant, @"struct", trait, namespace, field },
         };
 
-        /// What `key` is in `of`. Null if its type doesn't say, like a function's.
+        /// Null if its type doesn't say, like a function's.
         pub fn into(cx: *S.Call, of: Known, key: []const u8) error{OutOfMemory}!?Known {
             const core = cx.core;
             const u = core.unit;
@@ -54,7 +52,6 @@ pub fn Names(comptime S: type, comptime L: type) type {
             return if (core.spaces.getKey(full)) |same| .{ .space = same } else null;
         }
 
-        /// A value of type `t`.
         fn typed(core: *const S.Core, t: Unit.TypeId) ?Known {
             const u = core.unit;
             return switch (u.resolved(t)) {
@@ -75,7 +72,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
             };
         }
 
-        /// Every name in `of`, in `cx`'s scratch memory. Fields in layout order, then the rest.
+        /// In `cx`'s scratch memory. Fields in layout order, then the rest.
         pub fn all(cx: *S.Call, of: Known) error{OutOfMemory}![]const Name {
             const core = cx.core;
             const a = cx.scratch;
@@ -111,7 +108,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
             return out.items;
         }
 
-        /// The functions of `d`'s bases, without those it has its own of.
+        /// Skips functions `d` overrides.
         fn addInherited(a: Allocator, core: *const S.Core, d: DeclId, out: *std.ArrayList(Name)) error{OutOfMemory}!void {
             const u = core.unit;
             var at = u.baseOf(d);
@@ -122,7 +119,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
                 for (out.items) |had| {
                     if (std.mem.eql(u8, had.name, name)) break;
                 } else try out.append(a, .{ .name = name, .kind = .function });
-            };
+            }
         }
 
         fn kindOf(core: *const S.Core, d: DeclId) ?@FieldType(Name, "kind") {
@@ -142,7 +139,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
 
         const Field = struct { name: []const u8, type: Unit.TypeId };
 
-        /// The fields of `d`, after its bases'.
+        /// Bases' come first.
         fn fieldsOf(a: Allocator, core: *const S.Core, d: DeclId) error{OutOfMemory}![]const Field {
             var out: std.ArrayList(Field) = .empty;
             try addFields(a, core, d, &out);
@@ -172,7 +169,7 @@ pub fn Names(comptime S: type, comptime L: type) type {
     };
 }
 
-/// `full`'s last name, if it's right in `space`.
+/// The last part of `full`, if directly in `space`.
 fn within(space: []const u8, full: []const u8) ?[]const u8 {
     if (full.len <= space.len + 1 or full[space.len] != '.' or !std.mem.startsWith(u8, full, space)) return null;
     const name = full[space.len + 1 ..];

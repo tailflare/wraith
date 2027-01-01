@@ -22,7 +22,6 @@ const game = managed.all()[0];
 const kind = game.info().kind;
 assert({ mono: /^Unity Mono$/, il2cpp: /^Unity IL2CPP$/, coreclr: /^\.NET 1\d\./ }[kind].test(game.info().label), "info");
 
-// Classes and members
 assert(game.images().includes("Assembly-CSharp.dll"), "images");
 assert(named(game.classes("Assembly-CSharp.dll"), "Game.Boss").parent === "Game.Player", "classes");
 assert(named(game.fields("Game.Player"), "Most").value === 100, "fields");
@@ -38,12 +37,10 @@ assert(health.type === "int" && health.size === 4 && health.holds === "signed", 
 assert(named(types.outline("", "CSharp.Spot").rows, "y").offset === 4, "first with it");
 assert(types.address(kind, "Game.Player:count") === types.address("example.script", "CSharp.count"), "address");
 
-// Where things are
 assert(C.kills === 7 && C.deltaTime() === 0.25, "statics");
 C.count = 4;
 assert(C.count === 4, "count");
 
-// Methods as functions
 const player = C.spawn(50);
 assert(player.health === 50 && C.heal(player, 2.5) === 52 && C.healBy(player, 8, "a potion") === "a potion", "spawn");
 const character = C.Character.at(player);
@@ -59,7 +56,6 @@ assert(C.name(C.named("Example")) === "Example" && C.name(C.boss()) === "the bos
 raises("System.Exception: out of mana", () => C.fail(player));
 assert(C.dance() === 0, "dance");
 
-// Objects and values
 const at = game.invoke("Game.Player:Spawn", [{ integer: 9 }]).object;
 assert(game.classOf(at) === "Game.Player" && game.get(at, "health").integer === 9, "invoke");
 game.set(at, "name", { text: "héllo" });
@@ -86,7 +82,6 @@ raises("no mana in Order", () => given("Order(Game.Order)", '{"mana": 1}'));
 raises("b isn't a System.Int32", () => given("Total(System.Int32[])", '[1, "b"]'));
 raises("out of mana", () => types.call(kind, "Game.Player:Fail()", [there]));
 
-// A hook on its code
 const hook = wraith.hooks().hook(C.heal, (hook, healed, amount) => hook.original(healed, amount * 2) + 1000);
 player.health = 10;
 assert(C.heal(player, 5) === 1020 && player.health === 20, "hook");

@@ -1,4 +1,4 @@
-// The game's .NET as `Reflector` describes it. Answers go in `Out`. Nothing throws, as games can refer to things that don't exist.
+// `Reflector` for the game's .NET. Results go in `Out`. Nothing throws, as games can refer to missing things.
 
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ namespace Wraith.Clr;
 
 public static unsafe class Exports
 {
-    /// One of these, if `hash` is of the same `.skry`, which it isn't if another Wraith loaded this.
+    /// Only if `hash` is from the same `.skry`, as another Wraith may have loaded this.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static Given.Reflector Open(Str hash) => hash.ToString() == Given.Reflector.SkryHash ? only : default;
 
@@ -57,7 +57,7 @@ sealed unsafe class Reflection : Given.IReflector
         }
         catch (ReflectionTypeLoadException e)
         {
-            // The ones that loaded
+            // The types that loaded, and null for the rest
             all = e.Types;
         }
         return o.List(all.Select(Handles.Of).Where(h => h != 0).ToList());
@@ -245,7 +245,7 @@ sealed unsafe class Reflection : Given.IReflector
             var on = m.IsStatic ? null : Objects.Read(owner, @object);
             var result = m.Invoke(on, BindingFlags.DoNotWrapExceptions, null, given, null);
             for (var i = 0; i < given.Length; i++) if (parameters[i].ParameterType is { IsByRef: true } t) Objects.Write(t.GetElementType()!, args[i], given[i]);
-            // What a method of a value's changed is in the box
+            // A value type's method changed the boxed copy
             if (on != null && owner.IsValueType) Objects.Write(owner, @object, on);
             return Objects.Give(result is Pointer p ? (nint)Pointer.Unbox(p) : result);
         }

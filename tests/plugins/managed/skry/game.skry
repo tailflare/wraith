@@ -13,7 +13,7 @@ struct Player { header: [2]usize, health: i32, speed: f32 }
 [At("Game.Player.Stats:kills")] static kills: i32;
 [At("UnityEngine.Time::get_deltaTime")] fn deltaTime() f32;
 
-/// The same, by its fields' names.
+/// The same class, with fields found by name.
 opaque Character {
     [Managed("Game.Player::health")] health: i32,
 
@@ -50,6 +50,9 @@ struct Order { amount: i32 }
 struct Box { at: Spot, to: Spot, id: i32 }
 [At("Game.Player:Grow")] fn grow(player: *Player, box: Box, by: f32) Box;
 [At("Game.Player:Swap")] fn swap(spot: Spot, flip: bool) Spot;
+
+/// Only in C#.
+[Managed("Game.Shelf<Game.Player[]>:Holds")] fn shelved() ManagedError!string;
 
 /// Not there.
 [Managed("Game.Player:Dance")] fn dance() i32;

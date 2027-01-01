@@ -1,4 +1,4 @@
-//! Named addresses, from plugins and `At`s. Results are cached until something changes, except ones that read memory. Any thread.
+//! Named addresses, from plugins and `At`s. Results are cached until something changes, unless they read memory. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,48 +21,47 @@ pub const Error = Location.Error;
 gpa: std.mem.Allocator,
 lock: os.sync.Mutex = .{},
 
-/// By name, each's in the order they came.
+/// Entries with one name are oldest first.
 all: std.array_hash_map.String(std.ArrayList(*Name)) = .empty,
 
-/// What has changed.
+/// Counts of each change.
 now: Stamp = .{},
 
-/// Changes with `now`, so others know to look again.
+/// Goes up with every change.
 changes: atomic.Value(u32) = .init(1),
 
 /// Woken on each change, for tasks waiting on `changes`. Set by `wakeOn`.
 fibers: ?*Fibers = null,
 
-/// By text, which is ours.
+/// By signature text, which we own.
 sigs: std.hash_map.String(Scan) = .empty,
 
 watch: os.module.Watch = undefined,
 
-/// The game's C#, for names that use it.
+/// For C# names.
 managed: Managed,
 
-/// Where every plugin's code keeps what it was given, from here or not.
+/// Plugins' slots for cached addresses.
 addresses: Addresses,
 
-/// Whose names are.
 pub const Owner = struct {
-    /// A plugin's, or empty.
+    /// Plugin id, or empty.
     id: []const u8,
 
-    /// The player's names, which come before every plugin's except the caller's.
+    /// The player's names come before all plugins' but the caller's.
     player: bool = false,
 };
 
-/// How often each thing that can change an answer has.
+/// Counts of what can change an answer.
 const Stamp = struct {
     unloads: u32 = 0,
     loads: u32 = 0,
 
-    /// A name that now means another, or nothing.
+    /// Names changed or removed.
     renames: u32 = 0,
     adds: u32 = 0,
 
-    /// Whether a cached answer still holds: found until its module may be gone, missing until something new loads.
+    /// Whether a cached answer still holds. Found ones do until an unload, misses until something is added.
     fn holds(now: Stamp, then: Stamp, found: bool) bool {
         if (now.unloads != then.unloads or now.renames != then.renames) return false;
         return found or (now.loads == then.loads and now.adds == then.adds);
@@ -79,13 +78,13 @@ const Name = struct {
     why: []const u8 = "",
     stamp: Stamp = .{},
 
-    /// Its last address, for naming addresses. 0 if it wasn't found.
+    /// Last address, for naming addresses. 0 if not found.
     seen: usize = 0,
 
-    /// Already logged that it can't be found.
+    /// Its failure was logged.
     said: bool = false,
 
-    /// Evaluations under way, which keep it once it's removed.
+    /// Lookups using it. Freed after them.
     holds: u32 = 0,
 
     removed: bool = false,
@@ -96,14 +95,14 @@ const Scan = struct {
     stamp: Stamp,
 };
 
-/// Don't move it until `deinit`.
+/// Don't move `n` until `deinit`.
 pub fn init(n: *Names, gpa: std.mem.Allocator) error{Unexpected}!void {
     n.* = .{ .gpa = gpa, .managed = .{ .gpa = gpa }, .addresses = .{ .a = gpa } };
     n.watch = .{ .ctx = n, .changed = moduleChanged };
     try n.watch.start();
 }
 
-/// Tasks waiting on `changes` are woken through `fibers`, till it's null.
+/// Who to wake on `changes`, or null.
 pub fn wakeOn(n: *Names, fibers: ?*Fibers) void {
     n.lock.lock();
     defer n.lock.unlock();
@@ -132,7 +131,7 @@ fn free(n: *Names, r: *Name) void {
     n.gpa.destroy(r);
 }
 
-/// In the loader lock, so nothing here asks the loader anything while it has `lock`.
+/// In the loader lock, so never ask the loader anything while holding `lock`.
 fn moduleChanged(ctx: ?*anyopaque, change: os.module.Watch.Change) void {
     const n: *Names = @ptrCast(@alignCast(ctx.?));
     n.lock.lock();
@@ -140,14 +139,14 @@ fn moduleChanged(ctx: ?*anyopaque, change: os.module.Watch.Change) void {
     n.changed(if (change.loaded) .loads else .unloads);
 }
 
-/// A C# runtime was added, loaded more or was removed.
+/// A C# runtime was added, loaded more or went.
 pub fn managedMoved(n: *Names, gone: bool) void {
     n.lock.lock();
     defer n.lock.unlock();
     n.changed(if (gone) .unloads else .loads);
 }
 
-/// Under the lock. Has what may have changed asked again.
+/// Clears cached addresses it may affect. Under the lock.
 fn changed(n: *Names, what: std.meta.FieldEnum(Stamp)) void {
     switch (what) {
         inline else => |f| @field(n.now, @tagName(f)) +%= 1,
@@ -158,10 +157,10 @@ fn changed(n: *Names, what: std.meta.FieldEnum(Stamp)) void {
     n.addresses.clear(n, if (more) .missed else .all);
     if (what == .unloads) for (n.all.values()) |same| for (same.items) |r| {
         r.seen = 0;
-    };
+    }
 }
 
-/// Names `text`, in place of `owner`'s own of that name.
+/// Replaces `owner`'s entry with that name.
 pub fn put(n: *Names, owner: *const Owner, name: []const u8, text: []const u8) error{OutOfMemory}!void {
     n.lock.lock();
     defer n.lock.unlock();
@@ -199,13 +198,13 @@ pub fn remove(n: *Names, owner: *const Owner, name: []const u8) void {
     n.removeBut(owner, name, null);
 }
 
-/// Removes `owner`'s entries called `name`, except `keep`. Call with the lock held.
+/// `owner`'s, except `keep`. Under the lock.
 fn removeBut(n: *Names, owner: *const Owner, name: []const u8, keep: ?*Name) void {
     const at = n.all.getIndex(name) orelse return;
     n.removeAt(at, owner, keep);
 }
 
-/// Removes everything from `owner`, as its slots are unloaded with its code. None of its code may be running.
+/// Call once `owner`'s code isn't running, as its slots unload too.
 pub fn removeOwner(n: *Names, owner: *const Owner) void {
     n.lock.lock();
     defer n.lock.unlock();
@@ -241,21 +240,21 @@ fn removeAt(n: *Names, at: usize, owner: *const Owner, keep: ?*Name) void {
     n.changed(.renames);
 }
 
-/// What `name` means to `owner`: its own, else the main one. Call with the lock held.
+/// `owner`'s own entry, or the main one. Under the lock.
 fn best(n: *Names, owner: *const Owner, name: []const u8) ?*Name {
     const same = n.all.get(name) orelse return null;
     for (same.items) |r| if (r.owner == owner) return r;
     return foremost(same.items);
 }
 
-/// The main one with a name: the player's, else the first.
+/// The player's, or the first.
 fn foremost(same: []const *Name) *Name {
     return for (same) |r| {
         if (r.owner.player) break r;
     } else same[0];
 }
 
-/// Where `name` is now. `problem` says why not.
+/// The current address. `problem` says why it failed.
 pub fn get(n: *Names, owner: *const Owner, name: []const u8, problem: *Problem) Error!usize {
     n.lock.lock();
     const r = n.best(owner, name) orelse {
@@ -266,14 +265,14 @@ pub fn get(n: *Names, owner: *const Owner, name: []const u8, problem: *Problem) 
     return (try n.find(r, null, null, problem)).at;
 }
 
-/// Where location text is now, `names` coming before every other.
+/// The address of location text. `names` come before others.
 pub fn eval(n: *Names, owner: *const Owner, text: []const u8, names: []const AddressName, problem: *Problem) Error!usize {
     var l: Lookup = .{ .names = n, .owner = owner, .first = names, .why = .init(problem.a) };
     defer l.why.deinit();
     return Location.eval(text, l.env(), problem);
 }
 
-/// What asm means by `name`: a name, else a module or an export.
+/// For asm: a name, or a module or export.
 pub fn resolve(n: *Names, owner: *const Owner, name: []const u8) ?usize {
     var l: Lookup = .{ .names = n, .owner = owner, .why = .init(n.gpa) };
     defer l.why.deinit();
@@ -281,14 +280,14 @@ pub fn resolve(n: *Names, owner: *const Owner, name: []const u8) ?usize {
 }
 
 pub const Located = struct {
-    /// 0 if it isn't anywhere.
+    /// 0 if not found.
     at: usize,
 
-    /// It's the first it's known not to be.
+    /// The first miss since it was found.
     lost: bool = false,
 };
 
-/// The address of `owner`'s `name`, kept in `slot`, if there is one. A name can have several texts, for different builds.
+/// Saved in `slot` if given. A name can have several texts, for different builds.
 pub fn locate(n: *Names, owner: *const Owner, name: []const u8, text: []const u8, slot: ?*usize, problem: *Problem) Located {
     n.lock.lock();
     const r = n.declared(owner, name, text) orelse (n.insert(owner, name, text) catch {
@@ -311,14 +310,14 @@ fn declared(n: *Names, owner: *const Owner, name: []const u8, text: []const u8) 
 const Found = struct {
     at: usize,
 
-    /// Not if it read memory, itself or through a name.
+    /// False if it read memory, even through a name.
     cached: bool,
 };
 
-/// A slot to keep it in, and whether a miss is the first.
+/// Where to save it. `first` is set on the first miss.
 const Slot = struct { at: ?*usize, first: *bool };
 
-/// Where `r` is, for the lookup `within`. Called under the lock, which it gives up.
+/// For the lookup `within`. Call with the lock held, and it's released.
 fn find(n: *Names, r: *Name, within: ?*const Lookup, slot: ?Slot, problem: *Problem) Error!Found {
     if (r.cached) |cached| if (n.now.holds(r.stamp, !std.meta.isError(cached))) {
         defer n.lock.unlock();
@@ -327,14 +326,14 @@ fn find(n: *Names, r: *Name, within: ?*const Lookup, slot: ?Slot, problem: *Prob
             problem.set(r.why);
             return err;
         }, .cached = true };
-    };
+    }
     var up = within;
     while (up) |l| : (up = l.within) if (l.of == r) {
         defer n.lock.unlock();
         problem.print("{s} refers to itself", .{r.name});
         return error.InvalidAddress;
-    };
-    // Unlocked, as it may scan, and its names come back here
+    }
+    // Unlocked, as this may scan, and comes back here for names
     const began = n.now;
     r.holds += 1;
     n.lock.unlock();
@@ -364,7 +363,7 @@ fn find(n: *Names, r: *Name, within: ?*const Lookup, slot: ?Slot, problem: *Prob
     }, .cached = !l.read };
 }
 
-/// `r`'s saved result, noted in `s`. If it can't be noted, looks it up again. Call with the lock held.
+/// Saves `r`'s result in `s`. Under the lock.
 fn keepIn(n: *Names, r: *Name, s: Slot) void {
     const at = r.cached.? catch 0;
     if (at <= Addresses.missing) {
@@ -374,18 +373,18 @@ fn keepIn(n: *Names, r: *Name, s: Slot) void {
     if (s.at) |slot| n.addresses.put(slot, .{ .user = r.owner, .by = n }, at);
 }
 
-/// One evaluation, noting whether it read memory.
+/// One evaluation, and whether it read memory.
 const Lookup = struct {
     names: *Names,
     owner: *const Owner,
     first: []const AddressName = &.{},
     read: bool = false,
 
-    /// Whose text it is, and the lookup that needed it.
+    /// What's evaluated, and the lookup that needed it.
     of: ?*Name = null,
     within: ?*const Lookup = null,
 
-    /// Why the last name asked for isn't anywhere.
+    /// Why the last name it needed failed.
     miss: ?Error = null,
 
     why: Problem,
@@ -436,14 +435,14 @@ const Lookup = struct {
     }
 };
 
-/// Finds `sig`, written as `text`, reusing an earlier scan if it still matches.
+/// Reuses an earlier scan if it still matches. `text` is `sig`'s.
 fn scanFor(n: *Names, sig: mem.Sig, text: []const u8) mem.Address {
     n.lock.lock();
     const began = n.now;
     if (n.sigs.get(text)) |s| if (s.stamp.unloads == began.unloads and (s.found.orNull() != null or s.stamp.loads == began.loads)) {
         n.lock.unlock();
         return s.found;
-    };
+    }
     n.lock.unlock();
     const found = Symbols.local.scan(sig, text);
     n.lock.lock();
@@ -452,14 +451,14 @@ fn scanFor(n: *Names, sig: mem.Sig, text: []const u8) mem.Address {
     if (n.sigs.getPtr(text)) |old| {
         old.* = s;
     } else {
-        // Without room for it, it's scanned for again
+        // Without it, scan again next time
         const key = n.gpa.dupe(u8, text) catch return found;
         n.sigs.put(n.gpa, key, s) catch n.gpa.free(key);
     }
     return found;
 }
 
-/// The name at `address`, else like `game.exe+0x1234`, in `a`.
+/// Or else like `game.exe+0x1234`. In `a`.
 pub fn nameOf(n: *Names, a: std.mem.Allocator, address: usize) error{OutOfMemory}!?[]u8 {
     {
         n.lock.lock();
@@ -475,10 +474,9 @@ pub const Listed = struct {
     owner: []const u8,
     address: ?usize = null,
 
-    /// Why it isn't anywhere.
     problem: []const u8 = "",
 
-    /// Another's of its name is what everyone but its owner gets.
+    /// Another with its name wins, except for its owner.
     hidden: bool = false,
 
     fn before(_: void, x: Listed, y: Listed) bool {
@@ -490,10 +488,10 @@ pub const Listed = struct {
     }
 };
 
-/// Every name containing `part`, case ignored, in order, each looked for now, copied with `a`.
+/// Names containing `part` in any case, sorted, with addresses. Allocated with `a`.
 pub fn list(n: *Names, a: std.mem.Allocator, part: []const u8) error{OutOfMemory}![]Listed {
     var held: std.ArrayList(*Name) = .empty;
-    // Kept until they've been looked up, even if they're removed
+    // Held until looked up, even if removed meanwhile
     defer {
         n.lock.lock();
         defer n.lock.unlock();
@@ -512,7 +510,7 @@ pub fn list(n: *Names, a: std.mem.Allocator, part: []const u8) error{OutOfMemory
             try out.append(a, .{ .name = try a.dupe(u8, r.name), .text = try a.dupe(u8, r.text), .owner = try a.dupe(u8, r.owner.id), .hidden = r != foremost(same.items) });
             r.holds += 1;
             held.appendAssumeCapacity(r);
-        };
+        }
     }
     for (held.items, out.items) |r, *x| {
         var why: Problem = .init(a);
@@ -568,7 +566,7 @@ const tests = struct {
         try n.put(&h.owner, "Game.through", try std.fmt.bufPrint(&buf, "[0x{x}]", .{@intFromPtr(&pointer)}));
         try n.put(&h.owner, "Game.next", "Game.through + 4");
         try testing.expectEqual(@intFromPtr(&value) + 4, try h.at("Game.next"));
-        // It reads memory, so it and anything using it are looked up every time
+        // Names that read memory are looked up every time
         pointer += 8;
         try testing.expectEqual(@intFromPtr(&value) + 12, try h.at("Game.next"));
         const k32 = os.module.findBase("kernel32.dll").?;
@@ -607,7 +605,7 @@ const tests = struct {
         try testing.expectEqualStrings("Game.bad: can't read [0x10]", h.why.message());
         try n.put(&h.owner, "Game.one", "Game.two + 1");
         try testing.expectError(error.UnknownName, h.at("Game.one"));
-        // What it needed came
+        // What it needed exists now
         try n.put(&h.owner, "Game.two", "0x10");
         try testing.expectEqual(0x11, try h.at("Game.one"));
         try n.put(&h.owner, "Game.two", "Game.one + 1");
@@ -643,11 +641,10 @@ const tests = struct {
         h.module(true);
         try testing.expect(n.changes.load(.acquire) != before);
         try testing.expectEqual(0, h.slot);
-        // Said once
+        // Logged once
         try testing.expectEqual(Located{ .at = 0 }, h.locate("Game.heal", sig));
         try testing.expect(Scans.count > scans);
 
-        // Another build's, of the same name
         try testing.expectEqual(Located{ .at = 0x1000 }, h.locate("Game.heal", "0x1000"));
         try testing.expectEqual(0x1000, h.slot);
         h.module(true);

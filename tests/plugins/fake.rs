@@ -1,4 +1,4 @@
-//! A test plugin using only its generated code. Logs when it starts, draws and stops, and from a task.
+//! A test plugin using only its generated code.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
@@ -13,7 +13,7 @@ fn wraith() -> Api {
     *WRAITH.get().expect("started")
 }
 
-/// Leaves it for unloading to clean up.
+/// For unloading to clean up.
 fn left<T: Ownable>(x: Option<Own<T>>) -> bool {
     x.map(Own::release).is_some()
 }
@@ -29,13 +29,13 @@ fn two_more(of: *mut Detour<Example::Get>) -> Example::Get {
 }
 
 impl Fake {
-    /// Tests that `At` locations are found, by name too, or missing.
+    /// Finds `At` locations, by name too, and a missing one.
     fn found(wraith: Api) -> bool {
         wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
         Example::process() != 0 && Example::again() == Example::process() && Example::nowhere().is_null() && Example::heal(core::ptr::null_mut(), 1.0) == Err(ManagedError::NotRunning)
     }
 
-    /// Leaves its context and bindings for unloading to clean up.
+    /// Left for unloading to clean up.
     fn bind(wraith: Api) -> Option<()> {
         let context = wraith.input().context(false)?;
         let heard = move |event: InputEvent| {
@@ -50,7 +50,7 @@ impl Fake {
         Some(())
     }
 
-    /// A window, hidden. One's left for its unloading to end.
+    /// One hidden window is left for unloading to close.
     fn opened(wraith: Api) -> bool {
         let windows = wraith.windows();
         let mut shape = WindowShape { decorated: false, ..Default::default() };
@@ -61,7 +61,7 @@ impl Fake {
         window.rect().width == 300 && !windows.monitors().is_empty()
     }
 
-    /// Tests that settings start with their defaults, then change and notify. Resets them, as other plugins depend on it.
+    /// Settings start as declared, then change and notify. Resets them for other plugins.
     fn saves(wraith: Api) -> bool {
         static HEARD: AtomicBool = AtomicBool::new(false);
         let look = wraith.settings().of::<Example::Look>();
@@ -90,7 +90,6 @@ impl Fake {
         right
     }
 
-    /// Writes a function, then patches and hooks it.
     fn change(wraith: Api) -> Option<bool> {
         let code = wraith.code();
         let at = code.alloc(64, 0).ok()?;
@@ -105,7 +104,7 @@ impl Fake {
         }
         drop(patch);
 
-        // In place of `mov eax, 1`
+        // Replaces `mov eax, 1`
         let forty = |cpu: *mut Cpu| unsafe {
             #[cfg(target_arch = "x86_64")]
             {
@@ -123,7 +122,7 @@ impl Fake {
         let right = unsafe { function() } == 42;
         unsafe { (*hooked).hook.drop() };
         drop(mid);
-        // Left for its unloading to take out
+        // Left for unloading to remove
         let left = (&raw mut LEFT).cast::<Detour<Example::Get>>();
         Some(right && hooks.add(Some(function), two_more(left), left, HookOptions::default()).is_ok())
     }
@@ -185,7 +184,7 @@ impl Drawing {
         }
     }
 
-    /// Has work run in two phases of a frame, then carries on on its worker.
+    /// In two phases of a frame, then on its worker.
     fn hop(wraith: Api) {
         let tasks = wraith.tasks();
         static TIMES: AtomicU32 = AtomicU32::new(0);
@@ -205,7 +204,7 @@ impl Drawing {
         wraith.log().write(Level::info, if right { "hopped" } else { "hopped wrong" });
     }
 
-    /// On the game's frames, once for each device, then hops from one with none.
+    /// On the game's frames, once per device. A frame without one starts `hop`.
     fn draw(&self) {
         let wraith = wraith();
         if self.drew.load(Ordering::Acquire) {

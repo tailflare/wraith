@@ -12,23 +12,22 @@ static unsafe class Engine
 {
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 
-    /// The engine's code for `m`, or 0 if it has none.
+    /// 0 if there is none.
     public static nuint Code(MethodBase m)
     {
         var module = string.Concat((m.Module.Assembly.GetName().Name ?? "").Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'));
         var table = m.Module.Assembly.GetType($"{module}_BindingsFunctionPointers");
         if (table?.GetField("_functionPtrs", All) is not { IsStatic: true } pointers) return 0;
         if (table.GetNestedType("NativeFunctionPtrs", All) is not { } functions) return 0;
-        // Methods of different classes share names, so identify it by what it uses, else by its name alone
+        // Classes share method names, so find the field `m` uses, or else go by name
         var name = $"{m.Name}_method_ptr";
         if ((Fields(m).FirstOrDefault(x => x.DeclaringType == functions && x.Name == name) ?? functions.GetField(name, All)) is not { } field) return 0;
         var at = Statics.Place(pointers);
         var first = at == 0 ? 0 : *(nuint*)at;
-        // It isn't an object, so has no `MethodTable` first
+        // Not an object, so it has no `MethodTable`
         return first == 0 ? 0 : *(nuint*)(first + Layout.Offset(Handles.Of(field)) - (nuint)sizeof(nint));
     }
 
-    /// Each field `m`'s code uses.
     static IEnumerable<FieldInfo> Fields(MethodBase m)
     {
         if (m.GetMethodBody()?.GetILAsByteArray() is not { } il) yield break;

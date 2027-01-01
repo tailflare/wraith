@@ -1,4 +1,4 @@
-//! Enough of Mono for the tests, as `mono-2.0-bdwgc.dll`, with the game from `csharp.zig`.
+//! Enough of Mono for the tests, as `mono-2.0-bdwgc.dll`. Runs `csharp.zig`'s game.
 
 const std = @import("std");
 const cs = @import("csharp.zig");
@@ -32,8 +32,6 @@ fn vtableOf(c: *Class) *const VTable {
 pub fn classOf(o: *Object) *Class {
     return @as(*const VTable, @ptrCast(@alignCast(o.head))).class;
 }
-
-// What Mono exports
 
 var domain: u8 = 0;
 

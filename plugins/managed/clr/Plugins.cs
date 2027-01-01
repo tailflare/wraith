@@ -1,4 +1,4 @@
-// .NET plugins, each in its own unloadable context that looks in its own folder first. Files are read whole so they can be rebuilt while in use.
+// .NET plugins, each in its own unloadable context that looks in its own folder first. Read into memory, so they can be rebuilt while in use.
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +17,6 @@ static class Plugins
     static readonly Dictionary<nuint, Context> loaded = [];
     static nuint last;
 
-    /// Throws if it can't be.
     public static nuint Load(string path)
     {
         lock (gate)
@@ -27,13 +26,13 @@ static class Plugins
         }
     }
 
-    /// 0 if it has none of that name.
+    /// 0 if there is none.
     public static nuint Export(nuint plugin, string name)
     {
         lock (gate) return loaded.TryGetValue(plugin, out var context) && context.Exports.TryGetValue(name, out var at) ? at : 0;
     }
 
-    /// Whether all of it's gone.
+    /// True once everything in it has unloaded.
     public static bool Unload(nuint plugin)
     {
         var context = Let(plugin);
@@ -45,7 +44,7 @@ static class Plugins
         return !context.IsAlive;
     }
 
-    /// On its own, so nothing of it's left on the stack.
+    /// Separate, so nothing of it is left on the stack.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static WeakReference Let(nuint plugin)
     {
@@ -58,7 +57,7 @@ static class Plugins
         }
     }
 
-    /// Whether it belongs to a plugin, or a context it made, instead of the game.
+    /// It belongs to a plugin, or a context it made, not the game.
     public static bool Has(Assembly a) => AssemblyLoadContext.GetLoadContext(a) is { } context && (context is Context || AssemblyLoadContext.GetLoadContext(context.GetType().Assembly) is Context);
 
     sealed class Context : AssemblyLoadContext

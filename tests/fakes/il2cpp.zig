@@ -1,4 +1,4 @@
-//! Enough of IL2CPP for the tests, as `GameAssembly.dll`, with the game from `csharp.zig`.
+//! Enough of IL2CPP for the tests, as `GameAssembly.dll`. Runs `csharp.zig`'s game.
 
 const std = @import("std");
 const cs = @import("csharp.zig");
@@ -22,8 +22,6 @@ pub fn headOf(c: *Class) *const anyopaque {
 pub fn classOf(o: *Object) *Class {
     return @ptrCast(@alignCast(@constCast(o.head)));
 }
-
-// What IL2CPP exports
 
 var domain: u8 = 0;
 

@@ -12,14 +12,14 @@ pub const Error = error{ OutOfMemory, NotAPlugin, OtherApi };
 
 pub const deps = folders.levels.deps;
 
-/// Between Wraith and a plugin built with an older API of the same level.
+/// Bridges a plugin built with an older API of the same level.
 pub const Older = struct {
     a: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
     unit: lang.Unit,
     bridge: *skry_rt.Bridge,
 
-    /// Once the plugin's code is gone.
+    /// Call once the plugin's code is gone.
     pub fn destroy(o: *Older) void {
         o.bridge.destroy();
         o.arena.deinit();
@@ -27,10 +27,10 @@ pub const Older = struct {
     }
 };
 
-/// A plugin's, as one built with Wraith's own API gives it.
+/// As if the plugin was built with Wraith's API.
 pub const Main = struct { plugin: W.PluginMain, older: ?*Older = null };
 
-/// The library's `PluginMain`, if the API in `deps`, its folder of `.skb`s, works with this Wraith. Runs none of its code until that's known.
+/// Runs none of the library's code until its API is known to work. `deps_folder` has its `.skb`s.
 pub fn find(a: std.mem.Allocator, io: std.Io, api: *const Api, library: anytype, deps_folder: ?[]const u8, why: *[]const u8) Error!Main {
     const older = try check(a, io, api, deps_folder orelse return refuse(a, why, no_info, .{}), why);
     errdefer if (older) |o| o.destroy();
@@ -54,7 +54,7 @@ fn cant(a: std.mem.Allocator, why: *[]const u8, err: anyerror) Error {
     return if (err == error.OutOfMemory) error.OutOfMemory else refuse(a, why, "can't compare its API with Wraith's: {t}", .{err});
 }
 
-/// Checks a plugin built with the `.skb` in `path` runs with this API.
+/// `path` has the plugin's `.skb`s. Returns a bridge if it needs one.
 fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, why: *[]const u8) Error!?*Older {
     const cwd = std.Io.Dir.cwd();
     const name = try std.fs.path.join(a, &.{ path, "Wraith.skb" });
@@ -85,7 +85,7 @@ fn check(a: std.mem.Allocator, io: std.Io, api: *const Api, path: []const u8, wh
     return null;
 }
 
-/// Whether a plugin built with `older`'s unit needs its bridge, made here, to run with Wraith's API.
+/// Whether `older`'s plugin needs a bridge. Makes it if so.
 fn against(a: std.mem.Allocator, api: *const Api, older: *Older, why: *[]const u8) Error!bool {
     const in = older.arena.allocator();
     const changes = try lang.compat.compare(in, &older.unit, &api.unit);
@@ -104,7 +104,6 @@ fn against(a: std.mem.Allocator, api: *const Api, older: *Older, why: *[]const u
 const tests = struct {
     const testing = std.testing;
 
-    /// A library with `main`'s export.
     const Fake = struct {
         main: ?W.entry.Fn,
 
@@ -130,7 +129,7 @@ const tests = struct {
         return .from(&test_main);
     }
 
-    /// The API's own files with `from` replaced by `to`, checked in `a`.
+    /// The API with `from` replaced by `to`, checked in `a`.
     fn changed(a: std.mem.Allocator, from: []const u8, to: []const u8) !lang.Unit {
         const used = try Api.librariesOf(a, try Api.read(a, a));
         const wraith = used[used.len - 1].unit;
@@ -139,7 +138,7 @@ const tests = struct {
         for (wraith.files) |f| if (f.library == null) {
             found += std.mem.count(u8, f.source, from);
             try inputs.append(a, .{ .path = f.path, .source = try std.mem.replaceOwned(u8, a, f.source, from, to) });
-        };
+        }
         try testing.expectEqual(1, found);
         var diagnostics: std.ArrayList(lang.CheckDiagnostic) = .empty;
         return lang.check(a, inputs.items, .{ .name = "Wraith", .libraries = used[0 .. used.len - 1] }, &diagnostics);
@@ -153,7 +152,7 @@ const tests = struct {
         const a = arena.allocator();
         var tmp = testing.tmpDir(.{});
         defer tmp.cleanup();
-        // The API as built, and of the levels either side, each with the libraries it uses
+        // This API and a level either side, with their libraries
         const levels = [_][]const u8{ "same", "older", "newer" };
         for (levels, [_]i128{ 0, -1, 1 }) |name, by| {
             const dir = try tmp.dir.createDirPathOpen(testing.io, name, .{});
@@ -166,7 +165,7 @@ const tests = struct {
             try lang.skb.write(a, unit, &text.writer);
             try dir.writeFile(testing.io, .{ .sub_path = "Wraith.skb", .data = text.written() });
         }
-        // Another API of the same level, which is refused only once it's been compared
+        // Same level, so refused only after comparing
         const other = try tmp.dir.createDirPathOpen(testing.io, "other", .{});
         defer other.close(testing.io);
         for (Api.skbs) |l| try other.writeFile(testing.io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}.skb", .{l.name}), .data = l.text });
@@ -206,12 +205,12 @@ const tests = struct {
             defer if (is_bridged) older.destroy() else {
                 older.arena.deinit();
                 testing.allocator.destroy(older);
-            };
+            }
             older.unit = try changed(older.arena.allocator(), x[0], x[1]);
             var why: []const u8 = "";
             defer testing.allocator.free(why);
             if (against(testing.allocator, &api, older, &why)) |needed| {
-                // Only one with less needs one
+                // Only one lacking something
                 is_bridged = needed;
                 try testing.expectEqual(x[1].len == 0, needed);
             } else |err| try testing.expectEqual(error.OtherApi, err);

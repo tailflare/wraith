@@ -13,7 +13,7 @@ struct Plugin {
     /// Like `1.2.0`.
     version: string,
 
-    /// Its owner's name on wraith.io and its own, like `example.tools`. If it's left out, its namespace gives it.
+    /// Its owner's name on wraith.io and its own, like `example.tools`. Defaults to its namespace.
     [Hidden]
     id: ?string,
 
@@ -32,11 +32,11 @@ struct Plugin {
     [Hidden]
     lua: ?string,
 
-    /// Or its JavaScript: the module whose default export is its `PluginMain`, like `src/plugin.js`. TypeScript's is what it's built to.
+    /// Or its JavaScript: the module whose default export is its `PluginMain`, like `src/plugin.js`. For TypeScript, the built one.
     [Hidden]
     js: ?string,
 
-    /// Its files run at start, in order, each like a console in its language. A `.skry` with only tweaks needn't be listed.
+    /// Files to run at start, in order, each like a console in its language. A `.skry` with only tweaks needn't be listed.
     [Hidden]
     wrs: []string = {},
 
@@ -48,7 +48,7 @@ struct Plugin {
     [Label("Needs")]
     depends: []Dependency = {},
 
-    /// Features it gives, by id, like `wraith.posing`. One gives its sub-features too.
+    /// Features it provides, by id, like `wraith.posing`. Each includes its sub-features.
     [Hidden]
     features: []string = {},
 
@@ -56,7 +56,7 @@ struct Plugin {
     [Hidden]
     without: []string = {},
 
-    /// Features any plugin can give.
+    /// Features any plugin can provide.
     [Hidden]
     declares: []Feature = {},
 
@@ -64,15 +64,15 @@ struct Plugin {
     [Hidden]
     wraith: string = "",
 
-    /// Plugins it replaces wherever it runs, like `wraith.unity` for a Unity game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
+    /// Plugins it replaces wherever it runs, like `wraith.unity` for a game the Unity plugin breaks. Not ones it depends on. Two that name each other both run.
     [Hidden]
     supersedes: []string = {},
 
-    /// Only loaded and listed in a game where a plugin that's on `depends` on it.
+    /// Only loaded and listed where an enabled plugin `depends` on it.
     [Hidden]
     library: bool = false,
 
-    /// Scripts run before the code of each file that `use`s its namespace, like `lua/init.lua`, if it has any in that language.
+    /// Scripts to run before code in each file that `use`s its namespace, by language, like `lua/init.lua`.
     [Hidden]
     preludes: []string = {},
 }
@@ -85,19 +85,19 @@ attribute Exes { names: []string }
 [On(tag)]
 attribute GameId { ids: []string }
 
-/// The game's engine, like `Engine(unity)`. With no game, every game on that engine.
+/// The game's engine, like `Engine(unity)`. Alone, it's every game on that engine.
 [On(tag)]
 attribute Engine { engine: GameEngine }
 
-/// Its exe's code is packed or encrypted till the game's own code runs, so no plugin starts before.
+/// The exe's code is packed or encrypted until the game runs, so plugins start after.
 [On(tag)]
 attribute Packed { until: PackedUntil = auto }
 
 enum PackedUntilKind { auto, steam, window, input, graphics, call }
 
-/// How to tell a packed game's code is there. Drawing a frame always counts.
+/// How to tell a packed game's code is ready. Drawing a frame always counts.
 union PackedUntil: PackedUntilKind {
-    /// Any of those below but `call`, whichever is first.
+    /// The first of these to happen, except `call`.
     auto,
 
     /// Its own code runs, in an exe packed by Steam. Other exes aren't packed.
@@ -116,11 +116,11 @@ union PackedUntil: PackedUntilKind {
     call: string,
 }
 
-/// Wraith gets in by a proxy DLL beside its exe, there only while it's started or runs. For a game that keeps others out as it starts. The player can turn it off.
+/// Loads Wraith by a proxy DLL beside the exe, only there while the game runs. For a game that blocks others as it starts. The player can turn it off.
 [On(tag)]
 attribute StartWithProxy {}
 
-/// The engines detection finds from a game's files, and `custom` for any other.
+/// Engines detected from a game's files, or `custom`.
 enum GameEngineKind {
     unity,
     unreal,
@@ -141,7 +141,7 @@ enum GameEngineKind {
     custom,
 }
 
-/// A game engine. A custom one is by name, like `FDK`.
+/// A custom engine has a name, like `FDK`.
 union GameEngine: GameEngineKind {
     unity,
     unreal,
@@ -162,7 +162,7 @@ union GameEngine: GameEngineKind {
     custom: string,
 }
 
-/// More plugins it `depends` on, for this game only. The lowest version one needs goes after an `@`, like `example.tools@1.0`.
+/// More plugins it `depends` on, for this game only. A lowest version goes after `@`, like `example.tools@1.0`.
 [On(tag)]
 attribute Depends { plugins: []string }
 
@@ -200,7 +200,7 @@ struct NativeCode {
 
     x86: ?string,
 
-    /// Whether its library can unload. NativeAOT ones can't.
+    /// NativeAOT libraries can't unload.
     unloads: bool = true,
 
     /// Whether its code can run on fibers. .NET code can't, so it gets normal threads.
@@ -214,7 +214,7 @@ struct DotnetCode {
 
     x86: ?string,
 
-    /// What to do if the game has none.
+    /// If the game has no .NET.
     ifNone: IfNoDotnet = start,
 }
 
@@ -222,9 +222,9 @@ enum IfNoDotnet {
     /// Runs in Wraith's .NET, which is started if needed.
     start,
 
-    /// Waits for one, like a mod loader's. Doesn't start Wraith's.
+    /// Waits for another .NET, like a mod loader's. Doesn't start Wraith's.
     wait,
 
-    /// Doesn't run, as it's only for games with .NET.
+    /// Doesn't run. For plugins only for games with .NET.
     fail,
 }

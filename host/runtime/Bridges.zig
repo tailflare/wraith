@@ -1,4 +1,4 @@
-//! Bridges between two units, made on first crossing and dropped by their owner.
+//! Made when a value first crosses two units, and dropped with a unit.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -15,17 +15,16 @@ a: Allocator,
 lock: os.sync.Mutex = .{},
 all: std.ArrayList(Entry) = .empty,
 
-/// A unit as code built with it sees it.
+/// The variant its code was built for.
 pub const Side = struct { unit: *const Unit, variant: usize };
 
-/// A bridge, and which of its sides the first unit asked for is.
 pub const Found = struct { bridge: *skry_rt.Bridge, first: skry_rt.Bridge.Side };
 
 const Entry = struct {
     /// The old side first.
     sides: [2]Side,
 
-    /// Null if neither works as the other, as `why` says.
+    /// Null if they aren't compatible. `why` has the reason.
     bridge: ?*skry_rt.Bridge,
 
     why: []const u8,
@@ -37,7 +36,7 @@ pub fn deinit(b: *Bridges) void {
     b.all.deinit(b.a);
 }
 
-/// The bridge between `x` and `y`, its old side the older. `why` is in `a`.
+/// The older is its old side. `why` is in `a`.
 pub fn between(b: *Bridges, a: Allocator, x: Side, y: Side, why: *[]const u8) error{OutOfMemory}!?Found {
     b.lock.lock();
     defer b.lock.unlock();
@@ -47,7 +46,7 @@ pub fn between(b: *Bridges, a: Allocator, x: Side, y: Side, why: *[]const u8) er
             return null;
         };
         return .{ .bridge = bridge, .first = @fromBackingInt(@intCast(i)) };
-    };
+    }
     try b.all.ensureUnusedCapacity(b.a, 1);
     const e = try b.make(x, y);
     b.all.appendAssumeCapacity(e);
@@ -59,7 +58,7 @@ pub fn between(b: *Bridges, a: Allocator, x: Side, y: Side, why: *[]const u8) er
     return .{ .bridge = bridge, .first = if (e.sides[0].unit == x.unit) .old else .new };
 }
 
-/// Drops the bridges with `u`, as nothing uses it.
+/// Nothing may use `u` anymore.
 pub fn forget(b: *Bridges, u: *const Unit) void {
     b.lock.lock();
     defer b.lock.unlock();

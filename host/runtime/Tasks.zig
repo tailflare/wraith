@@ -1,4 +1,4 @@
-//! `Wraith.Tasks` for one plugin: fibers, or threads for code that can't use them. Unloading cancels everything and waits.
+//! `Wraith.Tasks` for one plugin: fibers, or threads for code that can't use them. Unloading cancels and waits.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -21,13 +21,12 @@ const skry = wraith.skry;
 
 const Tasks = @This();
 
-/// `fn() void`, as the API hands it over.
 pub const Work = @typeInfo(@TypeOf(W.Tasks.spawn)).@"fn".param_types[1].?;
 
 a: std.mem.Allocator,
 fibers: *Fibers,
 
-/// Its plugin's, for game phases and the game window's thread. Null without a game.
+/// For game phases and the window's thread. Null without a game.
 things: ?*Things = null,
 
 /// Makes `delayAsync`'s promises.
@@ -36,13 +35,12 @@ runtime: rt.Runtime,
 /// Whether its code can run on a fiber.
 on_fibers: bool,
 
-/// The time of tasks that have no scope.
 time: *usage.timing.Record,
 
-/// Tasks that aren't in a `TaskGroup`.
+/// Tasks outside any `TaskGroup`.
 group_: Fibers.Group = .{},
 
-/// How many tasks and delays are pending. A futex for `wait`.
+/// Pending tasks and delays. A futex for `wait`.
 live: atomic.Value(u32) = .init(0),
 
 closing: atomic.Value(bool) = .init(false),
@@ -53,7 +51,7 @@ lists_lock: os.sync.Mutex = .{},
 groups: std.DoublyLinkedList = .{},
 delays: std.DoublyLinkedList = .{},
 
-/// Starts nothing new, and asks running tasks to stop.
+/// And starts nothing new.
 pub fn cancel(t: *Tasks) void {
     t.closing.store(true, .seq_cst);
     t.group_.requestCancel(t.fibers);
@@ -66,7 +64,7 @@ pub fn cancel(t: *Tasks) void {
     while (t.takeDelay()) |d| d.settle(.gone);
 }
 
-/// One that won't ring now, off the list. Any ringing already ends itself.
+/// Off the list, as it won't ring now. Any ringing ends itself.
 fn takeDelay(t: *Tasks) ?*Delay {
     t.lists_lock.lock();
     defer t.lists_lock.unlock();
@@ -78,7 +76,7 @@ fn takeDelay(t: *Tasks) ?*Delay {
     return null;
 }
 
-/// After `cancel`, parks until nothing is running, then frees what the plugin left.
+/// Call after `cancel`. Parks until nothing runs, then frees what the plugin left.
 pub fn wait(t: *Tasks) void {
     while (true) {
         const n = t.live.load(.acquire);
@@ -93,7 +91,6 @@ pub fn wait(t: *Tasks) void {
     }
 }
 
-/// Whether its code is to run on fibers.
 pub fn usesFibers(t: *const Tasks) bool {
     return t.on_fibers and !t.fibers.disabled.load(.acquire);
 }
@@ -104,20 +101,20 @@ pub fn disableFibers(t: *Tasks) void {
     if (things.api.table != null) things.api.log().write(.info, "fibers are off, so every plugin runs on threads");
 }
 
-/// Runs `function(ctx)` where the plugin's code can: here, or off this task's fiber.
+/// Where the plugin's code can run: here, or off this task's fiber.
 pub fn runHere(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     if (t.usesFibers()) return function(ctx);
     const Carried = Scopes.Carried(@TypeOf(ctx), function);
     t.fibers.runOnThread(Carried.init(ctx), Carried.run);
 }
 
-/// Runs `function(ctx)` off this task's fiber, still in its scope.
+/// Still in this task's scope.
 pub fn runOffFiber(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     const Carried = Scopes.Carried(@TypeOf(ctx), function);
     t.fibers.runOffFiber(Carried.init(ctx), Carried.run);
 }
 
-/// Runs a detour as a task on this thread. If already in a task, runs right away and keeps that task's answers.
+/// As a task on this thread. Already in one, it runs right away and keeps that task's answers.
 pub fn runDetour(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     t.runCounted(ctx, true, function);
 }
@@ -145,17 +142,17 @@ fn runCounted(t: *Tasks, ctx: anytype, counted: bool, comptime function: fn (@Ty
     }.run);
 }
 
-/// Runs a call from the game's thread into the plugin, as a detour or off fibers if needed.
+/// From the game's thread, as a detour or off fibers.
 pub fn runInGame(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     if (t.usesFibers()) t.runDetour(ctx, function) else t.runOffFiber(ctx, function);
 }
 
-/// As `runInGame`, for what its caller times, so it isn't counted as one of its tasks too.
+/// Like `runInGame`, but not counted, as the caller times it.
 pub fn runTimed(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) void {
     if (t.usesFibers()) t.runCounted(ctx, false, function) else t.runOffFiber(ctx, function);
 }
 
-/// Starts host work for the plugin as one of its tasks. False if it can't.
+/// Host work, as the plugin's task. False if it can't.
 pub fn serve(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) bool {
     if (!t.begin()) return false;
     const C = struct { tasks: *Tasks, ctx: @TypeOf(ctx), scope: ?*Scopes.Record };
@@ -175,7 +172,7 @@ pub fn serve(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void)
     return true;
 }
 
-/// Runs `function` as `serve` does and waits for it, on a thread of the game's. False if it can't run.
+/// `serve`, but waits. On a game thread. False if it can't run.
 pub fn serveNow(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) void) bool {
     const C = struct {
         tasks: *Tasks,
@@ -200,7 +197,7 @@ pub fn serveNow(t: *Tasks, ctx: anytype, comptime function: fn (@TypeOf(ctx)) vo
     return true;
 }
 
-/// Frees this task's data when it ends, as its stack is reused.
+/// As a task ends, since its stack is reused.
 pub fn letGo() void {
     skry_rt.letGo();
     Answers.letGo();
@@ -212,7 +209,7 @@ pub fn meter(t: *Tasks) void {
     t.fibers.setMeter(meterOf(t.time));
 }
 
-/// What gets the time of a task started in `scope`.
+/// For a task started in `scope`.
 fn meterIn(t: *Tasks, scope: ?*Scopes.Record) Fibers.Meter {
     return meterOf(t.timeIn(scope));
 }
@@ -222,7 +219,7 @@ fn timeIn(t: *Tasks, scope: ?*Scopes.Record) *usage.timing.Record {
     return usage.timing.find(t.time.owner, .task, s.name) catch t.time;
 }
 
-/// What this task does is in its own time, which its meter counts.
+/// Puts this task's work under its own time.
 fn enterTiming(r: *usage.timing.Record) void {
     if (r.in(usage.timing.here())) |n| usage.timing.set(n);
 }
@@ -232,7 +229,7 @@ fn meterOf(r: *usage.timing.Record) Fibers.Meter {
     return .{ .ctx = r, .add = count };
 }
 
-/// Whose a task is and the scope it was started in, by its `meter`. Null for Wraith's own.
+/// A task's plugin and scope, by its `meter`. Null for Wraith's own.
 pub fn recordOf(meter_: ?*anyopaque) ?*const usage.timing.Record {
     return @ptrCast(@alignCast(meter_ orelse return null));
 }
@@ -251,7 +248,7 @@ fn begin(t: *Tasks) bool {
 }
 
 fn end(t: *Tasks) void {
-    // It can go once this is 0, and the wake only uses its address
+    // May be freed once this is 0, and the wake only uses its address
     const f = t.fibers;
     const word = &t.live.raw;
     if (t.live.fetchSub(1, .acq_rel) == 1) f.futexWake(word, std.math.maxInt(u32));
@@ -263,7 +260,7 @@ fn run(t: *Tasks, g: *Fibers.Group, work: Work) bool {
     return false;
 }
 
-/// `work` is still the caller's if it's false.
+/// On false, the caller still owns `work`.
 fn start(t: *Tasks, g: *Fibers.Group, work: Work) bool {
     if (!t.begin()) return false;
     const scope = Scopes.currentOf(t.time.owner);
@@ -274,7 +271,7 @@ fn start(t: *Tasks, g: *Fibers.Group, work: Work) bool {
     return true;
 }
 
-/// Where this was called from in the plugin, inside the call.
+/// Where the plugin called from. Use inside the call.
 fn starter() usize {
     var all: [16]usize = undefined;
     const ours = os.module.selfBase();
@@ -291,7 +288,7 @@ const Job = struct {
     fn run(j: Job) void {
         const t = j.tasks;
         defer t.end();
-        // A thread frees its own when it ends
+        // Threads free their own on exit
         defer Scopes.set(null);
         Scopes.set(j.scope);
         enterTiming(t.timeIn(j.scope));
@@ -308,7 +305,7 @@ const Job = struct {
         work.drop();
     }
 
-    /// Runs it on a thread that does others' work after, so it can't keep anything that its plugin owns.
+    /// The thread does other work after, so nothing the plugin owns may stay on it.
     fn callElsewhere(work: Work) void {
         defer letGo();
         call(work);
@@ -348,7 +345,7 @@ pub fn delayAsync(t: *Tasks, ms: u32) Skry.Done {
 }
 
 pub fn sleep(t: *Tasks, ns: i64) bool {
-    // Nothing wakes this, so only the time or a cancel ends it
+    // Only the time or a cancel ends this
     const never: u32 = 0;
     const started = os.time.nanos();
     while (true) {
@@ -386,7 +383,6 @@ fn limited(t: *Tasks, work: Work, ms: u32) W.TimeoutError.Error!void {
     if (rang) return error.TimedOut;
 }
 
-/// Cancels `group` as its time's up.
 const Limit = struct {
     group: *Group,
     alarm: Fibers.Alarm = .{ .ring = ring },
@@ -398,7 +394,7 @@ const Limit = struct {
         const l: *Limit = @fieldParentPtr("alarm", alarm);
         const f = l.group.tasks.fibers;
         l.group.group.requestCancel(f);
-        // It can go once this is set, and the wake only uses its address
+        // May be freed once set, and the wake only uses its address
         const word = &l.rang.raw;
         l.rang.store(1, .release);
         f.futexWake(word, std.math.maxInt(u32));
@@ -444,7 +440,7 @@ pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.Phas
         work.drop();
         return error.NoFrames;
     }
-    // A task on fibers hops there and back. One that can't move posts and waits
+    // Tasks on fibers move there and back. Others post and wait
     if (t.usesFibers()) if (t.fibers.placeOf()) |back| moved: {
         p.enter(t.fibers, e, m) catch |err| {
             if (err == error.Deadlock) break :moved;
@@ -454,7 +450,7 @@ pub fn withinPhase(t: *Tasks, e: *Phases.Phase, when: W.When, work: Work) W.Phas
         defer work.drop();
         work.call(.{});
         return Phases.hop(t.fibers, back) catch {};
-    } else |_| {};
+    } else |_| {}
     if (e.pipeline.isHere()) {
         work.drop();
         skry_rt.explain.explain("Deadlock", "this is that phase's own thread, which would wait for itself");
@@ -488,7 +484,7 @@ fn runWithinWindow(t: *Tasks, work: Work) W.PhaseError.Error!void {
     return Within.postTo(t, work, Within.toWindow);
 }
 
-/// Work posted to a phase or the window by `within`, while its caller waits.
+/// Posted by `within`, while its caller waits.
 const Within = struct {
     tasks: *Tasks,
     work: Work,
@@ -525,13 +521,13 @@ const Within = struct {
             .dropped, .abandoned => return error.Cancelled,
             .running => t.fibers.futexWait(&w.state.raw, @backingInt(State.running), false, null) catch unreachable,
             .posted => t.fibers.futexWait(&w.state.raw, @backingInt(State.posted), true, null) catch {
-                // Running work has to finish first, as it may use the caller's stack
+                // Running work may use the caller's stack, so let it finish
                 if (w.state.cmpxchgStrong(@backingInt(State.posted), @backingInt(State.abandoned), .acq_rel, .acquire) == null) return error.Cancelled;
             },
         };
     }
 
-    /// A task of Wraith's, which can go there.
+    /// As Wraith's task, which can move there.
     fn toWindow(w: *Within) void {
         defer w.dropped();
         const things = w.tasks.things orelse return;
@@ -571,7 +567,7 @@ pub fn isOnWindow(t: *Tasks) bool {
 }
 
 pub fn isOnWorker(t: *Tasks) bool {
-    // Off a task, as C#'s code can be, a worker's own thread still is one
+    // C# code can be off a task, but still on a worker's thread
     return (t.fibers.placeOf() catch return t.fibers.onWorker()) == null;
 }
 
@@ -620,8 +616,8 @@ pub fn protect(t: *Tasks, on: bool) bool {
     return t.fibers.io().swapCancelProtection(if (on) .blocked else .unblocked) == .blocked;
 }
 
-/// The tasks as a `Skry.Queue`. Lasts as long as they do, even if dropped.
-/// None without a plugin, as in tests of tasks alone.
+/// As a `Skry.Queue`. Lasts as long as the tasks, even if dropped.
+/// None without a plugin, as in tests.
 pub fn progress(t: *Tasks, title: []const u8) W.Progress {
     return .from(Progress.create(t.things orelse return .none, title) catch return .none);
 }
@@ -644,7 +640,6 @@ const Queue = opaque {
     pub fn drop(_: *Queue) void {}
 };
 
-/// A `Wraith.TaskGroup`.
 const Group = struct {
     tasks: *Tasks,
     group: Fibers.Group = .{},
@@ -654,7 +649,6 @@ const Group = struct {
         return @fieldParentPtr("node", n);
     }
 
-    /// Null once closing.
     fn create(t: *Tasks) ?*Group {
         const g = t.a.create(Group) catch return null;
         g.* = .{ .tasks = t };
@@ -671,7 +665,7 @@ const Group = struct {
     pub fn start(g: *Group, work: Work) bool {
         const t = g.tasks;
         if (!t.run(&g.group, work)) return false;
-        // A `cancel` ending as the tasks did could have let it go uncancelled
+        // A `cancel` as the tasks ended could have missed it
         if (t.closing.load(.seq_cst)) g.group.requestCancel(t.fibers);
         return true;
     }
@@ -696,7 +690,7 @@ const Group = struct {
         return parks.later(g.tasks, Group.cancel, .{g});
     }
 
-    /// Cancels its tasks and waits for them. From one of them, that one's freed with it as it ends.
+    /// Cancels and waits. Called from one of its tasks, the group is freed as that ends.
     pub fn drop(g: *Group) void {
         const t = g.tasks;
         const inside = g.group.hasCurrent(t.fibers);
@@ -715,7 +709,7 @@ const Group = struct {
     }
 };
 
-/// A promise an alarm settles. Whoever takes the alarm ends it, so it's ended once.
+/// A promise an alarm settles. Whoever takes the alarm ends it, once.
 const Delay = struct {
     a: std.mem.Allocator,
     fibers: *Fibers,
@@ -752,7 +746,7 @@ const Delay = struct {
         return pair.promise;
     }
 
-    /// Set and listed together, so it's listed as it rings and `cancel` finds it set.
+    /// Under one lock, so it's listed when it rings and set when `cancel` finds it.
     fn list(d: *Delay, ms: u32) bool {
         const t = d.tasks;
         t.lists_lock.lock();
@@ -769,7 +763,6 @@ const Delay = struct {
         d.settle(null);
     }
 
-    /// Its waiter's given up.
     fn cancelled(d: *Delay) void {
         if (!d.fibers.takeAlarm(&d.alarm)) return;
         d.unlist();
@@ -800,7 +793,6 @@ const tests = struct {
 
     const testing = std.testing;
 
-    /// A plugin's tasks, with nothing but them.
     const Harness = struct {
         fibers: Fibers,
         runtime: rt.Runtime,
@@ -820,7 +812,6 @@ const tests = struct {
         }
     };
 
-    /// What tests' tasks do, counted.
     const Doing = struct {
         tasks: W.Tasks,
         did: atomic.Value(u32) = .init(0),
@@ -856,7 +847,7 @@ const tests = struct {
             try h.init(on_fibers);
             const w: W.Tasks = .from(&h.tasks);
             var d: Doing = .{ .tasks = w };
-            // More than there are workers or blocking threads
+            // More than the workers or blocking threads
             for (0..20) |_| try testing.expect(w.spawn(.owned(&d, Doing.forever, Doing.drop)));
             // One group left for it to free
             const g = w.group();
@@ -892,7 +883,7 @@ const tests = struct {
         try testing.expectEqual(14, d.did.load(.acquire));
     }
 
-    /// A group's task that drops its group once the others run.
+    /// Drops its own group once the others run.
     const Dropper = struct {
         group: W.TaskGroup,
         doing: *Doing,
@@ -994,7 +985,7 @@ const tests = struct {
             const w = x.doing.tasks;
             x.doing.once();
             while (@atomicLoad(u32, &x.doing.word, .acquire) == 0) _ = w.futexWait(&x.doing.word, 0, -1, false);
-            // Cancelled by now, but not told while it's protected
+            // Cancelled, but not told while protected
             _ = w.protect(true);
             x.protected = w.sleep(1_000_000) and !w.checkCancel();
             _ = w.protect(false);
@@ -1036,7 +1027,6 @@ const tests = struct {
         }
     }
 
-    /// A pending call, and how often it ran.
     const Later = struct {
         runs: u32 = 0,
         drops: u32 = 0,
@@ -1065,7 +1055,6 @@ const tests = struct {
         try testing.expect(x.protected and x.heard and x.told_again);
     }
 
-    /// Takes a lock the test holds, to count once it has it.
     const Locker = struct {
         doing: Doing,
         lock: W.Lock = .{},
@@ -1087,9 +1076,9 @@ const tests = struct {
         var x: Locker = .{ .doing = .{ .tasks = w } };
         try testing.expect(w.lock(&x.lock, false));
         var held = true;
-        // Else what waits for it can't finish
+        // Or its waiters can't finish
         defer if (held) w.unlock(&x.lock);
-        // More than there are workers
+        // More than the workers
         for (0..20) |_| try testing.expect(w.spawn(.init(&x, Locker.run)));
         try x.doing.reached(20);
         var other: Doing = .{ .tasks = w };
@@ -1107,7 +1096,7 @@ const tests = struct {
         try testing.expectEqual(20, x.counted);
     }
 
-    /// Takes a `std.Io.Mutex` over the SDK's `Io`, which the test holds, to count once it has it.
+    /// Counts once it has a `std.Io.Mutex` of the SDK's `Io`, which the test holds.
     const IoLocker = struct {
         doing: Doing,
         io: @import("wraith_sdk").Io,
@@ -1130,9 +1119,9 @@ const tests = struct {
         var x: IoLocker = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() } };
         x.lock.lockUncancelable(x.io.io());
         var held = true;
-        // Else what waits for it can't finish
+        // Or its waiters can't finish
         defer if (held) x.lock.unlock(x.io.io());
-        // More than there are workers
+        // More than the workers
         for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoLocker.run)));
         try x.doing.reached(20);
         var other: Doing = .{ .tasks = w };
@@ -1150,7 +1139,6 @@ const tests = struct {
         try testing.expectEqual(20, x.counted);
     }
 
-    /// A file round trip through the SDK's `Io`.
     const IoFiler = struct {
         doing: Doing,
         io: @import("wraith_sdk").Io,
@@ -1178,18 +1166,16 @@ const tests = struct {
         defer tmp.cleanup();
         const w: W.Tasks = .from(&h.tasks);
         var x: IoFiler = .{ .doing = .{ .tasks = w }, .io = .{ .tasks = w, .heap = try ioHeap() }, .dir = tmp.dir };
-        // More than there are workers
+        // More than the workers
         for (0..20) |_| try testing.expect(w.spawn(.init(&x, IoFiler.run)));
         try x.doing.reached(20);
         try testing.expectEqual(20, x.right.load(.acquire));
     }
 
-    /// What the SDK's `Io` holds its tasks in.
     fn ioHeap() !W.Heap {
         return Usage.heapOf(try usage.heap.find("example.tasks", "io"));
     }
 
-    /// Runs futures and a group through the SDK's `Io`, from a task.
     const IoSpawner = struct {
         doing: Doing,
         io: @import("wraith_sdk").Io,
@@ -1238,7 +1224,6 @@ const tests = struct {
         }
     }
 
-    /// Runs in a scope's task and passes the scope on in every way possible.
     const InScope = struct {
         tasks: W.Tasks,
         scope: *Scopes.Record,
@@ -1282,7 +1267,7 @@ const tests = struct {
             scope.leave(entered);
             try testing.expect(g.wait());
             try testing.expectEqual(5, x.right.load(.acquire));
-            // Nothing's left of it for the next on the same stack
+            // The next task on this stack sees no scope
             for (0..4) |_| try testing.expect(g.start(.init(&x, InScope.look)));
             try testing.expect(g.wait());
             try testing.expectEqual(5, x.right.load(.acquire));

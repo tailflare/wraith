@@ -264,6 +264,7 @@ pub fn end(l: *Lifetime) bool {
 
 /// Frees the rest, once nothing of it runs.
 pub fn deinit(l: *Lifetime) void {
+    if (l.plugin.host.environment) |e| if (e.added.forget(l)) e.touch();
     l.locating.deinit();
     // Before its Skry, which the guards read
     l.provided.deinit();
@@ -298,6 +299,12 @@ const Handed = struct {
         const e = h.lifetime.plugin.host.environment orelse return .empty;
         const a = Answers.fresh() catch return .empty;
         return .from(e.facts(a, .all) catch return .empty);
+    }
+
+    pub fn setFact(h: *Handed, fact: W.EnvironmentFact) void {
+        const e = h.lifetime.plugin.host.environment orelse return;
+        e.added.set(h.lifetime, fact) catch return h.lifetime.scoped.log.print(.err, h.lifetime.plugin.id, "out of memory to say its {s}", .{fact.name.slice()});
+        e.touch();
     }
 
     pub fn theme(h: *Handed) W.Theme {

@@ -1,4 +1,4 @@
-//! Converts Wraith's values to and from JS. 64-bit integers past 2^53 are BigInt.
+//! Values to and from JS. 64-bit integers past 2^53 become BigInt.
 
 const std = @import("std");
 const script = @import("shared_script");
@@ -17,7 +17,7 @@ const JSValue = qjs.Value;
 const Fail = script.Fail;
 const Object = script.Object;
 
-/// JS for `shared_script`. Each value made must be freed or passed on.
+/// JS for `shared_script`. Free or pass on every value made.
 pub const Lang = struct {
     pub const name = "JS";
     pub const list_name = "an array";
@@ -42,7 +42,7 @@ pub const Lang = struct {
     pub const functionAt = game.functionAt;
     pub const viewAt = game.viewAt;
 
-    /// The struct or trait itself, like `Example.Weather`.
+    /// Like `Example.Weather`.
     pub fn typeAt(ctx: On, v: JSValue) ?script.DeclId {
         const t = game.thingAt(ctx, v) orelse return null;
         return if (t.* == .type) t.type else null;
@@ -72,13 +72,13 @@ pub const Lang = struct {
     pub const rawIn = typed.rawIn;
     pub const namesIn = typed.namesIn;
 
-    /// Null if it can't be called by name. JS can't wait mid-call, so a name that parks means its async version.
+    /// Null if JS can't call it. JS can't wait mid-call, so a method that parks gives its async version.
     pub fn methodName(core: *const Core, m: script.Method) ?[]const u8 {
         if (m.method.async_version != null) return null;
         return if (m.method.async_of) |of| core.unit.decl(m.trait).kind.trait.functions[of].name else m.method.name;
     }
 
-    /// `methodName` picks async versions already.
+    /// `methodName` already picks async versions.
     pub fn canYield(_: *Call) bool {
         return false;
     }
@@ -87,7 +87,7 @@ pub const Lang = struct {
         Engine.of(core).enter();
     }
 
-    /// For what ends some of it: JS that runs on hands it over.
+    /// For ending part of a script, as running JS hands over the lock.
     pub fn enterOver(core: *Core) void {
         Engine.of(core).enterOver();
     }
@@ -109,7 +109,7 @@ pub const Lang = struct {
         return c.JS_NewBool(ctx, v);
     }
 
-    /// A number while it's exact, else a BigInt.
+    /// A number if exact, or else a BigInt.
     pub fn int(ctx: On, v: i64) JSValue {
         const exact = 1 << 53;
         return if (v > -exact and v < exact) c.JS_NewInt64(ctx, v) else c.JS_NewBigInt64(ctx, v);
@@ -180,7 +180,7 @@ pub const Lang = struct {
         return c.JS_ToBool(ctx, v) > 0;
     }
 
-    /// A whole number's or BigInt's, one past an i64 being its 64 bits.
+    /// An unsigned 64-bit BigInt gives the same bits.
     pub fn toInt(ctx: On, v: JSValue) ?i64 {
         if (c.JS_IsBigInt(v)) {
             var out: i64 = 0;
@@ -188,7 +188,7 @@ pub const Lang = struct {
                 qjs.forget(ctx);
                 return null;
             }
-            // It wraps, so a number that's too big doesn't come out the same
+            // It wraps, so check by converting back
             for ([_]JSValue{ c.JS_NewBigInt64(ctx, out), c.JS_NewBigUint64(ctx, @bitCast(out)) }, 0..) |same, i| {
                 defer c.JS_FreeValue(ctx, same);
                 if (c.JS_IsSameValue(ctx, same, v)) return if (i == 0 or out < 0) out else null;
@@ -196,7 +196,7 @@ pub const Lang = struct {
             return null;
         }
         const f = number(ctx, v) orelse return null;
-        // NaN is neither
+        // NaN fails both
         if (!(f >= -0x1p63 and f < 0x1p63) or @trunc(f) != f) return null;
         return @intFromFloat(f);
     }
@@ -219,11 +219,11 @@ pub const Lang = struct {
         return try a.dupeSentinel(u8, s.slice(), 0);
     }
 
-    /// A Uint8Array's or ArrayBuffer's bytes, or a string's UTF-8, copied.
+    /// A Uint8Array's or ArrayBuffer's bytes, or a string's UTF-8, in `a`.
     pub fn toBytes(ctx: On, v: JSValue, a: std.mem.Allocator) error{OutOfMemory}!?[]const u8 {
         if (c.JS_IsString(v)) return try toText(ctx, v, a);
         if (!c.JS_IsObject(v)) return null;
-        // An empty one may have no address, without throwing
+        // An empty one can have a null address
         for ([_]*const @TypeOf(c.JS_GetUint8Array){ &c.JS_GetUint8Array, &c.JS_GetArrayBuffer }) |get| {
             var len: usize = 0;
             if (get(ctx, &len, v)) |ptr| return try a.dupe(u8, ptr[0..len]);
@@ -265,7 +265,7 @@ pub const Lang = struct {
         return attached(Object, v, classes.object) orelse attached(Object, v, classes.function);
     }
 
-    /// As `typeof` gives it, arrays and null told apart.
+    /// `typeof`, with arrays and null told apart.
     pub fn typeName(ctx: On, v: JSValue) []const u8 {
         if (objectAt(ctx, v)) |o| return Engine.from(ctx).core.objectName(o);
         if (c.JS_IsUndefined(v)) return "undefined";
@@ -297,13 +297,11 @@ pub const Call = S.Call;
 
 /// QuickJS's classes for Wraith's objects.
 pub const Classes = struct {
-    /// Trait objects.
     object: c.JSClassID = 0,
 
-    /// Function values.
     function: c.JSClassID = 0,
 
-    /// Game code's namespaces, structs and views.
+    /// Namespaces, structs and views of game code.
     thing: c.JSClassID = 0,
     game_function: c.JSClassID = 0,
 
@@ -312,20 +310,20 @@ pub const Classes = struct {
     }
 };
 
-/// What `v` of `class` holds.
+/// Null if `v` isn't of `class`.
 pub fn attached(comptime T: type, v: JSValue, class: c.JSClassID) ?*T {
     if (!c.JS_IsObject(v) or c.JS_GetClassID(v) != class) return null;
     return @ptrCast(@alignCast(c.JS_GetOpaque(v, class) orelse return null));
 }
 
-/// Makes `v` hold `x`, until its class's finalizer.
+/// The class's finalizer frees `x`.
 pub fn attach(comptime T: type, e: *Engine, v: JSValue, x: T) error{OutOfMemory}!void {
     const at = try e.core.gpa.create(T);
     at.* = x;
     _ = c.JS_SetOpaque(v, at);
 }
 
-/// `wraith`, each namespace the script sees, `print`, `console` and what `import` does.
+/// `wraith`, the script's namespaces, `print`, `console` and `import`.
 pub fn install(e: *Engine) error{OutOfMemory}!void {
     const core = &e.core;
     const ctx = e.ctx;
@@ -340,7 +338,7 @@ pub fn install(e: *Engine) error{OutOfMemory}!void {
         _ = c.JS_NewClassID(e.jrt, d[0]);
         if (c.JS_NewClass(e.jrt, d[0].*, &d[1]) != 0) return error.OutOfMemory;
     }
-    // Both are functions to JS too, with `bind` and the rest
+    // Functions in JS too, with `bind` and the rest
     for ([_]c.JSClassID{ x.function, x.game_function }) |id| c.JS_SetClassProto(ctx, id, c.JS_GetFunctionProto(ctx));
 
     const global = c.JS_GetGlobalObject(ctx);
@@ -351,7 +349,7 @@ pub fn install(e: *Engine) error{OutOfMemory}!void {
     modules.install(e);
 }
 
-/// Runs `run(cx, args...)` in its own call, with the lock JS runs under, and throws its errors.
+/// Runs `run(cx, args...)` in its own call, under the lock, and throws its errors.
 pub fn guarded(context: ?*c.JSContext, comptime run: anytype, args: anytype) JSValue {
     const ctx = context.?;
     const core = &Engine.from(ctx).core;
@@ -363,7 +361,7 @@ pub fn guarded(context: ?*c.JSContext, comptime run: anytype, args: anytype) JSV
     };
 }
 
-/// Why a call failed, as an Error. One of a set has its `name`, `message` and `where`, the call it's from.
+/// An error from a set has `name`, `message` and `where`, the call that failed.
 pub fn failure(cx: *Call) JSValue {
     const r = cx.raised orelse return qjs.newError(cx.on, cx.message);
     const e = qjs.newError(cx.on, if (r.said.len > 0) r.said else r.err);
@@ -379,7 +377,7 @@ fn finalize(jrt: ?*c.JSRuntime, v: JSValue) callconv(.c) void {
     e.core.gpa.destroy(o);
 }
 
-/// The prototype for trait `d`, with its and its bases' functions, made once.
+/// With its bases' functions. Made once.
 fn protoOf(e: *Engine, d: script.DeclId) error{OutOfMemory}!JSValue {
     if (e.protos.get(d)) |p| return p;
     const ctx = e.ctx;
@@ -390,7 +388,7 @@ fn protoOf(e: *Engine, d: script.DeclId) error{OutOfMemory}!JSValue {
     errdefer c.JS_FreeValue(ctx, proto);
     qjs.set(ctx, proto, "toString", c.JS_NewCFunction(ctx, toString, "toString", 0));
     qjs.set(ctx, proto, "valueOf", c.JS_NewCFunction(ctx, valueOf, "valueOf", 0));
-    // Its own last, over its bases'
+    // Its own go last, over its bases'
     var i = methods.len;
     while (i > 0) {
         i -= 1;
@@ -432,7 +430,7 @@ fn callMethod(ctx: ?*c.JSContext, this: JSValue, argc: c_int, argv: [*c]JSValue,
     }.run, .{ this, m, d, qjs.args(argc, argv) });
 }
 
-/// `f(...)` for a function of Wraith's or another plugin's.
+/// `f(...)` for a function from Wraith or another plugin.
 fn callFunction(ctx: ?*c.JSContext, function: JSValue, _: JSValue, argc: c_int, argv: [*c]JSValue, _: c_int) callconv(.c) JSValue {
     return guarded(ctx, struct {
         fn run(cx: *Call, f: JSValue, args: []const JSValue) Fail!JSValue {
@@ -447,14 +445,14 @@ fn toString(context: ?*c.JSContext, this: JSValue, _: c_int, _: [*c]JSValue) cal
     return qjs.string(ctx, Engine.from(ctx).core.objectName(o));
 }
 
-/// Where it is, so `+a === +b` says two are the same.
+/// The address, so `+a === +b` is true for the same object.
 fn valueOf(context: ?*c.JSContext, this: JSValue, _: c_int, _: [*c]JSValue) callconv(.c) JSValue {
     const ctx = context.?;
     const o = Lang.objectAt(ctx, this) orelse return c.JS_DupValue(ctx, this);
     return Lang.uint(ctx, o.pair[0]);
 }
 
-/// `print`, and `console`'s `log`, `info`, `debug`, `warn` and `error`, to the log at their levels.
+/// `print`, and `console`'s `log`, `info`, `debug`, `warn` and `error`.
 fn installPrint(ctx: qjs.Context, global: JSValue) void {
     const console = c.JS_NewObject(ctx);
     const levels = [_]struct { [*:0]const u8, script.W.Level }{ .{ "log", .info }, .{ "info", .info }, .{ "debug", .debug }, .{ "warn", .warn }, .{ "error", .err } };
@@ -481,7 +479,7 @@ fn print(ctx: ?*c.JSContext, _: JSValue, argc: c_int, argv: [*c]JSValue, magic: 
     }.run, .{ qjs.args(argc, argv), @as(script.W.Level, @fromBackingInt(@intCast(magic))) });
 }
 
-/// `v` as `print` shows it: an error with its stack, JS's own objects as JSON.
+/// Errors with their stack, plain objects as JSON.
 fn shown(cx: *Call, v: JSValue) []const u8 {
     const ctx = cx.on;
     if (c.JS_IsError(v)) return qjs.thrownText(ctx, v, cx.scratch, true);

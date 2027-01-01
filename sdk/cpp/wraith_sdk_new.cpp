@@ -1,4 +1,4 @@
-// Copied by `wraith sdk`, unless the build keeps the C++ library's: every `new` and `delete` on the plugin's heap.
+// Copied by `wraith sdk`, unless the build keeps the C++ library's. Puts `new` and `delete` on the plugin's heap.
 
 #include <cstdlib>
 #include <new>

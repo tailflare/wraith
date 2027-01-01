@@ -1,4 +1,4 @@
-//! `Wraith.Claims`: who changed what in the game's memory. From the claim table, with what the hooks and breakpoints add.
+//! `Wraith.Claims`: who changed what in the game's memory, with hooks and breakpoints.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -12,7 +12,7 @@ const skry = wraith.skry;
 
 const Found = std.ArrayList(W.Claim);
 
-/// A plugin's `Game`, as its claims.
+/// A plugin's `Game`, for its `Wraith.Claims`.
 pub const Claims = opaque {
     pub fn at(_: *Claims, address: usize, size: usize) skry.ConstSlice(W.Claim) {
         const a = Answers.fresh() catch return .empty;
@@ -41,11 +41,10 @@ fn before(_: void, x: W.Claim, y: W.Claim) bool {
     return if (x.start != y.start) x.start < y.start else x.depth < y.depth;
 }
 
-/// Wraith's and its plugins'.
 fn ours(a: std.mem.Allocator, start: usize, size: usize, out: *Found) error{OutOfMemory}!void {
     for (try debugger.breakpoints(a)) |b| if (b.options.on and b.address >= start and b.address - start < size) {
         try out.append(a, .{ .start = b.address, .size = 1, .kind = .breakpoint, .plugin = b.plugin, .hook = .from(null), .hooked = .from(null), .depth = 0, .calls = 0, .total = 0, .running = 0, .left = false });
-    };
+    }
     for (try hook.registry.found(a, start, size)) |f| if (!debugger.isSite(f.start)) try out.append(a, .{
         .start = f.start,
         .size = f.len,
@@ -64,7 +63,7 @@ fn ours(a: std.mem.Allocator, start: usize, size: usize, out: *Found) error{OutO
         .running = f.running,
         .left = f.left,
     });
-    // Hooks and patches are above, with their calls
+    // Hooks and patches are in already, with details
     for (try mem.claims.found(a, start, size)) |c| try out.append(a, .{
         .start = c.start,
         .size = c.len,
@@ -86,7 +85,7 @@ fn ours(a: std.mem.Allocator, start: usize, size: usize, out: *Found) error{OutO
     });
 }
 
-/// Changes to the exe's code, except for the first `known` of `out`, which are Wraith's.
+/// Changes to the exe's code, except Wraith's, the first `known` of `out`.
 fn changes(a: std.mem.Allocator, start: usize, end: usize, known: usize, out: *Found) error{OutOfMemory}!void {
     var sections = mem.Module.main().sections() catch return;
     while (sections.next()) |s| {
@@ -122,7 +121,7 @@ const Run = struct {
     start: usize = 0,
     size: usize = 0,
 
-    /// Continues after the part it compared last.
+    /// Continues a run from the last part.
     fn compare(r: *Run, a: std.mem.Allocator, address: usize, now: []const u8, was: []const u8, known: usize, out: *Found) error{OutOfMemory}!void {
         var i: usize = 0;
         while (i < now.len) : (i += 1) {
@@ -146,7 +145,6 @@ const Run = struct {
     }
 };
 
-/// Under one of Wraith's own.
 fn covered(known: []const W.Claim, address: usize) bool {
     for (known) |c| if (address >= c.start and address - c.start < c.size) return true;
     return false;
@@ -158,7 +156,7 @@ const tests = struct {
 
     const testing = std.testing;
 
-    // `noinline`, or optimized builds skip what's hooked
+    // Inlining would skip the hook
     noinline fn sum(a: u32, b: u32) callconv(.c) u32 {
         return @as(*const volatile u32, &a).* +% @as(*const volatile u32, &b).*;
     }

@@ -1,5 +1,5 @@
 //! A script's QuickJS runtime and context, in its plugin's heap. Runs under its lock, one task at a time.
-//! Each call out unlocks and sets its part of the frame list aside, so they can finish in any order.
+//! Calls out of JS release the lock and set their frames aside, so they can finish in any order.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -21,7 +21,7 @@ pub const Repl = values.S.Repl;
 pub const Parts = values.S.Parts;
 const parts = @import("parts.zig");
 
-/// Stack space reserved for host code that JS calls. JS throws if it goes past it.
+/// Stack space reserved for host code. JS throws if it goes past it.
 const reserve = 128 << 10;
 
 core: Core,
@@ -32,37 +32,35 @@ ctx: Context,
 /// Held while JS runs.
 lock: script.sync.Lock,
 
-/// Calls out that let it go and aren't back.
+/// Calls out of JS that haven't returned.
 lent: atomic.Value(u32) = .init(0),
 
-/// How often JS has left, for what waits on a Promise.
+/// Times JS was left, for tasks waiting on a Promise.
 runs: atomic.Value(u32) = .init(0),
 
 watched: atomic.Value(bool) = .init(false),
 
-/// Something waits for the lock to end some of it, so running JS should let go.
+/// Something wants the lock to end part of the script, so running JS should release it.
 ending: atomic.Value(bool) = .init(false),
 
-/// Nothing more of it runs.
 stopping: atomic.Value(bool) = .init(false),
 
 classes: values.Classes = .{},
 
-/// Each trait's prototype, its functions on it.
 protos: std.hash_map.Auto(script.DeclId, Value) = .empty,
 
 imports: modules.State = .{},
 
-/// What stops its `tick`, if it has one and is whole.
+/// Stops the script's `tick`.
 ticking: Value = qjs.undefined_value,
 
-/// Promises rejected with nothing to handle it yet, and why.
+/// Promises rejected with no handler yet, and why.
 rejected: std.ArrayList([2]Value) = .empty,
 
-/// What its Promises wait for, under the lock.
+/// Host promises the script waits for. Guarded by the lock.
 waiters: std.DoublyLinkedList = .{},
 
-/// How many of them native code still holds.
+/// Waiters native code still holds.
 waiting: atomic.Value(u32) = .init(0),
 
 pub fn of(core: *Core) *Engine {
@@ -93,7 +91,7 @@ pub fn open(e: *Engine, o: script.Options) error{OutOfMemory}!void {
     try values.install(e);
 }
 
-/// A plugin's code, whose default export is its `PluginMain`.
+/// The default export is the `PluginMain`.
 pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, Failed }!script.W.PluginMain {
     e.enter();
     defer e.leave();
@@ -107,7 +105,7 @@ pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, 
     const promise = modules.run(e, module);
     if (c.JS_IsException(promise)) return e.failed();
     defer c.JS_FreeValue(ctx, promise);
-    // What it throws is logged below
+    // Errors are logged below
     c.JS_PromiseMarkAsHandled(ctx, promise);
     e.forgetRejected(promise);
     if (!e.settled(promise)) return error.Failed;
@@ -137,14 +135,14 @@ pub fn main(e: *Engine, file: []const u8, text: []const u8) error{ OutOfMemory, 
     return .{ .self = @ptrFromInt(pair[0]), .table = @ptrFromInt(pair[1]) };
 }
 
-/// The script sees what it sets on `globalThis`.
+/// Runs a prelude. The script sees what it sets on `globalThis`.
 pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMemory}!?[]const u8 {
     e.enter();
     defer e.leave();
     const ctx = e.ctx;
     const blob = e.source.read(file) catch |err| return try std.fmt.allocPrint(a, "{s}: {s}", .{ file, try script.whyOf(a, e.core.runtime, err) });
     defer blob.owner.drop();
-    // What it imports is beside it
+    // Its imports are found beside it
     if (!e.imports.files.contains(file)) try e.imports.files.put(e.core.gpa, try e.core.arena.allocator().dupe(u8, file), {});
     const module = try modules.compile(e, a, file, blob.bytes.slice());
     if (c.JS_IsException(module)) return try e.takeThrown(a);
@@ -160,7 +158,6 @@ pub fn prelude(e: *Engine, a: std.mem.Allocator, file: []const u8) error{OutOfMe
     return try a.dupe(u8, qjs.thrownText(ctx, why, a, true));
 }
 
-/// Logs what was thrown.
 fn failed(e: *Engine) error{Failed} {
     e.logThrown();
     return error.Failed;
@@ -201,22 +198,22 @@ pub fn run(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8)
     return try a.dupe(u8, qjs.thrownText(e.ctx, why, a, true));
 }
 
-/// The thrown error with its location, in `a`.
+/// Includes its location. In `a`.
 fn takeThrown(e: *Engine, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
     const why = c.JS_GetException(e.ctx);
     defer c.JS_FreeValue(e.ctx, why);
     return a.dupe(u8, qjs.thrownText(e.ctx, why, a, true));
 }
 
-/// `text` run as global code, named `file` in errors.
+/// As global code, named `file` in errors.
 pub fn evaluate(e: *Engine, a: std.mem.Allocator, file: []const u8, text: []const u8, flags: c_int) error{OutOfMemory}!Value {
-    // QuickJS wants a 0 after it
+    // QuickJS needs a 0 after the text
     const source = try a.dupeSentinel(u8, text, 0);
     const name = try a.dupeSentinel(u8, file, 0);
     return c.JS_Eval(e.ctx, source.ptr, source.len, name.ptr, c.JS_EVAL_TYPE_GLOBAL | flags);
 }
 
-/// Its global `stop`, if it has one, once it isn't ticking, waiting for the Promise it may give.
+/// Stops `tick`, then calls the global `stop` and waits for its Promise.
 pub fn stop(e: *Engine) void {
     e.enterOver();
     defer e.leave();
@@ -258,7 +255,7 @@ pub fn close(e: *Engine) void {
     e.core.deinit();
 }
 
-/// Every value it holds, then its context.
+/// The values first, then the context.
 fn freeValues(e: *Engine) void {
     const ctx = e.ctx;
     const gpa = e.core.gpa;
@@ -282,26 +279,26 @@ fn freeValues(e: *Engine) void {
     c.JS_FreeContext(ctx);
 }
 
-/// Before running JS.
+/// Call before running JS.
 pub fn enter(e: *Engine) void {
     e.lock.lock();
-    // Whatever's below is another's, or is out on a call
+    // Frames below belong to another task, or are out on a call
     _ = wraith_js_frames(e.jrt, null);
     e.fit();
     e.core.reap();
 }
 
-/// The same, but on top of running JS, which continues after this.
+/// Like `enter`, but interrupts running JS, which continues after this.
 pub fn enterOver(e: *Engine) void {
     e.ending.store(true, .release);
     e.enter();
     e.ending.store(false, .release);
 }
 
-/// The jobs its JS queued run first.
+/// Runs the jobs JS queued first.
 pub fn leave(e: *Engine) void {
     e.runJobs();
-    // With a call out below, what handles one may still be to come
+    // During a call out, a handler may still be added
     if (e.lent.load(.monotonic) == 0) e.report();
     _ = e.runs.fetchAdd(1, .release);
     const watched = e.watched.load(.acquire);
@@ -309,12 +306,12 @@ pub fn leave(e: *Engine) void {
     if (watched) e.core.tasks.futexWake(&e.runs.raw, std.math.maxInt(u32));
 }
 
-/// The running JS frames below a call out.
+/// JS frames set aside during a call out.
 pub const Frames = ?*anyopaque;
 
 extern fn wraith_js_frames(rt: *c.JSRuntime, frames: Frames) Frames;
 
-/// Lets the lock go for a call out, giving what `reclaim` takes.
+/// Releases the lock for a call out. Pass the result to `reclaim`.
 pub fn lend(e: *Engine) Frames {
     const frames = wraith_js_frames(e.jrt, null);
     _ = e.lent.fetchAdd(1, .release);
@@ -322,7 +319,7 @@ pub fn lend(e: *Engine) Frames {
     return frames;
 }
 
-/// Back from a call out, whatever's run since.
+/// Takes the lock back after a call out.
 pub fn reclaim(e: *Engine, frames: Frames) void {
     e.lock.lock();
     _ = wraith_js_frames(e.jrt, frames);
@@ -331,14 +328,14 @@ pub fn reclaim(e: *Engine, frames: Frames) void {
     e.core.reap();
 }
 
-/// JS's limit is this stack's, whichever task's it is.
+/// Limits JS to the current stack, as tasks have their own.
 fn fit(e: *Engine) void {
     const room = @frameAddress() -| stackEnd();
     c.JS_SetMaxStackSize(e.jrt, @max(room -| reserve, 16 << 10));
     c.JS_UpdateStackTop(e.jrt);
 }
 
-/// Where this thread's or fiber's stack ends, from its TEB's `DeallocationStack`.
+/// From the TEB's `DeallocationStack`, as fibers have their own.
 fn stackEnd() usize {
     return switch (builtin.cpu.arch) {
         .x86_64 => asm ("movq %%gs:0x1478, %[out]"
@@ -351,7 +348,7 @@ fn stackEnd() usize {
     };
 }
 
-/// Runs promise reactions and imports, until there are none left.
+/// Promise reactions and imports, until none are left.
 fn runJobs(e: *Engine) void {
     while (!e.stopping.load(.acquire)) {
         var ctx: ?*c.JSContext = null;
@@ -361,7 +358,6 @@ fn runJobs(e: *Engine) void {
     }
 }
 
-/// What was thrown, logged with its stack.
 fn logThrown(e: *Engine) void {
     const thrown = c.JS_GetException(e.ctx);
     defer c.JS_FreeValue(e.ctx, thrown);
@@ -376,7 +372,7 @@ fn logError(e: *Engine, thrown: Value) void {
     e.core.log(.err, qjs.thrownText(e.ctx, thrown, arena.allocator(), true));
 }
 
-/// Ends what runs as it stops or its task's cancelled. `stop` runs over it first.
+/// Stops JS when the script stops or its task is cancelled. Pauses it for `enterOver`.
 fn onInterrupt(_: ?*c.JSContext, user: ?*anyopaque) callconv(.c) c_int {
     const e: *Engine = @ptrCast(@alignCast(user.?));
     if (e.ending.load(.acquire)) {
@@ -387,12 +383,12 @@ fn onInterrupt(_: ?*c.JSContext, user: ?*anyopaque) callconv(.c) c_int {
     if (e.stopping.load(.acquire)) return 1;
     const tasks = e.core.tasks;
     if (!tasks.checkCancel()) return 0;
-    // It's only interrupted once, so end the next thing it runs too
+    // QuickJS only interrupts once, so cancel what runs next too
     tasks.recancel();
     return 1;
 }
 
-/// A Promise rejected before anything handled it, or handled since.
+/// A Promise was rejected with no handler, or got one later.
 fn onRejection(ctx: ?*c.JSContext, promise: Value, reason: Value, handled: bool, user: ?*anyopaque) callconv(.c) void {
     const e: *Engine = @ptrCast(@alignCast(user.?));
     if (handled) return e.forgetRejected(promise);
@@ -405,7 +401,7 @@ fn forgetRejected(e: *Engine, promise: Value) void {
         _ = e.rejected.swapRemove(i);
         for (r) |v| c.JS_FreeValue(e.ctx, v);
         return;
-    };
+    }
 }
 
 /// Logs rejections that nothing handled.
@@ -416,7 +412,7 @@ fn report(e: *Engine) void {
     }
 }
 
-/// QuickJS's memory, each block's size in the 16 bytes before it.
+/// Each block's size is in the 16 bytes before it.
 pub const malloc_functions: c.JSMallocFunctions = .{ .js_calloc = jsCalloc, .js_malloc = jsMalloc, .js_free = jsFree, .js_realloc = jsRealloc, .js_malloc_usable_size = jsUsable };
 
 const header = 16;

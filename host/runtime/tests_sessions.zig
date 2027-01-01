@@ -1,4 +1,4 @@
-//! Tests running code in scripts from another plugin, its results and how it ends.
+//! Running code in another plugin's scripts: its results, and how it ends.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,7 +13,6 @@ const W = @import("wraith").Wraith;
 
 const languages = .{ "lua", "js" };
 
-/// Text in each language.
 const Both = struct {
     lua: []const u8,
     js: []const u8,
@@ -27,7 +26,7 @@ const Both = struct {
     }
 };
 
-/// A language's runner, a script with a global `mine` of 7, and a plugin using sessions.
+/// A language's runner, a script with a global `mine` of 7, and a plugin that opens sessions.
 pub const Trial = struct {
     h: Harness,
     scripts: W.Scripts,
@@ -49,7 +48,7 @@ pub const Trial = struct {
     }
 
     pub fn deinit(t: *Trial) void {
-        // What was awaited here
+        // Lets go of results awaited here
         Tasks.letGo();
         t.h.deinit();
     }
@@ -61,7 +60,7 @@ pub const Trial = struct {
         return s;
     }
 
-    /// The results of `code`: `kind text` for each value, or its error.
+    /// Each value as `kind text`, or the error.
     pub fn ran(t: *Trial, s: W.ScriptSession, code: []const u8) ![]const u8 {
         return t.told(s.run(code));
     }
@@ -93,7 +92,6 @@ pub const Trial = struct {
         try testing.expectEqualStrings(gives, try t.ran(s, code));
     }
 
-    /// The contents of the one value `code` returns.
     pub fn inside(t: *Trial, s: W.ScriptSession, code: []const u8) ![]const u8 {
         const got = try rt.await(io, s.run(code));
         if (got.raised.optional()) |why| std.debug.print("{s}\n", .{why});
@@ -101,7 +99,7 @@ pub const Trial = struct {
         return t.lines((try rt.await(io, s.expand(got.values.slice()[0].id))));
     }
 
-    /// Waits until `id` is running this much code.
+    /// Waits until `id` runs `much` pieces of code.
     pub fn running(t: *Trial, id: []const u8, much: u32) !void {
         for (0..500) |_| {
             for (t.scripts.list()) |x| if (std.mem.eql(u8, x.id.slice(), id) and x.running == much) return;
@@ -145,7 +143,7 @@ test "a console keeps what it's told, and shows what code gives" {
         const made = try t.inside(s, (Both{ .lua = "{ 10, 20, a = 1, b = {} }", .js = "({ a: 1, b: { c: 2 } })" }).in(language));
         const starts = (Both{ .lua = "[1]=number 10, [2]=number 20, a=number 1, b=table ", .js = "a=number 1, b=object {\"c\":2}" }).in(language);
         if (!std.mem.startsWith(u8, made, starts)) try testing.expectEqualStrings(starts, made);
-        // By its type, its statics only named
+        // Shown by type, with statics only named
         const oracle = try t.inside(s, "Example.Oracle");
         for ([_][]const u8{ "answer=number 42", "Mob=struct", "echo=function", "mob=static" }) |part| {
             errdefer std.debug.print("{s} in {s}\n", .{ part, oracle });
@@ -210,7 +208,7 @@ test "what a session runs can be interrupted, and it goes on" {
             try testing.expectEqualStrings("raised interrupted", try t.told(p));
             try t.expect(s, "1 + 1", "number 2");
         }
-        // Cancelled, as what asked for it may be
+        // Cancelled, like when its caller goes
         const p = s.run(endless.in(language));
         try t.running(language ++ "-console-1", 1);
         _ = p.cancel();
@@ -283,7 +281,7 @@ test "consoles come and go, apart from plugins" {
         _ = try t.ran(one, "x = 1");
         try t.expect(two, (Both{ .lua = "x", .js = "typeof x" }).in(language), (Both{ .lua = "nil nil", .js = "string \"undefined\"" }).in(language));
 
-        // Its number's free again, running or not
+        // Its number can be used again, even if it was running
         const p = one.run(endless.in(language));
         try t.running(language ++ "-console-1", 1);
         one.drop();
@@ -296,7 +294,7 @@ test "consoles come and go, apart from plugins" {
         const again = t.scripts.open(language);
         try testing.expectEqualStrings(language ++ "-console-1", again.id());
 
-        // Asked before it's started, then dropped before it has
+        // Asked before the script starts, then dropped
         const early = again.run("1 + 1");
         plugins.idle();
         try testing.expectEqualStrings("number 2", try t.told(early));
@@ -307,7 +305,7 @@ test "consoles come and go, apart from plugins" {
         plugins.idle();
         try testing.expect(std.meta.isError(rt.await(io, asked)));
 
-        // By id, whoever it belongs to
+        // By id, whichever plugin opened it
         const ours = t.scripts.open(language);
         defer ours.drop();
         plugins.idle();

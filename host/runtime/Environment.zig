@@ -1,4 +1,4 @@
-//! What a report says about Wraith, the game and its GPU. Kept in `details` for crash reports, as nothing can be asked by then.
+//! What reports say about Wraith, the game and its GPU. Ready in `details`, as a crash can't look things up.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -18,16 +18,17 @@ about: *About,
 plugins: *Plugins,
 graphics: *Graphics,
 
+added: Added,
+
 /// Has the runtime's task call `update`.
 wake: *Fibers.Signal,
 
-/// `details` is behind.
 changed: os.atomic.Value(bool) = .init(true),
 
 /// What the helper reads as the game crashes.
 details: shared.Details = .{},
 
-/// What `details` points to, and what it did before.
+/// For the current `details` and the previous.
 arenas: [2]std.heap.ArenaAllocator,
 
 turn: u1 = 0,
@@ -43,6 +44,7 @@ pub fn init(a: std.mem.Allocator, about: *About, plugins: *Plugins, graphics: *G
         .plugins = plugins,
         .graphics = graphics,
         .wake = &plugins.wake,
+        .added = .{ .a = a },
         .arenas = @splat(.init(a)),
         .details = .{
             .started = about.started,
@@ -62,15 +64,16 @@ pub fn init(a: std.mem.Allocator, about: *About, plugins: *Plugins, graphics: *G
 /// Once no crash can be reported.
 pub fn deinit(e: *Environment) void {
     for (&e.arenas) |*one| one.deinit();
+    e.added.deinit();
     e.* = undefined;
 }
 
-/// Something it says is different. Any thread.
+/// A fact changed. Any thread.
 pub fn touch(e: *Environment) void {
     if (!e.changed.swap(true, .acq_rel)) e.wake.set();
 }
 
-/// Brings `details` up to date, on the runtime's task.
+/// On the runtime's task.
 pub fn update(e: *Environment) error{OutOfMemory}!void {
     if (!e.changed.swap(false, .acq_rel)) return;
     errdefer e.changed.store(true, .release);
@@ -86,7 +89,7 @@ pub fn update(e: *Environment) error{OutOfMemory}!void {
     e.turn ^= 1;
 }
 
-/// All of it in `a`, for an arena. `steady` leaves out what's never the same twice.
+/// `a` should be an arena. `steady` leaves out values that always change.
 pub fn facts(e: *Environment, a: std.mem.Allocator, which: enum { all, steady }) error{OutOfMemory}![]const Fact {
     var out: Facts = .{ .a = a, .group = "Wraith" };
     const about = e.about.get();
@@ -129,10 +132,11 @@ pub fn facts(e: *Environment, a: std.mem.Allocator, which: enum { all, steady })
     try out.add("Roaming", about.roaming.slice());
     try out.add("Local", about.local.slice());
     try out.add("Dev plugins", about.devPlugins.slice());
+    try e.added.addTo(&out);
     return out.all.items;
 }
 
-/// What the game's frames are, as the last one was.
+/// About rendering, from the last frame.
 fn renderer(e: *Environment, out: *Facts) error{OutOfMemory}!void {
     const api = nameOf(e.graphics.currentApi());
     const f = e.graphics.currentFrame() orelse return out.add("Graphics", api);
@@ -174,7 +178,6 @@ fn nameOf(api: ?W.GraphicsApi) []const u8 {
     };
 }
 
-/// Whether a frame says the same as the one before it.
 pub fn isSame(one: *const W.Frame, other: *const W.Frame) bool {
     inline for (.{ "colorSpace", "size", "buffers", "samples", "sdrWhite", "dpiScale", "fullscreen" }) |name| {
         if (!std.meta.eql(@field(one, name), @field(other, name))) return false;
@@ -184,6 +187,82 @@ pub fn isSame(one: *const W.Frame, other: *const W.Frame) bool {
     }
     return one.interval.get() == other.interval.get() and one.device.tag == other.device.tag;
 }
+
+/// From plugins. Any thread.
+const Added = struct {
+    a: std.mem.Allocator,
+    lock: os.sync.Mutex = .{},
+    all: std.ArrayList(One) = .empty,
+
+    const One = struct {
+        /// Whose it is, like a plugin's `Lifetime`.
+        owner: *const anyopaque,
+
+        /// Copies.
+        group: []const u8,
+        name: []const u8,
+        value: []const u8,
+
+        fn free(one: One, a: std.mem.Allocator) void {
+            for ([_][]const u8{ one.group, one.name, one.value }) |text| a.free(text);
+        }
+    };
+
+    fn deinit(x: *Added) void {
+        for (x.all.items) |one| one.free(x.a);
+        x.all.deinit(x.a);
+    }
+
+    pub fn set(x: *Added, owner: *const anyopaque, fact: Fact) error{OutOfMemory}!void {
+        if (fact.value.slice().len == 0) return x.remove(owner, fact);
+        const group = try x.a.dupe(u8, fact.group.slice());
+        errdefer x.a.free(group);
+        const name = try x.a.dupe(u8, fact.name.slice());
+        errdefer x.a.free(name);
+        const value = try x.a.dupe(u8, fact.value.slice());
+        errdefer x.a.free(value);
+        const made: One = .{ .owner = owner, .group = group, .name = name, .value = value };
+        x.lock.lock();
+        defer x.lock.unlock();
+        for (x.all.items) |*one| if (one.owner == owner and std.mem.eql(u8, one.group, group) and std.mem.eql(u8, one.name, name)) {
+            one.free(x.a);
+            one.* = made;
+            return;
+        }
+        try x.all.append(x.a, made);
+    }
+
+    fn remove(x: *Added, owner: *const anyopaque, fact: Fact) void {
+        x.lock.lock();
+        defer x.lock.unlock();
+        for (x.all.items, 0..) |one, i| if (one.owner == owner and std.mem.eql(u8, one.group, fact.group.slice()) and std.mem.eql(u8, one.name, fact.name.slice())) return x.all.orderedRemove(i).free(x.a);
+    }
+
+    pub fn forget(x: *Added, owner: *const anyopaque) bool {
+        x.lock.lock();
+        defer x.lock.unlock();
+        const had = x.all.items.len;
+        var i: usize = 0;
+        while (i < x.all.items.len) if (x.all.items[i].owner == owner) x.all.orderedRemove(i).free(x.a) else {
+            i += 1;
+        }
+        return x.all.items.len != had;
+    }
+
+    /// Each goes after the last of its group.
+    fn addTo(x: *Added, out: *Facts) error{OutOfMemory}!void {
+        x.lock.lock();
+        defer x.lock.unlock();
+        for (x.all.items) |one| {
+            out.group = try out.a.dupe(u8, one.group);
+            try out.add(try out.a.dupe(u8, one.name), one.value);
+            const all = out.all.items;
+            var at = all.len - 1;
+            while (at > 0 and !std.mem.eql(u8, all[at - 1].group.slice(), one.group)) at -= 1;
+            if (at > 0) std.mem.rotate(Fact, all[at..], all.len - 1 - at);
+        }
+    }
+};
 
 const Facts = struct {
     a: std.mem.Allocator,
@@ -198,3 +277,42 @@ const Facts = struct {
         try f.all.append(f.a, .{ .group = .from(f.group), .name = .from(name), .value = .from(try std.fmt.allocPrint(f.a, fmt, args)) });
     }
 };
+
+const tests = struct {
+    const t = std.testing;
+
+    fn of(group: []const u8, name: []const u8, value: []const u8) Fact {
+        return .{ .group = .from(group), .name = .from(name), .value = .from(value) };
+    }
+
+    test "plugins' facts go with their group, and go with them" {
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        var added: Added = .{ .a = t.allocator };
+        defer added.deinit();
+        var mine: [2]u32 = undefined;
+        try added.set(&mine[0], of("Example", "Version", "1"));
+        try added.set(&mine[1], of("Game", "Mods", "3"));
+        try added.set(&mine[0], of("Example", "Loader", "2"));
+        try added.set(&mine[0], of("Example", "Version", "4"));
+        var out: Facts = .{ .a = arena.allocator(), .group = "Game" };
+        try out.add("Exe", "game.exe");
+        out.group = "Folders";
+        try out.add("Local", "here");
+        try added.addTo(&out);
+        const names = [_][]const u8{ "Exe", "Mods", "Local", "Version", "Loader" };
+        try t.expectEqual(names.len, out.all.items.len);
+        for (names, out.all.items) |name, fact| try t.expectEqualStrings(name, fact.name.slice());
+        try t.expectEqualStrings("4", out.all.items[3].value.slice());
+
+        try added.set(&mine[0], of("Example", "Version", ""));
+        try t.expectEqual(2, added.all.items.len);
+        try t.expect(added.forget(&mine[0]));
+        try t.expect(!added.forget(&mine[0]));
+        try t.expectEqual(1, added.all.items.len);
+    }
+};
+
+test {
+    _ = tests;
+}

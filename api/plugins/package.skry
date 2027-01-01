@@ -27,18 +27,18 @@ struct PluginGame {
     /// In code, like `Horizon`.
     name: string,
 
-    /// Like `windows-x64`. Empty if it's all of them.
+    /// Like `windows-x64`. Empty for all.
     [Hidden]
     platforms: []string,
 
-    /// What it runs as, like `game.exe`.
+    /// Like `game.exe`.
     exes: []string,
 
-    /// Its slug on wraith.io, or like `steam.1245620`.
+    /// Its slug on wraith.io, or a store's id like `steam.1245620`.
     [Label("Game ids")]
     ids: []string,
 
-    /// Like `unity`, or a custom engine's name. Without exes or ids, it's for every game on it.
+    /// Like `unity`, or a custom engine's name. Without exes or ids, every game on it.
     engine: ?string,
 
     [Hidden]
@@ -50,11 +50,11 @@ struct PluginGame {
     [Hidden]
     without: []string,
 
-    /// When its packed code is there: `auto`, `steam` or a function like `steam_api64.dll!SteamAPI_Init`. Empty if it isn't packed.
+    /// When its packed code is ready: `auto`, `steam` or a function like `steam_api64.dll!SteamAPI_Init`. Empty if it isn't packed.
     [Label("Packed until")]
     packedUntil: ?string = null,
 
-    /// Wraith gets in by a proxy DLL beside it.
+    /// Wraith is loaded by a proxy DLL beside the exe.
     [Label("Start with a proxy")]
     startWithProxy: bool = false,
 }
@@ -67,18 +67,17 @@ struct PackedFile {
     sha256: string,
 }
 
-/// The site's `catalog/plugins-<API level>.json`: each published plugin and its releases of that level. The `.sig` beside it signs it with the hub index key.
+/// The site's `catalog/plugins-<API level>.json`: published plugins and their releases of that level. Its `.sig` is signed with the hub index key.
 struct PluginIndex {
     plugins: []IndexedPlugin,
 
-    /// Releases taken down whose copies stay but don't load, like one a game's patch broke.
+    /// Releases taken down that stay installed but don't load, like one a game's patch broke.
     disabled: []TakenDown,
 
-    /// Releases taken down whose copies Wraith takes out, like one that isn't safe.
+    /// Releases taken down that Wraith removes, like an unsafe one.
     pulled: []TakenDown,
 }
 
-/// A release taken down, by its file.
 struct TakenDown {
     /// Its SHA-256, in lowercase hex.
     sha256: string,
@@ -90,13 +89,13 @@ struct TakenDown {
 struct IndexedPlugin {
     id: string,
 
-    /// Installed and updated by itself, for the games it's for.
+    /// Installed and updated automatically, for its games.
     essential: bool,
 
-    /// What it's marked as, by id, like `featured`.
+    /// By id, like `featured`.
     tags: []string = {},
 
-    /// The newest first.
+    /// Newest first.
     releases: []IndexedRelease,
 }
 

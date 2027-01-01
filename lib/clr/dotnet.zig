@@ -1,4 +1,4 @@
-//! The hostfxr in a .NET's folder, as nethost's `get_hostfxr_path` finds it.
+//! Finds hostfxr in a .NET folder, like nethost's `get_hostfxr_path`.
 
 const std = @import("std");
 const fxr = @import("fxr.zig");

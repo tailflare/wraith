@@ -24,15 +24,14 @@ arena: std.heap.ArenaAllocator,
 
 io: std.Io,
 
-/// Makes its blobs and explains its errors.
+/// Makes blobs and explains errors.
 runtime: rt.Runtime,
 
-/// Its plugin's.
 locating: *Locating,
 
 main: []const u8,
 
-/// The running file this is one language of, if any.
+/// The file this is one language of, if any.
 running: ?*ScriptFile.Running,
 
 player: *Player,
@@ -43,25 +42,23 @@ folder: ?[]const u8,
 skry_files: []const SkrySource,
 skry_libraries: []const SkryLibrary,
 
-/// What its code sees, which its lifetime outlives.
+/// Its lifetime outlives this.
 checked: *const PluginSkry.Checked,
 
-/// The plugin whose files it can read.
+/// Its files can be read.
 plugin: []const u8,
 
 files: *ScriptFiles,
 
-/// Those of the plugins its file `use`s, with the files in its language.
+/// From the plugins its file `use`s, in its language.
 used: []const Preludes = &.{},
 
-/// Those files, each as `read` takes it.
+/// Prelude files, as `read` takes them.
 first: []const skry.String = &.{},
 
-/// A plugin's.
 pub const Preludes = struct {
     plugin: []const u8,
 
-    /// Its namespace.
     library: []const u8,
 
     folder: []const u8,
@@ -73,7 +70,6 @@ pub const Options = struct {
 
     folder: ?[]const u8,
 
-    /// What its code sees.
     checked: *const PluginSkry.Checked,
 
     running: ?*ScriptFile.Running = null,
@@ -81,7 +77,7 @@ pub const Options = struct {
     plugin: []const u8,
     files: *ScriptFiles,
 
-    /// For its preludes, of those each plugin it sees has. Only Skry has any.
+    /// Picks from `preludes`. Only Skry files get any.
     language: []const u8 = "",
 
     preludes: []const Preludes = &.{},
@@ -104,7 +100,7 @@ fn findPreludes(s: *ScriptSource, text: []const u8, language: []const u8, all: [
     const a = s.arena.allocator();
     var scratch: std.heap.ArenaAllocator = .init(s.arena.child_allocator);
     defer scratch.deinit();
-    // It's been checked, so it parses
+    // Already checked, so it parses
     const ast = lang.parse(scratch.allocator(), text, null) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else {};
     var used: std.ArrayList(Preludes) = .empty;
     var first: std.ArrayList(skry.String) = .empty;
@@ -160,7 +156,7 @@ fn find(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
     const a = arena.allocator();
     if (s.running) |r| if (r.located(name)) |at| {
         return if (at == 0) rt.explain(s.runtime, error.NotFound, "{s}", .{r.whyNot(a, name) catch "out of memory"}) else at;
-    };
+    }
     if (s.others(name)) |d| {
         var why: []const u8 = "out of memory";
         const uses = &s.files.uses;
@@ -170,7 +166,7 @@ fn find(s: *ScriptSource, name: []const u8) W.ScriptFileError.Error!usize {
     return if (at == 0) rt.explain(s.runtime, error.NotFound, "can't find {s}. Check the log", .{name}) else at;
 }
 
-/// The address of `name`, if another of its plugin's files defines it.
+/// If another of its plugin's files defines it.
 fn others(s: *const ScriptSource, name: []const u8) ?*const lang.Unit.Decl {
     const u = if (s.checked.unit) |*u| u else return null;
     const d = u.decl(u.find(name) orelse return null);
@@ -221,7 +217,7 @@ fn blobWith(s: *ScriptSource, text: []const u8) error{Unreadable}!Skry.Blob {
     return blob;
 }
 
-/// Whether `path` stays in the folder it's from.
+/// Stays in the folder it's from.
 fn within(path: []const u8) bool {
     if (path.len == 0 or std.fs.path.isAbsolute(path) or std.mem.indexOfScalar(u8, path, ':') != null) return false;
     var it = std.mem.tokenizeAny(u8, path, "/\\");

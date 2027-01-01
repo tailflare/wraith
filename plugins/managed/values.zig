@@ -9,20 +9,19 @@ pub const Error = W.ManagedError.Error;
 pub const Value = W.ManagedValue.Value;
 const Allocator = std.mem.Allocator;
 
-/// How a type's values are given.
+/// How a type's values are passed.
 const Form = union(enum) {
-    /// A number or flag, stored at the given address.
+    /// A number or flag, by the address of its bytes.
     plain: t.ElementType,
 
-    /// Where its bytes are.
+    /// A struct, by the address of its bytes.
     bytes: *t.Class,
 
     text,
 
-    /// The object itself, null if any will do.
+    /// The object itself. Null accepts any class.
     object: ?*t.Class,
 
-    /// A pointer.
     pointer,
 
     nothing,
@@ -42,11 +41,10 @@ pub fn formOf(b: anytype, ty: *t.Type) Form {
         },
         else => .{ .object = null },
     };
-    // A number's, flag's or struct's takes where its bytes are, others' where the reference is
+    // A `ref` to a number, flag or struct takes its bytes' address, others the reference's
     return if (b.isByRef(ty) and (form == .text or form == .object)) .pointer else form;
 }
 
-/// A number or flag from its bytes at `at`.
 pub fn plain(kind: t.ElementType, at: *const u64) Value {
     const bytes = std.mem.asBytes(at);
     return switch (kind) {
@@ -74,7 +72,7 @@ pub fn sizeOf(kind: t.ElementType) usize {
     };
 }
 
-/// Where an object given by its address is.
+/// Objects are given by address, or as a number.
 pub fn addressOf(x: Value) ?usize {
     return switch (x) {
         .object => |o| o,
@@ -83,7 +81,7 @@ pub fn addressOf(x: Value) ?usize {
     };
 }
 
-/// A whole number, even if it was turned into a `number`.
+/// Even if it was converted to a `number`.
 fn wholeOf(x: Value) ?i64 {
     return switch (x) {
         .integer => |n| n,
@@ -94,17 +92,17 @@ fn wholeOf(x: Value) ?i64 {
 
 /// The UTF-16 unit, if `text` is exactly one.
 fn unitOf(text: []const u8) ?u16 {
-    // Nothing longer is one
+    // At most 3 bytes of UTF-8
     if (text.len == 0 or text.len > 3) return null;
     var out: [3]u16 = undefined;
     const n = std.unicode.wtf8ToWtf16Le(&out, text) catch return null;
     return if (n == 1) out[0] else null;
 }
 
-/// Over runtime `R`, which checks objects and says why things fail.
+/// `R` checks objects and explains failures.
 pub fn Values(comptime R: type) type {
     return struct {
-        /// The method of `class` that fits `args` best, an instance method's object first. `only_one` if just one takes that many.
+        /// The best fit for `args`, with an instance method's object first. Sets `only_one` if just one takes that many.
         pub fn pick(r: *R, a: Allocator, class: *t.Class, member: look.Member, args: []const Value, only_one: *bool) Error!*t.Method {
             const b = &r.b;
             const making = std.mem.eql(u8, member.name, ".ctor");
@@ -137,7 +135,7 @@ pub fn Values(comptime R: type) type {
             return if (named) r.fail(error.NotFound, "no {s}:{s} takes these arguments, {d} with the object for instance methods", .{ full, member.name, args.len }) else r.fail(error.NotFound, "no {s}:{s}", .{ full, member.name });
         }
 
-        /// How well it takes `args`, or null if it doesn't.
+        /// Null if it doesn't.
         fn fitOf(r: *R, a: Allocator, m: *t.Method, args: []const Value) Error!?usize {
             var sum: usize = 1;
             for (args, 0..) |arg, i| {
@@ -156,7 +154,7 @@ pub fn Values(comptime R: type) type {
                 } else switch (kind) {
                     .boolean => if (arg == .flag) 2 else if (arg == .integer) 1 else null,
                     .r4, .r8 => if (arg == .number) 2 else if (arg == .integer) 1 else null,
-                    // `IntPtr`, which an address is too
+                    // `IntPtr`, which also takes an address
                     .i, .u => if (addressOf(arg) != null) 2 else null,
                     .i4 => if (arg == .integer) 2 else if (wholeOf(arg) != null) 1 else null,
                     else => if (wholeOf(arg) != null) 1 else null,
@@ -171,9 +169,9 @@ pub fn Values(comptime R: type) type {
                 .object => |wanted| switch (arg) {
                     .none => 1,
                     .list => fitsList(r, a, ty, arg),
-                    // Judged by its contents
+                    // Depends on its contents
                     .fields => if (wanted) |c| if (makerOf(r, c) != null) fitsFields(r, a, c, arg) else null else null,
-                    // Boxed, or text, which is an object too
+                    // Any object type takes these, boxed or as a string
                     .flag, .number, .text => if (wanted == null) 1 else null,
                     .object, .integer => blk: {
                         const o = addressOf(arg).?;
@@ -211,11 +209,11 @@ pub fn Values(comptime R: type) type {
             return if (look.isStatic(&r.b, f)) null else f;
         }
 
-        /// The constructor of `c` that takes nothing.
+        /// Without parameters.
         fn makerOf(r: *R, c: *t.Class) ?*t.Method {
             if (r.b.isOpen(c)) return null;
             var iter: ?*anyopaque = null;
-            // Not a base's, which makes only its part
+            // Not a base's, which only sets up its part
             while (r.b.nextMethod(c, &iter)) |m| if (r.b.paramCount(m) == 0 and std.mem.eql(u8, r.b.methodName(m), ".ctor")) return m;
             return null;
         }
@@ -231,7 +229,7 @@ pub fn Values(comptime R: type) type {
             return null;
         }
 
-        /// Why `arg` doesn't fit `ty`: the part of it that doesn't.
+        /// Names the part that doesn't fit.
         fn misfit(r: *R, a: Allocator, ty: *t.Type, arg: Value) Error {
             const form = formOf(&r.b, ty);
             if (arg == .text) if (enumOf(r, ty)) |c| return r.fail(error.Unsupported, "no {s} in {s}", .{ arg.text.slice(), try r.fullName(a, c) });
@@ -240,7 +238,7 @@ pub fn Values(comptime R: type) type {
                     const item = x.get() orelse continue;
                     if (try fits(r, a, of, item) == null) return misfit(r, a, of, item);
                 }
-            };
+            }
             if (arg == .fields) if (switch (form) {
                 .bytes => |c| c,
                 .object => |c| c,
@@ -253,7 +251,7 @@ pub fn Values(comptime R: type) type {
                     const value = p.value.get() orelse continue;
                     if (try fits(r, a, of, value) == null) return misfit(r, a, of, value);
                 }
-            };
+            }
             const name = r.b.typeName(a, ty) catch return error.Failed;
             switch (arg) {
                 .none => return r.fail(error.Unsupported, "null isn't a {s}", .{name}),
@@ -270,7 +268,7 @@ pub fn Values(comptime R: type) type {
             }
         }
 
-        /// Builds arguments and values to set. Holds each new object until `end`, as the garbage collector can't see ones inside others.
+        /// Builds arguments and values to set. Holds new objects until `end`, as the garbage collector can't see those inside others.
         const Making = struct {
             r: *R,
             a: Allocator,
@@ -289,7 +287,7 @@ pub fn Values(comptime R: type) type {
                 return o;
             }
 
-            /// What to pass for `arg`: a pointer to `slot` or its bytes for a value, else the object.
+            /// A pointer to `slot` or to its bytes for a value, or else the object.
             fn given(x: *Making, ty: *t.Type, arg: Value, slot: *u64) Error!?*anyopaque {
                 const r = x.r;
                 const b = &r.b;
@@ -303,7 +301,7 @@ pub fn Values(comptime R: type) type {
                                 break :blk if (kind == .r8) @bitCast(n) else @as(u32, @bitCast(@as(f32, @floatCast(n))));
                             },
                             .boolean => @intFromBool(if (arg == .flag) arg.flag else arg.integer != 0),
-                            // Little-endian, so a smaller number is in the first bytes
+                            // Little-endian, so a smaller number uses the first bytes
                             else => switch (arg) {
                                 .object => |o| o,
                                 .text => |n| @bitCast(if (enumOf(r, ty)) |c| memberNamed(r, c, n.slice()).? else @as(i64, unitOf(n.slice()).?)),
@@ -335,7 +333,7 @@ pub fn Values(comptime R: type) type {
                         .number => |n| return try x.box("System.Double", @bitCast(n), 8),
                         .integer, .object => {
                             const o = addressOf(arg).?;
-                            // A number for any object is boxed, unless it's a live object
+                            // Boxed, unless it's the address of a live object
                             const is_number = form == .object and arg == .integer and formOf(b, ty).object == null and std.meta.isError(r.objectClass(x.a, o));
                             if (!is_number) return @ptrFromInt(o);
                             return if (std.math.cast(i32, arg.integer)) |n| try x.box("System.Int32", @as(u32, @bitCast(n)), 4) else try x.box("System.Int64", @bitCast(arg.integer), 8);
@@ -346,7 +344,7 @@ pub fn Values(comptime R: type) type {
                 }
             }
 
-            /// Sets the fields of `o`, a `c` or one boxed.
+            /// `o` is a `c` or a boxed one.
             fn fill(x: *Making, c: *t.Class, o: *t.Object, parts: []const W.ManagedPart) Error!void {
                 const b = &x.r.b;
                 for (parts) |p| {
@@ -382,7 +380,7 @@ pub fn Values(comptime R: type) type {
             }
         };
 
-        /// Where a struct `c`'s bytes are, given that or it boxed.
+        /// `address` is the bytes, or a boxed struct.
         fn bytesOf(r: *R, a: Allocator, c: *t.Class, address: usize) Error!*anyopaque {
             if (r.objectClass(a, address)) |boxed| {
                 if (boxed == c) return r.b.unbox(@ptrFromInt(address)) orelse error.Failed;
@@ -392,7 +390,7 @@ pub fn Values(comptime R: type) type {
             return @ptrFromInt(address);
         }
 
-        /// What a call gave, boxed if it's a value.
+        /// Boxed if it's a value.
         fn fromResult(r: *R, a: Allocator, ty: ?*t.Type, result: ?*t.Object) Error!Value {
             const form = formOf(&r.b, ty orelse return .none);
             const o = result orelse return .none;
@@ -414,7 +412,7 @@ pub fn Values(comptime R: type) type {
             return std.unicode.wtf16LeToWtf8Alloc(a, r.b.stringChars(@ptrCast(o))) catch error.Failed;
         }
 
-        /// A const's value or an enum member's, if it's a whole number.
+        /// If it's a whole number.
         pub fn constOf(r: *R, c: *t.Class, f: *t.Field) ?i64 {
             const kind = switch (formOf(&r.b, r.b.fieldType(f) orelse return null)) {
                 .plain => |kind| kind,
@@ -429,7 +427,7 @@ pub fn Values(comptime R: type) type {
             };
         }
 
-        /// Calls `m` of `class` with `args` that already fit.
+        /// `args` were already checked.
         pub fn call(r: *R, a: Allocator, class: *t.Class, m: *t.Method, args: []const Value) Error!Value {
             const b = &r.b;
             const flags = b.methodFlags(m);
@@ -456,7 +454,7 @@ pub fn Values(comptime R: type) type {
         }
 
         fn run(r: *R, a: Allocator, m: *t.Method, this: ?*anyopaque, args: []const Value) Error!?*t.Object {
-            // The GC finds objects on the stack, so keep them there
+            // On the stack, where the garbage collector finds the objects
             var slots: [16]u64 = undefined;
             var pointers: [16]?*anyopaque = undefined;
             if (args.len > pointers.len) return r.fail(error.Unsupported, "it takes more than {d}", .{pointers.len});
@@ -498,7 +496,6 @@ pub fn Values(comptime R: type) type {
             return held(r, a, form, slot);
         }
 
-        /// What a field of `form` has, from its bytes.
         fn held(r: *R, a: Allocator, form: Form, slot: u64) Error!Value {
             if (form == .plain) return plain(form.plain, &slot);
             const at: usize = @truncate(slot);
@@ -515,7 +512,7 @@ pub fn Values(comptime R: type) type {
             if (!r.b.setValue(@ptrFromInt(address), f, to)) return r.fail(error.Unsupported, "can't set {s}", .{name});
         }
 
-        /// Static or const `f`'s, a struct's by where it is, at `place`.
+        /// A struct is given by its address, `place`.
         pub fn getStatic(r: *R, a: Allocator, class: *t.Class, f: *t.Field, place: ?usize) Error!Value {
             const form = formOf(&r.b, r.b.fieldType(f) orelse return error.Failed);
             if (form == .bytes) return .{ .object = place orelse return r.fail(error.Unsupported, "it's a struct, so it has no address", .{}) };

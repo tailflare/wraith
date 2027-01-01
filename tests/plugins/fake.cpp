@@ -1,4 +1,4 @@
-// A test plugin using only its generated code. Logs when it starts, draws and stops, and from a task.
+// A test plugin using only its generated code.
 
 #include <atomic>
 #include <type_traits>
@@ -6,7 +6,7 @@
 #include "wraith_tests_plugins.hpp"
 #include "wraith.hpp"
 
-// Done already, with no error.
+// Already done, with no error.
 struct Started {
     bool settled() { return true; }
     Skry::Failure take(Wraith::StartError *out) {
@@ -21,7 +21,7 @@ struct Started {
     void drop() {}
 };
 
-// Finished already.
+// Already done.
 struct Stopped {
     bool settled() { return true; }
     Skry::Failure take() { return Skry::Failure{}; }
@@ -59,7 +59,6 @@ struct Fake : Wraith::PluginMain::Interface {
         return frame.device.as_d3d11() && frame.size.width != 0;
     }
 
-    // Its `Wraith::Renderer`.
     void attach(Wraith::Frame frame) {
         drew = false;
         say(known(frame) ? "attached" : "attached wrong");
@@ -68,7 +67,7 @@ struct Fake : Wraith::PluginMain::Interface {
     void detach() { say("detached"); }
     void drop() {}
 
-    // Has work run in two phases of a frame, then carries on on its worker.
+    // In two phases of a frame, then on its worker.
     void hop() {
         auto phases = wraith.phases();
         auto tasks = wraith.tasks();
@@ -78,7 +77,7 @@ struct Fake : Wraith::PluginMain::Interface {
         say(before && after && tasks.isOnWorker() ? "hopped" : "hopped wrong");
     }
 
-    // On the game's frames, once for each device, then hops from one with none.
+    // On the game's frames, once per device. A frame without one starts `hop`.
     void draw() {
         if (drew) {
             if (hopped || wraith.graphics().frame()) return;
@@ -91,7 +90,7 @@ struct Fake : Wraith::PluginMain::Interface {
         say(frame && known(*frame) && wraith.phases().isOn<Wraith::Render>() ? "drew" : "drew wrong");
     }
 
-    // Leaves its context and bindings for unloading to clean up.
+    // Left for unloading to clean up.
     bool bind() {
         auto input = wraith.input();
         auto context = input.context(false).release();
@@ -108,7 +107,7 @@ struct Fake : Wraith::PluginMain::Interface {
         return true;
     }
 
-    // A window, hidden. One's left for its unloading to end.
+    // One hidden window is left for unloading to close.
     bool opened() {
         auto windows = wraith.windows();
         Wraith::WindowShape shape;
@@ -120,13 +119,13 @@ struct Fake : Wraith::PluginMain::Interface {
         return window && window->rect().width == 300 && !windows.monitors().empty();
     }
 
-    // Tests that `At` locations are found, by name too, or missing.
+    // Finds `At` locations, by name too, and a missing one.
     bool found() {
         wraith.addresses().add("Example.named", "kernel32.dll!GetCurrentProcessId");
         return Example::process() != 0 && Example::again() == Example::process() && !Example::nowhere() && Example::heal(nullptr, 1).error == Wraith::ManagedError::NotRunning;
     }
 
-    // Tests that settings start with their defaults, then change and notify. Resets them, as other plugins depend on it.
+    // Settings start as declared, then change and notify. Resets them for other plugins.
     bool saves() {
         auto look = wraith.settings().of<Example::Look>();
         Example::Look now;
@@ -149,7 +148,6 @@ struct Fake : Wraith::PluginMain::Interface {
         return right;
     }
 
-    // Writes a function, then patches and hooks it.
     bool change() {
         auto code = wraith.code();
         auto room = code.alloc(64, 0);
@@ -166,7 +164,7 @@ struct Fake : Wraith::PluginMain::Interface {
         if (!patch || function() != 2) return false;
         patch->reset();
 
-        // In place of `mov eax, 1`
+        // Replaces `mov eax, 1`
         auto forty = [](Wraith::Cpu *cpu) {
 #if defined(_WIN64)
             cpu->rax = 40;
@@ -183,7 +181,7 @@ struct Fake : Wraith::PluginMain::Interface {
         bool right = function() == 42;
         hooked.hook.drop();
         mid->reset();
-        // Left for its unloading to take out
+        // Left for unloading to remove
         return right && hooks.add(function, Skry::FnOf<Get>::to(&left_more), &left, Wraith::HookOptions{});
     }
 

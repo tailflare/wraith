@@ -1,4 +1,4 @@
-//! Native calls into JS. An async function can return a Promise, which settles the caller's.
+//! Native calls into JS. An async function's Promise settles the caller's.
 
 const script = @import("shared_script");
 const qjs = @import("qjs.zig");
@@ -70,7 +70,7 @@ pub fn dropResult(ctx: Context, given: Value) void {
     c.JS_FreeValue(ctx, given);
 }
 
-/// Runs it now. Its result, or its Promise's, settles `pending`.
+/// Its result, or its Promise's, settles `pending`.
 pub fn serveAsync(cx: *Call, f: Callee, args: []const Value, pending: Serve.Pending) void {
     const ctx = cx.on;
     const outcome = invoke(cx, f, args) catch return pending.fail();
@@ -89,14 +89,13 @@ pub fn serveAsync(cx: *Call, f: Callee, args: []const Value, pending: Serve.Pend
     c.JS_FreeValue(ctx, qjs.got(ctx, c.JS_Call(ctx, then, promise, both.len, &both)));
 }
 
-/// What a Promise an async function gave does as it settles.
+/// For when an async function's Promise settles.
 const Reactions = struct {
     core: *Core,
 
-    /// Null once it's settled.
     pending: ?Serve.Pending,
 
-    /// One for each reaction. With both gone and nothing settled, nothing will be.
+    /// One per reaction. If both are freed, it never settles.
     refs: u32 = 2,
 
     fn run(ctx: ?*c.JSContext, _: Value, argc: c_int, argv: [*c]Value, failed: c_int, user: ?*anyopaque) callconv(.c) Value {

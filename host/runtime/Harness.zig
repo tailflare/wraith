@@ -1,5 +1,3 @@
-//! The game's display for tests, with plugins on it that are nothing else.
-
 const std = @import("std");
 const usage = @import("lib_usage");
 const Fibers = @import("host_fibers").Fibers;
@@ -67,7 +65,7 @@ pub const Plugin = struct {
         p.settings.deinit();
     }
 
-    /// Has it keep what the Skry library in `folder` says, and see what `depends` do.
+    /// With the Skry library in `folder`, seeing the settings of `depends`.
     pub fn declare(p: *Plugin, io: std.Io, folder: []const u8, depends: []const *const PluginSettings) !void {
         var problem: []const u8 = "";
         defer a.free(problem);
@@ -77,7 +75,7 @@ pub const Plugin = struct {
         try p.settings.see(try Declared.create(a, p.things.id, "Example", checked, null, a, &problem), depends);
     }
 
-    /// The Skry library in `folder`, the caller's to `unref`.
+    /// The caller calls `unref`.
     pub fn check(p: *Plugin, io: std.Io, folder: []const u8) !*PluginSkry.Checked {
         var problem: []const u8 = "";
         defer a.free(problem);
@@ -184,7 +182,6 @@ pub fn init(h: *Harness, on_fibers: bool) !void {
 }
 
 pub fn deinit(h: *Harness) void {
-    // The second can depend on the first
     h.plugins[1].unload();
     h.plugins[0].unload();
     h.settings.deinit();
@@ -203,7 +200,6 @@ pub fn phases(h: *Harness) W.Phases {
     return h.plugins[0].phases();
 }
 
-/// A frame of the game's, up to showing it.
 pub fn frame(h: *Harness) void {
     h.display.input.deliver();
     h.display.graphics.phases.beforePresent();

@@ -12,7 +12,7 @@ const skry = wraith.skry;
 const Fail = script.Fail;
 const Error = W.ScriptError.Error;
 
-/// The result of running code, valid until the call ends.
+/// Valid until the call ends.
 pub fn Outcome(comptime Value: type) type {
     return union(enum) {
         raised: []const u8,
@@ -26,7 +26,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
     return struct {
         core: *S.Core,
 
-        /// What it gave, the first by `first`, each by the number after the one before.
+        /// Numbered in order, from `first`.
         held: std.ArrayList(L.Held) = .empty,
         first: u64 = 1,
         node: std.DoublyLinkedList.Node = .{},
@@ -35,7 +35,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
         const N = S.Names;
         const Call = S.Call;
 
-        /// It doesn't wait for what runs.
+        /// Doesn't wait for running code.
         pub fn create(core: *S.Core) error{OutOfMemory}!*Self {
             const r = try core.gpa.create(Self);
             r.* = .{ .core = core };
@@ -45,7 +45,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
             return r;
         }
 
-        /// Ends any left, as its engine closes.
+        /// Call when the engine closes.
         pub fn closeAll(core: *S.Core) void {
             while (core.repls.popFirst()) |n| @as(*Self, @alignCast(@fieldParentPtr("node", n))).free();
         }
@@ -96,7 +96,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
             return r.answer(skry.Slice(skry.String), suggested, word);
         }
 
-        /// What `function` gives, already there.
+        /// As a settled promise.
         fn answer(r: *Self, comptime T: type, comptime function: anytype, arg: anytype) Skry.Promise(skry.Result(W.ScriptError, T)) {
             const P = Skry.Promise(skry.Result(W.ScriptError, T));
             const pair = rt.make(r.core.runtime, P) catch return .none;
@@ -128,7 +128,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
                 .gave => |values| {
                     var to: Values = .{ .repl = r, .cx = cx, .a = a };
                     for (values) |v| try to.add("", v);
-                    // The last first, as they may be on a stack
+                    // Last first, as they may be on a stack
                     var i = values.len;
                     while (i > 0) {
                         i -= 1;
@@ -176,7 +176,6 @@ pub fn Repl(comptime S: type, comptime L: type) type {
             return .from(to.out.items);
         }
 
-        /// The contents, as shown.
         const Values = struct {
             repl: *Self,
             cx: *Call,
@@ -186,7 +185,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
 
             out: std.ArrayList(W.ScriptValue) = .empty,
 
-            /// Adds `v`, and holds on to it if it can be expanded.
+            /// Holds `v` if it can be expanded.
             pub fn add(to: *Values, name: []const u8, v: L.Value) Fail!void {
                 const cx = to.cx;
                 const known = L.knownOf(cx.on, v);
@@ -253,7 +252,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
                     continue;
                 }
                 const next = try L.rawIn(cx, at, key);
-                // One's the other's place on a stack
+                // It takes the old one's place on a stack
                 at = L.replaced(cx.on, at, next orelse {
                     L.drop(cx.on, at);
                     return null;
@@ -270,7 +269,7 @@ pub fn Repl(comptime S: type, comptime L: type) type {
     };
 }
 
-/// `text` as a language writes it, in `a`.
+/// In `a`.
 pub fn quoted(a: Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     std.json.Stringify.encodeJsonString(text, .{}, &out.writer) catch return error.OutOfMemory;

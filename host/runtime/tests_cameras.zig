@@ -12,7 +12,6 @@ const W = @import("wraith").Wraith;
 
 const game = W.game_entity;
 
-/// A game with two cameras, by their entities' numbers.
 const Shots = struct {
     scene: W.Scene,
     ends: [2]W.EntityId = undefined,
@@ -44,7 +43,6 @@ const Shots = struct {
     }
 };
 
-/// As it's drawn that big.
 fn lookAt(live: W.LivePicture, width: u32, height: u32) void {
     const p: *LivePicture = @ptrCast(@alignCast(live.self.?));
     p.setCamera(p.wanted(), .{ .width = width, .height = height });
@@ -55,7 +53,6 @@ const Steps = struct {
     api: W.Api,
     result: anyerror!void = {},
 
-    /// The game's update, then its frame.
     fn frame(s: *Steps) void {
         s.begin();
         s.end();
@@ -74,7 +71,7 @@ const Steps = struct {
     fn run(s: *Steps) void {
         defer Tasks.letGo();
         s.result = s.steps() catch |err| failed: {
-            // It'd be lost on the way back from the task
+            // The trace would be lost after the task
             if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
             break :failed err;
         };
@@ -109,7 +106,7 @@ const Steps = struct {
         try testing.expectEqual(shots.ends[0], cameras.active().?);
         try testing.expect(cameras.canMove());
 
-        // It's the game's until it's moved, starts where the camera is, and goes where it's put
+        // Starts at the game's camera, and goes where it's put
         const first = cameras.control("First");
         s.frame();
         try testing.expect(first.view() == null and !first.isActive());
@@ -126,19 +123,19 @@ const Steps = struct {
         try testing.expect(shots.places[0].position.approxEql(.init(5, 5, 5), 1e-9));
         try testing.expectEqual(0.5, shots.lenses[0].fov);
 
-        // Over the next camera too, with the last one the game's again
+        // Follows the next camera, and the game gets the last one back
         shots.places[0].position = .init(1, 2, 3);
         pushed.drop();
         pushed = scene.pushActiveCamera(shots.ends[1]);
         defer pushed.drop();
-        // Found, then driven once the game's is known
+        // Found first, then driven once the game's place is known
         for (0..3) |_| s.frame();
         try testing.expect(shots.places[1].position.approxEql(.init(5, 5, 5), 1e-9));
         shots.places[0].position = .init(1, 2, 3);
         s.frame();
         try testing.expect(shots.places[0].position.approxEql(.init(1, 2, 3), 1e-9));
 
-        // It goes on once there's one again
+        // Goes on once there's a camera again
         pushed.drop();
         for (0..2) |_| s.frame();
         try testing.expect(cameras.active() == null and !first.isActive());
@@ -147,7 +144,7 @@ const Steps = struct {
         for (0..3) |_| s.frame();
         try testing.expect(shots.places[1].position.approxEql(.init(5, 5, 5), 1e-9));
 
-        // The newest has it, and the first carries on from where that left it
+        // The newest has it, and the first continues from where that left it
         const second = cameras.control("Second");
         second.fly(true);
         s.frame();
@@ -159,7 +156,7 @@ const Steps = struct {
         s.frame();
         try testing.expect(first.view().?.position.approxEql(.init(7, 0, 0), 1e-9));
 
-        // Each has a camera of its own at once
+        // Each controls its own camera
         const third = cameras.control("Third");
         third.choose(shots.ends[0]);
         third.set(.{ .position = .init(3, 3, 3), .angles = .zero, .fov = .from(1) });
@@ -176,7 +173,7 @@ const Steps = struct {
 
         try s.stepsOfRest(&shots, first);
 
-        // The camera's let go with it
+        // Dropping the control lets go of its camera
         first.set(.{ .position = .init(9, 0, 0), .angles = .zero, .fov = .from(1) });
         s.frame();
         first.drop();
@@ -189,7 +186,7 @@ const Steps = struct {
         try s.stepsOfClearing(&shots);
     }
 
-    /// As the plugin with the cameras stops, what was done to them is undone while it can still write that.
+    /// Changes are undone as the cameras' plugin stops, while it can still write them.
     fn stepsOfClearing(s: *Steps, shots: *Shots) !void {
         const scene = s.api.scene();
         const history = s.api.history();
@@ -198,10 +195,9 @@ const Steps = struct {
         for (0..2) |_| s.frame();
         shots.places = .{ .{ .position = .init(1, 2, 3), .rotation = .identity, .scale = .one }, .{ .position = .init(100, 0, 0), .rotation = .identity, .scale = .one } };
         s.frame();
-        // Nothing's done to it
         try plugin.clearScene();
         const places = scene.components(W.Transform);
-        // Only what's read can be told to have an edit
+        // Only values that were read can show an edit
         {
             const view = scene.view();
             defer view.drop();
@@ -232,7 +228,7 @@ const Steps = struct {
         try testing.expectEqual(0, history.steps().len);
     }
 
-    /// The game's, on a thread of its own.
+    /// The game, on its own thread.
     const Frames = struct {
         steps: *Steps,
         is_over: atomic.Value(bool) = .init(false),
@@ -245,7 +241,7 @@ const Steps = struct {
         }
     };
 
-    /// It goes there and orbits smoothly, and lets go once it's said where it was left.
+    /// Moves and orbits smoothly, then reports where it stopped and lets go.
     fn stepsOfRest(s: *Steps, shots: *Shots, control: W.CameraControl) !void {
         const Heard = struct {
             count: usize = 0,
@@ -272,7 +268,7 @@ const Steps = struct {
         try testing.expect(!control.isActive() and shots.places[1].position.approxEql(.init(100, 0, 0), 1e-9));
         var heard: Heard = .{};
         control.rests(.init(&heard, Heard.hear));
-        // One that never moved isn't said to have
+        // No report, as it never moved
         control.fly(true);
         s.frame();
         control.fly(false);
@@ -296,7 +292,7 @@ const Steps = struct {
         try testing.expectApproxEqAbs(4, middle.distance(heard.last.drawn.place.position), 1e-3);
         try testing.expectApproxEqAbs(4, control.orbiting().?.distance.get().?, 1e-9);
 
-        // It turns from where it is, and orbits no more
+        // It turns where it is, and stops orbiting
         const from = heard.last.drawn.place.position;
         shots.places[1].position = from;
         control.face(from.add(.init(10, 0, 0)));
@@ -305,7 +301,7 @@ const Steps = struct {
         try testing.expect(heard.last.drawn.place.position.approxEql(from, 1e-3));
         try testing.expect(heard.last.drawn.place.rotation.rotate(.init(0, 0, 1)).approxEql(.init(1, 0, 0), 1e-2));
 
-        // Choosing another leaves the one before where it is
+        // Choosing another camera leaves the last one where it is
         shots.places[1].position = .init(100, 0, 0);
         s.frame();
         control.set(.{ .position = .init(50, 0, 0), .angles = .zero, .fov = .from(1) });
@@ -324,7 +320,7 @@ const Steps = struct {
         s.frame();
     }
 
-    /// A picture's drawn by the newest plugin that draws them, only while it's shown.
+    /// The newest plugin that can draws a picture, only while it's shown.
     fn stepsOfPictures(s: *Steps, ends: [2]W.EntityId) !void {
         const cameras = s.api.cameras();
         const live = s.api.graphics().live("camera");
@@ -345,13 +341,13 @@ const Steps = struct {
         const pictures = &s.h.display.graphics.cameras;
         drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
         try testing.expect(pictures.drawnIn(0x1234).?.is_up);
-        // Its picture was of another
+        // Its picture was of another camera
         control.choose(ends[1]);
         lookAt(live, 320, 200);
         try testing.expect(pictures.drawnIn(0x1234) == null);
         drawer.drew(one, 0x1234, std.mem.zeroes(W.Camera), true);
         try testing.expect(pictures.drawnIn(0x1234) == null);
-        // Left out, its texture isn't read any more, though what it showed stays
+        // Not drawn any more, but the last picture stays
         drawer.drew(drawer.wanted()[0], 0x5678, std.mem.zeroes(W.Camera), true);
         try testing.expectEqual(0x5678, pictures.show(pictures.all.items[0]).?);
         try testing.io.sleep(.fromMilliseconds(300), .awake);
@@ -363,7 +359,7 @@ const Steps = struct {
         try testing.expect(!cameras.canShow());
     }
 
-    /// The game draws from one Wraith made during its update, and the scene's read after it.
+    /// The game draws with a camera Wraith made, and the scene is read after.
     fn stepsOfMade(s: *Steps) !void {
         const scene = s.api.scene();
         const places = scene.components(W.Transform);
@@ -383,7 +379,7 @@ const Steps = struct {
         defer control.drop();
         for (0..3) |_| s.frame();
         try testing.expectEqual(made, s.api.cameras().active().?);
-        // It goes along with what it looks at, flown or parked
+        // Moves along with what it looks at, flown or not
         const by: Vec3d = .init(0, 100, -5);
         const before = places.raw(made).?;
         control.set(.{ .position = .init(1, 2, 3), .angles = .zero, .fov = .from(1) });
@@ -394,7 +390,7 @@ const Steps = struct {
         control.letGo();
         s.frame();
         try testing.expect(places.raw(made).?.position.approxEql(before.position.add(by), 1e-9));
-        // Only what's read can be told to have an edit
+        // Only values that were read can show an edit
         {
             const view = scene.view();
             defer view.drop();
@@ -410,7 +406,7 @@ const Steps = struct {
         try testing.expectEqual(W.Held.pinned, places.held(made));
         try places.letGo(made);
         s.frame();
-        // Only what was asked for lately is read
+        // Only recently read values update
         {
             const view = scene.view();
             defer view.drop();

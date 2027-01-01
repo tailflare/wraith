@@ -1,4 +1,4 @@
-//! State in the scene from a plugin's own code, in script languages.
+//! Scene state from script languages.
 
 const std = @import("std");
 const testing = std.testing;
