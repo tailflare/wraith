@@ -376,12 +376,13 @@ pub fn Quat(comptime T: type) type {
         }
 
         pub fn toMat4(q: Self) Mat4(T) {
-            return Mat4(T).fromRows(
-                q.rotate(Vec3(T).unit_x).withW(0),
-                q.rotate(Vec3(T).unit_y).withW(0),
-                q.rotate(Vec3(T).unit_z).withW(0),
-                .{ .w = 1 },
-            );
+            const x, const y, const z, const w = .{ q.x, q.y, q.z, q.w };
+            return .{ .m = .{
+                1 - 2 * (y * y + z * z), 2 * (x * y + w * z),     2 * (x * z - w * y),     0,
+                2 * (x * y - w * z),     1 - 2 * (x * x + z * z), 2 * (y * z + w * x),     0,
+                2 * (x * z + w * y),     2 * (y * z - w * x),     1 - 2 * (x * x + y * y), 0,
+                0,                       0,                       0,                       1,
+            } };
         }
 
         const Self = @This();
@@ -411,11 +412,13 @@ pub fn Mat4(comptime T: type) type {
 
         /// `a`, then `b`.
         pub fn mul(a: Self, b: Self) Self {
+            const Row = @Vector(4, T);
             var out: Self = undefined;
-            for (0..4) |r| for (0..4) |c| {
-                var sum: T = 0;
-                for (0..4) |k| sum += a.at(r, k) * b.at(k, c);
-                out.m[r * 4 + c] = sum;
+            // By row for speed, as poses do thousands a frame
+            inline for (0..4) |r| {
+                var sum = @as(Row, @splat(a.m[r * 4])) * @as(Row, b.m[0..4].*);
+                inline for (1..4) |k| sum += @as(Row, @splat(a.m[r * 4 + k])) * @as(Row, b.m[k * 4 ..][0..4].*);
+                out.m[r * 4 ..][0..4].* = sum;
             }
             return out;
         }
@@ -444,7 +447,12 @@ pub fn Mat4(comptime T: type) type {
 
         /// Scale, then rotation, then position.
         pub fn transform(position: Vec3(T), turn: Quat(T), size: Vec3(T)) Self {
-            return scaling(size).mul(turn.toMat4()).mul(translation(position));
+            var out = turn.toMat4();
+            for ([_]T{ size.x, size.y, size.z }, 0..) |by, r| {
+                for (out.m[r * 4 ..][0..3]) |*x| x.* *= by;
+            }
+            out.m[12..15].* = .{ position.x, position.y, position.z };
+            return out;
         }
 
         pub fn getTranslation(a: Self) Vec3(T) {
@@ -683,6 +691,16 @@ const tests = struct {
         try testing.expect(t.mul(t.inverse().?).approxEql(.identity, 1e-5));
         try testing.expectEqual(null, Mat4f.scaling(.zero).inverse());
         try testing.expect(t.transpose().transpose().approxEql(t, 0));
+    }
+
+    test "a transform scales, turns, then moves, and a product does one, then the other" {
+        const turn: Quatd = .fromAxisAngle(Vec3d.init(1, 2, 3).normalize(), 0.7);
+        const first: Mat4d = .transform(.init(4, 5, 6), turn, .init(1, 2, 3));
+        const then: Mat4d = .transform(.init(-1, 0, 2), turn.conjugate(), .init(2, 1, 0.5));
+        for ([_]Vec3d{ .zero, .unit_x, .unit_y, .init(1, -2, 0.5) }) |v| {
+            try testing.expect(first.transformPoint(v).approxEql(turn.rotate(v.mul(.init(1, 2, 3))).add(.init(4, 5, 6)), 1e-12));
+            try testing.expect(first.mul(then).transformPoint(v).approxEql(then.transformPoint(first.transformPoint(v)), 1e-12));
+        }
     }
 
     test "views and projections" {
