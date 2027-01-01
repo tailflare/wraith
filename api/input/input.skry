@@ -6,7 +6,6 @@ enum InputDevice { keyboard, mouse, pad }
 [On(field, namespace, struct)]
 attribute Key { chords: string }
 
-/// The API an input came through.
 enum InputSource { messages, rawInput, xinput, directInput, gameInput, gamingInput, injected }
 
 enum InputKind { press, repeat, release, axis, text, cursor, focusLost }
@@ -33,25 +32,25 @@ union InputWhat: InputKind {
     release: Ui.Control,
     axis: AxisInput,
 
-    /// A character typed, as its code point.
+    /// As a code point.
     text: u32,
 
     cursor: CursorInput,
 
-    /// Neither the game nor our windows are active now. Sent a frame before the game knows.
+    /// Neither the game nor Wraith is active now. Sent a frame before the game knows.
     focusLost,
 }
 
-/// Who an input went to, whatever window it was sent to.
+/// Who got an input, whichever window it was sent to.
 enum InputTo {
     game,
 
-    /// Our window it was sent to.
+    /// The Wraith window it was sent to.
     window,
 
     mode,
 
-    /// A binding took it, or the press it follows, so UI ignores it.
+    /// A binding took it, or its press, so UI ignores it.
     binding,
 
     /// Hidden from everyone, as its device was just taken away.
@@ -73,10 +72,10 @@ struct InputEvent {
 
     source: InputSource,
 
-    /// Sent to one of our windows, not the game's.
+    /// Sent to a Wraith window, not the game's.
     ours: bool,
 
-    /// A release sent because something lost a held button, not from the player.
+    /// A release sent because a held button was lost, not by the player.
     synthetic: bool,
 }
 
@@ -84,16 +83,15 @@ error InputError {
     /// An invalid chord, an unknown controller, or a setting that isn't a key.
     Invalid,
 
-    /// The plugin is.
+    /// The plugin is unloading.
     Unloading,
 
     /// The binding or its context was dropped.
     Unbound,
 
-    /// The task waiting was cancelled.
     Cancelled,
 
-    /// The game's window isn't, or a mode has that device.
+    /// The game's window isn't in front, or a mode has that device.
     NotInFront,
 
     /// No such controller, or it isn't an XInput one.
@@ -102,7 +100,7 @@ error InputError {
 
 bitfield InputDevices: u8 { keyboard: bool, mouse: bool, pads: bool }
 
-/// How input is shared with the game, while it's the newest mode.
+/// How input is shared while this is the newest mode.
 struct InputMode {
     /// Devices the game stops receiving. It's told that held keys were released.
     takes: InputDevices = {},
@@ -118,7 +116,7 @@ struct InputMode {
 trait PushedMode: Skry.Owned {
     fn set(mode: InputMode) void;
 
-    /// Whether it's the newest, so it's the one in use.
+    /// True if it's the newest, so in use.
     fn isActive() bool;
 }
 
@@ -129,12 +127,12 @@ enum TextBox {
 
     typing,
 
-    /// It's focused, and has its own undo or redo.
+    /// It's focused, and has something to undo or redo.
     undoes,
 }
 
 struct BindOptions {
-    /// It takes its chord even while a text box has the keyboard, as Escape or Ctrl+S might.
+    /// Works while a text box has the keyboard, like for Escape or Ctrl+S.
     whileTyping: bool = false,
 
     /// For undo and redo keys. Works while typing too, unless the text box has something to undo.
@@ -152,7 +150,7 @@ struct BindOptions {
 
 /// A chord or key setting bound in a context. Dropping it unbinds it.
 trait Binding: Skry.Owned {
-    /// Parks until the next press.
+    /// Suspends until the next press.
     [Parks] fn next() InputError!void;
 }
 
@@ -188,7 +186,7 @@ enum GameMouse {
     /// The cursor is hidden, and moving the mouse turns the camera.
     look,
 
-    /// The cursor is showing, and only clicks and held keys do anything else. The game gets the rest.
+    /// The game shows a cursor. It only needs clicks and held keys.
     point,
 }
 
@@ -201,16 +199,16 @@ struct InputHold {
     /// The plugin's id.
     plugin: string,
 
-    /// The mode, if it's one.
+    /// If it's a mode.
     mode: ?InputMode,
 
     /// A UI context.
     ui: bool,
 
-    /// Whether it's in effect: the newest mode, the newest of its kind, or an active context.
+    /// In effect: the newest mode, the newest of its kind, or an active context.
     active: bool,
 
-    /// The value of a `setGameMouse`.
+    /// From `setGameMouse`.
     gameMouse: ?GameMouse,
 
     /// A context's bindings, like `Ctrl+F8, Escape`.
@@ -219,7 +217,7 @@ struct InputHold {
 
 /// Keyboard, mouse and controllers, shared with the game. Handlers run on the render thread before `DrawUi`, in order.
 trait Input {
-    /// Whoever is using it. Any thread.
+    /// Whether anyone is using it. Any thread.
     fn isHeld(control: Ui.Control) bool;
 
     /// Held modifiers, whoever is using them. Any thread.
@@ -243,13 +241,13 @@ trait Input {
     /// Stops bindings for this frame or the next, so a key picker can hear every key. Call it each frame.
     fn pauseBindings() void;
 
-    /// Sets what a text box in the game's window is doing. While typing, only `whileTyping` and `undoes` bindings work.
+    /// While typing, only `whileTyping` and `undoes` bindings work.
     fn setTyping(box: TextBox) void;
 
     /// Where the text caret is in the game window's client area, for the IME's windows.
     fn placeCaret(at: Math.Point, lineHeight: i32) void;
 
-    /// Says how the game uses the mouse. The newest wins, until dropped.
+    /// The newest wins, until dropped.
     fn setGameMouse(how: GameMouse) ?Skry.Owned;
 
     /// The newest `setGameMouse`, or `look` if there's none.
@@ -258,11 +256,14 @@ trait Input {
     /// Where the cursor is in the game window's client area. Null without a window.
     fn mousePos() ?Math.Point;
 
-    /// A controller's sticks and triggers, or null for the strongest of all of them. Null if none are connected. Any thread.
+    /// Null is the strongest of all controllers. Null if none are connected. Any thread.
     fn padAxes(pad: ?u8) ?PadAxes;
 
     /// Leaves controllers to the game until the result is dropped.
     fn withholdPads() ?Skry.Owned;
+
+    /// Whether an `OtherUi` over Wraith's has the mouse. Any thread.
+    fn otherHasMouse() bool;
 
     /// Whether a text box takes the keyboard, in the game's window or ours.
     fn isTyping() bool;
@@ -276,10 +277,10 @@ trait Input {
     /// The chord `text` names, like `Ctrl+F8`, `MouseX1` or `Pad1.Start`, in any case. Null if none.
     fn chord(text: string) ?Ui.Chord;
 
-    /// What `chord` reads back.
+    /// Text that `chord` can read back.
     fn chordText(chord: Ui.Chord) string;
 
-    /// Like `[[key:Ctrl+F8]]`, which text that's `marked` draws as the keys.
+    /// Like `[[key:Ctrl+F8]]`, which `marked` text draws as keys.
     fn chordMark(chord: Ui.Chord) string;
 
     /// Holds a key or mouse button down, as if the player did, until dropped or the game isn't in front. Any thread.
@@ -291,9 +292,9 @@ trait Input {
     /// Moves the mouse or turns its wheel, as if the player did. Any thread.
     fn turn(axis: Ui.MouseAxis, amount: f32) InputError!void;
 
-    /// Runs a controller's slow and fast motors, 0 to 1, whatever the game sets, until dropped. The newest wins.
+    /// Runs a controller's slow and fast motors, 0 to 1, over the game's, until dropped. The newest wins.
     fn rumble(pad: u8, slow: f32, fast: f32) InputError!Skry.Owned;
 
-    /// Stops every controller's motors, the game's and plugins', until the result is dropped. Any thread.
+    /// Stops all controller motors, the game's included, until the result is dropped. Any thread.
     fn stopRumble() ?Skry.Owned;
 }

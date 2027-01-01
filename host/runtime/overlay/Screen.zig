@@ -12,6 +12,7 @@ const Devices = @import("Devices.zig");
 const HistoryKeys = @import("../history/Keys.zig");
 const Input = @import("Input.zig");
 const Overlay = @import("Overlay.zig");
+const Router = @import("../input/Input.zig");
 const PanelWindows = @import("PanelWindows.zig");
 const Picker = @import("../ui/Picker.zig");
 const Viewports = @import("../ui/Viewports.zig");
@@ -85,6 +86,9 @@ last: u64 = 0,
 
 /// Its trouble drawing has been logged.
 complained: bool = false,
+
+/// The bar or a dialog was up in the last frame.
+was_up: bool = false,
 
 /// Plugins' panels' tiles are this and their ids.
 const panel_tiles = 1 << 31;
@@ -195,7 +199,7 @@ fn free(o: *Screen) void {
 fn begin(o: *Screen) !void {
     const api = o.api;
     o.viewports.start();
-    try o.input.open(api, &o.viewports, &o.windows, &o.picker);
+    try o.input.open(api, o.router(), &o.viewports, &o.windows, &o.picker);
     o.looks = api.settings().of(W.OverlaySettings).changed(.init(o, lookChanged));
     o.mice = api.settings().of(W.InputSettings).changed(.init(o, inputChanged));
     showButtons(api.settings().of(W.InputSettings).get());
@@ -266,6 +270,7 @@ pub fn resizing(o: *Screen) void {
 }
 
 pub fn detach(o: *Screen) void {
+    o.router().built = null;
     const on = if (o.devices.game) |*on| on else return;
     o.surface.release(&o.devices);
     on.deinit();
@@ -273,6 +278,7 @@ pub fn detach(o: *Screen) void {
 }
 
 pub fn drop(o: *Screen) void {
+    o.router().built = null;
     inline for (.{ o.frames, o.keys }) |held| held.drop();
     o.history_keys.stop();
     o.input.close();
@@ -296,6 +302,9 @@ fn frame(o: *Screen) void {
     const opened = bar.shown.load(.monotonic) != .none and !hidden;
     const modal = !hidden and o.over.panels.anyOpen(.dialog);
     o.modal.store(modal, .monotonic);
+    if ((opened or modal) and !o.was_up) o.router().raise();
+    o.was_up = opened or modal;
+    o.router().built = null;
     o.picker.step();
     o.history_keys.follow();
     // A closed window is freed after a few more frames
@@ -309,14 +318,37 @@ fn frame(o: *Screen) void {
     f.dpiScale *= o.scale;
     if (f.size.width == 0 or f.size.height == 0) return;
     o.draw(&f, opened) catch |err| {
-        // A lost device is the game's to make again, and then we're told
-        if (err != error.DeviceLost and !o.complained) log.err("can't draw over the game: {t}", .{err});
-        o.complained = true;
+        o.failed(err);
         // The mouse and keyboard aren't taken for what can't be seen
         o.input.rest();
         return;
     };
     o.complained = false;
+}
+
+fn failed(o: *Screen, err: anyerror) void {
+    // A lost device is the game's to make again, and then we're told
+    if (err != error.DeviceLost and !o.complained) log.err("can't draw over the game: {t}", .{err});
+    o.complained = true;
+}
+
+fn router(o: *const Screen) *Router {
+    return &o.over.place.?.lifetime.things.display.input;
+}
+
+/// The last frame, at another UI's turn. Under the render lock.
+fn drawBuilt(ctx: *anyopaque) void {
+    const o: *Screen = @ptrCast(@alignCast(ctx));
+    const f = o.api.graphics().frame() orelse return;
+    const device = f.device.get() orelse return;
+    if (o.devices.game == null) return;
+    const rendering = o.enter(.rendering);
+    defer o.leave(.rendering, rendering);
+    o.drawOn(device) catch |err| o.failed(err);
+}
+
+fn drawOn(o: *Screen, device: anytype) !void {
+    try o.surface.drawUploaded(&o.devices, .{ .on = device, .waits = o.api.graphics().chain(0) orelse &.{} });
 }
 
 fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
@@ -350,7 +382,9 @@ fn draw(o: *Screen, f: *const W.Frame, opened: bool) !void {
     };
     s.white = f.sdrWhite;
     const rendering = o.enter(.rendering);
-    const drawn = s.draw(&o.devices, .{ .on = device, .waits = o.api.graphics().chain(0) orelse &.{} });
+    o.router().built = .{ .ctx = o, .draw = drawBuilt };
+    const uploaded = s.upload(&o.devices);
+    const drawn = if (uploaded) |_| (if (o.router().drawsNow()) o.drawOn(device) else {}) else |err| err;
     o.viewports.after();
     o.leave(.rendering, rendering);
     // Once nothing of theirs is held

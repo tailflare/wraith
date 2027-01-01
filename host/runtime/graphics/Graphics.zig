@@ -33,52 +33,49 @@ const Graphics = @This();
 
 const log = std.log.scoped(.graphics);
 
-/// How long unloading waits for a frame to detach renderers on the render thread.
 a: std.mem.Allocator,
 
 fibers: *Fibers,
 phases: Phases,
 
-/// The game's frames.
 loop: Loop,
 
-/// When they wait, to limit them.
 pacing: Pacing,
 
-/// When the last frame was passed on, and stats since then. Render thread only.
+/// When the last frame was passed on, and its timing. Render thread only.
 presented: u64 = 0,
 
 showing: ?*usage.timing.Record,
 
-/// The game's input, which its frames deliver. Null when nothing's to, as in some tests.
+/// Delivered each frame. Null in some tests.
 input: ?*Input = null,
 
-/// The messages the game's window took before this runtime.
+/// The game window's messages before this runtime.
 messages_before: u64 = 0,
 
 /// Null when nothing's hooked, as in tests.
 paths: ?*presents.Paths = null,
 
-/// Held while plugins draw, so nothing is detached from another thread then.
+/// Held while plugins draw, so nothing is detached then.
 render_lock: os.sync.Mutex = .{},
 
 /// The thread holding `render_lock`, or 0.
 render_holder: os.atomic.Value(u32) = .init(0),
 
-/// For what follows.
+/// For the fields below.
 lock: os.sync.Mutex = .{},
 
 drawers: std.ArrayList(*Drawer) = .empty,
 frame: ?W.Frame = null,
 api: ?W.GraphicsApi = null,
 
-/// Told as what a frame is changes. Null in a test.
+/// Told of changes to frames' details. Null in tests.
 environment: ?*Environment = null,
 
-/// Set as `api` first is.
+/// Set once `api` is known.
 first: ?*Fibers.Signal = null,
 
-/// Its device was made before Wraith came.
+/// The game's device came before Wraith.
 is_late: bool = false,
 
 hints: Things.Newest(W.ColorSpace, applyHint),
@@ -90,42 +87,42 @@ marks_asked: Things.Newest(host_gpu.Marked, host_gpu.mark),
 records_asked: Things.Newest(bool, applyRecording),
 matches: Matches = .{},
 
-/// What the game does with its graphics API. Null as `paths` is.
+/// Records the game's use of its graphics API. Null in tests.
 observer: ?*Observer = null,
 
 reads: Reads = .{},
 
-/// The list `told` goes through, reused. Guarded by `render_lock`.
+/// Renderers being told something. Under `render_lock`.
 telling: std.ArrayList(*Drawer) = .empty,
 
-/// Where its world's seen from. Null when nothing says, as in some tests.
+/// For the world's camera. Null in some tests.
 layers: ?*Layers = null,
 
-/// The cameras shown besides its frame.
+/// Cameras besides the game's.
 cameras: CameraPictures,
 
-/// Pictures of its frames and textures, once something's wanted one.
+/// Of the game's frames and textures. Made when wanted.
 views: os.atomic.Value(?*gpu.Views) = .init(null),
 
-/// The last number `host_gpu.previewed` was given.
+/// Last set in `host_gpu.previewed`.
 previewed_last: u32 = 0,
 
-/// Looking at the game's DLLs, once it presents.
+/// Checks the game's DLLs, once it presents.
 looking: Fibers.Group = .{},
 
-/// Don't move it after this. Hooks nothing until `start`.
+/// Don't move `g` after this. Hooks nothing until `start`.
 pub fn init(g: *Graphics, a: std.mem.Allocator, fibers: *Fibers) void {
     g.* = .{ .a = a, .fibers = fibers, .loop = .{ .node = &usage.timing.game, .counted = &g.phases.frames }, .showing = usage.timing.find("", .show, "") catch null, .phases = .init(a, fibers), .pacing = .init(a), .queued = .{ .time = usage.timing.find("", .scope, "Waiting for the graphics card") catch null }, .hints = .{ .a = a }, .fullscreens = .{ .a = a }, .counts_asked = .{ .a = a }, .flips_asked = .{ .a = a }, .marks_asked = .{ .a = a }, .records_asked = .{ .a = a }, .cameras = .{ .a = a } };
 }
 
-/// Adds the phases from `unit`, the API's. What rounds are for goes through `bridges`.
+/// `unit` is the API's. `bridges` convert rounds' contexts.
 pub fn declare(g: *Graphics, unit: *const Unit, variant: usize, bridges: *Bridges) error{OutOfMemory}!void {
     g.phases.bridges = bridges;
     try g.phases.declare(unit, variant, true);
     g.phases.phaseOf(W.DrawUi).opens = .{ .context = g, .call = stepViews };
 }
 
-/// Sets `signal` at the first present, until this is given null. False if that's been.
+/// Sets `signal` at the first present, or stops with null. False if that's passed.
 pub fn wakeAtFirst(g: *Graphics, signal: ?*Fibers.Signal) bool {
     g.lock.lock();
     defer g.lock.unlock();
@@ -177,7 +174,7 @@ pub fn deinit(g: *Graphics, out: ?*Writer) bool {
     return true;
 }
 
-/// How many times each of the game's threads has gone round, for the next runtime.
+/// Rounds on each of the game's threads, for the next runtime.
 pub const Counts = struct { frames: u64, ticks: u64, messages: u64 };
 
 pub fn takeCounts(g: *Graphics, from: Reader) void {
@@ -191,7 +188,7 @@ pub fn counts(g: *const Graphics) Counts {
     return .{ .frames = g.phases.frames.load(.monotonic), .ticks = g.phases.ticks.load(.monotonic), .messages = g.messages() };
 }
 
-/// What the game's window has taken.
+/// Taken by the game's window.
 pub fn messages(g: *const Graphics) u64 {
     const taken = if (g.input) |i| (if (i.hooked) |h| h.messages_taken.load(.monotonic) else 0) else 0;
     return g.messages_before + taken;
@@ -209,10 +206,10 @@ pub fn currentApi(g: *Graphics) ?W.GraphicsApi {
     return g.api;
 }
 
-/// An API's side of `observer`.
+/// `observer`'s part for one API.
 pub const Modern = union(enum) { d3d8: if (gpu.has_d3d8) *host_gpu.D3D8 else noreturn, d3d9: *host_gpu.D3D9, d3d10: *host_gpu.D3D10, d3d11: *host_gpu.D3D11, d3d12: *host_gpu.D3D12, opengl: *host_gpu.OpenGL, vulkan: *host_gpu.Vulkan };
 
-/// What it makes and draws. Null until it's presented.
+/// The game's use of its API. Null until it presents.
 pub fn modern(g: *Graphics) ?Modern {
     const o = g.observer orelse return null;
     return switch (g.currentApi() orelse return null) {
@@ -227,7 +224,7 @@ pub fn modern(g: *Graphics) ?Modern {
     };
 }
 
-/// The game's textures. Null until it's presented.
+/// Null until the game presents.
 pub fn textures(g: *Graphics) ?*host_gpu.Textures {
     return switch (g.modern() orelse return null) {
         inline else => |x| &x.seen,
@@ -256,7 +253,7 @@ pub fn onAttach(g: *Graphics, f: *const presents.Frame) void {
 
 pub fn onFrame(g: *Graphics, f: *const presents.Frame) void {
     g.drawOn(f);
-    // Last, so what's after it takes as long each time
+    // Last, so presenting takes the same time each frame
     g.pacing.beforePresent();
     g.presented = os.time.nanos();
 }
@@ -289,7 +286,7 @@ pub fn onShown(g: *Graphics, f: *const presents.Frame) void {
     // Last, so the next frame starts right after
     g.queued.shown(&f.device, g.pacing.queued());
     g.pacing.afterPresent();
-    // Only the game's thread can ask D3D9's GPU, and by now it's often done
+    // Only the game's thread can ask D3D9's GPU
     if (f.device.tag == .d3d9) {
         g.lockRender();
         defer g.unlockRender();
@@ -302,7 +299,7 @@ pub fn onResize(g: *Graphics, f: *const presents.Frame) void {
     g.lockRender();
     defer g.unlockRender();
     for (g.toTell()) |d| if (d.attached) d.tell(.resizing);
-    // Its device resets only once nothing's left of ours
+    // It can only reset once we let go
     if (f.device.tag == .d3d8 or f.device.tag == .d3d9) g.letGo();
 }
 
@@ -315,7 +312,7 @@ pub fn onDetach(g: *Graphics, _: *const presents.Frame) void {
     g.setFrame(null);
 }
 
-/// Of what's on the game's device.
+/// Of all we have on the game's device.
 fn letGo(g: *Graphics) void {
     const ours: Ours = .enter();
     defer ours.leave();
@@ -324,14 +321,14 @@ fn letGo(g: *Graphics) void {
     g.reads.letGo(g.observer);
 }
 
-/// Runs before anything of ours is drawn, once the game's update has been read.
+/// Before we draw anything, once the game's update was read.
 fn stepViews(context: *anyopaque) void {
     const g: *Graphics = @ptrCast(@alignCast(context));
     const v = g.views.load(.acquire) orelse return;
     const ours: Ours = .enter();
     defer ours.leave();
     const heard = host_gpu.previewed.load(.monotonic);
-    // What a stopped frame only read is the game's own till it's written
+    // Textures a stopped frame only read are still the game's, so watch for writes
     const is_showing = v.isShowing() or g.reads.is_taking or g.reads.saved.isAny();
     if (is_showing != (heard != 0)) {
         if (is_showing) g.previewed_last = @max(g.previewed_last +% 1, 1);
@@ -340,7 +337,7 @@ fn stepViews(context: *anyopaque) void {
     v.step(OnGame{ .of = g, .heard = heard });
 }
 
-/// The semaphores the present of a Vulkan game waits on, in a draw phase.
+/// A Vulkan present's semaphores, in a draw phase.
 pub fn waits(g: *Graphics) []const u64 {
     return (g.paths orelse return &.{}).chainOn(0) orelse &.{};
 }
@@ -349,7 +346,7 @@ pub fn waits(g: *Graphics) []const u64 {
 pub const OnGame = struct {
     of: *Graphics,
 
-    /// As `host_gpu.previewed` was for the last frame.
+    /// `host_gpu.previewed` at the last frame.
     heard: u32 = 0,
 
     pub fn device(o: OnGame) gpu.Failure!gpu.Device {
@@ -381,7 +378,7 @@ pub const OnGame = struct {
         return o.of.reads.saved.get(id, number, why);
     }
 
-    /// As `Held.version`. Null for one that shaders or draws can change too.
+    /// As `Held.version`. Null if shaders or draws can write it, which isn't seen.
     pub fn versionOf(o: OnGame, handle: u64) ?gpu.Views.Version {
         const m = o.of.modern() orelse return null;
         const what, const at = switch (m) {
@@ -397,7 +394,7 @@ pub const OnGame = struct {
         return .{ .number = at.number, .writes = at.writes, .heard = if (is_heard) o.heard else 0 };
     }
 
-    /// The game's own, for a step's copy that's still the same as.
+    /// The game's texture, if it's still as the step left it.
     pub fn liveOf(o: OnGame, id: u32, number: u32) ?u64 {
         const x = o.of.reads.saved.liveOf(id, number) orelse return null;
         const version = o.versionOf(x.handle) orelse return null;
@@ -436,7 +433,7 @@ pub const OnGame = struct {
         switch (o.of.modern().?) {
             .d3d12 => (host_gpu.D3D12.Borrowed{ .a = borrowing, .texture = held.what }).drop(),
             .vulkan => |x| {
-                // It has to last till the copy's done
+                // It must outlive the copy
                 if (o.of.reads.device.?.vulkan.sending()) |sent| x.readBy(held.what.handle, sent);
                 (host_gpu.Vulkan.Borrowed{ .a = borrowing, .texture = held.what }).drop();
             },
@@ -447,7 +444,7 @@ pub const OnGame = struct {
     const borrowing = usage.heap.named("render");
 };
 
-/// Pictures of its frames and textures, which it has. Any thread.
+/// Of the game's frames and textures. Ours. Any thread.
 pub fn viewsOf(g: *Graphics) error{OutOfMemory}!*gpu.Views {
     g.lock.lock();
     defer g.lock.unlock();
@@ -477,17 +474,17 @@ fn noteDlls(api: W.GraphicsApi) void {
 
 // Renderers
 
-fn lockRender(g: *Graphics) void {
+pub fn lockRender(g: *Graphics) void {
     g.render_lock.lock();
     g.render_holder.store(os.thread.currentId(), .release);
 }
 
-fn unlockRender(g: *Graphics) void {
+pub fn unlockRender(g: *Graphics) void {
     g.render_holder.store(0, .release);
     g.render_lock.unlock();
 }
 
-/// A copy of `drawers`, so the list can change meanwhile. Under `render_lock`.
+/// A copy, as `drawers` can change meanwhile. Under `render_lock`.
 fn toTell(g: *Graphics) []const *Drawer {
     g.telling.clearRetainingCapacity();
     g.lock.lock();
@@ -496,11 +493,11 @@ fn toTell(g: *Graphics) []const *Drawer {
     return g.telling.items;
 }
 
-/// Detaches finished renderers and attaches new ones to `device`. Null `things` means everyone's. Under `render_lock`.
+/// Detaches ended renderers and attaches new ones. Null `things` is every plugin. Under `render_lock`.
 fn settle(g: *Graphics, things: ?*Things, device: ?*const W.Frame) void {
     for (g.toTell()) |d| if (things == null or d.thing.things == things) {
         if (d.over.load(.acquire)) {
-            // Its end detached it
+            // `end` detached it
             {
                 g.lock.lock();
                 defer g.lock.unlock();
@@ -511,14 +508,13 @@ fn settle(g: *Graphics, things: ?*Things, device: ?*const W.Frame) void {
     }
 }
 
-/// Takes `things`' ended renderers off the list.
+/// Unlists `things`' ended renderers.
 pub fn detachAll(g: *Graphics, things: *Things) void {
     g.lockRender();
     defer g.unlockRender();
     g.settle(things, null);
 }
 
-/// A plugin's `Wraith.Renderer`.
 pub const Drawer = struct {
     thing: Things.Thing,
     graphics: *Graphics,
@@ -527,15 +523,15 @@ pub const Drawer = struct {
     /// Under `render_lock`.
     attached: bool = false,
 
-    /// Ended and detached, so it's taken off the list.
+    /// Ended and detached, so it can be unlisted.
     over: os.atomic.Value(bool) = .init(false),
 
-    /// `renderer` is still the caller's on an error.
+    /// On an error the caller still owns `renderer`.
     pub fn create(things: *Things, renderer: W.Renderer) error{ OutOfMemory, Closing }!*Drawer {
         const g = &things.display.graphics;
         const d = try g.a.create(Drawer);
         errdefer g.a.destroy(d);
-        // Its holder's reference, and the list's
+        // References for the holder and the list
         d.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .graphics = g, .renderer = .init(things, renderer) };
         errdefer d.renderer.forget();
         g.lock.lock();
@@ -577,7 +573,7 @@ pub const Drawer = struct {
         d.thing.things.tasks.runInGame(C{ .drawer = d, .told = told }, C.run);
     }
 
-    /// Detaches it now, from the render thread or under its lock, then waits out its calls and drops it.
+    /// Detaches it on the render thread or under its lock, then drops it once its calls are done.
     fn end(t: *Things.Thing) void {
         const d = t.as(Drawer);
         const g = d.graphics;

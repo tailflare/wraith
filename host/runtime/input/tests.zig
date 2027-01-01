@@ -49,7 +49,7 @@ const Heard = struct {
         h.drops += 1;
     }
 
-    /// Since it was last asked.
+    /// Heard since the last call.
     fn got(h: *Heard) []const u8 {
         defer h.len = 0;
         return h.buf[0..h.len];
@@ -87,7 +87,7 @@ test "the newest mode counts, whole, and hears what it takes" {
         const c = push(cam, keyboard, &cam_told, &cam_heard);
         try testing.expectEqualStrings("g", cam_told.got());
         try testing.expect(c.isActive() and !cam.input().gameHas(.keyboard));
-        // W was the game's, so it's hidden until released
+        // The game had W, so it's hidden until released
         try testing.expect(!press(&h, .key(.w), false));
         try testing.expect(!press(&h, .key(.a), true));
         h.present();
@@ -105,7 +105,7 @@ test "the newest mode counts, whole, and hears what it takes" {
         try testing.expectEqualStrings("p", ui_heard.got());
         _ = press(&h, .key(.b), false);
 
-        // Newer, and taking only the mouse, so the keyboard's the game's
+        // A newer mode taking only the mouse, so the game gets the keyboard
         var late: Heard = .{};
         const third = push(overlay, .{ .takes = .{ .mouse = true } }, &late, &late);
         try testing.expect(third.isActive() and overlay.input().gameHas(.keyboard) and !overlay.input().gameHas(.mouse));
@@ -115,7 +115,7 @@ test "the newest mode counts, whole, and hears what it takes" {
         try testing.expect(u.isActive() and !overlay.input().gameHas(.keyboard));
         try testing.expectEqualStrings("lg", ui_told.got());
 
-        // Changed, it still counts
+        // Still active once changed
         u.set(keyboard);
         try testing.expect(u.isActive() and !cam.input().mode().cursor);
 
@@ -155,7 +155,7 @@ test "bindings take their chord before modes, while their context's on" {
     _ = press(&h, .key(.f8), true);
     _ = press(&h, .key(.f8), false);
     h.present();
-    // It's off, so the mode gets it
+    // The context is off, so the mode gets it
     try testing.expectEqualStrings("", bound.got());
     try testing.expectEqualStrings("ppR", held.got());
     try testing.expectEqualStrings("ppR", all.got());
@@ -170,7 +170,7 @@ test "bindings take their chord before modes, while their context's on" {
     try testing.expectEqualStrings("", held.got());
     try testing.expectEqualStrings("pR", all.got());
 
-    // This frame and the next
+    // Lasts this frame and the next
     i.pauseBindings();
     _ = press(&h, .key(.f8), true);
     _ = press(&h, .key(.f8), false);
@@ -179,7 +179,7 @@ test "bindings take their chord before modes, while their context's on" {
     try testing.expectEqualStrings("pR", held.got());
     h.present();
 
-    // The newest context gets it, until it and its bindings are gone
+    // The newest context gets it, until it's gone
     const newer = i.context(false);
     newer.enable(true);
     var newest: Heard = .{};
@@ -211,7 +211,6 @@ test "bindings take their chord before modes, while their context's on" {
     try testing.expectEqual(1, all.drops);
 }
 
-/// Drops its observer at the first event.
 const Once = struct {
     heard: Heard = .{},
     self: Skry.Owned = .none,
@@ -277,7 +276,7 @@ test "while a text box has the keyboard, only whileTyping bindings take keys, in
     try testing.expectEqualStrings("pR", undoes.got());
     i.setTyping(.none);
 
-    // In ours, by the window typing, not the game
+    // In our window, its own typing counts, not the game's
     const x = &h.display.input;
     x.setTypingIn(ours, .typing);
     for (keys) |k| for ([_]bool{ true, false }) |down| {
@@ -315,7 +314,7 @@ test "a binding that isn't for tools leaves them its key, and takes it anywhere 
 }
 
 test "our windows' input goes to bindings first, the rest given back to the window or observed" {
-    // The same with the game's input hooked or not
+    // Same with the game's input hooked or not
     for ([_]bool{ true, false }) |hooked| {
         var h: Harness = undefined;
         try h.init(true);
@@ -335,15 +334,15 @@ test "our windows' input goes to bindings first, the rest given back to the wind
         const ours = try window.createHidden();
         defer window.destroy(ours);
 
-        // Taken back: the window's own, unqueued
+        // Taken back for the window, and not queued
         const x = &h.display.input;
         const a = x.routeOurs(ours, .{ .press = .{ .control = .key(.a), .down = true } }, true).?;
         try testing.expect(a.ours and a.to == .window);
         try testing.expectEqual(@as(usize, @bitCast(@backingInt(ours))), a.window);
         try testing.expectEqual('a', x.routeOurs(ours, .{ .text = 'a' }, true).?.what.get().?.text);
-        // A binding's is queued for it, claimed, and never given back
+        // A binding's press is queued and claimed, never given back
         try testing.expect(x.routeOurs(ours, .{ .press = .{ .control = .key(.f8), .down = true } }, true) == null);
-        // Not taken back: observers hear it
+        // Not taken back, so observers hear it
         _ = x.routeOurs(ours, .{ .press = .{ .control = .key(.a), .down = false } }, false);
         h.present();
         try testing.expectEqualStrings("p", bound.got());
@@ -432,7 +431,7 @@ const Waiter = struct {
         w.done.store(2, .release);
     }
 
-    /// Pressing `key` each frame, as the task may not be waiting yet.
+    /// Presses `key` each frame, as the task may not be waiting yet.
     fn until(w: *Waiter, h: *Harness, step: u32, key: ?Ui.Key) !void {
         for (0..5000) |_| {
             if (w.done.load(.acquire) >= step) return;
@@ -482,6 +481,134 @@ test "withheld controllers stay the game's" {
     h.present();
     try testing.expect(!i.gameHas(.pad));
     try testing.expectEqualStrings("g", told.got());
+}
+
+const Turns = struct {
+    input: *Input,
+    other: W.OtherUi,
+    order: std.ArrayList(u8) = .empty,
+
+    fn draw(ctx: *anyopaque) void {
+        const t: *Turns = @ptrCast(@alignCast(ctx));
+        t.order.append(testing.allocator, 'W') catch {};
+    }
+
+    fn theirs(t: *Turns, is_under_mouse: bool) !void {
+        t.other.draws(is_under_mouse);
+        try t.order.append(testing.allocator, 'o');
+        t.other.drawn();
+    }
+
+    /// Draws a frame and checks `order`: `o` is theirs, `W` ours, and `|` is when ours is built.
+    fn frame(t: *Turns, is_after: bool, is_under_mouse: bool, order: []const u8) !void {
+        t.order.clearRetainingCapacity();
+        if (!is_after) try t.theirs(is_under_mouse);
+        t.input.deliver();
+        t.input.built = .{ .ctx = t, .draw = draw };
+        try t.order.append(testing.allocator, '|');
+        if (t.input.drawsNow()) draw(t);
+        if (is_after) try t.theirs(is_under_mouse);
+        t.input.shown();
+        try testing.expectEqualStrings(order, t.order.items);
+    }
+
+    fn press(t: *Turns, is_after: bool, is_under_mouse: bool, order: []const u8) !void {
+        Input.setDraggingForTests(true);
+        defer Input.setDraggingForTests(false);
+        try t.frame(is_after, is_under_mouse, order);
+    }
+};
+
+test "another UI goes over ours as it's clicked and under as ours is, whichever draws first" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    defer Input.setDraggingForTests(false);
+    const i = &h.display.input;
+    var t: Turns = .{ .input = i, .other = h.plugins[0].overlay().share() };
+    defer t.order.deinit(testing.allocator);
+    defer i.built = null;
+    // The other UI draws before ours
+    try t.frame(false, false, "o|W");
+    try t.frame(false, true, "o|W");
+    // Too late to go under it in the frame of the click
+    try t.press(false, true, "o|W");
+    try t.frame(false, true, "Wo|");
+    try t.frame(false, false, "Wo|");
+    i.raise();
+    try t.frame(false, false, "o|W");
+    // It draws after ours, known from its last frame
+    try t.frame(true, false, "|Wo");
+    try t.frame(true, false, "|oW");
+    try t.frame(true, true, "|oW");
+    try t.press(true, true, "|Wo");
+    try t.frame(true, false, "|Wo");
+    i.raise();
+    try t.frame(true, false, "|oW");
+    // It only hears of the mouse after the press
+    try t.press(true, false, "|oW");
+    try t.frame(true, true, "|oW");
+    try t.frame(true, false, "|Wo");
+    i.raise();
+    // Dragging onto it changes nothing
+    Input.setDraggingForTests(true);
+    for (0..6) |_| try t.frame(true, false, "|oW");
+    for (0..3) |_| try t.frame(true, true, "|oW");
+    Input.setDraggingForTests(false);
+    try t.frame(true, false, "|oW");
+    // Without it, ours is drawn once built
+    t.other.drop();
+    i.deliver();
+    try testing.expect(i.drawsNow());
+    i.shown();
+}
+
+test "the UI on top has the mouse" {
+    var h: Harness = undefined;
+    try h.init(true);
+    defer h.deinit();
+    defer Input.setDraggingForTests(false);
+    const api = h.plugins[0].input();
+    const i = &h.display.input;
+    defer i.built = null;
+    var heard: Heard = .{};
+    var told: Heard = .{};
+    const mode = push(&h.plugins[0], .{ .takes = .{ .mouse = true } }, &told, &heard);
+    var t: Turns = .{ .input = i, .other = h.plugins[0].overlay().share() };
+    defer t.order.deinit(testing.allocator);
+    for ([_]bool{ false, true }) |is_after| {
+        i.raise();
+        try t.frame(is_after, false, if (is_after) "|Wo" else "o|W");
+        try t.frame(is_after, true, if (is_after) "|oW" else "o|W");
+        try testing.expect(!api.otherHasMouse() and !t.other.hasMouse() and !api.gameHas(.mouse));
+        try t.press(is_after, true, if (is_after) "|Wo" else "o|W");
+        const under = if (is_after) "|Wo" else "Wo|";
+        try t.frame(is_after, true, under);
+        try testing.expect(api.otherHasMouse() and t.other.hasMouse() and api.gameHas(.mouse));
+        // A drag stays with its UI
+        try t.press(is_after, false, under);
+        try testing.expect(api.otherHasMouse());
+        try t.frame(is_after, false, under);
+        try t.frame(is_after, false, under);
+        try testing.expect(!api.otherHasMouse() and !api.gameHas(.mouse));
+    }
+    // Ours while a mode holds the mouse to turn
+    try t.frame(true, true, "|Wo");
+    try t.frame(true, true, "|Wo");
+    try testing.expect(api.otherHasMouse());
+    mode.set(.{ .takes = .{ .mouse = true }, .holdMouse = true });
+    try t.frame(true, true, "|Wo");
+    try testing.expect(!api.otherHasMouse() and !t.other.hasMouse());
+    mode.set(.{ .takes = .{ .mouse = true } });
+    try t.frame(true, true, "|Wo");
+    try testing.expect(api.otherHasMouse());
+    // A UI no longer drawn loses the mouse
+    i.deliver();
+    i.shown();
+    i.deliver();
+    try testing.expect(!api.otherHasMouse());
+    i.shown();
+    t.other.drop();
 }
 
 test "what a plugin presses is let go as it's dropped, and one it can't says why" {
@@ -587,7 +714,7 @@ const Focused = struct {
         try f.h.init(true);
         f.h.display.input.start();
         _ = f.h.plugins[0].input().observe(.init(&f.heard, Heard.event));
-        // As seen on a frame
+        // As if seen on a frame
         f.h.display.input.attach(f.game);
         f.h.present();
     }
@@ -602,7 +729,7 @@ const Focused = struct {
         return f.h.display.input.hooked.?.focus.?.game_active.load(.acquire);
     }
 
-    /// As Windows tells it another program's window is activating.
+    /// As Windows does when another program's window activates.
     fn lose(f: *Focused) void {
         _ = window.send(f.game, M.WM_ACTIVATE, 0, 0);
         _ = window.send(f.game, M.WM_ACTIVATEAPP, 0, 1234);
@@ -620,7 +747,7 @@ test "ours losing focus to another program: observers hear first, the game frame
     try testing.expectEqualStrings("f", f.heard.got());
     f.h.shown();
     try testing.expect(f.active());
-    // A frame's started since it was queued, and been shown
+    // A whole frame has passed since it was queued
     f.h.present();
     try testing.expect(!f.active());
 }
@@ -631,7 +758,7 @@ test "the cursor shows over the game while another window's in front, and is the
     defer f.deinit();
     defer lib.Focus.setForegroundForTests(null);
     const want = &f.h.display.input.hooked.?.cursor_want;
-    // None is in front as Windows switches
+    // No window is in front while Windows switches
     for ([_]?window.Handle{ f.game, @fromBackingInt(0x10), null, f.game }, [_]lib.Input.CursorWant{ .game, .shown, .game, .game }) |front, wanted| {
         lib.Focus.setForegroundForTests(front);
         f.h.frame();
@@ -644,14 +771,14 @@ test "the game losing focus to another program is held back till observers have 
     try f.init();
     defer f.deinit();
     const router = f.h.display.input.router();
-    // A click on another program, seen before Windows switches. Its release goes there
+    // A click on another program, seen before Windows switches. The release goes there
     const click: Control = .mouseButton(.left);
     _ = router.press(.{ .source = .rawInput }, click, true, false);
     f.lose();
     try testing.expect(f.active());
     try testing.expect(!router.isHeld(click));
     f.h.frame();
-    // Its press is released before observers hear the focus is gone
+    // The press is released before observers hear the focus is gone
     try testing.expectEqualStrings("psf", f.heard.got());
     f.h.shown();
     try testing.expect(f.active());
@@ -660,7 +787,7 @@ test "the game losing focus to another program is held back till observers have 
     try testing.expectEqualStrings("", f.heard.got());
 }
 
-/// A game that leaves the topmost when it loses focus. Without `SWP_NOACTIVATE` that would activate it again.
+/// A game that stops being topmost on losing focus. Without `SWP_NOACTIVATE` that would activate it again.
 const Topmost = struct {
     var original: isize = 0;
     var flags: ?M.SET_WINDOW_POS_FLAGS = null;
@@ -676,7 +803,7 @@ test "a loss given late can't activate the game again" {
     var f: Focused = undefined;
     try f.init();
     defer f.deinit();
-    // Under ours, as the game's own is
+    // Under our hook, like a game's own
     try testing.expect(f.h.display.input.hooked.?.detach());
     Topmost.flags = null;
     Topmost.original = window.setLong(f.game, .GWLP_WNDPROC, @bitCast(@intFromPtr(&Topmost.proc)));
@@ -687,7 +814,7 @@ test "a loss given late can't activate the game again" {
     f.h.present();
     try testing.expect(!f.active());
     try testing.expect(Topmost.flags.?.SWP_NOACTIVATE);
-    // Its other calls aren't changed. Last, as it may activate the window
+    // Other calls are unchanged. Last, as it may activate the window
     _ = M.SetWindowPos(f.game, sys.none(F.HWND), 0, 0, 0, 0, .{ .SWP_NOMOVE = true, .SWP_NOSIZE = true, .SWP_NOZORDER = true });
     try testing.expect(!Topmost.flags.?.SWP_NOACTIVATE);
 }
@@ -700,7 +827,7 @@ test "a topmost game told late that it lost the focus goes behind what's in fron
     try testing.expect(f.h.display.input.hooked.?.detach());
     Topmost.original = window.setLong(f.game, .GWLP_WNDPROC, @bitCast(@intFromPtr(&Topmost.proc)));
     f.h.display.input.attach(f.game);
-    // One on the game's thread would count as the game
+    // A window on the game's thread would count as the game
     const thread = try window.Thread.start(testing.allocator, .{});
     defer thread.stop();
     const program = try window.Window.create(testing.allocator, thread, .{}, .{ .ctx = &f, .func = unheard });
@@ -720,7 +847,6 @@ fn unheard(_: *anyopaque, _: *window.Window, _: *const window.Message) ?isize {
     return null;
 }
 
-/// A plugin's task that has work run on the game window's thread.
 const Visitor = struct {
     tasks: W.Tasks,
     thread: u32 = 0,
@@ -747,7 +873,7 @@ const Visitor = struct {
         v.after_sleep = os.thread.currentId();
     }
 
-    /// Pumps the window's messages, without frames, until it's done.
+    /// Pumps the window's messages until it's done, without frames.
     fn wait(v: *Visitor) !void {
         for (0..5000) |_| {
             if (v.done.load(.acquire)) return;
@@ -780,7 +906,7 @@ test "work runs on the game window's thread and is waited for, on fibers or thre
     }
 }
 
-/// Takes the window's messages from inside work on its thread, as a game's dialog would.
+/// Pumps messages from inside work on the window's thread, like a game's dialog.
 const Pumper = struct {
     tasks: W.Tasks,
     inner: *Visitor,
@@ -816,7 +942,6 @@ test "work on the window's thread that takes messages has no other run inside it
         os.thread.sleepMs(1);
     }
     try testing.expect(outer.done.load(.acquire) and !outer.nested);
-    // The next frame wakes it
     f.h.present();
     try v.wait();
     try v.result;

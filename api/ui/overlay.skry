@@ -4,24 +4,24 @@ enum OverlayLayer {
     /// Over the game, but under Wraith's own UI.
     under,
 
-    /// Over all of that too.
+    /// Over Wraith's too.
     over,
 }
 
-/// `direction` is 1 long.
+/// `direction` has a length of 1.
 struct Ray { from: Math.Vec3d, direction: Math.Vec3d }
 
 /// The shapes a bone can be drawn as, from its joint to each of its children's.
 enum BoneShape {
     line,
 
-    /// Two pyramids, the wide end by its joint.
+    /// Two pyramids, the wide end at its joint.
     octahedron,
 
     /// A thick line, the same from any distance.
     stick,
 
-    /// As thick all along, so it shows how it's twisted.
+    /// Equally thick all along, which shows twist.
     box,
 
     /// Round, and as wide at each end as the joint there.
@@ -36,20 +36,20 @@ struct SkeletonSettings {
 }
 
 struct SkeletonStyle {
-    /// Null for the player's, from `SkeletonSettings`.
+    /// Null for the player's, in `SkeletonSettings`.
     shape: ?BoneShape = null,
 
     color: u32,
 
-    /// Of a `line`.
+    /// For `line`.
     thickness: f32 = 1.5,
 
-    /// Which bones are in `pickedColor` instead.
+    /// Bones drawn in `pickedColor`.
     picked: []const PartId = {},
 
     pickedColor: u32 = 0xFFFFFFFF,
 
-    /// Of a dot at each joint, 0 for none.
+    /// The size of each joint's dot, 0 for none.
     joints: f32 = 2,
 }
 
@@ -58,13 +58,13 @@ trait WorldDraw {
     /// Clips anything behind the camera.
     fn line(from: Math.Vec3d, to: Math.Vec3d, color: u32, thickness: f32) void;
 
-    /// One from each even point to the next, in one call.
+    /// From each even point to the next, in one call.
     fn lines(points: []const Math.Vec3d, color: u32, thickness: f32) void;
 
     /// Through every point, and back to the first if `closed`.
     fn path(points: []const Math.Vec3d, color: u32, thickness: f32, closed: bool) void;
 
-    /// The edges of one lined up with the world.
+    /// The edges of a box aligned to the world.
     fn box(min: Math.Vec3d, max: Math.Vec3d, color: u32, thickness: f32) void;
 
     /// Filled.
@@ -75,16 +75,15 @@ trait WorldDraw {
     /// Draws each bone in both `bones` and `pose`, which must be in the same order.
     fn skeleton(bones: []const Bone, pose: []const Math.Mat4d, style: SkeletonStyle) void;
 
-    /// As `Ui.Draw.grab`. Nothing behind the camera has the mouse.
+    /// As `Ui.Draw.grab`. Never has the mouse behind the camera.
     fn grab(id: u64, at: Math.Vec3d, radius: f32) Ui.Grab;
 
     /// Its position on the screen, which can be outside it. Null if it's behind the camera.
     fn project(at: Math.Vec3d) ?Math.Vec2f;
 
-    /// How big the picture is, from `project`'s 0,0.
+    /// The picture's size, from `project`'s 0,0.
     fn size() Math.Vec2f;
 
-    /// The camera's position.
     fn eye() Math.Vec3d;
 
     /// A ray from the camera through a point, like the mouse.
@@ -100,7 +99,7 @@ struct WorldDrawingOptions {
 
     icon: string = "",
 
-    /// Over the game too, not only in the live pictures that show it.
+    /// Also over the game, not only in live pictures that show it.
     onGame: bool = true,
 }
 
@@ -110,15 +109,14 @@ trait WorldDrawing: Skry.Owned {
     fn setOnGame(on: bool) void;
 }
 
-/// What a gizmo's handles do.
 enum GizmoMode { move, rotate, scale }
 
-/// What several things turn and scale about, and so where the gizmo is.
+/// What several things turn and scale about, where the gizmo is.
 enum GizmoPivot {
     /// The last of them.
     active,
 
-    /// Halfway between them all.
+    /// The middle of them all.
     middle,
 
     /// Each turns around itself by the same amount, with the gizmo in the middle.
@@ -129,13 +127,13 @@ struct GizmoOptions {
     mode: GizmoMode = move,
     pivot: GizmoPivot = active,
 
-    /// The gizmo's rotation, or none for the world's axes. Null for its target's own, which scaling always uses.
+    /// The gizmo's rotation, none being the world's axes. Null for its target's own, which scaling always uses.
     axes: ?Math.Quatd = null,
 
     /// Snaps by default, and Ctrl turns it off. Otherwise Ctrl turns it on.
     snaps: bool = false,
 
-    /// Snapping, in the world's units, degrees and scale. 0 turns it off.
+    /// Snap steps, in world units, degrees and scale. 0 turns it off.
     snapMove: f64 = 0,
 
     snapTurn: f64 = 15,
@@ -150,8 +148,20 @@ trait Gizmo: WorldDrawing {
     fn set(options: GizmoOptions) void;
     fn show(on: bool) void;
 
-    /// Whether it's being dragged.
+    /// True while it's dragged.
     fn isHeld() bool;
+}
+
+/// Another UI drawn over the game, like another mod's. It's over or under all of Wraith's, whichever was clicked last, and the top one has the mouse. Call it on the thread that presents.
+trait OtherUi: Skry.Owned {
+    /// If not, it should act as if the mouse is elsewhere.
+    fn hasMouse() bool;
+
+    /// Call before it draws, with whether something of its own is under the mouse. Draws Wraith's UI in the call if that goes under.
+    fn draws(underMouse: bool) void;
+
+    /// Call after it draws. Draws Wraith's UI in the call if that goes over.
+    fn drawn() void;
 }
 
 /// Drawing over the game. Any thread.
@@ -159,10 +169,10 @@ trait Overlay {
     /// Draws on the screen over the game, every frame on the render thread, until dropped. Only gets the mouse while there's a cursor.
     fn add(layer: OverlayLayer, draw: fn(draw: Ui.Draw) void) ?Skry.Owned;
 
-    /// Draws in the game's world, over the game and live pictures, while a camera is pushed. Runs on the thread of whoever draws it.
+    /// Draws in the game's world, over the game and live pictures, while a camera is pushed. Runs on the thread drawing it.
     fn world(options: WorldDrawingOptions, draw: fn(draw: Ui.Draw, world: WorldDraw) void) ?WorldDrawing;
 
-    /// Draws in a world that isn't the game's, like a preview's, before it returns. `view` is from the world to the camera, and `projection` from there to all of `size`.
+    /// Draws in another world, like a preview's, during this call. `view` is from the world to the camera, and `projection` from there to all of `size`.
     fn drawWorld(draw: Ui.Draw, size: Math.Vec2f, view: Math.Mat4d, projection: Math.Mat4d, paint: fn(world: WorldDraw) void) void;
 
     /// Adds a list to pick how bones look, which is the same in every tool.
@@ -174,14 +184,17 @@ trait Overlay {
     /// Hides everything over the game, until dropped or the player opens the bar, which calls `ended`.
     fn hide(ended: fn() void) ?Skry.Owned;
 
-    /// Puts every window and tool where it first was, in every game, and forgets which were only for this one.
+    /// Shares the game's frames and the mouse with another UI, until the result is dropped.
+    fn share() ?OtherUi;
+
+    /// Resets where every window and tool is, in every game.
     fn putWindowsBack() void;
 }
 
-/// What the player's been told in this game.
+/// What the player has been told in this game.
 [Saved, Hidden, Scope(game)]
 struct Greeted {
-    /// That Wraith's attached, by its ghost.
+    /// Wraith's ghost said that it's attached.
     attached: bool = false,
 }
 
@@ -206,11 +219,11 @@ struct OverlaySettings {
     /// Steam has its own at the bottom right.
     toasts: Ui.ToastPlace = bottomLeft,
 
-    /// Of everything over the game.
+    /// For everything over the game.
     [Range(0.75, 2), Step(0.05)]
     scale: f32 = 1,
 
-    /// Of every Wraith window, the workbench and Studio included.
+    /// For every Wraith window, the workbench and Studio included.
     [Label("Window opacity"), Range(0.3, 1), Step(0.05)]
     opacity: f32 = 0.9,
 }

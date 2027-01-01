@@ -5,6 +5,7 @@ const math = @import("lib_math");
 const kit = @import("lib_ui");
 const wraith = @import("wraith");
 const give = @import("../ui/give.zig");
+const Router = @import("../input/Input.zig");
 const Viewports = @import("../ui/Viewports.zig");
 const Picker = @import("../ui/Picker.zig");
 const W = wraith.Wraith;
@@ -14,6 +15,10 @@ const Skry = wraith.Skry;
 const Input = @This();
 
 input: W.Input = .none,
+
+/// The host's, for who's over whom.
+router: *Router = undefined,
+
 windows: W.Windows = .none,
 surface: *kit.Surface = undefined,
 viewports: *Viewports = undefined,
@@ -49,8 +54,8 @@ stretch: math.Vec2f = .{ .x = 1, .y = 1 },
 typing: W.TextBox = .none,
 
 /// Don't move it after this, as callbacks point at it.
-pub fn open(i: *Input, api: W.Api, viewports: *Viewports, pages: *kit.Windows, picker: *Picker) error{Closing}!void {
-    i.* = .{ .input = api.input(), .windows = viewports.windows, .surface = viewports.surface, .viewports = viewports, .pages = pages, .picker = picker };
+pub fn open(i: *Input, api: W.Api, router: *Router, viewports: *Viewports, pages: *kit.Windows, picker: *Picker) error{Closing}!void {
+    i.* = .{ .input = api.input(), .router = router, .windows = viewports.windows, .surface = viewports.surface, .viewports = viewports, .pages = pages, .picker = picker };
     i.hears = i.input.observe(.init(i, heard));
     if (i.hears.table == null) return error.Closing;
 }
@@ -94,7 +99,8 @@ pub fn before(i: *Input, f: *const W.Frame, open_: bool, dialog: bool, says: W.G
     const io = i.surface.io;
     // A window over the game, like a tool's, has the mouse, but not in the middle of a drag that began here
     const covered = i.windows.underCursor() != i.windows.game() and std.mem.findScalar(bool, &io.MouseDown, true) == null;
-    const in = !covered and at.x >= 0 and at.y >= 0 and at.x < @as(i32, @intCast(window.width)) and at.y < @as(i32, @intCast(window.height));
+    // Nor while another UI over ours has it
+    const in = !covered and !i.input.otherHasMouse() and at.x >= 0 and at.y >= 0 and at.x < @as(i32, @intCast(window.width)) and at.y < @as(i32, @intCast(window.height));
     // Wherever it's been while nothing was told of it
     if (on and !i.on) i.moved(at);
     // The game's title bar doesn't tell of it, nor does another window
@@ -171,6 +177,7 @@ fn ignored(_: *Input, _: W.InputEvent) void {}
 
 /// Whether we get it: no other mode has it, except the mouse if that shows the cursor.
 fn gets(i: *const Input, device: W.InputDevice) bool {
+    if (device == .mouse and i.input.otherHasMouse()) return false;
     if (device == .mouse and i.shown) return true;
     if (i.pushed.table != null and i.pushed.isActive()) return if (device == .mouse) i.mode.takes.mouse else i.mode.takes.keyboard;
     return i.input.gameHas(device);
@@ -199,8 +206,11 @@ fn heard(i: *Input, e: W.InputEvent) void {
         .cursor => |at| if (ours) {
             i.away = false;
             i.viewports.mouseAt(at.screen);
-        } else if (i.on) i.moved(at.at),
-        .press => |control| if (!i.picker.hear(control, true)) i.pressed(control, true, mouse, keyboard),
+        } else if (i.on and !i.input.otherHasMouse()) i.moved(at.at),
+        .press => |control| {
+            if (!ours and mouse and control.get() != null and control.get().? == .mouseButton and i.surface.io.WantCaptureMouse) i.router.raise();
+            if (!i.picker.hear(control, true)) i.pressed(control, true, mouse, keyboard);
+        },
         .repeat => |control| i.pressed(control, true, false, keyboard),
         .release => |control| if (!i.picker.hear(control, false)) i.pressed(control, false, mouse, keyboard),
         .text => |letter| if (keyboard and letter >= 32) i.surface.char(@intCast(letter)),
@@ -218,8 +228,8 @@ fn pressed(i: *Input, control: Ui.Control, down: bool, mouse: bool, keyboard: bo
     switch (control.get() orelse return) {
         .key => if (down and !keyboard) return,
         .mouseButton => if (down and !mouse) {
-            // The game was clicked, so deselect our windows
-            if (!i.on) i.lost = true;
+            // The game or another UI was clicked, so deselect our windows
+            if (!i.on or i.input.otherHasMouse()) i.lost = true;
             return;
         },
         else => return,

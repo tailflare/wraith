@@ -1,4 +1,4 @@
-//! Everything over the game: the bar, panels, toasts and drawings. Uses the plugin API as the host's plugin.
+//! Everything over the game: the bar, panels, toasts and drawings. Uses the plugin API, as the host's plugin.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -10,6 +10,7 @@ const Things = @import("../Things.zig");
 const Bar = @import("Bar.zig");
 const Hides = @import("Hides.zig");
 const Layers = @import("Layers.zig");
+const OtherUi = @import("../input/Input.zig").OtherUi;
 const PanelWindows = @import("PanelWindows.zig");
 const PictureDrawings = @import("PictureDrawings.zig");
 const Screen = @import("Screen.zig");
@@ -29,10 +30,10 @@ pictures: PictureDrawings,
 skeletons: Skeletons,
 hides: Hides,
 
-/// The player's, for its windows and every tool.
+/// For the player's windows and every tool.
 opacity: os.atomic.Value(f32) = .init(1),
 
-/// The host's plugin, from `start`.
+/// The host's plugin, set by `start`.
 place: ?*Plugin = null,
 
 screen: ?*Screen = null,
@@ -41,7 +42,7 @@ pub fn init(a: std.mem.Allocator) Overlay {
     return .{ .a = a, .bar = .{ .a = a }, .toasts = .init(a), .panels = .{ .a = a }, .layers = .{ .a = a }, .pictures = .{ .a = a }, .skeletons = .{ .a = a }, .hides = .{ .a = a } };
 }
 
-/// Once it's stopped and no plugin's left.
+/// Call once stopped, with no plugins left.
 pub fn deinit(o: *Overlay) void {
     o.bar.deinit();
     o.toasts.deinit();
@@ -52,7 +53,7 @@ pub fn deinit(o: *Overlay) void {
     o.hides.deinit();
 }
 
-/// Shows it as `p`, the host's plugin, before any other's loaded. Should it fail, nothing's over the game.
+/// Call before loading other plugins. `p` is the host's. If it fails, nothing is drawn over the game.
 pub fn start(o: *Overlay, p: *Plugin) !void {
     o.place = p;
     errdefer o.place = null;
@@ -75,7 +76,7 @@ const Opening = struct {
     }
 };
 
-/// Once every other plugin's unloaded, before the host's is. In a task, or on a thread that may block.
+/// Call after every other plugin unloads, before the host's. In a task, or on a thread that may block.
 pub fn stop(o: *Overlay) void {
     const p = o.place orelse return;
     if (o.screen) |s| p.lifetime.tasks.runHere(s, struct {
@@ -91,17 +92,17 @@ pub fn stop(o: *Overlay) void {
     o.panels.forget();
 }
 
-/// `things`' plugin is unloading.
+/// Call when `things`' plugin unloads.
 pub fn leave(o: *Overlay, things: *Things) void {
     o.toasts.leave(things);
 }
 
-/// The player's opened the bar, which ends what hides it.
+/// For the player. Also ends what hides the bar.
 pub fn toggleBar(o: *Overlay) void {
     if (o.hides.end()) o.bar.change(.none, .player) else o.bar.toggle();
 }
 
-/// A plugin's `Things`, as its `Wraith.Overlay`.
+/// A plugin's `Things`, for its `Wraith.Overlay`.
 pub const Api = opaque {
     fn things(x: *Api) *Things {
         return @ptrCast(@alignCast(x));
@@ -131,6 +132,10 @@ pub const Api = opaque {
 
     pub fn hide(x: *Api, ended: Tasks.Work) wraith.Skry.Owned {
         return Hides.add(x.things(), ended);
+    }
+
+    pub fn share(x: *Api) W.OtherUi {
+        return .from(OtherUi.create(x.things()) catch return .none);
     }
 
     pub fn putWindowsBack(x: *Api) void {

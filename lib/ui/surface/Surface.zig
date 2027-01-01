@@ -16,7 +16,7 @@ const log = std.log.scoped(.ui);
 const Surface = @This();
 
 pub const Options = struct {
-    /// Outlives it.
+    /// Must outlive it.
     system: *const fonts.System,
 
     theme: Theme,
@@ -25,17 +25,17 @@ pub const Options = struct {
     clipboard: ?Clipboard = null,
 };
 
-/// What text's copied to and pasted from. Called in its frames.
+/// For copying and pasting. Called during frames.
 pub const Clipboard = struct {
     ctx: *anyopaque,
 
-    /// Null if it's empty. Valid until the next call.
+    /// Valid until the next call.
     get: *const fn (ctx: *anyopaque) ?[]const u8,
 
     set: *const fn (ctx: *anyopaque, text: []const u8) void,
 };
 
-/// The text caret for an IME, in pixels from the top left of its viewport.
+/// For an IME, in pixels from the viewport's top left.
 pub const Caret = struct { viewport: c.ImGuiID, at: math.Vec2f, height: f32 };
 
 pub const Button = enum(u3) { left, right, middle, x1, x2 };
@@ -48,33 +48,33 @@ io: *c.ImGuiIO,
 ui: Widgets,
 clipboard: ?Clipboard,
 
-/// What was last pasted, as ImGui's given it.
+/// The last paste, held for ImGui.
 pasted: std.ArrayList(u8) = .empty,
 
-/// Pixels for each one its widgets are laid out in.
+/// Pixels per layout unit.
 scale: f32 = 1,
 
 width: u32 = 0,
 height: u32 = 0,
 
-/// The area for widgets: everything except the window's own banner.
+/// For widgets: all but the window's banner.
 room: paint.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
-/// The target's encoding, and its SDR white in nits for HDR.
+/// The target's encoding, and SDR white in nits for HDR.
 output: drawing.Output = .srgb,
 white: f32 = 80,
 
-/// While text's being typed into.
+/// While typing.
 caret: ?Caret = null,
 
-/// The viewport with the text box that has the keyboard.
+/// The viewport with the focused text box.
 typing: ?c.ImGuiID = null,
 
-/// What's being typed in handles undo and redo itself, and its ID if it's one of ImGui's.
+/// The focused text box does its own undo. `box` is its ID if it's ImGui's.
 undoes: bool = false,
 box: c.ImGuiID = 0,
 
-// What to draw. Reused
+// Reused
 lists: std.ArrayList(drawing.List) = .empty,
 commands: std.ArrayList(drawing.Command) = .empty,
 
@@ -97,7 +97,7 @@ pub fn init(a: std.mem.Allocator, options: Options) !Surface {
     return .{ .a = a, .clipboard = options.clipboard, .context = context, .io = io, .ui = .{ .a = a, .said = .init(a), .theme = options.theme, .faces = .add(options.system) } };
 }
 
-/// After `release`, if it's been drawn.
+/// After `release`, if it was drawn.
 pub fn deinit(s: *Surface) void {
     s.ui.deinit();
     s.pasted.deinit(s.a);
@@ -138,7 +138,7 @@ fn onCaret(_: ?*c.ImGuiContext, viewport: ?*c.ImGuiViewport, data: ?*c.ImGuiPlat
 
 // The last one sent
 
-/// Where the mouse is, in pixels, or null once it's left.
+/// In pixels. Null once it left.
 pub fn mouse(s: *Surface, at: ?math.Vec2f) void {
     const none = -std.math.floatMax(f32);
     if (at) |p| c.ImGuiIO_AddMousePosEvent(s.io, p.x / s.scale, p.y / s.scale) else c.ImGuiIO_AddMousePosEvent(s.io, none, none);
@@ -153,7 +153,6 @@ pub fn wheel(s: *Surface, x: f32, y: f32) void {
     c.ImGuiIO_AddMouseWheelEvent(s.io, -x, y);
 }
 
-/// One of ImGui's keys.
 pub fn key(s: *Surface, k: c.ImGuiKey, down: bool) void {
     c.ImGuiIO_AddKeyEvent(s.io, k, down);
 }
@@ -170,19 +169,19 @@ pub fn char(s: *Surface, letter: u21) void {
     c.ImGuiIO_AddInputCharacter(s.io, letter);
 }
 
-/// Half of one at a time, as Windows sends them.
+/// Takes halves of a pair one at a time, as Windows sends them.
 pub fn charUtf16(s: *Surface, unit: u16) void {
     c.ImGuiIO_AddInputCharacterUTF16(s.io, unit);
 }
 
-/// Losing it lets every key go.
+/// Losing it releases all keys.
 pub fn focus(s: *Surface, on: bool) void {
     c.ImGuiIO_AddFocusEvent(s.io, on);
 }
 
 // Its frames
 
-/// Starts a frame of `width` by `height` pixels, `seconds` after the last. Makes its context current on this thread until another surface's `begin`.
+/// Size in pixels, `seconds` since the last. Makes its context current on this thread until another surface's `begin`.
 pub fn begin(s: *Surface, width: u32, height: u32, scale: f32, seconds: f32) void {
     c.ImGui_SetCurrentContext(s.context);
     s.width = width;
@@ -202,17 +201,27 @@ pub fn end(s: *Surface) void {
     s.undoes = c.wraith_box_undoes(&s.box) or s.ui.undoes;
 }
 
-/// What the mouse shows over it, one of ImGui's cursors.
 pub fn cursor(s: *Surface) c.ImGuiMouseCursor {
     c.ImGui_SetCurrentContext(s.context);
     return c.ImGui_GetMouseCursor();
 }
 
-/// Draws the last frame over `target`. Always use the same drawer until `release`.
-pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
+/// Gives `drawer` the last frame's textures. Once a frame.
+pub fn upload(s: *Surface, drawer: anytype) !void {
     c.ImGui_SetCurrentContext(s.context);
-    for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| try upload(drawer, t.?);
+    for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| try uploadOne(drawer, t.?);
     try s.ui.pictures.upload(s.a, drawer);
+}
+
+/// Draws the last frame over `target`. Use the same drawer until `release`.
+pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
+    try s.upload(drawer);
+    try s.drawUploaded(drawer, target);
+}
+
+/// `draw`, after `upload`.
+pub fn drawUploaded(s: *Surface, drawer: anytype, target: anytype) !void {
+    c.ImGui_SetCurrentContext(s.context);
     var f = try s.frameOf(c.ImGui_GetDrawData(), null);
     f.width = s.width;
     f.height = s.height;
@@ -221,10 +230,10 @@ pub fn draw(s: *Surface, drawer: anytype, target: anytype) !void {
     try drawer.draw(target, f);
 }
 
-/// Maps the textures `draw` made to another drawer's.
+/// From `draw`'s textures to another drawer's.
 pub const Names = std.hash_map.Auto(drawing.Texture, drawing.Texture);
 
-/// Every texture `draw`'s drawer has, for another to have too: `each(ctx, texture, levels)`.
+/// Calls `each(ctx, texture, levels)` for every texture, to copy them to another drawer.
 pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
     c.ImGui_SetCurrentContext(s.context);
     for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| {
@@ -237,14 +246,14 @@ pub fn textures(s: *Surface, ctx: anytype, each: anytype) !void {
     };
 }
 
-/// Frees its textures before `drawer` goes. They're remade if it's drawn again.
+/// Call before `drawer` goes. Drawing again remakes them.
 pub fn release(s: *Surface, drawer: anytype) void {
     c.ImGui_SetCurrentContext(s.context);
     for (imgui.items(c.ImGui_GetPlatformIO().*.Textures)) |t| forget(drawer, t.?);
     s.ui.pictures.forget(s.a, drawer);
 }
 
-fn upload(drawer: anytype, t: *c.ImTextureData) !void {
+fn uploadOne(drawer: anytype, t: *c.ImTextureData) !void {
     switch (t.Status) {
         c.ImTextureStatus_WantCreate => {
             const made = try drawer.create(&levelsOf(t));
@@ -253,7 +262,7 @@ fn upload(drawer: anytype, t: *c.ImTextureData) !void {
         c.ImTextureStatus_WantUpdates => for (imgui.items(t.Updates)) |r| {
             try drawer.update(t.TexID, .{ .x = r.x, .y = r.y, .width = r.w, .height = r.h }, @ptrCast(c.ImTextureData_GetPixelsAt(t, r.x, r.y).?), @intCast(c.ImTextureData_GetPitch(t)));
         },
-        // Once no frame's still drawn with it
+        // Once no frame uses it
         c.ImTextureStatus_WantDestroy => return if (t.UnusedFrames > 0) forget(drawer, t),
         else => return,
     }
@@ -275,7 +284,7 @@ comptime {
     std.debug.assert(@sizeOf(c.ImDrawVert) == @sizeOf(drawing.Vertex) and @sizeOf(c.ImDrawIdx) == @sizeOf(drawing.Index));
 }
 
-/// One viewport's frame after `draw`, with textures mapped by `names` if it's for another drawer. Valid until the next one. The caller may change its size.
+/// One viewport's frame, after `draw`. `names` maps textures for another drawer. Valid until the next one. The caller may change its size.
 pub fn frameOf(s: *Surface, data: *c.ImDrawData, names: ?*const Names) !drawing.Frame {
     s.lists.clearRetainingCapacity();
     s.commands.clearRetainingCapacity();
@@ -316,7 +325,7 @@ pub fn frameOf(s: *Surface, data: *c.ImDrawData, names: ?*const Names) !drawing.
     };
 }
 
-/// Every colour white.
+/// All white.
 pub const test_options: Options = .{
     .system = &.{},
     .theme = .{ .name = "", .shade = .dark, .code = std.mem.zeroes(Theme.Code), .log = std.mem.zeroes(Theme.Log), .neon = @splat("accent"), .glow = 1, .shadow = 1, .cuts = .{ .card = 1, .panel = 1, .dialog = 1 }, .colors = white: {
@@ -394,7 +403,6 @@ const tests = struct {
         }
         try testing.expect(lit[0] > 1000);
         try testing.expectEqualSlices(u8, seen[0], seen[1]);
-        // Four times the pixels
         const ratio = @as(f64, @floatFromInt(lit[2])) / @as(f64, @floatFromInt(lit[0]));
         try testing.expect(ratio > 3 and ratio < 5);
     }

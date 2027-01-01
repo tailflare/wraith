@@ -116,6 +116,33 @@ rumbles: std.ArrayList(*Rumble) = .empty,
 stops: std.ArrayList(*RumbleStop) = .empty,
 stops_lock: os.sync.Mutex = .{},
 
+/// Other UIs over the game, guarded by `others_lock`.
+others: std.ArrayList(*OtherUi) = .empty,
+others_lock: os.sync.Mutex = .{},
+
+/// From our drawing of a frame till it's shown, so what's drawn meanwhile is over ours.
+presenting: Atomic(bool) = .init(false),
+
+/// Our overlay goes over `others`, and not under. Guarded by `others_lock`, like the next four.
+is_over: bool = true,
+
+/// Our overlay's drawn in this frame already, before one of `others`.
+is_drawn: bool = false,
+
+/// It's to be drawn after the last of `others`.
+is_owed: bool = false,
+
+was_dragging: bool = false,
+
+/// Frames left for one of `others` to say a press is on it. One over a window that wasn't in front only hears of the mouse after.
+press_left: u8 = 0,
+
+/// Our overlay's last frame, null with nothing to draw. Guarded by the render lock.
+built: ?Built = null,
+
+/// One of `others` has the mouse. Changed under `lock`.
+other_has_mouse: Atomic(bool) = .init(false),
+
 /// The value of `pads_withheld` when modes last changed. Guarded by `lock`.
 pads_game: bool = false,
 
@@ -166,6 +193,7 @@ pub fn deinit(i: *Input) bool {
     i.pads_withheld.deinit();
     i.rumbles.deinit(i.a);
     i.stops.deinit(i.a);
+    i.others.deinit(i.a);
     return true;
 }
 
@@ -210,6 +238,8 @@ pub fn deliver(i: *Input) void {
         if (h.focus) |f| f.tick();
     }
     i.withholdPads(i.pads_withheld.get() orelse false);
+    i.settleOthers();
+    i.presenting.store(true, .release);
     const events = i.queue.take();
     i.window_thread.retry();
     if (events.len == 0) return;
@@ -227,6 +257,82 @@ pub fn deliver(i: *Input) void {
         h.hear(events);
         h.thing.unref();
     }
+}
+
+/// Gives the mouse to another UI that's over ours, or takes it back. Not in the middle of a drag.
+fn settleOthers(i: *Input) void {
+    const has = has: {
+        i.others_lock.lock();
+        defer i.others_lock.unlock();
+        if (i.others.items.len == 0) break :has false;
+        var any = false;
+        for (i.others.items) |o| {
+            any = any or (o.has_drawn and o.is_under_mouse);
+            o.is_awaited = o.has_drawn and o.is_after;
+            o.has_drawn = false;
+        }
+        const is_dragging = isDragging();
+        if (is_dragging and !i.was_dragging) i.press_left = 4;
+        i.was_dragging = is_dragging;
+        if (i.press_left != 0) {
+            i.press_left = if (any) 0 else i.press_left - 1;
+            if (any) i.is_over = false;
+        }
+        if (is_dragging) return;
+        break :has any and !i.is_over and !i.hold.load(.acquire) and !i.isUnderOurs();
+    };
+    const turn = turn: {
+        i.lock.lock();
+        defer i.lock.unlock();
+        if (i.other_has_mouse.load(.acquire) == has) return;
+        i.other_has_mouse.store(has, .release);
+        break :turn i.settle();
+    };
+    turn.tell();
+}
+
+/// Our overlay goes over other UIs.
+pub fn raise(i: *Input) void {
+    i.others_lock.lock();
+    defer i.others_lock.unlock();
+    i.is_over = true;
+    i.press_left = 0;
+}
+
+/// Our overlay's frame is built. Whether to draw it now, or `OtherUi` has or will.
+pub fn drawsNow(i: *Input) bool {
+    i.others_lock.lock();
+    defer i.others_lock.unlock();
+    if (i.is_drawn) return false;
+    if (!i.is_over) return true;
+    for (i.others.items) |o| i.is_owed = i.is_owed or o.is_awaited;
+    return !i.is_owed;
+}
+
+pub const Built = struct { ctx: *anyopaque, draw: *const fn (ctx: *anyopaque) void };
+
+/// Tests set it to stand for a button that's down.
+var dragging_for_tests = false;
+
+pub fn setDraggingForTests(on: bool) void {
+    dragging_for_tests = on;
+}
+
+/// A mouse button's really down.
+fn isDragging() bool {
+    if (builtin.is_test) return dragging_for_tests;
+    lib.bypass.begin();
+    defer lib.bypass.end();
+    return for (lib.messages.button_vks) |vk| {
+        if (os.sys.Win32.UI.Input.KeyboardAndMouse.GetAsyncKeyState(vk) < 0) break true;
+    } else false;
+}
+
+/// The cursor's over a window of ours.
+fn isUnderOurs(i: *Input) bool {
+    lib.bypass.begin();
+    defer lib.bypass.end();
+    return i.isOurs(window.underCursor() orelse return false);
 }
 
 /// No mode has the controllers while `on`.
@@ -251,6 +357,13 @@ fn tell(i: *Input, h: *Hearer, frame: u64) void {
 
 /// A frame's been shown.
 pub fn shown(i: *Input) void {
+    i.presenting.store(false, .release);
+    {
+        i.others_lock.lock();
+        defer i.others_lock.unlock();
+        i.is_drawn = false;
+        i.is_owed = false;
+    }
     const left = i.losing.load(.acquire);
     if (left == 0) return;
     // Another focus loss meanwhile starts this again
@@ -701,7 +814,7 @@ fn settle(i: *Input) Turn {
     for (devices, &i.holders) |device, *holder| {
         const takes = switch (device) {
             .keyboard => mode.takes.keyboard,
-            .mouse => mode.takes.mouse,
+            .mouse => mode.takes.mouse and !i.other_has_mouse.load(.acquire),
             .pad => mode.takes.pads and !i.pads_game,
             else => false,
         };
@@ -1048,6 +1161,104 @@ const RumbleStop = struct {
     }
 };
 
+/// Something else's UI over the game. Its fields are guarded by `others_lock`.
+pub const OtherUi = struct {
+    thing: Things.Thing,
+    input: *Input,
+
+    /// It's drawn since our last frame.
+    has_drawn: bool = false,
+
+    /// It draws between our drawing and the frame being shown.
+    is_after: bool = false,
+
+    /// It did in the last frame, so it should in this one.
+    is_awaited: bool = false,
+
+    is_under_mouse: bool = false,
+
+    /// What it was last told, which stays through a drag.
+    has_mouse: bool = true,
+
+    pub fn create(things: *Things) error{ OutOfMemory, Closing }!*OtherUi {
+        const i = &things.display.input;
+        const o = try i.a.create(OtherUi);
+        errdefer i.a.destroy(o);
+        o.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy }, .input = i };
+        i.others_lock.lock();
+        defer i.others_lock.unlock();
+        try i.others.ensureUnusedCapacity(i.a, 1);
+        try things.add(&o.thing);
+        i.others.appendAssumeCapacity(o);
+        return o;
+    }
+
+    pub fn hasMouse(o: *OtherUi) bool {
+        const i = o.input;
+        const ours = ours: {
+            i.lock.lock();
+            defer i.lock.unlock();
+            break :ours i.holders[@backingInt(W.InputDevice.mouse)] != Router.game;
+        };
+        const is_covered = i.hold.load(.acquire) or i.isUnderOurs();
+        i.others_lock.lock();
+        defer i.others_lock.unlock();
+        if (!isDragging()) o.has_mouse = !is_covered and (!i.is_over or !ours);
+        return o.has_mouse;
+    }
+
+    pub fn draws(o: *OtherUi, is_under_mouse: bool) void {
+        const i = o.input;
+        {
+            i.others_lock.lock();
+            defer i.others_lock.unlock();
+            o.has_drawn = true;
+            o.is_after = i.presenting.load(.acquire);
+            o.is_under_mouse = is_under_mouse;
+            // One that draws after ours has it under already
+            if (i.is_over or o.is_after or i.is_drawn) return;
+            i.is_drawn = true;
+        }
+        o.drawOurs();
+    }
+
+    pub fn drawn(o: *OtherUi) void {
+        const i = o.input;
+        {
+            i.others_lock.lock();
+            defer i.others_lock.unlock();
+            if (!i.is_owed) return;
+            for (i.others.items) |x| if (x.is_awaited and !x.has_drawn) return;
+            i.is_owed = false;
+        }
+        o.drawOurs();
+    }
+
+    fn drawOurs(o: *OtherUi) void {
+        const g = &o.thing.things.display.graphics;
+        g.lockRender();
+        defer g.unlockRender();
+        if (o.input.built) |b| b.draw(b.ctx);
+    }
+
+    pub fn drop(o: *OtherUi) void {
+        o.thing.drop();
+    }
+
+    fn end(t: *Things.Thing) void {
+        const o = t.as(OtherUi);
+        const i = o.input;
+        i.others_lock.lock();
+        defer i.others_lock.unlock();
+        _ = i.others.orderedRemove(std.mem.indexOfScalar(*OtherUi, i.others.items, o).?);
+    }
+
+    fn destroy(t: *Things.Thing) void {
+        const o = t.as(OtherUi);
+        o.input.a.destroy(o);
+    }
+};
+
 /// The newest's, or the game's own without one. Under `lock`.
 fn settleRumble(i: *Input, pad: u8) void {
     var newest: ?lib.Sender.Vibration = null;
@@ -1154,6 +1365,10 @@ pub const Api = opaque {
 
     pub fn withholdPads(x: *Api) Skry.Owned {
         return .from(x.of().pads_withheld.say(x.things(), true) catch return .none);
+    }
+
+    pub fn otherHasMouse(x: *Api) bool {
+        return x.of().other_has_mouse.load(.acquire);
     }
 
     pub fn isTyping(x: *Api) bool {
