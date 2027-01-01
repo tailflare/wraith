@@ -42,13 +42,18 @@ fn run(a: std.mem.Allocator, io: std.Io, exe: []const u8, args: []const [:0]cons
     const argv = try a.alloc([]const u8, args.len + 1);
     argv[0] = exe;
     for (args, argv[1..]) |arg, *to| to.* = arg;
-    // Ctrl+C reaches both, so let the real one handle it
-    _ = Console.SetConsoleCtrlHandler(null, os.sys.of(true));
+    // Ctrl+C reaches both, and the child handles it. It'd inherit a null handler and ignore it
+    _ = Console.SetConsoleCtrlHandler(pressed, os.sys.of(true));
     var child = try std.process.spawn(io, .{ .argv = argv });
     return switch (try child.wait(io)) {
         .exited => |code| code,
         else => 1,
     };
+}
+
+/// Stops Ctrl+C and Ctrl+Break from ending this.
+fn pressed(key: u32) callconv(.winapi) os.sys.Win32.Foundation.BOOL {
+    return os.sys.of(key == Console.CTRL_C_EVENT or key == Console.CTRL_BREAK_EVENT);
 }
 
 const tests = struct {
