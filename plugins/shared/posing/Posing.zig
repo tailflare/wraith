@@ -1,4 +1,4 @@
-//! The tabs of Details that pose and animate what's selected: its bones, IK, blend shapes and animations. Tool's thread only.
+//! The tabs of Details that pose and animate what's selected: its bones with their IK, blend shapes and animations. Tool's thread only.
 
 const std = @import("std");
 const Animations = @import("Animations.zig");
@@ -16,10 +16,13 @@ const skry = @import("wraith").skry;
 
 const Posing = @This();
 
-pub const Tab = enum(u32) { bones, ik, shapes, animations };
+pub const Tab = enum(u32) { bones, shapes, animations };
 
-/// In `Tab`'s order.
-pub const titles = [_]skry.String{ .from("Bones"), .from("IK"), .from("Shapes"), .from("Animations") };
+/// In the order of `Tab`.
+pub const titles = [_]skry.String{ .from("Bones"), .from("Shapes"), .from("Animations") };
+
+/// The most of the panel IK takes before it scrolls.
+const ik_height = 300;
 
 common: *Common,
 selection: W.Selection,
@@ -30,7 +33,6 @@ ik: Ik,
 shapes: Shapes,
 animations: Animations,
 
-/// The one shown, if any is.
 tab: ?Tab = null,
 
 pub fn init(common: *Common, marks: *Marks, steps: *Steps) Posing {
@@ -45,7 +47,6 @@ pub fn deinit(p: *Posing) void {
     p.animations.deinit();
 }
 
-/// Whether there's anything to pose in what's selected.
 pub fn hasAny(p: *const Posing) bool {
     const scene = p.common.api.scene();
     const v = scene.view();
@@ -61,17 +62,17 @@ pub fn leave(p: *Posing) void {
     p.marks.light(null);
 }
 
-/// Changes as the shown tab has to be built again, for what isn't live in it. Each frame it's seen.
+/// Changes when the shown tab needs a rebuild. Call each frame it's shown.
 pub fn changes(p: *Posing) u64 {
     const tab = p.tab orelse return 0;
     return switch (tab) {
-        .bones => p.bones.changes(),
+        .bones => p.bones.changes() *% 2 +% @intFromBool(p.hasIk()),
         .animations => p.animations.changes(),
-        .ik, .shapes => 0,
+        .shapes => 0,
     };
 }
 
-/// What the bones that are picked are changed by, or empty lines without any. It updates by itself.
+/// The picked bones' edits, or empty lines without any. Updates by itself.
 pub fn numbers(p: *Posing, ui: Ui.View) void {
     const x = BoneNumbers.create(p) catch return;
     ui.live(1, .owned(x, BoneNumbers.build, BoneNumbers.drop));
@@ -80,9 +81,16 @@ pub fn numbers(p: *Posing, ui: Ui.View) void {
 pub fn build(p: *Posing, tab: Tab, ui: Ui.View) void {
     p.tab = tab;
     switch (tab) {
-        .bones => p.bones.build(ui.with(.{ .key = .from("bones"), .spacing = 8 }).column()),
-        .ik => ui.with(.{ .key = .from("ik") }).scroll(0).live(1, .init(&p.ik, Ik.build)),
-        .shapes => ui.with(.{ .key = .from("shapes") }).scroll(0).live(1, .init(&p.shapes, Shapes.build)),
+        .bones => {
+            const in = ui.with(.{ .key = .from("bones"), .spacing = 8 }).column();
+            p.bones.build(in);
+            if (p.hasIk()) in.with(.{ .key = .from("ik"), .folded = true }).section("IK").scroll(ik_height).live(1, .init(&p.ik, Ik.build));
+        },
+        .shapes => ui.with(.{ .key = .from("shapes") }).live(1, .init(&p.shapes, Shapes.build)),
         .animations => p.animations.build(ui.with(.{ .key = .from("animations") }).scroll(0)),
     }
+}
+
+fn hasIk(p: *const Posing) bool {
+    return p.common.api.scene().components(W.SkeletonOverride).applied() == .yes;
 }

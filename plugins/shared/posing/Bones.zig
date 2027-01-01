@@ -77,8 +77,8 @@ fn gather(b: *Bones) !void {
     b.under = &.{};
     b.chosen = &.{};
     b.lit = &.{};
-    const picks = b.selection.all();
     const a = b.arena.allocator();
+    const picks = try a.dupe(W.Pick, b.selection.all());
     const scene = b.api.scene();
     const v = scene.view();
     if (v.table == null) return;

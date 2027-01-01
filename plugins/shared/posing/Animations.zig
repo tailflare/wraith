@@ -1,4 +1,4 @@
-//! The game's animations on the selected: a row for each slot with what plays in it, and a search for what to play. Tool's thread only.
+//! The selection's animations: a row per slot, and a search for what to play. Tool's thread only.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -14,28 +14,27 @@ const Animations = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Where a clip's file is opened.
+/// Opens a clip's file.
 tool: W.Tool,
 
 selection: W.Selection,
 steps: *Steps,
 
-/// Made as it's first opened.
 chooser: W.Chooser = .none,
 
-/// The clips' icons, by asset number and 1.
+/// The clips' icons, by asset number plus 1.
 pictures: W.PictureCache = .none,
 
-/// What the search is open for.
+/// The slot the search is open for.
 target: ?Target = null,
 
-/// Which of a clip's names was picked, by its `keyOf`.
+/// The picked one of a clip's names, by its `keyOf`.
 named: std.hash_map.Auto(W.PartId, u64) = .empty,
 
 /// Times are in frames, not seconds.
 in_frames: bool,
 
-/// Slots the player added, shown with nothing in them.
+/// Empty slots the player added.
 added: std.ArrayList(Place) = .empty,
 
 /// Holds what the last build showed.
@@ -56,10 +55,9 @@ const Row = struct {
     name: []const u8,
     play: ?W.AnimationPlay = null,
 
-    /// What it plays.
     clip: Clip = .{},
 
-    /// It has played to its end, and doesn't loop.
+    /// Played to its end, and doesn't loop.
     is_over: bool = false,
 };
 
@@ -68,21 +66,21 @@ const Clip = struct {
     length: f64 = 0,
     picture: u64 = 0,
 
-    /// Its file's `Asset.number`, if it's there.
+    /// Its file's `Asset.number`, if found.
     file: ?u32 = null,
 
     /// Frames a second.
     rate: f64 = 30,
 
-    /// What's rounded off a time, in frames.
+    /// Rounding error in a time, in frames.
     const slack = 0.001;
 
-    /// The frame that's shown at `at` seconds.
+    /// The frame shown at `at` seconds.
     fn frameAt(clip: *const Clip, at: f64) f64 {
         return @floor(at * clip.rate + slack);
     }
 
-    /// Where the frame after or before the one at `at` seconds starts, up to its ends.
+    /// The start of the next or previous frame, within the clip.
     fn beside(clip: *const Clip, at: f64, is_next: bool) f64 {
         const to = if (is_next) clip.frameAt(at) + 1 else @ceil(at * clip.rate - slack) - 1;
         return std.math.clamp(to / clip.rate, 0, clip.length);
@@ -92,13 +90,12 @@ const Clip = struct {
 const Target = struct {
     place: Place,
 
-    /// What it played as the search opened.
+    /// What played when the search opened.
     before: ?W.AnimationPlay,
 
-    /// The clip it plays now.
     clip: ?W.PartId,
 
-    /// The clip of each of its items, by their `keyOf`.
+    /// Each item's clip, by `keyOf`.
     clips: std.hash_map.Auto(u64, W.PartId),
 };
 
@@ -117,7 +114,7 @@ pub fn deinit(x: *Animations) void {
     x.arena.deinit();
 }
 
-/// Closes the search, keeping what's picked.
+/// Closes the search, leaving the picked clip playing.
 pub fn leave(x: *Animations) void {
     if (x.chooser.table != null) x.chooser.close();
     x.forget();
@@ -128,7 +125,7 @@ fn forget(x: *Animations) void {
     x.target = null;
 }
 
-/// Changes with what's shown, but for how far each has played. Each frame.
+/// Changes with what's shown, except the time played. Each frame.
 pub fn changes(x: *const Animations) u64 {
     var h: std.hash.Wyhash = .init(0);
     const scene = x.api.scene();
@@ -199,7 +196,7 @@ fn describe(x: *Animations, in: Ui.View) !void {
     if (count == 0) ui.with(.{ .tone = .quiet }).text(if (x.selection.all().len == 0) "Nothing selected." else "No animations.");
 }
 
-/// A row for each slot that's always shown, played in or added.
+/// A row for each slot that's always shown, playing or added.
 fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.EntityId, clips: []const W.AnimationClip, slots: []const W.AnimationSlot, plays: []const W.AnimationPlay) !void {
     const a = x.arena.allocator();
     const counts = try a.alloc(usize, slots.len);
@@ -215,7 +212,7 @@ fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.
         for (slots, counts) |slot, *n| if (slot.id == id) {
             n.* += 1;
             break;
-        };
+        }
     }
     const first = x.rows.items.len;
     if (slots.len == 0 or anywhere > 0) _ = try x.rowOf(.{ .entity = entity, .slot = null }, "Whole body", clips, plays);
@@ -249,7 +246,6 @@ fn shown(x: *Animations, ui: Ui.View, scene: W.Scene, v: W.SceneView, entity: W.
     for (left.items, left_counts.items) |row, n| menu.with(.{ .key = .from(row.name) }).command(try std.fmt.allocPrint(a, "{s} ({d})", .{ row.name, n }), &.{}, .init(row, add));
 }
 
-/// Added to `rows`.
 fn rowOf(x: *Animations, place: Place, name: []const u8, clips: []const W.AnimationClip, plays: []const W.AnimationPlay) !*Row {
     const a = x.arena.allocator();
     const row = try a.create(Row);
@@ -272,22 +268,22 @@ fn isAdded(x: *const Animations, place: Place) bool {
     } else false;
 }
 
-/// By the name that was picked, if it has several.
+/// By the picked name, if it has several.
 fn indexOf(x: *const Animations, clips: []const W.AnimationClip, id: W.PartId) ?usize {
     return placeOf(clips, id, x.named.get(id));
 }
 
-/// By any name, if it hasn't that one.
+/// By any name, if it lacks that one.
 fn placeOf(clips: []const W.AnimationClip, id: W.PartId, name: ?u64) ?usize {
     var first: ?usize = null;
     for (clips, 0..) |*clip, i| if (clip.id == id) {
         if (name == null or keyOf(clip) == name) return i;
         first = first orelse i;
-    };
+    }
     return first;
 }
 
-/// Of its clip and its name, as a clip can have several. It's the same however the game's list changes.
+/// By clip and name, as a clip can have several. Stays the same as the game's list changes.
 fn keyOf(clip: *const W.AnimationClip) u64 {
     var h: std.hash.Wyhash = .init(@backingInt(clip.id));
     h.update(clip.name.slice());
@@ -310,7 +306,7 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
     const number = if (at) |i| if (clips[i].number.get()) |number| try std.fmt.allocPrint(a, "{d}", .{number}) else "" else "";
     var tip: std.ArrayList(u8) = .empty;
     if (at) |i| {
-        // It may be cut in the button
+        // The button may cut it off
         try tip.appendSlice(a, label);
         if (clips[i].file.len > 0) try tip.print(a, "\n{s}", .{clips[i].file.slice()});
     }
@@ -342,7 +338,7 @@ fn slotRow(x: *Animations, ui: Ui.View, row: *Row, clips: []const W.AnimationCli
     }
 }
 
-/// How far it's played, each frame.
+/// Each frame.
 fn time(row: *Row, ui: Ui.View) void {
     const p = row.play orelse return;
     var buffer: [64]u8 = undefined;
@@ -400,7 +396,7 @@ fn isOpen(x: *const Animations) bool {
     return x.chooser.table != null and x.chooser.isOpen();
 }
 
-/// Closes it if it's open for this one.
+/// Or closes it if it's open for this row.
 fn search(row: *Row) void {
     const x = row.of;
     if (x.target) |t| if (x.isOpen() and std.meta.eql(t.place, row.place)) return x.leave();
@@ -452,7 +448,7 @@ fn picked(x: *Animations, to: ?u64) void {
     t.clip = clip;
 }
 
-/// From its start, as what's in the slot plays. `was` is that one's clip, and `name` the `keyOf` the one that's picked.
+/// From its start, with the slot's current settings. `was` is the slot's clip, and `name` the picked one's `keyOf`.
 fn playClip(x: *Animations, place: Place, was: ?W.PartId, clip: W.PartId, name: u64) void {
     x.named.put(x.a, clip, name) catch {};
     const now = x.playIn(place, was);
@@ -467,7 +463,7 @@ fn playClip(x: *Animations, place: Place, was: ?W.PartId, clip: W.PartId, name: 
     }, "Play animation");
 }
 
-/// The one with a typed number, in its own slot if it doesn't play in this one.
+/// By a typed number, in its own slot if this one can't play it.
 fn playNumber(row: *Row, text: []const u8) void {
     const x = row.of;
     const typed = std.mem.trim(u8, text, " \t#");
@@ -503,8 +499,6 @@ fn add(row: *Row) void {
     search(row);
 }
 
-// One slot's
-
 fn toggle(row: *Row) void {
     const x = row.of;
     var p = x.playIn(row.place, row.clip.id) orelse return;
@@ -514,7 +508,7 @@ fn toggle(row: *Row) void {
     x.put(row.place, row.clip.id, p, if (p.since.get() == null) "Pause animation" else "Play animation");
 }
 
-/// From where it's played to.
+/// At the time it has reached.
 fn pause(x: *Animations, entity: W.EntityId, p: *W.AnimationPlay, on: bool) void {
     p.at = x.api.scene().played(entity, p.*);
     p.since = if (on) .none else .from(x.api.time().now(entity, p.source));
@@ -529,7 +523,7 @@ fn seek(row: *Row, to: f64) void {
     var p = x.playIn(row.place, row.clip.id) orelse return;
     x.pause(row.place.entity, &p, p.since.get() == null);
     p.at = to;
-    // It's shown there before the next build
+    // Shown before the next build
     row.play = p;
     x.put(row.place, row.clip.id, p, "Animation time");
 }
@@ -581,7 +575,7 @@ fn setReal(row: *Row) void {
     x.put(row.place, row.clip.id, p, "Animation clock");
 }
 
-/// Which plays in a slot. Without its own, a play goes in its clip's, so `clip` is what the slot plays.
+/// A play without a slot uses its clip's, so `clip` is what this slot plays.
 fn find(plays: []const W.AnimationPlay, place: Place, clip: ?W.PartId) ?usize {
     return for (plays, 0..) |p, i| {
         if (p.slot.get()) |slot| {
@@ -599,7 +593,7 @@ fn playIn(x: *Animations, place: Place, clip: ?W.PartId) ?W.AnimationPlay {
     return plays[find(plays, place, clip) orelse return null];
 }
 
-/// Plays `p` in place of what's in the slot, or the game's for null.
+/// Null gives the slot back to the game.
 fn put(x: *Animations, place: Place, clip: ?W.PartId, p: ?W.AnimationPlay, title: []const u8) void {
     var plays = x.copyOf(place.entity) catch return;
     defer plays.deinit(x.a);
@@ -609,7 +603,7 @@ fn put(x: *Animations, place: Place, clip: ?W.PartId, p: ?W.AnimationPlay, title
     x.set(place.entity, plays.items, title);
 }
 
-/// The caller's to free.
+/// The caller frees it.
 fn copyOf(x: *Animations, entity: W.EntityId) !std.ArrayList(W.AnimationPlay) {
     const scene = x.api.scene();
     const v = scene.view();
@@ -629,7 +623,7 @@ fn set(x: *Animations, entity: W.EntityId, plays: []const W.AnimationPlay, title
     x.steps.did(title);
 }
 
-/// Every slot's at once.
+/// Every slot at once.
 const All = struct {
     of: *Animations,
     entity: W.EntityId,
@@ -681,7 +675,7 @@ const tests = struct {
         const name = keyOf(&second);
         try testing.expectEqual(2, placeOf(&.{ clip(1, "First"), clip(2, "Other"), second }, second.id, name));
         try testing.expectEqual(3, placeOf(&.{ clip(3, "New"), clip(1, "First"), clip(2, "Other"), second }, second.id, name));
-        // That name's gone
+        // That name is gone
         try testing.expectEqual(1, placeOf(&.{ clip(2, "Other"), clip(1, "First") }, second.id, name));
         try testing.expectEqual(null, placeOf(&.{clip(2, "Other")}, second.id, name));
     }
@@ -697,7 +691,7 @@ const tests = struct {
         try testing.expectEqual(clip.length, clip.beside(at, true));
         at = clip.beside(at, false);
         try testing.expectEqual(57, clip.frameAt(at));
-        // Between two, it's either
+        // Between two frames
         try testing.expectEqual(12, clip.frameAt(12.5 / 30.0));
         try testing.expectApproxEqAbs(12.0 / 30.0, clip.beside(12.5 / 30.0, false), 1e-9);
         try testing.expectApproxEqAbs(13.0 / 30.0, clip.beside(12.5 / 30.0, true), 1e-9);

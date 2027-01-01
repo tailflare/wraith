@@ -1,4 +1,4 @@
-//! Lays out a panel. Each place is given its width, and returns its height.
+//! Each node is given its width and returns its height.
 
 const std = @import("std");
 const controls = @import("controls.zig");
@@ -16,27 +16,27 @@ const Layout = @This();
 /// Either end of a toolbar.
 const tool_edge = 8;
 
-/// The gap between floating content and the edges.
+/// From floating content to the edges.
 const over_edge = 5;
 
 const over_gap = 8;
 
-/// The least height for something that scrolls in the remaining space.
+/// Minimum for what scrolls in the space left.
 const least_lines = 120;
 
-/// The least size of each part of a split, if there's space.
+/// Minimum for each part of a split, if there's space.
 const least_part = 80;
 
 /// Likewise across.
 const least_side = 120;
 
-/// A table's at least as high as this many rows, if it has them.
+/// Minimum height of a table, if it has them.
 const least_rows = 4;
 
 l: *Laid,
 w: *const Widgets,
 
-/// As wide as it would like to be.
+/// The width it wants.
 pub fn natural(x: *const Layout, n: *const Node) f32 {
     if (n.width > 0) return n.width;
     if (n.header) switch (n.what) {
@@ -101,7 +101,7 @@ fn buttonWidth(w: *const Widgets, n: *const Node, label: []const u8) f32 {
     return if (n.size == .small) w.filterWidth(false, label) else w.buttonWidth(n.size == .big, looks.kind(n), label);
 }
 
-/// The width it needs before wrapping to the next line.
+/// Before wrapping to the next line.
 fn needs(x: *const Layout, n: *const Node) f32 {
     return if ((n.what == .field or n.what == .search) and n.width == 0) Widgets.least_field_w else x.natural(n);
 }
@@ -113,7 +113,7 @@ fn widest(x: *const Layout, n: *const Node) f32 {
     return most;
 }
 
-/// Places the contents of `n`, `wide` wide. Returns the height.
+/// Its contents, `all` wide. Returns the height.
 pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
     const edge = edgeOf(n);
     const wide = @max(all - 2 * edge, 1);
@@ -149,7 +149,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         // With nothing in it there's no bar
         .toolbar => if (Tree.laid(n.first) == null) 0 else toolbar: {
             const high = x.flow(n, @max(wide - 2 * tool_edge, 1));
-            // More lines of them make it higher by as much
+            // Higher by any extra lines
             const all_h = Toolbar.along_h + @max(high - Toolbar.tool_h, 0);
             var it = Tree.laid(n.first);
             while (it) |child| : (it = Tree.laid(child.next)) {
@@ -171,7 +171,8 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
         .flow => @max(x.flow(n, wide), x.put(n, 0, 0)),
         .column, .card, .box, .over => x.down(n, 0, 0, wide),
         .scroll => |most| scroll: {
-            n.content = x.down(n, 0, 0, wide - looks.bar);
+            // Rounded up, as ImGui cuts off part pixels
+            n.content = @ceil(x.down(n, 0, 0, wide - looks.bar));
             if (n.content < most and anyFills(n.first)) {
                 share(n, most);
                 n.content = most;
@@ -226,7 +227,7 @@ pub fn place(x: *const Layout, n: *Node, all: f32) f32 {
     return high + 2 * edge;
 }
 
-/// For a list or finder, with `edge` on each side of its rows.
+/// For lists and finders, with `edge` on each side.
 fn rowsIn(x: *const Layout, v: anytype, edge: f32, wide: f32) void {
     const part = v.part orelse return;
     var i = v.span.from;
@@ -241,7 +242,7 @@ fn rowsIn(x: *const Layout, v: anytype, edge: f32, wide: f32) void {
     }
 }
 
-/// Joins a big main button to the menu right beside it.
+/// A big main button and the menu beside it.
 fn join(n: *Node) void {
     if (n.spacing > 2) return;
     var it = Tree.laid(n.first);
@@ -253,7 +254,7 @@ fn join(n: *Node) void {
     }
 }
 
-/// Places a section's title and what's beside it. Returns the height.
+/// A section's title and corner. Returns the height.
 fn titled(x: *const Layout, n: *Node, wide: f32) f32 {
     const least = if (n.size == .small) x.rowHeight(n) else Widgets.section_h;
     const corner = n.corner orelse return least;
@@ -266,7 +267,6 @@ fn titled(x: *const Layout, n: *Node, wide: f32) f32 {
     return high;
 }
 
-/// Places floating content in the corners of `n`.
 pub fn placeOver(x: *const Layout, n: *const Node) void {
     var it = n.over;
     while (it) |one| : (it = one.next) if (one.what == .over) {
@@ -279,10 +279,10 @@ pub fn placeOver(x: *const Layout, n: *const Node) void {
             .w = wide,
             .h = high,
         };
-    };
+    }
 }
 
-/// The width its contents want, side by side.
+/// Side by side.
 pub fn total(x: *const Layout, n: *const Node) f32 {
     var out: f32 = 0;
     var it = Tree.laid(n.first);
@@ -294,7 +294,7 @@ fn rowHeight(_: *const Layout, n: *const Node) f32 {
     return if (n.tool) Toolbar.tool_h else Widgets.control_h;
 }
 
-/// Moves a line's contents `left` across and centers them in `high`, which it returns.
+/// `left` across and centered in `high`, which it returns.
 fn centred(_: *const Layout, first: ?*Node, left: f32, top: f32, high: f32) f32 {
     var it = Tree.laid(first);
     while (it) |child| : (it = Tree.laid(child.next)) {
@@ -304,7 +304,7 @@ fn centred(_: *const Layout, first: ?*Node, left: f32, top: f32, high: f32) f32 
     return high;
 }
 
-/// Gives the unused height `more` to whatever fills `n`.
+/// To whatever fills `n`.
 pub fn stretch(n: *Node, more: f32) void {
     n.at.h += more;
     const in = switch (n.what) {
@@ -317,7 +317,7 @@ pub fn stretch(n: *Node, more: f32) void {
                 const top = edgeOf(n);
                 stretch(child, n.at.h - 2 * top - child.at.h);
                 child.at.y = top;
-            };
+            }
             return;
         },
         else => return,
@@ -325,7 +325,7 @@ pub fn stretch(n: *Node, more: f32) void {
     share(in, n.at.h);
 }
 
-/// Makes what fills `in` as tall as it can be, for all of it to be `high`.
+/// Stretches what fills `in`, for it to be `high`.
 fn share(in: *Node, high: f32) void {
     var count: f32 = 0;
     var low: f32 = 0;
@@ -334,7 +334,7 @@ fn share(in: *Node, high: f32) void {
         count += if (fills(child)) 1 else 0;
         low = child.at.bottom() + edgeOf(in);
     }
-    // What's put exactly somewhere can go lower than the rest, which still have all of it
+    // Things placed by `With.at` can go lower than the rest
     const each = @floor(@max(high - low, 0) / @max(count, 1));
     var lower: f32 = 0;
     it = Tree.laid(in.first);
@@ -346,7 +346,7 @@ fn share(in: *Node, high: f32) void {
     }
 }
 
-/// Splits `high` between the two sides, or gives each all of it if they're side by side.
+/// Or gives each all of it, side by side.
 fn divide(n: *Node, high: f32) void {
     if (n.what.split.beside) {
         var it = Tree.laid(n.first);
@@ -362,7 +362,7 @@ fn divide(n: *Node, high: f32) void {
     stretch(second, room - top - second.at.h);
 }
 
-/// How high it'd be with all of it seen.
+/// Without scrolling.
 fn whole(n: *const Node) f32 {
     const in = switch (n.what) {
         .table => |*v| return if (v.keys.len > 0) Table.height(tables.sizeOf(n, v), v.keys.len) else std.math.inf(f32),
@@ -377,7 +377,6 @@ fn whole(n: *const Node) f32 {
     return out;
 }
 
-/// It has something that takes what height there is.
 pub fn fills(n: *const Node) bool {
     return switch (n.what) {
         .table, .lines, .split => true,
@@ -398,7 +397,6 @@ fn anyFills(first: ?*Node) bool {
     return false;
 }
 
-/// The margin around its contents.
 fn edgeOf(n: *const Node) f32 {
     return switch (n.what) {
         .card, .box => n.padding + looks.card_edge,
@@ -427,7 +425,7 @@ pub fn down(x: *const Layout, n: *Node, left: f32, top: f32, wide: f32) f32 {
     return @max(y, x.put(n, left, top));
 }
 
-/// Puts what `With.at` places exactly there in `n`, from `left` and `top`. Returns how far down it goes.
+/// Contents with `With.at`. Returns how far down they go.
 fn put(x: *const Layout, n: *Node, left: f32, top: f32) f32 {
     var low: f32 = 0;
     var it = n.first;
@@ -444,7 +442,7 @@ fn put(x: *const Layout, n: *Node, left: f32, top: f32) f32 {
     return low;
 }
 
-/// Lines of them, as many on each as fit.
+/// As many on a line as fit.
 fn flow(x: *const Layout, n: *Node, wide: f32) f32 {
     var y: f32 = 0;
     var first = Tree.laid(n.first);
@@ -462,10 +460,10 @@ fn flow(x: *const Layout, n: *Node, wide: f32) f32 {
     return y;
 }
 
-/// How narrow missing space makes anything.
+/// The narrowest without space.
 const least_w = 20;
 
-/// Lays out items `first` to `end` on one line of `in`. Extra space goes to those that grow. Missing space comes from what may be cut first, then the rest that shrink.
+/// Puts `first` to `end` on a line. Nodes that grow share extra space. Without enough, nodes with `cut` shrink first.
 pub fn across(x: *const Layout, in: *const Node, first: ?*Node, end: ?*Node, top: f32, wide: f32) f32 {
     var left = wide + in.spacing;
     var grow: f32 = 0;
@@ -515,7 +513,7 @@ fn shrinks(n: *const Node) bool {
     };
 }
 
-/// Centers a line's contents, except cards, which stretch, and some that stay at the top.
+/// Except cards, which stretch, and nodes with `top`.
 fn middle(first: ?*Node, end: ?*Node, top: f32, high: f32) void {
     var it = Tree.laid(first);
     while (it != end) : (it = Tree.laid(it.?.next)) {
@@ -554,5 +552,5 @@ fn level(first: ?*Node, end: ?*Node, high: f32) void {
     var it = first;
     while (it != end) : (it = it.?.next) if (it.?.what == .card or it.?.what == .box) {
         it.?.at.h = high;
-    };
+    }
 }

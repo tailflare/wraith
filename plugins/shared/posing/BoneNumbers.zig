@@ -16,7 +16,6 @@ picks: []const W.Pick,
 /// The editable values, as last shown.
 things: std.ArrayList(Thing) = .empty,
 
-/// For one build.
 arena: std.heap.ArenaAllocator,
 
 const Thing = struct {
@@ -26,10 +25,10 @@ const Thing = struct {
 
     at: W.Transform,
 
-    /// What ends at the bone and says where it is.
+    /// The chain that ends at the bone and sets where it is.
     chain: ?W.IkChain = null,
 
-    /// What it is without edits, or null if `field` has none to undo.
+    /// Without edits, or null if `field` can't be reset.
     fn usual(x: *const Thing, field: Field) ?W.Transform {
         return if (x.isChains(field)) null else .{ .position = .zero, .rotation = .identity, .scale = .one };
     }
@@ -89,7 +88,7 @@ fn lines(x: *BoneNumbers, ui: Ui.View) !void {
 fn look(x: *BoneNumbers, scene: W.Scene, v: W.SceneView) !void {
     x.things.clearRetainingCapacity();
     for (try pose.heldOf(x.arena.allocator(), scene, v, x.picks)) |*held| {
-        // A whole one of several has no one value
+        // A model or several bones have no single value
         if (held.bones.len != 1) continue;
         const id = pose.bonesOf(scene, v, held.entity)[held.bones[0]].id;
         const edits = pose.editsOf(scene, v, held.entity);
@@ -108,7 +107,7 @@ fn look(x: *BoneNumbers, scene: W.Scene, v: W.SceneView) !void {
     }
 }
 
-/// Whether any isn't where it is without edits.
+/// Any isn't where it is without edits.
 fn isChanged(x: *const BoneNumbers, field: Field) bool {
     for (x.things.items) |*one| {
         const usual = one.usual(field) orelse continue;
@@ -124,7 +123,7 @@ fn isChanged(x: *const BoneNumbers, field: Field) bool {
 fn toUsual(x: *BoneNumbers, comptime field: Field) void {
     for (x.things.items) |*one| if (one.usual(field)) |usual| {
         @field(one.at, @tagName(field)) = @field(usual, @tagName(field));
-    };
+    }
 }
 
 fn sets(comptime field: Field) fn (*BoneNumbers, []const @FieldType(W.Transform, @tagName(field))) void {
@@ -146,7 +145,7 @@ fn putsBack(comptime field: Field) fn (*BoneNumbers) void {
     }.putBack;
 }
 
-/// Their `field`, of only those with edits for `edited_only`.
+/// With `edited_only`, only those with edits.
 fn write(x: *BoneNumbers, field: Field, edited_only: bool) void {
     x.change(field, edited_only) catch |err| return std.log.warn("can't change it: {t}", .{err});
     x.of.steps.did(switch (field) {
@@ -173,6 +172,6 @@ fn change(x: *BoneNumbers, field: Field, edited_only: bool) !void {
             .scale => one.edit.scale = .from(one.at.scale),
         }
         try edits.append(a, .{ .entity = one.entity, .to = .{ .bone = one.edit } });
-    };
+    }
     try pose.write(a, scene, edits.items);
 }

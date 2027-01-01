@@ -37,7 +37,7 @@ const Chained = struct {
     name: []const u8,
     alias: ?[]const u8,
 
-    /// How many bones it can have.
+    /// The most bones it can have.
     most: u32,
 
     chain: W.IkChain,
@@ -91,7 +91,7 @@ fn gather(x: *Ik) !void {
     const v = scene.view();
     if (v.table == null) return;
     defer v.drop();
-    const picks = x.selection.all();
+    const picks = try a.dupe(W.Pick, x.selection.all());
     var all: std.ArrayList(Chained) = .empty;
     var bare: std.ArrayList(Bare) = .empty;
     for (picks, 0..) |pick, n| {
@@ -103,7 +103,7 @@ fn gather(x: *Ik) !void {
         if (!is_again) for (chains) |*c| {
             const i = pose.indexOf(bones, c.tip) orelse continue;
             try all.append(a, .{ .of = x, .entity = pick.entity, .name = try a.dupe(u8, bones[i].name.slice()), .alias = try names.aliasOf(a, x.api, W.BoneNames, bones[i].name.slice()), .most = pose.depthOf(bones, i), .chain = c.* });
-        };
+        }
         const id = pick.part.get() orelse continue;
         if (pose.chainAt(chains, id) != null) continue;
         const most = pose.depthOf(bones, pose.indexOf(bones, id) orelse continue);
@@ -116,18 +116,13 @@ fn gather(x: *Ik) !void {
         if (pick.entity != one.entity or pick.part.get() != one.chain.tip) continue;
         try chosen.append(a, one);
         break;
-    };
+    }
     x.chosen = chosen.items;
 }
 
 fn describe(x: *Ik, in: Ui.View) !void {
     try x.gather();
     const ui = in.with(.{ .spacing = 6 }).column();
-    switch (x.api.scene().components(W.SkeletonOverride).applied()) {
-        .yes => {},
-        .unneeded => return ui.with(.{ .tone = .quiet }).text("This game has nothing to pose."),
-        else => return ui.with(.{ .tone = .quiet }).text("Posing isn't supported in this game."),
-    }
     if (x.all.len == 0) ui.with(.{ .tone = .quiet }).text("No IK yet. Add some to pose a limb by dragging its end.");
     if (x.all.len > 0) try x.chainTable(ui);
     if (x.bare.len > 0) {
@@ -139,7 +134,7 @@ fn describe(x: *Ik, in: Ui.View) !void {
     if (x.chosen.len > 0) try x.settings(ui);
 }
 
-/// Every chain. The selected ones are those whose tips are.
+/// A chain is selected if its tip is.
 fn chainTable(x: *Ik, ui: Ui.View) !void {
     const a = x.arena.allocator();
     const keys = try a.alloc(u64, x.all.len);
@@ -163,9 +158,8 @@ fn chainRow(x: *Ik, ui: Ui.View, i: u64) void {
     in.with(.{ .tone = .soft }).text(solverOf(one.chain.solver).title);
 }
 
-/// Selects their tips.
 fn choose(x: *Ik, keys: []const u64) void {
-    // Otherwise it'd have no character to show the IK of
+    // Otherwise no character is selected to show the IK of
     if (keys.len == 0) return;
     const picks = x.arena.allocator().alloc(W.Pick, keys.len) catch return;
     for (picks, keys) |*pick, key| {
@@ -176,7 +170,7 @@ fn choose(x: *Ik, keys: []const u64) void {
     x.selection.set(@as([]const W.Pick, picks));
 }
 
-/// What all of `chosen` do. A change is for all of them.
+/// For all of `chosen`.
 fn settings(x: *Ik, ui: Ui.View) !void {
     const a = x.arena.allocator();
     const first = &x.chosen[0].chain;
@@ -307,7 +301,7 @@ const Place = struct {
         return .z;
     }
 
-    /// `c` as it starts with `solver`, with its target where the tip is, so nothing moves.
+    /// Sets `c` up for `solver`, with its target at the tip so nothing moves.
     fn start(p: *const Place, c: *W.IkChain, solver: *const Solver) void {
         const undo = p.baseIn(c.space).inverse() orelse return;
         const here = p.worlds[p.at];
@@ -316,7 +310,7 @@ const Place = struct {
         c.pole = .none;
         if (solver.is == .twoBone) if (p.bend()) |at| {
             c.pole = .from(undo.transformPoint(at));
-        };
+        }
         if (solver.is != .lookAt) return;
         c.axis = p.aim();
         const ahead = here.transformDir(wayOf(c.axis)).normalize();
@@ -324,7 +318,7 @@ const Place = struct {
     }
 };
 
-/// At right angles to `way`, which is 1 long.
+/// At right angles to `way`, which has length 1.
 fn beside(way: Vec3d) Vec3d {
     return (if (@abs(way.x) < 0.9) Vec3d.unit_x else Vec3d.unit_y).cross(way).normalize();
 }
@@ -377,7 +371,6 @@ fn setEnabled(one: *Chained, on: bool) void {
     one.of.saveOnly(&.{one});
 }
 
-/// What `chosen` are now.
 fn save(x: *Ik) void {
     x.saveOnly(x.chosen);
 }
@@ -393,7 +386,7 @@ fn write(x: *Ik, chains: []const *Chained) !void {
     try pose.write(x.a, x.api.scene(), edits);
 }
 
-/// Changes each of `chosen` by where it is now.
+/// `by` gets where each is now.
 fn change(x: *Ik, context: anytype, comptime by: fn (@TypeOf(context), *const Place, *Chained) void) void {
     {
         const v = x.api.scene().view();
@@ -415,7 +408,7 @@ fn setSolver(x: *Ik, to: i64) void {
             const target = c.target;
             const was = c.solver;
             p.start(c, solver);
-            // What got to its target still does
+            // The tip still reaches the target
             if (was != .lookAt and solver.is != .lookAt) c.target = target;
             if (solver.least == solver.usual or c.bones < solver.least) c.bones = solver.usual;
             c.bones = @min(c.bones, one.most);
@@ -515,7 +508,6 @@ fn endOne(x: *Ik, one: *const Chained, bakes: bool) !void {
 const tests = struct {
     const testing = std.testing;
 
-    /// A leg without a parent.
     const leg = [_]W.Bone{
         .{ .id = @fromBackingInt(1), .name = .empty, .parent = .none },
         .{ .id = @fromBackingInt(2), .name = .empty, .parent = .from(0) },
@@ -523,7 +515,7 @@ const tests = struct {
         .{ .id = @fromBackingInt(4), .name = .empty, .parent = .from(2) },
     };
 
-    /// From its hip at 2 down to its foot at 0, with its knee `knee` ahead, all of it moved.
+    /// Hip at 2, foot at 0 and knee `knee` ahead, all of it moved.
     fn legAt(knee: f64) [4]Mat4d {
         const moved: Mat4d = .transform(.init(10, 0, 0), .fromAxisAngle(.unit_y, 1), .one);
         var out = [_]Mat4d{ .identity, .translation(.init(0, 2, 0)), .translation(.init(0, 1, knee)), .identity };

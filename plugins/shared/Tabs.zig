@@ -1,4 +1,4 @@
-//! The tabs of details: a tool's own, then plugins'. The one picked stays as something else is, with the first shown for what doesn't have it.
+//! The tabs in Details: a tool's own, then plugins'. The picked one stays for other selections, or the first if they lack it.
 
 const std = @import("std");
 const Text = @import("lib_view").Text;
@@ -11,13 +11,12 @@ const Tabs = @This();
 a: std.mem.Allocator,
 details: W.ToolDetails,
 
-/// The title of the one the player picked, or empty for the first.
+/// Its title, or empty for the first.
 picked: Text = .{},
 
-/// Goes up as another is.
+/// Goes up when another tab is picked.
 turns: u32 = 0,
 
-/// As last shown.
 all: []const skry.String = &.{},
 
 arena: std.heap.ArenaAllocator,
@@ -31,7 +30,7 @@ pub fn deinit(t: *Tabs) void {
     t.arena.deinit();
 }
 
-/// Shows them if there's more than one, for `of`. Gives which of `own` is picked, or null for one of plugins', for `sections` to show.
+/// Shows them if there's more than one. Returns which of `own` is picked, or null for a plugin's, for `sections` to show.
 pub fn put(t: *Tabs, ui: Ui.View, of: W.Detailed, own: []const skry.String) error{OutOfMemory}!?usize {
     _ = t.arena.reset(.retain_capacity);
     t.all = &.{};
@@ -45,7 +44,6 @@ pub fn put(t: *Tabs, ui: Ui.View, of: W.Detailed, own: []const skry.String) erro
     return if (i < own.len) i else null;
 }
 
-/// What plugins have on the one that's picked.
 pub fn sections(t: *const Tabs, ui: Ui.View, of: W.Detailed) void {
     const i = t.at();
     if (i == 0) t.details.show(ui.with(.{ .key = .from("first") }).column(), of, "");
@@ -77,7 +75,7 @@ const tests = struct {
         try std.testing.expectEqual(1, t.at());
         t.all = &.{.from("Bones")};
         try std.testing.expectEqual(0, t.at());
-        t.all = &.{ .from("Bones"), .from("IK"), .from("Appearance") };
+        t.all = &.{ .from("Bones"), .from("Shapes"), .from("Appearance") };
         try std.testing.expectEqual(2, t.at());
     }
 };
