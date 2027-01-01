@@ -10,7 +10,7 @@ struct ToolOptions {
     /// Its tile's icon, by name, like `camera`.
     icon: string = "",
 
-    /// Its client area as it first opens, at 96 DPI.
+    /// Its client area when first opened, at 96 DPI.
     size: Math.Size = { width: 1280, height: 800 },
 
     open: bool = true,
@@ -18,7 +18,7 @@ struct ToolOptions {
     /// As `BarTile.order`.
     order: i32 = 0,
 
-    /// Its tile's only on the bar while it's open.
+    /// Its tile is only on the bar while it's open.
     whileOpen: bool = false,
 }
 
@@ -28,19 +28,19 @@ struct DockPanelOptions {
 
     title: string,
 
-    /// Before its title, by name.
+    /// An icon's name.
     icon: string = "",
 
-    /// There can be any number of these, like files. It opens with the others when it's added.
+    /// For things there can be many of, like files. Opens with the others when added.
     document: bool = false,
 
-    /// Rebuilt every frame it's visible, not only when it changes.
+    /// Rebuilt every visible frame, not only when it changes.
     live: bool = false,
 
     /// The size of its own window, if no layout includes it. 0 opens it with the other panels.
     size: Math.Size = { width: 0, height: 0 },
 
-    /// If no layout includes it, it's a tab with the panel that has this key, in each that has that one.
+    /// In layouts without it, it's a tab with the panel that has this key, if there.
     beside: string = "",
 }
 
@@ -55,7 +55,7 @@ trait Layout {
     /// Groups panels as tabs, by their keys. Missing ones are skipped until they exist.
     fn tabs(keys: []const string) void;
 
-    /// Where documents go, after the panels in `keys`. Once per layout. `empty` is shown when it has neither.
+    /// Where documents go, after the panels in `keys`. Once per layout. `empty` is shown without either.
     fn documents(keys: []const string, empty: fn(ui: Ui.View) void) void;
 }
 
@@ -64,7 +64,7 @@ trait DockPanel: Panel {
     /// Shows and focuses it, in its mode. Documents without one open beside the last used.
     fn focus() void;
 
-    /// Whether it's the active one.
+    /// True if it's the active tool.
     fn isUsed() bool;
 
     /// Whether it was drawn in the last frame.
@@ -83,7 +83,7 @@ trait Tool: Panel {
     /// Opens it and brings it to the front.
     fn focus() void;
 
-    /// Marks its tile till the player looks at it.
+    /// Marks its tile until the player looks at it.
     fn notify() void;
 
     /// Null if the plugin is unloading.
@@ -92,7 +92,7 @@ trait Tool: Panel {
     /// Adds a layout. The first one is the default. Each keeps the player's changes.
     fn mode(label: string, arrange: fn(at: Layout) void) void;
 
-    /// By the order they were added, from 0.
+    /// Numbered from 0, in the order added.
     fn setMode(mode: u32) void;
 
     /// The current mode. Opening a document can change it.
@@ -104,45 +104,60 @@ trait Tool: Panel {
     /// Builds the title bar, every frame. Its commands' keys work anywhere in the tool, unless the active panel uses them.
     fn bar(build: fn(ui: Ui.View) void) void;
 
-    /// Along its bottom.
+    /// Along the bottom.
     fn status(build: fn(ui: Ui.View) void) void;
 
-    /// A banner over the documents, while it has something in it.
+    /// Above the documents, while it has something in it.
     fn banner(build: fn(ui: Ui.View) void) void;
 
-    /// Puts the commands of the panel in use in `menu`, as for an Edit menu.
+    /// Adds the active panel's commands to `menu`, as for an Edit menu.
     fn commands(menu: Ui.View) void;
 
     /// Adds commands to `menu` that show or hide each panel, this mode's first.
     fn panels(menu: Ui.View) void;
 
-    /// Lets plugins add panels to it, by `Tools.addPanel`, and has documents about things if there's an `opened`, which is given each as it opens. `added` is given each panel. Once.
+    /// Lets plugins add panels with `Tools.addPanel`. With `opened`, it has documents too, and gets each as it opens. `added` gets each panel. Call once.
     fn takes(opened: ?fn(document: ToolDocument) void, added: ?fn(panel: ToolPart) void) void;
 
-    /// Opens a document about it here, or brings its own forward, if it `takes` them.
+    /// Opens a document about `subject`, or focuses its open one, if it `takes` them.
     fn openDocument(subject: Subject) void;
 
     /// Null if the plugin is unloading.
     fn views() ?ToolViews;
 
-    /// What plugins have added to the details, once it `takes` some.
+    /// What plugins added to the details, once it `takes` some.
     fn details() ToolDetails;
 
     /// Null for the player's.
     fn setTheme(theme: ?Theme) void;
 }
 
+error ToolError {
+    /// The plugin isn't loaded, or has no such tool.
+    NotThere,
+
+    /// A plugin `withhold`s it. The explanation is its `why`.
+    Withheld,
+}
+
 trait Tools {
     /// Opens a tool. `frame` is called with true before each visible frame, and once with false when hidden.
     fn add(options: ToolOptions, frame: fn(seen: bool) void) ?Tool;
 
-    /// Opens another plugin's tool and brings it to the front. False if it has none called `key`.
-    fn focus(plugin: string, key: string) bool;
+    /// Opens another plugin's tool and brings it to the front.
+    fn focus(plugin: string, key: string) ToolError!void;
 
-    /// Adds a panel to every tool that takes them, until it's dropped. `open` is called on each one's thread as it's first shown there, and null leaves it empty.
+    /// Closes another plugin's tool and keeps it closed until dropped, loaded yet or not. Its tile is grey and says `why`, or is hidden without one.
+    ///
+    ///     api.tools().withhold("wraith.studio", "studio", "Studio opens in photo mode")
+    fn withhold(plugin: string, key: string, why: ?string) ?Skry.Owned;
+
+    fn isWithheld(plugin: string, key: string) bool;
+
+    /// Adds a panel to every tool that takes them, until dropped. `open` is called on the tool's thread when first shown. Null leaves it empty.
     fn addPanel(options: ToolPanelOptions, open: fn(page: ToolPage) ?ToolView) ?Skry.Owned;
 
-    /// Adds a way to see entities with a `T`, as a tab in their documents, until it's dropped. `open` is called on its tool's thread for each, and null leaves that tab out.
+    /// Adds a tab to documents about entities with a `T`, until dropped. `open` is called on the tool's thread for each. Null leaves the tab out.
     ///
     ///     api.tools().addView<Camera>({ title: "Picture" }, openPicture);
     fn addView<T: struct>(options: ToolViewOptions, open: fn(page: ToolPage, entity: EntityId) ?ToolView) ?Skry.Owned;
@@ -153,9 +168,9 @@ trait Tools {
     /// As `addView`, for assets of these types, as `AssetTypeInfo.name`, or all if there are none.
     fn addAssetView(types: []const string, options: ToolViewOptions, open: fn(page: ToolPage, asset: ShownAsset) ?ToolView) ?Skry.Owned;
 
-    /// As `addView`, for what's this `NamedSubject.kind`.
+    /// As `addView`, for a `NamedSubject.kind`.
     fn addSubjectView(kind: string, options: ToolViewOptions, open: fn(page: ToolPage, name: string) ?ToolView) ?Skry.Owned;
 
-    /// As `Tool.openDocument`, in the tool last used of those that have them. False if there's none.
+    /// As `Tool.openDocument`, in the last used tool that has them. False if there's none.
     fn openDocument(subject: Subject) bool;
 }

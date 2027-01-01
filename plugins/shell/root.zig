@@ -1,4 +1,4 @@
-//! The player's UI besides the bar: tweaks, plugins, settings, log and about windows, screenshots, muting and fullscreen.
+//! The player's windows and features besides the bar, like tweaks, plugins, settings, screenshots and muting.
 
 const std = @import("std");
 const builtin = @import("shared_builtin");
@@ -15,6 +15,7 @@ const Muting = @import("Muting.zig");
 const Pads = @import("Pads.zig");
 const Page = @import("Page.zig").Page;
 const PlayerTweaks = @import("PlayerTweaks.zig");
+const PluginLicensesPage = @import("PluginLicensesPage.zig");
 const PluginsPage = @import("PluginsPage.zig");
 const Screenshots = @import("Screenshots.zig");
 const SettingsPage = @import("SettingsPage.zig");
@@ -41,20 +42,19 @@ const Shell = struct {
     shots: Screenshots = undefined,
     wants: PlayerTweaks.Wants = .{},
 
-    // Its windows, each until it's closed
     tweaks_page: ?*Page(TweaksPage) = null,
+    plugin_licenses_page: ?*Page(PluginLicensesPage) = null,
     plugins_page: ?*Page(PluginsPage) = null,
     settings_page: ?*Page(SettingsPage) = null,
     log_page: ?*Page(Log) = null,
     licenses_page: ?*Page(LicensesPage) = null,
     about_page: ?*Page(About) = null,
 
-    // From the host
     frames: Skry.Owned = .none,
     keys: W.InputContext = .none,
     changes: [3]Skry.Owned = @splat(.none),
 
-    /// Each frame, for `tweaks_page`.
+    /// For `tweaks_page`, each frame.
     looks_again: Skry.Owned = .none,
 
     pub fn start(s: *Shell, given: W.Api) Skry.Promise(W.StartError) {
@@ -83,7 +83,7 @@ const Shell = struct {
         s.speed = .{ .api = api };
         s.freecam = .{ .api = api };
         s.shots = .{ .a = a, .api = api };
-        // First, as the game may be about to make its device
+        // First, as the game may be about to create its device
         try s.fullscreen.start();
         try s.frame_limit.start();
         s.frames = try PlayerTweaks.start(a, api, &s.wants);
@@ -92,7 +92,8 @@ const Shell = struct {
         s.follow(ours.get());
         s.followOverlay(wraiths.get());
         s.tweaks_page = try .open(a, api, TweaksPage.options, .init(a, api));
-        s.plugins_page = try .open(a, api, PluginsPage.options, .init(a, api));
+        s.plugin_licenses_page = try .open(a, api, PluginLicensesPage.options, .init(a, api));
+        s.plugins_page = try .open(a, api, PluginsPage.options, .init(a, api, s.plugin_licenses_page.?));
         s.settings_page = try .open(a, api, SettingsPage.options, .{ .settings = .init(a, api, null) });
         s.log_page = try .open(a, api, Log.options, .{ .log = api.log(), .arena = .init(a) });
         s.licenses_page = try .open(a, api, LicensesPage.options, .{ .api = api });
@@ -153,14 +154,14 @@ const Shell = struct {
         return .ready(s.wraith.runtime());
     }
 
-    /// Anything that can still be called stays until it's unloaded.
+    /// What can still be called is freed when the plugin unloads.
     fn close(s: *Shell) void {
         inline for (.{ &s.changes[0], &s.changes[1], &s.changes[2], &s.looks_again, &s.keys, &s.frames }) |x| {
             x.drop();
             x.* = .none;
         }
-        // About's buttons open the log and licences
-        inline for (.{ &s.about_page, &s.licenses_page, &s.log_page, &s.settings_page, &s.plugins_page, &s.tweaks_page }) |page| {
+        // In order: About opens the log and licences, and Plugins a plugin's licences
+        inline for (.{ &s.about_page, &s.licenses_page, &s.log_page, &s.settings_page, &s.plugins_page, &s.plugin_licenses_page, &s.tweaks_page }) |page| {
             if (page.*) |p| p.close();
             page.* = null;
         }

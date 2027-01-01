@@ -1,4 +1,4 @@
-//! A `Wraith.ToolViews`: what plugins show of one thing at a time, in a document of a tool's. Only on its thread, but for its end.
+//! A `Wraith.ToolViews`: what plugins show of one thing, in a tool's document. Only on the tool's thread, except when it ends.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -21,48 +21,47 @@ const Asking = @TypeOf(@as(W.Assets, undefined).itemsAsync(0));
 thing: Things.Thing,
 a: std.mem.Allocator,
 
-/// Has a reference to it.
 of: *Docked,
 
 /// Null in tests.
 scene: ?*PluginScene,
 
-/// Whose they are. Null beside a list.
+/// Null beside a list.
 document: ?*ToolDocument = null,
 
-/// Its document only has the one that was moved to it.
+/// Holds only a view that was moved here.
 is_moved: bool = false,
 
-/// Has the subject's text and its type.
+/// For the subject's text and `type`.
 arena: std.heap.ArenaAllocator,
 
 subject: ?W.Subject.Value = null,
 type: []const u8 = "",
 
-/// The items in the last asset, which stay for the next view of it.
+/// The last asset's, reused when it's shown again.
 items: []const W.AssetItem = &.{},
 
 items_arena: std.heap.ArenaAllocator,
 
-/// The number of the asset they're in.
+/// The asset `items` came from.
 items_of: ?u32 = null,
 
-/// Its views are opened once it's answered.
+/// Views open once it's done.
 asking: ?Asking = null,
 
 /// Why the asset's items can't be read, or empty.
 problem: []const u8 = "",
 
-/// Those for the subject, those hidden and over too.
+/// Includes hidden and ended ones.
 all: std.ArrayList(*Added.Open) = .empty,
 
-/// `Added.changes` when `all` was found, or null to find it again.
+/// `Added.changes` when `all` was found. Null to find it again.
 found: ?u32 = null,
 
-/// The title of the one the player picked, or empty for the first.
+/// Title of the view the player picked, or empty for the first.
 chosen: []const u8 = "",
 
-/// What `follow` last saw.
+/// Hash from the last `follow`.
 last: u64 = 0,
 
 pub fn create(x: *Docked, scene: ?*PluginScene) error{ OutOfMemory, Closing }!*ToolViews {
@@ -76,7 +75,7 @@ pub fn create(x: *Docked, scene: ?*PluginScene) error{ OutOfMemory, Closing }!*T
 
 fn end(_: *Things.Thing) void {}
 
-/// Its document's gone by now, or its tool's thread.
+/// Its document or the tool's thread is gone by now.
 fn destroy(t: *Things.Thing) void {
     const v = t.as(ToolViews);
     v.letGo();
@@ -104,7 +103,7 @@ fn added(v: *const ToolViews) *Added {
     return &v.of.thing.things.display.added;
 }
 
-/// Opens those it lacks and closes those that are over, in order.
+/// Opens missing views and closes ended ones, in order.
 fn find(v: *ToolViews) error{OutOfMemory}!void {
     const subject = v.subject orelse return;
     const s = v.added();
@@ -132,7 +131,7 @@ fn find(v: *ToolViews) error{OutOfMemory}!void {
     std.mem.swap(std.ArrayList(*Added.Open), &v.all, &now);
 }
 
-/// Null while it's asked what's in it, or if it can't be known.
+/// Null while the asset's items are being read, or if that failed.
 fn shown(v: *const ToolViews) ?Added.Shown {
     return switch (v.subject orelse return null) {
         .entity => |x| .{ .entity = x },
@@ -151,7 +150,7 @@ fn itemOf(v: *const ToolViews, id: u64) ?W.AssetItem {
     return null;
 }
 
-/// Of the item it's of, once that's known. Valid until the next `show`.
+/// Valid until the next `show`.
 pub fn itemName(v: *const ToolViews) ?[]const u8 {
     const subject = v.subject orelse return null;
     if (subject != .asset or v.items_of != subject.asset.asset) return null;
@@ -159,7 +158,7 @@ pub fn itemName(v: *const ToolViews) ?[]const u8 {
     return one.name.slice();
 }
 
-/// Asks what's in the asset, unless it's known.
+/// Reads the asset's items, unless they're known.
 fn ask(v: *ToolViews, number: u32) void {
     if (v.items_of == number) return;
     v.items_of = null;
@@ -169,7 +168,7 @@ fn ask(v: *ToolViews, number: u32) void {
     if (p.table != null) v.asking = p;
 }
 
-/// Whether what's in it has just been answered.
+/// The asset's items just arrived.
 fn hear(v: *ToolViews) bool {
     const got = lib_view.answered(&v.asking) orelse return false;
     v.takeItems(got) catch |err| {
@@ -209,10 +208,9 @@ fn again(v: *ToolViews) void {
 fn has(ctx: *anyopaque, entity: W.EntityId, component: []const u8) bool {
     const v: *ToolViews = @ptrCast(@alignCast(ctx));
     const scene = v.scene orelse return false;
-    return scene.scene.fits(.{ .entity = entity }, component, "");
+    return scene.scene.fitting(.{ .entity = entity }, component, "") != null;
 }
 
-/// The one that's shown.
 fn current(v: *const ToolViews) ?*Added.Open {
     var first: ?*Added.Open = null;
     for (v.all.items) |o| {
@@ -243,7 +241,7 @@ pub fn show(v: *ToolViews, subject: W.Subject) void {
     v.find() catch {};
 }
 
-/// Gives the one with `id` to `to`, a document's that's for it alone, or the one it came from.
+/// `to` is a document for that view alone, or the one it came from.
 pub fn moveTo(v: *ToolViews, id: u64, to: *ToolViews) error{OutOfMemory}!void {
     try to.all.ensureUnusedCapacity(to.a, 1);
     for (v.all.items, 0..) |o, i| {
@@ -251,19 +249,18 @@ pub fn moveTo(v: *ToolViews, id: u64, to: *ToolViews) error{OutOfMemory}!void {
         _ = v.all.orderedRemove(i);
         to.all.appendAssumeCapacity(o);
         o.setPlace(.{ .document = to.document.? });
-        // In its order
+        // To put it in order
         to.found = null;
         return;
     }
 }
 
-/// The title of the one with `id`.
 pub fn titleOf(v: *const ToolViews, id: u64) ?[]const u8 {
     for (v.all.items) |o| if (o.id == id) return o.title;
     return null;
 }
 
-/// Its plugin's taken back the only one.
+/// Its only view was moved here, and the plugin removed it.
 pub fn isOver(v: *const ToolViews) bool {
     return v.is_moved and (v.all.items.len == 0 or v.all.items[0].isOver());
 }
@@ -276,7 +273,7 @@ fn take(v: *ToolViews, subject: W.Subject) error{OutOfMemory}!void {
         .asset => |x| {
             const all = v.of.thing.things.api.assets().get(&[_]u32{x.asset});
             v.type = if (all.len > 0) try a.dupe(u8, typeOf(all[0])) else "";
-            // Set first, as it can be answered at once
+            // First, as the answer can come at once
             v.subject = to;
             if (all.len > 0 and all[0].isHandled and !v.is_moved) v.ask(x.asset) else v.items_of = null;
         },
@@ -285,14 +282,12 @@ fn take(v: *ToolViews, subject: W.Subject) error{OutOfMemory}!void {
     v.subject = to;
 }
 
-/// What it's of is called this now.
 pub fn renamed(v: *ToolViews, name: []const u8) void {
     if (v.subject) |*subject| if (subject.* == .named) {
         subject.named.name = .from(v.arena.allocator().dupe(u8, name) catch return);
     }
 }
 
-/// What plugins name it by.
 pub fn typeOf(x: W.Asset) []const u8 {
     if (x.type.len > 0) return x.type.slice();
     for (x.ids.slice()) |id| if (id.kind == .path) {
@@ -389,7 +384,7 @@ fn putTabs(v: *ToolViews, row: Ui.View, now: *const Added.Open) error{OutOfMemor
     kit.Panel.addTabs(place, titles.items, at, .owned(v, clicked, unref), .owned(v, dragged, unref));
 }
 
-/// So one's state isn't taken for another's.
+/// Keeps each view's widget state apart.
 fn keyed(o: *const Added.Open, ui: Ui.View) Ui.View {
     return ui.with(.{ .key = .from(std.mem.asBytes(&o.id)) });
 }
@@ -407,7 +402,7 @@ fn tabAt(v: *const ToolViews, tab: u32) ?*Added.Open {
     return null;
 }
 
-/// Off the others, by the mouse, which still has it.
+/// Moves it to its own document. The mouse still holds it.
 fn dragged(v: *ToolViews, tab: u32) void {
     if (v.tabAt(tab)) |o| if (v.document) |d| d.of.moveOut(d, o.id, true);
 }

@@ -21,7 +21,7 @@ fn until(ctx: anytype, arg: anytype, comptime f: fn (@TypeOf(ctx), @TypeOf(arg))
     return error.TestTimedOut;
 }
 
-/// A plugin without code, to own what these tests make.
+/// Has no code, only owns what the tests make.
 fn start(h: *Harness) !W.Api {
     try h.plugins.read(io, try h.folder("docks", "example.docks", "title: \"Docks\"", null), .{});
     try h.plugins.start();
@@ -29,7 +29,6 @@ fn start(h: *Harness) !W.Api {
     return h.plugins.named("example.docks").?.plugin.?.lifetime.things.api;
 }
 
-/// A tool's docked panels, and the calls its plugin got.
 const Docks = struct {
     tool: W.Tool = .none,
     list: W.DockPanel = .none,
@@ -94,7 +93,7 @@ const Docks = struct {
         at.tabs(&[_]skry.String{ .from("more"), .from("missing") });
     }
 
-    /// Waits for two more frames, so that one has started since.
+    /// For two, so one started after this.
     fn wait(d: *Docks) !void {
         try reaches(&d.frames, d.frames.load(.acquire) + 2);
     }
@@ -140,7 +139,7 @@ test "a docked tool's panels are where its modes have them, and all it's given i
     d.more.changed();
     try reaches(&d.mores, 2);
 
-    // A document opens where there's a place for it
+    // A document opens in a mode that has a place for it
     d.file = d.tool.add(.{ .key = .from("file"), .title = .from("example.txt"), .document = true }, .init(&d, Docks.buildFile));
     try reaches(&d.files, 1);
     try d.wait();
@@ -210,7 +209,7 @@ test "a docked tool's as the player left it once it's made again, till every win
     var d: Docks = .{};
     openWith(api, &d);
     try reaches(&d.frames, 3);
-    // Nothing's saved for one that's only been opened
+    // Nothing is saved for a tool that was only opened
     try testing.expectEqual(null, try chosen.read(testing.allocator, at));
     d.tool.setMode(1);
     d.list.focus();
@@ -250,7 +249,7 @@ test "a panel in its own window is listed under the tool's tile, and raised from
     var d: Docks = .{};
     d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
     d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&d, Docks.buildList));
-    // Which has no place for the other
+    // This mode has no place for the other panel
     d.tool.mode("work", .init(&d, Docks.work));
     try reaches(&d.lists, 1);
     d.more = d.tool.add(.{ .key = .from("own"), .title = .from("On its own"), .size = .{ .width = 200, .height = 100 } }, .init(&d, Docks.buildMore));
@@ -295,7 +294,7 @@ test "a path's picked over the docked tool in use, and let go as it's answered o
     d.tool = api.tools().add(.{ .key = .from("docks"), .title = .from("Example docks"), .size = .{ .width = 640, .height = 400 } }, .init(&d, Docks.frame));
     d.list = d.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&d, Docks.buildList));
     try reaches(&d.lists, 1);
-    // As if it had the focus, whoever has it here
+    // As if it had the focus, whatever really does
     const front = &h.display.windows.front;
     const tool: *Docked = @ptrCast(@alignCast(d.tool.self.?));
     front.say(tool, true);
@@ -329,11 +328,10 @@ test "a path's picked over the docked tool in use, and let go as it's answered o
     d.list.drop();
 }
 
-/// What plugins add to a tool, and what's called of it.
+/// What plugins add to a tool, and the calls they get.
 const Adds = struct {
     panel: wraith.Skry.Owned = .none,
 
-    /// `panel`, as the tool's told of it.
     added: W.ToolPart = .none,
 
     words: wraith.Skry.Owned = .none,
@@ -341,10 +339,9 @@ const Adds = struct {
     tool: W.Tool = .none,
     list: W.DockPanel = .none,
 
-    /// The last that was opened.
     document: W.ToolDocument = .none,
 
-    /// Those open, and all there have been.
+    /// How many are open, and how many ever were.
     open: os.atomic.Value(u32) = .init(0),
 
     opened: os.atomic.Value(u32) = .init(0),
@@ -360,10 +357,10 @@ const Adds = struct {
     /// Of the last `bytes`.
     bytes_page: W.ToolPage = .none,
 
-    /// What's to be done in the next frame.
+    /// For the next frame.
     asks: os.atomic.Value(enum(u32) { nothing, open_other, rename, close, let_go, move_out, put_back }) = .init(.nothing),
 
-    /// The view that was last built, by its first letter.
+    /// First letter of the view last built.
     picked: os.atomic.Value(u32) = .init(0),
 
     const View = struct {
@@ -498,14 +495,14 @@ test "a tool that takes them has the panels plugins add, and their views of what
     x.panel = tools.addPanel(.{ .key = .from("example.panel"), .title = .from("Added"), .beside = .from("list") }, .init(&x, Adds.openPanel));
     x.bytes = tools.addSubjectView("example.thing", .{ .title = .from("Bytes"), .order = 1 }, .init(&x, Adds.openBytes));
     x.words = tools.addSubjectView("example.thing", .{ .title = .from("Words"), .tools = .from(&[_]skry.String{.from("adds")}) }, .init(&x, Adds.openWords));
-    // Not for this one
+    // Not for this tool
     const others = tools.addSubjectView("example.thing", .{ .title = .from("No"), .tools = .from(&[_]skry.String{.from("other")}) }, .init(&x, Adds.openBytes));
     x.tool = tools.add(.{ .key = .from("adds"), .title = .from("Example"), .size = .{ .width = 640, .height = 400 } }, .init(&x, Adds.frame));
     x.list = x.tool.add(.{ .key = .from("list"), .title = .from("List") }, .init(&x, Adds.buildList));
     x.tool.mode("one", .init(&x, Adds.arrange));
     x.tool.takes(.init(&x, Adds.opens), .init(&x, Adds.takeAdded));
 
-    // The panel's a tab behind the list, so it's only opened once it's shown
+    // The panel is a tab behind the list, so it only opens once shown
     try reaches(&x.frames, 3);
     try testing.expectEqual(0, x.opened.load(.acquire));
     try testing.expect(tools.openDocument(thing));
@@ -520,14 +517,14 @@ test "a tool that takes them has the panels plugins add, and their views of what
     x.page.changed();
     try reaches(&x.builds, builds + 1);
 
-    // One that has nothing any more isn't there
+    // A hidden view has no tab
     x.page.setShown(false);
     try until(&x, @as(u8, 'B'), Adds.isPicked);
     x.page.setTitle("Letters");
     x.page.setShown(true);
     try until(&x, @as(u8, 'W'), Adds.isPicked);
 
-    // It goes to a document of its own as it is, and back as that's closed
+    // It moves to its own document as it is, and back when that closes
     x.asks.store(.move_out, .release);
     try reaches(&x.shown, 2);
     try reaches(&x.frames, x.frames.load(.acquire) + 3);
@@ -542,20 +539,20 @@ test "a tool that takes them has the panels plugins add, and their views of what
     try testing.expectEqual(2, x.opened.load(.acquire));
     try testing.expectEqual(2, x.open.load(.acquire));
 
-    // Only one has anything for the other, which has a document of its own
+    // Only one view has anything for the other subject
     x.asks.store(.open_other, .release);
     try until(&x, @as(u8, 'B'), Adds.isPicked);
     try testing.expectEqual(3, x.shown.load(.acquire));
     try testing.expectEqual(3, x.open.load(.acquire));
 
-    // It's open already, so its tab comes forward
+    // Already open, so its tab comes forward
     try testing.expect(tools.openDocument(thing));
     const frames = x.frames.load(.acquire);
     try reaches(&x.frames, frames + 3);
     try testing.expectEqual(3, x.shown.load(.acquire));
     try testing.expectEqual(3, x.open.load(.acquire));
 
-    // It's called something else now, so it's opened by that
+    // After a rename, it's found by its new name
     x.asks.store(.open_other, .release);
     try until(&x, @as(u8, 'B'), Adds.isPicked);
     x.asks.store(.rename, .release);
@@ -564,18 +561,17 @@ test "a tool that takes them has the panels plugins add, and their views of what
     try reaches(&x.frames, x.frames.load(.acquire) + 3);
     try testing.expectEqual(3, x.shown.load(.acquire));
 
-    // And it can be closed
     x.asks.store(.close, .release);
     try until(&x, @as(u32, 2), Adds.isOpen);
     x.asks.store(.open_other, .release);
     try until(&x, @as(u32, 3), Adds.isOpen);
     try testing.expectEqual(4, x.shown.load(.acquire));
 
-    // It's the plugin's to take back
+    // The plugin can take its view back
     x.bytes.drop();
     try testing.expectEqual(1, x.open.load(.acquire));
 
-    // Letting go of a document leaves it open, till its tool goes
+    // Dropping a document leaves it open until its tool goes
     x.asks.store(.let_go, .release);
     try reaches(&x.frames, x.frames.load(.acquire) + 2);
     try testing.expectEqual(1, x.open.load(.acquire));
@@ -588,4 +584,48 @@ test "a tool that takes them has the panels plugins add, and their views of what
     try testing.expectEqual(0, x.open.load(.acquire));
     try testing.expect(x.added.isGone());
     x.added.drop();
+}
+
+const Plain = struct {
+    fn frame(_: *Plain, _: bool) void {}
+};
+
+test "a withheld tool is closed, and nothing opens it until it's let go" {
+    var h: Harness = undefined;
+    try h.init(1);
+    defer h.deinit();
+    const api = try start(&h);
+    var plain: Plain = .{};
+    const tools = api.tools();
+    // Before the tool exists
+    const early = tools.withhold("example.docks", "late", "Not yet");
+    const tool = tools.add(.{ .key = .from("late"), .title = .from("Late"), .open = true }, .init(&plain, Plain.frame));
+    try testing.expect(!tool.isOpen() and tools.isWithheld("example.docks", "late"));
+    tool.setOpen(true);
+    tool.focus();
+    try testing.expect(!tool.isOpen());
+    try testing.expectError(error.Withheld, tools.focus("example.docks", "late"));
+    early.drop();
+    try testing.expect(!tool.isOpen() and !tools.isWithheld("example.docks", "late"));
+    try tools.focus("example.docks", "late");
+    try testing.expect(tool.isOpen());
+    // Withheld twice, it stays closed until both are gone. Without a reason, its tile goes too
+    const a = testing.allocator;
+    const withheld = &h.plugins.named("example.docks").?.plugin.?.lifetime.things.display.withheld;
+    const one = tools.withhold("example.docks", "late", "Not now");
+    try testing.expect(!tool.isOpen());
+    const why = (try withheld.find(a, "example.docks", "late")).?.why.?;
+    defer a.free(why);
+    try testing.expectEqualStrings("Not now", why);
+    const other = tools.withhold("example.docks", "late", null);
+    try testing.expect((try withheld.find(a, "example.docks", "late")).?.why == null);
+    one.drop();
+    tool.setOpen(true);
+    try testing.expect(!tool.isOpen());
+    other.drop();
+    tool.setOpen(true);
+    try testing.expect(tool.isOpen());
+    try testing.expectError(error.NotThere, tools.focus("example.docks", "other"));
+    h.plugins.stop();
+    h.plugins.idle();
 }

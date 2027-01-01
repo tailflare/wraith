@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const wraith = @import("wraith");
+const rt = @import("skry_rt_zig");
 const Freecam = @import("Freecam.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -77,5 +78,8 @@ fn setSpeed(s: *FreecamStrip, to: f64) void {
 }
 
 fn openStudio(s: *FreecamStrip) void {
-    if (!s.freecam.api.tools().focus("wraith.studio", "studio")) _ = s.freecam.api.toasts().push(.{ .kind = .info, .title = .from("Studio is off"), .text = .from("Turn it on in Plugins.") });
+    const api = s.freecam.api;
+    api.tools().focus("wraith.studio", "studio") catch |err| {
+        _ = api.toasts().push(.{ .kind = .info, .title = .from("Studio can't be opened"), .text = .from(if (err == error.Withheld) rt.explanation(api.runtime(), err) else "Turn it on in Plugins.") });
+    };
 }

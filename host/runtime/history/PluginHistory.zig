@@ -384,6 +384,10 @@ pub fn restore(p: *PluginHistory) void {
     p.history.restore(p.things.id) catch p.say("out of memory to redo", .{});
 }
 
+pub fn forgetAside(p: *PluginHistory) void {
+    p.history.forgetAside(p.things.id);
+}
+
 pub fn steps(p: *PluginHistory) skry.ConstSlice(W.HistoryStep) {
     const a = Answers.fresh() catch return .empty;
     return .from(p.history.steps(a) catch return .empty);

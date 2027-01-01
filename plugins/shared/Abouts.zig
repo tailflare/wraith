@@ -1,4 +1,4 @@
-//! A tool's open documents about something, and the panels plugins added to it, for Details and what lists them. The tool's thread.
+//! A tool's open documents about something, and panels plugins added to it. Tool's thread only.
 
 const std = @import("std");
 const ids = @import("assets/ids.zig");
@@ -18,10 +18,10 @@ common: *Common,
 details: *Details,
 all: std.ArrayList(*About) = .empty,
 
-/// Has Details show the selection, for documents about what's in the scene that say nothing themselves.
+/// Shows the selection for scene documents that have no details themselves.
 picked: Picked,
 
-/// Where an asset's shown in a list of them, in a tool with one.
+/// Shows an asset in the tool's list of assets, if it has one.
 lists: ?Lists = null,
 
 pub const Picked = struct { ctx: *anyopaque, show: *const fn (ctx: *anyopaque) void };
@@ -38,14 +38,14 @@ pub fn close(x: *Abouts) void {
     x.all.deinit(x.common.a);
 }
 
-/// It's just opened.
+/// A document opened.
 pub fn add(x: *Abouts, document: W.ToolDocument) void {
     const subject = document.subject().get();
     const icon = if (subject != null and subject.? == .named) subject.?.named.icon.slice() else "";
     x.tryAdd(document.asToolPart(), document, icon) catch document.drop();
 }
 
-/// A plugin's added it.
+/// A plugin added it.
 pub fn addPanel(x: *Abouts, panel: W.ToolPart) void {
     x.tryAdd(panel, .none, "") catch panel.drop();
 }
@@ -59,7 +59,7 @@ fn tryAdd(x: *Abouts, part: W.ToolPart, document: W.ToolDocument, icon: []const 
     x.all.appendAssumeCapacity(one);
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn follow(x: *Abouts) void {
     var i: usize = 0;
     while (i < x.all.items.len) {
@@ -78,7 +78,7 @@ pub const About = struct {
     of: *Abouts,
     part: W.ToolPart,
 
-    /// `part`, or none for a panel.
+    /// The same as `part`, or none for a panel.
     document: W.ToolDocument,
 
     page: Page,
@@ -102,14 +102,13 @@ pub const About = struct {
         x.of.details.show(.{ .ctx = x, .page = &x.page, .build = describe, .commands = commands });
     }
 
-    /// About an entity, or the game's view.
+    /// About an entity or the game's view.
     fn isInScene(x: *const About) bool {
         if (x.document.table == null) return false;
         const subject = x.document.subject();
         return CameraViews.isOf(subject) or (subject.get() orelse return false) == .entity;
     }
 
-    /// What it's about, if that's an asset.
     fn asset(x: *const About) ?W.AssetPart {
         if (x.document.table == null) return null;
         const subject = x.document.subject().get() orelse return null;
@@ -122,7 +121,7 @@ pub const About = struct {
         const name = try a.dupe(u8, x.title.get());
         const part = x.part.detailedAsset() orelse x.asset();
         const all = if (part) |one| x.of.common.api.assets().get(&[_]u32{one.asset}) else &.{};
-        // A view of something else says itself what it picks
+        // Other documents' details come with a name
         if (all.len > 0 and (x.asset() != null or !has)) x.top(a, ui, all[0], name) else if (!has) _ = ui.with(.{ .key = .from("name") }).subject(name);
         if (has) x.part.details(ui);
         if (all.len == 0) return;

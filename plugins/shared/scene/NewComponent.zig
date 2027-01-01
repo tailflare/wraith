@@ -13,17 +13,17 @@ const NewComponent = @This();
 entities: *Entities,
 asking: bool = false,
 
-/// How many times it's been opened, as it takes the keyboard each time.
+/// Times opened, to take the keyboard each time.
 asked: u32 = 0,
 
 search: lib_view.Text = .{},
 
-/// The matches from the last build, best first, and the highlighted one.
+/// The last build's matches, best first, and the highlighted one.
 rows: []const *const W.ComponentInfo = &.{},
 
 at: usize = 0,
 
-/// What `rows` are in.
+/// Allocator of `rows`.
 a: std.mem.Allocator = undefined,
 
 const wide = 480;
@@ -33,7 +33,6 @@ pub fn deinit(n: *NewComponent) void {
     n.search.deinit();
 }
 
-/// For the selection.
 pub fn ask(n: *NewComponent) void {
     if (n.asking) return;
     n.search.clear();
@@ -42,24 +41,23 @@ pub fn ask(n: *NewComponent) void {
     n.asked +%= 1;
 }
 
-/// Whether there are any that the selection doesn't have.
 pub fn any(n: *const NewComponent) bool {
     for (n.entities.kinds) |*k| if (!n.entities.has(k.name.slice())) return true;
     return false;
 }
 
-/// Covers the whole window while it's open. `a` lasts until the next build.
+/// Covers the whole window. `a` lasts until the next build.
 pub fn build(n: *NewComponent, a: std.mem.Allocator, ui: Ui.View) !void {
     n.rows = &.{};
     n.a = a;
     if (!n.asking) return;
-    // It can go while it's asked
+    // The selection can go while this is open
     const one = n.entities.of(n.entities.picked) orelse return n.cancel();
     const d = ui.with(.{ .key = .from("new component"), .width = wide }).dialog("ADD COMPONENT", .init(n, cancel));
     const many = n.entities.picks.items.len;
     d.with(.{ .tone = .quiet }).text(if (many > 1) units.say(a, "To {s} and {d} more", .{ one.name.slice(), many - 1 }) else units.say(a, "To {s}", .{one.name.slice()}));
     n.rows = try n.found(a);
-    // What there is can change while it's open
+    // The matches can change
     n.at = @min(n.at, n.rows.len -| 1);
     d.with(.{ .key = .from(units.say(a, "asked {d}", .{n.asked})), .on = true }).finder("Search by name", n.search.get(), .{
         .count = n.rows.len,
@@ -109,7 +107,7 @@ fn cancel(n: *NewComponent) void {
     n.asking = false;
 }
 
-/// The ones matching the typed text, in `a`. Ones that do nothing here come after equally good ones.
+/// In `a`. Components that do nothing here come after equally good matches.
 fn found(n: *const NewComponent, a: std.mem.Allocator) ![]const *const W.ComponentInfo {
     const Row = struct {
         rank: u32,

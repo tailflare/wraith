@@ -1,4 +1,4 @@
-//! What's in the game as a tree: each `Listed` kind, like cameras and characters, then the rest. Copied a few times a second at most. The selection is Studio's own.
+//! What's in the game as a tree, by `Listed` kind, then the rest. Copied a few times a second at most.
 
 const std = @import("std");
 const Changes = @import("plugins_shared").Changes;
@@ -24,7 +24,6 @@ commands: *Commands,
 panel: W.DockPanel,
 search: lib_view.Text = .{},
 
-/// Holds the copied entities, with when they were copied and their version.
 arena: std.heap.ArenaAllocator,
 
 nodes: Nodes = .{},
@@ -35,10 +34,10 @@ copies: ?u64 = null,
 showing: Pool(ToShow),
 listing: Pool(ToList),
 
-/// The `Listed` components there are, in order. In `arena`.
+/// The `Listed` components, in order. In `arena`.
 kinds: []const Kind = &.{},
 
-/// Which of `kinds` each entity's listed as, in `arena`.
+/// Each entity's index in `kinds`. In `arena`.
 listed: std.hash_map.Auto(W.EntityId, usize) = .empty,
 
 /// Cameras added by Wraith, in `arena`.
@@ -46,20 +45,23 @@ added: std.hash_map.Auto(W.EntityId, void) = .empty,
 
 seen: Seen = .{},
 
-/// What's saved of what to list. `left_out` is its `hidden`.
+/// The player's choices of what to list.
 unused_too: bool = false,
+
+unsafe_too: bool = false,
+
+/// The player allowed something unsafe, so `unsafe_too` matters.
+has_unsafe: bool = false,
 
 left_out: lib_view.Text = .{},
 
-/// How many cameras aren't listed as they're unused.
 unused: usize = 0,
 
 rows: lib_view.Tree(Row),
 
-/// Groups and entities that are open, by key.
 opened: std.hash_map.Auto(u64, void) = .empty,
 
-/// Kinds that have been listed before, by key, as each starts open.
+/// Kinds listed before, by key. New ones start open.
 met: std.hash_map.Auto(u64, void) = .empty,
 
 /// The selection's `changes` it last expanded to, and the keys of the selected rows.
@@ -67,40 +69,38 @@ opened_to: ?u64 = null,
 
 picks: std.ArrayList(u64) = .empty,
 
-/// The parents of selected rows.
 lit: std.ArrayList(u64) = .empty,
 
 const Kind = struct {
-    /// In full, like `Wraith.Camera`.
+    /// The full name, like `Wraith.Camera`.
     name: []const u8,
 
     icon: []const u8,
 
-    /// Empty if there's only ever one, which has a line of its own.
+    /// Empty if there's only ever one, which gets its own row.
     group: []const u8,
 
     label: []const u8,
 
-    /// The first of `kinds` with the same `group`.
+    /// The first of `kinds` with this `group`.
     first: usize,
 
     fn isCamera(k: *const Kind) bool {
         return std.mem.eql(u8, k.name, "Wraith.Camera");
     }
 
-    /// What it's called where it's picked to be listed.
+    /// Its name where the player picks kinds.
     fn title(k: *const Kind) []const u8 {
         return if (k.group.len > 0) k.group else k.label;
     }
 };
 
-/// What's of no kind, as `left_out` has it.
+/// Entities of no kind, as in `left_out`.
 const things = "Things";
 
-/// The row for what's of the whole game.
 const the_game = "Game";
 
-/// `group` is one of `kinds`, or null for things.
+/// `group` is an index in `kinds`, or null for things.
 const Row = union(enum) { game, group: ?usize, entity: *const W.EntityInfo };
 
 const every = 0.25;
@@ -113,6 +113,8 @@ pub fn open(c: *Cast, a: std.mem.Allocator, api: W.Api, tool: W.Tool, selection:
     const saved = api.settings().of(Studio.SceneList).get();
     c.unused_too = saved.unusedCameras;
     c.left_out.set(a, saved.hidden.slice()) catch {};
+    c.unsafe_too = saved.unsafe;
+    c.leaveOut();
 }
 
 pub fn close(c: *Cast) void {
@@ -129,7 +131,7 @@ pub fn close(c: *Cast) void {
     c.listing.deinit();
 }
 
-/// No entity has one as high.
+/// Above any entity's id.
 fn keyOf(name: []const u8) u64 {
     return @as(u64, std.math.maxInt(u64)) - @as(u32, @truncate(std.hash.Wyhash.hash(0, name)));
 }
@@ -138,7 +140,7 @@ fn nameOfGroup(c: *const Cast, g: ?usize) []const u8 {
     return if (g) |i| c.kinds[i].title() else things;
 }
 
-/// Each frame, before anything's built.
+/// Call each frame, before building.
 pub fn follow(c: *Cast) void {
     c.copy();
     if (c.copies == null) return;
@@ -150,7 +152,6 @@ pub fn follow(c: *Cast) void {
     c.arrange();
 }
 
-/// Expands everything above the selection.
 fn openTo(c: *Cast) !void {
     for (c.selection.all()) |pick| {
         if (pick.entity == W.game_entity) continue;
@@ -159,7 +160,7 @@ fn openTo(c: *Cast) !void {
     }
 }
 
-/// The key of the row that the one with `key` is right under.
+/// The row `key` is directly under.
 pub fn above(c: *const Cast, key: u64) ?u64 {
     const one: W.EntityId = @fromBackingInt(key);
     if (one == W.game_entity or c.infoOf(one) == null) return null;
@@ -208,18 +209,42 @@ fn take(c: *Cast, v: W.SceneView) !void {
     const a = c.arena.allocator();
     for (v.having(W.AddedCamera)) |one| try c.added.put(a, one, {});
     try c.takeKinds(a, v);
-    // Bones that are entities aren't shown, but what's on them is, under what they're on
+    // Hides bone entities. What's on them shows under their parent
     var bones: Nodes.Set = .empty;
     const scene = c.api.scene();
     for (v.having(W.Skeleton)) |one| if (scene.components(W.Skeleton).read(v, one)) |s| for (s.bones.slice()) |b| if (b.entity.get()) |e| try bones.put(a, e, {});
-    c.nodes = try .copy(a, v.entities(), bones);
+    var all: std.ArrayList(W.EntityInfo) = .empty;
+    const unsafe = scene.components(W.NotForPlayers);
+    c.has_unsafe = for (v.having(W.NotForPlayers)) |one| {
+        if (unsafe.read(v, one)) |tag| if (tag.isAllowed) break true;
+    } else false;
+    for (v.entities()) |*one| if (!pose.isLeftOut(scene, v, one.entity, c.unsafeLeftOut())) try all.append(a, one.*);
+    c.nodes = try .copy(a, all.items, bones);
+    try c.deselect(a, v);
 }
 
-/// With an entity of two kinds listed as the first.
+fn unsafeLeftOut(c: *const Cast) pose.LeftOut {
+    return if (c.unsafe_too) .not_allowed else .all;
+}
+
+/// Hidden things can't be clicked either.
+fn leaveOut(c: *Cast) void {
+    c.commands.views.marks.left_out.store(c.unsafeLeftOut(), .release);
+}
+
+/// Deselects what players may not have. What's allowed stays, as another tool can pick it.
+fn deselect(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
+    var picks: std.ArrayList(W.Pick) = .empty;
+    const all = c.selection.all();
+    for (all) |pick| if (!pose.isLeftOut(c.api.scene(), v, pick.entity, .not_allowed)) try picks.append(a, pick);
+    if (picks.items.len < all.len) c.selection.set(picks.items);
+}
+
+/// An entity of two kinds is listed as the first.
 fn takeKinds(c: *Cast, a: std.mem.Allocator, v: W.SceneView) !void {
     var types: std.ArrayList(W.ComponentType) = .empty;
     for (v.types()) |t| if (t.listed) try types.append(a, t);
-    // They come by label, which this keeps
+    // A stable sort, as they come sorted by label
     std.mem.sort(W.ComponentType, types.items, {}, struct {
         fn before(_: void, x: W.ComponentType, y: W.ComponentType) bool {
             return x.order < y.order;
@@ -271,7 +296,7 @@ fn put(c: *Cast) !void {
         const is_open = c.isSearching() or c.opened.contains(key);
         try c.rows.add(.{ .group = g }, key, .{ .folds = !c.isSearching(), .open = is_open });
         var any = false;
-        // Those of a kind wherever they are, and things from the top
+        // Kinds are listed wherever they are, things only from the top level
         if (g == null) {
             var top = c.nodes.children(game);
             while (top.next()) |i| if (c.groupOf(all[i].entity) == null) {
@@ -300,20 +325,19 @@ fn put(c: *Cast) !void {
     }
 }
 
-/// Whether the kind called `name`, or `things`, is to be listed.
 fn lists(c: *const Cast, name: []const u8) bool {
     var out = std.mem.tokenizeScalar(u8, c.left_out.get(), '\n');
     while (out.next()) |x| if (std.mem.eql(u8, x, name)) return false;
     return true;
 }
 
-/// Where `one` is in `nodes`, if it's in `g`.
+/// Index in `nodes`, if in group `g`.
 fn placeOf(c: *const Cast, one: ?W.EntityId, g: ?usize) ?usize {
     const e = one orelse return null;
     return if (c.groupOf(e) == g) c.nodes.places.get(e) else null;
 }
 
-/// A camera that's picked, shown, added, or changed here.
+/// Picked, shown, added or changed here.
 fn isUsed(c: *const Cast, camera: W.EntityId) bool {
     if (c.seen.studio == camera) return true;
     for (c.selection.all()) |pick| if (pick.entity == camera) return true;
@@ -321,13 +345,13 @@ fn isUsed(c: *const Cast, camera: W.EntityId) bool {
     return c.added.contains(camera) or scene.components(W.Transform).held(camera) != null or scene.components(W.Camera).held(camera) != null;
 }
 
-/// What a camera's on, or empty.
+/// What a camera is on, or empty.
 fn ownerOf(c: *const Cast, one: *const W.EntityInfo) []const u8 {
     if (!c.isCamera(one.entity) or one.parent == W.game_entity or one.parent == one.entity) return "";
     return (c.infoOf(one.parent) orelse return "").name.slice();
 }
 
-/// Adds one, then what's listed under it. While searching, only if any of them match.
+/// With what's under it. While searching, only if any match.
 fn entity(c: *Cast, i: usize, depth: u32) !void {
     const one = &c.nodes.all[i];
     const key = @backingInt(one.entity);
@@ -343,13 +367,12 @@ fn entity(c: *Cast, i: usize, depth: u32) !void {
     if (c.isSearching() and c.rows.len() == first + 1 and !c.matches(one)) c.rows.cut(first);
 }
 
-/// Whether it's listed under its parent.
 fn isUnder(c: *const Cast, i: usize) bool {
     const one = c.nodes.all[i].entity;
     return c.groupOf(one) == null or c.isNested(one);
 }
 
-/// Whether it's on something in a group, like a rider's mount. Cameras aren't nested.
+/// True if something it's attached to is in a group, like a rider's mount. Cameras never are.
 fn isNested(c: *const Cast, one: W.EntityId) bool {
     if (c.groupOf(one) == null or c.isCamera(one)) return false;
     var at = one;
@@ -362,7 +385,6 @@ fn isNested(c: *const Cast, one: W.EntityId) bool {
     return false;
 }
 
-/// What to call them all, in `a`.
 pub fn titleOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) error{OutOfMemory}![]const u8 {
     if (picks.len == 0) return "";
     var bones: usize = 0;
@@ -396,7 +418,7 @@ pub fn kindOf(c: *const Cast, a: std.mem.Allocator, picks: []const W.Pick) error
     if (picks.len > 1) return "Selected";
     if (picks[0].entity == W.game_entity) return "What's for the whole game";
     const k = &c.kinds[c.listed.get(picks[0].entity) orelse return "Thing"];
-    // Its name says what it is
+    // Its name already says its kind
     return if (k.group.len == 0) "World" else k.label;
 }
 
@@ -409,7 +431,7 @@ fn nameOf(c: *const Cast, a: std.mem.Allocator, pick: W.Pick) error{OutOfMemory}
         const bones = pose.bonesOf(scene, view, pick.entity);
         const name = bones[pose.indexOf(bones, id) orelse return ""].name.slice();
         const alias = try names.aliasOf(a, c.api, W.BoneNames, name);
-        // It's gone once the view is
+        // Copied, as the name is only valid while the view is open
         return if (alias != null) names.both(a, alias, name) else a.dupe(u8, name);
     }
     if (pick.entity == W.game_entity) return the_game;
@@ -420,7 +442,7 @@ fn infoOf(c: *const Cast, entity_: W.EntityId) ?*const W.EntityInfo {
     return c.nodes.of(entity_);
 }
 
-/// The first of `kinds` in its group, or null for things.
+/// Null for things.
 fn groupOf(c: *const Cast, entity_: W.EntityId) ?usize {
     return c.kinds[c.listed.get(entity_) orelse return null].first;
 }
@@ -429,7 +451,7 @@ fn isCamera(c: *const Cast, entity_: W.EntityId) bool {
     return if (c.listed.get(entity_)) |i| c.kinds[i].isCamera() else false;
 }
 
-/// Whether it's the game, or only plugins list its group, so what they have is what there is to edit.
+/// Only plugins can edit it: the game, or a group only they list.
 pub fn isOfPlugins(c: *const Cast, entity_: W.EntityId) bool {
     if (entity_ == W.game_entity) return true;
     const group = c.groupOf(entity_) orelse return false;
@@ -452,10 +474,11 @@ fn build(c: *Cast, ui_: Ui.View) void {
     const bar = ui.toolbar();
     bar.with(.{ .grow = 1 }).search("Search", c.search.get(), .init(c, setSearch));
     if (c.commands.now.makes != 0) c.commands.adding(bar.with(.{ .key = .from("add"), .icon = .from("plus"), .tip = .from("Add to the scene") }).menu(""), "");
-    const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0, .tip = .from("What to list") }).menu("");
+    const menu = bar.with(.{ .key = .from("listed"), .icon = .from("list-filter"), .on = c.unused_too or c.left_out.get().len > 0 or (c.unsafe_too and c.has_unsafe), .tip = .from("What to list") }).menu("");
     for (c.kinds, 0..) |*k, i| if (k.first == i) menu.with(.{ .key = .from(k.title()), .on = c.lists(k.title()) }).command(k.title(), &.{}, ToList.make(c, k.title()));
     menu.with(.{ .key = .from(things), .on = c.lists(things) }).command(things, &.{}, ToList.make(c, things));
     menu.with(.{ .key = .from("unused"), .on = c.unused_too }).command("Unused cameras", &.{}, .init(c, turnUnused));
+    if (c.has_unsafe) menu.with(.{ .key = .from("unsafe"), .on = c.unsafe_too }).command("What isn't safe to change", &.{}, .init(c, turnUnsafe));
     const t = ui.with(.{ .size = .small }).tableOf(&[_]Ui.Column{.{ .sorts = false }}, @as([]const u64, c.rows.keys.items), .init(c, row));
     if (c.copies != null) t.empty(if (c.isSearching()) "No matches." else if (c.nodes.all.len > 1) "Nothing to list." else "No plugin supports this game's scene.");
     t.tree(@as([]const Ui.Shape, c.rows.shapes.items));
@@ -493,7 +516,7 @@ fn row(c: *Cast, ui: Ui.View, i: u64) void {
     }
 }
 
-/// Which views `camera` is shown in, each a button that shows it there.
+/// A button for each view `camera` can be shown in.
 fn views(c: *Cast, line: Ui.View, camera: W.EntityId) void {
     const in = line.with(.{ .key = .from("views"), .spacing = 0 }).row();
     const now = &c.commands.now;
@@ -505,7 +528,6 @@ fn views(c: *Cast, line: Ui.View, camera: W.EntityId) void {
 
 const Clicked = @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?;
 
-/// A camera a button of its row shows.
 const ToShow = struct {
     of: *Cast,
     camera: W.EntityId,
@@ -529,7 +551,6 @@ const ToShow = struct {
     }
 };
 
-/// A kind, or things, that a command lists or leaves out.
 const ToList = struct {
     of: *Cast,
     name: []const u8,
@@ -570,8 +591,15 @@ fn turnUnused(c: *Cast) void {
     c.save();
 }
 
+fn turnUnsafe(c: *Cast) void {
+    c.unsafe_too = !c.unsafe_too;
+    c.leaveOut();
+    c.copies = null;
+    c.save();
+}
+
 fn save(c: *Cast) void {
-    c.api.settings().of(Studio.SceneList).set(.{ .hidden = .from(c.left_out.get()), .unusedCameras = c.unused_too });
+    c.api.settings().of(Studio.SceneList).set(.{ .hidden = .from(c.left_out.get()), .unusedCameras = c.unused_too, .unsafe = c.unsafe_too });
     c.arrange();
 }
 
@@ -580,7 +608,7 @@ fn setSearch(c: *Cast, to: []const u8) void {
     c.arrange();
 }
 
-/// Every entity with part of it selected, once each. Valid until the next call.
+/// Selected in whole or part, once each. Valid until the next call.
 fn picksNow(c: *Cast) []const u64 {
     c.picks.clearRetainingCapacity();
     for (c.selection.all()) |pick| {
@@ -600,7 +628,7 @@ fn litNow(c: *Cast) []const u64 {
     return c.lit.items;
 }
 
-/// With several, those selected by their bones stay that way.
+/// With several, entities selected by their bones stay so.
 fn setPicks(c: *Cast, keys: []const u64) void {
     var picks: std.ArrayList(W.Pick) = .empty;
     defer picks.deinit(c.a);
@@ -623,7 +651,7 @@ fn setPicks(c: *Cast, keys: []const u64) void {
     c.selection.set(@as([]const W.Pick, picks.items));
 }
 
-/// A camera's view, or what's under the row.
+/// Opens a camera's view, or folds or unfolds another row.
 fn openRow(c: *Cast, key: u64) void {
     const at = c.rows.find(key) orelse return;
     if (at.* == .entity and c.isCamera(at.entity.entity)) return c.commands.openView(at.entity.entity);

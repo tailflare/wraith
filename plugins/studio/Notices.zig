@@ -1,4 +1,4 @@
-//! Says in the status bar what this game can't do, until it's closed.
+//! Says in the status bar what this game can't do, until closed.
 
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
@@ -10,13 +10,13 @@ const Notices = @This();
 
 api: W.Api,
 
-/// Read on the window's thread.
+/// Window's thread only.
 closed: Studio.ClosedNotices = .{},
 
-/// A bit for each of `lines` that's shown, from `follow`.
+/// A bit per shown line, set by `follow`.
 now: atomic.Value(u8) = .init(0),
 
-/// Each field of `ClosedNotices`, by whether it's lacking.
+/// Each field of `ClosedNotices`, and how to tell if the game lacks it.
 const lines = .{
     .{ "camera", lacksCamera, "Camera" },
     .{ "posing", unapplied(W.SkeletonOverride), "Posing" },
@@ -32,7 +32,6 @@ fn unapplied(comptime T: type) fn (W.Scene) bool {
     }.lacks;
 }
 
-/// The game has a camera that can't be moved.
 fn lacksCamera(scene: W.Scene) bool {
     const v = scene.view();
     if (v.table == null) return false;
@@ -41,12 +40,11 @@ fn lacksCamera(scene: W.Scene) bool {
     return !scene.components(W.Transform).canSet(active.camera);
 }
 
-/// Call as the settings change.
 pub fn read(n: *Notices) void {
     n.closed = n.api.settings().of(Studio.ClosedNotices).get();
 }
 
-/// Whether what's shown changed. On the window's thread.
+/// True if it changed. Window's thread only.
 pub fn follow(n: *Notices) bool {
     const scene = n.api.scene();
     var now: u8 = 0;
@@ -62,7 +60,6 @@ pub fn isAnyClosed(n: *const Notices) bool {
     return false;
 }
 
-/// One line in the status bar.
 pub fn build(n: *Notices, ui: Ui.View) void {
     const now = n.now.load(.acquire);
     if (now == 0) return;
@@ -75,7 +72,6 @@ pub fn build(n: *Notices, ui: Ui.View) void {
     row.with(.{ .key = .from("hide"), .size = .small, .tone = .quiet, .icon = .from("x"), .tip = .from("Hide in this game") }).button("", .init(n, close));
 }
 
-/// Those that are shown.
 fn close(n: *Notices) void {
     const shown = n.now.load(.acquire);
     var now = n.api.settings().of(Studio.ClosedNotices).get();

@@ -1,4 +1,4 @@
-//! Formats numbers so they're easy to read, usually in the frame's `scratch`.
+//! Readable numbers, usually in the frame's `scratch`.
 
 const std = @import("std");
 const numbers = @import("lib_view").numbers;
@@ -21,7 +21,7 @@ pub fn size(a: std.mem.Allocator, bytes: u64) []const u8 {
     return say(a, "{f}", .{numbers.Memory{ .bytes = bytes }});
 }
 
-/// A plugin's id, or `Wraith` for its own, whose id is empty.
+/// `Wraith` if empty.
 pub fn whose(id: []const u8) []const u8 {
     return if (id.len == 0) "Wraith" else id;
 }

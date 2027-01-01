@@ -9,25 +9,23 @@ const Nodes = @This();
 
 all: []const W.EntityInfo = &.{},
 
-/// Of each of `all`.
+/// One per entry in `all`.
 nodes: []const Node = &.{},
 
-/// Where each is in `all`.
 places: std.hash_map.Auto(W.EntityId, usize) = .empty,
 
-/// Each is a place in `all`.
 const Node = struct { parent: ?usize = null, first: ?usize = null, next: ?usize = null };
 
 pub const Set = std.hash_map.Auto(W.EntityId, void);
 
-/// In `a`, an arena. What's under one of `skipped` is under its parent instead, and it's under nothing.
+/// `a` is an arena. Children of a `skipped` entity go under its parent.
 pub fn copy(a: std.mem.Allocator, entities: []const W.EntityInfo, skipped: Set) !Nodes {
     var n: Nodes = .{ .all = try copied(a, entities) };
     try n.places.ensureTotalCapacity(a, @intCast(n.all.len));
     for (n.all, 0..) |*one, i| n.places.putAssumeCapacity(one.entity, i);
     const nodes = try a.alloc(Node, n.all.len);
     @memset(nodes, .{});
-    // Last first, so they stay in order
+    // Backwards, so siblings stay in order
     var i = n.all.len;
     while (i > 0) {
         i -= 1;
@@ -43,7 +41,7 @@ pub fn copy(a: std.mem.Allocator, entities: []const W.EntityInfo, skipped: Set) 
 
 fn parentOf(n: *const Nodes, i: usize, skipped: Set) ?usize {
     var at = i;
-    // A game can have two under each other
+    // A game can parent two entities to each other
     for (0..n.all.len) |_| {
         const one = &n.all[at];
         if (one.parent == one.entity) return null;
@@ -62,7 +60,6 @@ pub fn parent(n: *const Nodes, entity: W.EntityId) ?W.EntityId {
     return n.all[up].entity;
 }
 
-/// The places in `all` of what's right under the one at `i`.
 pub fn children(n: *const Nodes, i: usize) Children {
     return .{ .nodes = n.nodes, .at = n.nodes[i].first };
 }
@@ -78,7 +75,7 @@ pub const Children = struct {
     }
 };
 
-/// Each row the one with `key` is in, in a `tree` whose `above` gives the key of the row it's right under.
+/// Goes up through the rows above `key`, using `tree`'s `above`.
 pub fn over(tree: anytype, key: u64) Over(@TypeOf(tree)) {
     return .{ .tree = tree, .at = key };
 }
@@ -88,7 +85,7 @@ pub fn Over(comptime Tree: type) type {
         tree: Tree,
         at: u64,
 
-        /// No tree's as deep, unless a game has two under each other.
+        /// Deeper than any tree, unless a game parents two entities to each other.
         left: u32 = 1024,
 
         pub fn next(o: *@This()) ?u64 {
@@ -121,7 +118,6 @@ const tests = struct {
         try std.testing.expectEqual(null, in.next());
         try std.testing.expectEqual(@as(W.EntityId, @fromBackingInt(2)), n.parent(@fromBackingInt(4)));
         try std.testing.expectEqual(null, n.parent(@fromBackingInt(3)));
-        // Its parent isn't there
         try std.testing.expectEqual(null, n.parent(@fromBackingInt(6)));
     }
 

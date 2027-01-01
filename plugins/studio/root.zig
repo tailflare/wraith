@@ -42,6 +42,7 @@ const Plugin = struct {
         p.camera = .{ .a = a, .api = given, .flights = &p.mover.flights, .steps = &p.steps, .marks = &p.marks };
         p.speed = .init(a, given, &p.steps);
         p.marks = .init(a, given);
+        p.marks.left_out.store(.all, .release);
         p.marks.circled = .{ .ctx = &p.mover.flights, .func = Flights.circled };
         p.handles = .init(a, given, &p.marks);
         const result: W.StartError.Error!void = if (p.open()) {} else |err| failed: {

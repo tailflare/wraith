@@ -19,12 +19,11 @@ pub fn init(a: std.mem.Allocator, api: W.Api, steps: *Steps) Speed {
     return .{ .a = a, .api = api, .steps = steps, .speeds = scene.components(W.Speed), .ranges = scene.components(W.SpeedRange) };
 }
 
-/// The game's.
 pub fn build(s: *Speed, ui: Ui.View) void {
     s.show(ui, &.{W.game_entity}, "Game speed", false);
 }
 
-/// The speed of each of `entities`, in one line that's always shown.
+/// One line that's always there.
 pub fn line(s: *Speed, ui: Ui.View, entities: []const W.EntityId) void {
     s.show(ui, entities, "Speed", true);
 }
@@ -35,10 +34,10 @@ fn show(s: *Speed, ui: Ui.View, entities: []const W.EntityId, title: []const u8,
     ui.live(1, .owned(x, Row.build, Row.drop));
 }
 
-/// `speed` is as it's set, and `all` with everything else that changes it.
+/// `speed` is the set value. `all` includes everything that changes it.
 const Now = struct { speed: W.Speed = .{}, all: W.Speed = .{}, range: W.SpeedRange = .{}, can: bool };
 
-/// One for all of its entities, as the last of them is.
+/// One row for all, showing the last one's speed.
 const Row = struct {
     of: *Speed,
     title: []const u8,
@@ -46,7 +45,6 @@ const Row = struct {
     entities: []const W.EntityId,
     now: Now = .{ .can = false },
 
-    /// Reused by each build.
     scratch: std.heap.ArenaAllocator,
 
     fn drop(x: *Row) void {
@@ -91,7 +89,6 @@ const Row = struct {
         x.others(ui);
     }
 
-    /// Who else changes it, and what it comes to.
     fn others(x: *Row, ui: Ui.View) void {
         const s = x.of;
         if (x.entities.len == 0) return;
@@ -110,7 +107,7 @@ const Row = struct {
         return std.fmt.allocPrint(a, "{d:.2}x with {s}", .{ std.math.clamp(x.now.all.simulation, x.now.range.min, @max(x.now.range.min, x.now.range.max)), changed });
     }
 
-    /// Those that change `field`, like `Mover, Game speed`.
+    /// What changes `field`, like `Mover, Game speed`.
     fn naming(a: std.mem.Allocator, drivers: []const W.Driver, field: []const u8) ![]const u8 {
         var out: std.ArrayList(u8) = .empty;
         for (drivers) |d| for (d.fields.slice()) |f| if (std.mem.eql(u8, f.slice(), field)) {
@@ -128,7 +125,7 @@ const Row = struct {
         x.set(.{ .simulation = to, .paused = x.now.speed.paused });
     }
 
-    /// Frozen, it still is.
+    /// A frozen entity stays frozen.
     fn usualSpeed(x: *Row) void {
         x.setSpeed(1);
     }

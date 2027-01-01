@@ -4,23 +4,21 @@ struct ImageInfo {
     size: Math.Size,
     format: Gpu.Format,
 
-    /// Each half the last.
+    /// Each is half the last.
     levels: u32 = 1,
 
-    /// What its values mean.
     colorSpace: ColorSpace = srgb,
 
-    /// Where SDR white is, in nits, for HDR.
+    /// SDR white in nits, for HDR.
     sdrWhite: f32 = 200,
 
     /// Six square pictures: +X, -X, +Y, -Y, +Z and -Z.
     isCube: bool = false,
 
-    /// Its last row is first. It's turned over where it's shown, edited or saved, but for DDS and KTX2.
+    /// The last row is first. Flipped when shown, edited or saved, except to DDS and KTX2.
     isFlipped: bool = false,
 }
 
-/// What an image is written as.
 enum ImageFile {
     png,
     bmp,
@@ -31,7 +29,7 @@ enum ImageFile {
 }
 
 error ImageError {
-    /// Not a picture, one cut short, or not as many pixels as its size takes.
+    /// Not an image, cut short, or too few or many pixels for its size.
     Unreadable,
 
     /// An unsupported format or file.
@@ -42,26 +40,26 @@ error ImageError {
 
 /// Changes for `Image.edited` to make.
 struct ImageEdit {
-    /// Only this level, or the last if there aren't as many. Null for all of them.
+    /// Only this level, or the last if it has fewer. Null for all.
     level: ?u32 = null,
 
-    /// The channels to show. A single one is grey, and without alpha it's opaque.
+    /// Channels to show. A single one is grey, and without alpha it's opaque.
     red: bool = true,
 
     green: bool = true,
     blue: bool = true,
     alpha: bool = true,
 
-    /// In stops, darker below 0.
+    /// In stops. Negative is darker.
     exposure: f32 = 0,
 
-    /// Upside down, as some games have them.
+    /// Flips it, for games with upside-down images.
     isFlipped: bool = false,
 
-    /// From its least as black to its most as white, in 8 bits.
+    /// Its lowest as black to its highest as white, in 8 bits.
     isStretched: bool = false,
 
-    /// HDR in 8 bits, with 1 as white and what's brighter cut off, not tone mapped.
+    /// HDR in 8 bits, cut off at 1, which is white, not tone mapped.
     isClipped: bool = false,
 }
 
@@ -69,43 +67,43 @@ struct ImageEdit {
 trait Image: Skry.Owned {
     fn info() ImageInfo;
 
-    /// The biggest level first, each from its top left without gaps. A cube's sides follow each other, each with its levels. Valid until it's dropped.
+    /// Biggest level first, each from its top left without gaps. A cube has each side with all its levels. Valid until dropped.
     fn pixels() []const u8;
 
     /// Converts it to another format. Tone maps HDR if the format can't hold it.
     [Parks] fn convert(to: Gpu.Format) ImageError!Image;
 
-    /// With every level below the first made from it.
+    /// Makes every smaller level from the first.
     [Parks] fn withLevels() ImageError!Image;
 
-    /// Applies `edit`. Gives `rgba8`, or `rgba16f` for HDR and floats and `rgba32f` for integers unless it's stretched or clipped.
+    /// Gives `rgba8`, or `rgba16f` for HDR and floats, `rgba32f` for integers, unless stretched or clipped.
     [Parks] fn edited(edit: ImageEdit) ImageError!Image;
 
-    /// At `size`, in the same format, with its smaller levels made again if it had any.
+    /// Same format. Remakes smaller levels if it had any.
     [Parks] fn resized(size: Math.Size) ImageError!Image;
 
-    /// The part of the first level in `rect`, in the same format if it's on block edges, else as `edited` gives.
+    /// Crops the first level. Same format if `rect` is on block edges, else as `edited` gives.
     [Parks] fn cropped(rect: Math.Rect) ImageError!Image;
 
-    /// A picture for `Ui.Draw`, smooth at any size, of a cube's first side. Makes smaller levels if there are none. HDR is tone mapped.
+    /// For `Ui.Draw`, smooth at any size. A cube's first side. Makes missing smaller levels. HDR is tone mapped.
     [Parks] fn picture() ImageError!Ui.Picture;
 
-    /// Encodes it as a file. DDS and KTX2 keep everything, other formats only the first level, of a cube's first side.
+    /// Encodes it as a file. DDS and KTX2 keep everything, others only the first level and side.
     [Parks] fn encode(as: ImageFile) ImageError!Skry.Blob;
 
-    /// One of a cube's, from 0 to 5, with the same memory.
+    /// One side of a cube, from 0 to 5, sharing its memory.
     fn side(index: u32) ImageError!Image;
 
-    /// It on the GPU, for drawing it in a window of ours. It can be dropped after.
+    /// Puts it on the GPU, to draw in Wraith's windows. It can be dropped after.
     [Parks] fn view() ImageError!TextureView;
 }
 
-/// Pictures by a number of your own, like an icon's id. Each is loaded as it's first drawn, and dropped once it isn't for 10 seconds. Any thread.
+/// Pictures by your own numbers, like icon ids. Loaded when first drawn, dropped after 10 seconds undrawn. Any thread.
 trait PictureCache: Skry.Owned {
-    /// The one for `key` in the middle of the area, as big as fits. False if it isn't there yet.
+    /// Draws the picture for `key` centered, as big as fits. False if it isn't loaded yet.
     fn draw(draw: Ui.Draw, key: u64, at: Math.Vec2f, size: Math.Vec2f) bool;
 
-    /// Drops the one for `key`, so it's loaded again the next time it's drawn.
+    /// Loads `key` again the next time it's drawn.
     fn forget(key: u64) void;
 }
 
@@ -114,10 +112,13 @@ trait Images {
     /// Decodes `file` to `to`, or its own format by default. Float images are `scrgb`.
     [Parks] fn decode(file: []const u8, to: ?Gpu.Format) ImageError!Image;
 
-    /// One of `pixels`, which are copied, laid out as `Image.pixels` has them.
+    /// Copies `pixels`, laid out as in `Image.pixels`.
     fn make(info: ImageInfo, pixels: []const u8) ImageError!Image;
 
-    /// `load` is called in a task, one at a time, with the newest first, and what's been scrolled past left out. Dropping the cache waits for it.
+    /// The game exe's icon, `size` pixels square, from the nearest size it has. Large ones can have another picture. `Failed` if it has none.
+    [Parks] fn gameIcon(size: u32) ImageError!Image;
+
+    /// Calls `load` in a task, one at a time, newest first, skipping any scrolled past. Dropping the cache waits for it.
     fn pictureCache(load: fn(key: u64) ?Ui.Picture) ?PictureCache;
 }
 

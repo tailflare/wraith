@@ -11,6 +11,7 @@ const skry = wraith.skry;
 const Rect = kit.paint.Rect;
 const math = @import("lib_math");
 const Vec2f = math.Vec2f;
+const Picture = kit.Pictures.Picture;
 
 const PanelWindows = @This();
 
@@ -62,6 +63,9 @@ pub const Window = struct {
 
     title: ?[]const u8 = null,
 
+    /// What its plugin last gave, until it's applied.
+    picture: Given = .same,
+
     /// What its plugin last asked for, until it's applied.
     shape: ?Shape = null,
 
@@ -82,6 +86,9 @@ pub const Window = struct {
     // The render thread's
     id: u32 = 0,
     page: ?*kit.Windows.Page = null,
+
+    /// Its page's.
+    shown_picture: ?Picture = null,
     options: kit.Windows.Options,
     place: Place,
 
@@ -102,6 +109,7 @@ pub const Window = struct {
 
     const Wanted = enum(u8) { nothing, open, closed };
     const Shape = struct { at: ?Vec2f, size: Vec2f };
+    const Given = union(enum) { same, now: ?Picture };
 
     fn create(a: std.mem.Allocator, o: W.PanelOptions, place: Place, build: Build, due: Due) error{OutOfMemory}!*Window {
         const x = try a.create(Window);
@@ -118,8 +126,8 @@ pub const Window = struct {
             .open = .init(o.open),
             .wanted = .init(if (o.open) .open else .nothing),
             .place = where,
-            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .padding = if (o.flush) .zero else switch (place) {
-                .window => .{ .x = 16, .y = 16 },
+            .panel = try .create(.{ .a = a, .build = .init(x, describe), .wake = .{ .ctx = x, .func = wake }, .look = if (o.small) .small else .usual, .padding = if (o.flush) .zero else switch (place) {
+                .window => if (o.small) .{ .x = 12, .y = 10 } else .{ .x = 16, .y = 16 },
                 .strip => .{ .x = 14, .y = 10 },
                 .dialog => .zero,
             }, .open = false }),
@@ -152,6 +160,8 @@ pub const Window = struct {
     fn release(x: *Window) void {
         if (!x.refs.release()) return;
         if (x.title) |t| x.a.free(t);
+        x.forgetGiven();
+        if (x.shown_picture) |p| p.release();
         if (x.place == .window) if (x.place.window) |n| n.free(x.a);
         x.a.destroy(x);
     }
@@ -187,6 +197,20 @@ pub const Window = struct {
         defer x.lock.unlock();
         if (x.title) |t| x.a.free(t);
         x.title = copy;
+    }
+
+    /// One not yet applied.
+    fn forgetGiven(x: *Window) void {
+        if (x.picture == .now) if (x.picture.now) |p| p.release();
+        x.picture = .same;
+    }
+
+    pub fn setPicture(x: *Window, picture: ?Picture) void {
+        if (picture) |p| p.retain();
+        x.lock.lock();
+        defer x.lock.unlock();
+        x.forgetGiven();
+        x.picture = .{ .now = picture };
     }
 
     pub fn rectNow(x: *Window) ?math.Rect {
@@ -337,6 +361,12 @@ fn followOne(p: *PanelWindows, x: *Window, windows: *kit.Windows) bool {
     if (x.title) |title| {
         x.title = null;
         windows.rename(page, title);
+    }
+    if (x.picture == .now) {
+        if (x.shown_picture) |was| was.release();
+        x.shown_picture = x.picture.now;
+        page.of.picture = x.shown_picture;
+        x.picture = .same;
     }
     if (x.shape) |s| {
         x.shape = null;
@@ -500,6 +530,10 @@ const tests = struct {
         try std.testing.expect(page.frame != null);
         one.run();
         one.setTitle("First");
+        const image = try @import("lib_gpu").Image.fromPixels(a, 1, 1, 1, &.{ 255, 255, 255, 255 });
+        one.setPicture(.{ .image = image });
+        one.setPicture(.{ .image = image });
+        image.release();
         try std.testing.expectEqual(null, two.rectNow());
         two.setShape(.{ .x = 50, .y = 60 }, .{ .width = 300, .height = 200 });
         two.setOpen(true);
@@ -507,6 +541,7 @@ const tests = struct {
         windows.close(page);
         p.follow(&windows);
         try std.testing.expectEqualStrings("First", page.title);
+        try std.testing.expectEqual(image, page.of.picture.?.image);
         try std.testing.expectEqual(math.Rect{ .x = 50, .y = 60, .width = 300, .height = 200 }, two.rectNow().?);
         try std.testing.expectEqual(null, one.rectNow());
         try std.testing.expect(!one.isOpen() and two.isOpen());

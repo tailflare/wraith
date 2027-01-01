@@ -1,4 +1,4 @@
-//! What a tool's Details panel shows: more about what's picked where the tool was last used, or what it's pinned to. The tool has the panel, by `options`.
+//! A tool's Details panel: more about the selection in the last used page, or the pinned one. The tool makes the panel, with `options`.
 
 const std = @import("std");
 const Page = @import("Page.zig");
@@ -12,33 +12,30 @@ pub const options: W.DockPanelOptions = .{ .key = .from("details"), .title = .fr
 
 a: std.mem.Allocator,
 
-/// For what's in the game, and for an asset.
 entity_tabs: Tabs,
 asset_tabs: Tabs,
 
-/// What there is to show, the last used at the end.
+/// Pages with something to show, the last used at the end.
 all: std.ArrayList(One) = .empty,
 
-/// The one it stays on.
 pinned: ?*anyopaque = null,
 
-/// The one it was last built for, and its `moves` then.
+/// The page it was last built for, and its `moves` then.
 built: ?*anyopaque = null,
 moves: u64 = 0,
 arena: std.heap.ArenaAllocator,
 
-/// A page with something picked in it. Exists until `gone`.
+/// A page with a selection. Must exist until `gone`.
 pub const One = struct {
     ctx: *anyopaque,
     page: *Page,
 
-    /// Builds it, each frame it's visible, with memory that lasts until the next.
+    /// Called each visible frame. `a` lasts until the next build.
     build: *const fn (ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) anyerror!void,
 
-    /// Changes when it needs rebuilding, for what isn't to be built each frame.
+    /// Changes when it needs rebuilding. Null rebuilds each frame.
     moves: ?*const fn (ctx: *anyopaque) u64 = null,
 
-    /// Its commands there, if it has any.
     commands: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, ui: Ui.View) anyerror!void = null,
 };
 
@@ -53,7 +50,7 @@ pub fn deinit(d: *Details) void {
     d.arena.deinit();
 }
 
-/// Its page is the one in use.
+/// Call while the page is in use.
 pub fn show(d: *Details, one: One) void {
     const all = d.all.items;
     if (all.len > 0 and all[all.len - 1].ctx == one.ctx) return;
@@ -61,7 +58,7 @@ pub fn show(d: *Details, one: One) void {
     d.all.append(d.a, one) catch {};
 }
 
-/// There's nothing more to say of it.
+/// Call when there's nothing more to show for `ctx`.
 pub fn gone(d: *Details, ctx: *const anyopaque) void {
     for (d.all.items, 0..) |one, i| if (one.ctx == ctx) {
         _ = d.all.orderedRemove(i);
@@ -69,7 +66,7 @@ pub fn gone(d: *Details, ctx: *const anyopaque) void {
     }
 }
 
-/// Call each frame it's visible. Whether it has to be built again.
+/// Call each visible frame. True if it needs building.
 pub fn follow(d: *Details) bool {
     const one = d.shown();
     const now = if (one) |x| x.ctx else null;
@@ -87,9 +84,9 @@ pub fn build(d: *Details, a: std.mem.Allocator, ui: Ui.View) !void {
     corner.with(.{ .tone = .soft, .cut = true }).text(one.page.title);
     corner.with(.{ .key = .from("pin"), .icon = .from("pin"), .tone = .quiet, .on = d.pinned != null, .tip = .from(pin_tip) }).button("", .init(d, turn));
 
-    // One's isn't taken for another's
+    // Pages don't share state
     const in = ui.with(.{ .key = .from(std.mem.asBytes(&d.built)), .padding = 10, .spacing = 6 }).column();
-    // Each shows its current state while it's visible
+    // Rebuild every frame, to show its current state
     if (one.moves == null) in.live(1, .init(d, describe)) else d.describe(in);
 
     if (one.commands) |its| {

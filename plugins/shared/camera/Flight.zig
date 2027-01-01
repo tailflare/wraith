@@ -1,4 +1,4 @@
-//! What moves the camera of one view, by Wraith's own control. After its view has closed it does nothing.
+//! Moves one view's camera. Does nothing once the view has closed.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -10,18 +10,17 @@ const Vec3d = math.Vec3d;
 
 const Flight = @This();
 
-/// Who moves the camera.
 pub const State = enum {
     game,
 
-    /// Its view, as it's flown, orbits or is on its way.
+    /// By its view: flying, orbiting or on its way.
     moving,
 
-    /// Nobody, as it's been set.
+    /// The camera stays where it was set.
     parked,
 };
 
-/// In its world's own space, where it's told to be.
+/// Where the camera is told to be, in its world's space.
 pub const Place = struct {
     at: Vec3d,
 
@@ -31,33 +30,33 @@ pub const Place = struct {
 
 of: *Flights,
 
-/// None once its view has closed.
+/// None once the view has closed.
 control: W.CameraControl,
 
 fn on(x: *const Flight) ?W.CameraControl {
     return if (x.control.table == null) null else x.control;
 }
 
-/// Its camera: its own, or else the one the game's seen from.
+/// The view's own, or else the game's active one.
 pub fn camera(x: *const Flight) ?W.EntityId {
     const c = x.on() orelse return null;
     return c.camera() orelse x.of.api.cameras().active();
 }
 
-/// It's of whichever camera the game's seen from.
+/// It follows the game's active camera.
 pub fn isGames(x: *const Flight) bool {
     const c = x.on() orelse return false;
     return c.camera() == null;
 }
 
-/// Shows and moves `one` from here on, or whichever the game's seen from for null. The one before is left where it is.
+/// Moves `one` from now on, or the game's active camera if null. The last one stays where it is.
 pub fn choose(x: *Flight, one: ?W.EntityId) void {
     const c = x.on() orelse return;
-    // Choosing the same one would still stop it
+    // Choosing the same camera again would stop it
     if (c.camera() != one) c.choose(one);
 }
 
-/// Whether anything here can move it.
+/// The camera can be moved.
 pub fn isPossible(x: *const Flight) bool {
     return x.of.places.canSet(x.camera() orelse return false);
 }
@@ -89,7 +88,6 @@ pub fn flies(x: *const Flight) bool {
     return c.flying() == .game;
 }
 
-/// It circles something instead of flying freely.
 pub fn orbits(x: *const Flight) bool {
     return x.pivot() != null;
 }
@@ -98,22 +96,20 @@ pub fn goFree(x: *Flight) void {
     if (x.on()) |c| c.orbit(null);
 }
 
-/// Orbits the selection, if that isn't only cameras.
+/// Around the selection, unless that's only cameras.
 pub fn goAround(x: *Flight) void {
     if (x.isPossible() and x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks });
 }
 
-/// Orbits `one`.
 pub fn goAroundOne(x: *Flight, one: W.Pick) void {
     x.of.ask(.{ .flight = x, .around = .{ .one = one } });
 }
 
-/// Turns to the selection from where it is, if that isn't only cameras.
+/// Turns to the selection, unless that's only cameras.
 pub fn face(x: *Flight) void {
     if (x.isPossible() and x.of.hasPicks()) x.of.ask(.{ .flight = x, .around = .picks, .only_turns = true });
 }
 
-/// What it orbits, or null.
 pub fn pivot(x: *const Flight) ?W.CameraOrbit {
     const c = x.on() orelse return null;
     return c.orbiting();
@@ -130,7 +126,7 @@ pub fn setDistance(x: *Flight, to: f64) void {
     x.control.orbit(.{ .at = now.at, .distance = .from(to) });
 }
 
-/// Where it's going, or where it is while nothing moves it.
+/// Where it's going, or is if nothing moves it.
 fn view(x: *const Flight) ?W.CameraView {
     const c = x.on() orelse return null;
     if (c.target()) |to| return to;
@@ -156,7 +152,7 @@ pub fn setFov(x: *Flight, to: f64) void {
     x.control.goTo(there);
 }
 
-/// In radians. Null while it isn't moving, or if the game doesn't say.
+/// In radians. Null if it isn't moving or the game doesn't say.
 pub fn fov(x: *const Flight) ?f64 {
     if (!x.isMoving()) return null;
     return (x.control.target() orelse return null).fov.get();
@@ -173,7 +169,7 @@ pub fn setPlace(x: *Flight, to: Vec3d) void {
     x.control.goTo(there);
 }
 
-/// As `place` has them.
+/// As in `place`.
 pub fn setAngles(x: *Flight, to: Vec3d) void {
     var there = x.view() orelse return;
     there.angles = to;
@@ -191,12 +187,12 @@ pub fn place(x: *const Flight) ?Place {
     return .{ .at = v.fromWraith(entity, .{ .position = to.position, .rotation = .identity }).position, .angles = to.angles };
 }
 
-/// How `rotation`, in `entity`'s world, is turned, as `CameraView.angles`.
+/// As `CameraView.angles`, for a `rotation` in `entity`'s world.
 pub fn anglesOf(v: W.SceneView, entity: W.EntityId, rotation: Quatd) Vec3d {
     return v.toWraith(entity, .{ .position = .zero, .rotation = rotation }).rotation.normalize().angles();
 }
 
-/// The other way.
+/// The reverse of `anglesOf`.
 pub fn rotationOf(v: W.SceneView, entity: W.EntityId, angles: Vec3d) Quatd {
     return v.fromWraith(entity, .{ .position = .zero, .rotation = .fromAngles(angles) }).rotation.normalize();
 }

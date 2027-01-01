@@ -1,4 +1,4 @@
-//! A frame of `Windows` painted: its title or tabs, its buttons, the edges it's sized by, and its page.
+//! Paints a frame's title or tabs, buttons, edges and page.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -17,7 +17,6 @@ const fade = paint.fade;
 const mix = paint.mix;
 const bar_h = Windows.bar_h;
 
-/// How far outside its edges a window can be grabbed, or inside for one outside the game, where the real window ends.
 const reach = Windows.reach;
 
 const button_w = 42;
@@ -27,7 +26,7 @@ const grip = 30;
 
 pub const flags = c.ImGuiWindowFlags_NoDecoration | c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoSavedSettings;
 
-/// Done once they're all painted, as it can change the list.
+/// Done last, as it can change the list.
 const Todo = union(enum) { none, use: *Frame, close: *Page, part: *Page, unfocus };
 
 pub fn drawAll(ws: *Windows, w: *Widgets) void {
@@ -59,7 +58,7 @@ const Painting = struct {
     w: *Widgets,
     mouse: Vec2f,
 
-    /// None is on its way to the front, so the one ImGui says is in use is.
+    /// None is moving to the front, so ImGui's focus is right.
     settled: bool,
 
     todo: Todo = .none,
@@ -74,7 +73,7 @@ const Painting = struct {
         w.through = through;
         defer w.through = false;
         const out: f32 = if (sized and !f.out) reach else 0;
-        // Its Windows title is the part before the hashes
+        // Windows shows what's before the hashes
         const name = std.fmt.allocPrintSentinel(w.scratch(), "{s}###Frame {d}", .{ f.page().title, f.id }, 0) catch return;
         c.ImGui_SetNextWindowPos(.{ .x = r.x - out, .y = r.y - out }, c.ImGuiCond_Always);
         c.ImGui_SetNextWindowSize(.{ .x = r.w + 2 * out, .y = r.h + 2 * out }, c.ImGuiCond_Always);
@@ -101,7 +100,7 @@ const Painting = struct {
         c.ImDrawList_PushClipRectFullScreen(p.list);
         const held = moving(x.ws, f);
         if (held and x.ws.drag.?.what.move == .state) {
-            // On the game, wherever the one held is
+            // On the game, wherever the dragged one is
             if (f.out) w.p = w.painter(c.ImGui_GetForegroundDrawListEx(c.ImGui_GetMainViewport()).?);
             defer w.p = p;
             x.landing(x.ws.rectIn(x.ws.drag.?.what.move.state).inset(4));
@@ -126,7 +125,7 @@ const Painting = struct {
         x.title(f, bar);
         x.page(f, r, cut, sized, held_by);
 
-        // Over them both, but one off the game can only be drawn over by itself
+        // Over both, but one off the game can only be drawn on by itself
         const d = x.ws.drag orelse return;
         if (d.what != .move or d.what.move != .join) return;
         const to = d.what.move.join;
@@ -138,7 +137,7 @@ const Painting = struct {
         c.ImDrawList_PopClipRect(p.list);
     }
 
-    /// Its page is drawn apart from it, as is each part of that which scrolls, so each is cut alike.
+    /// On each draw list, as its page and scrolling parts have their own.
     fn glitch(x: *Painting, f: *const Frame, r: Rect) void {
         if (f.comes.at >= 1 and f.comes.alpha >= 1) return;
         var each: Each = .{ .w = x.w, .comes = &f.comes, .r = r };
@@ -162,7 +161,7 @@ const Painting = struct {
         return ws.holds(f) and ws.drag.?.what == .move;
     }
 
-    /// Paints it in the game, or in its own system window that nothing else docks in.
+    /// In the game, or in its own system window without docking.
     fn place(ws: *const Windows, f: *const Frame) void {
         if (!f.out) return c.ImGui_SetNextWindowViewport(c.ImGui_GetMainViewport().*.ID);
         // Opens in front of the game, but the game stays active
@@ -172,7 +171,6 @@ const Painting = struct {
         c.ImGui_SetNextWindowClass(&.{ .ParentViewportId = std.math.maxInt(c.ImGuiID), .ViewportFlagsOverrideSet = as, .DockingAllowUnclassed = true });
     }
 
-    /// Where it would go if dropped now. At most `most` bytes, cut between letters.
     fn landing(x: *Painting, r: Rect) void {
         const t = &x.w.theme.colors;
         x.w.p.glow(Shape.rect(r).slice(), fade(t.accent, 0.5), 22);
@@ -180,7 +178,7 @@ const Painting = struct {
         x.w.p.outline(.rect(r), t.accent, 2);
     }
 
-    /// At the end of `bar`, which is then the rest of it.
+    /// At the end of `bar`, which it shortens.
     fn buttons(x: *Painting, f: *Frame, bar: *Rect) void {
         const t = &x.w.theme.colors;
         if (x.button("close", last(bar), icon.named("x"), t.dim, t.danger, t.bg, 1).clicked) x.todo = .{ .close = f.page() };
@@ -190,7 +188,7 @@ const Painting = struct {
             if (s.clicked) x.ws.flip(f);
             if (s.entered != null) x.w.tip(surface_frame.scopeTip(in_game));
         }
-        // Off the game it's always seen
+        // Always seen off the game
         if (f.out) return;
         const pin = x.button("pin", last(bar), icon.named("pin"), if (f.pinned) t.accent else t.dim, t.accent, t.accentLight, 0.18);
         if (pin.clicked) x.ws.pin(f);
@@ -202,7 +200,7 @@ const Painting = struct {
         return .{ .x = bar.right(), .y = bar.y, .w = button_w, .h = bar.h };
     }
 
-    /// Filled with `lit` at `most` as the mouse is on it, its icon turning from `off` to `on`.
+    /// Under the mouse, fills with `lit` at `most`, its icon going from `off` to `on`.
     fn button(x: *Painting, id: [*:0]const u8, r: Rect, of: u16, off: paint.Color, lit: paint.Color, on: paint.Color, most: f32) Widgets.State {
         const s = x.w.item(id, r, false);
         const hover = if (s.held) 1 else s.hover;
@@ -211,7 +209,7 @@ const Painting = struct {
         return s;
     }
 
-    /// Drags the window. A double click maximizes it.
+    /// A double click maximizes it.
     fn title(x: *Painting, f: *Frame, bar: Rect) void {
         const w = x.w;
         const t = &w.theme.colors;
@@ -226,8 +224,8 @@ const Painting = struct {
         if (f.tabs.items.len > 1) return;
         const of = f.page();
         var at = bar.x + 15;
-        if (of.of.icon) |one| {
-            w.icon(.{ .x = at, .y = bar.y, .w = 16, .h = bar.h }, 16, mix(t.mute, t.accent, f.lit), one);
+        if (of.of.icon != null or of.of.picture != null) {
+            w.mark(.{ .x = at, .y = bar.y, .w = 16, .h = bar.h }, 16, mix(t.mute, t.accent, f.lit), of.of.icon, of.of.picture);
             at += 16 + 11;
         }
         w.p.textIn(label(w, 13, 2).in(mix(t.mute, t.text, f.lit)), .{ .x = at, .y = bar.y, .w = @max(bar.right() - at - 8, 0), .h = bar.h }, .left, of.title);
@@ -239,17 +237,17 @@ const Painting = struct {
         return s;
     }
 
-    /// Along `bar`, which is then the rest of it.
+    /// Along `bar`, which it shortens.
     fn tabs(x: *Painting, f: *Frame, bar: *Rect) void {
         const w = x.w;
         const t = &w.theme.colors;
         const style = label(w, 12, 1.5);
-        // Some of the title's always left to hold
+        // Leaves some title to hold
         const most = (bar.w - 40) / @as(f32, @floatFromInt(f.tabs.items.len));
         for (f.tabs.items, 0..) |one, i| {
             c.ImGui_PushIDPtr(one);
             defer c.ImGui_PopID();
-            const before: f32 = if (one.of.icon != null) 14 + 15 + 9 else 14;
+            const before: f32 = if (one.of.icon != null or one.of.picture != null) 14 + 15 + 9 else 14;
             const wide = @max(@min(@ceil(style.width(one.title)) + before + 14, most), 30);
             const r: Rect = .{ .x = bar.x, .y = bar.y, .w = wide, .h = bar.h };
             bar.x += wide;
@@ -265,7 +263,7 @@ const Painting = struct {
                 w.p.fill(.{ .x = r.x, .y = r.bottom() - 2, .w = r.w, .h = 2 }, fade(t.accent, lit * (0.4 + 0.6 * f.lit)));
             }
             w.p.fill(.{ .x = r.right() - 1, .y = r.y, .w = 1, .h = r.h }, t.line);
-            if (one.of.icon) |of| w.icon(.{ .x = r.x + 14, .y = r.y, .w = 15, .h = r.h }, 15, mix(t.mute, t.accent, s.on * f.lit), of);
+            w.mark(.{ .x = r.x + 14, .y = r.y, .w = 15, .h = r.h }, 15, mix(t.mute, t.accent, s.on * f.lit), one.of.icon, one.of.picture);
             w.p.textIn(style.in(mix(t.dim, t.text, @max(s.on * f.lit, s.hover))), .{ .x = r.x + before, .y = r.y, .w = @max(r.w - before - 10, 0), .h = r.h }, .left, one.title);
         }
     }
@@ -292,7 +290,7 @@ const Painting = struct {
         c.ImGui_EndChild();
         c.ImGui_PopID();
 
-        // Over the page, for the grip to be held, and to dim it while another's in use
+        // Over the page, to hold the grip, and dim it while another is in use
         const at: Rect = .{ .x = r.right() - grip, .y = r.bottom() - grip, .w = grip, .h = grip };
         c.ImGui_SetCursorScreenPos(.{ .x = at.x, .y = at.y });
         _ = c.ImGui_BeginChild("over", .{ .x = at.w, .y = at.h }, 0, c.ImGuiWindowFlags_NoBackground | c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse | if (sized) 0 else c.ImGuiWindowFlags_NoInputs);
@@ -314,7 +312,7 @@ const Painting = struct {
         p.line(.{ .x = r.right(), .y = r.bottom() - far }, .{ .x = r.right() - far, .y = r.bottom() }, fade(color, 0.7), 1);
     }
 
-    /// Highlights the edges of `r` that would be resized.
+    /// The edges that would be dragged.
     fn light(x: *Painting, r: Rect, cut: f32, by: Windows.Edges) void {
         const bottom = r.bottom() - cut;
         const right = r.right() - cut;
@@ -329,7 +327,7 @@ const Painting = struct {
         }
     }
 
-    /// Along the inside of `o`. Returns the edges the mouse is on.
+    /// Along the inside of `o`. Returns the edges under the mouse.
     fn edges(x: *Painting, f: *Frame, o: Rect) Windows.Edges {
         var lit: Windows.Edges = .{};
         const thick: f32 = if (f.out) reach else reach + 2;
@@ -355,12 +353,11 @@ const Painting = struct {
     }
 };
 
-/// What the mouse does to a place that isn't a widget.
+/// The mouse on a place that isn't a widget.
 const Hit = struct {
     over: bool,
     held: bool,
 
-    /// In this frame.
     pressed: bool,
 
     fn at(id: [*:0]const u8, r: Rect, cursor: c.ImGuiMouseCursor) Hit {

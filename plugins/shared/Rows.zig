@@ -21,7 +21,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
-/// Called with the key of a row that's opened.
+/// Gets the row's key.
 pub const Opened = @typeInfo(@TypeOf(Ui.Table.opened)).@"fn".param_types[1].?;
 
 pub fn Rows(comptime Row: type) type {
@@ -35,25 +35,24 @@ pub fn Rows(comptime Row: type) type {
         columns: []const Ui.Column,
         arena: std.heap.ArenaAllocator,
 
-        /// For one row's text.
+        /// Holds one row's text.
         said: std.heap.ArenaAllocator,
 
         all: std.ArrayList(Row) = .empty,
 
-        /// The visible rows in order, with their keys.
         shown: std.ArrayList(Row) = .empty,
         keys: std.ArrayList(u64) = .empty,
 
-        /// The shape of each row in a tree, and the folded ones.
+        /// Each row's place in the tree, and the folded rows.
         shapes: std.ArrayList(Ui.Shape) = .empty,
         folded: std.hash_map.Auto(u64, void) = .empty,
 
-        /// For putting them in their tree.
+        /// For building the tree.
         nesting: std.heap.ArenaAllocator,
         sort: ?Ui.Sort,
         size: Ui.Size = .small,
 
-        /// The mouse is on one, so they keep the places in `places` unless `resorts`.
+        /// The mouse is on a row, so they stay in `places` unless `resorts`.
         over: bool = false,
         resorts: bool = true,
         places: std.hash_map.Auto(u64, usize) = .empty,
@@ -65,7 +64,7 @@ pub fn Rows(comptime Row: type) type {
         picks: std.hash_map.Auto(u64, void) = .empty,
         filter: std.ArrayList(u8) = .empty,
 
-        /// The row to select and scroll to, from `pick`.
+        /// To select and scroll to, from `pick`.
         shows: ?u64 = null,
 
         pub fn init(a: std.mem.Allocator, clipboard: W.Clipboard, columns: []const Ui.Column, sort: ?Ui.Sort) Self {
@@ -86,10 +85,10 @@ pub fn Rows(comptime Row: type) type {
             s.said.deinit();
         }
 
-        /// None there now, to be copied again: `add` each, its text in `arena`.
+        /// Removes every row. `add` each again, with its text in `arena`.
         pub fn restart(s: *Self) void {
             s.stale = true;
-            // The visible rows have text in it too
+            // The visible rows' text is in `arena` too
             s.shown.clearRetainingCapacity();
             s.keys.clearRetainingCapacity();
             s.all.clearRetainingCapacity();
@@ -105,7 +104,7 @@ pub fn Rows(comptime Row: type) type {
             return s.arena.allocator().dupe(u8, of);
         }
 
-        /// Updates the visible rows now, without waiting for its table to be built.
+        /// Instead of when the table is built.
         pub fn arrangeNow(s: *Self) error{OutOfMemory}!void {
             if (s.stale) try s.arrange();
             s.stale = false;
@@ -117,7 +116,7 @@ pub fn Rows(comptime Row: type) type {
             try s.shown.ensureTotalCapacity(s.a, s.all.items.len);
             try s.keys.ensureTotalCapacity(s.a, s.all.items.len);
             for (s.all.items) |row| if (s.lets(row)) s.shown.appendAssumeCapacity(row);
-            // Equal ones keep their original order
+            // Equal rows keep their order
             if (s.sort) |by| std.mem.sort(Row, s.shown.items, by, struct {
                 fn less(x: Ui.Sort, a: Row, b: Row) bool {
                     if (@hasDecl(Row, "before")) return a.before(b, x);
@@ -129,7 +128,7 @@ pub fn Rows(comptime Row: type) type {
             for (s.shown.items) |row| s.keys.appendAssumeCapacity(row.key);
         }
 
-        /// Puts them where they were if the mouse is on one, with new ones last.
+        /// Rows stay in place while the mouse is on one, with new ones last.
         fn hold(s: *Self) error{OutOfMemory}!void {
             if (s.over and !s.resorts) std.mem.sort(Row, s.shown.items, &s.places, struct {
                 fn less(places: *const std.hash_map.Auto(u64, usize), a: Row, b: Row) bool {
@@ -146,7 +145,7 @@ pub fn Rows(comptime Row: type) type {
             s.over = key != null;
         }
 
-        /// Puts each visible row after its parent, without the folded ones.
+        /// Puts each row after its parent, without folded ones.
         fn nest(s: *Self) error{OutOfMemory}!void {
             s.shapes.clearRetainingCapacity();
             try s.shapes.ensureTotalCapacity(s.a, s.all.items.len);
@@ -154,7 +153,7 @@ pub fn Rows(comptime Row: type) type {
             const a = s.nesting.allocator();
             var there: std.hash_map.Auto(u64, Row) = .empty;
             for (s.all.items) |row| try there.put(a, row.key, row);
-            // Parents of matches are included, sorted by their first match
+            // Include parents of matches, sorted by their first match
             var flat: std.ArrayList(Row) = .empty;
             var had: std.hash_map.Auto(u64, void) = .empty;
             for (s.shown.items) |row| {
@@ -174,7 +173,7 @@ pub fn Rows(comptime Row: type) type {
             for (flat.items) |row| if (!there.contains(row.under)) s.place(&within, row, 0);
         }
 
-        /// The direct children of each, in order.
+        /// Each row's direct children, in order.
         const Within = std.hash_map.Auto(u64, std.ArrayList(Row));
 
         fn place(s: *Self, within: *const Within, row: Row, depth: u32) void {
@@ -185,7 +184,7 @@ pub fn Rows(comptime Row: type) type {
             if (is_open) if (under) |all| for (all.items) |x| s.place(within, x, depth + 1);
         }
 
-        /// Whether any column contains the filter, ignoring case.
+        /// True if any column contains the filter, ignoring case.
         fn lets(s: *Self, row: Row) bool {
             const wanted = s.filter.items;
             if (wanted.len == 0) return true;
@@ -197,9 +196,6 @@ pub fn Rows(comptime Row: type) type {
             return false;
         }
 
-        // Building
-
-        /// A box that filters them.
         pub fn search(s: *Self, ui: Ui.View) void {
             ui.with(.{ .width = 120, .key = .from("filter") }).search("Filter", s.filter.items, .init(s, setFilter));
         }
@@ -236,7 +232,7 @@ pub fn Rows(comptime Row: type) type {
             }
         }
 
-        /// Filters by `to`, from the next build.
+        /// For the next build.
         pub fn setFilter(s: *Self, to: []const u8) void {
             s.filter.clearRetainingCapacity();
             s.filter.appendSlice(s.a, to) catch {};
@@ -268,7 +264,6 @@ pub fn Rows(comptime Row: type) type {
             s.shows = key;
         }
 
-        /// The first selected row.
         pub fn picked(s: *const Self) ?Row {
             for (s.shown.items) |row| if (s.picks.contains(row.key)) return row;
             return null;
@@ -283,7 +278,7 @@ pub fn Rows(comptime Row: type) type {
             return s.picked() != null;
         }
 
-        /// The command that copies them, on `keys`.
+        /// Copies the selected rows.
         pub fn copying(s: *Self, ui: Ui.View, keys: skry.ConstSlice(Ui.Chord)) void {
             ui.with(.{ .enabled = s.keys.items.len > 0 }).command(if (s.anyPicked()) "Copy" else "Copy all", keys.slice(), .init(s, copyPicked));
         }
@@ -309,7 +304,7 @@ pub fn Rows(comptime Row: type) type {
     };
 }
 
-/// A row's shape, from its contents.
+/// Hashed from the row's contents.
 pub fn keyOf(parts: anytype) u64 {
     var h: std.hash.Wyhash = .init(0);
     inline for (parts) |part| {
@@ -321,7 +316,7 @@ pub fn keyOf(parts: anytype) u64 {
     return h.final();
 }
 
-/// Case ignored.
+/// Ignores case.
 pub fn words(a: []const u8, b: []const u8) std.math.Order {
     return std.ascii.orderIgnoreCase(a, b);
 }

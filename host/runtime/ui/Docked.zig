@@ -22,6 +22,7 @@ const Relay = @import("../drawers/Relay.zig");
 const ToolDocument = @import("ToolDocument.zig");
 const ToolPanel = @import("ToolPanel.zig");
 const ToolThread = @import("ToolThread.zig");
+const Withheld = @import("Withheld.zig");
 const Picking = @import("../files/Picking.zig");
 const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
@@ -43,24 +44,23 @@ const AddedPanel = Things.Callback(AddedFn);
 
 const status_h = 27;
 
-/// Clear of the window's cut corner.
+/// Clears the window's cut corner.
 const corner = 36;
 
-/// Before its title bar's first thing.
 const logo_w = 39;
 
 const name_gap = 10;
 const bar_buttons = [_]frame.Button{ .maximize, .close };
 
-/// How the player left it.
+/// As the player left it.
 const Layout = struct {
-    /// While it isn't maximized.
+    /// When not maximized.
     rect: ?math.Rect = null,
 
     maximized: bool = false,
     mode: ?[]const u8 = null,
 
-    /// By their labels.
+    /// By mode label.
     modes: std.json.ArrayHashMap(Dock.Saved) = .{},
 };
 
@@ -69,25 +69,24 @@ a: std.mem.Allocator,
 tool: *Tool = undefined,
 tile: ?*Bar.Tile = null,
 
-/// For its documents about entities. Null in tests.
+/// For documents about entities. Null in tests.
 scene: ?*PluginScene,
 
-/// How its tile is.
 state: Ui.TileState = .{},
 
 themes: Themes,
 arena: std.heap.ArenaAllocator,
 
-/// Beside it.
+/// In `arena`.
 name: []const u8 = "",
 
-/// Guards everything up to the thread's own fields.
+/// Guards the fields up to the tool thread's own.
 lock: os.sync.Mutex = .{},
 
-/// There's a `tool`.
+/// `tool` can be used.
 ready: bool = false,
 
-/// It's to have nothing more.
+/// Ending, so it takes nothing more.
 over: bool = false,
 
 asks: std.ArrayList(Ask) = .empty,
@@ -95,100 +94,92 @@ asks: std.ArrayList(Ask) = .empty,
 /// Panels, each held until the tool's thread releases it.
 holds: std.ArrayList(*DockPanel) = .empty,
 
-/// `at`, for any thread.
 mode_at: os.atomic.Value(u32) = .init(0),
 
 theme: ?W.Theme = null,
 
-// Its thread's
+// Used only on the tool's thread
 
-/// Its window's first, before its display's scale.
+/// The window's first size, before display scaling.
 size: math.Size,
 
 place: Places.Named,
 
-/// What `details` gives.
 added_details: ToolDetails,
 saved: ?Layout = null,
 
-/// What `saved` is in.
 saved_in: std.heap.ArenaAllocator,
 
-/// `saved` is only this game's.
 in_game: bool = false,
 
 /// `Places.resets` when `saved` was read.
 resets: u32,
 
-/// `signature` when it was last saved, and at the last frame. Null before its first.
+/// `signature` when last saved, and at the last frame. Null before the first.
 signed: ?u64 = null,
 
 last: u64 = 0,
 signed_at: usize = 0,
 
-/// Of its other windows, as its tile was last told.
+/// Hash of the other windows last sent to the tile.
 listed: u64 = 0,
 
-/// Its window's been moved, and its panels follow at the next frame.
+/// The window moved, and its panels follow next frame.
 moving: bool = false,
 
 framed: Things.Callback(Frame),
 
-/// What its plugin's told last.
+/// What the plugin was last told.
 seen: bool = false,
 
-/// The requests being handled.
 doing: std.ArrayList(Ask) = .empty,
 
-/// The panels that aren't documents.
 pages: std.ArrayList(*Dock.Page) = .empty,
 
 modes: std.ArrayList(*Mode) = .empty,
 
-/// It takes panels plugins add, which are here, and `Added.changes` when they were found.
+/// Takes panels from plugins, kept in `taken`. `found` is the `Added.changes` they're from.
 takes_panels: bool = false,
 
 taken: std.ArrayList(*ToolPanel) = .empty,
 found: ?u32 = null,
 
-/// Its documents about things, those still to be opened, and what's told of each. Null if it has none.
+/// `opened` is told of each, and is null if the tool takes none.
 documents: std.ArrayList(*ToolDocument) = .empty,
 
 opened: ?*Opened = null,
 
-/// What's told of each of `taken`.
 added_panel: ?*AddedPanel = null,
 
 subjects: std.ArrayList(*Subject) = .empty,
 
-/// The layout used if the plugin gives none.
+/// Used when the plugin gives none.
 plain: Mode,
 
 at: usize = 0,
 strips: std.EnumArray(Part, ?*Strip) = .initFill(null),
 
-/// Paths being picked over it, the newest last. Each has a reference.
+/// Newest last. Each has a reference.
 picks: std.ArrayList(*Picking) = .empty,
 
-/// Held while it's drawn.
+/// Set by each `draw`.
 on: *Tool = undefined,
 
 maximized: bool = false,
 
-/// How lit its title bar is, from 0 to 1. Lit while focused.
+/// Title bar brightness, from 0 to 1. Lit while focused.
 lit: f32 = 0,
 
-/// The viewport of panels whose window should close, or 0.
+/// The viewport of a panel window to close, or 0.
 closing: c.ImGuiID = 0,
 
-/// The areas that move the window, and the ones last sent to it.
+/// Areas that drag the window, and the ones last sent to it.
 grips: std.ArrayList(math.Rect) = .empty,
 
 gripped: std.ArrayList(math.Rect) = .empty,
 
 const Part = enum { bar, status, banner };
 
-/// A part of its window that a plugin describes, each frame.
 const Strip = struct {
     build: Things.Callback(Build),
     view: *kit.Panel,
@@ -203,7 +194,7 @@ const Strip = struct {
     }
 };
 
-/// Something to open a document about, with its text.
+/// With its own copy of the text.
 pub const Subject = struct {
     arena: std.heap.ArenaAllocator,
     what: W.Subject,
@@ -236,13 +227,13 @@ const Ask = union(enum) {
     /// Has a reference.
     focus: *DockPanel,
 
-    /// Likewise.
+    /// Has a reference.
     open: struct { panel: *DockPanel, open: bool },
 
-    /// With a title of the tool's, likewise.
+    /// Has a reference and a copy of the title.
     title: struct { panel: *DockPanel, title: []const u8 },
 
-    /// What its x does, likewise.
+    /// Runs when its x is clicked. Has a reference.
     closing: struct { panel: *DockPanel, run: *DockPanel.Closing },
 
     add_mode: *Mode,
@@ -256,7 +247,7 @@ const Ask = union(enum) {
     /// A `Dock.Out.id`.
     raise: u32,
 
-    /// It takes panels, and has documents about things if there's one.
+    /// Takes panels, and documents if `opened` is set.
     takes: struct { opened: ?*Opened, added: ?*AddedPanel },
 
     subject: *Subject,
@@ -264,10 +255,9 @@ const Ask = union(enum) {
     /// Has a reference.
     close: *ToolDocument,
 
-    /// A view of it by its id, to a document of its own, likewise. The mouse has it if it's `held`.
+    /// Moves a view to its own document. Has a reference. The mouse drags it if `held`.
     move_out: struct { document: *ToolDocument, id: u64, held: bool },
 
-    /// It isn't done.
     fn forget(one: Ask, x: *Docked) void {
         switch (one) {
             .focus => |p| p.thing.unref(),
@@ -295,7 +285,7 @@ const Ask = union(enum) {
     }
 };
 
-/// Null, with `framed` dropped, if Windows won't or its plugin's unloading.
+/// Null, with `framed` dropped, if the window can't open or the plugin is unloading.
 pub fn create(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, framed: Frame) ?*Docked {
     return tryCreate(things, scene, options, framed) catch |err| {
         if (err != error.Closing) log.warn("can't open {s}'s tool: {t}", .{ things.id, err });
@@ -310,7 +300,7 @@ fn tryCreate(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, fram
         if (things.api.table == null) return error.Closing;
         const x = try a.create(Docked);
         errdefer a.destroy(x);
-        // References for its holder, itself until it ends, and its window
+        // For the holder, the tool until it ends, and its window
         x.* = .{ .thing = .{ .things = things, .end = ends, .destroy = destroy, .refs = .init(3) }, .a = a, .scene = scene, .themes = undefined, .arena = .init(a), .framed = undefined, .plain = undefined, .size = options.size, .place = undefined, .added_details = .{ .things = things, .scene = scene, .arena = .init(a) }, .saved_in = .init(a), .resets = undefined };
         errdefer x.arena.deinit();
         errdefer x.saved_in.deinit();
@@ -337,7 +327,7 @@ fn tryCreate(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, fram
         x.thing.unref();
         log.warn("{s} has no tile on the bar: {t}", .{ x.name, err });
     }
-    // It ends with this, on an error too
+    // Calls `ended`, even on an error
     const tool = Tool.open(a, things, .{
         .window = options,
         .at = x.whereSaved(),
@@ -363,7 +353,20 @@ fn tryCreate(things: *Things, scene: ?*PluginScene, options: W.ToolOptions, fram
         x.thing.unref();
         return error.Closing;
     }
+    x.followWithheld();
     return x;
+}
+
+/// Closes it if a plugin withholds it, and lets it open again once none do.
+pub fn followWithheld(x: *Docked) void {
+    const is_withheld = x.thing.things.display.withheld.has(x.place.plugin, x.place.key);
+    x.lock.lock();
+    defer x.lock.unlock();
+    if (x.ready) x.tool.thread.setWithheld(is_withheld);
+}
+
+pub fn withheld(x: *const Docked, a: std.mem.Allocator) error{OutOfMemory}!?Withheld.Found {
+    return x.thing.things.display.withheld.find(a, x.place.plugin, x.place.key);
 }
 
 fn of(ctx: *anyopaque) *Docked {
@@ -374,7 +377,7 @@ fn unref(x: *Docked) void {
     x.thing.unref();
 }
 
-/// What tells one from a plugin's other things.
+/// Also tells a `Docked` from other things.
 pub fn ends(t: *Things.Thing) void {
     const x = t.as(Docked);
     const ready, const tile = was: {
@@ -398,7 +401,7 @@ fn destroy(t: *Things.Thing) void {
     x.a.destroy(x);
 }
 
-/// Its window's gone, or never was: nothing of its plugin's is called after.
+/// Nothing of the plugin's is called after this.
 fn ended(ctx: *anyopaque) void {
     const x = of(ctx);
     const things = x.thing.things;
@@ -443,18 +446,16 @@ fn letGoPart(x: *Docked, s: *Strip) void {
     x.a.destroy(s);
 }
 
-/// An `Opened` or an `AddedPanel`.
 fn letGoTold(x: *Docked, s: anytype) void {
     s.end();
     x.a.destroy(s);
 }
 
-/// Its tile.
 fn pressed(x: *Docked) void {
     x.focus();
 }
 
-/// Brings one of its other windows to the front, by its `Dock.Out.id`.
+/// Brings the window with this `Dock.Out.id` to the front.
 pub fn raise(x: *Docked, id: u32) void {
     if (!x.ask(.{ .raise = id })) return;
     x.lock.lock();
@@ -462,7 +463,7 @@ pub fn raise(x: *Docked, id: u32) void {
     if (x.ready) x.tool.wake();
 }
 
-/// Done before its next frame. False, with nothing done, if it's over or there isn't the memory.
+/// False if the tool is ending or out of memory.
 pub fn ask(x: *Docked, what: Ask) bool {
     x.lock.lock();
     defer x.lock.unlock();
@@ -471,7 +472,7 @@ pub fn ask(x: *Docked, what: Ask) bool {
     return true;
 }
 
-/// Holds a reference to `p` until its thread releases it.
+/// Holds a reference to `p` until the tool's thread releases it.
 pub fn keep(x: *Docked, p: *DockPanel) error{ OutOfMemory, Closing }!void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -479,7 +480,6 @@ pub fn keep(x: *Docked, p: *DockPanel) error{ OutOfMemory, Closing }!void {
     try x.holds.append(x.a, p);
 }
 
-/// Out of where it is, though it's still there to show again.
 pub fn hide(x: *Docked, p: *Dock.Page) void {
     x.forEachDock(p, Dock.remove);
 }
@@ -490,7 +490,6 @@ pub fn drop(x: *Docked) void {
     x.thing.drop();
 }
 
-/// Rebuilds everything in it.
 pub fn changed(x: *Docked) void {
     x.lock.lock();
     defer x.lock.unlock();
@@ -535,7 +534,7 @@ pub fn takes(x: *Docked, opened: OpenedFn, added: AddedFn) void {
     if (one != null) x.thing.things.display.added.shows(x) catch log.err("Out of memory for documents in {s}", .{x.name});
 }
 
-/// Null for none. It's dropped on an error.
+/// Null if `function` is none. Drops it on an error.
 fn told(x: *Docked, comptime T: type, function: anytype) error{OutOfMemory}!?*T {
     if (function.table == null) return null;
     const s = x.a.create(T) catch |err| {
@@ -546,7 +545,7 @@ fn told(x: *Docked, comptime T: type, function: anytype) error{OutOfMemory}!?*T 
     return s;
 }
 
-/// Whether it's asked to.
+/// False if it couldn't be asked.
 pub fn tryOpenDocument(x: *Docked, what: W.Subject) bool {
     const s = Subject.of(x.a, what) catch return false;
     if (!x.ask(.{ .subject = s })) {
@@ -561,7 +560,6 @@ pub fn openDocument(x: *Docked, what: W.Subject) void {
     _ = x.tryOpenDocument(what);
 }
 
-/// A document of `ToolDocument`'s.
 pub fn addDocument(x: *Docked, options: W.DockPanelOptions, build: Build) W.DockPanel {
     return .from(DockPanel.create(x, options, build, .added) orelse return .none);
 }
@@ -571,7 +569,7 @@ pub fn closeDocument(x: *Docked, d: *ToolDocument) void {
     if (!x.ask(.{ .close = d })) d.thing.unref();
 }
 
-/// It's been closed. One that has only a view that was moved to it gives that back.
+/// A view that was moved to it goes back.
 pub fn forgetDocument(x: *Docked, d: *ToolDocument) void {
     _ = x.documents.orderedRemove(std.mem.findScalar(*ToolDocument, x.documents.items, d) orelse return);
     if (d.views.is_moved and d.views.all.items.len > 0) if (x.documentOf(d.what.what)) |to| {
@@ -581,25 +579,25 @@ pub fn forgetDocument(x: *Docked, d: *ToolDocument) void {
     d.letGo();
 }
 
-/// The one with all its views that weren't moved. Its thread only, as the next three.
+/// The one with the views that weren't moved. This and the next three are for the tool's thread only.
 fn documentOf(x: *const Docked, what: W.Subject) ?*ToolDocument {
     for (x.documents.items) |d| if (!d.views.is_moved and d.isOf(what)) return d;
     return null;
 }
 
-/// Whether the view with `id` of what `d` is about is in a document of its own.
+/// View `id` is in its own document.
 pub fn hasMoved(x: *const Docked, d: *const ToolDocument, id: u64) bool {
     for (x.documents.items) |one| if (one.views.is_moved and one.isOf(d.what.what) and one.views.titleOf(id) != null) return true;
     return false;
 }
 
-/// All that are about what `d` is.
+/// Renames every document about the same thing.
 pub fn rename(x: *Docked, d: *ToolDocument, name: []const u8, title: []const u8) void {
     const was = d.what.what;
     for (x.documents.items) |one| if (one.isOf(was)) one.rename(name, title);
 }
 
-/// Before its next frame. With `held`, it's dragged on from there.
+/// By the next frame. The mouse keeps dragging it if `held`.
 pub fn moveOut(x: *Docked, d: *ToolDocument, id: u64, held: bool) void {
     d.thing.ref();
     if (!x.ask(.{ .move_out = .{ .document = d, .id = id, .held = held } })) d.thing.unref();
@@ -667,9 +665,6 @@ pub fn setTheme(x: *Docked, theme: ?W.Theme) void {
     x.theme = theme;
 }
 
-// Its thread
-
-/// The current mode.
 fn current(x: *Docked) *Mode {
     return if (x.modes.items.len == 0) &x.plain else x.modes.items[x.at];
 }
@@ -683,7 +678,6 @@ fn commandsOfUsed(ctx: *anyopaque, m: *kit.Menu) void {
     _ = m.command(.{ .label = "Nothing to do", .enabled = false });
 }
 
-/// Adds a command for each of its panels.
 pub fn panels(x: *Docked, menu: Ui.View) void {
     Relay.addCommands(menu, .{ .ctx = x, .func = commandsOfPanels }, .none);
 }
@@ -705,7 +699,7 @@ fn commandsOfPanels(ctx: *anyopaque, m: *kit.Menu) void {
     if (d.find(&p.page) != null) p.setOpen(false) else p.focus();
 }
 
-/// Finds the panels plugins have added since, and lets go of those that are over.
+/// Adds new panels from plugins, and removes ended ones.
 fn followTaken(x: *Docked) void {
     if (!x.takes_panels) return;
     const s = &x.thing.things.display.added;
@@ -747,7 +741,6 @@ fn findTaken(x: *Docked, s: *Added) error{OutOfMemory}!void {
     }
 }
 
-/// Opens the documents it's been asked for.
 fn tellSubjects(x: *Docked) void {
     defer x.subjects.clearRetainingCapacity();
     for (x.subjects.items) |s| {
@@ -764,7 +757,7 @@ fn tellSubjects(x: *Docked) void {
     }
 }
 
-/// Takes `s` if it opens.
+/// Takes over `s` on success.
 fn newDocument(x: *Docked, s: *Subject, from: ?ToolDocument.Moved) error{ OutOfMemory, Closing }!*ToolDocument {
     try x.documents.ensureUnusedCapacity(x.a, 1);
     const d = try ToolDocument.create(x, s, from);
@@ -773,7 +766,7 @@ fn newDocument(x: *Docked, s: *Subject, from: ?ToolDocument.Moved) error{ OutOfM
     return d;
 }
 
-/// Gives `callback` `one`, with a reference, as a `T`.
+/// Passes on a reference to `one`.
 fn tellOf(callback: anytype, comptime T: type, one: anytype) void {
     const s = callback orelse return one.drop();
     if (!s.enter()) return one.drop();
@@ -781,7 +774,7 @@ fn tellOf(callback: anytype, comptime T: type, one: anytype) void {
     s.invoke(.{T.from(one)});
 }
 
-/// Beside the one it's from, or with the mouse.
+/// Beside `from`, or under the mouse.
 fn takeOut(x: *Docked, from: *ToolDocument, id: u64, held: bool) error{ OutOfMemory, Closing }!void {
     if (from.isGone() or from.views.titleOf(id) == null) return;
     const s = try Subject.of(x.a, from.what.what);
@@ -795,11 +788,10 @@ fn takeOut(x: *Docked, from: *ToolDocument, id: u64, held: bool) error{ OutOfMem
     if (held and c.ImGui_GetIO().*.MouseDown[0]) x.dock().grab(&p.page);
 }
 
-/// Handles requests since the last frame.
 fn follow(x: *Docked) void {
     x.followTaken();
     for (x.documents.items) |d| d.follow();
-    // What comes and goes by itself isn't the player's change
+    // Panels that come and go by themselves aren't the player's change
     var changes = false;
     var gone: ?*DockPanel = null;
     var fresh: ?*DockPanel = null;
@@ -855,7 +847,7 @@ fn count(first: ?*DockPanel) usize {
     return n;
 }
 
-/// Puts new panels where the player had them in `m`, or where it says.
+/// Where the player had them, or at their defaults.
 fn settle(x: *Docked, m: *Mode, first: *DockPanel) !void {
     const saved = x.savedOf(m);
     var next: ?*DockPanel = first;
@@ -874,7 +866,7 @@ fn savedOf(x: *const Docked, m: *const Mode) ?*const Dock.Saved {
     return if (x.saved) |*s| s.modes.map.getPtr(m.label) else null;
 }
 
-/// Puts its panels as the player had them, or as it says.
+/// As the player had them, or at their defaults.
 fn layOut(x: *Docked, m: *Mode) error{OutOfMemory}!void {
     if (m.dock.documents == null) for (x.modes.items) |other| if (other.dock.documents != null) {
         try m.dock.giveDocuments(&other.dock);
@@ -884,10 +876,10 @@ fn layOut(x: *Docked, m: *Mode) error{OutOfMemory}!void {
     for (m.dock.outs.items) |o| o.at = x.on.fitted(o.at);
 }
 
-/// Changes as anything that's saved does.
+/// Changes with anything that's saved.
 fn signature(x: *Docked) u64 {
     const w = x.on.window;
-    // It's nowhere
+    // It has no place while minimized
     if (w.isMinimized()) return x.signed orelse 0;
     var h: std.hash.Wyhash = .init(x.at);
     const maximized = w.isMaximized();
@@ -905,7 +897,7 @@ fn sign(x: *Docked) void {
     for (x.modes.items) |m| m.signed = m.dock.signature();
 }
 
-/// Saves what the player changed, once it's let go.
+/// Saves once the mouse is released.
 fn watch(x: *Docked) void {
     if (x.moving) return;
     const was = x.signed orelse return x.sign();
@@ -915,7 +907,7 @@ fn watch(x: *Docked) void {
     if (@as(u8, @bitCast(x.thing.things.api.windows().mouse().buttons)) == 0) x.save(null);
 }
 
-/// Without the changes in `except`.
+/// Leaves out the changes in `except`.
 fn save(x: *Docked, except: ?*const Mode) void {
     x.trySave(except) catch log.err("Out of memory to save where {s} is", .{x.name});
     x.sign();
@@ -932,7 +924,7 @@ fn trySave(x: *Docked, except: ?*const Mode) error{OutOfMemory}!void {
     x.reread();
 }
 
-/// `saved`, with its window as it is.
+/// `saved`, with the window's current bounds.
 fn window(x: *Docked, a: std.mem.Allocator) error{OutOfMemory}!Layout {
     var to: Layout = x.saved orelse .{};
     to.modes.map = try to.modes.map.clone(a);
@@ -941,7 +933,7 @@ fn window(x: *Docked, a: std.mem.Allocator) error{OutOfMemory}!Layout {
         to.maximized = w.isMaximized();
         if (!to.maximized) to.rect = w.rect();
     }
-    // One that isn't here yet is still the one it was in
+    // The saved mode may not be added yet, so keep it unless it changed
     if (x.at != x.signed_at) to.mode = x.current().label;
     return to;
 }
@@ -965,19 +957,18 @@ fn reread(x: *Docked) void {
     x.saved_in = arena;
 }
 
-/// Where its window goes.
 fn whereSaved(x: *const Docked) ToolThread.At {
     const s = x.saved orelse return .{};
     return .{ .rect = s.rect, .maximized = s.maximized };
 }
 
-/// All of it as in `saved`, its panels at the next frame, once they're counted from where it is.
+/// Goes to its saved place. Panels follow next frame, as they're placed relative to it.
 fn move(x: *Docked) void {
     x.on.thread.place(x.size, x.whereSaved());
     x.moving = true;
 }
 
-/// What's left of `move`, or all of it once every window's put back.
+/// Finishes `move`, or does all of it after every window was put back.
 fn catchUp(x: *Docked) void {
     const resets = x.place.places.resets.load(.acquire);
     if (resets != x.resets) {
@@ -996,7 +987,7 @@ fn catchUp(x: *Docked) void {
     x.sign();
 }
 
-/// Between its layout being for every game and for this one.
+/// Switches between the layout for every game and this game's.
 fn flip(x: *Docked) void {
     if (x.signed != null and x.signature() != x.signed.?) x.save(null);
     var arena: std.heap.ArenaAllocator = .init(x.a);
@@ -1011,7 +1002,6 @@ fn forEachDock(x: *Docked, p: *Dock.Page, comptime f: fn (d: *Dock, p: *Dock.Pag
     for (x.modes.items) |m| f(&m.dock, p);
 }
 
-/// Its panels go where it has them.
 fn take(x: *Docked, m: *Mode) void {
     x.tryTake(m) catch {
         log.err("Out of memory for {s}", .{m.label});
@@ -1072,11 +1062,10 @@ fn do(x: *Docked, one: Ask) void {
     one.forget(x);
 }
 
-/// Tells its tile of its other windows, as they change.
 fn list(x: *Docked, a: std.mem.Allocator) error{OutOfMemory}!void {
     const outs = x.dock().outs.items;
     var now: u64 = outs.len;
-    // In any order, as one that's raised moves
+    // In any order, as raising a window changes it
     for (outs) |o| now +%= std.hash.Wyhash.hash(o.id, o.page().title);
     if (now == x.listed) return;
     const all = try a.alloc(kit.Bar.Window, outs.len);
@@ -1100,7 +1089,7 @@ fn enterMode(x: *Docked, to: usize) void {
     x.mode_at.store(@intCast(to), .release);
 }
 
-/// Shows and focuses a panel in this mode, or a document where it is or fits.
+/// A document can switch to the mode it's in or fits.
 fn show(x: *Docked, p: *DockPanel) !void {
     const page = &p.page;
     if (page.document != null and x.dock().find(page) == null) if (x.modeWith(page)) |i| x.enterMode(i);
@@ -1120,7 +1109,7 @@ fn modeWith(x: *const Docked, page: *const Dock.Page) ?usize {
     return null;
 }
 
-/// Runs the plugin's, if it's still to be.
+/// Calls the plugin's `framed`, unless it's ending.
 fn tell(x: *Docked, seen: bool) void {
     x.seen = seen;
     if (!seen) {
@@ -1145,7 +1134,7 @@ pub fn notify(x: *Docked) void {
 fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
     const x = of(ctx);
     {
-        // Its thread runs on for a moment after it ends, which drops the tile
+        // Its thread runs on for a moment after `ends` drops the tile
         x.lock.lock();
         defer x.lock.unlock();
         x.state = .{ .open = state.open, .focused = state.focused, .attention = x.state.attention and !state.focused };
@@ -1155,8 +1144,6 @@ fn changedState(ctx: *anyopaque, state: Ui.TileState) void {
     if (state.open and state.focused) x.thing.things.display.added.used(x);
     if (!state.open and x.seen) x.tell(false);
 }
-
-// Panels' own windows, for its tool
 
 /// Includes modes that aren't shown.
 fn rebase(ctx: *anyopaque, times: math.Vec2f, by: math.Vec2f) void {
@@ -1173,7 +1160,7 @@ fn closeIn(ctx: *anyopaque, viewport: c.ImGuiID) void {
     of(ctx).dock().closeIn(viewport);
 }
 
-/// The key for it's been pressed. A plugin that can't see Wraith's settings has none.
+/// The shortcut was pressed. Plugins that can't see Wraith's settings have none.
 fn closesTab(x: *Docked, w: *kit.Widgets) bool {
     const settings = x.thing.things.settings;
     const key = settings.keyNamed("Wraith.OverlaySettings.closeTab") orelse return false;
@@ -1262,7 +1249,7 @@ fn drawBar(x: *Docked, w: *kit.Widgets, r: Rect) void {
     };
     b.run();
     b.view.show(w, .{ .x = in.x + before, .y = in.y, .w = @max(buttons - in.x - before, 1), .h = in.h });
-    // Clicking it closes any open popup
+    // A click on the bar has to close an open popup
     if (!c.ImGui_IsPopupOpen(null, c.ImGuiPopupFlags_AnyPopup)) {
         var from = r.x;
         for (b.view.taken()) |one| {
@@ -1278,7 +1265,7 @@ fn grip(x: *Docked, r: Rect) void {
     if (r.w >= 1) x.grips.append(x.a, frame.pixels(r)) catch {};
 }
 
-/// Told as they change.
+/// Sent when they change.
 fn giveGrips(x: *Docked) void {
     const now = x.grips.items;
     if (std.mem.eql(u8, std.mem.sliceAsBytes(now), std.mem.sliceAsBytes(x.gripped.items))) return;
@@ -1287,7 +1274,7 @@ fn giveGrips(x: *Docked) void {
     x.on.window.setGrips(now);
 }
 
-/// That of panels' own window, and its edge.
+/// For a panel's own window, with its edge.
 fn outBar(ctx: *anyopaque, w: *kit.Widgets, o: *Dock.Out, r: Rect) void {
     const x = of(ctx);
     const on = x.on.windowOf(o.viewport);
@@ -1315,12 +1302,11 @@ fn drawStatus(s: *Strip, w: *kit.Widgets, r: Rect) void {
     w.p.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = 1 }, w.theme.colors.line);
     const in: Rect = .{ .x = r.x + 12, .y = r.y + 1, .w = @max(r.w - 12 - corner, 1), .h = r.h - 1 };
     s.run();
-    // In the middle
     s.view.padding.y = @max(@floor((in.h - s.view.height(w, in.w)) / 2), 0);
     s.view.show(w, in);
 }
 
-/// Includes its edge. 0 if it's empty.
+/// Includes the edge. 0 if empty.
 fn bannerHeight(x: *Docked, w: *kit.Widgets, wide: f32) f32 {
     const s = x.strips.get(.banner) orelse return 0;
     s.run();
@@ -1328,7 +1314,6 @@ fn bannerHeight(x: *Docked, w: *kit.Widgets, wide: f32) f32 {
     return if (high > 0) @ceil(high) + 2 else 0;
 }
 
-/// `ctx` is the mode's.
 fn drawBanner(ctx: *anyopaque, w: *kit.Widgets, r: Rect) void {
     const m: *Mode = @ptrCast(@alignCast(ctx));
     const s = (m.of orelse return).strips.get(.banner) orelse return;

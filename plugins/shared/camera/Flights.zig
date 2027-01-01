@@ -20,7 +20,7 @@ pub const Around = union(enum) {
     one: W.Pick,
 };
 
-/// To be done on the game's thread.
+/// For the game's thread.
 const Ask = struct { flight: *Flight, around: Around, only_turns: bool = false };
 
 a: std.mem.Allocator,
@@ -36,16 +36,16 @@ places: W.Components(W.Transform) = .none,
 boxes: W.Components(W.Bounds) = .none,
 ticks: Skry.Owned = .none,
 
-/// For the first view, open or not.
+/// The first view's, whether it's open or not.
 first: Flight = undefined,
 
-/// For what follows.
+/// Guards the fields below.
 lock: std.Io.Mutex = .init,
 
-/// Those of the other views, and closed ones to use again, as a panel may still have one.
+/// The other views' flights. Closed ones are reused, as a panel may still have one.
 others: std.ArrayList(*Flight) = .empty,
 
-/// That of the view last used. Null for `first`.
+/// The last used view's. Null for `first`.
 used: ?*Flight = null,
 
 asked: ?Ask = null,
@@ -53,7 +53,7 @@ asked: ?Ask = null,
 /// Where the last camera that was moved started.
 before: ?struct { camera: W.EntityId, view: W.CameraView } = null,
 
-/// It can't be moved after this.
+/// Must not move in memory after this.
 pub fn start(m: *Flights) error{Closing}!void {
     const scene = m.api.scene();
     m.cameras = scene.components(W.Camera);
@@ -65,7 +65,7 @@ pub fn start(m: *Flights) error{Closing}!void {
     if (m.ticks.table == null) return error.Closing;
 }
 
-/// Once its views are gone.
+/// Call once its views are gone.
 pub fn stop(m: *Flights) void {
     m.ticks.drop();
     m.ticks = .none;
@@ -85,7 +85,7 @@ fn newControl(m: *Flights) error{Closing}!W.CameraControl {
     return control;
 }
 
-/// For a view of `camera`, or of the game's for null, until `remove`.
+/// For a view of `camera`, or of the game's if null, until `remove`.
 pub fn add(m: *Flights, camera: ?W.EntityId) error{ OutOfMemory, Closing }!*Flight {
     const control = try m.newControl();
     errdefer control.drop();
@@ -118,12 +118,12 @@ pub fn remove(m: *Flights, x: *Flight) void {
     control.drop();
 }
 
-/// That of the view last used. The tool's thread only.
+/// The last used view's. Tool's thread only.
 pub fn now(m: *Flights) *Flight {
     return m.used orelse &m.first;
 }
 
-/// Its view's in use.
+/// Its view is in use.
 pub fn use(m: *Flights, x: *Flight) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -136,7 +136,6 @@ pub fn ask(m: *Flights, what: Ask) void {
     m.asked = what;
 }
 
-/// The camera of any view is moving.
 pub fn isMoving(m: *Flights) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -144,7 +143,6 @@ pub fn isMoving(m: *Flights) bool {
     return m.first.isMoving();
 }
 
-/// Whether a view moves `camera`.
 fn moves(m: *Flights, camera: W.EntityId) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -152,7 +150,7 @@ fn moves(m: *Flights, camera: W.EntityId) bool {
     return m.first.isMoving() and m.first.camera() == camera;
 }
 
-/// The one that's flown. Under the lock.
+/// The one being flown. Call with the lock held.
 pub fn flown(m: *Flights) ?*Flight {
     if (m.first.control.flying() != null) return &m.first;
     return for (m.others.items) |x| {
@@ -160,7 +158,6 @@ pub fn flown(m: *Flights) ?*Flight {
     } else null;
 }
 
-/// They're parked where they are.
 pub fn parkAll(m: *Flights) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -168,7 +165,7 @@ pub fn parkAll(m: *Flights) void {
     for (m.others.items) |x| x.park();
 }
 
-/// The game has every camera back.
+/// Gives every camera back to the game.
 pub fn letGo(m: *Flights) void {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -193,7 +190,6 @@ pub fn goBack(m: *Flights) void {
     x.control.goTo(to.view);
 }
 
-/// Whether something other than a camera is selected.
 pub fn hasPicks(m: *const Flights) bool {
     const v = m.api.scene().view();
     if (v.table == null) return false;
@@ -216,7 +212,7 @@ pub fn circled(ctx: *anyopaque, view: W.SceneView) ?Vec3d {
 
 // Edits to cameras
 
-/// Whether the edits to them, but a moving one's, are all pinned. Null with none.
+/// All edits to the cameras are pinned, skipping moving ones. Null without edits.
 pub fn pinned(m: *Flights, entities: []const W.EntityId) ?bool {
     var is_any = false;
     for (entities) |entity| {
@@ -229,7 +225,7 @@ pub fn pinned(m: *Flights, entities: []const W.EntityId) ?bool {
     return if (is_any) true else null;
 }
 
-/// Pins where they are and their lenses, or has them follow the game from there, but a moving one's.
+/// Pins places and lenses, or lets them follow the game from there. Skips moving cameras.
 pub fn togglePin(m: *Flights, entities: []const W.EntityId) void {
     const on = !(m.pinned(entities) orelse false);
     const held: skry.Opt(W.Held) = if (on) .from(.pinned) else .none;
@@ -241,13 +237,13 @@ pub fn togglePin(m: *Flights, entities: []const W.EntityId) void {
     if (!on) m.steps.did("Unpin camera");
 }
 
-/// Whether any has edits or is moving.
+/// Any has edits or is moving.
 pub fn canReset(m: *Flights, entities: []const W.EntityId) bool {
     for (entities) |entity| if (m.moves(entity)) return true;
     return m.pinned(entities) != null;
 }
 
-/// The game has them back, as their plugin holds them. The caller makes the step.
+/// Back to the game, as their plugin holds them. The caller makes the undo step.
 pub fn reset(m: *Flights, entities: []const W.EntityId) void {
     {
         m.lock.lockUncancelable(io);
@@ -261,7 +257,7 @@ pub fn reset(m: *Flights, entities: []const W.EntityId) void {
     }
 }
 
-/// If it moves one of them.
+/// If it moves one of `entities`.
 fn stopIn(x: *Flight, entities: []const W.EntityId) void {
     if (!x.isMoving()) return;
     if (std.mem.findScalar(W.EntityId, entities, x.camera() orelse return) != null) letGoOf(x);
@@ -287,7 +283,7 @@ fn tick(m: *Flights) void {
     const control = it.flight.control;
     if (control.table == null) return;
     if (it.only_turns) return control.face(at);
-    // Turns to it, also from something else
+    // So it turns, even if it orbited something else
     control.orbit(null);
     control.orbit(.{ .at = at });
 }

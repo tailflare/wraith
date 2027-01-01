@@ -23,6 +23,9 @@ struct PanelOptions {
     /// No padding at the edges.
     flush: bool = false,
 
+    /// Smaller controls, closer together, as a tool's panels have.
+    small: bool = false,
+
     /// As `BarTile.order`.
     order: i32 = 0,
 
@@ -50,6 +53,9 @@ trait OverlayPanel: Panel {
 
     /// Moves it too.
     fn setRect(rect: Math.Rect) void;
+
+    /// Drawn for its icon, in the theme's colours, so white on clear suits it best. Null puts `icon` back. It can be dropped after.
+    fn setPicture(picture: ?Ui.Picture) void;
 
     /// Marks its tile till the player looks at it.
     fn notify() void;

@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("lib_imgui").c;
 const Vec2f = @import("lib_math").Vec2f;
 const Widgets = @import("../widgets/Widgets.zig");
+const Pictures = @import("../draw/Pictures.zig");
 const Rect = @import("../draw/paint.zig").Rect;
 const Glitch = @import("../draw/Glitch.zig");
 const frame = @import("frame.zig");
@@ -74,6 +75,9 @@ pub const Draw = struct {
 pub const Options = struct {
     title: []const u8,
     icon: ?u21 = null,
+
+    /// Drawn for `icon`, in its colours. There until its page is removed.
+    picture: ?Pictures.Picture = null,
 
     /// With its title, and where it first is, or near the middle.
     size: Vec2f,

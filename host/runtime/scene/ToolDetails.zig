@@ -16,10 +16,9 @@ const skry = wraith.skry;
 
 const ToolDetails = @This();
 
-/// The plugin whose tool it is.
 things: *Things,
 
-/// Null in tests without one, which have no entities.
+/// Null in tests without a scene.
 scene: ?*PluginScene,
 
 /// The full names of the audiences it takes, in `arena`.
@@ -42,12 +41,12 @@ fn everyones(p: *ToolDetails) *Details {
     return &p.things.display.details;
 }
 
-/// What's asked about, with an asset's type.
+/// What the details are for, with an asset's type.
 const Subject = union(enum) {
     picks: []const W.Pick,
     asset: struct { part: W.AssetPart, type: []const u8 },
 
-    /// Null for an asset that isn't there. Its type is the asset's.
+    /// Null for an asset that doesn't exist. Its type is the asset's.
     fn from(p: *ToolDetails, of: W.Detailed) ?Subject {
         switch (of.get() orelse return null) {
             .picks => |x| return .{ .picks = x.slice() },
@@ -61,15 +60,15 @@ const Subject = union(enum) {
     fn fits(s: Subject, p: *ToolDetails, one: *const Details.Section) bool {
         if (!Details.isIn(p.audiences.items, one.audience)) return false;
         switch (s) {
-            .picks => |all| for (all) |pick| if (s.fitsPick(p, one, pick)) return true,
+            .picks => |all| for (all) |pick| if (s.fitting(p, one, pick) != null) return true,
             .asset => |x| return one.isForType(x.type),
         }
         return false;
     }
 
-    fn fitsPick(_: Subject, p: *ToolDetails, one: *const Details.Section, pick: W.Pick) bool {
-        const scene = p.scene orelse return false;
-        return one.what == .picks and scene.scene.fits(pick, one.what.picks.component, one.without);
+    fn fitting(_: Subject, p: *ToolDetails, one: *const Details.Section, pick: W.Pick) ?W.Pick {
+        const scene = p.scene orelse return null;
+        return if (one.what == .picks) scene.scene.fitting(pick, one.what.picks.component, one.without) else null;
     }
 };
 
@@ -83,7 +82,7 @@ pub fn changes(p: *ToolDetails, of: W.Detailed) u64 {
         if (!subject.fits(p, one)) continue;
         std.hash.autoHash(&h, .{ one.id, one.changes.load(.acquire) });
         switch (subject) {
-            .picks => |all| for (all) |pick| if (subject.fitsPick(p, one, pick)) std.hash.autoHash(&h, .{ @backingInt(pick.entity), if (pick.part.get()) |id| @backingInt(id) else 0 }),
+            .picks => |all| for (all) |pick| if (subject.fitting(p, one, pick)) |x| std.hash.autoHash(&h, .{ @backingInt(x.entity), if (x.part.get()) |id| @backingInt(id) else 0 }),
             .asset => |x| std.hash.autoHash(&h, .{ x.part.asset, x.part.item.get() }),
         }
     }
@@ -134,11 +133,11 @@ fn describe(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) error
     const room = try drawers.scratch.take();
     defer drawers.scratch.give(room);
     const a = room.arena.allocator();
-    // All the memory it needs first, so each is left once
+    // Allocate everything first, so each section is left once
     const its = try a.alloc(W.Pick, if (subject == .picks) subject.picks.len else 0);
     const says = try a.alloc(u8, 64);
     const all = try p.everyones().those(a);
-    // One that's all of its tab has no title of its own
+    // Alone on its tab, it has no title
     var on_tab: usize = 0;
     for (all) |one| if (std.mem.eql(u8, one.tab, tab) and subject.fits(p, one)) {
         on_tab += 1;
@@ -146,12 +145,20 @@ fn describe(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) error
     for (all) |one| {
         defer one.leave();
         if (!std.mem.eql(u8, one.tab, tab) or !subject.fits(p, one)) continue;
+        var fitting: usize = 0;
         const given: Details.Section.Of = switch (subject) {
             .asset => |x| .{ .asset = x.part },
             .picks => |picks| picks: {
                 var n: usize = 0;
-                for (picks) |pick| if (subject.fitsPick(p, one, pick)) {
-                    its[n] = pick;
+                for (picks) |pick| if (subject.fitting(p, one, pick)) |x| {
+                    fitting += 1;
+                    // Show several bones once, where the last is, as that's the active one
+                    for (its[0..n], 0..) |was, i| if (std.meta.eql(was, x)) {
+                        std.mem.copyForwards(W.Pick, its[i .. n - 1], its[i + 1 .. n]);
+                        n -= 1;
+                        break;
+                    }
+                    its[n] = x;
                     n += 1;
                 }
                 break :picks .{ .picks = its[0..n] };
@@ -160,7 +167,7 @@ fn describe(p: *ToolDetails, ui: Ui.View, of: W.Detailed, tab: []const u8) error
         const is_titled = one.title.len > 0 and (on_tab > 1 or !std.mem.eql(u8, one.title, tab));
         const keyed = ui.with(.{ .key = .from(std.fmt.bufPrint(says, "{d}", .{one.id}) catch unreachable) });
         const in = if (is_titled) keyed.section(one.title) else keyed.column();
-        if (given == .picks and given.picks.len < its.len) (if (is_titled) in.corner() else in).with(.{ .tone = .quiet, .size = .small }).text(std.fmt.bufPrint(says, "{d} of {d}", .{ given.picks.len, its.len }) catch unreachable);
+        if (given == .picks and fitting < its.len) (if (is_titled) in.corner() else in).with(.{ .tone = .quiet, .size = .small }).text(std.fmt.bufPrint(says, "{d} of {d}", .{ fitting, its.len }) catch unreachable);
         const C = struct { one: *Details.Section, ui: Ui.View, of: Details.Section.Of };
         one.thing.things.tasks.runInGame(C{ .one = one, .ui = in, .of = given }, struct {
             fn run(c: C) void {
@@ -230,7 +237,7 @@ const Click = struct {
 
     fn run(x: *Click) void {
         const done = if (x.on) x.scene.addNamed(W.game_entity, x.component) else x.scene.removeNamed(W.game_entity, x.component);
-        // Why is already in the log
+        // Already logged why
         done.check() catch return;
         x.scene.history.step(x.label);
     }

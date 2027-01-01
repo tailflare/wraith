@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const os = @import("lib_os");
+const kit = @import("lib_ui");
 const math = @import("lib_math");
 const wraith = @import("wraith");
 const PanelWindows = @import("../overlay/PanelWindows.zig");
@@ -16,7 +17,6 @@ const log = std.log.scoped(.panels);
 pub const Build = @typeInfo(@TypeOf(W.Panels.add)).@"fn".param_types[2].?;
 const Closed = @typeInfo(@TypeOf(W.Panels.add)).@"fn".param_types[3].?;
 
-/// Runs its work soon, on any thread.
 pub const Due = Tasks.Work;
 
 /// A `Wraith.OverlayPanel`.
@@ -26,7 +26,7 @@ pub const Panel = struct {
     build: Things.Callback(Build),
     closed: ?Things.Callback(Closed),
 
-    /// For `showing` and `over`.
+    /// Guards `showing` and `over`.
     lock: os.sync.Mutex = .{},
 
     showing: ?*Showing = null,
@@ -34,10 +34,9 @@ pub const Panel = struct {
     over: bool = false,
     work: os.atomic.Value(Work) = .init(.none),
 
-    /// Whether a task is running it, and whether to run it again after.
     const Work = enum(u8) { none, running, again };
 
-    /// Null with `build` and `closed` dropped if it can't be.
+    /// Null if it fails, with `build` and `closed` dropped.
     fn window(things: *Things, options: W.PanelOptions, build: Build, closed: Closed) ?*Panel {
         return add(things, options, .{ .window = .{
             .places = &things.display.places,
@@ -47,12 +46,12 @@ pub const Panel = struct {
         } }, build, closed);
     }
 
-    /// As `window`, but at an edge of the game.
+    /// At an edge of the game.
     fn strip(things: *Things, o: W.StripOptions, build: Build) ?*Panel {
         return add(things, .{ .key = o.key, .title = .empty, .open = o.open }, .{ .strip = .{ .place = o.place, .width = o.width } }, build, .none);
     }
 
-    /// As `window`, but in the middle of the game, over everything.
+    /// In the middle of the game, over everything.
     fn dialog(things: *Things, o: W.DialogOptions, build: Build, closed: Closed) ?*Panel {
         return add(things, .{ .key = o.key, .title = o.title, .open = o.open }, .{ .dialog = .{ .width = o.width } }, build, closed);
     }
@@ -67,12 +66,12 @@ pub const Panel = struct {
         return p.show(one);
     }
 
-    /// `build` and `closed` are still the caller's on an error.
+    /// The caller still owns `build` and `closed` on an error.
     fn create(things: *Things, key: []const u8, build: Build, closed: Closed) error{ OutOfMemory, Closing }!*Panel {
         const a = things.display.overlay.a;
         const p = try a.create(Panel);
         errdefer a.destroy(p);
-        // References for its holder and itself until it ends
+        // For its holder, and itself until it ends
         p.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .a = a, .build = .init(things, build), .closed = if (closed.table != null) .init(things, closed) else null };
         errdefer {
             p.build.forget();
@@ -82,7 +81,7 @@ pub const Panel = struct {
         return p;
     }
 
-    /// Shows it in `in`, or hides it if that's null or it has already ended.
+    /// Drops it if `in` is null or it already ended.
     fn show(p: *Panel, in: ?*PanelWindows.Window) ?*Panel {
         const made = in orelse {
             p.drop();
@@ -107,24 +106,23 @@ pub const Panel = struct {
             p.drop();
             return null;
         }
-        // It may have been asked for before it was there to take
+        // It may have been due before `showing` was set
         p.due();
         return p;
     }
 
-    /// In `run`, where `build` is entered.
+    /// Called by `run`, with `build` entered.
     fn describe(p: *Panel, ui: Ui.View) void {
         p.build.invoke(.{ui});
     }
 
-    /// Runs it in a task of its plugin, or again if it's running.
+    /// In a task of its plugin, once more if it's running.
     fn due(p: *Panel) void {
         var now = p.work.load(.monotonic);
         while (now != .again) now = p.work.cmpxchgWeak(now, if (now == .none) .running else .again, .acq_rel, .monotonic) orelse {
             if (now != .none) return;
             p.thing.ref();
             if (p.thing.things.tasks.serve(p, run)) return;
-            // Its plugin's unloading
             p.work.store(.none, .release);
             return p.thing.unref();
         };
@@ -141,7 +139,7 @@ pub const Panel = struct {
                     if (enters) showing.in.run();
                     break :closed showing.in.wasClosed();
                 };
-                // Out of the build, as it may drop the panel, which waits for that
+                // Outside the build, as `closed` may drop the panel, which waits for it
                 if (was_closed) if (p.closed) |*f| if (f.enter()) {
                     defer f.leave();
                     f.invoke(.{});
@@ -153,7 +151,7 @@ pub const Panel = struct {
         p.thing.unref();
     }
 
-    /// What shows it, if anything does, to `release`.
+    /// The caller releases it.
     fn take(p: *Panel) ?*Showing {
         p.lock.lock();
         defer p.lock.unlock();
@@ -204,6 +202,12 @@ pub const Panel = struct {
         showing.in.setShape(.{ .x = @floatFromInt(to.x), .y = @floatFromInt(to.y) }, .{ .width = to.width, .height = to.height });
     }
 
+    pub fn setPicture(p: *Panel, picture: ?Ui.Picture) void {
+        const showing = p.take() orelse return;
+        defer showing.release();
+        showing.in.setPicture(if (picture) |x| kit.Pictures.of(x) else null);
+    }
+
     pub fn notify(p: *Panel) void {
         const showing = p.take() orelse return;
         defer showing.release();
@@ -235,7 +239,7 @@ pub const Panel = struct {
     }
 };
 
-/// A panel's window. The last to be done with it lets that go, which its plugin's unloading waits for.
+/// The last release drops the window, and the plugin's unloading waits for that.
 const Showing = struct {
     of: *Panel,
     in: *PanelWindows.Window,
@@ -245,7 +249,7 @@ const Showing = struct {
         if (!x.refs.release()) return;
         const p = x.of;
         const things = p.thing.things;
-        // Its handlers are freed with it
+        // This frees its handlers too
         things.tasks.runInGame(x.in, PanelWindows.Window.drop);
         p.a.destroy(x);
         p.thing.unref();
@@ -253,7 +257,6 @@ const Showing = struct {
     }
 };
 
-/// A plugin's `Things`, as its `Wraith.Panels`.
 pub const Api = opaque {
     pub fn add(x: *Api, options: W.PanelOptions, build: Build, closed: Closed) W.OverlayPanel {
         const things: *Things = @ptrCast(@alignCast(x));

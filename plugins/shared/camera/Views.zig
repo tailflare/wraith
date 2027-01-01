@@ -1,4 +1,4 @@
-//! A tool's views, each a document showing a camera the player picks, or whatever the game's seen from. The tool's thread.
+//! A tool's views, each a document showing a camera the player picks, or the game's active one. On the tool's thread.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -24,24 +24,22 @@ const kind = "wraith.view";
 pub const Given = struct {
     ctx: *anyopaque,
 
-    /// Its key.
     tool: []const u8,
 
     toolOf: *const fn (ctx: *anyopaque) W.Tool,
 
-    /// The gizmo's buttons, with its keys. `a` is only used until it returns.
+    /// The gizmo's, with their keys. `a` is only used until it returns.
     buttons: *const fn (ctx: *anyopaque, h: *Handles, a: std.mem.Allocator, ui: Ui.View) void,
 
-    /// Does what's pressed over the picture of `x`.
+    /// Handles keys pressed over the picture of `x`.
     pressed: *const fn (ctx: *anyopaque, x: *Flight, d: Ui.Draw) void,
 
-    /// Those that face what's selected.
+    /// The keys that face the selection.
     face: *const fn (ctx: *anyopaque) []const Ui.Chord,
 
-    /// Adds a camera like `x`'s, for it to show. Null for a tool that doesn't.
+    /// Adds a camera like `x`'s for it to show. Null if the tool can't.
     add: ?*const fn (ctx: *anyopaque, x: *Flight) void = null,
 
-    /// Whether `add` can.
     can_add: ?*const fn (ctx: *anyopaque) bool = null,
 
     /// The right-click menu of `x`'s camera.
@@ -58,34 +56,33 @@ marks: *Marks,
 handles: *Handles,
 given: Given,
 
-/// Those open.
 all: std.ArrayList(*View) = .empty,
 
-/// How many it's opened, so each has its own name.
+/// Views ever opened, so each has its own name.
 opened: u32 = 0,
 
 added: Skry.Owned = .none,
 
-/// It can't be moved after this.
+/// Must not move in memory after this.
 pub fn open(x: *Views) void {
     const options: W.ToolViewOptions = .{ .title = .from("View"), .tools = .from(&[_]skry.String{.from(x.given.tool)}) };
     x.added = x.api.tools().addSubjectView(kind, options, .init(x, opens));
 }
 
-/// Once the tool's thread has ended.
+/// Call once the tool's thread has ended.
 pub fn close(x: *Views) void {
     x.added.drop();
     x.added = .none;
     x.all.deinit(x.a);
 }
 
-/// Goes to a view of whatever the game's seen from, or opens one.
+/// A view of the game's active camera, opened if needed.
 pub fn showGames(x: *Views, tool: W.Tool) void {
     for (x.all.items) |v| if (v.flight.isGames()) return v.page.focus();
     x.openNew(tool, null);
 }
 
-/// Goes to a view of `camera`, or opens one. The game's will do if it's seen from that anyway. False where other cameras can't be shown.
+/// A view of `camera`, opened if needed. The game's view will do if that's its active one. False if others can't be shown.
 pub fn show(x: *Views, tool: W.Tool, camera: W.EntityId) bool {
     const cameras = x.api.cameras();
     const is_games = cameras.active() == camera and x.api.scene().components(W.ActiveCameraOverride).undriven(W.game_entity) == null;
@@ -98,7 +95,7 @@ pub fn show(x: *Views, tool: W.Tool, camera: W.EntityId) bool {
     return true;
 }
 
-/// Null for whatever the game's seen from.
+/// Null for the game's active camera.
 fn openNew(x: *Views, tool: W.Tool, camera: ?W.EntityId) void {
     x.opened += 1;
     var name: [40]u8 = undefined;
@@ -106,7 +103,6 @@ fn openNew(x: *Views, tool: W.Tool, camera: ?W.EntityId) void {
     tool.openDocument(.of(.{ .named = .{ .kind = .from(kind), .name = .from(said), .title = .from("Game"), .icon = .from("video") } }));
 }
 
-/// One of these.
 pub fn isOf(subject: W.Subject) bool {
     return switch (subject.get() orelse return false) {
         .named => |n| std.mem.eql(u8, n.kind.slice(), kind),
@@ -114,7 +110,6 @@ pub fn isOf(subject: W.Subject) bool {
     };
 }
 
-/// Shown in a view.
 pub fn has(x: *const Views, camera: W.EntityId) bool {
     for (x.all.items) |v| if (v.flight.camera() == camera) return true;
     return false;
@@ -135,7 +130,7 @@ fn make(x: *Views, page: W.ToolPage, name: []const u8) !W.ToolView {
     try x.all.ensureUnusedCapacity(x.a, 1);
     const v = try x.a.create(View);
     errdefer x.a.destroy(v);
-    // One name, so what's shown over one is over them all
+    // One name, so what's drawn over one is over them all
     const live = x.api.graphics().live("picture");
     if (live.table == null) return error.Closing;
     errdefer live.drop();
@@ -148,7 +143,7 @@ fn make(x: *Views, page: W.ToolPage, name: []const u8) !W.ToolView {
     return .from(v);
 }
 
-/// The one that's there without a view, unless another has it.
+/// The one that exists without a view, or a new one if that's taken.
 fn flightFor(x: *const Views, camera: ?W.EntityId) !*Flight {
     const first = &x.flights.first;
     for (x.all.items) |v| {
@@ -162,20 +157,18 @@ const View = struct {
     of: *Views,
     page: W.ToolPage,
 
-    /// Its document's.
     name: []const u8,
 
-    /// The document's title. In `titled`.
+    /// The document's, in `titled`.
     title: []const u8 = "",
     titled: std.ArrayList(u8) = .empty,
 
     flight: *Flight,
     live: W.LivePicture,
 
-    /// What a build says.
     said: std.heap.ArenaAllocator,
 
-    /// `hash`, as it was last built.
+    /// `hash` as of the last build.
     was: u64 = 0,
 
     pub fn seen(v: *View) void {
@@ -200,7 +193,6 @@ const View = struct {
         v.page.rename(v.name, v.title);
     }
 
-    /// Changes with everything `build` shows.
     fn hash(v: *View) u64 {
         const g = v.of.given;
         const h = v.of.handles;
@@ -236,7 +228,7 @@ const View = struct {
         if (g.commands) |commands| commands(g.ctx, v.flight, line);
     }
 
-    /// Which camera it shows. The game's own is there as "Game".
+    /// Picks the camera to show. The game's own is listed as "Game".
     fn pickers(v: *View, ui: Ui.View) void {
         if (!v.of.api.cameras().canShow()) return;
         const choice = ui.with(.{ .key = .from("camera"), .width = 160, .tip = .from("The camera to look through and move") });
@@ -254,13 +246,13 @@ const View = struct {
         if (g.add) |f| f(g.ctx, v.flight);
     }
 
-    /// Of the same camera, to pick another in.
+    /// Another view of the same camera, to pick another in.
     fn another(v: *View) void {
         const g = v.of.given;
         v.of.openNew(g.toolOf(g.ctx), v.flight.control.camera());
     }
 
-    /// The game's, which is how often the picture's new.
+    /// The game's, which is how often the picture updates.
     fn rate(v: *View, ui: Ui.View) void {
         var text: [32]u8 = undefined;
         ui.with(.{ .tone = .success, .size = .small }).text(std.fmt.bufPrint(&text, "Live {d:.0} fps", .{v.of.api.time().frames().stats().fps}) catch "Live");
@@ -272,9 +264,9 @@ const View = struct {
         var mouse = shown.mouse;
         x.marks.ctrl.store(mouse.ctrl, .release);
         if (x.marks.picking.load(.acquire) and d.pressed(lib_view.keys.fixed("Escape").slice())) x.marks.setPicking(false);
-        // The same keys fly
+        // The same keys fly the camera
         if (!x.api.windows().mouse().buttons.right) x.given.pressed(x.given.ctx, v.flight, d);
-        // It goes through what's under the mouse first
+        // First goes through what's under the mouse
         if (mouse.wheel != 0 and v.flight.control.flying() == null and x.marks.step(mouse.wheel)) mouse.wheel = 0;
         v.live.fly(mouse);
     }

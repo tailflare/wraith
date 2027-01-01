@@ -1,6 +1,6 @@
 namespace Wraith;
 
-/// The player's undo history, in one order for all plugins. Any thread. Scene changes are already in it and only need a `step`. What a plugin changes in its `start` isn't.
+/// The player's undo history, in one order for all plugins. Scene changes are already in it and only need a `step`. Changes in a plugin's `start` aren't. Any thread.
 trait History {
     /// Undo for this plugin's own data. `Of` says which thing and `V` is its value. Both are copied, so they can't have pointers, functions or objects.
     fn of<Of: struct, V: struct>() Changes<Of, V>;
@@ -11,8 +11,8 @@ trait History {
     /// Like `step`, but adds to the last step if it has the same title, like when typing.
     fn join(title: string) void;
 
-    /// Notes when something happened, like a mode being entered, as a step without changes. Undo and redo pass over it, and one right after another replaces it.
-    /// A tool's opening and closing are already marked.
+    /// Adds a step without changes, like for entering a mode. Undo and redo skip it, and another right after replaces it.
+    /// Tools opening and closing are already marked.
     fn mark(title: string) void;
 
     /// The title of the next undo or redo, or null if there's none.
@@ -37,12 +37,15 @@ trait History {
     /// Calls `run` after each undo or redo, on the thread that did it, until the result is dropped.
     fn moved(run: fn(step: HistoryStep) void) ?Skry.Owned;
 
-    /// Undoes this plugin's steps, and any made in its tools, and takes them out of `steps` until `restore`, like when its window closes.
-    /// Leaves steps that changed any type in `but`, by full name, and ones whose change something else has changed since.
+    /// Undoes this plugin's steps, and any made in its tools, and hides them until `restore`, like when its window closes.
+    /// Leaves steps that changed a type in `but`, by full name, or whose changes were changed since.
     fn setAside(but: []const string) void;
 
     /// Redoes what `setAside` undid, as the latest steps.
     fn restore() void;
+
+    /// Forgets what `setAside` undid, so `restore` has nothing to redo.
+    fn forgetAside() void;
 }
 
 /// One kind of change a plugin has. Any thread.
@@ -65,12 +68,12 @@ struct HistorySettings {
 }
 
 struct HistoryStep {
-    /// Its alone, and more than any before it.
+    /// Unique, and higher than any before.
     id: u64,
 
     title: string,
 
-    /// When it was done, by `Time.real`.
+    /// In `Time.real`.
     at: f64,
 
     isUndone: bool,
@@ -78,10 +81,10 @@ struct HistoryStep {
     /// The plugin's id.
     plugin: string,
 
-    /// The tool it was made in, which can be another plugin's. Null if it wasn't in one.
+    /// The tool it was made in, maybe another plugin's.
     tool: ?HistoryTool,
 
-    /// None for a `mark`.
+    /// Empty for a `mark`.
     changes: []const HistoryChange,
 }
 
@@ -99,13 +102,13 @@ struct HistoryChange {
     /// The type that was changed, like `Wraith.HideHud`, or the `Of` of `changes`.
     kind: string,
 
-    /// Whose it is, of a component.
+    /// For a component.
     entity: ?EntityId,
 
     /// Which of its kind, as JSON. Null for a component.
     of: ?string,
 
-    /// Whether there was one, and is.
+    /// Whether it had a value before, and after.
     had: bool,
 
     has: bool,
@@ -115,10 +118,10 @@ struct HistoryDifference {
     /// The index of its change in the step.
     change: u32,
 
-    /// Where in that, like `position.x` or `rows[2].label`.
+    /// The path to it, like `position.x` or `rows[2].label`.
     field: string,
 
-    /// As text, bytes in hex, and null for none.
+    /// As text, bytes in hex. Null for none.
     before: ?string,
 
     after: ?string,

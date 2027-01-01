@@ -1,4 +1,4 @@
-//! The ghost, bobbing where a picture will be until it's there.
+//! A bobbing ghost, shown until a picture is ready.
 
 const std = @import("std");
 const Ui = @import("wraith_ui").Wraith.Ui;
@@ -17,16 +17,16 @@ const lines = [_][]const u8{
     "Saying boo to the vertex buffers...",
 };
 
-/// Of `elapsed`, unlike any its canvas has.
+/// For `elapsed`, unlike any ID of its canvas.
 const clock_id = 0x6768_6F73_74;
 
-/// How long each is there, in seconds.
+/// Seconds each line is shown.
 const each_s = 2.5;
 
-/// Nothing's said for a shorter wait, so what's quick doesn't flash.
+/// Waits shorter than this, in seconds, show nothing, so they don't flash.
 const short_s = 0.25;
 
-/// Fills `all`, with `doing` in plain words under it.
+/// Shows `doing` under the ghost.
 pub fn draw(d: Ui.Draw, all: Vec2f, doing: []const u8) void {
     const colors = d.colors();
     d.rect(.zero, all, colors.bg, 0, 0);

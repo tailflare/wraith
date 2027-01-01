@@ -10,7 +10,7 @@ const Steps = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// Empty for nothing.
+/// The step to make. Empty if nothing changed.
 title: lib_view.Text = .{},
 
 pub fn deinit(s: *Steps) void {
@@ -21,7 +21,7 @@ pub fn did(s: *Steps, title: []const u8) void {
     s.title.set(s.a, title) catch {};
 }
 
-/// Each frame.
+/// Call each frame.
 pub fn follow(s: *Steps) void {
     if (!s.api.windows().mouse().buttons.left) s.finish();
 }

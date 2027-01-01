@@ -1,26 +1,26 @@
 namespace Wraith;
 
-/// On a struct, for who details are for. A tool only shows those for audiences it `takes`.
+/// On a struct, for who details are for. A tool only shows audiences it `takes`.
 [On(struct)]
 attribute Audience {}
 
-/// Who sets up scenes and plays, as in Studio.
+/// Someone setting up scenes or playing, as in Studio.
 [Audience] struct Player;
 
-/// Who looks into the game or makes plugins, as in the workbench.
+/// Someone exploring the game or making plugins, as in the workbench.
 [Audience] struct Author;
 
 struct DetailsOptions {
-    /// Over it, unless it's empty, or it's alone on a tab with the same name.
+    /// Its heading. Not shown if empty, or alone on a tab of the same name.
     title: string = "",
 
-    /// The tab it's on, with the others that name it. The first one if it's empty.
+    /// The tab it shares with others that name it. Empty for the first.
     tab: string = "",
 
-    /// Skips things with this component, by full name, as that has its own section.
+    /// Skips things with this component, by full name, as it has its own section.
     without: string = "",
 
-    /// The lowest is the first, then whichever was added first. A tab goes by the first in it.
+    /// Lowest first, then in the order added. A tab goes by its first section.
     order: i32 = 0,
 }
 
@@ -32,7 +32,7 @@ trait DetailsSection: Skry.Owned {
 
 enum DetailedKind { picks, asset }
 
-/// What details are of. What's in it is valid until the call it's given to returns.
+/// What details are for. Only valid during the call it's given to.
 union Detailed: DetailedKind {
     /// The active one last.
     picks: []const Pick,
@@ -40,20 +40,20 @@ union Detailed: DetailedKind {
     asset: AssetPart,
 }
 
-/// Adds what a plugin says about what's picked, in each tool that takes its `Audience`, and toggles for the whole game. Any thread.
+/// Adds to what's shown about the selection, in tools that take its `Audience`, and toggles for the whole game. Any thread.
 ///
 ///     api.details().add<Player, Camera>({ title: "Camera" }, drawCamera);
 trait Details {
-    /// Adds a section, for an `Audience`, shown when the selection has a `T`. `draw` gets the matching `picks`, the active one last. It's called on the thread of the tool that shows it, and there can be several.
+    /// Adds a section, shown when the selection has a `T`. `draw` gets the matching `picks`, the active one last. A bone is passed as is if it's in a `T`, else as its entity, once. Runs on the showing tool's thread, and there can be several.
     fn add<A: struct, T: struct>(options: DetailsOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
 
     /// As `add`, by the component's full name.
     fn addNamed<A: struct>(component: string, options: DetailsOptions, draw: fn(ui: Ui.View, picks: []const Pick) void) ?DetailsSection;
 
-    /// As `add`, for assets of these types, as `AssetTypeInfo.name`, or all if there are none. Read the asset in a task, and call `changed` once it's there.
+    /// As `add`, for assets of these types, as `AssetTypeInfo.name`, or all if empty. Read the asset in a task, then call `changed`.
     fn addForAssets<A: struct>(types: []const string, options: DetailsOptions, draw: fn(ui: Ui.View, asset: AssetPart) void) ?DetailsSection;
 
-    /// Adds a toggle that gives the game a `T`, a state. Shown while something applies it, with its `Label`, `Icon` and comment. The lowest `order` is first.
+    /// Adds a toggle that gives the game the state `T`. Shown while something applies it, with its `Label`, `Icon` and comment. Lowest `order` first.
     ///
     ///     api.details().addToggle<Player, NoFade>(0);
     fn addToggle<A: struct, T: struct>(order: i32) ?Skry.Owned;
@@ -62,12 +62,12 @@ trait Details {
     fn addToggleNamed<A: struct>(component: string, order: i32) ?Skry.Owned;
 }
 
-/// What plugins have added to the details, to show in a tool. Only on its thread, and for as long as the tool's there.
+/// What plugins added to the details, to show in a tool. Only on its thread, while it exists.
 trait ToolDetails {
-    /// Shows what's for this `Audience`. Without any, there's nothing.
+    /// Shows this `Audience`. Nothing is shown without one.
     fn takes<A: struct>() void;
 
-    /// The tabs there are for `of`, in order, but the first.
+    /// The tabs for `of`, in order, without the first.
     fn tabs(of: Detailed) []const string;
 
     /// Whether a plugin has added a section for `T`, so the tool needs none of its own.
@@ -76,15 +76,14 @@ trait ToolDetails {
     /// As `has`, by the component's full name.
     fn hasNamed(component: string) bool;
 
-    /// Shows the sections on `tab` in one of its panels, or those on the first if it's empty. Rebuild it when `changes` does.
+    /// Shows the sections on `tab`, or the first if empty, in one of the tool's panels. Rebuild it when `changes` does.
     fn show(ui: Ui.View, of: Detailed, tab: string) void;
 
-    /// Changes when `tabs` or `show` would give something else, except for live values.
+    /// Changes when `tabs` or `show` would differ, except for live values.
     fn changes(of: Detailed) u64;
 
     /// Shows each toggle as a button. A click is an undo step of this plugin's. Rebuild it when `toggleChanges` does.
     fn showToggles(ui: Ui.View) void;
 
-    /// Changes when `showToggles` would give something else.
     fn toggleChanges() u64;
 }

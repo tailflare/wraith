@@ -5,6 +5,7 @@ const images = @import("lib_images");
 const gpu = @import("lib_gpu");
 const host_gpu = @import("host_gpu");
 const math = @import("lib_math");
+const os = @import("lib_os");
 const usage = @import("lib_usage");
 const atomic = @import("lib_atomic");
 const wraith = @import("wraith");
@@ -27,16 +28,15 @@ const skry = wraith.skry;
 const Allocator = std.mem.Allocator;
 const Error = W.ImageError.Error;
 
-/// Holds every image's pixels.
 pub const gpa = usage.heap.named("images");
 
 pub const Made = skry.Result(W.ImageError, W.Image);
 
-/// An image's bytes, which its views have too. Reference counted.
+/// Shared by an image and its views.
 const Pixels = struct {
     refs: atomic.RefCount(u32) = .init(1),
 
-    /// `gpa`'s.
+    /// In `gpa`.
     bytes: []const u8,
 
     fn release(p: *Pixels) void {
@@ -55,10 +55,10 @@ pub const Image = struct {
     what: W.ImageInfo,
     held: *Pixels,
 
-    /// `held`'s.
+    /// In `held`.
     bytes: []const u8,
 
-    /// `bytes`, which are `gpa`'s, are its own from here, and gone if it fails.
+    /// Owns `bytes`, from `gpa`, even if it fails.
     pub fn create(things: *Things, what: W.ImageInfo, bytes: []const u8) error{ OutOfMemory, Closing }!W.Image {
         const held = gpa.create(Pixels) catch |err| {
             gpa.free(bytes);
@@ -68,7 +68,7 @@ pub const Image = struct {
         return createOf(things, what, held, bytes);
     }
 
-    /// `held` is its from here, even if it fails.
+    /// Owns `held`, even if it fails.
     fn createOf(things: *Things, what: W.ImageInfo, held: *Pixels, bytes: []const u8) error{ OutOfMemory, Closing }!W.Image {
         errdefer held.release();
         const i = try gpa.create(Image);
@@ -78,7 +78,7 @@ pub const Image = struct {
         return .from(i);
     }
 
-    /// Keeps its pixels until none of its plugin's code runs, as they may be in use.
+    /// Pixels stay until the plugin's code is gone, which may use them.
     fn end(_: *Things.Thing) void {}
 
     fn destroy(t: *Things.Thing) void {
@@ -247,7 +247,7 @@ pub const Image = struct {
 
 const Pictured = skry.Result(W.ImageError, Ui.Picture);
 
-/// A picture a plugin draws. The screen may use it for longer.
+/// A plugin's picture. The screen may use it for longer.
 const Picture = struct {
     thing: Things.Thing,
     image: *gpu.Image,
@@ -284,7 +284,7 @@ const Picture = struct {
     }
 };
 
-/// Moves an image from another plugin to `to`. That plugin must not be able to unload meanwhile.
+/// Gives `to` another plugin's image. That plugin can't unload meanwhile.
 pub fn handOver(given: W.Image, to: *Things) error{ OutOfMemory, Closing, NotOurs }!W.Image {
     defer given.drop();
     if (given.table != &W.Image.Impl(Image).table) return error.NotOurs;
@@ -302,7 +302,7 @@ fn viewed(i: *Image) !W.TextureView {
     var held = i.held;
     defer held.release();
     if (!gpu.Views.canShow(it.format)) {
-        // One Direct3D doesn't have
+        // Direct3D lacks this format
         it = try images.edited(gpa, things.tasks.fibers.io(), it, .{});
         held.release();
         held = gpa.create(Pixels) catch |err| {
@@ -341,7 +341,7 @@ fn pixelsOf(it: images.Image, held: *Pixels, was: gpu.Format) gpu.Views.Pixels {
     };
 }
 
-/// A plugin's `Things`, as its `Wraith.Images`.
+/// A plugin's `Things`, for its `Wraith.Images`.
 pub const Api = opaque {
     pub fn decode(x: *Api, file: []const u8, to: ?gpu.Format) Error!W.Image {
         return jobs.wait(@as(*Things, @ptrCast(@alignCast(x))).tasks, Error, x.decodeAsync(file, to));
@@ -363,6 +363,19 @@ pub const Api = opaque {
         return made(things, image);
     }
 
+    pub fn gameIcon(x: *Api, size: u32) Error!W.Image {
+        return jobs.wait(@as(*Things, @ptrCast(@alignCast(x))).tasks, Error, x.gameIconAsync(size));
+    }
+
+    pub fn gameIconAsync(x: *Api, size: u32) Skry.Promise(Made) {
+        const things: *Things = @ptrCast(@alignCast(x));
+        return jobs.start(things.tasks, Made, null, .{ things, size }, struct {
+            fn run(t: *Things, side: u32, a: Allocator) Made {
+                return iconOf(t, a, side) catch |err| .from(explained(t, err));
+            }
+        }.run);
+    }
+
     pub fn pictureCache(x: *Api, load: PictureCache.Load) W.PictureCache {
         return PictureCache.create(@ptrCast(@alignCast(x)), load) catch {
             load.drop();
@@ -371,7 +384,13 @@ pub const Api = opaque {
     }
 };
 
-/// The picture in `file`, as the plugin's.
+fn iconOf(things: *Things, a: Allocator, side: u32) !Made {
+    const path = try os.module.pathOf(a, 0) orelse return error.NoPath;
+    defer a.free(path);
+    const pixels = try os.icon.read(gpa, path, side) orelse return .from(rt.explain(things.tasks.runtime, error.Failed, "the game's exe has no icon", .{}));
+    return .from(try Image.create(things, .{ .size = .{ .width = side, .height = side }, .format = .r8g8b8a8_unorm }, pixels));
+}
+
 pub fn decoded(things: *Things, file: []const u8, to: ?gpu.Format) Made {
     if (to) |f| if (f.info() == null) return .from(explained(things, error.Unsupported));
     const image = images.decode(gpa, file) catch |err| return .from(explained(things, err));
@@ -381,7 +400,7 @@ pub fn decoded(things: *Things, file: []const u8, to: ?gpu.Format) Made {
     return made(things, images.convert(gpa, things.tasks.fibers.io(), image, want));
 }
 
-/// `pixels` as `lib_images` has them, once they're as many as `what` takes.
+/// Fails unless `pixels` is exactly what `what` needs.
 pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
     const image: images.Image = .{
         .width = what.size.width,
@@ -402,7 +421,6 @@ pub fn known(what: W.ImageInfo, pixels: []const u8) images.Error!images.Image {
     return image;
 }
 
-/// What `lib_images` gave, as the plugin's.
 fn made(things: *Things, given: images.Error!images.Image) Made {
     const image = given catch |err| return .from(explained(things, err));
     return .from(Image.create(things, infoFrom(image), image.pixels) catch |err| return .from(explained(things, err)));
@@ -439,7 +457,7 @@ fn explained(things: *Things, err: anyerror) Error {
 
 pub const Captured = skry.Result(W.CaptureError, W.Image);
 
-/// The game's next frame, read back on its render thread by a task of the plugin's.
+/// The next frame, read on its render thread from a task of the plugin.
 pub fn capture(things: *Things, with_overlay: bool) Skry.Promise(Captured) {
     return jobs.later(things.tasks, Captured, null, .{ things, with_overlay }, struct {
         fn work(of: *Things, overlaid: bool, _: std.mem.Allocator) Captured {
@@ -475,11 +493,11 @@ fn captured(things: *Things, with_overlay: bool) W.CaptureError.Error!W.Image {
     return Image.create(things, what, c.pixels) catch |err| rt.explain(r, error.Failed, "{t}", .{err});
 }
 
-/// In a draw phase, and off it after.
+/// In a draw phase, which it leaves.
 fn frameRead(g: *Graphics) Reads.Error!gpu.Read {
     var why: Reads.Unsupported = .not_2d;
     const started = Reads.startFrame(g, &why);
-    // The rest isn't the game's to wait for
+    // The game needn't wait for the rest
     Phases.hop(g.fibers, null) catch {};
     const shared = try started;
     defer shared.release();
@@ -489,7 +507,7 @@ fn frameRead(g: *Graphics) Reads.Error!gpu.Read {
     return x;
 }
 
-/// A frame's alpha is whatever's left there.
+/// A frame's alpha is undefined.
 fn makeOpaque(format: gpu.Format, pixels: []u8) error{Unsupported}!void {
     switch (format) {
         .r16g16b16a16_sfloat => for (std.mem.bytesAsSlice([4]f16, pixels)) |*p| {
@@ -508,7 +526,7 @@ fn makeOpaque(format: gpu.Format, pixels: []u8) error{Unsupported}!void {
     }
 }
 
-/// One of the game's textures, read back on its render thread by a task of the plugin's.
+/// On the game's render thread, from a task of the plugin.
 pub fn read(things: *Things, texture: W.GameTexture) Skry.Promise(Captured) {
     return jobs.later(things.tasks, Captured, null, .{ things, texture }, struct {
         fn work(of: *Things, one: W.GameTexture, _: std.mem.Allocator) Captured {
@@ -524,7 +542,7 @@ fn readTexture(things: *Things, texture: W.GameTexture) W.CaptureError.Error!W.I
     try enterFrame(things);
     var why: Reads.Unsupported = .not_2d;
     const started = Reads.start(g, texture.handle, .{ .largest = texture.largest, .layer = texture.layer, .is_cube = texture.cube }, if (texture.seen) null else texture, &why);
-    // The rest isn't the game's to wait for
+    // The game needn't wait for the rest
     Phases.hop(fibers, null) catch {};
     const reading = started catch |err| return unread(r, err, why);
     const c = Reads.finish(g, reading, gpa) catch |err| return unread(r, err, why);
@@ -568,7 +586,7 @@ pub fn infoOf(c: *const gpu.Read) W.ImageInfo {
     };
 }
 
-/// Waits for the render thread, before anything of ours is drawn.
+/// Waits for the render thread, before we draw anything.
 pub fn enterFrame(things: *Things) W.CaptureError.Error!void {
     const g = &things.display.graphics;
     const r = things.tasks.runtime;
@@ -616,7 +634,7 @@ fn identifyOn(things: *Things, handle: u64) W.CaptureError.Error!W.TextureId {
 
 pub const Replacing = skry.Result(W.CaptureError, Skry.Owned);
 
-/// Has `image` shown in place of the game's texture until what it gives is dropped.
+/// Shows `image` instead, until the result is dropped.
 pub fn replaceAll(things: *Things, id: W.TextureId, image: W.Image) Skry.Promise(Replacing) {
     const i = imageOf(image);
     return jobs.start(things.tasks, Replacing, if (i) |x| &x.thing else null, .{ things, id, i }, struct {
@@ -633,26 +651,24 @@ fn replacedAll(things: *Things, id: W.TextureId, image: ?*Image) W.CaptureError.
     return Matches.Want.create(things, seen, id, source) catch |err| unadded(things.tasks.runtime, err);
 }
 
-/// Null for one that isn't Wraith's.
 fn imageOf(image: W.Image) ?*Image {
     return if (image.table == &W.Image.Impl(Image).table) @ptrCast(@alignCast(image.self)) else null;
 }
 
-/// What the game's made, and with what.
 fn drawn(things: *Things) W.CaptureError.Error!struct { *Textures, W.GraphicsApi } {
     const g = &things.display.graphics;
     if (g.textures()) |seen| if (g.currentApi()) |api| return .{ seen, api };
     return rt.explain(things.tasks.runtime, error.NoFrames, "the game hasn't drawn a frame yet", .{});
 }
 
-/// `image` with every level, as something `api` can use, and its last row first if `is_flipped`.
+/// `image` with all levels, in a format `api` takes. Last row first if `is_flipped`.
 fn sourceOf(things: *Things, seen: *Textures, api: W.GraphicsApi, image: ?*Image, is_flipped: bool) W.CaptureError.Error!*Replaced.Source {
     const r = things.tasks.runtime;
     const i = image orelse return rt.explain(r, error.Unsupported, "the image isn't one of Wraith's", .{});
     const given = known(i.what, i.bytes) catch |err| return rt.explain(r, error.Unsupported, "can't use this image: {t}", .{err});
     if (given.cube) return rt.explain(r, error.Unsupported, "a cube can't be shown in place of a texture", .{});
     const io = things.tasks.fibers.io();
-    // `edited` gives it the right way up
+    // `edited` turns it right way up
     const turned = if (given.flipped != is_flipped) images.edited(gpa, io, given, .{ .flip = is_flipped }) catch |err| return rt.explain(r, error.Failed, "turning the image over failed: {t}", .{err}) else given;
     defer if (turned.pixels.ptr != given.pixels.ptr) gpa.free(turned.pixels);
     const pixels = Replacement.fitted(seen.replaced.a, io, turned, api) catch |err| return rt.explain(r, error.Failed, "converting the image failed: {t}", .{err});
@@ -661,7 +677,7 @@ fn sourceOf(things: *Things, seen: *Textures, api: W.GraphicsApi, image: ?*Image
 
 fn unadded(r: rt.Runtime, err: error{ OutOfMemory, Closing, Freed }) W.CaptureError.Error {
     return switch (err) {
-        // It can have gone meanwhile
+        // The game may free it meanwhile
         error.Freed => rt.explain(r, error.Failed, "the game has freed it", .{}),
         error.OutOfMemory => rt.explain(r, error.Failed, "out of memory", .{}),
         error.Closing => rt.explain(r, error.Failed, "the plugin's unloading", .{}),
@@ -711,10 +727,10 @@ const Replacement = struct {
         return .from(x);
     }
 
-    /// `given` with every level, as something `api` can use, allocated with `a`.
+    /// With all levels, in a format `api` takes. Allocated with `a`.
     fn fitted(a: Allocator, io: std.Io, given: images.Image, api: W.GraphicsApi) images.Error!gpu.Picture {
         var image = given;
-        // The game's says whether it's read as sRGB
+        // The game's view decides on sRGB
         image.format = gpu.withSrgb(given.format, false);
         const flat = try images.convert(a, io, image, formatFor(image, api));
         const has_all = flat.levels > 1 or (flat.width == 1 and flat.height == 1);
@@ -733,7 +749,7 @@ const Replacement = struct {
             .d3d9 => if (is_deep) .r16g16b16a16_sfloat else .b8g8r8a8_unorm,
             else => if (is_deep) .r16g16b16a16_sfloat else .r8g8b8a8_unorm,
         };
-        // Levels are only made of what isn't compressed
+        // Compressed images need levels of their own
         if (image.levels < 2 or image.width % 4 != 0 or image.height % 4 != 0) return plain;
         return switch (image.format) {
             .bc1_rgba_unorm, .bc2_unorm, .bc3_unorm => if (api == .opengl) plain else image.format,
@@ -798,7 +814,7 @@ const tests = struct {
         const picture = try flipped.picture();
         try testing.expectEqual(2, picture.size().x);
         picture.drop();
-        // Nobody drops this one
+        // Unloading drops it
         _ = try flipped.picture();
 
         var sides: [6][4]u8 = undefined;
@@ -813,7 +829,7 @@ const tests = struct {
         last.drop();
         const given = try handOver(flipped, &h.plugins[1].things);
         defer given.drop();
-        // Its pixels are still there once its maker's let go
+        // Pixels outlive their plugin
         for (looks, [_]u32{ 2, 1, 1 }) |x, wide| {
             try testing.expectEqual(wide, x.info().?.size.width);
             try testing.expectEqualStrings("", x.problem());

@@ -1,4 +1,4 @@
-//! The gizmo at the middle of the selection. Bones are moved on top of the game's animation, or their IK target is. Anything else has its `Transform` set.
+//! The selection's gizmo. Moves bones on top of the animation, or their IK target. Sets `Transform` for the rest.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -15,14 +15,14 @@ const Handles = @This();
 
 const io = @import("shared_builtin").io;
 
-/// What its axes are lined up with.
+/// What the axes line up with.
 pub const Align = enum(u8) {
     world,
 
-    /// The axes of the last selected one.
+    /// The last selected object's axes.
     local,
 
-    /// The parent's axes, or the world's if their parents are turned differently.
+    /// The world's if the parents have different rotations.
     parent,
 };
 
@@ -34,32 +34,30 @@ gizmo: W.Gizmo = .none,
 mode: atomic.Value(W.GizmoMode) = .init(.rotate),
 alignment: atomic.Value(Align) = .init(.local),
 
-/// What they turn and scale about.
+/// What the selection turns and scales around.
 pivot: atomic.Value(W.GizmoPivot) = .init(.each),
 
-/// It snaps without Ctrl.
 snaps: atomic.Value(bool) = .init(false),
 
-/// The camera the tool shows, if not the game's. It's never on the one that's looked through.
+/// The camera the tool shows, if not the game's. Never gets the gizmo.
 seen_from: atomic.Value(W.EntityId) = .init(W.game_entity),
 
-/// It's on the selection.
+/// The gizmo is shown.
 up: atomic.Value(bool) = .init(false),
 
-/// Guards `items` and `grips`, as dragging happens on another thread than the tool's.
+/// Guards `items` and `grips`, as another thread drags.
 lock: std.Io.Mutex = .init,
 
-/// What it moves, in the gizmo's order, and the bones of those that have any.
+/// What the gizmo moves, in order. Their bones are in `grips`.
 items: std.ArrayList(Item) = .empty,
 
 grips: std.ArrayList(Grip) = .empty,
 
-// The tool's thread's
+// Tool's thread only
 
 arena: std.heap.ArenaAllocator,
 places: std.ArrayList(W.Transform) = .empty,
 
-/// The last one it was given.
 told: W.GizmoOptions = .{},
 
 const Item = struct {
@@ -67,15 +65,15 @@ const Item = struct {
     first: u32,
     count: u32,
 
-    /// It's the target of this, which is in `base`.
+    /// The chain this is the target of, in `base`'s space.
     chain: ?W.IkChain = null,
 
     base: Mat4d = .identity,
 
-    /// Its pole instead.
+    /// It's the chain's pole.
     is_pole: bool = false,
 
-    /// The chain with its target at `at`, turned only if it has a turn.
+    /// With its target or pole at `at`. Only turned if the target has a rotation.
     fn aimed(x: *const Item, at: W.Transform) ?W.IkChain {
         var c = x.chain.?;
         const to = (x.base.inverse() orelse return null).transformPoint(at.position);
@@ -91,15 +89,15 @@ const Item = struct {
 
 /// How the gizmo holds a bone, for when it's released.
 const Grip = struct {
-    /// Where it'd be without its own edit.
+    /// The bone without its own edit.
     under: Mat4d,
 
-    /// From where the gizmo was to where it is.
+    /// The bone relative to the gizmo.
     rest: Mat4d,
 
     edit: W.BoneOverride,
 
-    /// At `world`, held from `start`. Null for what can't be undone, like one with no size.
+    /// Null if a transform can't be inverted, like at zero scale.
     fn of(world: Mat4d, edit: W.BoneOverride, start: W.Transform) ?Grip {
         return .{
             .under = (pose.matrixOf(&edit).inverse() orelse return null).mul(world),
@@ -129,9 +127,9 @@ pub fn open(h: *Handles) void {
     if (h.gizmo.table != null) h.gizmo.show(false);
 }
 
-/// Once the tool's thread has ended.
+/// Call after the tool's thread ends.
 pub fn close(h: *Handles) void {
-    // Nothing's dragged after this
+    // Nothing can be dragged after this
     h.gizmo.drop();
     h.gizmo = .none;
     h.items.deinit(h.a);
@@ -140,13 +138,13 @@ pub fn close(h: *Handles) void {
     h.arena.deinit();
 }
 
-/// Each frame, on the tool's thread, with whether it's seen.
+/// Call each frame on the tool's thread.
 pub fn follow(h: *Handles, seen: bool) void {
     if (h.gizmo.table == null) return;
     h.gizmo.setOnGame(h.marks.isOnGame(h.gizmo.asWorldDrawing()));
     const shown = seen and !h.marks.picking.load(.acquire);
     if (h.gizmo.isHeld()) {
-        // A drag continues on the same things until it's released
+        // A drag continues on the same things until released
         h.gizmo.show(shown);
         h.up.store(shown, .release);
         return;
@@ -156,7 +154,7 @@ pub fn follow(h: *Handles, seen: bool) void {
     h.gizmo.show(up);
 }
 
-/// Puts it on the current selection. False if none of it can be moved.
+/// False if nothing selected can be moved.
 fn place(h: *Handles) bool {
     h.lock.lockUncancelable(io);
     defer h.lock.unlock(io);
@@ -181,7 +179,7 @@ fn hold(h: *Handles, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) !
     _ = h.arena.reset(.retain_capacity);
     const mode = h.mode.load(.acquire);
     const pivot = h.pivot.load(.acquire);
-    // They're on these, as long as they all are
+    // The parents' rotation, if all match
     var on: ?Quatd = null;
     var is_alike = true;
     for (try pose.heldOf(h.arena.allocator(), scene, view, picks)) |*x| {
@@ -227,7 +225,7 @@ fn holdPole(h: *Handles, scene: W.Scene, view: W.SceneView, entity: W.EntityId, 
     h.tell(.{ .mode = .move, .axes = .from(Quatd.identity), .snaps = h.snaps.load(.acquire), .snapMove = view.worldOf(entity).unitsPerMetre / 100 });
 }
 
-/// How its parent is turned, or null if it can't be moved.
+/// The parent's rotation, or null if it can't move.
 fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held) !?Quatd {
     if (scene.components(W.SkeletonOverride).applied() != .yes) return null;
     const bones = pose.bonesOf(scene, view, x.entity);
@@ -236,7 +234,7 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
     if (!x.is_whole) if (pose.liveChain(pose.chainsOf(scene, view, x.entity), bones[x.bones[0]].id)) |c| {
         const base = pose.baseOf(worlds, c.space);
         const mode = h.mode.load(.acquire);
-        // The tip turns and grows by its own edit, unless its turn's the target's
+        // The tip uses its own edit, unless the target has a rotation
         if (mode == .move or (mode == .rotate and c.rotation.get() != null)) {
             const turn = if (c.rotation.get()) |q| q.mul(base.rotation()) else worlds[x.bones[0]].rotation();
             try h.items.append(h.a, .{ .entity = x.entity, .first = 0, .count = 0, .chain = c, .base = base });
@@ -250,7 +248,7 @@ fn holdBones(h: *Handles, scene: W.Scene, view: W.SceneView, x: *const pose.Held
     for (x.bones) |i| {
         const id = bones[i].id;
         const edit = if (pose.find(edits, id)) |n| edits[n] else pose.unposed(id);
-        // A replaced transform is relative to its parent's, not to itself
+        // A replaced transform is relative to the parent
         if (edit.mode != .onTop) continue;
         try h.grips.append(h.a, Grip.of(worlds[i], edit, start) orelse continue);
     }
@@ -280,7 +278,7 @@ fn turnOfParent(_: *const Handles, scene: W.Scene, view: W.SceneView, entity: W.
     return (scene.components(W.Transform).read(view, parent.entity) orelse return .identity).rotation;
 }
 
-/// On the thread it's dragged on.
+/// Runs on the dragging thread.
 fn moved(h: *Handles, to: []const W.Transform, done: bool) void {
     h.change(to) catch |err| std.log.warn("can't move it: {t}", .{err});
     if (done) h.api.history().step(switch (h.mode.load(.acquire)) {

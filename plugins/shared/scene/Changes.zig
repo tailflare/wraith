@@ -1,4 +1,4 @@
-//! What's been changed in the scene and what was added, for a tree that marks it, and undoing all of it. Tool's thread only.
+//! What's changed or added in the scene, for marking in a tree and undoing. Tool's thread only.
 
 const std = @import("std");
 const Nodes = @import("Nodes.zig");
@@ -11,13 +11,12 @@ const Changes = @This();
 a: std.mem.Allocator,
 api: W.Api,
 
-/// By a row's key, which an entity's is its id.
+/// By row key. An entity's is its id.
 marks: std.hash_map.Auto(u64, Mark) = .empty,
 
-/// Anything's changed or added.
 any: bool = false,
 
-/// Of what's changed and added, as last read.
+/// Hash of changes and additions at the last read.
 was: u64 = 0,
 
 read_at: f64 = -every,
@@ -30,17 +29,16 @@ pub const Mark = enum {
     added,
 };
 
-/// How often it's read, in seconds.
 const every = 0.25;
 
-/// What adds cameras. Each has a mark of its own.
+/// Adds cameras. Each added one has its own mark.
 const adds_cameras = "Wraith.AddedCameras";
 
 pub fn deinit(c: *Changes) void {
     c.marks.deinit(c.a);
 }
 
-/// Each frame. True if what's changed or added did, so `mark` is to be called.
+/// Call each frame. True if `mark` is needed.
 pub fn follow(c: *Changes) bool {
     const now = c.api.time().real();
     if (now - c.read_at < every) return false;
@@ -67,7 +65,7 @@ fn addedIn(v: W.SceneView) [2][]const W.EntityId {
     return .{ v.having(W.Created), v.having(W.AddedCamera) };
 }
 
-/// Marks what's changed and added, and the rows they're in, which `tree`'s `above` says.
+/// Marks changes and the rows above them, found with `tree`'s `above`.
 pub fn mark(c: *Changes, tree: anytype) error{OutOfMemory}!void {
     c.marks.clearRetainingCapacity();
     const v = c.api.scene().view();
@@ -83,7 +81,7 @@ fn raise(c: *Changes, tree: anytype, entity: W.EntityId, as: Mark) !void {
     at.value_ptr.* = @fromBackingInt(@max(@backingInt(at.value_ptr.*), @backingInt(as)));
     var up = Nodes.over(tree, key);
     while (up.next()) |x| {
-        // Those it's in are too
+        // The rows above are marked too
         if ((try c.marks.getOrPutValue(c.a, x, .inside)).found_existing) return;
     }
 }
@@ -92,7 +90,7 @@ pub fn of(c: *const Changes, key: u64) ?Mark {
     return c.marks.get(key);
 }
 
-/// The colour of its name, null for the usual one.
+/// Null for the usual colour.
 pub fn toneOf(m: ?Mark) ?Ui.Tone {
     return switch (m orelse return null) {
         .inside => null,
@@ -101,12 +99,12 @@ pub fn toneOf(m: ?Mark) ?Ui.Tone {
     };
 }
 
-/// At the end of a row, `in`, whose name isn't coloured for what's under it.
+/// A dot at the end of `in` if something under it changed.
 pub fn dot(in: Ui.View, m: ?Mark) void {
     if (m == .inside) in.with(.{ .key = .from("inside"), .tone = .changed, .tip = .from("Something in it was changed or added") }).text("•");
 }
 
-/// Under a tree with changes: undoes them all, away from what's clicked to look for something.
+/// The button that undoes all changes, away from what's often clicked.
 pub fn foot(ui: Ui.View, clicked: @typeInfo(@TypeOf(Ui.View.button)).@"fn".param_types[2].?) void {
     ui.with(.{ .key = .from("foot") }).toolbar().with(.{ .key = .from("reset all"), .grow = 1, .icon = .from("rotate-ccw"), .tip = .from(reset_tip) }).button("Reset all", clicked);
 }
@@ -122,7 +120,7 @@ pub fn reset(c: *Changes) void {
     resetOf(scene, v.edits());
     const made = v.having(W.Created);
     for (made) |one| scene.delete(one) catch |err| switch (err) {
-        // Gone with what it was on
+        // Deleted along with its parent
         error.NotFound => {},
         else => std.log.warn("can't delete it: {t}", .{err}),
     };
@@ -135,7 +133,6 @@ pub fn reset(c: *Changes) void {
     c.read_at = -every;
 }
 
-/// Undoes these.
 pub fn resetOf(scene: W.Scene, edits: []const W.EntityEdit) void {
     for (edits) |one| scene.letGoNamed(one.entity, one.component.slice()) catch |err| std.log.warn("can't reset {s}: {t}", .{ one.component.slice(), err });
 }

@@ -135,6 +135,19 @@ pub const Owners = struct {
     }
 };
 
+/// What a tool leaves out of what's `NotForPlayers`.
+pub const LeftOut = enum(u8) { nothing, not_allowed, all };
+
+/// Whether `which` has it, or something it's under.
+pub fn isLeftOut(scene: W.Scene, view: W.SceneView, entity: W.EntityId, which: LeftOut) bool {
+    if (which == .nothing) return false;
+    var all: Owners = .{ .scene = scene, .view = view, .at = entity };
+    while (all.next()) |one| if (scene.components(W.NotForPlayers).read(view, one)) |tag| {
+        if (which == .all or !tag.isAllowed) return true;
+    }
+    return false;
+}
+
 /// The closest parent of `id` in its entity that can be posed.
 pub fn parentOf(bones: []const W.Bone, id: W.PartId) ?W.PartId {
     const i = indexOf(bones, id) orelse return null;

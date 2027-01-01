@@ -1,4 +1,4 @@
-//! Textures for the images and the game's pictures a surface shows, loaded while they're visible.
+//! Textures for images and game pictures, loaded while visible.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -12,16 +12,15 @@ const Viewer = gpu.d3d11.Viewer;
 
 const Pictures = @This();
 
-/// By where each is.
+/// By address.
 all: std.hash_map.Auto(usize, Shown) = .empty,
 
-/// Made when one of the game's is first shown.
+/// Made for the first game picture.
 viewer: ?Viewer = null,
 
 pub const Picture = union(enum) {
     image: *Image,
 
-    /// The game's.
     shown: Views.Shown,
     cube: Views.ShownCube,
 
@@ -39,7 +38,7 @@ pub const Picture = union(enum) {
         };
     }
 
-    fn retain(p: Picture) void {
+    pub fn retain(p: Picture) void {
         switch (p) {
             .image => |x| x.retain(),
             .shown => |x| x.of.retain(),
@@ -47,7 +46,7 @@ pub const Picture = union(enum) {
         }
     }
 
-    fn release(p: Picture) void {
+    pub fn release(p: Picture) void {
         switch (p) {
             .image => |x| x.release(),
             .shown => |x| x.of.release(),
@@ -60,16 +59,16 @@ const Shown = struct {
     what: Picture,
     texture: gpu.drawing.Texture = 0,
 
-    /// Whose `texture` is, for one of the game's, and the copies it's painted with till that's drawn.
+    /// Owns a game picture's `texture`, with the copies held until it's drawn.
     picture: Viewer.Picture = .{},
 
     cube: Viewer.CubePicture = .{},
     copies: [6]?*gpu.Shared = @splat(null),
 
-    /// How big a cube's drawn, in pixels.
+    /// A cube's size, in pixels.
     to: [2]u32 = .{ 0, 0 },
 
-    /// Since it was last drawn.
+    /// Since last drawn.
     frames: u32 = 0,
 
     fn drop(s: *Shown) void {
@@ -86,13 +85,12 @@ const Shown = struct {
     }
 };
 
-/// How many frames one outlasts being seen.
+/// Frames to keep one after it was drawn.
 const lasts_for = 120;
 
-/// What to draw one with, and how big it is.
 pub const Ref = struct { texture: c.ImTextureRef, size: math.Vec2f };
 
-/// To be drawn over `room`, in pixels. Null without the memory, or before there's anything.
+/// Over `room`, in pixels. Null if out of memory or not ready.
 pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture, room: math.Vec2f) ?Ref {
     const slot = t.all.getOrPut(a, p.key()) catch return null;
     if (!slot.found_existing) {
@@ -103,7 +101,7 @@ pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture, room: math.Vec2f) ?Re
     s.frames = 0;
     var size = p.size();
     if (p != .image) s.drop();
-    // How it's looked at can change
+    // The look can change
     switch (p) {
         .image => {},
         .shown => |x| {
@@ -122,12 +120,12 @@ pub fn ref(t: *Pictures, a: std.mem.Allocator, p: Picture, room: math.Vec2f) ?Re
     return .{ .texture = .{ ._TexData = null, ._TexID = p.key() }, .size = size };
 }
 
-/// `ref`'s texture on the GPU, 0 if it's not there.
+/// 0 if it isn't there.
 pub fn textureOf(t: *const Pictures, id: c.ImTextureID) gpu.drawing.Texture {
     return if (t.all.get(@intCast(id))) |s| s.texture else 0;
 }
 
-/// Call before drawing each frame. Uploads the ones it needs, and frees ones unused for a while.
+/// Before each frame. Uploads what it needs, and frees what's unused for a while.
 pub fn upload(t: *Pictures, a: std.mem.Allocator, drawer: anytype) !void {
     var it = t.all.iterator();
     while (it.next()) |e| {
@@ -173,7 +171,7 @@ pub fn upload(t: *Pictures, a: std.mem.Allocator, drawer: anytype) !void {
     if (t.viewer) |*v| v.tidy();
 }
 
-/// Frees them from the GPU until they're drawn again.
+/// Until drawn again.
 pub fn forget(t: *Pictures, a: std.mem.Allocator, drawer: anytype) void {
     var it = t.all.valueIterator();
     while (it.next()) |s| s.letGo(drawer);
@@ -181,7 +179,6 @@ pub fn forget(t: *Pictures, a: std.mem.Allocator, drawer: anytype) void {
     t.viewer = null;
 }
 
-/// Gets ours from a `Wraith.Ui.Draw` picture, or null if it isn't one.
 pub fn of(given: Ui.Picture) ?Picture {
     if (given.table == &Ui.Picture.Impl(Image).table) return .{ .image = @ptrCast(@alignCast(given.self)) };
     if (given.table == &Ui.Picture.Impl(Views.Shown).table) return .{ .shown = @as(*const Views.Shown, @ptrCast(@alignCast(given.self))).* };
@@ -190,7 +187,7 @@ pub fn of(given: Ui.Picture) ?Picture {
     return null;
 }
 
-/// With none left on a GPU.
+/// Call `forget` first.
 pub fn deinit(t: *Pictures, a: std.mem.Allocator) void {
     var it = t.all.valueIterator();
     while (it.next()) |s| {
@@ -224,7 +221,7 @@ const tests = struct {
             defer s.release(&drawer);
             s.begin(40, 40, 1, 0.01);
             s.ui.p = s.ui.painter(c.ImGui_GetForegroundDrawList().?);
-            // A square, so its sides are cut off, without its bottom right corner
+            // Cropped to a square, without its bottom right corner
             s.ui.picture(s.ui.p, .{ .image = p }, &.{ .{ .x = 10, .y = 10 }, .{ .x = 30, .y = 10 }, .{ .x = 30, .y = 20 }, .{ .x = 20, .y = 30 }, .{ .x = 10, .y = 30 } }, .{ .x = 10, .y = 10, .w = 20, .h = 20 }, 0xFFFFFFFF, false);
             s.end();
             drawer.clear(seen.target, .{ 0, 0, 0, 1 });

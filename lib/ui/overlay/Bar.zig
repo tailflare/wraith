@@ -1,4 +1,4 @@
-//! The overlay's bar, with a tile for each window, along the bottom or a side. One thread only.
+//! The overlay's bar along the bottom or a side, with a tile per window. One thread only.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -6,6 +6,7 @@ const Vec2f = @import("lib_math").Vec2f;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const paint = @import("../draw/paint.zig");
 const Widgets = @import("../widgets/Widgets.zig");
+const Pictures = @import("../draw/Pictures.zig");
 const Base = @import("Base.zig");
 const window_flags = @import("frame.zig").flags;
 const Rect = paint.Rect;
@@ -19,7 +20,7 @@ const Bar = @This();
 const side = 56;
 const gap = 10;
 
-/// From the edge of the screen.
+/// From the screen's edge.
 const away = 24;
 
 // A list of windows
@@ -33,10 +34,9 @@ a: std.mem.Allocator,
 
 base: Base = .{},
 
-/// The tile whose windows are listed.
 listing: ?u32 = null,
 
-// Its tiles' places, computed each frame
+// Tile places, computed each frame
 wides: std.ArrayList(f32) = .empty,
 spots: std.ArrayList(Spot) = .empty,
 lines: std.ArrayList(f32) = .empty,
@@ -44,21 +44,27 @@ lines: std.ArrayList(f32) = .empty,
 pub const Place = Ui.BarPlace;
 
 pub const Tile = struct {
-    /// Unique on the bar, and what `draw` says was pressed.
+    /// Unique. `draw` returns it when pressed.
     id: u32,
 
     label: []const u8,
 
-    /// Its label's first letter without one.
+    /// Null for the label's first letter.
     icon: ?u21 = null,
+
+    /// Instead of `icon`, in its own colours.
+    picture: ?Pictures.Picture = null,
 
     state: Ui.TileState = .{},
 
-    /// Draws a line between different groups.
+    /// A line separates groups.
     group: u32 = 0,
 
-    /// Besides the tile's own. Listed while the mouse is on it.
+    /// Listed while the mouse is on the tile.
     windows: []const Window = &.{},
+
+    /// Greys it out, with this as its tip.
+    why_off: ?[]const u8 = null,
 };
 
 pub const Window = struct {
@@ -71,19 +77,18 @@ pub const Window = struct {
 pub const Pressed = struct {
     tile: u32,
 
-    /// One of its `windows`. Null for the tile itself.
+    /// Null for the tile itself.
     window: ?u32 = null,
 };
 
 pub const Options = struct {
-    /// In the order they're shown.
     tiles: []const Tile,
 
     show: bool = true,
     place: Place = .bottom,
 };
 
-/// Which line a tile's on, and how far along it.
+/// Its line, how far along, and whether a group line comes before it.
 const Spot = struct { line: usize, at: f32, split: bool };
 
 pub fn init(a: std.mem.Allocator) Bar {
@@ -96,7 +101,7 @@ pub fn deinit(b: *Bar) void {
     b.lines.deinit(b.a);
 }
 
-/// Wraps `wides` into lines up to `room`, with `between` between tiles and extra around group lines. Returns the longest line.
+/// Wraps `wides` into lines up to `room`, with extra space around group lines. Returns the longest.
 fn arrange(b: *Bar, tiles: []const Tile, room: f32, between: f32) !f32 {
     b.spots.clearRetainingCapacity();
     b.lines.clearRetainingCapacity();
@@ -118,7 +123,7 @@ fn arrange(b: *Bar, tiles: []const Tile, room: f32, between: f32) !f32 {
     return longest;
 }
 
-/// Call in a frame of `w`, outside any window. Drawn in front. Returns what was pressed.
+/// In a frame of `w`, outside any window. Returns what was pressed.
 pub fn draw(b: *Bar, w: *Widgets, all: Rect, o: Options) ?Pressed {
     if (!o.show) b.listing = null;
     if (!b.base.step(w, o.show)) return null;
@@ -133,7 +138,7 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?Pressed {
     try b.wides.appendNTimes(b.a, side, o.tiles.len);
     const ends: f32 = if (across) 16 else 18;
 
-    // From one line to the next, with their marks
+    // Between lines, marks included
     const step: f32 = if (across) side + 14 else side + 16;
     const longest = try b.arrange(o.tiles, (if (across) all.w else all.h) - 2 * away - 2 * ends, gap);
     const long = longest + 2 * ends;
@@ -166,14 +171,14 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?Pressed {
         if (spot.split) p.fill(if (across) .{ .x = at.x - gap - 1, .y = at.y + 8, .w = 1, .h = side - 16 } else .{ .x = at.x + 8, .y = at.y - gap - 1, .w = side - 16, .h = 1 }, t.lineStrong);
         const place: Rect = .{ .x = at.x, .y = at.y, .w = side, .h = side };
         const s = tile(w, place, one, o.place);
-        if (s.clicked) pressed = .{ .tile = one.id };
+        if (s.clicked and one.why_off == null) pressed = .{ .tile = one.id };
         if (s.entered != null) {
             b.listing = if (one.windows.len > 0 and o.show) one.id else null;
-            if (b.listing == null) named = .{ one.label, place };
+            if (b.listing == null) named = .{ one.why_off orelse one.label, place };
         }
         if (b.listing == one.id and one.windows.len > 0) listed = .{ one, place };
     }
-    // Another tile may have taken over after it
+    // Another tile may have taken over since
     if (listed) |l| if (b.listing == l[0].id) {
         if (b.list(w, all, l[0], l[1], o.place)) |id| pressed = .{ .tile = l[0].id, .window = id };
     }
@@ -194,7 +199,7 @@ fn paintAll(b: *Bar, w: *Widgets, all: Rect, o: Options) !?Pressed {
     return pressed;
 }
 
-/// The windows of the tile at `of`, till the mouse leaves both. Returns the one that was pressed.
+/// Until the mouse leaves both. Returns the pressed one.
 fn list(b: *Bar, w: *Widgets, all: Rect, one: *const Tile, of: Rect, place: Place) ?u32 {
     const t = &w.theme.colors;
     const name = w.body(13).in(t.soft);
@@ -260,8 +265,15 @@ fn tile(w: *Widgets, r: Rect, one: *const Tile, place: Place) Widgets.State {
     c.ImGui_PushIDInt(@bitCast(one.id));
     defer c.ImGui_PopID();
     const s = w.item("tile", r, one.state.focused);
+    if (one.why_off != null) {
+        const shape: Shape = .cut(r, 12, 12);
+        p.fillShape(shape, fade(t.card, 0.5));
+        p.outline(shape, fade(t.line, 0.5), 1);
+        sign(w, r, 28, one, fade(t.soft, 0.3));
+        return s;
+    }
 
-    // Hidden off the edge of the screen until it's opened
+    // Lifts under the mouse
     const up: f32 = if (s.held) 0 else 4 * s.hover;
     const to: Rect = switch (place) {
         else => .{ .x = r.x, .y = r.y - up, .w = r.w, .h = r.h },
@@ -274,7 +286,7 @@ fn tile(w: *Widgets, r: Rect, one: *const Tile, place: Place) Widgets.State {
     const rest = if (s.held) t.lineOn else mix(t.card, t.selected, s.hover);
     p.fillShape(shape, mix(rest, mix(t.accent, t.accentLight, s.hover), s.on));
     p.outline(shape, mix(t.line, t.accent, @max(s.hover, s.on)), 1);
-    sign(w, to, 28, one.icon, one.label, mix(mix(t.soft, t.accentLight, s.hover), t.bg, s.on));
+    sign(w, to, 28, one, mix(mix(t.soft, t.accentLight, s.hover), t.bg, s.on));
     if (markOf(w, one)) |color| {
         const mark: Rect = switch (place) {
             else => .{ .x = r.x, .y = r.bottom() + 5, .w = r.w, .h = 3 },
@@ -294,7 +306,7 @@ fn tile(w: *Widgets, r: Rect, one: *const Tile, place: Place) Widgets.State {
     return s;
 }
 
-/// A short piece at its end stands for more windows.
+/// A short end piece means more windows.
 fn split(mark: Rect, more: bool) [2]Rect {
     const end: f32 = if (more) 8 else 0;
     const off: f32 = if (more) end + 5 else 0;
@@ -313,9 +325,10 @@ fn markOf(w: *const Widgets, one: *const Tile) ?Color {
     return if (one.state.open or one.state.focused) t.accent else null;
 }
 
-/// `icon`, or `label`'s first letter.
-pub fn sign(w: *const Widgets, r: Rect, size: f32, icon: ?u21, label: []const u8, color: Color) void {
-    if (icon) |of| return w.icon(r, size, color, of);
+/// Its picture or icon, or its label's first letter.
+fn sign(w: *Widgets, r: Rect, size: f32, one: *const Tile, color: Color) void {
+    if (one.picture != null or one.icon != null) return w.mark(r, size, color, one.icon, one.picture);
+    const label = one.label;
     if (label.len == 0) return;
     var style = w.strong(@round(size * 1.15)).in(color);
     style.caps = true;
@@ -337,14 +350,14 @@ const tests = struct {
         try testing.expectEqual(110, try b.arrange(&tiles, 120, 10));
         try testing.expectEqual(2, b.lines.items.len);
         try testing.expectEqual(Spot{ .line = 1, .at = 0, .split = false }, b.spots.items[2]);
-        // No room for any is still one to a line
+        // Without room, still one per line
         _ = try b.arrange(&tiles, 10, 10);
         try testing.expectEqual(4, b.lines.items.len);
     }
 
-    test "a tile's pressed wherever the bar is, and not once it's hidden" {
+    test "a tile's pressed wherever the bar is, and not once it's hidden or off" {
         const Surface = @import("../surface/Surface.zig");
-        const tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine" } };
+        var tiles = [_]Tile{ .{ .id = 7, .label = "Seven" }, .{ .id = 9, .label = "Nine" } };
         const all: Rect = .{ .x = 0, .y = 0, .w = 800, .h = 600 };
         // With the second tile's middle
         const Case = struct { Options, Vec2f };
@@ -358,8 +371,10 @@ const tests = struct {
             var b: Bar = .init(testing.allocator);
             defer b.deinit();
             var o = case[0];
-            for ([_]bool{ true, false }) |show| {
+            for ([_][2]bool{ .{ true, false }, .{ true, true }, .{ false, false } }) |now| {
+                const show, const is_off = now;
                 o.show = show;
+                tiles[1].why_off = if (is_off) "Not now" else null;
                 var got: ?u32 = null;
                 for (0..40) |i| {
                     surface.mouse(case[1]);
@@ -369,7 +384,7 @@ const tests = struct {
                     surface.ui.begin();
                     if (b.draw(&surface.ui, all, o)) |x| got = got orelse x.tile;
                 }
-                try testing.expectEqual(if (show) @as(?u32, 9) else null, got);
+                try testing.expectEqual(if (show and !is_off) @as(?u32, 9) else null, got);
             }
         }
     }
@@ -390,7 +405,7 @@ const tests = struct {
         for ([_]Step{ .{ .{ .x = 367, .y = 530 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 490 }, 9 }, .{ .{ .x = 433, .y = 453 }, 9 }, .{ .{ .x = 20, .y = 20 }, null }, .{ on_tile, 9 }, .{ .{ .x = 433, .y = 453 }, null } }, 0..) |step, n| {
             for (0..30) |i| {
                 surface.mouse(step[0]);
-                // Only the last
+                // Only click last
                 if (n == 6 and (i == 20 or i == 21)) surface.button(.left, i == 20);
                 surface.begin(800, 600, 1, 0.02);
                 defer surface.end();

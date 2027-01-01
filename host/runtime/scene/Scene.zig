@@ -2833,12 +2833,12 @@ pub fn types(s: *Scene, a: Allocator) error{OutOfMemory}![]const W.ComponentType
     return out.items;
 }
 
-/// Whether `pick` has `component`, or is part of one, and doesn't have `without`.
-pub fn fits(s: *Scene, pick: W.Pick, component: []const u8, without: []const u8) bool {
+/// `pick` if it's part of a `component`, or else its entity if that has one and not `without`.
+pub fn fitting(s: *Scene, pick: W.Pick, component: []const u8, without: []const u8) ?W.Pick {
     s.lock.lock();
     defer s.lock.unlock();
-    if (pick.part.get()) |id| return std.mem.eql(u8, (s.parts.getPtr(id) orelse return false).kind.name, component);
-    return s.hasOne(pick.entity, component) and !s.hasOne(pick.entity, without);
+    if (pick.part.get()) |id| if (s.parts.getPtr(id)) |part| if (std.mem.eql(u8, part.kind.name, component)) return pick;
+    return if (s.hasOne(pick.entity, component) and !s.hasOne(pick.entity, without)) .{ .entity = pick.entity } else null;
 }
 
 /// Under the lock.

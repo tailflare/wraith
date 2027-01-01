@@ -1,6 +1,6 @@
 namespace Wraith.Studio;
 
-/// All but the first only while Studio flies the camera.
+/// Most only work while Studio flies the camera.
 [Saved, Label("Camera keys")] struct CameraKeys {
     [Label("Reset the camera"), Key("Shift+F6")]
     reset: []const Ui.Chord,
@@ -8,7 +8,7 @@ namespace Wraith.Studio;
     [Label("Stop flying"), Key("Escape")]
     stop: []const Ui.Chord,
 
-    /// Orbits the selection, if that isn't a camera.
+    /// Orbits the selection, unless it's a camera.
     [Label("Orbit or fly"), Key("O, Pad1.X")]
     orbit: []const Ui.Chord,
 

@@ -1,4 +1,4 @@
-//! Shows the selection over the game and in a tool's picture of it. Click for the nearest bone, or drag a box.
+//! Shows the selection over the game and in a tool's picture. Click for the nearest bone, or drag a box.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -18,40 +18,39 @@ api: W.Api,
 
 selection: W.Selection,
 
-/// What a camera of the tool's own circles, if it has one. Any thread.
+/// The point the tool's camera orbits. Any thread.
 circled: ?struct { ctx: *anyopaque, func: *const fn (ctx: *anyopaque, view: W.SceneView) ?math.Vec3d } = null,
 
-/// Times drawing them, and finding what's under the mouse.
+/// Time spent on marks and what's under the mouse.
 marking: W.Scope,
 hitting: W.Scope,
 
 bones: W.WorldDrawing = .none,
 bounds: W.WorldDrawing = .none,
 
-/// Each chain's target and pole.
 ik: W.WorldDrawing = .none,
 
-/// Under the mouse while picking.
 under: W.WorldDrawing = .none,
 
-/// One of the tool's pictures, whose toggles also apply over the game. None without one. Tool's thread only.
+left_out: atomic.Value(pose.LeftOut) = .init(.nothing),
+
+/// One of the tool's pictures. Its toggles also apply over the game. Tool's thread only.
 live: W.LivePicture = .none,
 
-/// It's over the game too.
 on_game: atomic.Value(bool) = .init(false),
 
-/// Bones and IK are clicked over the game too, which needs its mouse.
+/// Bones can also be clicked over the game, which loses its mouse.
 clicks_on_game: atomic.Value(bool) = .init(false),
 
-/// The bones are shown, so they're clicked.
+/// Bones are shown, so can be clicked.
 has_bones: atomic.Value(bool) = .init(true),
 
 has_ik: atomic.Value(bool) = .init(true),
 
-/// The next click picks who's there rather than a bone.
+/// The next click picks an entity.
 picking: atomic.Value(bool) = .init(false),
 
-/// Ctrl's down in the tool's window, which the game's input doesn't hear of.
+/// Ctrl is down in the tool's window, as the game's input can't tell.
 ctrl: atomic.Value(bool) = .init(false),
 
 /// Shows the cursor over the game and takes the mouse and keyboard while picking. Tool's thread only.
@@ -60,57 +59,55 @@ mode: W.PushedMode = .none,
 /// Guards everything below, as it's drawn and clicked on different threads.
 lock: std.Io.Mutex = .init,
 
-/// Who the next click is for, if it isn't to select. Till it's been answered.
+/// Gets the next click, until answered.
 asker: ?Asker = null,
 
-/// What was asked for with the mouse since the last frame, which the tool's thread picks.
+/// What the mouse asked for. The tool's thread does it.
 asked: ?Asked = null,
 
 asked_for: std.ArrayList(W.Pick) = .empty,
 
-/// It was the pole that was clicked.
 asked_pole: bool = false,
 
-/// The `changes` of the selection that's for the pole of the chain ending there. Tool's thread only.
+/// The selection's `changes` when a pole was clicked, as only the chain's tip is selected. Tool's thread only.
 pole_of: ?u64 = null,
 
-/// What the mouse is on in the bones' tree.
 lit: ?W.Pick = null,
 
-/// The models of the selection and everything attached, with the scene and selection versions they're from.
+/// The selection's models and all attached, and the versions they're from.
 models: std.ArrayList(W.EntityId) = .empty,
 
 models_of: ?[2]u64 = null,
 
-/// Bones of one model, for one draw.
+/// One model's selected bones. Reused by each draw.
 parts: std.ArrayList(W.PartId) = .empty,
 
-/// Where the bones are drawn, or the entities under the mouse while picking, for one draw, and which of them are by the mouse.
+/// Drawn bones, or entities while picking. `near` indexes those by the mouse. Reused by each draw.
 dots: std.ArrayList(Dot) = .empty,
 
 near: std.ArrayList(u32) = .empty,
 
-/// Which one near the mouse the wheel moved to, as long as they're the same ones or the mouse stays there.
+/// The spot the wheel moved to, until the spots or the mouse change.
 stepped: ?struct { to: Spot, among: u64, at: Vec2f } = null,
 
-/// Wheel notches since the last draw, and whether several things are there to cycle through.
+/// Notches since the last draw, and whether there are spots to cycle through.
 wheel: f32 = 0,
 
 overlap: bool = false,
 
-/// Draws in a row where the mouse wasn't in that view.
+/// Draws in a row without the mouse.
 without: u32 = 0,
 
 const Asked = enum { one, toggled, boxed, boxed_too, answered };
 
-/// Who a click is for, in place of the selection.
+/// Gets a click in place of the selection.
 pub const Asker = struct {
     ctx: *anyopaque,
 
-    /// Gets it on the tool's thread.
+    /// Called on the tool's thread.
     answer: *const fn (ctx: *anyopaque, one: W.Pick) void,
 
-    /// Only entities with all these components can be clicked, by name. Used until it's answered or stopped.
+    /// Only entities with all these can be clicked. Must last until answered or stopped.
     with: []const skry.String = &.{},
 };
 
@@ -126,15 +123,15 @@ const Spot = struct {
 
 const Dot = struct { spot: Spot, at: Vec2f, away: f32 };
 
-/// How close the mouse must be to click a bone, and how far a drag is before it's a box.
+/// From the mouse to a bone for a click, and the least drag for a box.
 const reach = 10;
 
 const dragged = 4;
 
-/// More than are drawn in one frame.
+/// More views than a frame draws.
 const most_views = 8;
 
-/// The rows of the list by the mouse. With more bones than these there, only the nearest is meant, and the wheel is the camera's.
+/// Rows by the mouse. With more bones, only the nearest counts and the wheel moves the camera.
 const most_named = 12;
 
 const io = @import("shared_builtin").io;
@@ -165,34 +162,31 @@ pub fn close(m: *Marks) void {
     m.near.deinit(m.a);
 }
 
-/// In the picture, unless the player's ticked them off.
+/// Unless the player turned them off.
 pub fn showIn(m: *Marks, live: W.LivePicture) void {
     m.live = live;
     for ([_]W.WorldDrawing{ m.bones, m.bounds, m.ik, m.under }) |x| if (x.table != null) live.show(x, true);
 }
 
-/// `live` is closing, with `other` still there, or none.
+/// Call when `live` closes. `other` is another open picture, or none.
 pub fn leave(m: *Marks, live: W.LivePicture, other: W.LivePicture) void {
     if (m.live.self == live.self) m.live = other;
 }
 
-/// Whether one of the tool's is shown over the game.
 pub fn isOnGame(m: *const Marks, x: W.WorldDrawing) bool {
     return m.on_game.load(.acquire) and (m.live.table == null or m.live.isShown(x));
 }
 
-/// For a tool with no picture to choose it in.
+/// For a tool without a picture to toggle bones in.
 pub fn showBones(m: *Marks, on: bool) void {
     m.has_bones.store(on, .release);
     m.has_ik.store(on, .release);
 }
 
-/// The next click selects.
 pub fn setPicking(m: *Marks, on: bool) void {
     m.start(on, null);
 }
 
-/// The next click is for `asker`.
 pub fn pickFor(m: *Marks, asker: Asker) void {
     m.start(true, asker);
 }
@@ -204,21 +198,19 @@ fn start(m: *Marks, on: bool, asker: ?Asker) void {
     m.picking.store(on, .release);
 }
 
-/// Whether the next click selects.
 pub fn isSelecting(m: *Marks) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     return m.picking.load(.acquire) and m.asker == null;
 }
 
-/// Whether the next click is for `ctx`.
 pub fn isFor(m: *Marks, ctx: *const anyopaque) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
     return m.asker != null and m.asker.?.ctx == ctx;
 }
 
-/// Each frame, on the tool's thread. None are over the game while it isn't `seen`. True if a click changed the selection.
+/// Call each frame on the tool's thread. True if a click changed the selection.
 pub fn follow(m: *Marks, seen: bool) bool {
     const selected = m.answer() catch |err| blk: {
         std.log.warn("can't select it: {t}", .{err});
@@ -245,7 +237,6 @@ fn takeInput(m: *Marks, picking: bool) void {
     m.mode = .none;
 }
 
-/// Does what was asked for with the mouse. True if that changed the selection.
 fn answer(m: *Marks) !bool {
     var picks: std.ArrayList(W.Pick) = .empty;
     defer picks.deinit(m.a);
@@ -275,7 +266,7 @@ fn answer(m: *Marks) !bool {
     return true;
 }
 
-/// The chain whose pole was clicked, if nothing else is. Tool's thread only.
+/// The chain whose pole was clicked, if only that's selected. Tool's thread only.
 pub fn poleOf(m: *const Marks, scene: W.Scene, view: W.SceneView) ?struct { entity: W.EntityId, chain: W.IkChain } {
     if (m.pole_of == null or m.pole_of != m.selection.changes()) return null;
     const picks = m.selection.all();
@@ -306,7 +297,7 @@ fn isLit(m: *Marks) bool {
     return m.lit != null;
 }
 
-/// The wheel moves to the next one under the mouse. False if there aren't several.
+/// False if there aren't several spots.
 pub fn step(m: *Marks, notches: f32) bool {
     m.lock.lockUncancelable(io);
     defer m.lock.unlock(io);
@@ -331,7 +322,7 @@ pub fn setOnGame(m: *Marks, on: bool) void {
     m.on_game.store(on, .release);
 }
 
-/// Draws the bones of the selected entities, thin enough to see through, with selected ones marked.
+/// Thin enough to see through. Selected bones are marked.
 fn drawBones(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const in = m.marking.enter();
     defer m.marking.leave(in);
@@ -381,7 +372,7 @@ fn drawIk(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     }
 }
 
-/// The bones of `entity` that are picked, until the next call. With `lock` held.
+/// Valid until the next call. Call with `lock` held.
 fn partsOf(m: *Marks, entity: W.EntityId, picks: []const W.Pick) []const W.PartId {
     m.parts.clearRetainingCapacity();
     for (picks) |one| if (one.entity == entity) if (one.part.get()) |id| m.parts.append(m.a, id) catch break;
@@ -392,7 +383,7 @@ fn faded(color: u32, alpha: u8) u32 {
     return (color & 0xFFFFFF00) | alpha;
 }
 
-/// `models`, with `lock` held.
+/// Call with `lock` held.
 fn gather(m: *Marks, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) void {
     const now: [2]u64 = .{ view.changes(), m.selection.changes() };
     if (m.models_of) |was| if (std.mem.eql(u64, &was, &now)) return;
@@ -405,7 +396,7 @@ fn gather(m: *Marks, scene: W.Scene, view: W.SceneView, picks: []const W.Pick) v
     m.models_of = now;
 }
 
-/// The last one's the active one, so stands out.
+/// The last one is active, so it stands out.
 fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const in = m.marking.enter();
     defer m.marking.leave(in);
@@ -420,23 +411,23 @@ fn drawBounds(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     }
 }
 
-/// Whether it's the camera this is drawn from, which can't see itself.
+/// The camera being drawn from can't see itself.
 fn isSeenFrom(scene: W.Scene, view: W.SceneView, world: W.WorldDraw, entity: W.EntityId) bool {
     if (!pose.isCamera(view, entity)) return false;
     const at = scene.components(W.Transform).read(view, entity) orelse return true;
     return at.position.sub(world.eye()).length() < 0.25 * @as(f64, view.worldOf(entity).unitsPerMetre);
 }
 
-/// Puts what's under the mouse into `dots` and `near`: characters, then what has bones, then the rest. With `lock` held.
+/// Fills `dots` and `near`: characters first, then things with bones. Call with `lock` held.
 fn point(m: *Marks, scene: W.Scene, view: W.SceneView, ray: W.Ray, mouse: Vec2f, with: []const skry.String) void {
     const hits = view.hitNamed(ray, with);
     if (with.len == 0) {
-        for (hits) |one| if (scene.components(W.Character).read(view, one) != null) m.pointed(one, mouse);
-        for (hits) |one| if (scene.components(W.Skeleton).read(view, one) != null) m.pointed(one, mouse);
+        for (hits) |one| if (scene.components(W.Character).read(view, one) != null and m.takes(scene, view, one)) m.pointed(one, mouse);
+        for (hits) |one| if (scene.components(W.Skeleton).read(view, one) != null and m.takes(scene, view, one)) m.pointed(one, mouse);
     }
-    for (hits) |one| m.pointed(one, mouse);
+    for (hits) |one| if (m.takes(scene, view, one)) m.pointed(one, mouse);
     if (with.len > 0) return;
-    // A bone that's an entity picks what it's of, as Scene doesn't show those
+    // Picks a bone entity's owner, as Scene doesn't show bones
     for (view.having(W.Skeleton)) |owner| {
         const skeleton = scene.components(W.Skeleton).read(view, owner) orelse continue;
         for (skeleton.bones.slice()) |b| if (b.entity.get()) |bone| {
@@ -457,7 +448,11 @@ fn point(m: *Marks, scene: W.Scene, view: W.SceneView, ray: W.Ray, mouse: Vec2f,
     m.near.items.len = n;
 }
 
-/// In the order they're given.
+fn takes(m: *const Marks, scene: W.Scene, view: W.SceneView, entity: W.EntityId) bool {
+    return !pose.isLeftOut(scene, view, entity, m.left_out.load(.acquire));
+}
+
+/// Earlier calls rank nearer.
 fn pointed(m: *Marks, entity: W.EntityId, mouse: Vec2f) void {
     const i: u32 = @intCast(m.dots.items.len);
     m.dots.ensureUnusedCapacity(m.a, 1) catch return;
@@ -470,14 +465,12 @@ fn isIn(picks: []const W.Pick, entity: W.EntityId) bool {
     return false;
 }
 
-/// The position of a bone of `entity`.
 fn boneOf(scene: W.Scene, view: W.SceneView, entity: W.EntityId, id: W.PartId) ?math.Vec3d {
     const i = pose.indexOf(pose.bonesOf(scene, view, entity), id) orelse return null;
     const worlds = pose.worldsOf(scene, view, entity);
     return if (i < worlds.len) worlds[i].getTranslation() else null;
 }
 
-/// Draws what's under the mouse, and what's hovered in the tree.
 fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const in = m.hitting.enter();
     defer m.hitting.leave(in);
@@ -486,7 +479,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const view = scene.view();
     if (view.table == null) return;
     defer view.drop();
-    // Covers everything, so its parts come first and clicks don't reach the game
+    // Covers the view, so clicks don't reach the game. Smaller grabs come first
     const mouse = d.grabIn(1, .{}, .{ .x = 1e6, .y = 1e6 });
     const picks = m.selection.all();
     if (m.circled) |x| if (x.func(x.ctx, view)) |at| world.point(at, 5, d.colors().second);
@@ -499,7 +492,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
         if (world.project(at)) |to| m.names(d, world, scene, view, to, &.{.{ .spot = .{ .pick = one }, .at = to, .away = 0 }}, &.{0}, 0);
     }
     if (!mouse.hovered and !mouse.held and !mouse.released) {
-        // Each view draws in turn, and only one of them has the mouse. The wheel's the camera's over a handle too
+        // Views draw in turn and only one has the mouse. The wheel also moves the camera over a handle
         m.without +|= 1;
         if (m.without > most_views) m.overlap = false;
         return;
@@ -529,7 +522,7 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     const one = spot.pick;
     if (!picking) {
         d.circle(m.dots.items[m.near.items[chosen]].at, 6, colors.text, 0);
-        // Only the nearest's meant among too many
+        // With too many, only name the nearest
         const named = if (m.overlap) m.near.items else m.near.items[0..1];
         m.names(d, world, scene, view, mouse.at, m.dots.items, named, chosen);
     } else {
@@ -542,21 +535,21 @@ fn drawUnder(m: *Marks, d: Ui.Draw, world: W.WorldDraw) void {
     if (picking and (asker != null or !more)) m.picking.store(false, .release);
 }
 
-/// Projects every bone that can be posed into `dots`, and the ones near the mouse into `near`.
+/// Fills `dots` with every bone that can be posed, and `near` with the closest.
 fn project(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f) void {
     for (m.models.items) |entity| {
         const bones = pose.bonesOf(scene, view, entity);
         const worlds = pose.worldsOf(scene, view, entity);
         if (bones.len != worlds.len) continue;
         for (bones, worlds) |*bone, at| {
-            // What only follows another's isn't its own to pose
+            // A copying bone can't be posed
             if (bone.copies.get() != null) continue;
             m.dot(world, mouse, .{ .pick = .{ .entity = entity, .part = .from(bone.id) } }, at.getTranslation());
         }
     }
 }
 
-/// Projects every pole, and the targets that aren't at their tips, as clicking those works too.
+/// Adds poles, and targets away from their tips, as they can be clicked.
 fn projectIk(m: *Marks, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, mouse: Vec2f) void {
     for (m.models.items) |entity| {
         const bones = pose.bonesOf(scene, view, entity);
@@ -583,7 +576,6 @@ fn dot(m: *Marks, world: W.WorldDraw, mouse: Vec2f, spot: Spot, at: math.Vec3d) 
     m.dots.append(m.a, .{ .spot = spot, .at = to, .away = away }) catch return;
 }
 
-/// Sorts the ones near the mouse, closest first.
 fn sort(m: *Marks) void {
     std.mem.sort(u32, m.near.items, m.dots.items, struct {
         fn less(dots: []const Dot, x: u32, y: u32) bool {
@@ -592,7 +584,7 @@ fn sort(m: *Marks) void {
     }.less);
 }
 
-/// Which of `near` to use: the closest, or where the wheel moved to. The wheel's never the camera's with several there if `scrolls`.
+/// The closest, or where the wheel moved to. With `scrolls`, the wheel never moves the camera while several are near.
 fn choose(m: *Marks, mouse: Vec2f, scrolls: bool) ?usize {
     const near = m.near.items;
     m.overlap = near.len > 1 and (scrolls or near.len <= most_named);
@@ -619,7 +611,7 @@ fn choose(m: *Marks, mouse: Vec2f, scrolls: bool) ?usize {
     return at;
 }
 
-/// A box being dragged. Selects the bones in it, or characters while `picking`.
+/// Selects bones in the dragged box, or characters while `picking`.
 fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.WorldDraw, at: Vec2f, size: Vec2f, done: bool, more: bool, picking: bool) void {
     const colors = d.colors();
     if (!done) {
@@ -634,7 +626,7 @@ fn boxed(m: *Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, world: W.Worl
     } else for (view.having(W.Character)) |entity| {
         const middle = if (scene.components(W.Bounds).read(view, entity)) |box| box.min.add(box.max).scale(0.5) else if (scene.components(W.Transform).read(view, entity)) |x| x.position else continue;
         const to = world.project(middle) orelse continue;
-        if (!isInside(to, at, size)) continue;
+        if (!isInside(to, at, size) or !m.takes(scene, view, entity)) continue;
         if (done) m.asked_for.append(m.a, .{ .entity = entity }) catch return else mark(d, world, scene, view, entity, colors.second, 1.5);
     }
     if (!done) return;
@@ -646,7 +638,7 @@ fn isInside(x: Vec2f, at: Vec2f, size: Vec2f) bool {
     return x.x >= at.x and x.y >= at.y and x.x <= at.x + size.x and x.y <= at.y + size.y;
 }
 
-/// Sends `picks`, or what's already in `asked_for`.
+/// Asks the tool's thread to pick `picks`, or `asked_for`.
 fn ask(m: *Marks, picks: ?[]const W.Pick, how: Asked) void {
     if (picks) |all| {
         m.asked_for.clearRetainingCapacity();
@@ -655,7 +647,7 @@ fn ask(m: *Marks, picks: ?[]const W.Pick, how: Asked) void {
     m.asked = how;
 }
 
-/// What those of `dots` are called, beside `at`, with which of them is meant. Scrolls to that one, and says how many there are, if they don't all fit.
+/// Names some `dots` beside `at`, marking `meant`. Scrolls to it if they don't fit, and says how many there are.
 fn names(m: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: W.SceneView, at: Vec2f, dots: []const Dot, which: []const u32, meant: usize) void {
     const colors = d.colors();
     const line = 18;
@@ -677,18 +669,18 @@ fn names(m: *const Marks, d: Ui.Draw, world: W.WorldDraw, scene: W.Scene, view: 
     if (count.len > 0) _ = d.text(.init(from.x + pad, y), count, .{ .color = colors.dim });
 }
 
-/// Where a box of `size` goes by the mouse, inside `all`: on its left if there's no room on its right.
+/// Goes on the left if there's no room on the right.
 fn beside(mouse: Vec2f, size: Vec2f, all: Vec2f) Vec2f {
     const right = mouse.x + 16;
     return .init(if (right + size.x <= all.x) right else @max(mouse.x - 16 - size.x, 0), @max(@min(mouse.y + 12, all.y - size.y), 0));
 }
 
-/// The first row to show so `meant` is about in the middle.
+/// Puts `meant` about in the middle.
 fn firstShown(count: usize, meant: usize) usize {
     return @min(meant -| most_named / 2, count -| most_named);
 }
 
-/// Draws the name of the bone, or its alias, or of the entity at `at`, if given, and returns its width. Says if it's the pole, and whose it is if it's on something else.
+/// Returns the width, and draws if `at` is set. Says if it's a pole, and who it belongs to if another entity.
 fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: Spot, at: ?Vec2f, color: u32) f32 {
     const one = spot.pick;
     const part = one.part.get() orelse {
@@ -703,13 +695,13 @@ fn nameIn(m: *const Marks, d: Ui.Draw, scene: W.Scene, view: W.SceneView, spot: 
     return besideIn(d, scene, view, if (pose.topOf(scene, view, one.entity) == one.entity) null else one.entity, at, wide);
 }
 
-/// Draws `text` at `at`, if given, and returns its width.
+/// Returns the width, and draws if `at` is set.
 fn writeIn(d: Ui.Draw, at: ?Vec2f, text: []const u8, color: u32) f32 {
     if (at) |to| _ = d.text(to, text, .{ .color = color });
     return d.measure(text, .{ .color = color }).x;
 }
 
-/// Draws whose it is after its name, `wide` along, if it's anyone's, and returns the width of both.
+/// Draws the owner's name `wide` past `at`. Returns the total width.
 fn besideIn(d: Ui.Draw, scene: W.Scene, view: W.SceneView, whose: ?W.EntityId, at: ?Vec2f, wide: f32) f32 {
     const of = scene.components(W.Name).read(view, whose orelse return wide) orelse return wide;
     const style: Ui.TextStyle = .{ .color = d.colors().dim };
@@ -737,11 +729,11 @@ const tests = struct {
         try testing.expect(m.step(1));
         try testing.expectEqual(2, chosen(&m, .zero, false));
         try testing.expectEqual(2, chosen(&m, .zero, false));
-        // Another's nearer now, but they're the same ones
+        // Another is nearer, but the spots are the same
         m.dots.items[0].away = 0;
         m.sort();
         try testing.expectEqual(2, chosen(&m, .init(1, 0), false));
-        // The wheel's the camera's with only one there
+        // With only one, the wheel moves the camera
         m.near.items.len = 1;
         try testing.expectEqual(0, chosen(&m, .zero, false));
         try testing.expect(!m.step(1));
@@ -757,10 +749,10 @@ const tests = struct {
         try testing.expectEqual(20, chosen(&m, .zero, true));
         m.near.items.len = 25;
         try testing.expectEqual(20, chosen(&m, .zero, true));
-        // The first's meant again once the mouse moves to where others are
+        // When the spots change, the first is meant again
         m.near.items.len = 24;
         try testing.expectEqual(0, chosen(&m, .init(5, 0), true));
-        // Too many bones are the camera's
+        // With too many, the wheel moves the camera
         _ = chosen(&m, .zero, false);
         try testing.expect(!m.step(1));
     }

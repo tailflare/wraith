@@ -1,4 +1,4 @@
-//! What everything here is given, one for each tool. Only on the tool's thread.
+//! What the shared parts of a tool use. One per tool, on its thread only.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -18,22 +18,22 @@ tool: W.Tool,
 keys: Keys = .{},
 player: Player,
 
-/// Where a click on an address goes. Null in a tool with nothing to show it.
+/// Opens a clicked address. Null in a tool that can't show one.
 goes: ?Facts.Goes = null,
 
-/// The frame that's stopped on, in a tool that has one.
+/// The frame the tool is stopped on. Null if it can't stop.
 stopped: ?Stopped = null,
 
-/// The picture of an asset that's just been closed, which stays for the next one's till that's there.
+/// The last closed asset's picture, shown until the next one is ready.
 spare: ?*Texture = null,
 
-/// Textures are opened upside down, as the last was.
+/// Open textures upside down, like the last one.
 flips_textures: bool = false,
 
-/// Textures are opened without tone mapping, as the last was.
+/// Open textures without tone mapping, like the last one.
 clips_textures: bool = false,
 
-/// As the player has them, in a tool with settings for them.
+/// The player's shortcuts, if the tool has settings for them.
 pub const Keys = struct {
     copy: skry.ConstSlice(Ui.Chord) = lib_view.keys.fixed("Ctrl+C"),
     copy_address: skry.ConstSlice(Ui.Chord) = lib_view.keys.fixed("Ctrl+Shift+C"),
@@ -55,18 +55,18 @@ pub fn deinit(c: *Common) void {
     c.player.deinit();
 }
 
-/// Each frame, before anything's built.
+/// Call each frame, before building anything.
 pub fn follow(c: *Common) void {
     c.dropSpare();
     c.player.follow();
 }
 
-/// The tool's been hidden.
+/// Call when the tool is hidden.
 pub fn hide(c: *Common) void {
     c.player.pause();
 }
 
-/// To give back with `giveTexture`.
+/// Give it back with `giveTexture`.
 pub fn takeTexture(c: *Common) error{OutOfMemory}!*Texture {
     if (c.spare) |t| {
         c.spare = null;
@@ -102,7 +102,6 @@ pub fn whyFrom(api: W.Api, err: anyerror) []const u8 {
     };
 }
 
-/// The axes of the game's world.
 pub fn world(c: *const Common) W.World {
     const scene = c.api.scene();
     const v = scene.view();
@@ -111,7 +110,7 @@ pub fn world(c: *const Common) W.World {
     return if (scene.components(W.World).read(v, W.game_entity)) |x| x.* else .{};
 }
 
-/// If it fails, the clipboard doesn't change.
+/// On failure the clipboard doesn't change.
 pub fn copy(c: *const Common, text: []const u8) void {
     c.api.clipboard().setText(text) catch {};
 }

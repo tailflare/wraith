@@ -14,12 +14,12 @@ const Numbers = @This();
 of: *Details,
 picks: []const W.Pick,
 
-/// Who they're of, each once.
+/// The picks' entities, once each.
 tops: []const W.EntityId,
 
 arena: std.heap.ArenaAllocator,
 
-/// `drop`ped by its new owner.
+/// The new owner must `drop` it.
 pub fn make(of: *Details) !*Numbers {
     const x = try of.numbers.take();
     errdefer of.numbers.give(x);

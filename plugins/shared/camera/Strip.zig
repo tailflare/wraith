@@ -1,4 +1,4 @@
-//! What a view's camera does, as a line under its picture, and in Details.
+//! A view camera's controls, in a line under its picture and in Details.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -10,7 +10,7 @@ const W = wraith.Wraith;
 pub const pin_tip = "Pinned stays where it is. Unpinned follows the game from there";
 pub const reset_tip = "Reset to how the game has it";
 
-/// Always as high. `face_keys` are those that face what's selected. Its text is in `a`.
+/// Always as high. `face_keys` face the selection. Its text is in `a`.
 pub fn build(x: *Flight, a: std.mem.Allocator, ui: Ui.View, face_keys: []const Ui.Chord) void {
     const active = x.camera();
     const can = x.isPossible();
@@ -60,7 +60,7 @@ pub fn modes(x: *Flight, ui: Ui.View, can: bool) void {
     joined.with(.{ .key = .from("orbit"), .on = orbits, .enabled = can and can_orbit, .tip = .from(if (can_orbit) "Circle the selection. Scroll to move closer or further" else "Select something to orbit first") }).button("Orbit", .init(x, Flight.goAround));
 }
 
-/// How fast every camera flies.
+/// For every camera.
 pub fn speed(x: *Flight, ui: Ui.View) void {
     ui.number("", x.of.api.settings().of(W.Flying).get().speed, .{ .min = 0.1, .max = 100, .step = 0.1, .unit = .from(" m/s") }, .init(x, setSpeed));
 }

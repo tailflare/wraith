@@ -8,7 +8,6 @@ pub const sync = @import("sync.zig");
 pub const thread = @import("thread.zig");
 pub const fiber = @import("fiber.zig");
 
-/// Freezing the other threads while code changes.
 pub const freeze = @import("freeze.zig");
 
 pub const memory = @import("memory.zig");
@@ -30,11 +29,12 @@ pub const codepage = @import("codepage.zig");
 pub const process = @import("process.zig");
 pub const Console = @import("Console.zig");
 pub const version = @import("version.zig");
+pub const icon = @import("icon.zig");
 pub const drivers = @import("drivers.zig");
 pub const dump = @import("dump.zig");
 pub const Watch = @import("Watch.zig");
 
-/// `lib_atomic`, for what takes `lib_os` alone.
+/// For what only has `lib_os`.
 pub const atomic = @import("lib_atomic");
 
 test {
@@ -64,6 +64,7 @@ test {
     _ = process;
     _ = Console;
     _ = version;
+    _ = icon;
     _ = drivers;
     _ = dump;
     _ = Watch;

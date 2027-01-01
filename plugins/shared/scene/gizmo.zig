@@ -1,4 +1,4 @@
-//! How the gizmo works, as buttons, commands and keys. `keys` are the tool's own, with `move`, `rotate`, `scale` and `align`.
+//! The gizmo's buttons, commands and keys. `keys` are the tool's, with `move`, `rotate`, `scale` and `align`.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -27,20 +27,20 @@ const pivots = .{
 
 const snap_tip = "Snap. Hold [[key:Ctrl]] to switch";
 
-/// `a` is only used until it returns, here and below.
+/// `a` is only used during the call, here and below.
 pub fn modeButtons(h: *Handles, a: std.mem.Allocator, ui: Ui.View, keys: anytype) void {
     const now = h.mode.load(.acquire);
     inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .icon = .from(m.icon), .on = now == m.mode, .marked = true, .tip = .from(lib_view.keys.tipped(a, m.label, @field(keys, m.key).slice()) catch m.label) }).button("", .init(h, sets("mode", m.mode)));
 }
 
-/// Its modes, with every key of the gizmo's.
+/// Commands for the modes, with all their keys.
 pub fn modeCommands(h: *Handles, ui: Ui.View, keys: anytype) void {
     const now = h.mode.load(.acquire);
     inline for (modes) |m| ui.with(.{ .key = .from(m.icon), .on = now == m.mode }).command(m.label, @field(keys, m.key).slice(), .init(h, sets("mode", m.mode)));
     ui.with(.{ .key = .from("next axes") }).command("Next axes", keys.@"align".slice(), .init(h, nextAlign));
 }
 
-/// Its axes, what several turn around, and snapping.
+/// Buttons for axes, pivot and snapping.
 pub fn axisButtons(h: *Handles, ui: Ui.View) void {
     const now = h.alignment.load(.acquire);
     const joined = ui.with(.{ .key = .from("align"), .spacing = 0 }).row();
@@ -49,7 +49,7 @@ pub fn axisButtons(h: *Handles, ui: Ui.View) void {
     ui.with(.{ .key = .from("snap"), .size = .small, .icon = .from("magnet"), .on = h.snaps.load(.acquire), .marked = true, .tip = .from(snap_tip) }).button("", .init(h, toggleSnap));
 }
 
-/// As `axisButtons`, with every pivot if `several` are selected.
+/// Like `axisButtons`, with every pivot if `several` are selected.
 pub fn axisCommands(h: *Handles, ui: Ui.View, several: bool) void {
     const now = h.alignment.load(.acquire);
     inline for (aligns) |x| ui.with(.{ .key = .from(x.label), .on = now == x.to, .tip = .from(x.tip) }).command(x.label ++ " axes", &.{}, .init(h, sets("alignment", x.to)));
@@ -62,7 +62,7 @@ pub fn axisCommands(h: *Handles, ui: Ui.View, several: bool) void {
     ui.with(.{ .key = .from("snap"), .on = h.snaps.load(.acquire), .marked = true, .tip = .from(snap_tip) }).command("Snap", &.{}, .init(h, toggleSnap));
 }
 
-/// Does what's on a key for which `isPressed` is true.
+/// Does the action of each pressed key.
 pub fn heed(h: *Handles, keys: anytype, ctx: anytype, comptime isPressed: fn (@TypeOf(ctx), []const Ui.Chord) bool) void {
     inline for (modes) |m| if (isPressed(ctx, @field(keys, m.key).slice())) h.mode.store(m.mode, .release);
     if (isPressed(ctx, keys.@"align".slice())) nextAlign(h);

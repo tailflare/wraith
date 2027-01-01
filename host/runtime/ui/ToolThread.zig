@@ -20,16 +20,16 @@ const ToolThread = @This();
 const log = std.log.scoped(.tools);
 const M = os.sys.Win32.UI.WindowsAndMessaging;
 
-/// How long it waits for its start, or a frame it's already in, to end.
+/// While it's starting, ending or in a frame.
 const idle_ms = 50;
 
-/// How long each frame takes at least while the player isn't using it.
+/// The shortest frame while the player isn't using it.
 const resting_ns = std.time.ns_per_s / 60;
 
 /// How long after input it draws at the display's full rate.
 const active_ns = std.time.ns_per_s / 2;
 
-/// Keeps it drawing while the player moves or sizes it, as Windows' own loop runs then.
+/// Keeps it drawing while the player moves or sizes it, as Windows runs its own loop then.
 const sizing_timer: usize = 0x5752_4150;
 
 /// The tool's contents. Called on its thread, and dropped after the last call.
@@ -38,25 +38,25 @@ pub const Content = struct {
     calls: *const Calls,
 
     const Calls = struct {
-        /// Gives it its window, valid until `detach`.
+        /// The window is valid until `detach`.
         attach: *const fn (ctx: *anyopaque, window: W.Window) void,
 
-        /// What a window of its was sent, before the frame after it.
+        /// Called before the next frame.
         input: *const fn (ctx: *anyopaque, e: W.InputEvent) void,
 
-        /// Over and over, and a few times a second while it's hidden.
+        /// Called over and over, or when a message comes while hidden.
         frame: *const fn (ctx: *anyopaque) void,
 
         /// Shows what `frame` drew. Waiting for the display here paces it.
         show: *const fn (ctx: *anyopaque) void,
 
-        /// Once, if `attach` was called.
+        /// Called once, if `attach` was.
         detach: *const fn (ctx: *anyopaque) void,
 
         drop: *const fn (ctx: *anyopaque) void,
     };
 
-    /// `x` has each of `Calls` as a method.
+    /// `x` has a method for each of `Calls`.
     pub fn of(x: anytype) Content {
         const P = @TypeOf(x);
         const T = @typeInfo(P).pointer.child;
@@ -97,7 +97,7 @@ thing: Things.Thing,
 a: std.mem.Allocator,
 content: Content,
 
-/// Its frames, and in them drawing each and showing it.
+/// `time` is for drawing, and `showing_time` for showing.
 frames: *ToolLoops.One,
 
 time: *usage.timing.Record,
@@ -114,56 +114,56 @@ key: []const u8,
 
 title: []const u8,
 
-/// Everything is created.
 ready: os.atomic.Value(bool) = .init(false),
 
-/// What any thread asks of it.
+/// Guards what other threads ask of it.
 lock: os.sync.Mutex = .{},
 
 open: bool,
 focusing: bool = false,
 
-/// `thread` has gone, or is about to. Under `lock`.
+/// Nothing can open it.
+is_withheld: bool = false,
+
+/// `thread` is gone or ending. Guarded by `lock`.
 over: bool = false,
 
-// Its thread's
+// Its own thread only
 attached: bool = false,
 
-/// When its last input came, in nanoseconds.
+/// When the last input came, in nanoseconds.
 touched: u64 = 0,
 
 showing: bool = false,
 
-/// To do as it's first shown.
+/// When first shown.
 maximizes: bool,
 
 framing: bool = false,
 
-/// It's let its content go.
+/// Its content was released.
 ended: bool = false,
 
-/// Events since its last frame, and the ones being handled. Both reused.
+/// Events since the last frame, and the ones being handled.
 waiting: Swapped(W.InputEvent, 8192),
 
-/// Its content's other windows.
 others: std.ArrayList(Other) = .empty,
 
 const Other = struct {
     window: *Windows.Window,
 
-    /// Hidden as the tool was, so shown again with it.
+    /// Hidden with the tool, so shown again with it.
     hidden: bool = false,
 };
 
-/// Where its window is, on the screen.
 pub const At = struct {
-    /// While it isn't maximized. Null is the middle of the primary display.
+    /// When not maximized. Null centers it on the primary display.
     rect: ?math.Rect = null,
 
     maximized: bool = false,
 };
 
-/// `content` is still the caller's on an error.
+/// The caller still owns `content` on an error.
 pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content) !*ToolThread {
     const s = &things.display.windows;
     const a = s.a;
@@ -200,7 +200,7 @@ pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content)
     tool.main.setTitle(options.title.slice());
     // Before it shows
     try tool.thread.run(tool, dress);
-    // Its content may use the window until it's detached
+    // The content may use the window until `detach`
     tool.main.thing.ref();
     errdefer tool.main.thing.unref();
     try things.add(&tool.thing);
@@ -212,10 +212,10 @@ pub fn create(things: *Things, options: W.ToolOptions, at: At, content: Content)
     return tool;
 }
 
-/// The one whose thread this is.
+/// The tool that owns this thread.
 threadlocal var here: ?*const ToolThread = null;
 
-/// The tool whose thread this is, or null. Valid while it is.
+/// Null on other threads. Valid while the tool is.
 pub fn toolHere() ?History.Tool {
     const tool = here orelse return null;
     return .{ .plugin = tool.thing.things.id, .key = tool.key, .title = tool.title };
@@ -265,7 +265,7 @@ fn destroy(t: *Things.Thing) void {
 pub fn drop(tool: *ToolThread) void {
     const tasks = tool.thing.things.tasks;
     if (!tool.isCurrent() or tool.isOver()) return tool.thing.drop();
-    // Its thread can't wait for itself. If it's refused it's ended already, or about to be
+    // It can't wait for itself. If refused, the tool is ending anyway
     _ = tasks.serve(tool, dropOff);
 }
 
@@ -273,7 +273,7 @@ fn dropOff(tool: *ToolThread) void {
     tool.thing.things.tasks.fibers.runBlocking(&tool.thing, Things.Thing.drop);
 }
 
-/// On its own thread, which may be gone.
+/// Safe after the tool's thread ends.
 fn isCurrent(tool: *const ToolThread) bool {
     return os.thread.currentId() == tool.thread_id;
 }
@@ -287,7 +287,7 @@ fn isOver(tool: *ToolThread) bool {
 pub fn setTitle(tool: *ToolThread, title: []const u8) void {
     tool.lock.lock();
     defer tool.lock.unlock();
-    // Its window's gone after
+    // The window is gone once `over`
     if (!tool.over) tool.main.setTitle(title);
 }
 
@@ -301,6 +301,16 @@ pub fn setOpen(tool: *ToolThread, open: bool) void {
     tool.ask(open, false);
 }
 
+/// Closes it, and keeps it closed while `on`.
+pub fn setWithheld(tool: *ToolThread, on: bool) void {
+    {
+        tool.lock.lock();
+        defer tool.lock.unlock();
+        tool.is_withheld = on;
+    }
+    if (on) tool.ask(false, false);
+}
+
 pub fn focus(tool: *ToolThread) void {
     tool.ask(true, true);
 }
@@ -308,20 +318,20 @@ pub fn focus(tool: *ToolThread) void {
 fn ask(tool: *ToolThread, open: bool, focusing: bool) void {
     tool.lock.lock();
     defer tool.lock.unlock();
-    if (tool.over) return;
+    if (tool.over or (open and tool.is_withheld)) return;
     tool.open = open;
     if (focusing) tool.focusing = true;
     tool.nudge();
 }
 
-/// Its next frame comes now, rather than once it's done waiting. Under `lock`.
+/// Runs the next frame now. Under `lock`.
 fn nudge(tool: *ToolThread) void {
     if (!tool.over) tool.thread.post(tool, struct {
         fn nothing(_: *ToolThread) void {}
     }.nothing) catch {};
 }
 
-/// Only on its own thread, where `others` is used and it can't end during the call.
+/// Its own thread only, as `others` isn't locked and the tool can't end meanwhile.
 pub fn window(tool: *ToolThread, shape: W.WindowShape) W.Window {
     if (!tool.isCurrent() or tool.ended) return .none;
     return .from(tool.makeOther(shape) catch |err| {
@@ -335,9 +345,8 @@ fn makeOther(tool: *ToolThread, shape: W.WindowShape) !*Windows.Window {
     try tool.others.ensureUnusedCapacity(tool.a, 1);
     const w: *Windows.Window = try .create(&things.display.windows, things, shape, tool.thread, .{ .ctx = tool, .input = onInput, .message = onMessage, .main = tool.main.hwnd() });
     errdefer tool.letGo(w);
-    // Under its taskbar entry
     w.setAppId(tool.id);
-    // Once it's added, its plugin unloading can end it
+    // From here, its plugin's unloading can end it
     w.thing.ref();
     errdefer w.thing.unref();
     try things.addUnder(&w.thing);
@@ -345,16 +354,14 @@ fn makeOther(tool: *ToolThread, shape: W.WindowShape) !*Windows.Window {
     return w;
 }
 
-// Its thread
-
-/// Runs a frame. Returns how long to wait for messages before the next.
+/// Returns how long to wait for messages before the next.
 fn frame(ctx: *anyopaque) u32 {
     const tool: *ToolThread = @ptrCast(@alignCast(ctx));
     if (!tool.ready.load(.acquire) or tool.ended or tool.framing) return idle_ms;
     tool.framing = true;
     const began = os.time.nanos();
     const loop = &tool.frames.loop;
-    // All it does is in its frames, its messages between them too
+    // Messages between frames count as its frames too
     usage.timing.set(loop.node);
     defer tool.framing = false;
     const w = tool.main;
@@ -362,7 +369,7 @@ fn frame(ctx: *anyopaque) u32 {
     const open, const focusing = asked: {
         tool.lock.lock();
         defer tool.lock.unlock();
-        // Closing it hides it
+        // Closing only hides it
         if (close) tool.open = false;
         defer tool.focusing = false;
         break :asked .{ tool.open, tool.focusing };
@@ -370,7 +377,7 @@ fn frame(ctx: *anyopaque) u32 {
     if (open != tool.showing) tool.setShowing(open);
     if (focusing and open) w.focus();
     tool.thing.things.tasks.runTimed(tool, draw);
-    // Hidden, it waits for opening, restoring or ending to wake it
+    // While hidden, sleeps until opening, restoring or ending wakes it
     if (!open or w.isMinimized()) {
         loop.pause();
         return os.sys.Win32.System.Threading.INFINITE;
@@ -387,18 +394,18 @@ fn setShowing(tool: *ToolThread, on: bool) void {
     const w = tool.main;
     tool.showing = on;
     if (!on) {
-        // The main one last, as it's what gives the game the focus back
+        // The main one last, as that gives the game the focus back
         tool.showOthers(false);
         return w.hide();
     }
-    // Tests don't take the keyboard from whoever's typing
+    // Tests don't take the keyboard from whoever is typing
     w.show(!builtin.is_test);
     if (tool.maximizes) w.setMaximized(true);
     tool.maximizes = false;
     tool.showOthers(true);
 }
 
-/// Moves its window, by the next frame.
+/// Before the next frame.
 pub fn place(tool: *ToolThread, size: math.Size, at: At) void {
     const w = tool.main;
     if (w.isMaximized()) w.setMaximized(false);
@@ -406,7 +413,6 @@ pub fn place(tool: *ToolThread, size: math.Size, at: At) void {
     if (at.maximized) w.setMaximized(true);
 }
 
-/// Its content's part of it.
 fn draw(tool: *ToolThread) void {
     const span = usage.timing.begin(tool.time);
     defer _ = span.end();
@@ -424,7 +430,6 @@ fn show(tool: *ToolThread) void {
     tool.content.calls.show(tool.content.ctx);
 }
 
-/// Its last.
 fn finish(tool: *ToolThread) void {
     tool.ended = true;
     tool.thing.things.tasks.runInGame(tool, struct {
@@ -435,7 +440,7 @@ fn finish(tool: *ToolThread) void {
     }.run);
 }
 
-/// Hides or shows its other windows with it, and forgets dropped ones.
+/// Along with the tool. Also forgets closed ones.
 fn showOthers(tool: *ToolThread, open: bool) void {
     var i: usize = 0;
     while (i < tool.others.items.len) {
@@ -477,7 +482,7 @@ fn onMessage(ctx: *anyopaque, m: *const native.Message) ?isize {
     return null;
 }
 
-/// Somewhere in view, or in the middle of the primary display, as big as `size` is at its scale.
+/// `at` moved into view, or `size` centered on the primary display at its scale.
 fn shapeFor(size: math.Size, at: At) W.WindowShape {
     const r = if (at.rect) |r| native.fitted(std.heap.smp_allocator, r) catch r else native.centred(size.width, size.height);
     return .{ .rect = .{ .x = r.x, .y = r.y, .width = r.width, .height = r.height }, .drawnFrame = true };

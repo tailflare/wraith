@@ -1,4 +1,4 @@
-//! The widgets. ImGui handles input, and `paint` draws each from its rectangle, the theme and its saved state.
+//! The widgets. ImGui handles input, and `paint` draws each from its rectangle, the theme and its state.
 
 const std = @import("std");
 const c = @import("lib_imgui").c;
@@ -25,71 +25,65 @@ theme: Theme,
 faces: fonts.Faces,
 p: paint.Painter = undefined,
 
-/// `title`'s colours, from `theme`.
 title_stops: [4]paint.Stop = undefined,
 
-/// Seconds, and since the last frame.
+/// In seconds.
 time: f64 = 0,
 step: f32 = 0,
 frame: u64 = 0,
 
-/// How solid its windows' backgrounds are.
+/// Of window backgrounds.
 opacity: f32 = 1,
 
-/// The last of ImGui's frames begun.
 count: c_int = -1,
 
 motions: std.hash_map.Auto(c.ImGuiID, Motion) = .empty,
 canvases: Canvas.Shared = .{},
 
-/// `scratch`'s.
 said: std.heap.ArenaAllocator,
 
 pictures: Pictures = .{},
 
-/// `mascot`'s, once it's drawn.
 ghost_image: ?*Image = null,
 
-/// The open `List`'s.
 search: List.Search = .{},
 
 typing: Typing = .{},
 
 mixing: @import("color.zig").Mixing = .{},
 
-/// The last value from a `slider`, `number` or `stepper` was typed, not dragged.
+/// The last value was typed, not dragged.
 typed: bool = false,
 
-/// A tab's been dragged off `tabs`, and the mouse still has it.
+/// A tab was dragged off `tabs`, and is still held.
 torn: bool = false,
 
-/// How far from its middle a slider's handle is held, and where the mouse was then, till it moves. For a number or a stepper, where its last step was.
+/// How far from its middle a slider's handle is held, and where the mouse was until it moves. For numbers and steppers, where the last step was.
 grip: struct { off: f32 = 0, at: ?f32 = null } = .{},
 
-/// What the mouse rests on that has a tip.
 rests: struct { id: u64 = 0, since: f64 = 0, frame: u64 = 0 } = .{},
 
-/// The key already used this frame, as a key only does one thing.
+/// The key used this frame, as it only does one thing.
 used_chord: c.ImGuiKeyChord = 0,
 
-/// What's being typed in, not one of ImGui's, handles undo and redo itself.
+/// The focused editor isn't ImGui's, and handles undo itself.
 undoes: bool = false,
 
-/// The mouse and keyboard go through what's drawn.
+/// The mouse and keyboard pass through.
 through: bool = false,
 
-/// Picks keys, if whoever it's on has the keyboard to. Its owner's.
+/// Null if the keyboard can't be used.
 chords: ?Chords = null,
 
-/// Where the next key pressed comes from, for whatever wants it by its id.
+/// Gives the next key pressed to the widget that wants it.
 pub const Chords = struct {
     ctx: *anyopaque,
     toggled: *const fn (ctx: *anyopaque, id: u32) void,
 
-    /// Asked each frame what wants it is seen. It's over if it isn't.
+    /// Call every frame, or the wait for a key ends.
     listens: *const fn (ctx: *anyopaque, id: u32) bool,
 
-    /// The shortcut that was just pressed, as text. Returned once, in `a` or valid for this frame.
+    /// The shortcut just pressed, returned once, in `a` or valid for this frame.
     heard: *const fn (ctx: *anyopaque, a: std.mem.Allocator, id: u32) ?[]const u8,
 
     pub fn toggle(s: Chords, id: u32) void {
@@ -105,53 +99,50 @@ pub const Chords = struct {
     }
 };
 
-/// What a widget keeps between frames, for its motion.
+/// A widget's animation state.
 const Motion = struct {
-    /// When the mouse last came over it.
     entered: f64 = -100,
 
     over: bool = false,
 
-    /// How hovered, and how on, it looks, from 0 to 1, animated.
+    /// How hovered and how on it looks, from 0 to 1.
     hover: f32 = 0,
     on: f32 = 0,
 
-    /// The last frame it was in.
     frame: ?u64 = null,
 };
 
-/// How many frames a motion outlasts its widget.
+/// Frames a `Motion` outlasts its widget.
 const outlasts = 256;
 
-/// What a widget's drawn from.
 pub const State = struct {
     clicked: bool = false,
     held: bool = false,
     hover: f32 = 0,
     on: f32 = 0,
 
-    /// Seconds since the mouse came over it, while it is.
+    /// Seconds since the mouse entered, while it's there.
     entered: ?f32 = null,
 };
 
-/// The visible area around the current window: the whole surface, or the outside window it's in.
+/// The whole surface, or the outside window holding the current one.
 pub fn around() paint.Rect {
     const v = c.ImGui_GetWindowViewport();
     return .{ .x = v.*.Pos.x, .y = v.*.Pos.y, .w = v.*.Size.x, .h = v.*.Size.y };
 }
 
-/// Use for every ImGui window, as children don't inherit their parent's.
+/// Use for every ImGui window, as children don't inherit their parent's flags.
 pub fn inputFlags(w: *const Widgets) c.ImGuiWindowFlags {
     return if (w.through) c.ImGuiWindowFlags_NoInputs else 0;
 }
 
-/// Ctrl or Shift is held, so a click on a value types it, not drags or picks it.
+/// Ctrl or Shift is held, so clicking a value types it.
 pub fn typesInstead() bool {
     const io = c.ImGui_GetIO();
     return io.*.KeyCtrl or io.*.KeyShift;
 }
 
-/// The background for windows, panels, tabs and table titles. Replaces what's under it so all are equally see-through. Clear windows only.
+/// For clear windows. Replaces what's under it so all are equally see-through.
 pub fn ground(w: *const Widgets, r: paint.Rect, color: paint.Color) void {
     if (w.opacity >= 1) return w.p.fill(r, color);
     w.p.replace(r, paint.fade(color, w.opacity));
@@ -162,27 +153,24 @@ pub fn inLinear(opacity: f32) f32 {
     return 1 - std.math.pow(f32, 1 - opacity, 2.2);
 }
 
-/// Memory for this frame, reused by the next.
 pub fn scratch(w: *Widgets) std.mem.Allocator {
     return w.said.allocator();
 }
 
-/// Paints in `list` with the theme.
 pub fn painter(w: *const Widgets, list: *c.ImDrawList) paint.Painter {
     return .{ .list = list, .lit = w.theme.glow };
 }
 
-/// The shadow under `r`, which floats above everything else.
 pub fn shadow(w: *const Widgets, r: paint.Rect) void {
     const as: paint.Painter = .{ .list = w.p.list };
     const color = paint.fade(paint.rgb(0), w.theme.shadow);
     const down = 8;
     as.glow(paint.Shape.rect(.{ .x = r.x, .y = r.y + down, .w = r.w, .h = r.h }).slice(), color, 28);
-    // A glow has nothing inside its edges, where it's as dark as half of it
+    // A glow is empty inside its edges, so fill the strip that shows
     as.fill(.{ .x = r.x, .y = r.bottom(), .w = r.w, .h = down }, paint.fade(color, 0.5));
 }
 
-/// In the current window, which can be one after another in a frame.
+/// Draws in the current window. Can be called for several in a frame.
 pub fn begin(w: *Widgets) void {
     w.p = w.painter(c.ImGui_GetWindowDrawList().?);
     const count = c.ImGui_GetFrameCount();
@@ -212,7 +200,6 @@ pub fn deinit(w: *Widgets) void {
     if (w.ghost_image) |image| image.release();
 }
 
-/// Ready for the mouse and keyboard at `r`.
 pub fn item(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool) State {
     c.ImGui_SetCursorScreenPos(.{ .x = r.x, .y = r.y });
     const clicked = c.ImGui_InvisibleButton(id, .{ .x = r.w, .y = r.h }, c.ImGuiButtonFlags_EnableNav);
@@ -221,7 +208,7 @@ pub fn item(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool) State {
     const slot = w.motions.getOrPut(w.a, c.ImGui_GetItemID()) catch return .{ .clicked = clicked, .hover = if (over) 1 else 0, .on = if (on) 1 else 0 };
     const k = slot.value_ptr;
     if (!slot.found_existing) k.* = .{};
-    // Nothing moves as it first shows
+    // No animation when first shown
     if (k.frame == null) k.on = if (on) 1 else 0;
     k.frame = w.frame;
     if (over and !k.over) k.entered = w.time;
@@ -231,7 +218,7 @@ pub fn item(w: *Widgets, id: [*:0]const u8, r: Rect, on: bool) State {
     return .{ .clicked = clicked, .held = c.ImGui_IsItemActive(), .hover = k.hover, .on = k.on, .entered = if (over) @floatCast(w.time - k.entered) else null };
 }
 
-/// True if any of `keys` was pressed and nothing else used it this frame. While `typing`, text keys don't count, except Escape once text is done with it.
+/// True if one of `keys` was pressed and not used yet. While `typing`, keys that type don't count, except Escape once the text box releases it.
 pub fn hears(w: *Widgets, keys: []const Ui.Chord, o: struct { typing: bool = false, escaped: bool = false }) bool {
     for (keys) |key| {
         const chord_ = imgui_chords.of(key);
@@ -243,42 +230,49 @@ pub fn hears(w: *Widgets, keys: []const Ui.Chord, o: struct { typing: bool = fal
     return false;
 }
 
-/// A part drawn with `Wraith.Ui.Draw`, until it's closed.
+/// Drawn with `Wraith.Ui.Draw`, until it's closed.
 pub fn canvas(w: *Widgets, id: [*:0]const u8, r: Rect, options: Canvas.Options) Canvas {
     return .open(w, id, r, options);
 }
 
-/// `of` filling `r`, as much as is inside a convex outline.
+/// Clipped to a convex outline.
 pub fn picture(w: *Widgets, p: paint.Painter, of: Pictures.Picture, points: []const Vec2f, r: Rect, color: Color, sharp: bool) void {
     p.picture(points, &(w.pictures.ref(w.a, of, .{ .x = r.w, .y = r.h }) orelse return), r, color, sharp);
 }
 
-/// A clickable place, and whether the mouse is on it. Controls in it must come after.
+/// Controls inside it must come after.
 pub fn press(w: *Widgets, id: [*:0]const u8, r: Rect) struct { clicked: bool, over: bool } {
     c.ImGui_SetNextItemAllowOverlap();
     const s = w.item(id, r, false);
     return .{ .clicked = s.clicked, .over = s.entered != null };
 }
 
-/// From 0 to 1, slow at either end.
+/// Slow at both ends.
 pub fn smooth(t: f32) f32 {
     return t * t * (3 - 2 * t);
 }
 
-/// Over 180 ms.
+/// Towards 1 or 0 over 180 ms.
 pub fn ease(w: *const Widgets, from: f32, up: bool) f32 {
     const by = w.step / 0.18;
     return std.math.clamp(if (up) from + by else from - by, 0, 1);
 }
 
-/// One of `fonts/`'s, `size` big in the middle of `r`.
+/// From `fonts/`, in the middle of `r`.
 pub fn icon(w: *const Widgets, r: Rect, size: f32, color: Color, of: u21) void {
     w.p.icon(&w.faces, r, size, color, of);
 }
 
+/// Draws `instead` if given, or else the icon `of`.
+pub fn mark(w: *Widgets, r: Rect, size: f32, color: Color, of: ?u21, instead: ?Pictures.Picture) void {
+    const pic = instead orelse return w.icon(r, size, color, of orelse return);
+    const at: Rect = .{ .x = @round(r.x + (r.w - size) / 2), .y = @round(r.y + (r.h - size) / 2), .w = size, .h = size };
+    w.picture(w.p, pic, paint.Shape.rect(at).slice(), at, color, false);
+}
+
 // Text
 
-/// `style` with the keys and icons in its text drawn, as `marks` has them.
+/// `style`, drawing keys and icons in its text.
 pub fn marked(w: *const Widgets, style: Style) Style {
     var out = style;
     out.marks = &w.faces;
@@ -311,14 +305,13 @@ pub fn heading(w: *const Widgets, size: f32) Style {
     return s;
 }
 
-/// Like `title`, but for something there's only one of.
+/// For something that appears once.
 pub fn bigTitle(w: *const Widgets) Style {
     var s = w.heavy(56, 2);
     s.glow = .{ .color = fade(w.theme.colors.second, 0.8), .radius = 24 };
     return s;
 }
 
-/// What a page is.
 pub fn title(w: *const Widgets) Style {
     var s = w.heavy(34, 4);
     s.stops = &w.title_stops;
@@ -328,10 +321,7 @@ pub fn title(w: *const Widgets) Style {
 
 const fade = paint.fade;
 
-/// The height of controls in a panel, like a button or a slider.
 pub const control_h = 36;
-
-// Each in its own file
 
 pub const labelStyle = @import("label.zig").labelStyle;
 pub const labelWidth = @import("label.zig").labelWidth;

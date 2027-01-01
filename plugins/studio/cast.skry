@@ -3,9 +3,12 @@ namespace Wraith.Studio;
 /// What Scene leaves out.
 [Saved, Hidden]
 struct SceneList {
-    /// Components whose entities aren't listed, one per line, or `Things` for the rest.
+    /// Components whose entities aren't listed, one per line. `Things` is for entities of no kind.
     hidden: string = "",
 
-    /// Cameras that aren't the game's, shown, added or changed.
+    /// Lists cameras even if they aren't the game's, shown, added or changed.
     unusedCameras: bool = false,
+
+    /// Lists `NotForPlayers`, if the player allowed it.
+    unsafe: bool = false,
 }

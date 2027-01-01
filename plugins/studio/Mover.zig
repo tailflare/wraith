@@ -1,4 +1,4 @@
-//! Studio's keys for the cameras its views move, and undoing what was done in it while it's closed.
+//! Studio's camera keys, and undoing its changes while closed.
 
 const std = @import("std");
 const atomic = @import("lib_atomic");
@@ -17,18 +17,19 @@ api: W.Api,
 flights: Flights,
 ticks: Skry.Owned = .none,
 
-/// Always on.
+/// Always active.
 reset_key: W.InputContext = .none,
 
-/// While any view's flown.
+/// Active while flying.
 keys: W.InputContext = .none,
 
-/// Studio's window is. Closed, what was done in it is undone until it's opened again.
+/// While closed, its changes are undone.
 is_open: atomic.Value(bool) = .init(false),
 
-// The game's thread's
+// Game's thread only
 
 was_open: bool = false,
+was_withheld: bool = false,
 has_keys: bool = false,
 
 pub fn start(m: *Mover) !void {
@@ -61,12 +62,12 @@ fn whenPressed(comptime function: fn (*Mover) void) fn (*Mover, W.InputEvent) vo
     }.heard;
 }
 
-/// As its window opens or closes.
+/// Call when its window opens or closes.
 pub fn setOpen(m: *Mover, on: bool) void {
     if (m.is_open.swap(on, .acq_rel) != on and !on) m.flights.parkAll();
 }
 
-// By the keys
+// Called by the keys
 
 /// The camera of the view last used.
 fn resetUsed(m: *Mover) void {
@@ -113,9 +114,22 @@ fn tick(m: *Mover) void {
     if (has_keys != m.has_keys) m.keys.enable(has_keys);
     m.has_keys = has_keys;
     const is_open = m.is_open.load(.acquire);
-    // Closed, what's still moving is parked first
-    if (is_open == m.was_open or (!is_open and m.flights.isMoving())) return;
+    // When closed, moving cameras park first
+    if (!is_open and m.flights.isMoving()) return;
+    defer m.forgetWithheld(is_open);
+    if (is_open == m.was_open) return;
     m.was_open = is_open;
-    // Added cameras stay, off, so what's set on them is still theirs
+    // Added cameras stay but are off, so their edits have something to be on
     if (is_open) m.api.history().restore() else m.api.history().setAside(&[_]wraith.skry.String{.from("Wraith.AddedCameras")});
+}
+
+/// Forgets changes when a plugin closes Studio, like when a photo mode ends.
+fn forgetWithheld(m: *Mover, is_open: bool) void {
+    const is_withheld = m.api.tools().isWithheld("wraith.studio", "studio");
+    if (is_withheld and is_open) return;
+    defer m.was_withheld = is_withheld;
+    if (!is_withheld or m.was_withheld) return;
+    m.api.history().setAside(&.{});
+    m.api.history().forgetAside();
+    m.api.scene().selection().set(&.{});
 }

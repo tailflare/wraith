@@ -500,7 +500,13 @@ fn paintBar(o: *Screen, w: *kit.Widgets, r: Rect, opened: bool, place: Ui.BarPla
     b.lock.lock();
     defer b.lock.unlock();
     o.all.clear();
-    for (b.tiles.items) |t| if (!t.tile.whileOpen or t.state.open) try o.all.put(o.a, shownAs(t), t.tile.order, t.tile.whileOpen);
+    for (b.tiles.items) |t| if (!t.tile.whileOpen or t.state.open) {
+        var shown = shownAs(t);
+        if (t.tool) |tool| if (try tool.withheld(w.scratch())) |found| {
+            shown.why_off = found.why orelse continue;
+        }
+        try o.all.put(o.a, shown, t.tile.order, t.tile.whileOpen);
+    }
     for (panels) |x| if (x.page) |page| if (!x.while_open or page.frame != null) try o.all.put(o.a, o.tileOf(x, page), x.order, x.while_open);
     return o.bar.draw(w, r, .{ .tiles = o.all.all.items, .show = opened, .place = place });
 }
@@ -512,7 +518,7 @@ fn shownAs(t: *const Bar.Tile) kit.Bar.Tile {
 fn tileOf(o: *const Screen, x: *PanelWindows.Window, page: *kit.Windows.Page) kit.Bar.Tile {
     const focused = o.windows.inUse(page);
     if (focused) x.notifies.store(false, .release);
-    return .{ .id = panel_tiles + x.id, .label = page.title, .icon = page.of.icon, .state = .{ .open = page.frame != null, .focused = focused, .attention = x.notifies.load(.acquire) } };
+    return .{ .id = panel_tiles + x.id, .label = page.title, .icon = page.of.icon, .picture = page.of.picture, .state = .{ .open = page.frame != null, .focused = focused, .attention = x.notifies.load(.acquire) } };
 }
 
 // Its windows off the game, for `viewports`

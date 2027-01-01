@@ -5,11 +5,11 @@ const skry = @import("wraith_ui").skry;
 const lib_view = @import("lib_view");
 const Ui = @import("wraith_ui").Wraith.Ui;
 
-/// `do` does one of them.
+/// `do` carries out one of them.
 pub fn Offers(comptime T: type, comptime Does: type, comptime do: fn (*T, Does) void) type {
     return struct {
         pub const Offer = struct {
-            /// Null for a line.
+            /// Null for a separator.
             does: ?Does,
 
             label: []const u8 = "",
@@ -22,7 +22,7 @@ pub fn Offers(comptime T: type, comptime Does: type, comptime do: fn (*T, Does) 
             pub const line: Offer = .{ .does = null };
         };
 
-        /// Adds them with their commands in `a`, which lasts until the panel is rebuilt.
+        /// The commands are in `a`, which lasts until the panel is rebuilt.
         pub fn inView(p: *T, a: std.mem.Allocator, ui: Ui.View, all: []const Offer) !void {
             for (all) |o| {
                 const does = o.does orelse {

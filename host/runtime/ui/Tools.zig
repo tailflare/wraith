@@ -5,7 +5,9 @@ const Added = @import("Added.zig");
 const Docked = @import("Docked.zig");
 const PluginScene = @import("../scene/PluginScene.zig");
 const Things = @import("../Things.zig");
+const Withheld = @import("Withheld.zig");
 const wraith = @import("wraith");
+const rt = @import("skry_rt_zig");
 const W = wraith.Wraith;
 const Skry = wraith.Skry;
 const skry = wraith.skry;
@@ -21,11 +23,24 @@ pub fn add(x: *Tools, options: W.ToolOptions, frame: Docked.Frame) W.Tool {
     return .from(Docked.create(x.things, x.scene, options, frame) orelse return .none);
 }
 
-pub fn focus(x: *Tools, plugin: []const u8, key: []const u8) bool {
-    const t = x.things.display.providers.find(.tool, plugin, key) orelse return false;
+pub fn focus(x: *Tools, plugin: []const u8, key: []const u8) W.ToolError.Error!void {
+    const runtime = x.things.tasks.runtime;
+    const t = x.things.display.providers.find(.tool, plugin, key) orelse return rt.explain(runtime, error.NotThere, "{s} isn't loaded, or has no tool called {s}", .{ plugin, key });
     defer t.unref();
+    const a = x.things.display.overlay.a;
+    if (x.things.display.withheld.find(a, plugin, key) catch null) |found| {
+        defer if (found.why) |why| a.free(why);
+        return rt.explain(runtime, error.Withheld, "{s}", .{found.why orelse "A plugin keeps it closed"});
+    }
     t.as(Docked).focus();
-    return true;
+}
+
+pub fn withhold(x: *Tools, plugin: []const u8, key: []const u8, why: ?[]const u8) Skry.Owned {
+    return Withheld.add(x.things, plugin, key, why);
+}
+
+pub fn isWithheld(x: *Tools, plugin: []const u8, key: []const u8) bool {
+    return x.things.display.withheld.has(plugin, key);
 }
 
 pub fn addPanel(x: *Tools, options: W.ToolPanelOptions, open: Added.OpenPanel) Skry.Owned {

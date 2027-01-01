@@ -40,13 +40,13 @@ commands: Commands,
 /// None until `open`. Its thread uses it until it ends.
 tool: W.Tool = .none,
 
-/// It's not to be asked for any more.
+/// Makes `focus` do nothing.
 closing: bool = false,
 
-/// For `tool` and `closing`, from other threads.
+/// Guards `tool` and `closing` for other threads.
 lock: std.Io.Mutex = .init,
 
-/// Everything below exists, from the first frame.
+/// All below exists, from the first frame.
 made: bool = false,
 
 common: Common = undefined,
@@ -59,39 +59,37 @@ notices: Notices = undefined,
 details: Details = undefined,
 abouts: Abouts = undefined,
 
-/// The dialog's, until it's next built.
 asking: std.heap.ArenaAllocator,
 game_panel: W.DockPanel = .none,
 
-/// What plugins add here, and Studio's own.
+/// Plugins' details here, and Studio's own.
 added: W.ToolDetails = .none,
 
 hud: Skry.Owned = .none,
 
-/// `added`'s toggles, as last shown.
+/// `added`'s toggles when last shown.
 toggled: u64 = 0,
 
 settings_page: SettingsPage = undefined,
 settings_panel: W.DockPanel = .none,
 
-/// Counts the changes to the player's settings, which the views and the Settings panel show.
+/// Goes up when settings change.
 settings: atomic.Value(u32) = .init(0),
 
-/// What it was built with.
+/// What it was last built with.
 shown: ?Shown = null,
 
 const Shown = struct { state: Flight.State, flies: bool, can: bool, orbits: bool, for_orbit: bool, active: ?W.EntityId, settings: u32 };
 
 const io = @import("shared_builtin").io;
 
-/// Call `destroy` once nothing can `focus` it.
 pub fn create(a: std.mem.Allocator, api: W.Api, mover: *Mover, camera: *Camera, speed: *Speed, steps: *Steps, marks: *Marks, handles: *Handles) !*Window {
     const w = try a.create(Window);
     w.* = .{ .a = a, .api = api, .mover = mover, .camera = camera, .speed = speed, .steps = steps, .marks = marks, .handles = handles, .commands = .{ .a = a, .api = api, .selection = .none, .flights = &mover.flights, .views = &w.views, .steps = steps, .actions = .init(a, api, steps), .changes = .{ .a = a, .api = api }, .keys = .init(a), .makings = .init(a) }, .views = .{ .a = a, .api = api, .flights = &mover.flights, .marks = marks, .handles = handles, .given = .{ .ctx = w, .tool = "studio", .toolOf = toolOf, .add = addCamera, .can_add = canAdd, .buttons = buttons, .pressed = pressed, .face = faceKeys, .commands = flying, .changes = keyChanges } }, .asking = .init(a) };
     return w;
 }
 
-/// Call once the camera is ready, and `close` before that stops.
+/// After the camera is ready. Call `close` before it stops.
 pub fn open(w: *Window) !void {
     w.lock.lockUncancelable(io);
     defer w.lock.unlock(io);
@@ -100,7 +98,7 @@ pub fn open(w: *Window) !void {
     w.tool = tool;
 }
 
-/// In a task.
+/// Call in a task.
 pub fn close(w: *Window) void {
     {
         w.lock.lockUncancelable(io);
@@ -108,7 +106,7 @@ pub fn close(w: *Window) void {
         w.closing = true;
     }
     if (w.tool.table == null) return;
-    // Its thread has ended after this
+    // Ends its thread
     w.tool.drop();
     w.tool = .none;
     if (w.made) {
@@ -142,7 +140,7 @@ pub fn focus(w: *Window) void {
 fn frame(w: *Window, seen: bool) void {
     if (!w.made) {
         if (!seen) return;
-        // `open` may not have put the tool here yet
+        // `open` may not have set `tool` yet
         w.lock.lockUncancelable(io);
         defer w.lock.unlock(io);
         w.make();
@@ -191,7 +189,7 @@ fn frame(w: *Window, seen: bool) void {
     w.details.follow();
 }
 
-/// Makes its contents, the first time it's shown.
+/// Called when first shown.
 fn make(w: *Window) void {
     w.commands.selection = w.mover.flights.selection;
     w.common = .init(w.a, w.api, w.tool);
@@ -224,17 +222,14 @@ fn panelAdded(w: *Window, panel: W.ToolPart) void {
     w.abouts.addPanel(panel);
 }
 
-/// Once every view's closed.
 fn nothingOpen(w: *Window, ui: Ui.View) void {
     ui.with(.{ .padding = 20 }).column().with(.{ .icon = .from("gamepad-2") }).button("Show the game", .init(w, showGames));
 }
 
-/// Its view is there from the start, till the player closes it.
+/// There from the start until the player closes it.
 fn showGames(w: *Window) void {
     w.views.showGames(w.tool);
 }
-
-// For `views`
 
 fn of(ctx: *anyopaque) *Window {
     return @ptrCast(@alignCast(ctx));
@@ -292,7 +287,7 @@ fn arrange(w: *Window, at: W.Layout) void {
     put(rest, "details");
 }
 
-/// What's for the whole game: its speed and what's on.
+/// The whole game's speed and toggles.
 fn theGame(w: *Window, ui: Ui.View) void {
     const all = ui.with(.{ .padding = 8 }).flow();
     w.speed.build(all.with(.{ .key = .from("speed"), .grow = 1 }).column());
@@ -304,7 +299,7 @@ fn put(at: W.Layout, key: []const u8) void {
 }
 
 fn bar(w: *Window, ui: Ui.View) void {
-    // Over the whole window
+    // The dialog covers the whole window
     _ = w.asking.reset(.retain_capacity);
     w.details.new.build(w.asking.allocator(), ui) catch {};
     const row = ui.with(.{ .spacing = 0 }).row();
@@ -321,7 +316,6 @@ fn bar(w: *Window, ui: Ui.View) void {
     row.with(.{ .key = .from("settings"), .icon = .from("settings"), .tone = .quiet, .on = settings.table != null and settings.isSeen(), .tip = .from("Settings") }).button("", .init(w, toggleSettings));
 }
 
-/// Closed if they're seen.
 fn toggleSettings(w: *Window) void {
     const p = w.settings_panel;
     if (p.table == null) return;
@@ -351,7 +345,6 @@ fn status(w: *Window, ui: Ui.View) void {
     row.with(.{ .key = .from("fps"), .tone = .soft }).text(std.fmt.bufPrint(&text, "Game {d:.0} fps", .{w.api.time().frames().stats().fps}) catch "");
 }
 
-/// How many selected entities are posed.
 fn posedCount(w: *const Window) usize {
     const scene = w.api.scene();
     const view = scene.view();

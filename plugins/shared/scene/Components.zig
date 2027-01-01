@@ -1,4 +1,4 @@
-//! Everything the selected entities have in common, by component, shown by their drawers, and a button to add one.
+//! Components that all selected entities have, and a button to add one.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -13,7 +13,6 @@ const Components = @This();
 entities: *Entities,
 new: *NewComponent,
 
-/// Shows the hidden ones too.
 all: bool = false,
 
 /// Changes with everything `build` uses except the values, which update by themselves.
@@ -34,7 +33,6 @@ pub fn fingerprint(p: *const Components) u64 {
     return h.final();
 }
 
-/// Buttons to show the hidden ones and to add one.
 pub fn buttons(p: *Components, ui: Ui.View) void {
     const e = p.entities;
     for (e.components) |*x| if (e.isHidden(x.name.slice())) {

@@ -2929,18 +2929,29 @@ test "details have each section that's for any of what's picked, with only those
     first.changed();
     const now = mine.changes(shower.what());
     try testing.expect(now != was);
-    // A bone's only the sections' that are for its component
+    // A bone goes to those for its component, and who has it, once, to the rest
+    shower.picks = &.{ .{ .entity = one }, arm };
+    early.count = 0;
+    early.last = null;
+    panel.changed();
+    panel.run();
+    try testing.expectEqual(1, early.count);
+    try testing.expectEqual(one, early.last);
+    try testing.expectEqual(null, panel.tree.?.root.first.?.corner);
+    early.count = 0;
     shower.picks = &.{arm};
     try testing.expect(mine.changes(shower.what()) != now);
     panel.changed();
     panel.run();
-    const again = &panel.tree.?.root;
-    try testing.expectEqualStrings("Parts", again.first.?.what.section);
+    try testing.expectEqual(1, early.count);
+    try testing.expectEqualStrings("Early", panel.tree.?.root.first.?.what.section);
+    const again = panel.tree.?.root.first.?.next.?.next.?;
+    try testing.expectEqualStrings("Parts", again.what.section);
     try testing.expectEqual(1, parts.count);
     try testing.expect(mine.changes(shower.what()) != mine.changes(nothing));
 
     // What it gave isn't called once it's gone, though it's still in the panel
-    const button = again.first.?.first.?.id;
+    const button = again.first.?.id;
     const click = struct {
         fn click(x: *kit.Panel, id: u64) void {
             x.lock.lock();
@@ -3183,6 +3194,16 @@ test "a plugin's steps are set aside and done again, but for those left out or u
     }
     h.redo();
     try testing.expectEqual(0.25, speeds.undriven(game).?.simulation);
+    h.setAside(&but);
+    t.plugins[1].history.forgetAside();
+    h.restore();
+    try testing.expectEqual(0.25, speeds.undriven(game).?.simulation);
+    h.setAside(&but);
+    h.forgetAside();
+    h.restore();
+    try testing.expect(speeds.undriven(game) == null);
+    try speeds.set(game, .{ .simulation = 0.5 });
+    h.step("Slow");
     // What's still aside goes with the rest
     h.setAside(&but);
     t.letGo();

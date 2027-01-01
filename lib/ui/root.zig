@@ -1,9 +1,8 @@
-//! A UI library on Dear ImGui, for the game overlay and our programs: drawing, themes, fonts, icons, widgets, a `Surface` to put them on and a `Window` to show it.
+//! A UI library on Dear ImGui, for the game overlay and our programs.
 
-/// What plugins and programs describe a panel and draw on a `Canvas` with, from `skry`.
+/// For describing panels and drawing on a `Canvas`, from `skry`.
 pub const Ui = @import("wraith_ui").Wraith.Ui;
 
-/// Text for these functions.
 pub const String = @import("wraith_ui").skry.String;
 
 pub const paint = @import("draw/paint.zig");
@@ -26,10 +25,11 @@ pub const Tools = @import("widgets/Tools.zig");
 pub const Values = @import("widgets/Values.zig");
 pub const CodeEditor = @import("code/CodeEditor.zig");
 pub const Canvas = @import("draw/Canvas.zig");
+pub const Pictures = @import("draw/Pictures.zig");
 pub const Panel = @import("panel/Panel.zig");
 pub const Editor = @import("panel/Editor.zig");
 
-/// `Wraith.Ui`'s key as ImGui's, for `Surface.key`.
+/// For `Surface.key`.
 pub const keyOf = @import("widgets/chords.zig").keyOf;
 
 pub const parts = @import("lib_view").parts;
@@ -68,7 +68,7 @@ test {
     _ = Values;
     _ = CodeEditor;
     _ = Canvas;
-    _ = @import("draw/Pictures.zig");
+    _ = Pictures;
     _ = @import("draw/marks.zig");
     _ = Panel;
     _ = Editor;

@@ -2,6 +2,6 @@ namespace Wraith.Studio;
 
 [Saved, Label("Details")]
 struct DetailsTabs {
-    /// A tab with everything the selection has, as in the workbench.
+    /// Adds a tab with all the selection's components, as in the workbench.
     components: bool = false,
 }

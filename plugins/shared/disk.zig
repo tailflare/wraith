@@ -15,7 +15,7 @@ pub const File = struct {
 
 const io = @import("shared_builtin").io;
 
-/// Nothing's from anywhere, as each path's whole.
+/// Paths are absolute, so it doesn't matter.
 const from: W.FilesFrom = .data;
 
 pub fn read(a: Allocator, f: W.Files, path: []const u8) ![]const u8 {
@@ -38,7 +38,6 @@ pub fn remove(f: W.Files, path: []const u8) !void {
     f.remove(from, path) catch |err| if (err != error.NotFound) return err;
 }
 
-/// `files` as Wraith takes them.
 pub fn given(a: Allocator, files: []const File) ![]const W.FileData {
     const out = try a.alloc(W.FileData, files.len);
     for (files, out) |f, *to| to.* = .{ .path = .from(f.path), .data = .from(f.data) };
@@ -70,7 +69,7 @@ pub fn show(f: W.Files, path: []const u8) !void {
     return f.show(from, path);
 }
 
-/// Where the player's screenshots go. Makes it.
+/// The player's screenshots folder. Creates it.
 pub fn screenshots(a: Allocator, api: W.Api) ![]const u8 {
     const folder = try a.dupe(u8, names.folderOf(chosen(api)));
     try api.files().makeFolder(.pictures, folder);

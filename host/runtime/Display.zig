@@ -14,6 +14,7 @@ const Places = @import("ui/Places.zig");
 const Tools = @import("ui/Tools.zig");
 const Aliases = @import("ui/Aliases.zig");
 const Added = @import("ui/Added.zig");
+const Withheld = @import("ui/Withheld.zig");
 const Overlay = @import("overlay/Overlay.zig");
 const Drawers = @import("drawers/Drawers.zig");
 const Details = @import("scene/Details.zig");
@@ -31,18 +32,16 @@ drawers: Drawers,
 details: Details,
 aliases: Aliases,
 
-/// What plugins add to every tool.
 added: Added,
+
+withheld: Withheld,
 
 editors: Editors,
 
-/// Where the player leaves its windows.
 places: Places,
 
-/// What its plugins provide.
 providers: Providers,
 
-/// What its plugins are working on.
 progress: Progress.All,
 
 pub const Heaps = struct {
@@ -52,13 +51,12 @@ pub const Heaps = struct {
     windows: std.mem.Allocator,
     overlay: std.mem.Allocator,
 
-    /// The same for all of them.
     pub fn of(a: std.mem.Allocator) Heaps {
         return .{ .graphics = a, .audio = a, .input = a, .windows = a, .overlay = a };
     }
 };
 
-/// Don't move it after this. Hooks nothing until `start`.
+/// Hooks nothing until `start`. Must not move after this.
 pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.graphics.init(heaps.graphics, fibers);
     d.audio = .init(heaps.audio);
@@ -69,6 +67,7 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.details = .init(heaps.overlay);
     d.aliases = .init(heaps.overlay);
     d.added = .init(heaps.overlay);
+    d.withheld = .{ .a = heaps.overlay };
     d.editors = .init(heaps.overlay);
     d.places = .{};
     d.providers = .{ .a = heaps.overlay };
@@ -77,7 +76,6 @@ pub fn init(d: *Display, heaps: Heaps, fibers: *Fibers) void {
     d.graphics.layers = &d.overlay.layers;
 }
 
-/// Hooks the game's input, then its graphics, like `Graphics.start`.
 pub fn start(d: *Display, early: bool, from: ?Reader) !void {
     d.input.start();
     try d.graphics.start(early, from);
@@ -91,10 +89,11 @@ pub fn deinit(d: *Display, out: ?*Writer) bool {
     d.details.deinit();
     d.aliases.deinit();
     d.added.deinit();
+    d.withheld.deinit();
     d.editors.deinit();
     d.providers.deinit();
     const silent = d.audio.deinit();
-    // Its frames deliver input, so they end first
+    // Frames deliver input, so graphics end first
     return d.graphics.deinit(out) and d.input.deinit() and silent;
 }
 
