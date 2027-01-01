@@ -1,7 +1,4 @@
-//! The project's and plugins' tweaks, and their states. Whoever runs the files asks what's `wanted` and reports back. Any thread.
-//!
-//! A group's shared code runs while its switch or anything in it is on. If it fails, so does everything in it.
-//! Failed tweaks turn off, but stay in `on`, to be tried again as their file changes. A plugin's groups of one name share an id.
+//! The project's and plugins' tweaks, and their states. What runs the files asks what's `wanted` and reports back. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -34,44 +31,44 @@ const gpa = usage.heap.named("tweaks");
 chosen: *Chosen,
 log: *Log,
 
-/// Goes up when anything in `list` changes, except live values.
+/// Raised when anything in `list` changes, except live values.
 changes: os.atomic.Value(u32) = .init(1),
 
 /// Held from reading saved choices until they're written, outside `lock`.
 editing: os.sync.Mutex = .{},
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// By path, which for a plugin's is its `ScriptFile.key`.
+/// By path. A plugin file's is its `ScriptFile.key`.
 files: std.ArrayList(*File) = .empty,
 
 saved: Saved,
 
-/// What's on by id, in the order it was turned on.
+/// By id, in the order they were turned on.
 on: std.array_hash_map.String(On) = .empty,
 
-/// Each file's path and tweak that has been here this run, joined by a 0.
+/// Each tweak seen in each file this run, as path, 0 and id.
 seen: std.hash_map.String(void) = .empty,
 
 runner: ?Runner = null,
 
-/// What code's attached, in order.
+/// In the order attached.
 attached: std.ArrayList(*Attachment) = .empty,
 
 /// Choices set by code.
 choices: std.ArrayList(Choices) = .empty,
 
-/// What a `Provided` one needs, null in tests without plugins.
+/// Checks `Provided` tweaks. Null in tests without plugins.
 providers: ?*Providers = null,
 
-/// Told when a file's tweaks may have changed, with no lock held.
+/// Called when a file's tweaks may have changed, with no lock held.
 pub const Runner = struct {
     ctx: *anyopaque,
     wake: *const fn (ctx: *anyopaque, path: []const u8) void,
 };
 
-/// What turned one on, null for the player.
+/// `who` turned it on. Null for the player.
 const On = struct { who: ?*const anyopaque = null, name: []const u8 = "" };
 
 const Choices = struct {
@@ -83,13 +80,13 @@ const Choices = struct {
 
 pub const Error = error{ OutOfMemory, NotFound, Invalid };
 
-/// A file with any, as it last was when right.
+/// A file with tweaks, as of its last valid version.
 const File = struct {
     arena: std.heap.ArenaAllocator,
     checked: *Checked,
     path: []const u8,
 
-    /// Its plugin, or empty for the project.
+    /// Empty for the project.
     plugin: []const u8,
 
     plugin_title: []const u8,
@@ -97,7 +94,7 @@ const File = struct {
     variant: usize,
     defined: Definition,
 
-    /// By entry.
+    /// One for each entry.
     states: []State,
 
     live: ?Live = null,
@@ -114,13 +111,12 @@ const File = struct {
 const State = struct {
     problem: []const u8 = "",
 
-    /// It was on, and couldn't go in.
+    /// It was on, but couldn't start.
     is_failed: bool = false,
 
-    /// Its code is running.
     is_up: bool = false,
 
-    /// One that runs once was asked to, and hasn't finished.
+    /// A `once` tweak was asked to run, and hasn't finished.
     is_asked: bool = false,
 
     fn say(s: *State, why: []const u8) error{OutOfMemory}!void {
@@ -140,7 +136,7 @@ const State = struct {
         s.is_failed = false;
     }
 
-    /// Tries it again. A failed one may still be stopping, so it isn't up until the runner says so.
+    /// Tries it again. A failed tweak may still be stopping, so only the runner marks it as up.
     fn again(s: *State) void {
         if (s.is_failed) s.is_up = false;
         s.clear();
@@ -184,12 +180,11 @@ fn moved(t: *Tweaks) void {
     _ = t.changes.fetchAdd(1, .release);
 }
 
-/// Different once any tweak changed, or who provides what they need.
+/// Changes when any tweak does, or the providers they need.
 pub fn changesNow(t: *const Tweaks) u32 {
     return t.changes.load(.acquire) +% if (t.providers) |p| p.changes.load(.acquire) else 0;
 }
 
-/// The saved choices changed.
 pub fn changed(t: *Tweaks) void {
     var is_right = true;
     var next = Saved.read(gpa, t.chosen, &is_right) catch return t.log.write(.err, "wraith.tweaks", "out of memory to read saved tweaks");
@@ -204,7 +199,7 @@ pub fn changed(t: *Tweaks) void {
     t.wakeAll();
 }
 
-/// Starts active tweaks, using `runner` from now on.
+/// Starts tweaks that are on. Uses `runner` from now on.
 pub fn begin(t: *Tweaks, runner: Runner) void {
     {
         t.lock.lock();
@@ -214,7 +209,7 @@ pub fn begin(t: *Tweaks, runner: Runner) void {
     t.wakeAll();
 }
 
-/// What runs them is going.
+/// Call when `runner` is going.
 pub fn forget(t: *Tweaks) void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -244,13 +239,13 @@ fn wake(t: *Tweaks, path: []const u8) void {
 }
 
 pub const Stage = enum {
-    /// Its plugin's files are still starting, so none run yet.
+    /// Its plugin's files are still starting, so nothing runs yet.
     starting,
 
     ready,
 };
 
-/// Updates the tweaks in the file at `path`. Each keeps its state by id.
+/// Updates the tweaks in the file at `path`. They keep their states, by id.
 pub fn define(t: *Tweaks, path: []const u8, plugin_title: []const u8, checked: *Checked, stage: Stage) error{OutOfMemory}!void {
     const defined = checked.defined;
     const f = try gpa.create(File);
@@ -282,7 +277,6 @@ pub fn define(t: *Tweaks, path: []const u8, plugin_title: []const u8, checked: *
     t.wake(path);
 }
 
-/// The file at `path` has none now, or is gone.
 pub fn undefine(t: *Tweaks, path: []const u8) void {
     {
         t.lock.lock();
@@ -295,7 +289,7 @@ pub fn undefine(t: *Tweaks, path: []const u8) void {
     t.wake(path);
 }
 
-/// Nor have any of the plugin's.
+/// Like `undefine`, for every file of plugin `id`.
 pub fn undefineAll(t: *Tweaks, id: []const u8) void {
     while (true) {
         const was = blk: {
@@ -310,7 +304,7 @@ pub fn undefineAll(t: *Tweaks, id: []const u8) void {
     }
 }
 
-/// Off the list. Under the lock.
+/// Call with the lock held.
 fn remove(t: *Tweaks, path: []const u8) ?*File {
     for (t.files.items, 0..) |f, i| if (std.mem.eql(u8, f.path, path)) return t.files.orderedRemove(i);
     return null;
@@ -334,7 +328,7 @@ const Found = struct {
     }
 };
 
-/// Each file's of one, as a group can be in several.
+/// Every file's entry for one id, as a group can be in several.
 const Each = struct {
     t: *const Tweaks,
     id: []const u8,
@@ -354,7 +348,7 @@ fn each(t: *const Tweaks, id: []const u8) Each {
     return .{ .t = t, .id = id };
 }
 
-/// The first that has a parent, else the first.
+/// The first entry with a parent, or else the first.
 fn find(t: *const Tweaks, id: []const u8) ?Found {
     var all = t.each(id);
     const first = all.next() orelse return null;
@@ -363,7 +357,7 @@ fn find(t: *const Tweaks, id: []const u8) ?Found {
     return first;
 }
 
-/// Its box.
+/// Whether its box is ticked.
 fn boxOf(t: *const Tweaks, f: *const File, i: usize) bool {
     return !f.states[i].is_failed and t.on.contains(f.defined.entries[i].id);
 }
@@ -378,7 +372,7 @@ fn isAsked(t: *const Tweaks, f: *const File, i: usize) bool {
     return switch (f.defined.entries[i].kind) {
         .tweak => switch (f.defined.entries[i].mode) {
             .once => f.states[i].is_asked,
-            // It has no code
+            // Live tweaks have no code
             .live => false,
             else => t.boxOf(f, i),
         },
@@ -397,7 +391,7 @@ fn isAttached(t: *const Tweaks, id: []const u8) bool {
     return false;
 }
 
-/// Whether it isn't shown: nothing is attached to it, reads it or provides what it needs, or it's a group of only those, or a plugin's empty one.
+/// Whether nothing is attached to it, reads it or provides what it needs. Also for groups of only those, and plugins' empty ones.
 fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     const e = &f.defined.entries[i];
     for (e.provided) |name| if (!(t.providers orelse return true).has(name)) return true;
@@ -413,9 +407,9 @@ fn isHidden(t: *const Tweaks, f: *const File, i: usize) bool {
     return any or f.plugin.len > 0;
 }
 
-// For what shows and changes them
+// For showing and changing them
 
-/// Every tweak after its parent, in the player's order, allocated with `a`.
+/// Every tweak after its parent, in the player's order, in `a`.
 pub fn list(t: *Tweaks, a: Allocator) error{OutOfMemory}![]const W.TweakInfo {
     t.lock.lock();
     defer t.lock.unlock();
@@ -441,7 +435,7 @@ fn inside(t: *Tweaks, a: Allocator, parent: ?Found) error{OutOfMemory}![]const F
     } else for (t.files.items) |f| try t.insideOne(a, f, null, &out);
     const By = struct { saved: *const Saved, parent: ?[]const u8 };
     std.mem.sort(Found, out.items, By{ .saved = &t.saved, .parent = if (parent) |p| p.entry().id else null }, struct {
-        // Ones the player never moved come last, by their `Order`, then in file order
+        // Unmoved ones come last, by `Order`, then in file order
         fn before(by: By, x: Found, y: Found) bool {
             if (!std.mem.eql(u8, x.file.plugin, y.file.plugin)) return isPluginBefore(x.file, y.file);
             const in = by.parent orelse x.file.plugin;
@@ -464,7 +458,7 @@ fn insideOne(t: *Tweaks, a: Allocator, f: *File, parent: ?u32, out: *std.ArrayLi
     }
 }
 
-/// The project's is first, then they're by title.
+/// The project first, then plugins by title.
 fn isPluginBefore(x: *const File, y: *const File) bool {
     if (x.plugin.len == 0 or y.plugin.len == 0) return x.plugin.len == 0;
     const order = std.ascii.orderIgnoreCase(x.plugin_title, y.plugin_title);
@@ -485,7 +479,7 @@ pub fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo
         try places.append(a, .{ .file = .from(std.mem.trimStart(u8, g.file.path[g.file.plugin.len..], ":")), .line = g.entry().line });
         if (chord == null) chord = g.entry().key;
     }
-    // The rest outlasts this only as copies
+    // Copies, as the rest doesn't outlast this
     return copied(a, @as(W.TweakInfo, .{
         .id = .from(e.id),
         .parent = .from(if (e.parent) |p| f.defined.entries[p].id else ""),
@@ -510,7 +504,7 @@ pub fn infoOf(t: *Tweaks, a: Allocator, x: Found) error{OutOfMemory}!W.TweakInfo
     }));
 }
 
-/// The titles of who provides what `e` needs, each once.
+/// Titles of the plugins that provide what `e` needs, without duplicates.
 fn providersOf(t: *const Tweaks, a: Allocator, e: *const Definition.Entry) error{OutOfMemory}![]const skry.String {
     const all = t.providers orelse return &.{};
     var out: std.ArrayList(skry.String) = .empty;
@@ -521,7 +515,7 @@ fn providersOf(t: *const Tweaks, a: Allocator, e: *const Definition.Entry) error
     return out.items;
 }
 
-/// The key saved for `id` in every game, in `a`.
+/// Its key for every game, in `a`.
 fn globalKey(t: *const Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}!?[]const u8 {
     const text = try t.chosen.read(a, .tweakKey(&.{ "tweakKeys", id })) orelse return null;
     return std.json.parseFromSliceLeaky([]const u8, a, text, .{}) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else null;
@@ -529,7 +523,7 @@ fn globalKey(t: *const Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}!
 
 const How = struct { box: bool = true, is_part_on: bool = false, state: W.TweakState = .off, problem: []const u8 = "" };
 
-/// The overall state of one. If it failed in any file, it failed.
+/// Failed if it failed in any file.
 fn howIs(t: *const Tweaks, id: []const u8) How {
     var out: How = .{};
     var any_wanted = false;
@@ -552,13 +546,13 @@ fn howIs(t: *const Tweaks, id: []const u8) How {
     return out;
 }
 
-/// Current values that are shown. Call with the lock held.
+/// Values that can be shown. Call with the lock held.
 fn valuesIn(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![]const W.SettingInfo {
     var out: std.ArrayList(W.SettingInfo) = .empty;
     var all = t.each(id);
     while (all.next()) |x| next: for (x.entry().values) |*v| {
         if (v.field.hidden or v.field.kind == null) continue;
-        // Two files' of one name in a group are one to the player too
+        // The player sees values with the same name in one group as one
         for (out.items) |had| if (std.mem.eql(u8, had.name.slice(), v.field.name)) continue :next;
         const now = try t.valueOf(a, x.file, id, v) orelse continue;
         const field = try t.fieldOf(a, id, &v.field);
@@ -567,21 +561,21 @@ fn valuesIn(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![]const
     return out.items;
 }
 
-/// `id`'s values, allocated with `a`. Empty if it doesn't exist.
+/// In `a`. Empty if `id` doesn't exist.
 pub fn valuesOf(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![]const W.SettingInfo {
     t.lock.lock();
     defer t.lock.unlock();
     return copied(a, try t.valuesIn(a, id));
 }
 
-/// `field` of `id`, with any choices set by code. Valid while the lock is held.
+/// With any choices set by code. Valid while the lock is held.
 fn fieldOf(t: *const Tweaks, a: Allocator, id: []const u8, field: *const Field) error{OutOfMemory}!Field {
     var out = field.*;
     for (t.choices.items) |*x| if (std.mem.eql(u8, x.id, id) and std.mem.eql(u8, x.name, field.name)) try out.choose(a, x.texts);
     return out;
 }
 
-/// Fills `x`, which must be zeroed, with the player's value for `field` of `id`. Allocates with `a`.
+/// Fills zeroed `x` with the player's value for `field` of `id`. Allocates with `a`.
 pub fn fill(t: *Tweaks, a: Allocator, id: []const u8, field: *const Field, x: dyn.Value) error{OutOfMemory}!void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -593,7 +587,7 @@ fn fillWith(t: *const Tweaks, a: Allocator, id: []const u8, field: *const Field,
     (try t.fieldOf(a, id, field)).settle(x);
 }
 
-/// The game's value, else the saved one, else the file's.
+/// The running value, or else the saved one, or else the file's.
 fn valueOf(t: *Tweaks, a: Allocator, f: *const File, id: []const u8, v: *const Definition.Value) error{OutOfMemory}!?W.SettingValue {
     // Text could be half written
     if (v.field.kind != .text) if (f.live) |*l| if (l.named(id, v.field.name)) |there| if (there.field.kind == v.field.kind) if (there.field.shown(there.at)) |now| return now;
@@ -609,7 +603,6 @@ pub fn isOn(t: *Tweaks, id: []const u8) bool {
     return x.entry().mode == .toggle and t.howIs(id).box;
 }
 
-/// Changes the saved choices, one change at a time.
 const Edit = struct {
     t: *Tweaks,
     arena: std.heap.ArenaAllocator,
@@ -634,10 +627,10 @@ const Edit = struct {
     }
 };
 
-/// A script or plugin that turns one on, till its lifetime's over.
+/// A script or plugin that turns a tweak on, until it ends.
 pub const Caller = struct { who: *const anyopaque, name: []const u8 };
 
-/// Clicks its box. `by` is null for the player.
+/// Ticks or unticks its box. `by` is null for the player.
 pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -650,7 +643,7 @@ pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
         const x = t.find(id) orelse return error.NotFound;
         if (x.entry().mode != .toggle) return error.Invalid;
         try t.follow(a, x.entry().id, on, &ids, &paths);
-        // Tries its parents again too
+        // Retries its parents too
         var all = t.each(id);
         if (on) while (all.next()) |y| {
             var at = y.entry().parent;
@@ -662,7 +655,7 @@ pub fn setOn(t: *Tweaks, id: []const u8, on: bool, by: ?Caller) Error!void {
     for (paths.items) |p| t.wake(p);
 }
 
-/// Last in the order, unless it's on already. What the player also turned on is the player's. Under the lock.
+/// Adds it last, unless it's on. Once the player turns it on, it stays theirs. Call with the lock held.
 fn turnOn(t: *Tweaks, id: []const u8, by: ?Caller) error{OutOfMemory}!void {
     if (t.on.getPtr(id)) |is| {
         if (by != null) return;
@@ -677,14 +670,14 @@ fn turnOn(t: *Tweaks, id: []const u8, by: ?Caller) error{OutOfMemory}!void {
     try t.on.put(gpa, key, .{ .who = if (by) |b| b.who else null, .name = name });
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn turnOff(t: *Tweaks, id: []const u8) void {
     const was = t.on.fetchOrderedRemove(id) orelse return;
     gpa.free(was.key);
     gpa.free(was.value.name);
 }
 
-/// `who` is over, so what it turned on goes off.
+/// Call when `who` ends, to turn off what it turned on.
 pub fn turnOffBy(t: *Tweaks, who: *const anyopaque) void {
     {
         t.lock.lock();
@@ -706,7 +699,7 @@ pub fn turnOffBy(t: *Tweaks, who: *const anyopaque) void {
     t.wakeAll();
 }
 
-/// Turns on what's set to as the game starts, the first time each is in `f`. Under the lock.
+/// Turns on tweaks in `f` set to turn on with the game, the first time they're seen. Call with the lock held.
 fn launch(t: *Tweaks, f: *const File) error{OutOfMemory}!void {
     const d = &f.defined;
     const is_new = try gpa.alloc(bool, d.entries.len);
@@ -744,7 +737,7 @@ pub fn setAtLaunch(t: *Tweaks, id: []const u8, on: bool) Error!void {
     t.moved();
 }
 
-/// The tweak `id` and the contents that follow its switch, with their files. Call with the lock held.
+/// Collects `id` and the contents that follow its switch, with their files. Call with the lock held.
 fn follow(t: *Tweaks, a: Allocator, id: []const u8, on: bool, ids: *std.ArrayList([]const u8), paths: *std.ArrayList([]const u8)) error{OutOfMemory}!void {
     if (isOneOf(ids.items, id)) return;
     try ids.append(a, try a.dupe(u8, id));
@@ -763,7 +756,6 @@ fn follow(t: *Tweaks, a: Allocator, id: []const u8, on: bool, ids: *std.ArrayLis
     }
 }
 
-/// `was` with `ids` added or removed.
 fn with(a: Allocator, was: Saved.Ids, ids: []const []const u8, on: bool) error{OutOfMemory}!Saved.Ids {
     var out: std.ArrayList([]const u8) = .empty;
     for (was) |id| if (!isOneOf(ids, id)) try out.append(a, id);
@@ -776,7 +768,7 @@ fn isOneOf(ids: []const []const u8, id: []const u8) bool {
     return false;
 }
 
-/// Everything off, or all in the file at `path`.
+/// Turns off every tweak, or those in the file at `path`.
 pub fn allOff(t: *Tweaks, path: ?[]const u8) void {
     {
         t.lock.lock();
@@ -800,7 +792,7 @@ fn forgetOn(t: *Tweaks) void {
     t.on.clearRetainingCapacity();
 }
 
-/// Runs one with `once`, unless it's running.
+/// Runs a `once` tweak, unless it's running.
 pub fn run(t: *Tweaks, id: []const u8) Error!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -825,12 +817,13 @@ pub fn press(t: *Tweaks, id: []const u8) Error!void {
         t.lock.lock();
         defer t.lock.unlock();
         const x = t.find(id) orelse return error.NotFound;
+        if (t.isHidden(x.file, x.index)) return error.NotFound;
         break :blk .{ x.entry().mode == .once, t.howIs(id).box };
     };
     return if (runs_once) t.run(id) else t.setOn(id, !on, null);
 }
 
-/// Null for its default, and with no `name` for all of its.
+/// Null `to` resets it. Null `name` is for all its values.
 pub fn set(t: *Tweaks, id: []const u8, name: []const u8, to: ?W.SettingValue) Error!void {
     var edit: Edit = .begin(t);
     defer edit.end();
@@ -867,7 +860,7 @@ pub fn set(t: *Tweaks, id: []const u8, name: []const u8, to: ?W.SettingValue) Er
     t.moved();
 }
 
-/// Sets it from `text`, or from its file.
+/// Null `text` uses the file's value.
 fn refill(a: Allocator, v: *const Live.Value, text: ?[]const u8) error{OutOfMemory}!void {
     @memset(v.at.ptr[0..@intCast(v.at.size())], 0);
     try v.field.fill(a, v.at, text);
@@ -902,7 +895,7 @@ pub fn setKey(t: *Tweaks, id: []const u8, to: Key) Error!void {
     t.moved();
 }
 
-/// Moves it before `before` in the same group, or last if empty.
+/// Moves it before `before` in the same group, or last if that's empty.
 pub fn move(t: *Tweaks, id: []const u8, before: []const u8) Error!void {
     var edit: Edit = .begin(t);
     defer edit.end();
@@ -933,9 +926,9 @@ pub fn move(t: *Tweaks, id: []const u8, before: []const u8) Error!void {
     t.moved();
 }
 
-// For what runs them
+// For the runner
 
-/// Whether each of `ids` should be running. Null asks about the file's shared code.
+/// Sets `out` to whether each of `entries` should run. Returns it for the file's shared code.
 pub fn wanted(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, out: []bool) bool {
     t.lock.lock();
     defer t.lock.unlock();
@@ -947,7 +940,7 @@ pub fn wanted(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, o
     return t.isAnyWanted(f);
 }
 
-/// When each of `d`'s entries starts: in the order they were turned on, each after its groups.
+/// When each entry starts: in the order they were turned on, after its groups.
 pub fn turnsOf(t: *Tweaks, a: Allocator, d: *const Definition) error{OutOfMemory}![]const u32 {
     const turns = try a.alloc(u32, d.entries.len);
     @memset(turns, std.math.maxInt(u32));
@@ -985,7 +978,7 @@ pub fn has(t: *Tweaks, path: []const u8) bool {
     return t.fileOf(path) != null;
 }
 
-/// Says which are running, from `wanted`.
+/// Call with which are running, after `wanted`.
 pub fn setUp(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, up: []const bool) void {
     var any = false;
     {
@@ -1000,14 +993,14 @@ pub fn setUp(t: *Tweaks, path: []const u8, entries: []const Definition.Entry, up
     if (any) t.moved();
 }
 
-/// `id` failed to start, along with anything in it that should have. Null means the whole file at `path`.
+/// `id` and everything wanted in it failed. Null means the whole file.
 pub fn failed(t: *Tweaks, path: []const u8, id: ?[]const u8, why: []const u8) void {
     {
         t.lock.lock();
         defer t.lock.unlock();
         const f = t.fileOf(path) orelse return;
         const of: ?u32 = if (id) |x| f.defined.named(x) orelse return else null;
-        // What's wanted changes with each failure
+        // Backwards, as each failure changes what's wanted
         var i = f.states.len;
         while (i > 0) {
             i -= 1;
@@ -1019,7 +1012,7 @@ pub fn failed(t: *Tweaks, path: []const u8, id: ?[]const u8, why: []const u8) vo
     t.moved();
 }
 
-/// One with `once` has run, and can again.
+/// Call when a `once` tweak has run. It can run again.
 pub fn finished(t: *Tweaks, path: []const u8, id: []const u8) void {
     {
         t.lock.lock();
@@ -1030,7 +1023,6 @@ pub fn finished(t: *Tweaks, path: []const u8, id: []const u8) void {
     t.moved();
 }
 
-/// What failed in the file at `path` is tried again.
 pub fn retry(t: *Tweaks, path: []const u8) void {
     {
         t.lock.lock();
@@ -1040,7 +1032,7 @@ pub fn retry(t: *Tweaks, path: []const u8) void {
     t.moved();
 }
 
-/// The file's values are at `live` until `detach`. Sets each to its saved value.
+/// Uses the file's running values until `detach`, and sets each to its saved value.
 pub fn attach(t: *Tweaks, path: []const u8, live: Live) error{OutOfMemory}!void {
     t.lock.lock();
     defer t.lock.unlock();
@@ -1061,7 +1053,7 @@ fn fillIn(t: *Tweaks, a: Allocator, v: *const Live.Value) error{OutOfMemory}!voi
     try refill(a, v, try t.saved.value(arena.allocator(), v.id, v.field.name));
 }
 
-/// Nothing of the file's is in.
+/// Call when none of the file is running.
 pub fn detach(t: *Tweaks, path: []const u8) void {
     {
         t.lock.lock();
@@ -1075,7 +1067,7 @@ pub fn detach(t: *Tweaks, path: []const u8) void {
 
 // For attached code
 
-/// Adds it to the list, and to its plugin's things, unless that's closing.
+/// Adds it to the list and its plugin's things, unless the plugin is closing.
 pub fn addAttachment(t: *Tweaks, x: *Attachment) error{ OutOfMemory, Closing }!void {
     {
         t.lock.lock();
@@ -1096,7 +1088,7 @@ pub fn removeAttachment(t: *Tweaks, x: *Attachment) void {
         t.lock.lock();
         defer t.lock.unlock();
         _ = t.attached.orderedRemove(std.mem.findScalar(*Attachment, t.attached.items, x).?);
-        // Another that's attached later doesn't run what was asked of this one
+        // Code attached later doesn't run what this one was asked to
         if (!t.isAttached(x.id)) if (t.find(x.id)) |f| if (f.entry().is_handle) {
             f.state().is_asked = false;
         }
@@ -1105,7 +1097,7 @@ pub fn removeAttachment(t: *Tweaks, x: *Attachment) void {
     t.wakeFor(x.id);
 }
 
-/// What runs the file `id`'s in looks at it again.
+/// Wakes the runner for `id`'s file.
 fn wakeFor(t: *Tweaks, id: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -1118,7 +1110,7 @@ fn wakeFor(t: *Tweaks, id: []const u8) void {
     t.wake(path);
 }
 
-/// Everything attached to `id`, in order, with references. The list is in `a`.
+/// In order, each with a reference. The list is in `a`.
 pub fn attachedTo(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![]const *Attachment {
     t.lock.lock();
     defer t.lock.unlock();
@@ -1128,23 +1120,23 @@ pub fn attachedTo(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}![
     return out.items;
 }
 
-/// Whether it's still to hear of its tweak.
+/// Whether it still has to hear that its tweak is off.
 pub fn isLeaving(t: *Tweaks, x: *const Attachment) bool {
     t.lock.lock();
     defer t.lock.unlock();
     return x.leaving != null or std.mem.findScalar(*Attachment, t.attached.items, @constCast(x)) == null;
 }
 
-/// Starts `c` as a task in its plugin. False if that's gone, or ending and this isn't its `stop`.
+/// Starts `c` as a task in its plugin. False if the plugin is gone, or ending and this isn't `stop`.
 pub fn serve(t: *Tweaks, c: *Attachment.Call) bool {
     t.lock.lock();
     defer t.lock.unlock();
-    // Its plugin stays while it's listed
+    // Its plugin stays loaded while it's listed
     if (std.mem.findScalar(*Attachment, t.attached.items, c.of) == null or (c.what != .stop and c.of.leaving != null)) return false;
     return c.of.thing.things.tasks.serve(c, Attachment.Call.run);
 }
 
-/// Marks `x` as being told it's on, or having been told it's off. False if it's ending.
+/// Call before telling `x` it's on, or after telling it it's off. False if it's ending.
 pub fn setTold(t: *Tweaks, x: *Attachment, on: bool) bool {
     t.lock.lock();
     defer t.lock.unlock();
@@ -1154,7 +1146,7 @@ pub fn setTold(t: *Tweaks, x: *Attachment, on: bool) bool {
     return true;
 }
 
-/// Turns off what `things` has attached, ringing `bell` for each, until `hasLeft`.
+/// Turns off what `things` has attached, and rings `bell` for each. See `hasLeft`.
 pub fn leave(t: *Tweaks, things: *const Things, bell: *Bell) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -1172,7 +1164,7 @@ pub fn leave(t: *Tweaks, things: *const Things, bell: *Bell) error{OutOfMemory}!
     for (ids.items) |id| t.wakeFor(id);
 }
 
-/// Whether none of `things` still has to be told its tweak is off.
+/// Whether all of `things`' code was told its tweak is off.
 pub fn hasLeft(t: *Tweaks, things: *const Things) bool {
     t.lock.lock();
     defer t.lock.unlock();
@@ -1180,7 +1172,7 @@ pub fn hasLeft(t: *Tweaks, things: *const Things) bool {
     return true;
 }
 
-/// Tells attachments from `things`, which is ending, that their tweaks are off. Parks until they've run.
+/// Call when `things` ends, to tell its code that its tweaks are off. Parks until they've run.
 pub fn release(t: *Tweaks, things: *const Things) error{OutOfMemory}!void {
     var bell: Bell = .{ .fibers = things.tasks.fibers };
     try t.leave(things, &bell);
@@ -1191,7 +1183,6 @@ pub fn release(t: *Tweaks, things: *const Things) error{OutOfMemory}!void {
     }
 }
 
-/// A hash of `id`'s values, to see if they changed.
 pub fn hashOf(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}!u64 {
     t.lock.lock();
     defer t.lock.unlock();
@@ -1199,7 +1190,7 @@ pub fn hashOf(t: *Tweaks, a: Allocator, id: []const u8) error{OutOfMemory}!u64 {
     return std.hash.Wyhash.hash(1, try std.json.Stringify.valueAlloc(a, values.*, .{}));
 }
 
-/// Sets the options for `name` of `id`, as in `Choices`.
+/// Sets the options of `name`, like `Choices` does.
 pub fn setChoices(t: *Tweaks, id: []const u8, name: []const u8, texts: []const skry.String) error{OutOfMemory}!void {
     var x: Choices = .{ .arena = .init(gpa), .id = undefined, .name = undefined, .texts = undefined };
     errdefer x.arena.deinit();
@@ -1222,7 +1213,6 @@ pub fn setChoices(t: *Tweaks, id: []const u8, name: []const u8, texts: []const s
     t.moved();
 }
 
-/// They're as `id`'s file says.
 pub fn forgetChoices(t: *Tweaks, id: []const u8) void {
     t.lock.lock();
     defer t.lock.unlock();

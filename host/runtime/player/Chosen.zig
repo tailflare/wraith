@@ -1,4 +1,4 @@
-//! The player's choices: settings, tweaks and the picked game. One file for this game and one for all, saved shortly after a change. Any thread.
+//! The player's choices: settings, tweaks and the picked game. One file for this game and one for all. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -13,24 +13,23 @@ a: std.mem.Allocator,
 fibers: *Fibers,
 log: *Log,
 
-/// Guards the fields below, except the listeners.
+/// For the fields below, except the listeners.
 lock: os.sync.Mutex = .{},
 
 files: std.EnumArray(For, Entries) = .initFill(.empty),
 
-/// Where its files are, or null for only in memory. Set by `begin`, with the game's id.
+/// Null to only use memory. Set by `begin`, like `install`, the game's id.
 roots: ?Roots = null,
 install: []const u8 = "",
 
-/// Waits a little, so a slider being dragged isn't a write each frame.
+/// Waits, so a dragged slider doesn't write each frame.
 saver: Saver = .{ .after = .fromMilliseconds(500) },
 
-/// Told after each change of theirs with no lock held.
+/// Told after each change to their part, with no lock held.
 listeners: std.EnumArray(Part, ?Listener) = .initFill(null),
 
 pub const For = enum { all, game };
 
-/// A kind of saved value, for this game.
 pub const Part = enum { tweaks, games };
 
 pub const Listener = struct {
@@ -38,14 +37,13 @@ pub const Listener = struct {
     changed: *const fn (ctx: *anyopaque) void,
 };
 
-/// Where one value is saved.
 pub const Place = struct {
     in: For,
     path: []const []const u8,
 
     pub const tweaks: Place = .{ .in = .game, .path = &.{"tweaks"} };
 
-    /// A tweak's key in every game, by `tweakKeys` and its id.
+    /// A tweak's key, for every game. The path is `tweakKeys` and its id.
     pub fn tweakKey(path: *const [2][]const u8) Place {
         return .{ .in = .all, .path = path };
     }
@@ -53,14 +51,13 @@ pub const Place = struct {
     pub const games: Place = .{ .in = .game, .path = &.{"games"} };
 };
 
-/// By their path's names, with a 0 between them.
+/// By path, with a 0 between the names.
 const Entries = std.array_hash_map.String(Entry);
 
 const Entry = struct {
-    /// JSON, or null to remove it from the file.
+    /// JSON, or null to remove it.
     text: ?[]const u8 = null,
 
-    /// Changed since it was saved.
     unsaved: bool = false,
 };
 
@@ -77,7 +74,7 @@ pub fn deinit(c: *Chosen) void {
     }
 }
 
-/// Starts saving in `roots`, which must outlive this, and loads the saved values.
+/// Loads the saved values. `roots` must outlive this.
 pub fn begin(c: *Chosen, roots: Roots, install: []const u8) error{OutOfMemory}!void {
     {
         c.lock.lock();
@@ -109,14 +106,14 @@ fn load(c: *Chosen, a: std.mem.Allocator, in: For, path: []const u8) !void {
     for (all.keys(), all.values()) |part, v| try c.loadIn(a, in, part, v, depthOf(part));
 }
 
-/// How many names a path has after its first.
+/// How many names follow `part` in a path.
 fn depthOf(part: []const u8) u32 {
     if (std.mem.eql(u8, part, "tweakKeys")) return 1;
-    // Its plugin and key
+    // Plugin and key
     if (std.mem.eql(u8, part, "windows") or std.mem.eql(u8, part, "windowScopes")) return 2;
-    // Its plugin, key and part
+    // Plugin, key and part
     if (std.mem.eql(u8, part, "choosers")) return 3;
-    // Its plugin, whether it's values or scopes, then its group and its own
+    // Plugin, values or scopes, group and setting
     return if (std.mem.eql(u8, part, "settings")) 4 else 0;
 }
 
@@ -127,7 +124,7 @@ fn loadIn(c: *Chosen, a: std.mem.Allocator, in: For, key: []const u8, v: std.jso
     for (v.object.keys(), v.object.values()) |name, x| try c.loadIn(a, in, try std.mem.join(a, "\x00", &.{ key, name }), x, depth - 1);
 }
 
-/// Copies both. Under the lock.
+/// Copies `key` and `json`. Under the lock.
 fn put(c: *Chosen, in: For, key: []const u8, json: ?[]const u8, unsaved: bool) error{OutOfMemory}!void {
     const copy = if (json) |t| try c.a.dupe(u8, t) else null;
     errdefer if (copy) |t| c.a.free(t);
@@ -151,7 +148,7 @@ fn parsed(a: std.mem.Allocator, text: []const u8) !std.json.ObjectMap {
     return if (all == .object) all.object else error.NotAnObject;
 }
 
-/// The JSON saved at `at`, allocated with `a`, or null.
+/// JSON, allocated with `a`.
 pub fn read(c: *Chosen, a: std.mem.Allocator, at: Place) error{OutOfMemory}!?[]const u8 {
     const key = try std.mem.join(c.a, "\x00", at.path);
     defer c.a.free(key);
@@ -161,7 +158,7 @@ pub fn read(c: *Chosen, a: std.mem.Allocator, at: Place) error{OutOfMemory}!?[]c
     return try a.dupe(u8, e.text orelse return null);
 }
 
-/// Saves this JSON at `at`, or removes it if null.
+/// Null removes it.
 pub fn write(c: *Chosen, at: Place, json: ?[]const u8) error{OutOfMemory}!void {
     const key = try std.mem.join(c.a, "\x00", at.path);
     defer c.a.free(key);
@@ -174,7 +171,7 @@ pub fn write(c: *Chosen, at: Place, json: ?[]const u8) error{OutOfMemory}!void {
     if (at.in == .game) if (std.meta.stringToEnum(Part, at.path[0])) |part| c.told(part);
 }
 
-/// Removes everything saved under `first`, for every game and this one.
+/// Removes all under `first`, for every game and this one.
 pub fn forget(c: *Chosen, first: []const u8) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -191,7 +188,7 @@ fn told(c: *Chosen, part: Part) void {
     if (c.listeners.get(part)) |l| l.changed(l.ctx);
 }
 
-/// What isn't saved is now, as the runtime ends.
+/// Saves what isn't yet, as the runtime ends.
 pub fn flush(c: *Chosen) void {
     c.saver.close(c.fibers, c, save);
 }
@@ -209,14 +206,14 @@ fn save(c: *Chosen) void {
 
 const Change = struct { key: []const u8, text: ?[]const u8 };
 
-/// Adds the changes to the file as it is now, as another game may have written to it.
+/// Merges into the file as it is now, as another game may have written it.
 fn saveOne(c: *Chosen, a: std.mem.Allocator, in: For) !void {
     const changes = try c.take(a, in);
     if (changes.len == 0) return;
     errdefer c.untake(in, changes);
     const path = try c.pathOf(a, in);
     const was = c.textIn(a, path) catch |err| if (err == error.FileNotFound) "{}" else return err;
-    // A broken file was already logged when it was read
+    // A broken file was logged when it was read
     var all = parsed(a, was) catch |err| if (err == error.OutOfMemory) return err else std.json.ObjectMap.empty;
     for (changes) |x| try change(a, &all, x);
     const io = c.fibers.io();
@@ -226,7 +223,6 @@ fn saveOne(c: *Chosen, a: std.mem.Allocator, in: For) !void {
     try file.replace(io);
 }
 
-/// Takes the unsaved changes.
 fn take(c: *Chosen, a: std.mem.Allocator, in: For) error{OutOfMemory}![]const Change {
     c.lock.lock();
     defer c.lock.unlock();
@@ -239,7 +235,7 @@ fn take(c: *Chosen, a: std.mem.Allocator, in: For) error{OutOfMemory}![]const Ch
     return out.items;
 }
 
-/// They couldn't be, so they're tried again with the next change.
+/// Saving failed, so try again with the next change.
 fn untake(c: *Chosen, in: For, changes: []const Change) void {
     c.lock.lock();
     defer c.lock.unlock();
@@ -298,7 +294,7 @@ const tests = struct {
                     @as(*u32, @ptrCast(@alignCast(ctx))).* += 1;
                 }
             }.f });
-            // A value for every game shows up in another game too
+            // Values for every game show in another game too
             try c.begin(roots, "local.2");
             try testing.expectEqual(null, try c.read(testing.allocator, .games));
             try c.begin(roots, "local.1");

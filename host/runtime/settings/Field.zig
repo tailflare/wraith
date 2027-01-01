@@ -18,13 +18,13 @@ label: []const u8,
 help: []const u8,
 hidden: bool,
 
-/// Among those beside it, lowest first.
+/// Lowest first, among those beside it.
 order: i32 = 0,
 default: ?Unit.Value,
 
-/// How it's shown, or null if it can't be.
+/// Null if it can't be shown.
 kind: ?std.meta.Tag(W.SettingValue.Value) = null,
-/// What it starts as, as keys.
+/// The default keys.
 keys: []const lib.Chord = &.{},
 min: ?f64 = null,
 max: ?f64 = null,
@@ -33,22 +33,22 @@ whole: bool = false,
 control: ?W.ControlLook = null,
 unit: []const u8 = "",
 
-/// What each choice is in memory, and their labels.
+/// Each choice's value in memory, and its label.
 values: []const i128 = &.{},
 
 /// Can be empty, like an entity, text or a choice. A choice then has an extra first option that isn't in `values`.
 optional: bool = false,
 
-/// What an optional number is as its box is ticked, before its range.
+/// An optional number's value when its box is ticked, before clamping.
 starts_at: f64 = 0,
 
-/// What empty is called, if it says.
+/// The label for empty, if it has one.
 nothing: []const u8 = "",
 choices: []const []const u8 = &.{},
 path: ?W.PathKind = null,
 extensions: []const []const u8 = &.{},
 
-/// What an entity's to have, by component.
+/// Components the entity must have.
 has: []const []const u8 = &.{},
 
 pub const Said = struct {
@@ -58,11 +58,11 @@ pub const Said = struct {
     type: Unit.TypeId,
     default: ?Unit.Value,
 
-    /// It can be an entity, as it isn't saved.
+    /// Whether entities are allowed, as they can't be saved.
     entities: bool = false,
 };
 
-/// All of it in `a`, or the unit's.
+/// In `a`, or part of the unit.
 pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemory}!Field {
     var out: Field = .{
         .name = x.name,
@@ -136,12 +136,12 @@ pub fn of(a: Allocator, u: *const Unit, variant: usize, x: Said) error{OutOfMemo
     return out;
 }
 
-/// A doc comment without its backticks, in `a` if it has any.
+/// Without backticks, in `a` if there were any.
 fn plain(a: Allocator, doc: []const u8) error{OutOfMemory}![]const u8 {
     return if (std.mem.findScalar(u8, doc, '`') == null) doc else std.mem.replaceOwned(u8, a, doc, "`", "");
 }
 
-/// What its attribute called `name` names, like the components of its `Has`, in full.
+/// Full names of what attribute `name` lists, like the components in `Has`.
 pub fn namesOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const []const u8 {
     const items = switch (argument(u.attribute(attributes, name) orelse return &.{}, 0) orelse return &.{}) {
         .items => |i| i,
@@ -152,7 +152,7 @@ pub fn namesOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute,
     return list.items;
 }
 
-/// An optional's choices, whose first is having none of `labels`.
+/// `labels` after an extra first choice for none.
 fn withNothing(f: *const Field, a: Allocator, labels: []const []const u8) error{OutOfMemory}![]const []const u8 {
     return std.mem.concat(a, []const u8, &.{ &.{if (f.nothing.len > 0) f.nothing else "None"}, labels });
 }
@@ -170,7 +170,7 @@ fn members(f: *Field, a: Allocator, u: *const Unit, variant: usize, e: Unit.Enum
     f.choices = labels.items;
 }
 
-/// `Choices("1: Potion", "2: Elixir")`, where ones without a number continue from the last.
+/// `Choices("1: Potion", "2: Elixir")`. Ones without a number count on from the last.
 fn numbered(f: *Field, a: Allocator, x: *const Unit.Attribute) error{OutOfMemory}!void {
     const items = switch (argument(x, 0) orelse return) {
         .items => |i| i,
@@ -181,7 +181,7 @@ fn numbered(f: *Field, a: Allocator, x: *const Unit.Attribute) error{OutOfMemory
     try f.choose(a, texts);
 }
 
-/// Sets its choices from `texts`, as in `Choices`. Results in `a` may point into them.
+/// `texts` are like `Choices`' arguments. Results in `a` may point into them.
 pub fn choose(f: *Field, a: Allocator, texts: []const []const u8) error{OutOfMemory}!void {
     const values = try a.alloc(i128, texts.len);
     const labels = try a.alloc([]const u8, texts.len);
@@ -210,20 +210,20 @@ pub fn fill(f: *const Field, a: Allocator, x: dyn.Value, text: ?[]const u8) erro
     dyn.fill.fill(a, x, f.default orelse return) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
 }
 
-/// The control for a number, with a whole range or not.
+/// `is_ranged` if it has both a minimum and maximum.
 pub fn lookOf(said: ?W.ControlLook, is_ranged: bool) W.ControlLook {
     const it = said orelse .slider;
     return if (it == .slider and !is_ranged) .drag else it;
 }
 
-/// `x`, one of its, is its first choice if it's none of them.
+/// Sets `x` to the first choice if it isn't a valid one.
 pub fn settle(f: *const Field, x: dyn.Value) void {
     if (f.kind != .choice or f.values.len == 0 or f.shown(x) != null) return;
     if (f.optional) return x.setNone() catch {};
     x.setInt(f.values[0]) catch {};
 }
 
-/// `x`, one of its, as anyone edits it. Its text is `x`'s.
+/// `x` for editing. Its text still points into `x`.
 pub fn shown(f: *const Field, x: dyn.Value) ?W.SettingValue {
     const kind = f.kind orelse return null;
     const in = if (!f.optional) x else (x.some() catch return null) orelse return switch (kind) {
@@ -245,14 +245,14 @@ pub fn shown(f: *const Field, x: dyn.Value) ?W.SettingValue {
         .keys => .of(.{ .keys = .from(keysAt(in) catch return null) }),
         .entity => blk: {
             const n = in.int() catch return null;
-            // Before it's set
+            // Not set yet
             break :blk .of(.{ .entity = if (n == 0) .none else .from(@as(W.EntityId, @fromBackingInt(@intCast(n)))) });
         },
         .none => null,
     };
 }
 
-/// What an optional number or toggle gets as its box is ticked. Null for anything else.
+/// The value when an optional number's or toggle's box is ticked. Null for other kinds.
 pub fn start(f: *const Field) ?W.SettingValue {
     if (!f.optional) return null;
     return switch (f.kind orelse return null) {
@@ -266,12 +266,12 @@ fn within(f: *const Field, n: f64) f64 {
     return @min(@max(n, f.min orelse n), f.max orelse std.math.inf(f64));
 }
 
-/// Sets zeroed `x`, one of its, to `to`, a number within its range.
+/// Sets zeroed `x` to `to`, with numbers clamped to the range.
 pub fn edit(f: *const Field, a: Allocator, x: dyn.Value, to: W.SettingValue) error{ OutOfMemory, Invalid }!void {
     const v = to.get() orelse return error.Invalid;
     if (v == .none) return if (f.optional) x.setNone() catch error.Invalid else error.Invalid;
     if (f.kind != std.meta.activeTag(v)) return error.Invalid;
-    // What's empty in a way of its own
+    // Kinds with their own empty value
     if (f.optional) switch (v) {
         .choice => |i| if (i == 0) return x.setNone() catch error.Invalid,
         .text => |t| if (t.len == 0) return x.setNone() catch error.Invalid,
@@ -308,7 +308,7 @@ pub fn edit(f: *const Field, a: Allocator, x: dyn.Value, to: W.SettingValue) err
     }
 }
 
-/// It with `value`, all of it in `a`.
+/// With `value`, all in `a`.
 pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bool, scope: W.SettingScope) error{OutOfMemory}!W.SettingInfo {
     return .{
         .name = try copied(a, f.name),
@@ -334,21 +334,20 @@ pub fn info(f: *const Field, a: Allocator, value: W.SettingValue, is_default: bo
     };
 }
 
-/// `x` as JSON, in `a`.
 pub fn textOf(a: Allocator, x: dyn.Value) error{ OutOfMemory, Invalid }![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     dyn.json.write(&out.writer, x, .{}) catch |err| return if (err == error.WriteFailed) error.OutOfMemory else error.Invalid;
     return out.written();
 }
 
-/// The unit's `Wraith.Chord` is the API's, laid out alike.
+/// Works as the unit's `Wraith.Chord` has the API's layout.
 fn keysAt(x: dyn.Value) dyn.Value.Error![]const Ui.Chord {
     const n = try x.len();
     if (n == 0) return &.{};
     return @as([*]const Ui.Chord, @ptrCast(@alignCast((try x.element(0)).ptr)))[0..@intCast(n)];
 }
 
-/// `x` is `keys`, copied to `a`.
+/// Sets `x` to a copy of `keys` in `a`.
 fn setKeys(a: Allocator, x: dyn.Value, keys: []const lib.Chord) (dyn.Value.Error || error{OutOfMemory})!void {
     const copy = try a.alloc(Ui.Chord, keys.len);
     for (keys, copy) |k, *c| c.* = k.api();
@@ -414,13 +413,12 @@ pub fn string(x: *const Unit.Attribute, field: u32) ?[]const u8 {
     };
 }
 
-/// Its `Order`.
 pub fn orderOf(u: *const Unit, attributes: []const Unit.Attribute) i32 {
     const n = number(u.attribute(attributes, "Wraith.Order") orelse return 0, 0) orelse return 0;
     return @intFromFloat(n);
 }
 
-/// Its `Label`, else `name` as words.
+/// Its `Label`, or `name` as words.
 pub fn labelOf(a: Allocator, u: *const Unit, attributes: []const Unit.Attribute, name: []const u8) error{OutOfMemory}![]const u8 {
     if (u.attribute(attributes, "Wraith.Label")) |x| if (string(x, 0)) |t| return t;
     return words(a, name);

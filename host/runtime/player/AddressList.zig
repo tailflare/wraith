@@ -1,4 +1,4 @@
-//! The player's address list, saved as `addresses.wraith` in the project. Changes are parsed and written back one at a time. Any thread.
+//! The player's address list, saved as `addresses.wraith` in the project. Each change parses it and writes it back. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -18,7 +18,7 @@ const AddressList = @This();
 pub const path = "addresses.wraith";
 
 pub const Error = Tree.Error || entry.Error || error{
-    /// The project's list can't be read, so it isn't changed.
+    /// The project's list can't be read, so can't be changed.
     Broken,
 
     Unwritable,
@@ -29,7 +29,7 @@ project: *Project,
 names: *Names,
 log: *Log,
 
-/// Whose the names are, the player's.
+/// The names are the player's.
 owner: Names.Owner = .{ .id = "", .player = true },
 
 /// For `now`.
@@ -37,7 +37,7 @@ lock: os.sync.Mutex = .{},
 
 now: Parsed,
 
-/// One at a time parses the project's, so the last to is the newest.
+/// Parse one at a time, so the last result is the newest.
 syncing: os.sync.Mutex = .{},
 
 /// One change at a time.
@@ -50,13 +50,11 @@ const Parsed = struct {
     arena: std.heap.ArenaAllocator,
     rows: []const W.ListRow = &.{},
 
-    /// Where each is in `rows`, by id.
+    /// Indexes in `rows`, by id.
     places: std.hash_map.Auto(u64, usize) = .empty,
 
-    /// The location of each with a name.
     named: std.hash_map.String([]const u8) = .empty,
 
-    /// Frees `arena` on an error.
     fn of(a: std.mem.Allocator, project: *Project) !Parsed {
         var p: Parsed = .{ .arena = .init(a) };
         errdefer p.arena.deinit();
@@ -65,7 +63,7 @@ const Parsed = struct {
         p.rows = tree.rows.items;
         for (p.rows, 0..) |r, i| {
             try p.places.put(x, r.entry.id, i);
-            // Keeps the first with the same id, as the file may have been edited
+            // The file may have been edited, so the first of a name counts
             if (Tree.nameOf(r)) |name| if (!p.named.contains(name)) try p.named.put(x, name, r.entry.location.slice());
         }
         return p;
@@ -90,7 +88,7 @@ fn changed(ctx: *anyopaque, file: ?[]const u8) void {
     l.sync();
 }
 
-/// Reads the project's list. Only updates names that changed, as each one resets every lookup.
+/// Only updates names that changed, as each one resets every lookup.
 fn sync(l: *AddressList) void {
     l.syncing.lock();
     defer l.syncing.unlock();
@@ -121,7 +119,7 @@ fn load(a: std.mem.Allocator, project: *Project) error{ OutOfMemory, Broken }!Tr
     return Tree.parse(a, text);
 }
 
-/// Made with `a`.
+/// Allocated with `a`.
 pub fn rows(l: *AddressList, a: std.mem.Allocator) error{OutOfMemory}![]W.ListRow {
     l.lock.lock();
     defer l.lock.unlock();
@@ -140,11 +138,10 @@ pub const Value = struct {
     address: ?usize = null,
     text: []const u8 = "",
 
-    /// Why there's no value.
     problem: []const u8 = "",
 };
 
-/// The current value of `id`, allocated with `a`.
+/// Allocated with `a`.
 pub fn read(l: *AddressList, a: std.mem.Allocator, id: u64) error{ OutOfMemory, NotFound }!Value {
     const e = try l.find(a, id);
     if (e.group) return .{};
@@ -155,7 +152,7 @@ pub fn read(l: *AddressList, a: std.mem.Allocator, id: u64) error{ OutOfMemory, 
     return .{ .address = at, .text = try entry.show(a, e, bytes) };
 }
 
-/// `why` says where it isn't.
+/// `why` says where the location fails.
 pub fn setValue(l: *AddressList, id: u64, text: []const u8, why: *Names.Problem) (Error || Names.Error)!void {
     var arena: std.heap.ArenaAllocator = .init(l.a);
     defer arena.deinit();
@@ -167,7 +164,7 @@ pub fn setValue(l: *AddressList, id: u64, text: []const u8, why: *Names.Problem)
     if (!mem.probe.write(at, bytes)) return error.Unwritable;
 }
 
-/// Returns their ids, allocated with `a`.
+/// The new ids, allocated with `a`.
 pub fn add(l: *AddressList, a: std.mem.Allocator, entries: []const W.ListEntry, parent: u64, after: u64) Error![]u64 {
     var e: Edit = try .begin(l);
     defer e.end();
@@ -176,14 +173,13 @@ pub fn add(l: *AddressList, a: std.mem.Allocator, entries: []const W.ListEntry, 
     return ids;
 }
 
-/// Adds another list in a group called `label`. Returns the names that were already taken.
+/// Adds another list as a group called `label`. Returns names already taken.
 pub fn merge(l: *AddressList, a: std.mem.Allocator, text: []const u8, label: []const u8) Error![]const []const u8 {
     var arena: std.heap.ArenaAllocator = .init(l.a);
     defer arena.deinit();
     return l.mergeRows(a, (try Tree.parse(arena.allocator(), text)).rows.items, label);
 }
 
-/// As `merge`, with a list's rows.
 pub fn mergeRows(l: *AddressList, a: std.mem.Allocator, from: []const W.ListRow, label: []const u8) Error![]const []const u8 {
     var e: Edit = try .begin(l);
     defer e.end();
@@ -221,7 +217,7 @@ pub fn replace(l: *AddressList, to: []const W.ListRow) Error!void {
     try e.write();
 }
 
-/// One change, from a fresh parse.
+/// One change, to a fresh parse.
 const Edit = struct {
     list: *AddressList,
     arena: *std.heap.ArenaAllocator,
@@ -243,7 +239,7 @@ const Edit = struct {
         e.list.editing.unlock();
     }
 
-    /// The project tells `sync`.
+    /// The project then calls `sync`.
     fn write(e: *Edit) error{OutOfMemory}!void {
         e.list.project.write(path, try e.tree.toText()) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
     }

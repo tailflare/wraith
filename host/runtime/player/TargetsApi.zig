@@ -1,4 +1,3 @@
-//! `Wraith.Targets`: a plugin's view of the game's `Targets`.
 const wraith = @import("wraith");
 const Answers = @import("../game/Answers.zig");
 const Game = @import("../game/Game.zig");
@@ -6,7 +5,7 @@ const Targets = @import("Targets.zig");
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
-/// A plugin's `Game`, as its targets.
+/// Points to the plugin's `Game`.
 pub const Api = opaque {
     pub fn sets(x: *Api) skry.ConstSlice(W.TargetSet) {
         const a = Answers.fresh() catch return .empty;

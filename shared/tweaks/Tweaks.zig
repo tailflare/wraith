@@ -30,7 +30,7 @@ pub fn deinit(x: *Tweaks) void {
     x.arena.deinit();
 }
 
-/// Call each frame, before drawing.
+/// Call before drawing each frame.
 pub fn follow(x: *Tweaks) void {
     const now = x.api.changes();
     if (x.changes == now and !x.stale) return;
@@ -47,12 +47,12 @@ pub fn of(x: *const Tweaks, id: []const u8) ?*const W.TweakInfo {
     return null;
 }
 
-/// Moves `moved` to `at`, in the same group.
+/// Stays in the same group.
 pub fn drop(x: *const Tweaks, moved: *const W.TweakInfo, at: *const W.TweakInfo, after: bool) W.TweakError.Error!void {
     return x.api.move(moved.id.slice(), if (after) next(x.all, moved, at) else at.id.slice());
 }
 
-/// The one after `at` in the same group, skipping `moved`, or empty.
+/// In the same group, skipping `moved`, or empty.
 fn next(all: []const W.TweakInfo, moved: *const W.TweakInfo, at: *const W.TweakInfo) []const u8 {
     var past = false;
     for (all) |*t| {
@@ -62,13 +62,13 @@ fn next(all: []const W.TweakInfo, moved: *const W.TweakInfo, at: *const W.TweakI
     return "";
 }
 
-/// Whether any value differs from its file's.
+/// Differs from its file.
 pub fn isChanged(t: *const W.TweakInfo) bool {
     for (t.values.slice()) |*v| if (!v.isDefault) return true;
     return false;
 }
 
-/// Its shortcut as written, in `a`, or empty.
+/// In `a`, or empty.
 pub fn keyOf(a: std.mem.Allocator, input: W.Input, t: *const W.TweakInfo) []const u8 {
     const key = t.key.get() orelse return "";
     return a.dupe(u8, input.chordText(key)) catch "";
@@ -80,7 +80,7 @@ pub fn has(x: *const Tweaks, path: []const u8) bool {
     return false;
 }
 
-/// Where it's declared in its plugin's file `path`, if it is.
+/// Where `path`, a plugin's file, declares it.
 pub fn placeIn(t: *const W.TweakInfo, path: []const u8) ?*const W.TweakPlace {
     for (t.places.slice()) |*p| if (std.mem.eql(u8, p.file.slice(), path)) return p;
     return null;
@@ -91,7 +91,7 @@ pub fn anyOn(x: *const Tweaks) bool {
     return false;
 }
 
-/// How many are on, less the groups, or failed.
+/// Groups don't count.
 pub fn count(x: *const Tweaks, what: enum { on, failed }) usize {
     var n: usize = 0;
     for (x.all) |*t| n += @intFromBool(switch (what) {
@@ -101,7 +101,7 @@ pub fn count(x: *const Tweaks, what: enum { on, failed }) usize {
     return n;
 }
 
-/// Like `3 on, 1 failed`, or empty if there are none.
+/// Like `3 on, 1 failed`, or empty.
 pub fn says(x: *const Tweaks, a: std.mem.Allocator) []const u8 {
     if (x.all.len == 0) return "";
     const on = x.count(.on);

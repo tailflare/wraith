@@ -4,7 +4,7 @@ namespace Wraith;
 error ListError {
     NotFound,
 
-    /// It isn't like `a.b_c`, or another entry has it.
+    /// Not like `a.b_c`, or already in use.
     InvalidName,
 
     /// The value doesn't fit its type, or the type doesn't exist.
@@ -13,7 +13,7 @@ error ListError {
     /// Moved a group into itself, or something into an entry that isn't a group.
     InvalidPlace,
 
-    /// It isn't anywhere now, or it can't be read or written there.
+    /// It has no address, or can't be read or written there.
     Unreadable,
 
     Failed,
@@ -21,13 +21,13 @@ error ListError {
 
 /// An entry in the player's address list.
 struct ListEntry {
-    /// Doesn't change while it's in the project. Set when it's added.
+    /// Set when added. Never changes while in the project.
     id: u64 = 0,
 
     group: bool = false,
     label: string = "",
 
-    /// Its name after its groups' names, like `health` in `player.health`. Empty for none.
+    /// Added to its groups' names, like `health` in `player.health`. Empty for none.
     name: string = "",
 
     /// Location text, like `[game.exe+0x10]+8`. Empty for a group.
@@ -35,38 +35,35 @@ struct ListEntry {
 
     kind: ValueKind = i32,
 
-    /// How many bytes text and bytes have, or 0 for 32. Numbers have their own.
+    /// Bytes in a text or bytes value, or 0 for 32.
     length: u32 = 0,
 
-    /// Whole numbers are shown as `0x1F`, and typed so.
+    /// Whole numbers are shown and typed like `0x1F`.
     hex: bool = false,
 
-    /// Whether a group is open.
     expanded: bool = true,
 
     /// Numbers are stored big endian.
     bigEndian: bool = false,
 }
 
-/// An entry where it is in the list.
+/// An entry and its place in the list.
 struct ListRow {
     entry: ListEntry,
 
     /// The parent group, or 0.
     parent: u64,
 
-    /// How many groups it's inside.
     depth: u32,
 
     /// Its name in `Addresses`, or for a group the prefix for names inside it. Empty for none.
     fullName: string,
 }
 
-/// What an entry has now.
 struct ListValue {
     address: ?usize,
 
-    /// As its kind is typed.
+    /// Written as its kind is typed.
     text: string,
 
     /// Why it has no address, or empty.
@@ -75,36 +72,35 @@ struct ListValue {
 
 /// The player's saved addresses, in groups. Stored as `addresses.wraith` in the project.
 trait AddressList {
-    /// Every row, with each group followed by its contents.
+    /// Every row. A group's contents follow it.
     fn rows() []const ListRow;
 
-    /// The current value of `id`.
     fn read(id: u64) ListValue;
 
     /// Sets its value. Text shorter than the space gets a 0 at the end.
     fn setValue(id: u64, value: string) ListError!void;
 
-    /// Adds entries to the group `parent` after `after`. 0 means the top, or last. Returns their ids.
+    /// Adds entries to the group `parent` after `after`. 0 is the top level, or last. Returns their ids.
     fn add(entries: []const ListEntry, parent: u64, after: u64) ListError![]const u64;
 
-    /// Adds another list in a group called `label`. Returns names that were already taken, whose new entries lose them.
+    /// Adds another list as a group called `label`. Returns names already taken, which the new entries lose.
     fn merge(text: string, label: string) ListError![]const string;
 
-    /// Has the entry with its id become `entry`, where it is. A group stays one.
+    /// Replaces the entry with its id, in place. A group stays one.
     fn update(entry: ListEntry) ListError!void;
 
     /// Removes entries and their contents.
     fn remove(ids: []const u64) void;
 
-    /// Moves entries to the group `parent` before `before`. 0 means the top, or last. Their contents move too.
+    /// Moves entries and their contents to the group `parent` before `before`. 0 is the top level, or last.
     fn move(ids: []const u64, parent: u64, before: u64) ListError!void;
 
-    /// Replaces everything with `rows`, including ids. Depth says which group a row is in.
+    /// Replaces everything, ids included. Depth says which group a row is in.
     fn replace(rows: []const ListRow) ListError!void;
 
     /// Goes up when `rows` may have changed.
     fn changes() u32;
 
-    /// As `merge`, with a list's rows. Their ids don't matter.
+    /// As `merge`, with rows. Their ids are ignored.
     fn mergeRows(rows: []const ListRow, label: string) ListError![]const string;
 }

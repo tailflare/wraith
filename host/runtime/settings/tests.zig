@@ -1,4 +1,4 @@
-//! Plugins' saved settings: read when declared, changed by them and the player, heard, bound and saved.
+//! Saved settings: read when declared, changed by plugins and the player, heard, bound and saved.
 
 const std = @import("std");
 const testing = std.testing;
@@ -13,7 +13,7 @@ const W = wraith.Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 const skry = wraith.skry;
 
-/// As `example_skry` has them.
+/// Must match `example_skry`.
 const Look = extern struct { scale: f32, sides: i32, place: i32, title: skry.String, tags: skry.Slice(u16), fast: bool };
 const Keys = extern struct { hide: skry.ConstSlice(Ui.Chord), next: skry.ConstSlice(Ui.Chord) };
 const Corner = extern struct { mine: skry.Opt(i32), other: skry.Opt(i32), size: skry.Opt(f32), on: skry.Opt(bool) };
@@ -109,7 +109,7 @@ test "as they're declared, then as they're changed, for this game or all, and ba
         try testing.expectEqual(0, keys.next.slice().len);
     }
 
-    // Within its range, whole, and only of its kind
+    // Clamped to its range, rounded, and only of its kind
     try t.set("Example.Look", "scale", .{ .number = 9 });
     try t.set("Example.Look", "sides", .{ .number = 1 });
     try testing.expectError(error.Invalid, t.set("Example.Look", "scale", .{ .toggle = true }));
@@ -121,7 +121,7 @@ test "as they're declared, then as they're changed, for this game or all, and ba
     try testing.expectEqual(3, now.scale);
     try testing.expectEqual(3, now.sides);
 
-    // From its own code, where only differences are saved
+    // From the plugin's own code, which saves only differences
     now.title = .from("shot.png");
     now.tags = .empty;
     t.look().set(now);
@@ -161,7 +161,7 @@ test "as they're declared, then as they're changed, for this game or all, and ba
     defer testing.allocator.free(game);
     try testing.expectEqualStrings("{\n  \"settings\": {\n    \"example.first\": {\n      \"values\": {\n        \"Example.Look\": {\n          \"sides\": 3\n        }\n      }\n    }\n  }\n}", game);
 
-    // The game's value is kept when switching to global, and returns when switching back
+    // Switching to global keeps the game's value for switching back
     try t.h.plugins[0].settings.setScope(named("Example.Look", "sides"), .global).check();
     try testing.expectEqual(4, t.look().get().sides);
     try t.set("Example.Look", "sides", .{ .number = 5 });
@@ -209,7 +209,7 @@ test "as they're shown" {
     try testing.expectEqualStrings("example.first", look.plugin.slice());
     try testing.expectEqualStrings("Look", look.label.slice());
     try testing.expectEqualStrings("Shortcuts", groups.slice()[2].label.slice());
-    // A list can't be shown, and one is hidden
+    // A list can't be shown, and another is hidden
     const all = look.settings.slice();
     try testing.expectEqual(4, all.len);
     try testing.expectEqualStrings("How big.", all[0].help.slice());
@@ -261,7 +261,7 @@ test "a number or toggle that can be null says so, and what it is once it isn't"
         try testing.expectEqualStrings("Any", all[2].nothing.slice());
         try testing.expectEqual(4, all[2].start.get().?.get().?.number);
         try testing.expect(!all[3].start.get().?.get().?.toggle);
-        // A choice has its own
+        // A choice has its own value for none
         try testing.expect(all[0].start.get() == null);
     }
     try t.set("Example.Corner", "size", .{ .number = 0 });
@@ -310,7 +310,6 @@ test "changes are heard by who asked, its own plugin or one that depends on it, 
     try t.init();
     defer t.deinit();
     try t.h.plugins[1].declare(io, t.path, &.{&t.h.plugins[0].settings});
-    // Each has its own, the second its own first
     try testing.expect(t.look().self != t.setting(Look, 1, "Example.Look").self);
     var first: Hearing = .{};
     var any: Hearing = .{};
@@ -319,7 +318,7 @@ test "changes are heard by who asked, its own plugin or one that depends on it, 
     try testing.expect(t.h.plugins[1].settings.changed(.init(&any, Hearing.any)).table != null);
     try t.set("Example.Look", "scale", .{ .number = 2 });
     try first.wait(2);
-    // Two before it's heard the first are heard as one
+    // Two quick changes are heard as one
     try any.waitTimes(1);
     on.drop();
     const times = first.times.load(.acquire);
@@ -372,13 +371,13 @@ test "one that's disabled has its default, says why, and is as it was after" {
     const all = groups.slice()[1].settings.slice();
     try testing.expectEqualStrings("Still.", all[0].disabled.slice());
     try testing.expectEqual(0, all[1].disabled.len);
-    // Saved for once it can be used
+    // Saved for when it works again
     try t.set("Example.Look", "scale", .{ .number = 3 });
     second.drop();
     try testing.expectEqual(1.5, t.look().get().scale);
     first.drop();
     try testing.expectEqual(3, t.look().get().scale);
-    // One that isn't there yet
+    // A setting that doesn't exist yet
     const later = t.h.plugins[1].settings.disable(named("Example.Look", "nothing"), "No.");
     try testing.expect(later.table != null);
     later.drop();

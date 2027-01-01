@@ -1,4 +1,4 @@
-//! Edits a declaration by where it starts, or adds one to a namespace or file.
+//! Edits a declaration found by where it starts, or adds one.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -16,11 +16,11 @@ pub const Change = union(enum) {
     remove,
 };
 
-/// Declarations beside each other, and the full name of what they're in.
+/// Sibling declarations, and the full name around them.
 const Scope = struct { items: []const Ast.Item, outer: []const u8 };
 const Found = struct { item: *const Ast.Item, scope: Scope };
 
-/// What's directly in the namespace at `start`, or in the file.
+/// Declarations directly in the namespace at `start`, or the file.
 pub fn inside(t: *Text, start: ?u32) Error![]const W.SyntaxPart {
     const ast = try t.parse(t.source);
     const in, _ = try scopeOf(t, ast.items, start);
@@ -61,7 +61,7 @@ pub fn edit(t: *Text, start: u32, change: Change) Error!W.SyntaxEdit {
     return out;
 }
 
-/// Adds `declaration` to the namespace at `start`, or to the file. Values go before code.
+/// Adds to the namespace at `start`, or the file. Values go before code.
 pub fn add(t: *Text, start: ?u32, declaration: []const u8) Error!W.SyntaxEdit {
     const written = trimmed(declaration);
     const alone = t.parse(written) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidValue;
@@ -103,14 +103,14 @@ fn place(t: *Text, items: []const Ast.Item, holder: ?*const Ast.Item, written: [
     return t.putting(span, try t.print("{s}{s}{s}\n{s}", .{ if (items.len > 0) "\n\n" else "\n", margin, try indented(t, written, margin), outer }));
 }
 
-/// Past `at` and a comment after it on its line.
+/// The end of a comment after `at` on its line.
 fn pastNote(source: []const u8, at: u32) u32 {
     const line = source[at .. std.mem.findScalarPos(u8, source, at, '\n') orelse source.len];
     const rest = std.mem.trim(u8, line, " \t\r");
     return if (std.mem.startsWith(u8, rest, "//")) at + @as(u32, @intCast(std.mem.trimEnd(u8, line, " \t\r").len)) else at;
 }
 
-/// With `margin` before each line but the first.
+/// Adds `margin` to every line but the first.
 fn indented(t: *Text, text: []const u8, margin: []const u8) error{OutOfMemory}![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -164,13 +164,13 @@ fn remove(t: *Text, item: *const Ast.Item) Error!W.SyntaxEdit {
     return t.putting(span, "");
 }
 
-/// What the text is with `e` made.
+/// The text with `e` made, parsed.
 fn after(t: *Text, e: W.SyntaxEdit) Error!Ast {
     const text = try std.mem.concat(t.a, u8, &.{ t.source[0..e.start], e.text.slice(), t.source[e.end..] });
     return t.parse(text) catch |err| if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidValue;
 }
 
-/// The one at `start`'s, with it if it has braces, or the file's.
+/// The scope in the namespace at `start`, or the file. With the namespace itself if it has braces.
 fn scopeOf(t: *Text, items: []const Ast.Item, start: ?u32) Error!struct { Scope, ?*const Ast.Item } {
     const file: Scope = .{ .items = items, .outer = "" };
     const at = start orelse {
@@ -208,7 +208,7 @@ fn find(t: *const Text, in: Scope, start: u32) error{OutOfMemory}!?Found {
     return null;
 }
 
-/// It's `namespace X;`, for the rest of the file.
+/// True for `namespace X;`.
 fn isRest(item: *const Ast.Item) bool {
     return item.kind == .namespace and item.kind.namespace.items == null;
 }
@@ -224,7 +224,7 @@ fn kindOf(item: *const Ast.Item) W.SyntaxKind {
     };
 }
 
-/// The last word of it.
+/// The last part of its name.
 fn nameOf(item: *const Ast.Item) ?[]const u8 {
     return switch (item.kind) {
         .use, .targets, .define, .code => null,
@@ -249,7 +249,7 @@ fn countAll(items: []const Ast.Item) usize {
     return n;
 }
 
-/// How many are in it.
+/// Counts nested ones too.
 fn countOf(item: *const Ast.Item) usize {
     return switch (item.kind) {
         .namespace => |x| countAll(x.items orelse &.{}),

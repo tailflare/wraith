@@ -28,28 +28,26 @@ const Error = W.TweakError.Error;
 game: *Game,
 things: *Things,
 
-/// The plugin its tweaks are of.
 plugin: []const u8,
 
-/// What its code sees, its plugin's.
+/// Its plugin's library.
 checked: ?PluginSkry.Checked.Seen = null,
 
 arena: std.heap.ArenaAllocator,
 
-/// The plugin's objects for its handles.
 handles: ByType.ByType(PluginTweaks, Handle) = .{},
 
-/// Any type's, as every one has the same table.
+/// Stands for any type, as they share one table.
 const Switch = W.TweakSwitch(Skry.AnyValue);
 
-/// What a `TweakSwitch`'s data pointer is.
+/// Behind a `TweakSwitch`.
 pub const Handle = struct {
     of: *PluginTweaks,
 
-    /// As in `Definition`.
+    /// Like in `Definition`.
     id: []const u8,
 
-    /// Its struct's, in full.
+    /// Its struct's full name.
     name: []const u8,
 
     type: Unit.TypeId,
@@ -73,7 +71,7 @@ pub const Handle = struct {
 
     const table: Switch.Table = .{ .attach = attachOne, .setChoices = choicesOf };
 
-    /// For what can't be had.
+    /// For types that can't be used.
     const nothing: Switch.Table = .{ .attach = attachNone, .setChoices = choicesOfNone };
 
     fn attachNone(_: ?*anyopaque, _: Attachment.Typed) callconv(.c) Skry.Owned {
@@ -100,7 +98,7 @@ pub const Handle = struct {
         h.of.tweaks().setChoices(h.id, name, choices) catch h.of.say("out of memory for {s}'s choices", .{h.id});
     }
 
-    /// Its values as the player has them, in `a`.
+    /// The player's values, in `a`.
     pub fn values(h: *Handle, a: std.mem.Allocator) !*const Skry.AnyValue {
         const checked = &h.of.checked.?;
         const made = try dyn.fill.make(a, checked.unit, checked.variant, h.type);
@@ -109,7 +107,7 @@ pub const Handle = struct {
     }
 };
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call once none of its plugin's code runs, before it unloads.
 pub fn deinit(p: *PluginTweaks) void {
     const a = p.game.a;
     var it = p.handles.all.valueIterator();
@@ -126,7 +124,6 @@ pub fn say(p: *PluginTweaks, comptime fmt: []const u8, args: anytype) void {
     p.game.log.print(.err, p.game.owner.id, fmt, args);
 }
 
-/// Uses `code` for the tweak `id` until the result is dropped.
 fn attached(p: *PluginTweaks, id: []const u8, code: Attachment.Code) Skry.Owned {
     return Attachment.create(p.things, p.tweaks(), id, code) catch |err| {
         if (err == error.OutOfMemory) p.say("out of memory to attach to {s}", .{id});
@@ -189,7 +186,6 @@ pub fn setAtLaunch(p: *PluginTweaks, id: []const u8, on: bool) W.TweakError {
     return .from(p.said(id, "", p.tweaks().setAtLaunch(id, on), "has no switch, so it can't be on"));
 }
 
-/// What it turned on goes off.
 pub fn close(p: *PluginTweaks) void {
     p.tweaks().turnOffBy(p);
 }
@@ -202,7 +198,7 @@ pub fn changes(p: *PluginTweaks) u32 {
     return p.tweaks().changesNow();
 }
 
-/// Its error, explained.
+/// Explains its error.
 fn said(p: *PluginTweaks, id: []const u8, name: []const u8, result: Tweaks.Error!void, comptime wrong: []const u8) Error!void {
     const runtime = p.game.runtime;
     result catch |err| return switch (err) {

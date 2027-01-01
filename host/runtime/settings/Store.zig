@@ -22,10 +22,9 @@ a: std.mem.Allocator,
 
 log: *Log,
 
-/// Has the bindings that follow keys.
+/// Updates bindings that follow these keys.
 input: *Input,
 
-/// Where they're saved.
 chosen: *Chosen,
 
 /// Guards everything below. Never calls anything while held.
@@ -35,21 +34,20 @@ lock: os.sync.Mutex = .{},
 all: std.ArrayList(*Entry) = .empty,
 watches: Things.Watches(PluginSettings.Heard) = .{},
 
-/// Settings plugins say don't work here, the newest last.
+/// Settings that don't work here, by plugins, newest last.
 disabled: std.ArrayList(*Disabled) = .empty,
 
-/// One plugin's.
 pub const Entry = struct {
     declared: *Declared,
 };
 
-/// A `[]Chord` one, good while its plugin is.
+/// A `[]Chord` setting, valid while its plugin is loaded.
 pub const Key = struct {
     group: *const Declared.Group,
     field: *const Declared.Field,
 };
 
-/// Once no plugin's left.
+/// Call once no plugin is left.
 pub fn deinit(s: *Store) void {
     std.debug.assert(s.all.items.len == 0);
     s.all.deinit(s.a);
@@ -57,12 +55,12 @@ pub fn deinit(s: *Store) void {
     s.disabled.deinit(s.a);
 }
 
-/// One plugin's word that a setting doesn't work in this game.
+/// A plugin's claim that a setting doesn't work in this game.
 const Disabled = struct {
     thing: Things.Thing,
     store: *Store,
 
-    /// Has its text.
+    /// Holds its text.
     arena: std.heap.ArenaAllocator,
     name: W.SettingName,
     why: []const u8,
@@ -95,7 +93,7 @@ const Disabled = struct {
     }
 };
 
-/// Until it's dropped.
+/// Lasts until the result is dropped.
 pub fn disable(s: *Store, things: *Things, name: W.SettingName, why: []const u8) error{ OutOfMemory, Closing }!*Disabled {
     const d = try s.a.create(Disabled);
     d.* = .{ .thing = .{ .things = things, .end = Disabled.end, .destroy = Disabled.destroy }, .store = s, .arena = .init(s.a), .name = undefined, .why = "" };
@@ -115,7 +113,7 @@ pub fn disable(s: *Store, things: *Things, name: W.SettingName, why: []const u8)
     return d;
 }
 
-/// The newest reason `plugin`'s setting can't be used. Under the lock.
+/// The newest reason the setting is disabled. Call with the lock held.
 fn whyNot(s: *const Store, plugin: []const u8, group: []const u8, setting: []const u8) ?[]const u8 {
     var i = s.disabled.items.len;
     while (i > 0) {
@@ -126,7 +124,7 @@ fn whyNot(s: *const Store, plugin: []const u8, group: []const u8, setting: []con
     return null;
 }
 
-/// Its value again, as whether it's disabled changed. Its group, if it's loaded. Under the lock.
+/// Call when it's disabled or enabled, with the lock held. Returns its group, if loaded.
 fn redo(s: *Store, name: W.SettingName) ?*Declared.Group {
     const e = s.entryOf(name.plugin.slice()) orelse return null;
     const g = e.declared.group(name.group.slice()) orelse return null;
@@ -136,7 +134,7 @@ fn redo(s: *Store, name: W.SettingName) ?*Declared.Group {
     return g;
 }
 
-/// Adds a plugin with its saved settings. Takes over `declared`.
+/// Adds a plugin with its saved settings. Takes ownership of `declared`.
 pub fn add(s: *Store, declared: *Declared) error{OutOfMemory}!*Entry {
     errdefer declared.destroy();
     try s.load(declared);
@@ -173,7 +171,7 @@ pub fn remove(s: *Store, e: *Entry) void {
     s.told(null);
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn entryOf(s: *Store, plugin: []const u8) ?*Entry {
     for (s.all.items) |e| if (std.mem.eql(u8, e.declared.id, plugin)) return e;
     return null;
@@ -185,7 +183,7 @@ pub const Change = union(enum) { value: W.SettingValue, reset, scope: Scope };
 
 pub const Error = error{ OutOfMemory, NotFound, Invalid };
 
-/// One setting, as anyone may.
+/// For any editor.
 pub fn change(s: *Store, at: W.SettingName, to: Change) Error!void {
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
@@ -211,7 +209,7 @@ pub fn change(s: *Store, at: W.SettingName, to: Change) Error!void {
     s.changed(g);
 }
 
-/// All of `g` that differs from how it is, from its plugin's own code.
+/// Saves each field of `g` that differs from now. For the plugin's own code.
 pub fn set(s: *Store, e: *Entry, g: *Declared.Group, to: dyn.Value) Error!void {
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
@@ -233,7 +231,7 @@ pub fn set(s: *Store, e: *Entry, g: *Declared.Group, to: dyn.Value) Error!void {
     s.changed(g);
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn put(s: *Store, e: *Entry, g: *const Declared.Group, f: *Declared.Field, text: ?[]const u8) error{OutOfMemory}!void {
     const game = f.scope() == .game;
     try f.put(game, text);
@@ -245,19 +243,18 @@ fn changed(s: *Store, g: *const Declared.Group) void {
     s.told(g);
 }
 
-/// Notifies listeners of `g`, or every listener for null, when plugins are added or removed.
+/// Calls listeners of `g`, or with null all of them, as plugins come and go.
 fn told(s: *Store, g: ?*const Declared.Group) void {
     s.watches.tell(g, PluginSettings.Heard.isOf);
 }
 
-/// The keys it is now, in `a`.
+/// Its current keys, in `a`.
 pub fn keysOf(s: *Store, a: std.mem.Allocator, k: Key) error{OutOfMemory}![]const lib.Chord {
     s.lock.lock();
     defer s.lock.unlock();
     return Declared.keysOf(a, k.group, k.field);
 }
 
-/// Reads the saved values for `d`.
 fn load(s: *Store, d: *Declared) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(s.a);
     defer arena.deinit();
@@ -274,7 +271,7 @@ fn load(s: *Store, d: *Declared) error{OutOfMemory}!void {
     }
 }
 
-/// Every plugin's, as they're shown, in `a`.
+/// Every plugin's, for showing, in `a`.
 pub fn list(s: *Store, a: std.mem.Allocator) error{OutOfMemory}![]W.SettingGroup {
     var out: std.ArrayList(W.SettingGroup) = .empty;
     s.lock.lock();

@@ -1,5 +1,3 @@
-//! Reads and writes an address list entry's value, by its kind.
-
 const std = @import("std");
 const mem = @import("host_mem");
 const W = @import("wraith").Wraith;
@@ -19,7 +17,7 @@ fn inHex(e: Entry) bool {
     };
 }
 
-/// Shows `raw` as text, allocated with `a`. Strings stop at their 0.
+/// `raw` as text, in `a`. Strings end at the first 0.
 pub fn show(a: std.mem.Allocator, e: Entry, raw: []const u8) error{OutOfMemory}![]const u8 {
     var room: [8]u8 = undefined;
     const bytes = values.turned(e.kind, e.bigEndian, raw, &room);
@@ -40,7 +38,6 @@ pub fn show(a: std.mem.Allocator, e: Entry, raw: []const u8) error{OutOfMemory}!
     return values.format(e.kind, seen, try a.alloc(u8, @max(512, bytes.len * 3)));
 }
 
-/// Parses `text` into bytes, allocated with `a`.
 pub fn read(a: std.mem.Allocator, e: Entry, text: []const u8) Error![]const u8 {
     const t = std.mem.trim(u8, text, " \t");
     if (values.sizeOf(e.kind)) |size| {
@@ -72,7 +69,7 @@ fn number(kind: values.Kind, text: []const u8) Error!f64 {
 
 fn whole(e: Entry, text: []const u8) Error!i128 {
     var buf: [32]u8 = undefined;
-    // Values shown as hex are also typed as hex, with or without `0x`
+    // Shown as hex means typed as hex, even without `0x`
     const plain = e.hex and !std.mem.startsWith(u8, text, "0x") and !std.mem.startsWith(u8, text, "-");
     const said = if (plain) std.fmt.bufPrint(&buf, "0x{s}", .{text}) catch return error.InvalidValue else text;
     return (values.parseOperand(e.kind, said) catch return error.InvalidValue).int;

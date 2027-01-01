@@ -1,4 +1,4 @@
-//! Families of games from `targets`, and which game this is: the player's pick, or the detected one. Any thread.
+//! Families of games, and which game this is: the player's pick, or the detected one. Any thread.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -20,19 +20,18 @@ project: *Project,
 chosen: *Chosen,
 log: *Log,
 
-/// The running game. Set before anything is looked up, and its data outlasts this.
+/// Set before any lookup. Its data must outlive this.
 here: games.Here = .{},
 
-/// Goes up when anything else here changes.
 changes: atomic.Value(u32) = .init(1),
 
-/// Told after that, with no lock held.
+/// Called after a change, without the lock.
 listener: ?Listener = null,
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// Each plugin's, till it's withdrawn.
+/// From plugins, until withdrawn.
 offered: std.ArrayList([]const games.Set) = .empty,
 
 now: Found,
@@ -53,16 +52,15 @@ const Found = struct {
 const Set = struct {
     name: []const u8,
 
-    /// The games on this platform.
     tags: []const []const u8,
 
     current: ?[]const u8,
     found: ?[]const u8,
 
-    /// It's in the project, so list it even if it's not for this game.
+    /// In the project, so listed even if it's not for this game.
     in_project: bool,
 
-    /// What `current`'s `Packed` says.
+    /// Its `Packed` attribute.
     packed_until: ?[]const u8,
 
     fn same(x: Set, y: Set) bool {
@@ -85,7 +83,7 @@ pub fn deinit(t: *Targets) void {
     t.now.arena.deinit();
 }
 
-/// A plugin's, used till they're withdrawn.
+/// Adds a plugin's families. `sets` must last until `withdraw`.
 pub fn offer(t: *Targets, sets: []const games.Set) error{OutOfMemory}!void {
     if (sets.len == 0) return;
     {
@@ -96,7 +94,7 @@ pub fn offer(t: *Targets, sets: []const games.Set) error{OutOfMemory}!void {
     t.find();
 }
 
-/// Those `offer` was given, before they're freed.
+/// Call before freeing the families given to `offer`.
 pub fn withdraw(t: *Targets, sets: []const games.Set) void {
     if (sets.len == 0) return;
     {
@@ -110,7 +108,6 @@ pub fn withdraw(t: *Targets, sets: []const games.Set) void {
     t.find();
 }
 
-/// Removes plugins and their families.
 pub fn forget(t: *Targets) void {
     t.listener = null;
     t.lock.lock();
@@ -118,13 +115,13 @@ pub fn forget(t: *Targets) void {
     t.offered.clearRetainingCapacity();
 }
 
-/// Call when the project's `file` changed, or with null if all of it or a choice did.
+/// Null if every file changed, or the player's choice.
 pub fn changed(t: *Targets, file: ?[]const u8) void {
     if (file) |f| if (!hasSkry(f)) return;
     t.find();
 }
 
-/// When this game's packed code is there, as `games.Tag` has it, in `a`. Any other counts over `auto`.
+/// When this game's code is unpacked, like in `games.Tag`, in `a`. Any other value wins over `auto`.
 pub fn packedUntil(t: *Targets, a: Allocator) error{OutOfMemory}!?[]const u8 {
     t.lock.lock();
     defer t.lock.unlock();
@@ -139,7 +136,6 @@ fn hasSkry(file: []const u8) bool {
     return std.mem.endsWith(u8, file, ".skry") or std.mem.endsWith(u8, file, ".wrs");
 }
 
-/// Updates the families, and tells listeners if any changed.
 fn find(t: *Targets) void {
     const moved = t.read() catch blk: {
         t.say("out of memory for the families of games", .{});
@@ -208,9 +204,9 @@ fn of(t: *const Targets, a: Allocator, set: games.Set, picked: ?[]const u8, in_p
         found_tag = tag;
         found_by = by;
     }
-    // Two as good are for the player
+    // The player picks between equal matches
     if (several) found = null;
-    // One that names nothing is this game's, but not one naming another
+    // A lone tag that names no game is this one
     if (found == null and tags.items.len == 1 and last.?.namesNothing()) found = tags.items[0];
     const pick_ = if (picked) |p| named(tags.items, p) else null;
     return .{ .name = try a.dupe(u8, set.name), .tags = tags.items, .found = found, .current = pick_ orelse found, .in_project = in_project, .packed_until = if (picked_tag orelse if (found != null) found_tag else null) |tag| if (tag.packed_until) |until| try a.dupe(u8, until) else null else null };
@@ -221,7 +217,6 @@ fn named(tags: []const []const u8, name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The player's choices, or none if they can't be read.
 fn picksIn(t: *Targets, a: Allocator) error{OutOfMemory}!Picks {
     const text = try t.chosen.read(a, .games) orelse return .{};
     return std.json.parseFromSliceLeaky(Picks, a, text, .{}) catch |err| {
@@ -231,18 +226,18 @@ fn picksIn(t: *Targets, a: Allocator) error{OutOfMemory}!Picks {
     };
 }
 
-/// Chooses `tag` in family `set`, or with null goes back to the detected one.
+/// Null goes back to the detected game.
 pub fn pick(t: *Targets, set: []const u8, tag: ?[]const u8) error{OutOfMemory}!void {
     var arena: std.heap.ArenaAllocator = .init(t.a);
     defer arena.deinit();
     const a = arena.allocator();
     var picks = try t.picksIn(a);
     if (tag) |x| try picks.map.put(a, set, x) else _ = picks.map.orderedRemove(set);
-    // It says it's changed, which is when they're read
+    // Writing reports the change, which reads it again
     return t.chosen.write(.games, if (picks.map.count() == 0) null else try std.json.Stringify.valueAlloc(a, picks, .{}));
 }
 
-/// The project's families and the ones this game is in, allocated with `a`.
+/// The project's families and the ones this game is in, in `a`.
 pub fn list(t: *Targets, a: Allocator) error{OutOfMemory}![]W.TargetSet {
     t.lock.lock();
     defer t.lock.unlock();
@@ -261,7 +256,6 @@ pub fn list(t: *Targets, a: Allocator) error{OutOfMemory}![]W.TargetSet {
     return out.items;
 }
 
-/// This game's tag in the family `set`, allocated with `a`. Null if unknown.
 pub fn current(t: *Targets, a: Allocator, set: []const u8) error{OutOfMemory}!?[]const u8 {
     t.lock.lock();
     defer t.lock.unlock();
@@ -273,7 +267,7 @@ fn currentIn(t: *const Targets, set: []const u8) ?[]const u8 {
     return null;
 }
 
-/// A number for which game this is in each of `sets`. Null if it isn't in one of them.
+/// A hash of this game's tag in each of `sets`. Null if one has none.
 pub fn mark(t: *Targets, sets: []const games.Set) ?u64 {
     t.lock.lock();
     defer t.lock.unlock();
@@ -285,11 +279,9 @@ pub fn mark(t: *Targets, sets: []const games.Set) ?u64 {
     return h.final();
 }
 
-/// Which variant of a unit is for this game.
 pub const Variant = union(enum) {
     of: usize,
 
-    /// The family it has no game of here.
     unknown: []const u8,
 };
 
@@ -327,7 +319,7 @@ const tests = struct {
         try h.player.project.write("a.skry", try std.fmt.allocPrint(a, "targets Trails {{ [Exes(\"kai.exe\")] Kai: {s}, [Exes(\"Kuro.exe\")] Kuro: {s}, Cs2: {s} }}", .{ arch, arch, other }));
         var sets = try t.list(a);
         try testing.expectEqual(1, sets.len);
-        // One for another platform doesn't count
+        // Without other platforms' tags
         try testing.expectEqual(2, sets[0].tags.len);
         try testing.expectEqualStrings("Kuro", sets[0].current.slice());
 
@@ -343,7 +335,7 @@ const tests = struct {
         try testing.expectEqualStrings("Kuro", sets[0].found.slice());
         try testing.expectEqual(1, heard);
         try testing.expectEqual(1, (try h.player.project.list(a, "", "")).len);
-        // A change to what isn't about them
+        // An unrelated file changed
         try h.player.project.write("a.txt", "x");
         try testing.expectEqual(1, heard);
 
@@ -351,7 +343,7 @@ const tests = struct {
         try testing.expectEqualStrings("Kuro", (try t.current(a, "Trails")).?);
         try testing.expectEqual(null, try h.player.chosen.read(a, .games));
 
-        // If two match without saying which, the player has to choose
+        // The player picks between two matches
         try h.player.project.write("b.wrs", "targets Two { A, B }\ntargets One { Only }\ntargets Far { [Exes(\"far.exe\")] There }");
         try testing.expectEqual(null, try t.current(a, "Two"));
         try testing.expectEqualStrings("Only", (try t.current(a, "One")).?);

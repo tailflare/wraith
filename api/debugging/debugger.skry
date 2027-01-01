@@ -5,7 +5,7 @@ error DebuggerError {
     /// The address isn't code, or has no breakpoint.
     InvalidAddress,
 
-    /// A hook or patch is there. One of the `hardware` kind can be.
+    /// A hook or patch is there. `hardware` still works.
     AlreadyPatched,
 
     /// All four hardware breakpoints are in use.
@@ -20,9 +20,8 @@ error DebuggerError {
     Failed,
 }
 
-/// The kind of breakpoint.
 enum BreakpointKind {
-    /// An `int3` over the instruction, which `live` reads leave out. There can be any number.
+    /// An `int3` over the instruction, left out of `live` reads. No limit.
     software,
 
     /// One of the CPU's four, shared with watches. Doesn't change any code.
@@ -31,7 +30,7 @@ enum BreakpointKind {
 
 /// What a breakpoint or step stops.
 enum StopMode {
-    /// Nothing: it only counts.
+    /// Only counts.
     none,
 
     thread,
@@ -47,7 +46,7 @@ struct BreakpointOptions {
     /// Stops on every nth hit.
     every: u32 = 1,
 
-    /// Off, it keeps its place in the list and does nothing.
+    /// When off, it stays listed but does nothing.
     on: bool = true,
 }
 
@@ -59,29 +58,29 @@ struct Breakpoint {
     options: BreakpointOptions,
     hits: u64,
 
-    /// The id of the plugin that put it there.
+    /// The id of the plugin that set it.
     plugin: string,
 }
 
 enum StopReason { breakpoint, step, crash }
 
 struct StoppedThread {
-    /// New each time one stops.
+    /// New for each stop.
     id: u32,
 
     thread: u32,
 
-    /// As the game calls it, `Main` for its first, else empty.
+    /// The game's name for it, `Main` for its first, or empty.
     name: string,
 
     reason: StopReason,
 
-    /// The breakpoint's id, if that's the reason.
+    /// The breakpoint's id, if one stopped it.
     breakpoint: u32,
 
     mode: StopMode,
 
-    /// Where it is, and as `setCpu` has changed it.
+    /// With any changes from `setCpu`.
     cpu: Cpu,
 
     milliseconds: u64,
@@ -108,40 +107,38 @@ enum ResumeHow {
     /// Until it reaches an address.
     to,
 
-    /// Skips the current instruction.
     skip,
 
-    /// For a crash: continue as if it wasn't stopped, so it's reported.
+    /// For a crash: continue as if never stopped, so it's reported.
     crash,
 }
 
-/// A thread of the game's process.
 struct ThreadInfo {
     id: u32,
 
-    /// As the game calls it, `Main` for its first, else empty.
+    /// The game's name for it, `Main` for its first, or empty.
     name: string,
 
-    /// The code it started in, or 0 if that can't be told.
+    /// The code it started in, or 0 if unknown.
     start: usize,
 
-    /// It's Wraith's, so it can't be stopped.
+    /// Wraith's own, so it can't be stopped.
     wraiths: bool,
 
     /// CPU time used, in nanoseconds.
     cpu: u64,
 
-    /// How long it's been in this state.
+    /// Time in this state.
     milliseconds: u64,
 
     priority: i32,
 
-    /// By `hold`.
+    /// Paused by `hold`.
     held: bool,
 }
 
 enum TaskState {
-    /// For a thread to run it.
+    /// Waiting for a thread.
     ready,
 
     running,
@@ -154,7 +151,7 @@ enum TaskState {
 
 /// A task from Wraith or a plugin.
 struct TaskInfo {
-    /// New for each.
+    /// Unique.
     id: u64,
 
     /// The plugin's id, or empty for Wraith's own.
@@ -163,7 +160,7 @@ struct TaskInfo {
     /// The `Scope` it was started in, or empty.
     scope: string,
 
-    /// The code that started it, or that it runs. 0 if that can't be told.
+    /// The code that started it, or that it runs. 0 if unknown.
     from: usize,
 
     state: TaskState,
@@ -171,23 +168,23 @@ struct TaskInfo {
     /// The thread it's on, or 0.
     thread: u32,
 
-    /// It's been asked to stop.
+    /// Asked to stop.
     cancelled: bool,
 
-    /// Time in this state, and time since it started until it finished, in nanoseconds.
+    /// Time in this state, and from start to finish, in nanoseconds.
     since: u64,
 
     age: u64,
 }
 
-/// Breakpoints, stopped threads and the rest of the process, shared by all plugins. Threads only stay stopped while `stopped` is called every two seconds.
+/// Breakpoints, stopped threads and the rest of the process, for all plugins. Threads only stay stopped while `stopped` is called every two seconds.
 trait Debugger {
     /// Adds a breakpoint at `address`, or changes the one there.
     fn set(address: usize, options: BreakpointOptions) DebuggerError!void;
 
     fn remove(address: usize) void;
 
-    /// By address.
+    /// Sorted by address.
     fn breakpoints() []const Breakpoint;
 
     /// Stopped threads, oldest first. Unhandled crashes stop here too instead of being reported.
@@ -201,7 +198,7 @@ trait Debugger {
     /// Changes a stopped thread's registers for when it resumes. Set the instruction pointer to move it.
     fn setCpu(id: u32, cpu: *const Cpu) DebuggerError!void;
 
-    /// Every thread, the first one first.
+    /// Every thread, the game's first at the start.
     fn threads() []const ThreadInfo;
 
     /// The thread's call stack, innermost first. Holds the thread briefly. Empty if it's gone or is this one.
@@ -210,7 +207,7 @@ trait Debugger {
     /// A thread's registers. Null if it's gone or is this one.
     fn registers(thread: u32) ?Cpu;
 
-    /// Pauses a thread until released or this plugin unloads. Others waiting on it will pause too.
+    /// Pauses a thread until released or this plugin unloads. Threads waiting on it pause too.
     fn hold(thread: u32, on: bool) DebuggerError!void;
 
     /// Running tasks, then the last 64 that finished. Leaves out hook tasks that only ran on a game thread.
@@ -219,6 +216,5 @@ trait Debugger {
     /// Like `callStack`, for a waiting task. A running task uses its thread's.
     fn taskStack(id: u64) []const usize;
 
-    /// Cancels a task.
     fn cancelTask(id: u64) void;
 }

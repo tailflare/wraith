@@ -18,27 +18,26 @@ a: std.mem.Allocator,
 fibers: *Fibers,
 log: *Log,
 
-/// For what follows.
+/// Guards the fields below.
 lock: os.sync.Mutex = .{},
 
-/// By path.
+/// Sorted by path.
 all: std.ArrayList(File) = .empty,
 
-/// Goes up with each change.
 changes: atomic.Value(u32) = .init(1),
 
 /// Where it's saved, and the game's title. Null until `begin`, then never changes.
 folder: ?[]const u8 = null,
 title: ?[]const u8 = null,
 
-/// Told after each change with no lock held, of the file's path, or null for all of them.
+/// Called after each change, without the lock. A null path means every file.
 listeners: [3]?Listener = @splat(null),
 
 pub const Listener = struct {
     ctx: *anyopaque,
     changed: *const fn (ctx: *anyopaque, path: ?[]const u8) void,
 
-    /// Told first of each file that was removed, or replaced with another.
+    /// Called first, for each removed or replaced file.
     left: ?*const fn (ctx: *anyopaque, path: []const u8) void = null,
 };
 
@@ -56,7 +55,6 @@ fn free(p: *Project, these: []const File) void {
     }
 }
 
-/// Loads the project saved in `folder`, for the game `title`.
 pub fn begin(p: *Project, folder: []const u8, title: []const u8) error{OutOfMemory}!void {
     p.title = try p.a.dupe(u8, title);
     p.folder = try p.a.dupe(u8, folder);
@@ -69,7 +67,6 @@ pub fn begin(p: *Project, folder: []const u8, title: []const u8) error{OutOfMemo
     if (saved.len > 0) p.replace(saved) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else unreachable;
 }
 
-/// The contents of `path`, allocated with `a`.
 pub fn read(p: *Project, a: std.mem.Allocator, path: []const u8) error{ OutOfMemory, NotFound }![]u8 {
     p.lock.lock();
     defer p.lock.unlock();
@@ -86,7 +83,6 @@ pub fn write(p: *Project, path: []const u8, data: []const u8) error{ OutOfMemory
     return p.put(path, data, false);
 }
 
-/// Adds to the end, or creates it.
 pub fn append(p: *Project, path: []const u8, data: []const u8) error{ OutOfMemory, InvalidPath }!void {
     return p.put(path, data, true);
 }
@@ -124,7 +120,7 @@ pub fn remove(p: *Project, path: []const u8) void {
     p.told(path);
 }
 
-/// What `path` is called in it, whatever its case, as on disk. Allocated with `a`.
+/// `path` with the case it's saved in, in `a`.
 pub fn spelled(p: *Project, a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[]const u8 {
     p.lock.lock();
     defer p.lock.unlock();
@@ -133,7 +129,7 @@ pub fn spelled(p: *Project, a: std.mem.Allocator, path: []const u8) error{OutOfM
     return null;
 }
 
-/// The paths in `folder` that end with `suffix`, allocated with `a`. Empty for every folder.
+/// Paths in `folder` ending with `suffix`, in `a`. An empty `folder` means all.
 pub fn list(p: *Project, a: std.mem.Allocator, folder: []const u8, suffix: []const u8) error{OutOfMemory}![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     p.lock.lock();
@@ -142,7 +138,7 @@ pub fn list(p: *Project, a: std.mem.Allocator, folder: []const u8, suffix: []con
     return out.items;
 }
 
-/// Its files are `these`, all of them or an error. The last of any with the same path.
+/// Replaces every file, or none on an error. The last duplicate path wins.
 pub fn replace(p: *Project, these: []const File) error{ OutOfMemory, InvalidPath }!void {
     var fresh: std.ArrayList(File) = try .initCapacity(p.a, these.len);
     defer {
@@ -170,7 +166,7 @@ pub fn replace(p: *Project, these: []const File) error{ OutOfMemory, InvalidPath
         std.mem.swap(std.ArrayList(File), &p.all, &fresh);
         _ = p.changes.fetchAdd(1, .release);
     }
-    // Before the rest hear, as that can restart what ran
+    // Before other listeners, which can restart what ran
     for (fresh.items) |was| if (!p.isAs(was)) p.leave(was.path);
     p.told(null);
 }
@@ -183,7 +179,7 @@ fn leave(p: *Project, path: []const u8) void {
     for (p.listeners) |x| if (x) |l| if (l.left) |left| left(l.ctx, path);
 }
 
-/// Whether `f` is in it, unchanged.
+/// Whether `f` is there, unchanged.
 fn isAs(p: *Project, f: File) bool {
     p.lock.lock();
     defer p.lock.unlock();
@@ -195,13 +191,13 @@ fn isIn(path: []const u8, folder: []const u8) bool {
     return f.len == 0 or (path.len > f.len and std.mem.startsWith(u8, path, f) and path[f.len] == '/');
 }
 
-/// Under the lock.
+/// Call with the lock held.
 fn find(p: *Project, path: []const u8) ?usize {
     const i = p.placeOf(path);
     return if (i < p.all.items.len and std.mem.eql(u8, p.all.items[i].path, path)) i else null;
 }
 
-/// Where it is or would be.
+/// Where it is, or would go.
 fn placeOf(p: *Project, path: []const u8) usize {
     return std.sort.lowerBound(File, p.all.items, path, struct {
         fn order(key: []const u8, f: File) std.math.Order {
@@ -213,7 +209,6 @@ fn placeOf(p: *Project, path: []const u8) usize {
 const tests = struct {
     const testing = std.testing;
 
-    /// A project with everything it needs.
     const Harness = struct {
         fibers: Fibers,
         log: Log,

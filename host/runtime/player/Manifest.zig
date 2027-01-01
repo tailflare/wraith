@@ -1,4 +1,4 @@
-//! The project's `plugin.skry`. Changes keep the rest of the text as it is. Created when first needed.
+//! The project's `plugin.skry`, created when first needed. Changes keep the rest of the text.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -15,24 +15,21 @@ const Allocator = std.mem.Allocator;
 
 pub const Error = error{ OutOfMemory, NotAPlugin };
 
-/// Null without a `plugin.skry`. All of it's `a`'s, for an arena.
+/// `a` should be an arena.
 pub fn read(a: Allocator, api: *const Api, project: *Project) error{OutOfMemory}!?folders.Read {
     const text = project.read(a, folders.file_name) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else null;
     return try folders.parse(a, a, api, text);
 }
 
 pub const Change = union(enum) {
-    /// All but its namespace.
     plugin: *const W.Plugin,
 
-    /// The namespace of its plugin.
     name: []const u8,
 
-    /// The games it's for.
     games: []const W.PluginGame,
 };
 
-/// Problems are written to `why`, with `a`, an arena. `exe` is the game's exe name. Changes nothing if it'd be wrong after.
+/// Explains a failure in `why`, and changes nothing. `a` is an arena, `exe` the game's exe name.
 pub fn change(a: Allocator, api: *const Api, project: *Project, exe: []const u8, to: Change, why: *[]const u8) Error!void {
     const was = project.read(a, folders.file_name) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else try begin(a, project.title orelse std.fs.path.stem(exe), exe);
     const text = switch (to) {
@@ -54,7 +51,7 @@ fn valid(a: Allocator, api: *const Api, text: []const u8, why: *[]const u8) Erro
     }
 }
 
-/// One for the game called `title`, and no other.
+/// A new file for only the game `title`.
 fn begin(a: Allocator, title: []const u8, exe: []const u8) error{OutOfMemory}![]const u8 {
     const name = try nameOf(a, title);
     return std.fmt.allocPrint(a,
@@ -99,7 +96,7 @@ fn parsed(a: Allocator, source: []const u8, why: *[]const u8) Error!lang.Ast {
     };
 }
 
-/// `source` with its plugin being `to`, written only where it isn't.
+/// Edits only the fields of the plugin in `source` that differ from `to`.
 fn saying(a: Allocator, api: *const Api, source: []const u8, to: *const W.Plugin, why: *[]const u8) Error![]const u8 {
     const now = (try valid(a, api, source, why)).plugin;
     var out = source;
@@ -112,7 +109,7 @@ fn saying(a: Allocator, api: *const Api, source: []const u8, to: *const W.Plugin
     return out;
 }
 
-/// `x` as Skry has it, or null for nothing, like empty text.
+/// `x` as Skry source. Null for empty values.
 fn spell(a: Allocator, x: anytype) error{OutOfMemory}!?[]const u8 {
     const T = @TypeOf(x);
     if (T == skry.String) return if (x.len == 0) null else try quoted(a, x.slice());
@@ -130,7 +127,7 @@ fn spell(a: Allocator, x: anytype) error{OutOfMemory}!?[]const u8 {
     return try std.fmt.allocPrint(a, "{{ {s} }}", .{try std.mem.join(a, ", ", parts.items)});
 }
 
-/// `source` with its plugin's field `name` as `value`, or without it.
+/// Sets field `name` in `source` to `value`, or removes it.
 fn put(a: Allocator, source: []const u8, name: []const u8, value: ?[]const u8, why: *[]const u8) Error![]const u8 {
     const ast = try parsed(a, source, why);
     const item = pluginIn(ast.items) orelse {
@@ -161,7 +158,7 @@ fn put(a: Allocator, source: []const u8, name: []const u8, value: ?[]const u8, w
     }
     const x = value orelse return source;
     if (fields.len == 0) return std.fmt.allocPrint(a, "{s}{{\n    {s}: {s},\n}}{s}", .{ source[0..literal.at], name, x, source[endOf(source, literal.at, item.end)..] });
-    // After the last one, in its style
+    // In the last field's style
     const last = fields[fields.len - 1];
     const end = endOf(source, last.value.at, item.end);
     const comma = lang.lex.next(source, @intCast(end));
@@ -171,7 +168,6 @@ fn put(a: Allocator, source: []const u8, name: []const u8, value: ?[]const u8, w
     return std.fmt.allocPrint(a, "{s},{s}{s}{s}: {s}{s}{s}", .{ source[0..end], if (alone) "\n" else " ", if (alone) line else "", name, x, if (alone) "," else "", source[from..] });
 }
 
-/// `source` with its `namespace X;` named `to`.
 fn renamed(a: Allocator, source: []const u8, to: []const u8, why: *[]const u8) Error![]const u8 {
     for ((try parsed(a, source, why)).items) |item| if (item.kind == .namespace and item.kind.namespace.items == null) {
         var token = lang.lex.next(source, item.at);
@@ -189,7 +185,7 @@ fn renamed(a: Allocator, source: []const u8, to: []const u8, why: *[]const u8) E
     return error.NotAPlugin;
 }
 
-/// Puts each value on its own line, further in than `indent`, if there are several.
+/// Puts several values on their own lines, further in than `indent`.
 fn listed(a: Allocator, values: []const []const u8, indent: []const u8) error{OutOfMemory}![]const u8 {
     if (values.len == 0) return "{}";
     if (values.len == 1) return std.fmt.allocPrint(a, "{{ {s} }}", .{values[0]});
@@ -200,14 +196,12 @@ fn listed(a: Allocator, values: []const []const u8, indent: []const u8) error{Ou
     return out.items;
 }
 
-// Its games
-
-/// `source` for the games `to`, with those that are the same left as they're written. New ones go in its first family.
+/// Changes the games in `source` to `to`. Unchanged ones keep their text, new ones go in the first family.
 fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]const u8) Error![]const u8 {
     const ast = try parsed(a, source, why);
     var items: std.ArrayList(*const lang.Ast.Item) = .empty;
     try targetsIn(a, ast.items, &items);
-    // In the same order
+    // In the same order as `items`
     const sets = try folders.games.in(a, a, source);
     const written = try a.alloc(std.ArrayList([]const u8), @max(items.items.len, 1));
     @memset(written, .empty);
@@ -230,7 +224,7 @@ fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]con
         return std.fmt.allocPrint(a, "{s}\n\ntargets Game {s}\n", .{ std.mem.trimEnd(u8, source, " \t\r\n"), try listed(a, written[0].items, "") });
     }
     var out = source;
-    // From the last, so the places of those before stay right
+    // Backwards, so earlier offsets stay valid
     var i = items.items.len;
     while (i > 0) {
         i -= 1;
@@ -253,7 +247,7 @@ fn aimed(a: Allocator, source: []const u8, to: []const W.PluginGame, why: *[]con
     return out;
 }
 
-/// Tag `at` of `item` as it's written, from the comments and attributes before it.
+/// Tag `at` of `item` as written, with its comments and attributes.
 fn tagText(source: []const u8, item: *const lang.Ast.Item, at: usize) []const u8 {
     const tags = item.kind.targets.tags;
     var from: usize = undefined;
@@ -265,7 +259,7 @@ fn tagText(source: []const u8, item: *const lang.Ast.Item, at: usize) []const u8
     return std.mem.trimStart(u8, source[from..tags[at].end], " \t\r\n");
 }
 
-/// The comments that start `text`, a tag's.
+/// The comments before a tag.
 fn said(text: []const u8) []const u8 {
     var token = lang.lex.next(text, 0);
     while (token.tag == .doc) token = lang.lex.next(text, token.end);
@@ -293,7 +287,7 @@ fn isAlike(x: []const skry.String, y: []const skry.String) bool {
     return true;
 }
 
-/// `g` as a tag called `name`. `platforms` is how they or its base were written, if they're the same.
+/// `g` as a tag called `name`. `platforms` is their old text, if unchanged.
 fn tagOf(a: Allocator, name: []const u8, g: *const W.PluginGame, platforms: ?[]const lang.Ast.Targets.Platform) error{OutOfMemory}![]const u8 {
     var all: std.ArrayList([]const u8) = .empty;
     const until = g.packedUntil.slice();
@@ -489,7 +483,7 @@ const tests = struct {
         try testing.expectEqualStrings("1.2", then.version);
         try testing.expectEqual(0, then.games.len);
 
-        // One that's wrong changes nothing
+        // An invalid change does nothing
         plugin.version = .from("new");
         try testing.expectError(error.NotAPlugin, change(a, api, project, "2 swords.exe", .{ .plugin = &plugin }, &why));
         try testing.expect(std.mem.indexOf(u8, why, "new") != null);

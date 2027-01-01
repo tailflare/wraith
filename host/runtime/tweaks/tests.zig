@@ -1,4 +1,4 @@
-//! Tests turning tweaks on and off, with a runner that starts everything right away.
+//! Turning tweaks on and off, with a runner that starts everything right away.
 
 const std = @import("std");
 const wraith = @import("wraith");
@@ -23,7 +23,7 @@ const Trial = struct {
     arena: std.heap.ArenaAllocator,
     tweaks: *Tweaks,
 
-    /// What can't go in.
+    /// The id that fails to start.
     broken: []const u8 = "",
 
     fn init(t: *Trial) !void {
@@ -120,12 +120,12 @@ test "a group's box does what its Children says, and what it shares is in while 
     try t.expect("G- A- H- B- Go- C-");
     try t.tweaks.setOn("a.wrs/G/H/B", true, null);
     try t.expect("G~^ A- H~^ B+^ Go- C-");
-    // H runs without its contents, which are still on
+    // Partly on, so this turns on the rest
     try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ H+^ B+^ Go- C-");
     try t.tweaks.setOn("a.wrs/G/A", false, null);
     try t.expect("G+^ A- H+^ B+^ Go- C-");
-    // It's on, but its switch still applies to its contents
+    // G is already on, but turning it on again turns on its contents
     try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ H+^ B+^ Go- C-");
     try t.tweaks.setOn("/G", false, null);
@@ -159,7 +159,7 @@ test "one that runs once has its groups in till it's done, and is never on" {
     t.broken = id;
     try t.tweaks.run(id);
     try t.expect("G- Go!");
-    // It isn't run again by itself
+    // Not run again by itself
     t.broken = "";
     t.tweaks.retry(path);
     Trial.wake(&t, path);
@@ -183,8 +183,9 @@ test "a struct's key can be every game's, and one with Provided is there while a
     var hide = try t.tweaks.infoOf(a, .{ .file = f, .index = at });
     try testing.expect(!hide.isDefaultKey and hide.key.get() != null and hide.providers.len == 0);
     try t.tweaks.setKey("a.wrs/Hide", .default);
-    // Listed only while it's provided, which says by whom
+    // Listed only while it's provided, with who provides it. Until then its key does nothing
     try t.expect("");
+    try testing.expectError(error.NotFound, t.tweaks.press("a.wrs/Hide"));
     var providers: Providers = .{ .a = testing.allocator };
     defer providers.deinit();
     t.tweaks.providers = &providers;
@@ -265,7 +266,7 @@ test "what fails goes off alone, or with its group's, and stays on for when it c
     try testing.expectEqualStrings("broken", (try t.list())[2].problem.slice());
     try testing.expectEqual(4, t.tweaks.on.count());
 
-    // How they are stays as the file's edited
+    // Editing the file keeps their states
     _ = try t.define(source ++ "\n[Tweak] namespace D {}");
     try t.expect("G! A! B! C+^ D-");
     t.broken = "";
@@ -283,7 +284,7 @@ test "one goes on by itself only as the game starts, if it's set to, and what a 
     try t.expect("G+^ A+^ B+^ C+^ D-");
     try testing.expectEqualStrings("a.wrs/C", t.tweaks.on.keys()[0]);
     try testing.expect((try t.list())[0].atLaunch and !(try t.list())[1].atLaunch);
-    // Not again as it's edited, once the player's turned it off
+    // The player turned it off, so editing doesn't turn it on
     t.tweaks.allOff(null);
     _ = try t.define(source ++ " ");
     try t.expect("G- A- B- C- D-");
@@ -301,11 +302,11 @@ test "one goes on by itself only as the game starts, if it's set to, and what a 
     try t.tweaks.setOn("/G", true, by);
     try testing.expectEqualStrings("Example", (try t.list())[1].onBy.slice());
     try testing.expectEqual(0, (try t.list())[3].onBy.len);
-    // What the player turned on too stays
+    // What the player also turned on stays on
     try t.tweaks.setOn("a.wrs/G/B", true, null);
     t.tweaks.turnOffBy(&t);
     try t.expect("G~^ A- B+^ C+^ D-");
-    // Gone from the project, it's off if it's back
+    // Off once it's back, as it was removed from the project
     t.tweaks.undefine(path);
     _ = try t.define(source);
     try t.expect("G- A- B- C- D-");
@@ -421,7 +422,7 @@ test "each plugin's are by themselves, the project's first, and a handle isn't t
     try testing.expectEqualStrings("Alpha", listed[1].pluginTitle.slice());
     try testing.expectEqualStrings("x.skry", listed[1].places.slice()[0].file.slice());
 
-    // Only within its plugin
+    // Can't move out of its plugin
     try t.tweaks.move("example.b:x.skry/B2", "example.b:x.skry/B1");
     try t.expect("P- B2- B1- A-");
     try testing.expectError(error.Invalid, t.tweaks.move("example.b:x.skry/B2", "a.wrs/P"));
@@ -450,7 +451,7 @@ test "a group of one name in two files is one, with one box, and each file's is 
     var up: [2]bool = undefined;
     try testing.expect(!t.tweaks.wanted(path, t.tweaks.files.items[0].defined.entries, &up));
 
-    // If one file fails, so does the group, until it's turned on again
+    // A group fails if one file does, until it's turned on again
     t.broken = "b.wrs/G/B";
     try t.tweaks.setOn("/G", true, null);
     try t.expect("G+^ A+^ B! H+^ C+^ G- Z-");
@@ -461,7 +462,7 @@ test "a group of one name in two files is one, with one box, and each file's is 
     try t.tweaks.press("/G");
     try t.expect("G+^ A+^ B+^ H+^ C+^ G- Z-");
 
-    // They're placed among each other, and its values are in both
+    // Both files' contents can be moved among each other, and get the group's values
     try t.tweaks.move("b.wrs/G/B", "a.wrs/G/A");
     try t.expect("G+^ B+^ A+^ H+^ C+^ G- Z-");
     try t.tweaks.set("/G", "n", .of(.{ .number = 4 }));
@@ -469,7 +470,7 @@ test "a group of one name in two files is one, with one box, and each file's is 
     try t.tweaks.move("b.wrs/G/B", "");
     try t.expect("G+^ A+^ H+^ C+^ B+^ G- Z-");
 
-    // The other file's part stays when one is removed
+    // Removing one file keeps the other's part of the group
     t.tweaks.undefine(path);
     try t.expect("Other+^ H+^ C+^ B+^ G- Z-");
 }

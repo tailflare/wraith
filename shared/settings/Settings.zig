@@ -1,4 +1,4 @@
-//! The settings UI: a tree of plugins and their sections on the left with the selected one's settings, or every key. Can also show one plugin.
+//! The settings UI: a tree of plugins and sections beside the selected one's settings, or every key. Can also show one plugin.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
@@ -21,24 +21,24 @@ const names_wide = 210;
 a: Allocator,
 api: W.Api,
 
-/// Only shows this plugin, which must have settings.
+/// It must have settings.
 only: ?[]const u8 = null,
 
-/// Memory that lasts until the next build.
+/// Lasts until the next build.
 arena: std.heap.ArenaAllocator,
 
-/// Whose are shown, the first's while it's null or gone.
+/// The selected plugin. The first if null or gone.
 plugin: ?[]const u8 = null,
 
-/// The only one of its sections that's shown, by label. All are if it's null or gone.
+/// By label. All are shown if it's null or gone.
 section: ?[]const u8 = null,
 
-/// The tree's rows in `arena`, and the plugins that are unfolded in it.
+/// In `arena`.
 rows: []const Row = &.{},
 open: std.hash_map.Auto(u64, void) = .empty,
 all_keys: bool = false,
 
-/// The setting that's getting another key, by id, and any invalid key that was typed.
+/// The setting getting another key, by id. `wrong` is one with an invalid key typed.
 adding: ?u64 = null,
 wrong: ?u64 = null,
 
@@ -65,12 +65,11 @@ fn tryBuild(s: *Settings, a: Allocator, ui: Ui.View) !void {
     if (s.only != null) return page(s, a, ui, all);
     const in = ui.with(.{ .spacing = 16 }).row();
     try names(s, a, in.with(.{ .width = names_wide }).column(), all);
-    // One panel each, so it remembers its scrolling and what's folded
+    // One for each, to remember its scrolling and folding
     const key = if (s.all_keys) "all keys" else try std.fmt.allocPrint(a, "{s}/{s}", .{ pickedIn(s, all), sectionIn(s, all) orelse "" });
     try page(s, a, in.with(.{ .key = .from(key), .grow = 1 }).scroll(0), all);
 }
 
-/// Shows a plugin's settings, one section of them, or every key.
 fn pick(s: *Settings, keys: []const u64) void {
     const row = s.rowAt((if (keys.len > 0) keys[keys.len - 1] else return)) orelse return;
     s.show(row.plugin, row.section) catch return;
@@ -90,7 +89,7 @@ fn show(s: *Settings, plugin: []const u8, section: ?[]const u8) !void {
     s.section = other;
 }
 
-/// A copy of one setting, for its handlers.
+/// Identifies a setting, for its handlers.
 const At = struct {
     name: W.SettingName,
 
@@ -112,13 +111,13 @@ fn idOf(g: *const W.SettingGroup, i: *const W.SettingInfo) u64 {
     return h.final();
 }
 
-/// Whose page it's on. The shell's are on Wraith's, as a player doesn't know they're apart.
+/// The shell's settings go on Wraith's page, as players don't know they're separate.
 fn whose(g: *const W.SettingGroup) []const u8 {
     const id = g.plugin.slice();
     return if (std.mem.eql(u8, id, "wraith.shell")) "wraith" else id;
 }
 
-/// Wraith's page first, then the others as they came, each with its groups by their order.
+/// Wraith's page first, then the others as they came. Groups are sorted by their `order`.
 fn arranged(a: Allocator, all: []const W.SettingGroup) ![]const W.SettingGroup {
     var out: std.ArrayList(W.SettingGroup) = try .initCapacity(a, all.len);
     for (all) |g| {
@@ -163,7 +162,6 @@ fn pickedIn(s: *const Settings, all: []const W.SettingGroup) []const u8 {
     return if (all.len > 0) whose(&all[0]) else "";
 }
 
-/// The selected section, if its plugin still has it.
 fn sectionIn(s: *const Settings, all: []const W.SettingGroup) ?[]const u8 {
     const picked = pickedIn(s, all);
     const label = s.section orelse return null;
@@ -193,7 +191,7 @@ fn keyOf(plugin: []const u8, section: ?[]const u8) u64 {
     return h.final();
 }
 
-/// Every plugin with the sections of those that are open, then every key. Copies in `a`.
+/// Expanded plugins are followed by their sections, and every key comes last. In `a`.
 fn rowsOf(a: Allocator, all: []const W.SettingGroup, open: *const std.hash_map.Auto(u64, void)) ![]const Row {
     var out: std.ArrayList(Row) = .empty;
     var plugin: usize = 0;
@@ -269,7 +267,7 @@ fn page(s: *Settings, a: Allocator, ui: Ui.View, all: []const W.SettingGroup) !v
     }
 }
 
-/// Whether one of `some` is on the same page with the same label, so they're one section.
+/// True if they share a page and label, so they're one section.
 fn sameLabel(some: []const W.SettingGroup, g: *const W.SettingGroup) bool {
     for (some) |*x| if (std.mem.eql(u8, whose(x), whose(g)) and std.mem.eql(u8, x.label.slice(), g.label.slice())) return true;
     return false;
@@ -294,7 +292,7 @@ fn putWindowsBack(s: *Settings) void {
     s.api.overlay().putWindowsBack();
 }
 
-/// Puts it back, and where it's saved.
+/// Buttons to reset it, and for where it's saved.
 fn after(s: *Settings, a: Allocator, row: Ui.View, g: *const W.SettingGroup, i: *const W.SettingInfo) !void {
     const at: At = try .of(a, g, i);
     row.with(.{ .key = .from("reset"), .size = .small, .icon = .from("undo-2"), .tip = .from("Reset"), .enabled = !i.isDefault })
@@ -308,8 +306,6 @@ fn after(s: *Settings, a: Allocator, row: Ui.View, g: *const W.SettingGroup, i: 
         .tip = .from(if (game) "Only for this game. Click to use for every game." else "For every game. Click to use only for this one."),
     }).button("", try handlers.press(a, setScope, .{ s, at, @as(W.SettingScope, if (game) .global else .game) }));
 }
-
-// Keys
 
 const Key = struct {
     group: *const W.SettingGroup,
@@ -326,7 +322,7 @@ fn keysOf(a: Allocator, all: []const W.SettingGroup) ![]const Key {
     return out.items;
 }
 
-/// Every plugin's keys, grouped by plugin.
+/// Grouped by plugin.
 fn allKeys(s: *Settings, a: Allocator, ui: Ui.View, keys: []const Key) !void {
     if (keys.len == 0) return ui.with(.{ .tone = .quiet }).text("No keys. Running plugins have none.");
     var part: Ui.View = .none;
@@ -407,13 +403,11 @@ fn setKey(s: *Settings, at: At, id: u64, n: usize, text: []const u8) void {
         if (to == null and n >= now.len) return;
         var chords = std.ArrayList(Ui.Chord).initCapacity(arena.allocator(), now.len + 1) catch return;
         for (now, 0..) |c, k| if (k != n and (to == null or !view.keys.has(&.{to.?}, c))) chords.appendAssumeCapacity(c);
-        // Where it was
+        // Keep the old one's place
         if (to) |chord| chords.insertAssumeCapacity(@min(n, chords.items.len), chord);
         return set(s, at.name, .of(.{ .keys = .from(chords.items) }));
     }
 }
-
-// What the player does
 
 /// In a task.
 fn setPath(api: W.Api, at: At, to: W.SettingValue) void {

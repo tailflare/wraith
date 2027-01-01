@@ -1,4 +1,4 @@
-//! Plugin code attached to a tweak, by id. Works before the tweak's file is read. Runs in the plugin's task.
+//! Plugin code attached to a tweak by id, even before the tweak's file is read. Runs in the plugin's task.
 
 const std = @import("std");
 const os = @import("lib_os");
@@ -23,7 +23,7 @@ const gpa = usage.heap.named("tweaks");
 /// For a tweak by its id.
 pub const Any = W.TweakCode(skry.ConstSlice(W.SettingInfo));
 
-/// For one of the plugin's structs, whatever its type, as every one has the same table.
+/// For one of the plugin's structs. Stands for any type, as they share one table.
 pub const Typed = W.TweakCode(Skry.AnyValue);
 
 thing: Things.Thing,
@@ -33,10 +33,10 @@ code: Things.Callback(Code),
 
 // Under the tweaks' lock
 
-/// It has started, and not stopped yet.
+/// Started, and not stopped yet.
 told: bool = false,
 
-/// Set when its owner is ending, and waiting for it to stop.
+/// Set while its owner ends, and rung once it has stopped.
 leaving: ?*Bell = null,
 
 pub const Code = union(enum) {
@@ -77,7 +77,7 @@ pub fn create(things: *Things, tweaks: *Tweaks, id: []const u8, code: Code) erro
     errdefer gpa.destroy(x);
     const copy = try gpa.dupe(u8, id);
     errdefer gpa.free(copy);
-    // Its holder's reference, and that of the tweaks' list
+    // For the holder, and the tweaks' list
     x.* = .{ .thing = .{ .things = things, .end = end, .destroy = destroy, .refs = .init(2) }, .tweaks = tweaks, .id = copy, .code = .init(things, code) };
     errdefer x.code.forget();
     try tweaks.addAttachment(x);
@@ -101,18 +101,18 @@ fn destroy(t: *Things.Thing) void {
     gpa.destroy(x);
 }
 
-/// It starting, stopping or hearing of a changed value.
+/// A start, a stop or a changed value.
 pub const Call = struct {
     of: *Attachment,
     what: What,
 
-    /// Rung once it's done.
+    /// Rung when it's done.
     bell: *Bell,
 
     arena: std.heap.ArenaAllocator,
     stop: Fibers.Stop = .{},
 
-    /// Why it couldn't.
+    /// Why it failed.
     why: ?[]const u8 = null,
 
     done: atomic.Value(bool) = .init(false),
@@ -127,7 +127,7 @@ pub const Call = struct {
         return c;
     }
 
-    /// Once it's done, or if it never began.
+    /// Call once it's done, or if it never started.
     pub fn destroy(c: *Call) void {
         c.arena.deinit();
         c.of.thing.unref();
@@ -138,7 +138,7 @@ pub const Call = struct {
         c.stop.enter(c.bell.fibers);
         c.of.code.call(.{c});
         c.stop.leave();
-        // Whoever waits can free it once it's done
+        // The waiter can free this once it's done
         const bell = c.bell;
         c.done.store(true, .release);
         bell.ring();

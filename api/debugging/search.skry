@@ -5,10 +5,9 @@ error SearchError {
     /// Not a value of the search's type, or out of its range.
     InvalidValue,
 
-    /// A comparison the kind can't have, or that needs a pass before it.
+    /// The kind can't be compared this way, or it needs an earlier pass.
     Unsuited,
 
-    /// A pass is running.
     Busy,
 
     Failed,
@@ -23,7 +22,7 @@ enum SearchCompare {
     bigger,
     smaller,
 
-    /// From one to the other, both included.
+    /// Both ends included.
     between,
 
     /// Any value, for when it isn't known yet. Only for the first pass.
@@ -43,10 +42,10 @@ struct SearchOptions {
     /// Only values at a multiple of their size.
     aligned: bool = true,
 
-    /// Only memory that can be written.
+    /// Only writable memory.
     writable: bool = true,
 
-    /// Files and memory shared with other programs too.
+    /// Includes mapped files and memory shared with other programs.
     mapped: bool = false,
 
     /// For text.
@@ -55,7 +54,7 @@ struct SearchOptions {
     /// Pauses the game while a pass reads, so values don't change. An `unknown` pass always does.
     pause: bool = false,
 
-    /// Only memory from here, up to `to`.
+    /// Only memory from here to `to`.
     from: usize = 0,
 
     /// 0 for the end of memory.
@@ -74,7 +73,6 @@ struct SearchState {
     /// Found by the last pass.
     count: u64,
 
-    /// Passes done.
     passes: u32,
 
     /// How long the last pass took, in nanoseconds. 0 after an undo.
@@ -83,15 +81,14 @@ struct SearchState {
     /// Bytes per value, after the first pass.
     size: u32,
 
-    /// `undo` would.
+    /// `undo` would work.
     undoes: bool,
 }
 
-/// A value found.
 struct SearchHit {
     address: usize,
 
-    /// What the last pass read there, its first 8 bytes.
+    /// The first 8 bytes the last pass read there.
     value: u64,
 }
 
@@ -116,6 +113,6 @@ trait Search: Skry.Owned {
 trait Searches {
     fn open(options: SearchOptions) SearchError!Search;
 
-    /// `bytes` as a value of `kind` is typed.
+    /// Formats `bytes` as a `kind` is typed.
     fn show(kind: ValueKind, bytes: []const u8, bigEndian: bool) string;
 }

@@ -1,4 +1,4 @@
-//! Edits a type's fields and members, leaving the rest of the text alone.
+//! Edits a type's fields and members, keeping the rest of the text.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -20,7 +20,7 @@ pub const Change = union(enum) {
     add_struct: struct { name: []const u8, size: u32 },
 };
 
-/// What makes `change` to the type called `name` in full.
+/// `name` is the type's full name.
 pub fn edit(t: *Text, name: []const u8, change: Change) Error!W.SyntaxEdit {
     const ast = try t.parse(t.source);
     const field = switch (change) {
@@ -43,7 +43,7 @@ pub fn edit(t: *Text, name: []const u8, change: Change) Error!W.SyntaxEdit {
         .size => |x| t.attributed(item, .{ .name = .from("Size"), .arguments = .from(&[_]W.SyntaxArgument{.{ .value = .{ .text = .from(try t.print("0x{X}", .{x})) } }}) }),
         .add_struct => |x| addStruct(t, item, x.name, x.size),
     };
-    // The typed text could close it early
+    // The typed text could end the type early
     const after = try std.mem.concat(t.a, u8, &.{ t.source[0..out.start], out.text.slice(), t.source[out.end..] });
     const then = t.parse(after) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidValue;
     const now, const beside = try find(t, then.items, "", name, .{ .at = item.at }) orelse return invalid(t);
@@ -70,14 +70,14 @@ fn invalid(t: *Text) error{InvalidValue} {
 const Which = union(enum) {
     declared,
 
-    /// The `extend` with this field, or for null, any.
+    /// The `extend` with this field, or null for any.
     extends: ?[]const u8,
 
-    /// The one that starts here.
+    /// Where it starts.
     at: u32,
 };
 
-/// It, and how many things are beside it.
+/// The type, and how many declarations are beside it.
 fn find(t: *const Text, items: []const Ast.Item, outer: []const u8, name: []const u8, which: Which) error{OutOfMemory}!?struct { *const Ast.Item, usize } {
     var in = outer;
     for (items) |*item| {
@@ -142,7 +142,7 @@ fn add(t: *Text, item: *const Ast.Item, f: W.SyntaxField) Error!W.SyntaxEdit {
     const type_ = trimmed(f.type.slice());
     const at = if (x.keyword == .struct_) f.offset.get() else null;
     const written = if (at) |offset| try t.print("[Offset(0x{X})] {s}: {s}", .{ offset, name, type_ }) else try t.print("{s}: {s}", .{ name, type_ });
-    // Before the first one that has to come after it
+    // Before the first field with a higher offset
     if (at) |offset| for (x.members) |*m| if (m.kind == .field) {
         if ((offsetOf(m) orelse continue) <= offset) continue;
         const between = if (startsLine(t.source, m.at)) try t.print(",\n{s}", .{marginAt(t.source, m.at)}) else ", ";
@@ -151,7 +151,7 @@ fn add(t: *Text, item: *const Ast.Item, f: W.SyntaxField) Error!W.SyntaxEdit {
     return append(t, item, x.members, written);
 }
 
-/// Adds `written` after the last of `members`, on a new line or the same one, like the others.
+/// Adds `written` after the last of `members`, on a new line if they are.
 fn append(t: *Text, item: *const Ast.Item, members: anytype, written: []const u8) Error!W.SyntaxEdit {
     if (members.len == 0) {
         const open: u32 = @intCast(std.mem.trimEnd(u8, t.source[0 .. item.end - 1], " \t\r\n").len);
@@ -168,13 +168,13 @@ fn retype(t: *Text, item: *const Ast.Item, field: []const u8, to: []const u8, ne
     const i = try fieldOf(t, x, field);
     const f = x.members[i].kind.field;
     const type_ = f.type orelse return missing(t, "{s} has no type", .{field});
-    // With a bitfield's bits, if they're typed
+    // With a bitfield's bits, if typed
     const colon = std.mem.findScalar(u8, to, ':') != null;
     const end = if (f.width != null and colon) try widthEnd(t, &x.members[i]) else type_.end;
     return pinned(t, x, i, next_at, .{ .start = type_.at, .end = end }, trimmed(to));
 }
 
-/// Past a bitfield's field's width.
+/// The end of a bitfield's width.
 fn widthEnd(t: *const Text, m: *const Ast.Item) Error!u32 {
     const f = m.kind.field;
     const until = if (f.default) |d| std.mem.findScalarLast(u8, t.source[0..d.at], '=').? else m.end;
@@ -201,7 +201,7 @@ fn remove(t: *Text, item: *const Ast.Item, name: []const u8, next_at: ?u32) Erro
     return pinned(t, x, i, next_at, withComma(t.source, .{ .start = m.at, .end = m.end }), "");
 }
 
-/// Replaces `span` of member `i` with `text`, and pins the next field to `next_at` if it has no offset.
+/// Replaces `span` of member `i`. The next field is pinned to `next_at` if it has no offset.
 fn pinned(t: *Text, x: *const Ast.Container, i: usize, next_at: ?u32, span: Span, text: []const u8) Error!W.SyntaxEdit {
     const just = t.putting(span, text);
     const at = next_at orelse return just;
@@ -241,7 +241,7 @@ fn hasOffset(m: *const Ast.Item) bool {
     return false;
 }
 
-/// Null without one, or if it isn't the same everywhere.
+/// Null if it differs between games too.
 fn offsetOf(m: *const Ast.Item) ?u32 {
     for (m.attributes) |x| {
         if (!std.mem.eql(u8, x.name[x.name.len - 1], "Offset")) continue;
@@ -252,7 +252,7 @@ fn offsetOf(m: *const Ast.Item) ?u32 {
     return null;
 }
 
-/// Expands `span` to include its comma, and its lines if nothing else is on them.
+/// `span` with its comma, and its lines if nothing else is on them.
 pub fn withComma(source: []const u8, span: Span) Span {
     var out = span;
     const comma = spaceEnd(source, out.end);
@@ -273,7 +273,6 @@ pub fn withComma(source: []const u8, span: Span) Span {
     return out;
 }
 
-/// Past the spaces at `at`, on its line.
 fn spaceEnd(source: []const u8, at: u32) u32 {
     return @intCast(std.mem.findNonePos(u8, source, at, " \t\r") orelse source.len);
 }
@@ -283,7 +282,6 @@ pub fn startsLine(source: []const u8, at: u32) bool {
     return before.len == 0 or before[before.len - 1] == '\n';
 }
 
-/// What its line starts with.
 pub fn marginAt(source: []const u8, at: u32) []const u8 {
     const start = if (std.mem.findScalarLast(u8, source[0..at], '\n')) |n| n + 1 else 0;
     const line = source[start..];

@@ -1,4 +1,4 @@
-//! A plugin's `Saved` structs, with their fields and values. Guarded by `Store`.
+//! A plugin's `Saved` structs and their values. Guarded by `Store`.
 
 const std = @import("std");
 const lang = @import("skry_lang");
@@ -43,7 +43,6 @@ pub const Group = struct {
 
     fields: []Field,
 
-    /// The current value.
     value: *Snapshot,
 
     pub fn field(g: *Group, name: []const u8) ?*Field {
@@ -51,14 +50,13 @@ pub const Group = struct {
         return null;
     }
 
-    /// Updates its value from what's set.
     pub fn rebuild(g: *Group) error{OutOfMemory}!void {
         const made = try g.build(false);
         g.value.unref();
         g.value = made;
     }
 
-    /// The value of each field, or with `defaults` as if nothing was set.
+    /// With `defaults`, ignores what's set.
     fn build(g: *const Group, defaults: bool) error{OutOfMemory}!*Snapshot {
         const d = g.declared;
         const s = try d.gpa.create(Snapshot);
@@ -92,11 +90,10 @@ pub const Snapshot = struct {
 pub const Field = struct {
     gpa: Allocator,
 
-    /// In its struct's fields.
     index: u32,
     as: As,
 
-    /// The plugin's own scope, and the player's.
+    /// The plugin's scope, and the player's choice.
     declared: Scope,
     picked: ?Scope = null,
 
@@ -104,21 +101,21 @@ pub const Field = struct {
     for_all: ?[]const u8 = null,
     for_game: ?[]const u8 = null,
 
-    /// Why it's its default whatever's set. The `Store`'s.
+    /// Why it's stuck at its default. Owned by the `Store`.
     disabled: ?[]const u8 = null,
 
     pub fn scope(f: *const Field) Scope {
         return f.picked orelse f.declared;
     }
 
-    /// The text its value comes from, or null for its default.
+    /// Null for its default.
     pub fn text(f: *const Field) ?[]const u8 {
         if (f.disabled != null) return null;
         if (f.scope() == .game) if (f.for_game) |t| return t;
         return f.for_all;
     }
 
-    /// A copy of `to`, or nothing, for this game or all.
+    /// `to` is copied. Null removes it. `game` is for this game only, otherwise for every game.
     pub fn put(f: *Field, game: bool, to: ?[]const u8) error{OutOfMemory}!void {
         const copy = if (to) |t| try f.gpa.dupe(u8, t) else null;
         const in = if (game) &f.for_game else &f.for_all;
@@ -143,7 +140,7 @@ pub fn create(gpa: Allocator, id: []const u8, title: []const u8, checked: *Check
     return null;
 }
 
-/// Once nothing has a group of it.
+/// Call once nothing holds its groups.
 pub fn destroy(d: *Declared) void {
     for (d.groups) |*g| {
         g.value.unref();
@@ -155,7 +152,7 @@ pub fn destroy(d: *Declared) void {
     gpa.destroy(d);
 }
 
-/// The keys `g`'s `f`, a `keys` field, is now, in `a`.
+/// The current keys of `f`, a `keys` field, in `a`.
 pub fn keysOf(a: std.mem.Allocator, g: *const Group, f: *const Field) error{OutOfMemory}![]const lib.Chord {
     return As.keysOf(a, g.value.value.field(f.index) catch return &.{});
 }
@@ -177,7 +174,7 @@ fn read(d: *Declared, a: Allocator, library: ?[]const u8, problem_a: Allocator, 
             return x.order < y.order;
         }
     }.before);
-    // Where they stay, then their values
+    // Put them where they stay, then build their values
     var built: usize = 0;
     errdefer for (groups.items[0..built]) |*g| g.value.unref();
     for (groups.items) |*g| {
@@ -187,7 +184,7 @@ fn read(d: *Declared, a: Allocator, library: ?[]const u8, problem_a: Allocator, 
     d.groups = groups.items;
 }
 
-/// Its value's still to build.
+/// Its value isn't built yet.
 fn groupOf(d: *Declared, a: Allocator, x: *const Unit.Decl) error{OutOfMemory}!?Group {
     const u = d.unit;
     const of = x.type orelse return null;
@@ -231,7 +228,7 @@ pub fn group(d: *Declared, name: []const u8) ?*Group {
     return null;
 }
 
-/// The JSON of `g`'s `f` set to `to`, in `a`.
+/// `f` of `g` set to `to`, as JSON in `a`.
 pub fn edited(g: *const Group, a: Allocator, f: *const Field, to: W.SettingValue) error{ OutOfMemory, Invalid }![]const u8 {
     const d = g.declared;
     const x = try dyn.fill.make(a, d.unit, d.variant, g.type);
@@ -240,7 +237,7 @@ pub fn edited(g: *const Group, a: Allocator, f: *const Field, to: W.SettingValue
     return As.textOf(a, part);
 }
 
-/// For showing and editing, all in `a`.
+/// For showing and editing, in `a`.
 pub fn shown(d: *const Declared, a: Allocator, out: *std.ArrayList(W.SettingGroup)) error{OutOfMemory}!void {
     for (d.groups) |*g| {
         if (g.hidden) continue;

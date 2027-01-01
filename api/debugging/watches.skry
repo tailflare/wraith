@@ -12,28 +12,27 @@ error WatchError {
     Failed,
 }
 
-/// What a watch on memory is for.
 enum WatchKind { writes, reads }
 
 /// An instruction using memory.
 struct WatchUse {
-    /// Null if unknown, like for a `call` that has gone somewhere else since.
+    /// Null if unknown, like for a `call`, which has already left.
     instruction: ?usize,
 
     /// The address that was used.
     address: usize,
 
-    /// How many bytes were used, which can go past the watched ones.
+    /// Bytes used, which can go past the watched ones.
     size: u16,
 
     reads: bool,
     writes: bool,
     times: u64,
 
-    /// What its last left there, up to 8 bytes. 0 for `Watches.instruction`.
+    /// The value after the last use, up to 8 bytes. 0 for `Watches.instruction`.
     value: u64,
 
-    /// As of its last: the registers just after, or just before for `Watches.instruction`.
+    /// Registers just after the last use, or just before for `Watches.instruction`.
     cpu: Cpu,
 
     thread: u32,
@@ -47,10 +46,8 @@ trait Watch: Skry.Owned {
     /// Uses that came too fast to record.
     fn missed() u64;
 
-    /// How many bytes it watches.
     fn size() u32;
 
-    /// Clears its recorded uses.
     fn clear() void;
 
     /// Stops watching, so another can start. Its uses stay.
@@ -62,7 +59,7 @@ trait Watches {
     /// Watches writes or reads of `size` bytes at `address`. Up to 8 on x64 or 4 on x86, less if unaligned.
     fn memory(address: usize, size: u32, kind: WatchKind) WatchError!Watch;
 
-    /// What the instruction at `address` reads and writes.
+    /// Watches what the instruction at `address` reads and writes.
     fn instruction(address: usize) WatchError!Watch;
 
     /// How many of the four are in use, by watches and breakpoints.

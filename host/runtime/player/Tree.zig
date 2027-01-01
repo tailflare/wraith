@@ -1,4 +1,4 @@
-//! The address list as rows, each group followed by its contents. Saved as JSON without default values.
+//! The address list as rows, each group followed by its contents.
 
 const std = @import("std");
 const mem = @import("host_mem");
@@ -11,14 +11,14 @@ const Entry = W.ListEntry;
 
 const Tree = @This();
 
-/// For all of it, as an arena is.
+/// An arena's, as nothing is freed.
 a: std.mem.Allocator,
 
 rows: std.ArrayList(Row) = .empty,
 
 pub const Error = error{ OutOfMemory, NotFound, InvalidName, InvalidValue, InvalidPlace };
 
-/// Bigger than JSON numbers can safely hold elsewhere, so never used as an id.
+/// JSON numbers aren't exact past this, so ids stay below it.
 const most_id = 1 << 53;
 
 const Ids = std.hash_map.Auto(u64, void);
@@ -42,7 +42,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) error{ OutOfMemory, Broken 
     return t;
 }
 
-/// One with no id, or another's, has a new one.
+/// Gives new ids to rows with none or a duplicate.
 fn number(t: *Tree) error{OutOfMemory}!void {
     var ids: Ids = .empty;
     for (t.rows.items) |*r| {
@@ -78,7 +78,7 @@ fn read(comptime T: type, v: std.json.Value, name: []const u8) error{Broken}!?T 
     }
 }
 
-/// Its text, allocated with its `a`.
+/// As JSON, in `t.a`.
 pub fn toText(t: *const Tree) error{OutOfMemory}![]u8 {
     var out: std.Io.Writer.Allocating = .init(t.a);
     var s: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .whitespace = .indent_2 } };
@@ -137,7 +137,7 @@ fn settle(t: *Tree) error{OutOfMemory}!void {
     }
 }
 
-/// Settled, with every name one it can have, and no other entry's.
+/// Settles the rows, and checks names are valid and unique.
 fn check(t: *Tree) Error!void {
     try t.settle();
     var taken: std.hash_map.String(void) = .empty;
@@ -148,7 +148,6 @@ fn check(t: *Tree) Error!void {
     }
 }
 
-/// Its name in the game, if it has one.
 pub fn nameOf(r: Row) ?[]const u8 {
     const has = !r.entry.group and r.entry.name.slice().len > 0 and r.entry.location.slice().len > 0;
     return if (has) r.fullName.slice() else null;
@@ -169,21 +168,20 @@ pub fn indexOf(t: *const Tree, id: u64) ?usize {
     return null;
 }
 
-/// The index after `rows[i]` and its contents.
+/// The index after row `i` and its contents.
 fn endOf(rows: []const Row, i: usize) usize {
     var end = i + 1;
     while (end < rows.len and rows[end].depth > rows[i].depth) end += 1;
     return end;
 }
 
-/// Where to add another item at the end of `parent`, and its depth.
+/// Where an item added last in `parent` goes, and its depth.
 fn lastIn(rows: []const Row, parent: u64) Error!struct { usize, u32 } {
     if (parent == 0) return .{ rows.len, 0 };
     for (rows, 0..) |r, i| if (r.entry.id == parent) return if (r.entry.group) .{ endOf(rows, i), r.depth + 1 } else error.InvalidPlace;
     return error.NotFound;
 }
 
-/// Returns their ids.
 pub fn add(t: *Tree, entries: []const Entry, parent: u64, after: u64) Error![]u64 {
     var at, const depth = try lastIn(t.rows.items, parent);
     if (after != 0) {
@@ -202,7 +200,7 @@ pub fn add(t: *Tree, entries: []const Entry, parent: u64, after: u64) Error![]u6
     return ids;
 }
 
-/// Adds another's rows in a group called `label`. Returns the names already taken, which the new rows lose.
+/// Adds `from` in a group called `label`. Returns names already taken, which the new rows lose.
 pub fn merge(t: *Tree, from: []const Row, label: []const u8) Error![]const []const u8 {
     if (from.len == 0) return &.{};
     const before = t.rows.items.len;
@@ -235,7 +233,7 @@ pub fn update(t: *Tree, entry: Entry) Error!void {
     try t.check();
 }
 
-/// Removes them and their contents. False if none exist.
+/// With their contents. False if none exist.
 pub fn remove(t: *Tree, ids: []const u64) Error!bool {
     const rest, const taken = try t.take(ids);
     if (taken.items.len == 0) return false;
@@ -259,7 +257,7 @@ pub fn move(t: *Tree, ids: []const u64, parent: u64, before: u64) Error!void {
     try t.check();
 }
 
-/// Splits off `ids` with their contents, and lowers their depth as if each was at the top.
+/// Splits off `ids` with their contents, moved to the top level.
 fn take(t: *const Tree, ids: []const u64) Error!struct { std.ArrayList(Row), std.ArrayList(Row) } {
     var set: Ids = .empty;
     for (ids) |id| try set.put(t.a, id, {});
@@ -284,7 +282,7 @@ fn take(t: *const Tree, ids: []const u64) Error!struct { std.ArrayList(Row), std
     return .{ rest, taken };
 }
 
-/// `before`, or the next one after it that isn't being moved. 0 for none.
+/// `before`, or the next row beside it that isn't moving. 0 for none.
 fn staying(t: *const Tree, ids: []const u64, before: u64) Error!u64 {
     if (before == 0) return 0;
     const rows = t.rows.items;
@@ -304,7 +302,7 @@ const tests = struct {
         return .{ .label = .from(label), .group = group };
     }
 
-    /// Compares labels, with a dash for each group they're in.
+    /// Checks labels, with a dash for each group they're in.
     fn expect(t: *const Tree, want: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         for (t.rows.items, 0..) |r, i| {
@@ -355,13 +353,13 @@ const tests = struct {
         const all = try t.add(&.{ named("A", false), named("G", true), named("B", false), named("C", false), named("D", true) }, 0, 0);
         const in = (try t.add(&.{named("g", false)}, all[1], 0))[0];
         try expect(&t, "A G -g B C D");
-        // Selected out of order, with a group and its contents, and dropped before one that's moving too
+        // Out of order, with a group and its contents, dropped before a row that's moving too
         try testing.expectError(error.NotFound, t.move(&.{ all[3], in, all[1], all[0] }, all[4], all[3]));
         try t.move(&.{ all[3], in, all[1], all[0] }, all[4], 0);
         try expect(&t, "B D -A -G --g -C");
         try t.move(&.{ all[0], all[3] }, 0, all[2]);
         try expect(&t, "A C B D -G --g");
-        // It stays before the first that does
+        // Dropped on themselves, nothing changes
         try t.move(&.{ all[0], all[3] }, 0, all[0]);
         try expect(&t, "A C B D -G --g");
         try testing.expectError(error.InvalidPlace, t.move(&.{all[4]}, all[1], 0));

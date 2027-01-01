@@ -11,18 +11,18 @@ enum SettingScope {
     /// Saved for every game.
     global,
 
-    /// Saved for each.
+    /// Saved per game.
     game,
 }
 
 /// Where a setting is saved by default, `global` if not given. On a struct, for all its fields.
-/// On a `Tweak` struct, where its key is, `game` if not given.
+/// On a `Tweak` struct, for its key, `game` if not given.
 [On(field, struct)]
 attribute Scope { scope: SettingScope }
 
 /// A saved `T`. Any thread.
 trait Setting<T> {
-    /// The current values, from this game, every game, or the defaults.
+    /// The current values: this game's, else every game's, else the defaults.
     fn get() T;
 
     /// Changes the fields that differ, each in its scope.
@@ -42,13 +42,13 @@ union SettingValue: SettingKind {
     choice: u32,
     text: string,
 
-    /// Any of them, empty for none.
+    /// Any number, empty for none.
     keys: []const Ui.Chord,
 
     /// Only for a component's setting, as ids change each time the game runs. Null otherwise.
     entity: ?EntityId,
 
-    /// An optional without a value. Only for one that's `optional`.
+    /// No value, for an `optional` one.
     none,
 }
 
@@ -72,7 +72,7 @@ struct SettingInfo {
     step: ?f64,
     whole: bool,
 
-    /// Its `Control`, if it says.
+    /// Its `Control` attribute, if any.
     control: ?ControlLook,
 
     /// The unit, shown after the number.
@@ -88,20 +88,20 @@ struct SettingInfo {
     /// Components an entity must have, by full name.
     has: []string,
 
-    /// It can be empty. For a choice, that's the first one.
+    /// It can be empty. A choice's first one is empty.
     optional: bool,
 
-    /// What an optional number or toggle gets as its box is ticked. Null for anything else.
+    /// What an optional number or toggle gets when its box is ticked. Null for anything else.
     start: ?SettingValue,
 
-    /// What it's called when it's empty, or empty for `None`.
+    /// What an empty value is called. Empty for `None`.
     nothing: string,
 
     /// Why it can't be used in this game, from `Settings.disable`. Empty if it can.
     disabled: string,
 }
 
-/// A `Setting` with its fields, for showing and editing it. Skips ones that can't be shown.
+/// A `Setting` with its fields, for showing and editing it. Skips fields that can't be shown.
 struct SettingGroup {
     plugin: string,
     pluginTitle: string,
@@ -111,12 +111,11 @@ struct SettingGroup {
     label: string,
     help: string,
 
-    /// Lowest first, after its plugin's other groups with the same.
+    /// Lowest first, then in the order declared.
     order: i32,
     settings: []SettingInfo,
 }
 
-/// Which setting.
 struct SettingName {
     plugin: string,
     group: string,
@@ -126,7 +125,7 @@ struct SettingName {
 error SettingError {
     NotFound,
 
-    /// A value that isn't of its kind, or a key there can't be.
+    /// The wrong kind of value, or an invalid key.
     Invalid,
     OutOfMemory,
 }
@@ -139,7 +138,7 @@ trait Settings {
     /// Calls `heard` in a task after any plugin's settings change, until the result is dropped.
     fn changed(heard: fn() void) ?Skry.Owned;
 
-    /// Every running plugin's, by its title.
+    /// By plugin title.
     fn list() []const SettingGroup;
 
     /// Saves it in its scope. Numbers are clamped to their range.
@@ -151,6 +150,6 @@ trait Settings {
     /// Sets where it's saved, for every game. Per-game settings start with the global value.
     fn setScope(name: SettingName, scope: SettingScope) SettingError!void;
 
-    /// Has a setting that doesn't work in this game be its default until dropped, and shows the player `why`. Any plugin's, loaded or not.
+    /// Keeps a setting that doesn't work in this game at its default until dropped, and shows the player `why`. Any plugin's, loaded or not.
     fn disable(name: SettingName, why: string) ?Skry.Owned;
 }

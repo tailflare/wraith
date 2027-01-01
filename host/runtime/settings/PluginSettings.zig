@@ -23,20 +23,18 @@ things: *Things,
 /// Its own first, then its dependencies'. Valid while it's loaded.
 sees: []const *Store.Entry = &.{},
 
-/// Whether the first of `sees` is its own.
 declares: bool = false,
 
-/// Its own, as what it provides.
+/// What it provides to other plugins.
 provides: []const *Providers.Item = &.{},
 
-/// A plugin's hold on its settings.
 objects: ByType.ByType(PluginSettings, Object) = .{},
 
-/// Any type's, as every one has the same table.
+/// Stands for any type, as they share one table.
 const Setting = W.Setting(Skry.AnyValue);
 const Changed = @typeInfo(@TypeOf(Setting.changed)).@"fn".param_types[1].?;
 
-/// What a `Setting`'s data pointer is.
+/// Behind a `Setting`.
 pub const Object = struct {
     settings: *PluginSettings,
     entry: *Store.Entry,
@@ -44,7 +42,7 @@ pub const Object = struct {
 
     const table: Setting.Table = .{ .get = get, .set = set_, .changed = changed_ };
 
-    /// The table for ones that failed, whose `get` changes nothing.
+    /// For failed ones. `get` changes nothing.
     const nothing: Setting.Table = .{ .get = getNothing, .set = setNothing, .changed = changedNothing };
 
     pub fn make(o: *PluginSettings, T: Skry.TypeId, why: *[]const u8) ByType.Error!Object {
@@ -66,7 +64,7 @@ pub const Object = struct {
         return @ptrCast(@alignCast(self));
     }
 
-    /// Its text and lists in this task's answers.
+    /// Text and lists go in this task's answers.
     fn get(self: ?*anyopaque, out: *Skry.AnyValue) callconv(.c) void {
         const now = given(self).snapshot();
         defer now.unref();
@@ -97,7 +95,7 @@ pub const Object = struct {
     }
 };
 
-/// What hears a change: of one group, or of any.
+/// A listener for one group, or for all.
 pub const Heard = union(enum) {
     one: struct { of: *Object, function: Changed },
     any: Tasks.Work,
@@ -113,7 +111,7 @@ pub const Heard = union(enum) {
         }
     }
 
-    /// Whether it hears of `g`, or of plugins coming and going for null.
+    /// True if it's for `g`. Null means plugins coming and going.
     pub fn isOf(g: ?*const Declared.Group, h: *const Heard) bool {
         return switch (h.*) {
             .one => |x| x.of.group == g,
@@ -136,7 +134,7 @@ fn watch(o: *PluginSettings, heard: Heard) Skry.Owned {
     };
 }
 
-/// Call when none of its plugin's code runs, before it's unloaded.
+/// Call once none of its plugin's code runs, before it unloads.
 pub fn deinit(o: *PluginSettings) void {
     const a = o.store.a;
     o.objects.deinit(a);
@@ -145,7 +143,6 @@ pub fn deinit(o: *PluginSettings) void {
     a.free(o.sees);
 }
 
-/// Lists its own as provided.
 fn provide(o: *PluginSettings) error{OutOfMemory}!void {
     if (!o.declares or o.things.id.len == 0) return;
     const all = &o.things.display.providers;
@@ -172,7 +169,7 @@ fn withdraw(o: *PluginSettings) void {
     all.moved();
 }
 
-/// Adds its `Saved` structs, with the ones from `depends`.
+/// Adds its `Saved` structs, and those from `depends`.
 pub fn see(o: *PluginSettings, declared: ?*Declared, depends: []const *const PluginSettings) error{OutOfMemory}!void {
     const a = o.store.a;
     errdefer if (declared) |d| if (!o.declares) d.destroy();
@@ -208,7 +205,7 @@ pub fn keyNamed(o: *const PluginSettings, name: []const u8) ?Store.Key {
     return o.keyIn(name[0..dot], name[dot + 1 ..]);
 }
 
-/// As `keyNamed`, for `field` of the settings called `group`.
+/// Like `keyNamed`, for `field` of `group`.
 pub fn keyIn(o: *const PluginSettings, group: []const u8, field: []const u8) ?Store.Key {
     _, const g = o.groupNamed(group) orelse return null;
     const f = g.field(field) orelse return null;

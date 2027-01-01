@@ -1,5 +1,3 @@
-//! `Wraith.Project`: a plugin's view of the game's `Project`.
-
 const std = @import("std");
 const usage = @import("lib_usage");
 const wraith = @import("wraith");
@@ -15,7 +13,7 @@ const skry = wraith.skry;
 
 const gpa = usage.heap.named("project");
 
-/// A plugin's `Game`, as its project.
+/// Points to the plugin's `Game`.
 pub const Api = opaque {
     pub fn read(x: *Api, path: []const u8) W.ProjectError.Error![]const u8 {
         const g = x.game();

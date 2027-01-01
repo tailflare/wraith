@@ -1,10 +1,10 @@
-//! A plugin's keys, copied from its settings, so they're good while a panel's built with them.
+//! A plugin's keys, copied from its settings so they last while a panel is built.
 
 const std = @import("std");
 const W = @import("wraith").Wraith;
 const Ui = @import("wraith_ui").Wraith.Ui;
 
-/// `T` is one of its `Saved` structs, of nothing but `[]const Chord`.
+/// `T` is one of the plugin's `Saved` structs, with only `[]const Chord` fields.
 pub fn Keys(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -12,7 +12,6 @@ pub fn Keys(comptime T: type) type {
         arena: std.heap.ArenaAllocator,
         now: T,
 
-        /// Empty until they're read.
         pub fn init(a: std.mem.Allocator) Self {
             var none: T = undefined;
             inline for (@typeInfo(T).@"struct".field_names) |name| @field(none, name) = .empty;
@@ -23,7 +22,7 @@ pub fn Keys(comptime T: type) type {
             k.arena.deinit();
         }
 
-        /// Reads the current ones into `now`, whose old contents go.
+        /// Also frees the old ones.
         pub fn read(k: *Self, api: W.Api) void {
             const all = api.settings().of(T).get();
             _ = k.arena.reset(.retain_capacity);

@@ -11,7 +11,7 @@ const W = wraith.Wraith;
 const skry = wraith.skry;
 const Error = W.ListError.Error;
 
-/// A plugin's `Game`, as the list.
+/// Points to a plugin's `Game`.
 pub const Api = opaque {
     pub fn rows(x: *Api) skry.ConstSlice(W.ListRow) {
         const a = Answers.fresh() catch return .empty;
@@ -132,7 +132,7 @@ const tests = struct {
         try testing.expectEqual(-5, health);
         try testing.expectError(error.InvalidValue, x.setValue(id, "nope"));
 
-        // Only updates names that changed, as each one resets every lookup
+        // Only names that changed, as each one resets every lookup
         const answers = names.changes();
         try x.update(.{ .id = group, .label = .from("Me"), .name = .from("player"), .expanded = false });
         try testing.expectEqual(answers, names.changes());
@@ -141,14 +141,14 @@ const tests = struct {
         try testing.expectEqualStrings("can't read [0x10]", x.read(id).problem.slice());
         try testing.expectError(error.Unreadable, x.setValue(id, "1"));
 
-        // The player's come before others', and a plugin's own before the player's
+        // The player's names win over plugins', and a plugin's own over the player's
         try x.update(.{ .id = id, .name = .from("health"), .location = .from("0x1000") });
         try h.names.put(&other, "player.health", "0x2000");
         try testing.expectEqual(0x1000, try h.get(names.get("player.health")));
         names.add("player.health", "0x3000");
         try testing.expectEqual(0x3000, try h.get(names.get("player.health")));
 
-        // It's as its file is
+        // The list follows its file
         const project = h.game.project();
         try project.write(AddressList.path, "nope");
         try testing.expectEqual(0, x.rows().len);
@@ -157,7 +157,7 @@ const tests = struct {
         project.remove(AddressList.path);
         _ = try h.get(x.add(&[_]W.ListEntry{.{}}, 0, 0));
 
-        // Restores the old list, with the same ids
+        // The old list is back, with the same ids
         _ = try h.get(x.add(&[_]W.ListEntry{.{ .label = .from("Last") }}, 0, 0));
         var arena: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena.deinit();
@@ -169,7 +169,7 @@ const tests = struct {
         try testing.expectEqual(had[1].entry.id, x.rows()[1].entry.id);
         try testing.expectEqualStrings("Last", x.rows()[1].entry.label.slice());
 
-        // Rows are numbered again in a group, and lose names that are taken
+        // Merged rows get new ids, and lose taken names
         try x.replace(&[_]W.ListRow{row("here", 0)});
         const taken = try h.get(x.mergeRows(&[_]W.ListRow{ row("here", 0), row("there", 1) }, "Table"));
         try testing.expectEqual(1, taken.len);

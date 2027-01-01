@@ -13,7 +13,7 @@ const skry = wraith.skry;
 const Ast = lang.Ast;
 const Allocator = std.mem.Allocator;
 
-/// A plugin's `Game`.
+/// Points to the plugin's `Game`.
 pub const Api = opaque {
     const Parts = skry.Result(W.SyntaxError, skry.ConstSlice(W.SyntaxPart));
     const Edit = skry.Result(W.SyntaxError, W.SyntaxEdit);
@@ -127,12 +127,11 @@ pub const Api = opaque {
     }
 };
 
-/// Some Skry. What it gives is in `a`, for an arena, or `source`.
+/// Some Skry. Results are in `a`, an arena, or point into `source`.
 pub const Text = struct {
     a: Allocator,
     source: []const u8,
 
-    /// The problem with the text, or with the edit.
     why: []const u8 = "",
 
     pub const Error = error{ OutOfMemory, Unreadable, NotFound, InvalidValue };
@@ -163,7 +162,7 @@ pub const Text = struct {
         const depth = out.items.len;
         for (items) |*item| {
             if (item.kind == .namespace and item.kind.namespace.items == null) {
-                // The rest of the file is inside it
+                // `namespace X;` covers the rest of the file
                 if (at < t.lineStart(item.at)) return;
                 out.shrinkRetainingCapacity(depth);
                 in = try t.join(outer, item.kind.namespace.name);
@@ -225,13 +224,12 @@ pub const Text = struct {
         }
     }
 
-    /// Whether `at` is inside it, or next to it on its lines.
+    /// Whether `at` is in `span`, or beside it on its lines.
     fn covers(t: *const Text, span: Span, at: u32) bool {
         if (at < t.lineStart(span.start)) return false;
         if (at < span.end) return true;
         var end: usize = span.end;
         while (end < t.source.len and (t.source[end] == ',' or t.source[end] == ' ' or t.source[end] == '\t' or t.source[end] == '\r')) end += 1;
-        // Stop at the next declaration on the line
         if (end < t.source.len and t.source[end] != '\n') return at == span.end;
         return at <= end;
     }
@@ -293,7 +291,7 @@ pub const Text = struct {
         return .{ .text = .from(if (quoted) try lang.lex.unescaped(t.a, text[1 .. text.len - 1]) else text), .quoted = quoted };
     }
 
-    /// The position of its default, after the `=`.
+    /// The default value, after the `=`.
     fn valueOf(t: *const Text, item: *const Ast.Item) ?Span {
         const type_, const value = switch (item.kind) {
             .static => |x| .{ x.type orelse return null, x.default orelse return null },
@@ -301,7 +299,7 @@ pub const Text = struct {
             else => return null,
         };
         var at = type_.end;
-        // Past a bitfield's width, or its bits
+        // A bitfield's width or bits
         while (at < value.at) {
             const token = lang.lex.next(t.source, at);
             at = token.end;
@@ -318,7 +316,7 @@ pub const Text = struct {
             .attribute => |x| t.attributed(item, x),
             .remove => |name| t.without(item, name),
         };
-        // The typed text could close it early
+        // The typed text could end the value early
         const after = try std.mem.concat(t.a, u8, &.{ t.source[0..out.start], out.text.slice(), t.source[out.end..] });
         const then = t.parse(after) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidValue;
         if (then.items.len != ast.items.len or itemAt(then.items, start) == null) {
@@ -365,7 +363,7 @@ pub const Text = struct {
         var out: std.ArrayList(u8) = .empty;
         const all = item.attributes;
         const at = named(item, x.name.slice());
-        // It already has that name there
+        // Already has the name
         try out.appendSlice(t.a, if (at) |i| try std.mem.join(t.a, ".", all[i].name) else x.name.slice());
         for (x.arguments.slice(), 0..) |arg, i| {
             try out.appendSlice(t.a, if (i == 0) "(" else ", ");
@@ -375,13 +373,12 @@ pub const Text = struct {
         if (x.arguments.len > 0) try out.append(t.a, ')');
         if (at) |i| return t.putting(.{ .start = all[i].at, .end = all[i].end }, out.items);
         if (all.len > 0) return t.putting(.{ .start = all[all.len - 1].end, .end = all[all.len - 1].end }, try std.fmt.allocPrint(t.a, ", {s}", .{out.items}));
-        // After its doc
         var token = lang.lex.next(t.source, item.at);
         while (token.tag == .doc) token = lang.lex.next(t.source, token.end);
         return t.putting(.{ .start = token.start, .end = token.start }, try std.fmt.allocPrint(t.a, "[{s}] ", .{out.items}));
     }
 
-    /// Removes it with its comma, or with the brackets if it's the only one.
+    /// Removes it with its comma, or with the brackets if it's alone.
     fn without(t: *const Text, item: *const Ast.Item, name: []const u8) error{NotFound}!W.SyntaxEdit {
         const x = item.attributes[named(item, name) orelse return error.NotFound];
         const next = lang.lex.next(t.source, x.end);
@@ -504,7 +501,6 @@ const tests = struct {
         try testing.expectError(error.InvalidValue, t.edit(0, .{ .value = number("5; static b: i32 = 1") }));
         try testing.expectError(error.NotFound, t.edit(0, .{ .remove = "Step" }));
         try testing.expectError(error.NotFound, t.edit(4, .{ .remove = "Step" }));
-        // In a namespace
         t.source = example;
         const most = find(example, "[Label");
         try testing.expectEqual(find(example, "260"), (try t.edit(most, .{ .value = number("300") })).start);

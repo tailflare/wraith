@@ -1,5 +1,3 @@
-//! The player's project, address list and choices for a game.
-
 const std = @import("std");
 const Fibers = @import("host_fibers").Fibers;
 const Names = @import("../game/Names.zig");
@@ -21,7 +19,7 @@ targets: Targets,
 problems: Problems,
 tweaks: Tweaks,
 
-/// In memory only until `begin`. Don't move it until `deinit`.
+/// In memory only until `begin`. Don't move it.
 pub fn init(p: *Player, a: std.mem.Allocator, fibers: *Fibers, log: *Log, names: *Names) void {
     p.project = .{ .a = a, .fibers = fibers, .log = log };
     p.chosen = .{ .a = a, .fibers = fibers, .log = log };
@@ -60,7 +58,6 @@ pub fn deinit(p: *Player) void {
     p.project.deinit();
 }
 
-/// A player with everything it needs, for tests.
 pub const Harness = struct {
     fibers: Fibers,
     log: Log,

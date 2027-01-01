@@ -1,4 +1,4 @@
-//! What the player gets of a tweak: its values, key and state. The Tweaks window and the workbench's Play tab show it.
+//! A tweak as the player sees it, in the Tweaks window and the workbench's Play tab.
 
 const std = @import("std");
 const lib_view = @import("lib_view");
@@ -17,14 +17,14 @@ const Play = @This();
 a: Allocator,
 api: W.Api,
 
-/// Whose it shows, or empty.
+/// The tweak shown, or empty.
 id: lib_view.Text = .{},
 
-/// Its key's asked for, and how many have been, so each is asked for anew.
+/// Waiting for a key. `asked` keys the field anew each time.
 asks: bool = false,
 asked: u32 = 0,
 
-/// Why the last change failed, or empty.
+/// From the last change, or empty.
 problem: lib_view.Text = .{},
 
 pub fn deinit(p: *Play) void {
@@ -32,7 +32,6 @@ pub fn deinit(p: *Play) void {
     p.problem.deinit();
 }
 
-/// Shows the tweak with this id.
 pub fn show(p: *Play, id: []const u8) void {
     if (std.mem.eql(u8, p.id.get(), id)) return;
     p.id.set(p.a, id) catch return;
@@ -40,7 +39,7 @@ pub fn show(p: *Play, id: []const u8) void {
     p.asks = false;
 }
 
-/// The next key pressed is this one's.
+/// Assigns the next key pressed.
 pub fn ask(p: *Play, id: []const u8) void {
     p.show(id);
     p.asks = true;
@@ -56,7 +55,7 @@ pub fn did(p: *Play, id: []const u8, result: anyerror!void) void {
     }
 }
 
-/// Its commands, wherever it's shown. `a` lasts until the next build, and `listens` calls `ask`.
+/// `a` lasts until the next build, and `listens` calls `ask`.
 pub fn put(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo, keys: []const Ui.Chord, comptime listens: anytype, ctx: anytype) !void {
     const id = try a.dupe(u8, t.id.slice());
     if (t.mode == .live) return;
@@ -79,7 +78,6 @@ pub fn switchIn(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !voi
     } else ui.with(.{ .partly = t.isPartOn, .tip = .from(if (t.isPartOn) "Its shared code is active because one of its tweaks is on" else "") }).toggle("On", t.on, try handlers.toggled(a, turn, .{ p, id }));
 }
 
-/// What went wrong with it.
 pub fn problems(p: *const Play, ui: Ui.View, t: *const W.TweakInfo) void {
     if (t.problem.len > 0) ui.with(.{ .key = .from("failed"), .tone = .danger }).text(t.problem.slice());
     if (p.problem.get().len > 0) ui.with(.{ .key = .from("problem"), .tone = .danger }).text(p.problem.get());
@@ -104,7 +102,7 @@ pub fn build(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo) !void {
     }
 }
 
-/// A live value was changed, or couldn't be.
+/// Called when a live value was changed, or couldn't be.
 fn tried(p: *Play, _: []const u8, problem: []const u8) void {
     p.problem.set(p.a, problem) catch {};
 }
@@ -148,7 +146,7 @@ fn valueRow(p: *Play, a: Allocator, ui: Ui.View, id: []const u8, v: *const W.Set
     row.with(.{ .key = .from("reset") }).reset("Default", try handlers.press(a, reset, .{ p, id, name }));
 }
 
-/// What presses it.
+/// The key that triggers it.
 fn keyRow(p: *Play, a: Allocator, ui: Ui.View, t: *const W.TweakInfo, id: []const u8) !void {
     const row = room(ui, "Key");
     const key = if (p.asks) try std.fmt.allocPrint(a, "asked {d}", .{p.asked}) else "key";
@@ -177,7 +175,7 @@ fn setValue(p: *Play, id: []const u8, name: []const u8, to: W.SettingValue) void
     p.did(id, p.api.tweaks().set(id, name, to));
 }
 
-/// One of its values, or all for no name.
+/// All, if `name` is empty.
 fn reset(p: *Play, id: []const u8, name: []const u8) void {
     p.did(id, p.api.tweaks().reset(id, name));
 }
@@ -194,7 +192,7 @@ fn setKey(p: *Play, id: []const u8, text: []const u8) void {
     const was_asked = p.asks;
     p.asks = false;
     const name = std.mem.trim(u8, text, " ");
-    // It was left empty, so it keeps the old one
+    // Left empty while adding a key, so the old one stays
     if (name.len == 0) return if (!was_asked) p.noKey(id);
     const to = p.api.input().chord(name);
     if (to == null) return p.problem.set(p.a, "Not a valid key. Try something like Ctrl+F8.") catch {};

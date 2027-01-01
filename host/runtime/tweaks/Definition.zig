@@ -1,5 +1,3 @@
-//! The tweaks and groups in a file, and any problems with them.
-
 const std = @import("std");
 const lang = @import("skry_lang");
 const Chord = @import("host_input").Chord;
@@ -33,25 +31,25 @@ pub const Entry = struct {
     follow: W.ChildrenFollow = .both,
     key: ?Chord,
 
-    /// Where a key the player gives it is saved.
+    /// Where the player's key for it is saved.
     key_scope: W.SettingScope = .game,
 
-    /// Full names of what has to be provided for it to be listed.
+    /// Full names of what must be provided for it to be listed.
     provided: []const []const u8 = &.{},
 
-    /// Among those beside it, lowest first.
+    /// Lowest first, among those beside it.
     order: i32 = 0,
 
     /// Its namespace.
     part: u32,
 
-    /// A struct that a plugin's code attaches to, without code of its own.
+    /// A struct for plugin code to attach to, with no code of its own.
     is_handle: bool = false,
 
-    /// What a live one shows on the game.
+    /// For a live tweak, the component it edits.
     component: []const u8 = "",
 
-    /// Its data, hidden or not.
+    /// Hidden ones too.
     values: []const Value = &.{},
 
     pub fn value(e: *const Entry, name: []const u8) ?*const Value {
@@ -61,7 +59,7 @@ pub const Entry = struct {
 };
 
 pub const Value = struct {
-    /// Null for a handle's, which is only created for each call.
+    /// Null for a handle's value, which is made for each call.
     static: ?Unit.DeclId,
 
     type: Unit.TypeId,
@@ -70,11 +68,11 @@ pub const Value = struct {
 
 /// A struct with `Tweak`.
 pub const Handle = struct {
-    /// It, and its fields that are there.
+    /// The struct, and its fields for this variant.
     type: Unit.TypeId,
     fields: []const HandleField,
 
-    /// Null if it isn't one, or is generic.
+    /// Null if it has no `Tweak`, or is generic.
     pub fn of(a: Allocator, u: *const Unit, variant: usize, d: *const Unit.Decl) error{OutOfMemory}!?Handle {
         if (d.kind != .@"struct" or u.attribute(d.attributes, "Wraith.Tweak") == null) return null;
         const t = d.type orelse return null;
@@ -90,7 +88,6 @@ pub const Handle = struct {
 };
 
 pub const HandleField = struct {
-    /// In its struct's fields.
     index: u32,
 
     type: Unit.TypeId,
@@ -118,7 +115,6 @@ pub fn read(a: Allocator, u: *const Unit, variant: usize, file: u32, path: []con
     return .{ .entries = entries, .parts = r.parts, .mistakes = r.mistakes.items };
 }
 
-/// The entry with this id.
 pub fn named(d: *const Definition, id: []const u8) ?u32 {
     for (d.entries, 0..) |e, i| if (std.mem.eql(u8, e.id, id)) return @intCast(i);
     return null;
@@ -131,14 +127,12 @@ pub fn isIn(d: *const Definition, inner: u32, outer: u32) bool {
     return false;
 }
 
-/// The id of `name` in the file at `path`.
 pub fn idOf(a: Allocator, path: []const u8, name: []const u8) error{OutOfMemory}![]const u8 {
     const out = try std.fmt.allocPrint(a, "{s}/{s}", .{ path, name });
     std.mem.replaceScalar(u8, out[path.len..], '.', '/');
     return out;
 }
 
-/// The id of a group `name` in it.
 pub fn groupIdOf(a: Allocator, path: []const u8, name: []const u8) error{OutOfMemory}![]const u8 {
     return Definition.idOf(a, path[0..if (std.mem.findScalar(u8, path, ':')) |at| at + 1 else 0], name);
 }
@@ -167,7 +161,7 @@ const Reader = struct {
         const at = n.source.at;
         const tweak = r.has(n.attributes, "Wraith.Tweak");
         const group = r.has(n.attributes, "Wraith.Group");
-        // One opened again without an attribute is more of it
+        // A namespace opened again without an attribute continues the first
         const id = try r.idOf(n.name);
         const group_id = try groupIdOf(r.a, r.path, n.name);
         r.parts[index] = for (r.entries.items, 0..) |e, i| {
@@ -246,7 +240,7 @@ const Reader = struct {
         }
     }
 
-    /// `d` if a plugin's code does it, in the namespace `part`, or null for one that isn't in the unit.
+    /// Adds `d` if it's a handle. `part` is its namespace, or null if that isn't in the unit.
     fn handle(r: *Reader, d: *const Unit.Decl, part: ?u32) error{OutOfMemory}!void {
         if (!d.only.contains(r.variant)) return;
         const at = d.source.at;

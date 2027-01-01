@@ -1,4 +1,4 @@
-//! Controls for changing a setting or tweak value, except keys and entities.
+//! Controls for a setting's or tweak's value, except keys and entities.
 
 const std = @import("std");
 const copied = @import("lib_memory").copied;
@@ -8,7 +8,7 @@ const Ui = @import("wraith_ui").Wraith.Ui;
 const W = wraith.Wraith;
 const skry = wraith.skry;
 
-/// Calls `set` with `args` and the new value. `a` must last as long as the panel.
+/// Calls `set` with `args` and the new value. `a` must outlive the panel.
 pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const W.SettingInfo, comptime set: anytype, args: anytype) error{OutOfMemory}!void {
     const To = struct {
         fn toggled(with: @TypeOf(args), on: bool) void {
@@ -63,7 +63,7 @@ pub fn describe(a: std.mem.Allocator, ui: Ui.View, label: skry.String, v: *const
     }
 }
 
-/// A button to pick a path with, if `v` is one. `set` is called in a task, with copies of `args`. `gpa` outlives the pick.
+/// A button to pick a path, if `v` is one. Calls `set` in a task, with copies of `args`. `gpa` must outlive it.
 pub fn browse(a: std.mem.Allocator, gpa: std.mem.Allocator, ui: Ui.View, api: W.Api, tag: []const u8, v: *const W.SettingInfo, comptime set: anytype, args: anytype) !void {
     const path = v.path.get() orelse return;
     const Ask = struct {
@@ -105,7 +105,7 @@ pub fn browse(a: std.mem.Allocator, gpa: std.mem.Allocator, ui: Ui.View, api: W.
     ui.with(.{ .key = .from("browse"), .tone = .quiet, .icon = .from("folder"), .tip = .from("Browse") }).button("", try handlers.press(a, Ask.start, .{ gpa, api, try copied(a, options), args }));
 }
 
-/// For `browse`, a tweak's value. In a task.
+/// For `browse`, with a tweak's value. Runs in a task.
 pub fn setTweak(api: W.Api, id: skry.String, name: skry.String, to: W.SettingValue) void {
     api.tweaks().set(id.slice(), name.slice(), to) catch |err| std.log.warn("can't change {s}: {t}", .{ name.slice(), err });
 }
